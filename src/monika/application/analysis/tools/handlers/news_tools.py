@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 import monika.core.primitives.clock as clock
-from monika.application.analysis.tools.registry import ToolDefinition, ToolRegistry
+from monika.application.analysis.tools.registry import ToolDefinition, ToolRegistry, filter_supported_kwargs
 from monika.core.primitives.retry import retryable
 from monika.domain.ports.tool_market_runtime_port import ToolMarketRuntimePort
 from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
@@ -272,13 +272,38 @@ async def _execute_web_search(search_service: Any, **kwargs) -> dict:
 
 
 @retryable(max_retries=2, base_delay=0.5)
-async def _execute_read_url(reader: Any, url: str) -> dict:
-    return await reader.read_url(url)
+async def _execute_read_url(
+    reader: Any,
+    url: str,
+    *,
+    page_start: Optional[int] = None,
+    page_end: Optional[int] = None,
+) -> dict:
+    extra: Dict[str, Any] = {}
+    if page_start is not None:
+        extra["page_start"] = page_start
+    if page_end is not None:
+        extra["page_end"] = page_end
+    kwargs = filter_supported_kwargs(reader.read_url, extra)
+    return await reader.read_url(url, **kwargs)
 
 
 @retryable(max_retries=2, base_delay=0.5)
-async def _execute_search_academic(client: Any, query: str, max_results: int) -> dict:
-    return await client.search_papers(query=query, max_results=max_results)
+async def _execute_search_academic(
+    client: Any,
+    query: str,
+    max_results: int,
+    *,
+    sources: Optional[list[str]] = None,
+    categories: Optional[list[str]] = None,
+) -> dict:
+    extra: Dict[str, Any] = {}
+    if sources:
+        extra["sources"] = sources
+    if categories:
+        extra["categories"] = categories
+    kwargs = filter_supported_kwargs(client.search_papers, extra)
+    return await client.search_papers(query=query, max_results=max_results, **kwargs)
 
 
 async def handle_web_search(args: dict, **ctx) -> dict:
@@ -287,9 +312,9 @@ async def handle_web_search(args: dict, **ctx) -> dict:
     if not query:
         return {"error": "Missing required parameter 'query' for web_search"}
 
-    topic = str(args.get("topic", "finance")).strip().lower()
-    search_depth = str(args.get("search_depth", "advanced")).strip().lower()
-    time_range = str(args.get("time_range", "day")).strip().lower()
+    topic = str(args.get("topic", "general")).strip().lower() or "general"
+    search_depth = str(args.get("search_depth", "advanced")).strip().lower() or "advanced"
+    time_range = str(args.get("time_range", "any")).strip().lower() or "any"
     try:
         max_results = int(args.get("max_results", 5))
     except ValueError, TypeError:
@@ -313,6 +338,27 @@ async def handle_web_search(args: dict, **ctx) -> dict:
         return {"status": "error", "query": query, "error": str(e)}
 
 
+def _parse_optional_int(val: Any) -> Optional[int]:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        return int(val)
+    except ValueError, TypeError:
+        return None
+
+
+def _parse_str_list(val: Any) -> Optional[list[str]]:
+    if not val:
+        return None
+    if isinstance(val, str):
+        items = [part.strip() for part in val.split(",") if part.strip()]
+        return items or None
+    if isinstance(val, (list, tuple)):
+        items = [str(part).strip() for part in val if str(part).strip()]
+        return items or None
+    return None
+
+
 async def handle_read_url(args: dict, **ctx) -> dict:
     url = str(args.get("url", "")).strip()
     if not url:
@@ -322,10 +368,12 @@ async def handle_read_url(args: dict, **ctx) -> dict:
         max_chars = int(args.get("max_chars", 12000))
     except ValueError, TypeError:
         max_chars = 12000
+    page_start = _parse_optional_int(args.get("page_start"))
+    page_end = _parse_optional_int(args.get("page_end"))
 
     try:
         reader: Any = _runtime_port().create_web_reader(max_chars=max_chars)
-        result = await _execute_read_url(reader, url)
+        result = await _execute_read_url(reader, url, page_start=page_start, page_end=page_end)
         return result
     except Exception as e:
         logger.debug(f"Read URL error: {e}")
@@ -341,10 +389,18 @@ async def handle_search_academic(args: dict, **ctx) -> dict:
         max_results = int(args.get("max_results", 5))
     except ValueError, TypeError:
         max_results = 5
+    sources = _parse_str_list(args.get("sources"))
+    categories = _parse_str_list(args.get("categories"))
 
     try:
         client: Any = _runtime_port().create_academic_search_client()
-        result = await _execute_search_academic(client, query, max_results)
+        result = await _execute_search_academic(
+            client,
+            query,
+            max_results,
+            sources=sources,
+            categories=categories,
+        )
         return result
     except Exception as e:
         logger.debug(f"Search academic error: {e}")
@@ -430,12 +486,14 @@ def register_news_tools():
         ),
         ToolDefinition(
             name="web_search",
-            description="Perform real-time targeted financial web search.",
+            description="Perform evergreen or recency-filtered web search across general, finance, and news sources.",
             parameters={
                 "type": "object",
                 "properties": {
                     "query": {"type": "string"},
                     "topic": {"type": "string"},
+                    "time_range": {"type": "string"},
+                    "search_depth": {"type": "string"},
                     "max_results": {"type": "integer"},
                 },
             },
@@ -445,18 +503,31 @@ def register_news_tools():
         ),
         ToolDefinition(
             name="read_url",
-            description="Read full clean text content from a web URL.",
-            parameters={"type": "object", "properties": {"url": {"type": "string"}, "max_chars": {"type": "integer"}}},
+            description="Read full clean text content from a web URL or paginated PDF (up to 15 MB).",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string"},
+                    "max_chars": {"type": "integer"},
+                    "page_start": {"type": "integer"},
+                    "page_end": {"type": "integer"},
+                },
+            },
             handler=handle_read_url,
             toolset="news",
             requires_db=False,
         ),
         ToolDefinition(
             name="search_academic",
-            description="Search quantitative trading and macro research papers on arXiv.",
+            description="Search quantitative trading and macro research papers concurrently across arXiv, OpenAlex, and Semantic Scholar.",
             parameters={
                 "type": "object",
-                "properties": {"query": {"type": "string"}, "max_results": {"type": "integer"}},
+                "properties": {
+                    "query": {"type": "string"},
+                    "max_results": {"type": "integer"},
+                    "sources": {"type": "array", "items": {"type": "string"}},
+                    "categories": {"type": "array", "items": {"type": "string"}},
+                },
             },
             handler=handle_search_academic,
             toolset="news",

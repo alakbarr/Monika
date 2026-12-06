@@ -105,7 +105,7 @@ class InfrastructureMarketDataFeedAdapter(MarketDataFeedPort):
                     title=str(paper.get("title") or ""),
                     url=str(paper.get("url") or paper.get("link") or ""),
                     snippet=str(paper.get("summary") or paper.get("abstract") or ""),
-                    source="arxiv",
+                    source=str(paper.get("source") or "arxiv"),
                     published_at=str(paper["published"]) if paper.get("published") else None,
                 )
             )

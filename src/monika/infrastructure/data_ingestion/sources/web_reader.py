@@ -34,7 +34,9 @@ from monika.infrastructure.network.http_client_factory import HttpClientFactory
 
 logger = logging.getLogger("TradingAgent.WebReader")
 
-MAX_BODY_BYTES = 2 * 1024 * 1024  # 2MB maximum response payload
+MAX_BODY_BYTES = 2 * 1024 * 1024  # 2MB maximum HTML/text response payload
+MAX_PDF_BODY_BYTES = 15 * 1024 * 1024  # 15MB maximum PDF research document payload
+_DEFAULT_PDF_PAGE_WINDOW = 30
 
 DEFAULT_HEADERS = {
     "User-Agent": (
@@ -118,6 +120,7 @@ class WebReader:
         max_chars: int = 16000,
         timeout_seconds: float = 12.0,
         max_body_bytes: int = MAX_BODY_BYTES,
+        max_pdf_body_bytes: Optional[int] = None,
         browser_fallback: bool = True,
         browser_timeout_seconds: float = 20.0,
         allow_wayback_fallback: bool = False,
@@ -125,9 +128,16 @@ class WebReader:
         self.max_chars = max_chars
         self.timeout = aiohttp.ClientTimeout(total=timeout_seconds)
         self.max_body_bytes = max_body_bytes
+        self.max_pdf_body_bytes = max_pdf_body_bytes if max_pdf_body_bytes is not None else MAX_PDF_BODY_BYTES
         self.browser_fallback = browser_fallback
         self.browser_timeout_seconds = browser_timeout_seconds
         self.allow_wayback_fallback = allow_wayback_fallback
+
+    @staticmethod
+    def _has_challenge_phrase(content: str = "", html: str = "") -> bool:
+        content_lower = (content or "").lower()
+        html_lower = (html or "").lower()
+        return any(phrase in content_lower or phrase in html_lower for phrase in CHALLENGE_PHRASES)
 
     async def _read_url_with_browser(self, url: str) -> Optional[Dict[str, Any]]:
         """Asynchronously renders page via hardened PlaywrightBrowserController and SSRF proxy."""
@@ -155,6 +165,17 @@ class WebReader:
                 if not html:
                     return None
                 result = self._extract_content(url, html)
+                if is_challenge_or_empty(200, str(result.get("content", "")), html):
+                    return {
+                        "success": False,
+                        "url": url,
+                        "title": result.get("title", ""),
+                        "content": "",
+                        "error": "Blocked by anti-bot challenge or paywall after browser rendering",
+                        "blocked_by_antibot": True,
+                        "blocked_reason": "antibot_or_paywall",
+                        "engine": "browser",
+                    }
                 result["engine"] = "browser"
                 return result
         except asyncio.CancelledError:
@@ -174,27 +195,94 @@ class WebReader:
             except Exception as close_err:
                 logger.debug(f"WebReader Playwright close_session note: {close_err}")
 
-    def _extract_pdf_content(self, url: str, raw_bytes: bytes) -> Optional[Dict[str, Any]]:
-        """Extracts clean text from binary PDF payload using pypdf."""
+    def _extract_pdf_content(
+        self,
+        url: str,
+        raw_bytes: bytes,
+        *,
+        page_start: Optional[int] = None,
+        page_end: Optional[int] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Extracts paginated text from binary PDF payload using pypdf with injection scanning."""
         try:
             import io
 
             from pypdf import PdfReader
 
+            from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
+
             reader = PdfReader(io.BytesIO(raw_bytes))
+            total_pages = len(reader.pages)
+            if total_pages == 0:
+                return {
+                    "success": True,
+                    "url": url,
+                    "title": "PDF Document (0 pages)",
+                    "content": "[WARNING: PDF contains 0 readable pages.]",
+                    "engine": "pypdf",
+                    "pages_count": 0,
+                    "page_start": 1,
+                    "page_end": 0,
+                    "has_more_pages": False,
+                    "next_page_start": None,
+                    "scanned_or_empty": True,
+                }
+
+            eff_start = max(1, int(page_start)) if page_start is not None else 1
+            if page_end is not None:
+                eff_end = max(eff_start, min(total_pages, int(page_end)))
+            else:
+                eff_end = min(total_pages, eff_start + _DEFAULT_PDF_PAGE_WINDOW - 1)
+
+            if eff_start > total_pages:
+                return {
+                    "success": True,
+                    "url": url,
+                    "title": f"PDF Document ({total_pages} pages)",
+                    "content": f"[WARNING: Requested page_start={eff_start} exceeds total_pages={total_pages}.]",
+                    "engine": "pypdf",
+                    "pages_count": total_pages,
+                    "page_start": eff_start,
+                    "page_end": total_pages,
+                    "has_more_pages": False,
+                    "next_page_start": None,
+                    "scanned_or_empty": False,
+                }
+
             pages_text = []
-            for idx, page in enumerate(reader.pages[:30]):
-                text = page.extract_text() or ""
+            for idx in range(eff_start - 1, eff_end):
+                text = reader.pages[idx].extract_text() or ""
                 if text.strip():
                     pages_text.append(f"--- Halaman {idx + 1} ---\n{text.strip()}")
+
             full_text = "\n\n".join(pages_text)
+            scanned_or_empty = not bool(full_text.strip())
+            if scanned_or_empty:
+                sanitized_text = (
+                    f"[WARNING: Pages {eff_start}-{eff_end} of PDF yielded no extractable text; "
+                    "document may be scanned/image-based.]"
+                )
+                truncated = False
+            else:
+                sanitized_text = PromptInjectionScanner.sanitize_or_block(full_text, source=url)
+                truncated = len(sanitized_text) > self.max_chars
+                if truncated:
+                    sanitized_text = sanitized_text[: self.max_chars] + "\n\n... [PDF Page Slice Truncated]"
+
+            has_more = eff_end < total_pages
             return {
                 "success": True,
                 "url": url,
-                "title": f"PDF Document ({len(reader.pages)} pages)",
-                "content": full_text[: self.max_chars],
+                "title": f"PDF Document ({total_pages} pages, pp. {eff_start}-{eff_end})",
+                "content": sanitized_text,
                 "engine": "pypdf",
-                "pages_count": len(reader.pages),
+                "pages_count": total_pages,
+                "page_start": eff_start,
+                "page_end": eff_end,
+                "has_more_pages": has_more,
+                "next_page_start": eff_end + 1 if has_more else None,
+                "truncated": truncated,
+                "scanned_or_empty": scanned_or_empty,
             }
         except Exception as e:
             logger.warning(f"WebReader PDF extraction failed for {url}: {e}")
@@ -230,7 +318,11 @@ class WebReader:
                         chunks.append(chunk)
                     html = b"".join(chunks).decode(resp.get_encoding() or "utf-8", errors="replace")
                     res = await asyncio.to_thread(self._extract_content, url, html)
-                    if res.get("content") and len(res.get("content", "")) > 100:
+                    if (
+                        res.get("content")
+                        and len(res.get("content", "")) > 100
+                        and not self._has_challenge_phrase(res.get("content", ""), html)
+                    ):
                         res["engine"] = "archive_fallback"
                         res["title"] = f"[Archived] {res.get('title', '')}"
                         return res
@@ -238,7 +330,13 @@ class WebReader:
             logger.debug(f"Wayback fallback error for {url}: {e}")
         return None
 
-    async def read_url(self, url: str) -> Dict[str, Any]:
+    async def read_url(
+        self,
+        url: str,
+        *,
+        page_start: Optional[int] = None,
+        page_end: Optional[int] = None,
+    ) -> Dict[str, Any]:
         """
         Fetches the given URL and parses readable article/document text.
         Returns dictionary with url, title, content, and metadata.
@@ -286,7 +384,8 @@ class WebReader:
                         continue
 
                     if response.status != 200:
-                        http_err_res = {
+                        is_antibot = is_challenge_or_empty(response.status, "", "")
+                        http_err_res: Dict[str, Any] = {
                             "success": False,
                             "url": clean_url,
                             "status": response.status,
@@ -295,24 +394,36 @@ class WebReader:
                             "title": "",
                             "engine": "http",
                         }
-                        if self.browser_fallback and is_challenge_or_empty(response.status, "", ""):
+                        if is_antibot:
+                            http_err_res["blocked_by_antibot"] = True
+                            http_err_res["blocked_reason"] = "antibot_or_paywall"
+                        if self.browser_fallback and is_antibot:
                             browser_res = await self._read_url_with_browser(current_url)
                             if browser_res and browser_res.get("success") and browser_res.get("content"):
                                 return browser_res
                         return http_err_res
 
-                    chunks = []
+                    content_type = str(response.headers.get("Content-Type", "")).lower()
+                    is_pdf_hint = (
+                        "application/pdf" in content_type
+                        or clean_url.lower().endswith(".pdf")
+                        or current_url.lower().endswith(".pdf")
+                    )
+                    chunks: list[bytes] = []
                     total_bytes = 0
                     async for chunk in response.content.iter_chunked(64 * 1024):
                         total_bytes += len(chunk)
-                        if total_bytes > self.max_body_bytes:
+                        if not chunks and not is_pdf_hint and chunk.startswith(b"%PDF"):
+                            is_pdf_hint = True
+                        active_limit = self.max_pdf_body_bytes if is_pdf_hint else self.max_body_bytes
+                        if total_bytes > active_limit:
                             logger.warning(
-                                f"WebReader response body exceeded {self.max_body_bytes} bytes limit for {current_url}"
+                                f"WebReader response body exceeded {active_limit} bytes limit for {current_url}"
                             )
                             return {
                                 "success": False,
                                 "url": clean_url,
-                                "error": f"Response size exceeded {self.max_body_bytes} bytes limit",
+                                "error": f"Response size exceeded {active_limit} bytes limit",
                                 "content": "",
                                 "title": "",
                                 "engine": "http",
@@ -320,15 +431,16 @@ class WebReader:
                         chunks.append(chunk)
 
                     raw_bytes = b"".join(chunks)
-                    content_type = str(response.headers.get("Content-Type", "")).lower()
 
                     # 1. PDF Document Extraction via pypdf (CPU-bound -> threaded)
-                    if (
-                        "application/pdf" in content_type
-                        or clean_url.lower().endswith(".pdf")
-                        or raw_bytes.startswith(b"%PDF")
-                    ):
-                        pdf_res = await asyncio.to_thread(self._extract_pdf_content, clean_url, raw_bytes)
+                    if is_pdf_hint or raw_bytes.startswith(b"%PDF"):
+                        pdf_res = await asyncio.to_thread(
+                            self._extract_pdf_content,
+                            clean_url,
+                            raw_bytes,
+                            page_start=page_start,
+                            page_end=page_end,
+                        )
                         if pdf_res:
                             return pdf_res
 
@@ -360,20 +472,33 @@ class WebReader:
                         html = raw_bytes.decode("utf-8", errors="replace")
 
                     content_res = await asyncio.to_thread(self._extract_content, clean_url, html)
-                    if self.browser_fallback and is_challenge_or_empty(
-                        response.status, content_res.get("content", ""), html
-                    ):
-                        logger.info(
-                            f"WebReader detected challenge or empty SPA in HTTP response for {clean_url}, trying browser fallback"
-                        )
-                        browser_res = await self._read_url_with_browser(current_url)
-                        if browser_res and browser_res.get("success") and browser_res.get("content"):
-                            return browser_res
-                        # Try Wayback archive fallback if explicitly enabled and browser also failed
-                        if self.allow_wayback_fallback:
+                    has_explicit_challenge = self._has_challenge_phrase(content_res.get("content", ""), html)
+                    if is_challenge_or_empty(response.status, content_res.get("content", ""), html):
+                        browser_res: Optional[Dict[str, Any]] = None
+                        if self.browser_fallback:
+                            logger.info(
+                                f"WebReader detected challenge or empty SPA in HTTP response for {clean_url}, trying browser fallback"
+                            )
+                            browser_res = await self._read_url_with_browser(current_url)
+                            if browser_res and browser_res.get("success") and browser_res.get("content"):
+                                return browser_res
+                        if self.allow_wayback_fallback and (self.browser_fallback or has_explicit_challenge):
                             archive_res = await self._read_archive_fallback(clean_url)
                             if archive_res and archive_res.get("success"):
                                 return archive_res
+                        if browser_res and browser_res.get("blocked_by_antibot"):
+                            return browser_res
+                        if has_explicit_challenge:
+                            return {
+                                "success": False,
+                                "url": clean_url,
+                                "title": content_res.get("title", ""),
+                                "content": "",
+                                "error": "Blocked by anti-bot challenge or paywall",
+                                "blocked_by_antibot": True,
+                                "blocked_reason": "antibot_or_paywall",
+                                "engine": "http",
+                            }
                     return content_res
 
             return {

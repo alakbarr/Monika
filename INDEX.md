@@ -9626,6 +9626,7 @@
     - `async dispatch(tool_name: str, arguments: dict) -> dict` - *Execute a tool by name with error boundary and output clamping.*
     - `auto_discover(package_name: str)` - *Dynamically import all handler submodules with AST pre-filtering (Phase 4.4).*
 - **Top-Level Functions**:
+  - `filter_supported_kwargs(fn: Any, kwargs: Dict[str, Any]) -> Dict[str, Any]`: Filter keyword arguments to those accepted by callable `fn` (mock backward-compat).
   - `register_tool(name: str, aliases: Optional[List[str]], category: Optional[str], ...)`: Decorator to register tool handlers into the default_tool_registry.
 
 #### `session_scope.py` - *Per-session ContextVar scope and bounded store lookup for stateful domain tools.*
@@ -16028,12 +16029,12 @@
   - `chart_result_to_close_records(result_item: dict[str, Any]) -> list[tuple[int, float]]`: Extract non-null `(timestamp_sec, close)` tuples from a Yahoo Chart v8 result dict.
   - `async fetch_yahoo_latest_close(ticker: str) -> Optional[float]`: Return latest positive close price from Yahoo Chart v8 without spawning threads.
 
-#### `academic_search.py` - *Academic Paper Search Client.*
+#### `academic_search.py` - *Multi-Source Academic Paper Search Client.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/sources/academic_search.py`](src/monika/infrastructure/data_ingestion/sources/academic_search.py)
 - **Classes**:
-  - `class AcademicSearchClient`: Client for querying academic research papers via arXiv public API.
+  - `class AcademicSearchClient`: Client for querying academic research papers concurrently across public scholarly APIs.
     - `__init__(timeout_seconds: float)`
-    - `async search_papers(query: str, max_results: int) -> Dict[str, Any]` - *Searches arXiv for academic literature matching the query.*
+    - `async search_papers(query: str, max_results: int) -> Dict[str, Any]` - *Searches scholarly databases in parallel matching the query.*
 
 #### `bond_yields_fetcher.py` - *Fetcher Yield Obligasi Pemerintah Internasional (Async) menggunakan ECB Data Portal & FRED API.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/sources/bond_yields_fetcher.py`](src/monika/infrastructure/data_ingestion/sources/bond_yields_fetcher.py)

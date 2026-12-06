@@ -110,19 +110,49 @@ class InfrastructureToolRuntimeAdapter(ToolRuntimePort):
 
         return isinstance(exc, BrowserSessionError)
 
-    async def web_search(self, *, query: str, max_results: int = 5) -> object:
+    async def web_search(
+        self,
+        *,
+        query: str,
+        max_results: int = 5,
+        topic: str = "general",
+        search_depth: str = "advanced",
+        time_range: str = "any",
+    ) -> object:
         if self._web_search_service is None:
             from monika.infrastructure.data_ingestion.sources.web_search import WebSearchService
 
             self._web_search_service = WebSearchService()
-        return await self._web_search_service.search(query=query, max_results=max_results)
+        return await self._web_search_service.search(
+            query=query,
+            max_results=max_results,
+            topic=topic,
+            search_depth=search_depth,
+            time_range=time_range,
+        )
 
-    async def web_read_url(self, url: str) -> dict[str, object]:
-        if self._web_reader is None:
+    async def web_read_url(
+        self,
+        url: str,
+        *,
+        page_start: Optional[int] = None,
+        page_end: Optional[int] = None,
+        max_chars: Optional[int] = None,
+    ) -> dict[str, object]:
+        if max_chars is not None:
             from monika.infrastructure.data_ingestion.sources.web_reader import WebReader
 
-            self._web_reader = WebReader()
-        res = await self._web_reader.read_url(url)
+            reader = WebReader(max_chars=max_chars)
+            res = await reader.read_url(url, page_start=page_start, page_end=page_end)
+        else:
+            if self._web_reader is None:
+                from monika.infrastructure.data_ingestion.sources.web_reader import WebReader
+
+                self._web_reader = WebReader()
+            if page_start is not None or page_end is not None:
+                res = await self._web_reader.read_url(url, page_start=page_start, page_end=page_end)
+            else:
+                res = await self._web_reader.read_url(url)
         return dict(res) if isinstance(res, Mapping) else {"success": False, "error": "Invalid web reader response"}
 
     def load_gui_automation_module(self) -> Optional[object]:

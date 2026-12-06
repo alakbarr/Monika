@@ -20,8 +20,9 @@ import os
 import re
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
+import json
 from typing import Any, Dict, List, Optional
-from urllib.parse import quote_plus, unquote
+from urllib.parse import quote_plus, unquote, urlencode
 
 import aiohttp
 from bs4 import BeautifulSoup
@@ -33,11 +34,22 @@ from monika.core.container import (
     resolve_container_singleton,
 )
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
+from monika.core.security.ssrf_guard import async_validate_request_url
 from monika.infrastructure.network.http_client_factory import HttpClientFactory
 
 logger = logging.getLogger("TradingAgent.WebSearch")
 
 _MAX_SEARCH_BODY_BYTES = 2 * 1024 * 1024
+_SUPPORTED_TOPICS = ("general", "finance", "news")
+_SUPPORTED_TIME_RANGES = ("day", "week", "month", "year")
+_DDG_ANTIBOT_MARKERS = (
+    "anomaly.js",
+    "are you a robot",
+    "verify you are human",
+    "cf-turnstile",
+    "unusual traffic",
+    "please enable javascript",
+)
 
 
 async def _read_bounded_text(resp: aiohttp.ClientResponse, max_bytes: int = _MAX_SEARCH_BODY_BYTES) -> str:
@@ -199,9 +211,9 @@ class WebSearchService(metaclass=ContainerSingletonMeta):
     async def search(
         self,
         query: str,
-        topic: str = "finance",
+        topic: str = "general",
         search_depth: str = "advanced",
-        time_range: str = "day",
+        time_range: str = "any",
         max_results: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
@@ -218,7 +230,12 @@ class WebSearchService(metaclass=ContainerSingletonMeta):
                 "cached": False,
             }
 
-        cache_key = self._get_cache_key(query, topic, time_range, eff_max_results)
+        norm_topic = topic.strip().lower() if isinstance(topic, str) and topic.strip() else "general"
+        norm_depth = (
+            search_depth.strip().lower() if isinstance(search_depth, str) and search_depth.strip() else "advanced"
+        )
+        norm_range = time_range.strip().lower() if isinstance(time_range, str) and time_range.strip() else "any"
+        cache_key = self._get_cache_key(query, norm_topic, norm_range, eff_max_results)
 
         # Check Cache
         async with self._lock:
@@ -237,9 +254,9 @@ class WebSearchService(metaclass=ContainerSingletonMeta):
             cache_key,
             lambda: self._execute_search_pipeline(
                 query=query,
-                topic=topic,
-                search_depth=search_depth,
-                time_range=time_range,
+                topic=norm_topic,
+                search_depth=norm_depth,
+                time_range=norm_range,
                 max_results=eff_max_results,
                 cache_key=cache_key,
             ),
@@ -280,12 +297,23 @@ class WebSearchService(metaclass=ContainerSingletonMeta):
                     self._put_cache(cache_key, (clock.now(), brave_res))
                 return brave_res
 
-        # Tier 3: DuckDuckGo HTML Fallback
+        # Tier 3: DuckDuckGo HTML Fallback (NEVER negative-cache empty/error/anti-bot results)
         logger.info(f"[WebSearch] Attempting DuckDuckGo HTML fallback for: {query[:50]}")
         ddg_res = await self._search_duckduckgo(query=query, max_results=max_results)
         ddg_res["cached"] = False
-        async with self._lock:
-            self._put_cache(cache_key, (clock.now(), ddg_res))
+        if ddg_res.get("results") and not ddg_res.get("error") and not ddg_res.get("blocked_by_antibot"):
+            async with self._lock:
+                self._put_cache(cache_key, (clock.now(), ddg_res))
+            return ddg_res
+
+        # Tier 4: Lightweight Wikipedia MediaWiki fallback for evergreen factual queries
+        wiki_res = await self._search_wikipedia(query=query, max_results=max_results)
+        if wiki_res and wiki_res.get("results"):
+            wiki_res["cached"] = False
+            async with self._lock:
+                self._put_cache(cache_key, (clock.now(), wiki_res))
+            return wiki_res
+
         return ddg_res
 
     async def _search_tavily_with_rotation(
@@ -310,16 +338,17 @@ class WebSearchService(metaclass=ContainerSingletonMeta):
             key_idx = (start_idx + attempt) % total_keys
             api_key = self._tavily_keys[key_idx]
 
-            payload = {
+            payload: Dict[str, Any] = {
                 "api_key": api_key,
                 "query": query,
-                "topic": topic if topic in ("finance", "general") else "finance",
+                "topic": topic if topic in _SUPPORTED_TOPICS else "general",
                 "search_depth": search_depth if search_depth in ("basic", "advanced") else "advanced",
-                "time_range": time_range if time_range in ("day", "week", "month", "year") else "day",
                 "max_results": max(1, min(max_results, 10)),
                 "include_answer": True,
                 "include_raw_content": False,
             }
+            if time_range in _SUPPORTED_TIME_RANGES:
+                payload["time_range"] = time_range
 
             try:
                 timeout = aiohttp.ClientTimeout(total=20)
@@ -425,6 +454,8 @@ class WebSearchService(metaclass=ContainerSingletonMeta):
                 else:
                     logger.warning(f"[WebSearch] Brave Search returned HTTP {resp.status}")
                     return None
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
             logger.warning(f"[WebSearch] Brave Search request failed: {e}")
             return None
@@ -440,7 +471,11 @@ class WebSearchService(metaclass=ContainerSingletonMeta):
             )
         }
 
-        results = []
+        results: List[Dict[str, Any]] = []
+        error_msg: Optional[str] = None
+        blocked_by_antibot = False
+        blocked_reason: Optional[str] = None
+
         try:
             timeout = aiohttp.ClientTimeout(total=15)
             session = await HttpClientFactory.get_instance().get_public_session()
@@ -481,10 +516,25 @@ class WebSearchService(metaclass=ContainerSingletonMeta):
                                     "published_date": None,
                                 }
                             )
+                    if not results:
+                        lower_html = html_text.lower()
+                        if any(marker in lower_html for marker in _DDG_ANTIBOT_MARKERS):
+                            blocked_by_antibot = True
+                            blocked_reason = "antibot_challenge"
+                            error_msg = "DuckDuckGo returned anti-bot challenge page"
+                elif resp.status in (202, 403, 429, 503):
+                    blocked_by_antibot = True
+                    blocked_reason = "antibot_challenge"
+                    error_msg = f"DuckDuckGo anti-bot/challenge HTTP {resp.status}"
+                else:
+                    error_msg = f"DuckDuckGo returned HTTP {resp.status}"
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
             logger.warning(f"[WebSearch] DuckDuckGo fallback scraping failed: {e}")
+            error_msg = str(e)
 
-        return {
+        payload: Dict[str, Any] = {
             "query": query,
             "provider": "duckduckgo",
             "source": "duckduckgo",
@@ -492,6 +542,75 @@ class WebSearchService(metaclass=ContainerSingletonMeta):
             "results": results,
             "total_results": len(results),
         }
+        if error_msg:
+            payload["error"] = error_msg
+        if blocked_by_antibot:
+            payload["blocked_by_antibot"] = True
+            payload["blocked_reason"] = blocked_reason
+        return payload
+
+    async def _search_wikipedia(self, query: str, max_results: int = 5) -> Optional[Dict[str, Any]]:
+        """Evergreen public knowledge fallback via MediaWiki search API."""
+        clean_query = (query or "").strip()
+        if not clean_query:
+            return None
+        params = urlencode(
+            {
+                "action": "query",
+                "list": "search",
+                "srsearch": clean_query,
+                "format": "json",
+                "utf8": "1",
+                "srlimit": str(max(1, min(max_results, 10))),
+            }
+        )
+        endpoint = f"https://en.wikipedia.org/w/api.php?{params}"
+        try:
+            safe_url = await async_validate_request_url(endpoint)
+            timeout = aiohttp.ClientTimeout(total=10)
+            session = await HttpClientFactory.get_instance().get_public_session()
+            async with session.get(safe_url, timeout=timeout) as resp:
+                if resp.status != 200:
+                    return None
+                raw_text = await _read_bounded_text(resp, _MAX_SEARCH_BODY_BYTES)
+                data = json.loads(raw_text)
+                items = data.get("query", {}).get("search", []) if isinstance(data, dict) else []
+                results: List[Dict[str, Any]] = []
+                for item in items[:max_results]:
+                    if not isinstance(item, dict):
+                        continue
+                    title_raw = str(item.get("title", "")).strip()
+                    snippet_html = str(item.get("snippet", ""))
+                    snippet_clean = BeautifulSoup(snippet_html, "html.parser").get_text(" ", strip=True)
+                    page_url = f"https://en.wikipedia.org/wiki/{quote_plus(title_raw.replace(' ', '_'))}"
+                    results.append(
+                        {
+                            "title": PromptInjectionScanner.sanitize_or_block(title_raw, source="web_search_wikipedia"),
+                            "url": page_url,
+                            "content": PromptInjectionScanner.sanitize_or_block(
+                                snippet_clean, source="web_search_wikipedia"
+                            )
+                            if snippet_clean
+                            else "",
+                            "score": None,
+                            "published_date": item.get("timestamp"),
+                        }
+                    )
+                if not results:
+                    return None
+                return {
+                    "query": query,
+                    "provider": "wikipedia",
+                    "source": "wikipedia",
+                    "answer": "",
+                    "results": results,
+                    "total_results": len(results),
+                }
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.debug(f"[WebSearch] Wikipedia fallback unavailable: {e}")
+            return None
 
     @classmethod
     def get_instance(cls, settings: Optional[dict] = None) -> "WebSearchService":

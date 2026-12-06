@@ -24,6 +24,17 @@ logger = logging.getLogger("TradingAgent.ToolRegistry")
 _AST_REGISTRATION_CACHE: Dict[str, tuple[float, bool]] = {}
 
 
+def filter_supported_kwargs(fn: Any, kwargs: Dict[str, Any]) -> Dict[str, Any]:
+    """Filter keyword arguments to those accepted by callable `fn` (mock backward-compat)."""
+    try:
+        params = inspect.signature(fn).parameters
+    except ValueError, TypeError:
+        return dict(kwargs)
+    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return dict(kwargs)
+    return {k: v for k, v in kwargs.items() if k in params}
+
+
 def _module_has_tool_registration(file_path: str) -> bool:
     """Pre-scan a python module file AST to verify if it contains tool registrations (Phase 4.4).
     Prevents eager importing of heavy/optional dependencies at startup.

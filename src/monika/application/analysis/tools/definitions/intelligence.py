@@ -74,24 +74,29 @@ GET_CONVERSATION_HISTORY = SESSION_SEARCH
 WEB_SEARCH = _tool(
     name="web_search",
     description=(
-        "Perform real-time web search for financial news, market consensus, whisper numbers, "
-        "geopolitical developments, analyst expectations, and macro events. Supports Tavily with "
-        "automatic multi-key rotation, Brave Search, and DuckDuckGo fallbacks."
+        "Perform web search for financial news, market consensus, evergreen knowledge, books, methodologies, "
+        "geopolitical developments, and macro events. Supports Tavily with multi-key rotation, "
+        "Brave Search, DuckDuckGo, and Wikipedia evergreen fallbacks."
     ),
     properties={
         "query": {
             "type": "string",
-            "description": "The search query (e.g., 'NFP whisper number consensus', 'Iran US conflict oil impact').",
+            "description": "The search query (e.g., 'NFP whisper number consensus', 'Wyckoff accumulation schematic').",
         },
         "topic": {
             "type": "string",
-            "enum": ["finance", "general"],
-            "description": "Category domain for search. Defaults to 'finance'.",
+            "enum": ["general", "finance", "news"],
+            "description": "Category domain for search ('general', 'finance', or 'news'). Defaults to 'general'.",
         },
         "time_range": {
             "type": "string",
-            "enum": ["day", "week", "month", "year"],
-            "description": "Recency filter for search results. Defaults to 'day'.",
+            "enum": ["any", "day", "week", "month", "year"],
+            "description": "Recency filter ('any' for evergreen all-time search, or 'day'/'week'/'month'/'year'). Defaults to 'any'.",
+        },
+        "search_depth": {
+            "type": "string",
+            "enum": ["basic", "advanced"],
+            "description": "Search thoroughness ('basic' or 'advanced'). Defaults to 'advanced'.",
         },
         "max_results": {
             "type": "integer",
@@ -105,18 +110,25 @@ WEB_SEARCH = _tool(
 READ_URL = _tool(
     name="read_url",
     description=(
-        "Fetch and read full webpage text content from a given URL, stripping boilerplate navigation, "
-        "scripts, and ads. Ideal for deep research of breaking financial articles, earnings statements, "
-        "and official central bank releases."
+        "Fetch and read full webpage text content or PDF research documents (up to 15 MB) from a URL, "
+        "stripping boilerplate navigation, scripts, and ads. Supports paginated PDF reading via page_start/page_end."
     ),
     properties={
         "url": {
             "type": "string",
-            "description": "The HTTP/HTTPS URL of the webpage or document to read.",
+            "description": "The HTTP/HTTPS URL of the webpage or PDF document to read.",
         },
         "max_chars": {
             "type": "integer",
             "description": "Maximum characters to extract (defaults to 12000).",
+        },
+        "page_start": {
+            "type": "integer",
+            "description": "Optional 1-based starting PDF page number for multi-page documents.",
+        },
+        "page_end": {
+            "type": "integer",
+            "description": "Optional 1-based inclusive ending PDF page number for multi-page documents.",
         },
     },
     required=["url"],
@@ -126,8 +138,8 @@ READ_URL = _tool(
 SEARCH_ACADEMIC = _tool(
     name="search_academic",
     description=(
-        "Search academic literature on arXiv for quantitative finance, econometrics, statistical arbitrage, "
-        "and market microstructure research publications."
+        "Search academic literature concurrently across arXiv, OpenAlex, and Semantic Scholar for quantitative finance, "
+        "econometrics, statistical arbitrage, and market microstructure research publications."
     ),
     properties={
         "query": {
@@ -137,6 +149,16 @@ SEARCH_ACADEMIC = _tool(
         "max_results": {
             "type": "integer",
             "description": "Maximum number of papers to retrieve (1-10, defaults to 5).",
+        },
+        "sources": {
+            "type": "array",
+            "items": {"type": "string", "enum": ["arxiv", "openalex", "semanticscholar"]},
+            "description": "Optional academic sources subset. Defaults to all 3 in parallel.",
+        },
+        "categories": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Optional arXiv category filters (e.g. ['q-fin', 'stat.ML']).",
         },
     },
     required=["query"],

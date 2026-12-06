@@ -52,9 +52,24 @@ class ToolRuntimePort(Protocol):
 
     def is_browser_session_error(self, exc: BaseException) -> bool: ...
 
-    async def web_search(self, *, query: str, max_results: int = 5) -> object: ...
+    async def web_search(
+        self,
+        *,
+        query: str,
+        max_results: int = 5,
+        topic: str = "general",
+        search_depth: str = "advanced",
+        time_range: str = "any",
+    ) -> object: ...
 
-    async def web_read_url(self, url: str) -> dict[str, object]: ...
+    async def web_read_url(
+        self,
+        url: str,
+        *,
+        page_start: Optional[int] = None,
+        page_end: Optional[int] = None,
+        max_chars: Optional[int] = None,
+    ) -> dict[str, object]: ...
 
     def load_gui_automation_module(self) -> Optional[object]: ...
 
