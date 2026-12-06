@@ -29,8 +29,10 @@ from monika.application.analysis.tools.unified_registry import unified_tool_regi
 logger = logging.getLogger("TradingAgent.Tools.Multimodal")
 
 MAX_IMAGE_BYTES = 256 * 1024  # 256 KB token clamp
+MAX_HD_CHART_BYTES = 1024 * 1024  # 1 MB HD PNG chart review budget
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MiB dashboard upload cap
 MAX_DIMENSION = 1024
+MAX_HD_CHART_DIMENSION = 1600
 ALLOWED_UPLOAD_FORMATS = {"PNG": ("image/png", "png"), "JPEG": ("image/jpeg", "jpg"), "WEBP": ("image/webp", "webp")}
 
 
@@ -94,6 +96,59 @@ class VisionImageProcessor:
             logger.debug(f"[Multimodal] PIL image processing fallback: {exc}")
             if len(raw_bytes) > MAX_IMAGE_BYTES:
                 return raw_bytes[:MAX_IMAGE_BYTES], "application/octet-stream"
+            return raw_bytes, "application/octet-stream"
+
+    @classmethod
+    def clamp_hd_chart_to_budget(
+        cls,
+        raw_bytes: bytes,
+        *,
+        max_bytes: int = MAX_HD_CHART_BYTES,
+        max_dim: int = MAX_HD_CHART_DIMENSION,
+    ) -> Tuple[bytes, str]:
+        """
+        Optimize chart PNG up to 1600px / <= 1 MB keeping crisp candle wicks and text labels.
+        Falls back to quantized PNG before JPEG compression only if strictly needed.
+        """
+        try:
+            from PIL import Image, ImageOps
+
+            img = Image.open(io.BytesIO(raw_bytes))
+            img = ImageOps.exif_transpose(img)
+            img.info.pop("exif", None)
+
+            w, h = img.size
+            if max(w, h) > max_dim:
+                scale = max_dim / max(w, h)
+                img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.LANCZOS)
+
+            if img.mode not in ("RGB", "RGBA", "P"):
+                img = img.convert("RGB")
+
+            png_buf = io.BytesIO()
+            img.save(png_buf, format="PNG", optimize=True)
+            if png_buf.tell() <= max_bytes:
+                return png_buf.getvalue(), "image/png"
+
+            rgb_img = img.convert("RGB")
+            quantized = rgb_img.quantize(colors=256)
+            q_buf = io.BytesIO()
+            quantized.save(q_buf, format="PNG", optimize=True)
+            if q_buf.tell() <= max_bytes:
+                return q_buf.getvalue(), "image/png"
+
+            quality = 90
+            jpg_buf = io.BytesIO()
+            rgb_img.save(jpg_buf, format="JPEG", quality=quality, exif=b"")
+            while jpg_buf.tell() > max_bytes and quality > 45:
+                quality -= 15
+                jpg_buf = io.BytesIO()
+                rgb_img.save(jpg_buf, format="JPEG", quality=quality, exif=b"")
+            return jpg_buf.getvalue(), "image/jpeg"
+        except Exception as exc:
+            logger.debug(f"[Multimodal] HD chart processing fallback: {exc}")
+            if len(raw_bytes) > max_bytes:
+                return raw_bytes[:max_bytes], "application/octet-stream"
             return raw_bytes, "application/octet-stream"
 
     @classmethod

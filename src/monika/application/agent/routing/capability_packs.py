@@ -349,6 +349,8 @@ CAPABILITY_PACKS: Tuple[CapabilityPack, ...] = (
         ),
         tools=(
             "chart_vision_analyze",
+            "inspect_user_chart",
+            "manage_chart_drawings",
             "capture_mt5_chart_screenshot",
             "get_mt5_chart_objects",
             "plot_price_chart",

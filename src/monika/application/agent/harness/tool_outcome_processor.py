@@ -57,9 +57,8 @@ _VISION_MODEL_TOKENS = (
 )
 
 
-def _client_supports_vision(harness: Any) -> bool:
-    """Return True if the active LLM client supports image attachments (fail-safe for text-only models)."""
-    client = getattr(harness, "llm_client", None)
+def client_supports_vision(client: Any, settings: Optional[Dict[str, Any]] = None) -> bool:
+    """Return True if a specific LLM client/model supports multimodal image attachments."""
     if client is None:
         return True
     explicit_flag = getattr(client, "supports_vision", None)
@@ -69,7 +68,6 @@ def _client_supports_vision(harness: Any) -> bool:
     if not isinstance(raw_model, str):
         raw_model = getattr(client, "model", "")
     model_str = raw_model.strip().lower() if isinstance(raw_model, str) else ""
-    settings = getattr(harness, "settings", None)
     if isinstance(settings, dict) and model_str:
         catalog = (settings.get("llm") or {}).get("model_catalog") or {}
         if isinstance(catalog, dict):
@@ -86,6 +84,11 @@ def _client_supports_vision(harness: Any) -> bool:
     if any(tok in model_str for tok in _VISION_MODEL_TOKENS):
         return True
     return True
+
+
+def _client_supports_vision(harness: Any) -> bool:
+    """Return True if the active harness LLM client supports image attachments."""
+    return client_supports_vision(getattr(harness, "llm_client", None), getattr(harness, "settings", None))
 
 
 class ToolOutcomeProcessor:
@@ -398,8 +401,165 @@ class ToolOutcomeProcessor:
                     surface_op="append",
                 )
             else:
-                logger.info(f"Skipping image attachment for text-only model ({sources_label}); using textual manifest.")
+                logger.info(
+                    f"Skipping raw image attachment for text-only model ({sources_label}); queuing Vision Specialist fallback."
+                )
+                try:
+                    setattr(
+                        harness,
+                        "_pending_vision_fallback",
+                        {"media_blocks": list(turn_media_blocks), "sources_label": sources_label},
+                    )
+                except Exception as exc:
+                    logger.debug(f"Unable to attach pending vision fallback state: {exc}")
         return tool_calls_made, escalation_steps
+
+    @staticmethod
+    def _resolve_vision_specialist_client(harness: Any) -> Any:
+        explicit = getattr(harness, "vision_fallback_client", None)
+        if explicit is not None:
+            return explicit
+        settings = getattr(harness, "settings", None)
+        eff_settings = settings if isinstance(settings, dict) else None
+        try:
+            from monika.core.container import get_container
+            from monika.domain.ports.agent_chat_runtime_port import AgentChatRuntimePort
+
+            port = get_container().get_port("agent_chat_runtime_port")
+            if isinstance(port, AgentChatRuntimePort):
+                for role_cand in (
+                    "vision_specialist",
+                    "chat_deep",
+                    "deep_research",
+                    "specialist_technical",
+                    "chat_medium",
+                    "chat_fast",
+                ):
+                    try:
+                        cand = port.get_client_for_task(role_cand, eff_settings)
+                    except Exception:
+                        cand = None
+                    if cand is not None and client_supports_vision(cand, eff_settings):
+                        return cand
+        except Exception as exc:
+            logger.debug(f"Vision specialist runtime port resolution note: {exc}")
+        return None
+
+    @staticmethod
+    def _extract_response_text(resp: Any) -> str:
+        if resp is None:
+            return ""
+        if isinstance(resp, str):
+            return resp.strip()
+        content = getattr(resp, "content", None)
+        if isinstance(content, str):
+            return content.strip()
+        if isinstance(content, list):
+            parts = []
+            for blk in content:
+                if isinstance(blk, dict) and blk.get("type") == "text":
+                    parts.append(str(blk.get("text") or ""))
+                elif getattr(blk, "type", None) == "text":
+                    parts.append(str(getattr(blk, "text", "") or ""))
+            return "\n".join(p for p in parts if p.strip()).strip()
+        return str(resp).strip()
+
+    @classmethod
+    async def flush_pending_vision_fallback(
+        cls,
+        harness: Any,
+        *,
+        active_surface: Any,
+        user_query: str = "",
+    ) -> Optional[str]:
+        """Delegate queued images to a vision-capable specialist when active chat model is text-only."""
+        pending = getattr(harness, "_pending_vision_fallback", None)
+        if not isinstance(pending, dict):
+            return None
+        try:
+            setattr(harness, "_pending_vision_fallback", None)
+        except Exception as exc:
+            logger.debug(f"Unable to clear pending vision fallback state: {exc}")
+
+        media_blocks = pending.get("media_blocks") or []
+        sources_label = str(pending.get("sources_label") or "visual_tool")
+        if not media_blocks:
+            return None
+
+        vision_sys = (
+            "[VISION SPECIALIST FALLBACK]: You are an institutional technical chart & document visual analyst. "
+            "Inspect every pixel in the attached image(s): exact timeframe/symbol headers, OHLC structure, support/resistance levels, "
+            "user-drawn trendlines/rectangles/Fibonacci levels, active overlays/oscillators, and any text labels. "
+            "Report ONLY directly observed visual facts concisely with exact numerals."
+        )
+        prompt_text = f"Analyze the visual output from `{sources_label}` accurately." + (
+            f"\nUser focus context: {user_query[:500]}" if user_query.strip() else ""
+        )
+
+        import asyncio
+
+        custom_analyzer = getattr(harness, "vision_fallback_analyzer", None)
+        try:
+            async with asyncio.timeout(45.0):
+                if callable(custom_analyzer):
+                    raw_out = custom_analyzer(
+                        media_blocks=media_blocks, sources_label=sources_label, prompt=prompt_text
+                    )
+                    report_text = str(await raw_out if asyncio.iscoroutine(raw_out) else raw_out).strip()
+                    model_label = "vision_specialist"
+                else:
+                    v_client = cls._resolve_vision_specialist_client(harness)
+                    if v_client is None:
+                        raise RuntimeError("No vision-capable model configured in routing catalog")
+                    model_label = str(
+                        getattr(v_client, "model_name", None) or getattr(v_client, "model", None) or "vision_specialist"
+                    )
+                    messages = [{"role": "user", "content": [{"type": "text", "text": prompt_text}, *media_blocks]}]
+                    if callable(getattr(v_client, "run_tool_agent", None)):
+                        resp = await v_client.run_tool_agent(messages=messages, tools=[], system_prompt=vision_sys)
+                        report_text = cls._extract_response_text(resp)
+                    elif callable(getattr(v_client, "generate_with_tools", None)):
+                        resp = await v_client.generate_with_tools(messages=messages, tools=[], system_prompt=vision_sys)
+                        report_text = cls._extract_response_text(resp)
+                    elif callable(getattr(v_client, "generate_content", None)):
+                        resp = await v_client.generate_content(
+                            system_prompt=vision_sys,
+                            user_message=prompt_text,
+                            media_blocks=media_blocks,
+                        )
+                        report_text = cls._extract_response_text(resp)
+                    else:
+                        raise RuntimeError("Vision client lacks supported multimodal generation interface")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            err_msg = (
+                f'<vision_specialist_unavailable source="{sources_label}">\n'
+                f"Active model is text-only and Vision Specialist fallback could not analyze image(s): {exc}. "
+                "Do NOT fabricate visual observations; rely strictly on structured chart/indicator metadata or ask the user to select a vision model.\n"
+                "</vision_specialist_unavailable>"
+            )
+            active_surface.append_event(
+                event_type="user/message",
+                message={"role": "user", "content": err_msg},
+                surface_op="append",
+            )
+            return err_msg
+
+        if not report_text:
+            report_text = "No visual observations returned by Vision Specialist."
+        sanitized = PromptInjectionScanner.sanitize_or_block(report_text, source="vision_specialist_fallback")
+        wrapped = (
+            f'<vision_specialist_report source="{sources_label}" model="{model_label}">\n'
+            f"{sanitized}\n"
+            "</vision_specialist_report>"
+        )
+        active_surface.append_event(
+            event_type="user/message",
+            message={"role": "user", "content": wrapped},
+            surface_op="append",
+        )
+        return wrapped
 
     @staticmethod
     def synthesize_recovery_results(active_surface: Any, recovery: ToolCallRecovery, *, aborted: bool) -> None:

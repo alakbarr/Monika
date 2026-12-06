@@ -7242,8 +7242,11 @@
   - `class ToolOutcomeProcessor`: Processes executed tool outcomes onto SessionSurface and updates dynamic tool registries.
     - `handle_dynamic_tool_load(harness: Any, outcome: ToolCallOutcome, active_surface: Any, ...) -> Optional[str]`
     - `process_and_append_tool_outcomes(harness: Any) -> Tuple[int, int]` - *Process tool outcomes, append tool/result events, and forward multimodal image blocks.*
+    - `async flush_pending_vision_fallback(harness: Any) -> Optional[str]` - *Delegate queued images to a vision-capable specialist when active chat model is text-only.*
     - `synthesize_recovery_results(active_surface: Any, recovery: ToolCallRecovery) -> None`
     - `evaluate_stall_and_completion(harness: Any, ctx: Any, outcomes: List[ToolCallOutcome], ...) -> Optional[Tuple[str, Optional[str], str, bool]]` - *Evaluate StallGuard, elastic turns, prefetch turn refund, and mandatory completion.*
+- **Top-Level Functions**:
+  - `client_supports_vision(client: Any, settings: Optional[Dict[str, Any]]) -> bool`: Return True if a specific LLM client/model supports multimodal image attachments.
 
 #### `tool_repair.py` - *Tool name repair, argument JSON/XML recovery, canonical hashing, and diagnostic feedback.*
 - **Path**: [`src/monika/application/agent/harness/tool_repair.py`](src/monika/application/agent/harness/tool_repair.py)
@@ -10029,6 +10032,7 @@
   - `class ChartVisionInput(BaseModel)`: Schema for technical chart visual analysis.
   - `class VisionImageProcessor`: Guards and optimizes visual payloads for multimodal LLM ingestion.
     - `clamp_image_to_budget(raw_bytes: bytes) -> Tuple[bytes, str]` - *Compresses and resizes image to conform to 256 KB limit and max 1024x1024 dimensions.*
+    - `clamp_hd_chart_to_budget(raw_bytes: bytes) -> Tuple[bytes, str]` - *Optimize chart PNG up to 1600px / <= 1 MB keeping crisp candle wicks and text labels.*
     - `check_repeat_refusal(image_bytes: bytes) -> Optional[Dict[str, Any]]` - *Checks if an identical image was processed recently to prevent repeat hallucinations.*
     - `record_processed_image(image_bytes: bytes, analysis_result: Dict[str, Any]) -> None` - *Records processed image digest in session cache.*
 - **Top-Level Functions**:

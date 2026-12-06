@@ -143,6 +143,8 @@ RESEARCH_TOOLSET: Set[str] = {
     "search_academic",
     "chart_vision_analyze",
     "capture_mt5_chart_screenshot",
+    "inspect_user_chart",
+    "manage_chart_drawings",
     "capture_terminal_screenshot",
     "browser",
     "browser_session_navigate",

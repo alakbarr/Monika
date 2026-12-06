@@ -64,6 +64,8 @@ def generate_configured_workspace_chart(
     structure_breaks: Optional[list[dict]] = None,
     volume_profile: Optional[dict] = None,
     timesfm_cone: Optional[dict] = None,
+    drawings: Optional[list[dict[str, Any]]] = None,
+    hd_profile: bool = False,
     save_to_disk: bool = False,
 ) -> tuple[io.BytesIO, Optional[str]]:
     """
@@ -339,7 +341,7 @@ def generate_configured_workspace_chart(
         "type": "candle",
         "style": DARK_STYLE,
         "volume": False,
-        "figsize": (11, fig_h),
+        "figsize": (12.8, max(7.2, fig_h + 1.2)) if hd_profile else (11, fig_h),
         "returnfig": True,
     }
     if add_plots:
@@ -408,6 +410,8 @@ def generate_configured_workspace_chart(
         if val:
             main_ax.axhline(float(val), color="#42a5f5", linestyle=":", linewidth=1.1, alpha=0.8, label="VAL")
 
+    drawings_count = _render_user_drawings(main_ax, df, drawings) if drawings else 0
+
     if overlays.get("timesfm_cone", True) and timesfm_cone and isinstance(timesfm_cone, dict):
         q10 = timesfm_cone.get("q10", [])
         q50 = timesfm_cone.get("q50", [])
@@ -469,16 +473,22 @@ def generate_configured_workspace_chart(
     preset_label = str(cfg.get("preset_id", "custom")).upper()
     ov_str = ", ".join(active_overlays) if active_overlays else "None"
     osc_str = ", ".join(active_oscillators) if active_oscillators else "None"
+    draw_str = f"  |  Drawings: {drawings_count}" if drawings_count > 0 else ""
 
     title_text = (
         f"{symbol}  •  {timeframe}  [{preset_label}]  ({len(df)} candles)\n"
-        f"Overlays: {ov_str}  |  Oscillators: {osc_str}"
+        f"Overlays: {ov_str}  |  Oscillators: {osc_str}{draw_str}"
     )
     fig.suptitle(title_text, color="#ffffff", fontsize=9, fontweight="bold", y=0.985)
 
+    render_dpi = 145 if hd_profile else 120
     buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=120, bbox_inches="tight", facecolor=fig.get_facecolor())
+    fig.savefig(buf, format="png", dpi=render_dpi, bbox_inches="tight", facecolor=fig.get_facecolor())
     buf.seek(0)
+    if hd_profile and buf.getbuffer().nbytes > 1024 * 1024:
+        buf = io.BytesIO()
+        fig.savefig(buf, format="png", dpi=115, bbox_inches="tight", facecolor=fig.get_facecolor())
+        buf.seek(0)
 
     saved_path = None
     if save_to_disk:
@@ -503,6 +513,8 @@ async def generate_configured_workspace_chart_async(
     structure_breaks: Optional[list[dict]] = None,
     volume_profile: Optional[dict] = None,
     timesfm_cone: Optional[dict] = None,
+    drawings: Optional[list[dict[str, Any]]] = None,
+    hd_profile: bool = False,
     save_to_disk: bool = False,
 ) -> tuple[io.BytesIO, Optional[str]]:
     """Async wrapper non-blocking running workspace chart generation in a worker thread."""
@@ -517,5 +529,116 @@ async def generate_configured_workspace_chart_async(
         structure_breaks=structure_breaks,
         volume_profile=volume_profile,
         timesfm_cone=timesfm_cone,
+        drawings=drawings,
+        hd_profile=hd_profile,
         save_to_disk=save_to_disk,
     )
+
+
+def _resolve_drawing_x(df: pd.DataFrame, raw_time: Any) -> float:
+    """Resolve drawing timestamp or numeric index onto [0, len(df)-1] axis coordinate."""
+    n = len(df)
+    if n <= 1:
+        return 0.0
+    try:
+        if isinstance(raw_time, (int, float)):
+            val = float(raw_time)
+            if 0.0 <= val <= float(n - 1):
+                return val
+            ts = pd.to_datetime(val, unit="s", utc=True)
+        else:
+            ts = pd.to_datetime(raw_time, utc=True)
+        idx_dt = pd.to_datetime(df.index, utc=True)
+        diffs = np.abs((idx_dt - ts).total_seconds().to_numpy(dtype=float))
+        return float(int(np.argmin(diffs)))
+    except Exception:
+        return float(max(0, n - 1))
+
+
+def _render_user_drawings(main_ax: Any, df: pd.DataFrame, drawings: list[dict[str, Any]]) -> int:
+    """Composite persisted user drawings (horizontal, trendline, ray, rect, fib, text) onto main axis."""
+    rendered = 0
+    x_right = max(1.0, float(len(df) - 0.5))
+    fib_ratios = (0.0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0)
+
+    for dr in drawings:
+        if not isinstance(dr, dict):
+            continue
+        dtype = str(dr.get("drawing_type") or "").strip().lower()
+        points = dr.get("points")
+        if not isinstance(points, list) or not points:
+            continue
+        raw_style = dr.get("style")
+        style: dict[str, Any] = raw_style if isinstance(raw_style, dict) else {}
+        color = str(style.get("color") or "#38bdf8")
+        try:
+            lw = max(0.8, min(5.0, float(style.get("lineWidth") or style.get("width") or 1.6)))
+        except ValueError, TypeError:
+            lw = 1.6
+        label = str(dr.get("label") or "").strip()
+
+        coords: list[tuple[float, float]] = []
+        for pt in points:
+            if not isinstance(pt, dict) or pt.get("price") is None:
+                continue
+            try:
+                price_f = float(pt["price"])
+            except ValueError, TypeError:
+                continue
+            coords.append((_resolve_drawing_x(df, pt.get("time")), price_f))
+        if not coords:
+            continue
+
+        x1, y1 = coords[0]
+        if dtype == "horizontal":
+            main_ax.axhline(y1, color=color, linestyle="--", linewidth=lw, alpha=0.9)
+            if label:
+                main_ax.text(0.5, y1, f" {label}", color=color, fontsize=7.5, va="bottom")
+            rendered += 1
+        elif dtype == "text":
+            main_ax.scatter([x1], [y1], color=color, s=22, zorder=6)
+            main_ax.text(x1, y1, f" {label or 'Note'}", color=color, fontsize=8, fontweight="bold", va="bottom")
+            rendered += 1
+        elif dtype == "trendline" and len(coords) >= 2:
+            x2, y2 = coords[1]
+            main_ax.plot([x1, x2], [y1, y2], color=color, linewidth=lw, alpha=0.95)
+            if label:
+                main_ax.text((x1 + x2) / 2.0, (y1 + y2) / 2.0, f" {label}", color=color, fontsize=7.5)
+            rendered += 1
+        elif dtype == "ray" and len(coords) >= 2:
+            x2, y2 = coords[1]
+            dx = x2 - x1
+            if abs(dx) < 1e-6:
+                main_ax.plot([x1, x_right], [y1, y2], color=color, linestyle="-.", linewidth=lw, alpha=0.9)
+            else:
+                y_edge = y1 + (y2 - y1) * ((x_right - x1) / dx)
+                main_ax.plot([x1, x_right], [y1, y_edge], color=color, linestyle="-.", linewidth=lw, alpha=0.9)
+            if label:
+                main_ax.text(x2, y2, f" {label}", color=color, fontsize=7.5)
+            rendered += 1
+        elif dtype == "rect" and len(coords) >= 2:
+            x2, y2 = coords[1]
+            rect_patch = patches.Rectangle(
+                (min(x1, x2), min(y1, y2)),
+                max(0.5, abs(x2 - x1)),
+                max(1e-6, abs(y2 - y1)),
+                linewidth=lw,
+                edgecolor=color,
+                facecolor=color,
+                alpha=0.18,
+            )
+            main_ax.add_patch(rect_patch)
+            if label:
+                main_ax.text(min(x1, x2), max(y1, y2), f" {label}", color=color, fontsize=7.5, va="bottom")
+            rendered += 1
+        elif dtype == "fib" and len(coords) >= 2:
+            x2, y2 = coords[1]
+            span = y1 - y2
+            x_start = min(x1, x2)
+            for ratio in fib_ratios:
+                lvl = y2 + span * ratio
+                main_ax.plot([x_start, x_right], [lvl, lvl], color=color, linestyle=":", linewidth=1.0, alpha=0.8)
+                main_ax.text(x_start, lvl, f" {ratio:.3f} ({lvl:.2f})", color=color, fontsize=7, va="bottom")
+            rendered += 1
+
+    return rendered

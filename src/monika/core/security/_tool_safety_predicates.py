@@ -134,6 +134,7 @@ AUTONOMOUS_CRON_BLOCKED_TOOLS: FrozenSet[str] = frozenset(
         "create_skill",
         "skill_manage",
         "bind_skill_to_agents",
+        "manage_chart_drawings",
         "backup_database",
         "export_trades_to_excel",
         "generate_docx_report",
@@ -243,6 +244,7 @@ _EXTERNAL_MCP_HARD_DENY_EXACT: FrozenSet[str] = frozenset(
         "create_skill",
         "skill_manage",
         "bind_skill_to_agents",
+        "manage_chart_drawings",
         "update_config_parameter",
         "switch_agent_model",
         "restart_mt5_service",
@@ -385,6 +387,7 @@ def resolve_tool_capability(
             "generate_pptx_deck",
             "generate_tearsheet_report",
             "export_dataset_file",
+            "manage_chart_drawings",
         }
         or clean.startswith("terminal_interactive")
         or (

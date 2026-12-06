@@ -3520,6 +3520,7 @@ Monika/
 │   │   │   │   ├── test_event_probability_stress.py
 │   │   │   │   ├── test_loader.py
 │   │   │   │   ├── test_monika_standalone_skills.py
+│   │   │   │   ├── test_p3b_skill_binding_and_profiles.py
 │   │   │   │   ├── test_playbook_stress_challenge.py
 │   │   │   │   ├── test_progressive_playbook_disclosure.py
 │   │   │   │   ├── test_runtime_storage_separation.py
@@ -4384,4 +4385,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 452 | **Total Tracked Files**: 3901
+**Total Tracked Directories**: 452 | **Total Tracked Files**: 3902

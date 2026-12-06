@@ -123,6 +123,8 @@ class ProgressiveToolRegistry:
             "get_daily_range_context",
             "get_optimal_intraday_levels",
             "get_chart",
+            "inspect_user_chart",
+            "manage_chart_drawings",
             "get_market_quote",
             "get_timesfm_forecast",
             "get_market_regime",

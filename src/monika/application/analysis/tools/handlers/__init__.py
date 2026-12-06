@@ -41,6 +41,7 @@ from monika.application.analysis.tools.handlers import (
     trade_intel,
     trading_tools,
     ui_control_tools,
+    user_chart_review_tools,
     verified_snapshot,
 )
 
@@ -77,4 +78,5 @@ __all__ = [
     "runtime_introspection_tools",
     "strategy_lab_tools",
     "ui_control_tools",
+    "user_chart_review_tools",
 ]

@@ -70,6 +70,8 @@ INTENT_PRIMARY_TOOLS: Dict[str, tuple[str, ...]] = {
     "cua_desktop": ("computer_use", "browser_session_navigate", "capture_terminal_screenshot"),
     "chart_visual_review": (
         "chart_vision_analyze",
+        "inspect_user_chart",
+        "manage_chart_drawings",
         "capture_mt5_chart_screenshot",
         "get_mt5_chart_objects",
         "plot_price_chart",
@@ -299,7 +301,16 @@ def _extract_mission_strategy_mt5_anchors(q_clean: str) -> List[str]:
     if re.search(r"\b(skill|elliott\s+wave|sambungkan\s+skill|buat\s+skill)\b", q_clean, re.I):
         anchors.extend(["skills_list", "skill_view", "create_skill", "skill_manage", "bind_skill_to_agents"])
     if re.search(r"\b(screenshot\s+chart|drawing|indikator\s+di\s+chart|review\s+chart|chart_vision)\b", q_clean, re.I):
-        anchors.extend(["ui_bridge", "chart_vision_analyze", "capture_mt5_chart_screenshot", "get_mt5_chart_objects"])
+        anchors.extend(
+            [
+                "ui_bridge",
+                "chart_vision_analyze",
+                "inspect_user_chart",
+                "manage_chart_drawings",
+                "capture_mt5_chart_screenshot",
+                "get_mt5_chart_objects",
+            ]
+        )
     if ChatToolPolicy.QUOTE_PRICE_PATTERNS.search(q_clean):
         anchors.append("get_market_quote")
     return anchors

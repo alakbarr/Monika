@@ -705,6 +705,11 @@ class ToolDispatchCoordinator:
                 tool_calls_made=ctx.tool_calls_made,
                 escalation_steps=ctx.escalation_steps,
             )
+            await ToolOutcomeProcessor.flush_pending_vision_fallback(
+                harness,
+                active_surface=ctx.active_surface,
+                user_query=str(getattr(ctx, "task_prompt", "") or ""),
+            )
 
             stall_verdict = ToolOutcomeProcessor.evaluate_stall_and_completion(harness, ctx, outcomes, mandatory_tool)
             if stall_verdict is not None:

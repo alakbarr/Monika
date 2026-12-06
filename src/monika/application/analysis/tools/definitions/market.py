@@ -693,6 +693,59 @@ PLOT_EQUITY_CURVE_TOOL = _tool(
 )
 
 
+INSPECT_USER_CHART_TOOL = _tool(
+    name="inspect_user_chart",
+    description=(
+        "Inspect user's active web chart canvas with exact workspace indicators, SMC overlays, and persisted "
+        "user chart drawings rendered as a crisp HD PNG (1600px / <= 1 MB) alongside structured coordinates."
+    ),
+    properties={
+        "symbol": {"type": "string", "description": "Trading symbol (e.g. 'XAUUSD', 'EURUSD')."},
+        "timeframe": {"type": "string", "description": "Optional chart timeframe override ('M15', 'H1', 'H4', 'D1')."},
+        "candles": {"type": "integer", "description": "Visible candle count to inspect (default: 120)."},
+        "include_drawings": {"type": "boolean", "description": "Overlay persisted user drawings (default: true)."},
+        "hd": {"type": "boolean", "description": "Use HD 1600px / <= 1 MB PNG profile (default: true)."},
+        "screenshot_path_or_base64": {
+            "type": "string",
+            "description": "Optional user-supplied screenshot path or base64 data URI.",
+        },
+    },
+    required=["symbol"],
+)
+
+
+MANAGE_CHART_DRAWINGS_TOOL = _tool(
+    name="manage_chart_drawings",
+    description=(
+        "List, create, update, or delete persisted user chart drawings (horizontal lines, trendlines, rays, "
+        "rectangles, Fibonacci retracements, or text annotations) for collaborative co-charting and refresh the UI."
+    ),
+    properties={
+        "action": {
+            "type": "string",
+            "enum": ["list", "create", "update", "delete"],
+            "description": "Drawing operation to execute.",
+        },
+        "symbol": {"type": "string", "description": "Trading symbol (e.g. 'XAUUSD', 'EURUSD')."},
+        "timeframe": {"type": "string", "description": "Chart timeframe ('M15', 'H1', 'H4', 'D1')."},
+        "drawing_id": {"type": "string", "description": "Target drawing ID for 'update' or 'delete'."},
+        "drawing_type": {
+            "type": "string",
+            "enum": ["trendline", "horizontal", "ray", "rect", "fib", "text"],
+            "description": "Drawing primitive type when action='create'.",
+        },
+        "points": {
+            "type": "array",
+            "items": {"type": "object"},
+            "description": "Anchor points array of {'time': epoch_or_iso, 'price': float}.",
+        },
+        "style": {"type": "object", "description": "Optional drawing style ({'color': '#38bdf8', 'lineWidth': 2})."},
+        "label": {"type": "string", "description": "Optional text label/annotation."},
+    },
+    required=["action", "symbol"],
+)
+
+
 __all__ = [
     "GET_MARKET_SESSION",
     "GET_PRICE_HISTORY",
@@ -735,4 +788,6 @@ __all__ = [
     "GET_MT5_CHART_OBJECTS_TOOL",
     "CAPTURE_MT5_CHART_SCREENSHOT_TOOL",
     "PLOT_EQUITY_CURVE_TOOL",
+    "INSPECT_USER_CHART_TOOL",
+    "MANAGE_CHART_DRAWINGS_TOOL",
 ]

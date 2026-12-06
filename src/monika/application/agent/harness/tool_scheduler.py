@@ -89,9 +89,11 @@ _VISUAL_FILE_TOOL_NAMES = frozenset(
         "chart_vision_analyze",
         "computer_use",
         "get_chart",
+        "inspect_user_chart",
         "plot_price_chart",
     }
 )
+_HD_CHART_TOOL_NAMES = frozenset({"inspect_user_chart"})
 _IMAGE_MIME_BY_SUFFIX = {
     ".png": "image/png",
     ".jpg": "image/jpeg",
@@ -227,21 +229,28 @@ def extract_media_blocks_from_tool_result(
         ):
             p = Path(fpath)
             mime = _IMAGE_MIME_BY_SUFFIX.get(p.suffix.lower())
-            if mime and p.is_file() and p.stat().st_size <= 2_000_000:
+            if mime and p.is_file() and p.stat().st_size <= 5_000_000:
                 raw_bytes = p.read_bytes()
                 if raw_bytes:
-                    if len(raw_bytes) > 256 * 1024:
+                    budget_bytes = 1024 * 1024 if t_low in _HD_CHART_TOOL_NAMES else 256 * 1024
+                    if len(raw_bytes) > budget_bytes:
                         try:
-                            from monika.application.analysis.tools.domain.multimodal_tools import VisionImageProcessor
+                            from monika.application.analysis.tools.domain.multimodal_tools import (
+                                VisionImageProcessor,
+                            )
 
-                            clamped, clamped_mime = VisionImageProcessor.clamp_image_to_budget(raw_bytes)
+                            clamped, clamped_mime = (
+                                VisionImageProcessor.clamp_hd_chart_to_budget(raw_bytes)
+                                if t_low in _HD_CHART_TOOL_NAMES
+                                else VisionImageProcessor.clamp_image_to_budget(raw_bytes)
+                            )
                             raw_bytes = clamped
                             if clamped_mime and clamped_mime != "application/octet-stream":
                                 mime = clamped_mime
-                        except Exception:
+                        except Exception as exc:
                             import logging as _logging
 
-                            _logging.getLogger("monika.suppressed").debug("suppressed")
+                            _logging.getLogger("monika.suppressed").debug(f"Visual clamp skipped: {exc}")
                     media_blocks.append(
                         {
                             "type": "image",
