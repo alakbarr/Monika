@@ -1204,11 +1204,12 @@
 - **Top-Level Functions**:
   - `to_positive_decimal(value: Any) -> Decimal | None`: Parse a finite strictly positive Decimal from scalar input; fail closed on bool/NaN/<=0.
   - `to_non_negative_decimal(value: Any) -> Decimal | None`: Parse a finite non-negative Decimal; fail closed on bool/NaN/<0.
+  - `compute_bayesian_live_win_prob(prior_prob: Any) -> Decimal`: Compute Beta-Binomial posterior win probability using pure Decimal arithmetic; fail closed on invalid args.
   - `lookup_server_win_prob(asset_class: str | None, archetype_id: str | None) -> Decimal | None`: Return server-derived calibrated win probability for ``(asset_class, archetype_id)``.
-  - `resolve_effective_min_rr(settings: dict[str, Any] | None) -> Decimal`: Resolve effective minimum R:R ratio as Decimal (global default 1.50; scoped override only for whitelist).
+  - `resolve_effective_min_rr(settings: dict[str, Any] | None) -> Decimal`: Resolve effective minimum R:R ratio as Decimal (reverts to global 1.50 on Bayesian live EV decay).
   - `resolve_effective_min_rr_float(settings: dict[str, Any] | None) -> float`: Float convenience wrapper around :func:`resolve_effective_min_rr`.
   - `validate_spread_to_tp_ratio() -> tuple[bool, str]`: Fail-closed check enforcing ``spread_cost / tp_distance <= max_ratio``.
-  - `validate_ev_positive_rr() -> tuple[bool, str]`: Fail-closed validation of strategy-scoped EV-positive R:R contract.
+  - `validate_ev_positive_rr() -> tuple[bool, str]`: Fail-closed validation of strategy-scoped EV-positive R:R contract with Bayesian live decay.
 
 #### `quant_scorecard.py` - *Explicit, persisted scorecard for quantitative (non-LLM) trade proposals.*
 - **Path**: [`src/monika/core/risk/quant_scorecard.py`](src/monika/core/risk/quant_scorecard.py)
@@ -2065,6 +2066,14 @@
   - `compute_obv(close: pd.Series, volume: pd.Series) -> pd.Series`: Computes On-Balance Volume (OBV).
   - `compute_cvd_series(open_: pd.Series, high: pd.Series, low: pd.Series, ...) -> pd.Series`: Computes Cumulative Volume Delta (CVD) via intrabar Close Location Value (CLV).
 
+#### `_custom_indicator_ast.py` - *AST/symtable static sandbox and fresh-namespace executor for custom indicators.*
+- **Path**: [`src/monika/domain/indicators/_custom_indicator_ast.py`](src/monika/domain/indicators/_custom_indicator_ast.py)
+- **Top-Level Functions**:
+  - `validate_custom_indicator_ast(code_str: str) -> tuple[bool, str]`: Validate custom indicator Python source against AST security and causal syntax rules.
+  - `normalize_ohlcv_frame(df: pd.DataFrame) -> pd.DataFrame`: Normalize column casing and return a clean finite OHLCV float64 DataFrame copy.
+  - `normalize_indicator_output(raw_output: Any, expected_len: int) -> dict[str, np.ndarray]`: Validate and coerce indicator output into named float64 vectors matching `expected_len`.
+  - `execute_custom_indicator_fresh(code_str: str, df: pd.DataFrame) -> dict[str, np.ndarray]`: Execute validated custom indicator code inside an isolated fresh namespace per call.
+
 #### `candlestick_patterns.py` - *Algorithmic Candlestick Pattern Detection Engine with causal trailing trend context.*
 - **Path**: [`src/monika/domain/indicators/candlestick_patterns.py`](src/monika/domain/indicators/candlestick_patterns.py)
 - **Top-Level Functions**:
@@ -2104,6 +2113,18 @@
   - `adf_test_approx(series: np.ndarray, max_lags: int) -> Tuple[float, float, dict[str, float]]`: Augmented Dickey-Fuller test with constant drift and `max_lags` lagged dy terms.
   - `fit_ornstein_uhlenbeck(spread: np.ndarray, dt: float) -> Tuple[float, float, float]`: Fits discrete AR(1) specification of continuous Ornstein-Uhlenbeck process:
   - `analyze_pairs_cointegration(series_y: Any, series_x: Any, max_lags: int) -> CointegrationResult`: Performs Engle-Granger two-step cointegration test between series Y and X:
+
+#### `custom_indicator_validator.py` - *Custom Indicator Quantitative Fortress (Dual Invariance & Statistical Honesty).*
+- **Path**: [`src/monika/domain/indicators/custom_indicator_validator.py`](src/monika/domain/indicators/custom_indicator_validator.py)
+- **Classes**:
+  - `class DualInvarianceResult`: Result of Dual Invariance (truncation + future shock) and determinism verification.
+  - `class QuantFortressReport`: Complete verification scorecard for custom indicators.
+    - `to_dict() -> dict[str, Any]`
+- **Top-Level Functions**:
+  - `verify_dual_invariance(code_str: str, df: pd.DataFrame) -> DualInvarianceResult`: Prove strict causality, determinism, and [0,1] bounds via Dual Invariance checks.
+  - `wilson_lower_bound(wins: int, n: int, z: float) -> float`: Compute exact 95% Wilson score confidence interval lower bound; fail-closed 0.0 if n <= 0.
+  - `compute_brier_and_ece(probs: Sequence[float] | np.ndarray, outcomes: Sequence[float] | np.ndarray) -> tuple[float, float]`: Compute Brier Score and Expected Calibration Error across binary outcomes.
+  - `evaluate_custom_indicator_quant_fortress(code_str: str, df: pd.DataFrame) -> QuantFortressReport`: Run AST + Dual Invariance + 3-Way Split + Walk-Forward + Wilson CI + Brier + Honest Feasibility Stop.
 
 #### `factor_primitives.py` - *Factor Primitives Facade.*
 - **Path**: [`src/monika/domain/indicators/factor_primitives.py`](src/monika/domain/indicators/factor_primitives.py)
@@ -4415,6 +4436,17 @@
     - `async get_latest_ohlcv_timestamp(symbol: str, timeframe: str) -> Optional[datetime]` - *Return latest OHLCV timestamp <= `as_of` for `(symbol, timeframe)`.*
     - `async get_latest_indicator_timestamp(symbol: str, timeframe: str) -> Optional[datetime]` - *Return latest TechnicalIndicator timestamp <= `as_of` for `(symbol, timeframe)`.*
     - `async get_macro_freshness_timestamps() -> MacroFreshnessTimestamps` - *Return latest timestamps across news, economic calendar, VIX, yield, DXY, COT, and FedWatch.*
+
+#### `custom_indicator_store_port.py` - *Typed Domain Persistence Port for Custom Indicators Registry.*
+- **Path**: [`src/monika/domain/ports/custom_indicator_store_port.py`](src/monika/domain/ports/custom_indicator_store_port.py)
+- **Classes**:
+  - `class CustomIndicatorStorePort(Protocol)`: Typed store port for persisted validated Custom Indicators and MQL5 templates.
+    - `async list_indicators() -> list[dict[str, object]]`
+    - `async get_indicator(indicator_id: str) -> Optional[dict[str, object]]`
+    - `async get_indicator_by_slug(slug: str) -> Optional[dict[str, object]]`
+    - `async create_indicator(payload: Mapping[str, object]) -> dict[str, object]`
+    - `async update_indicator(indicator_id: str, payload: Mapping[str, object]) -> Optional[dict[str, object]]`
+    - `async delete_indicator(indicator_id: str) -> bool`
 
 #### `delivery_ledger_port.py`
 - **Path**: [`src/monika/domain/ports/delivery_ledger_port.py`](src/monika/domain/ports/delivery_ledger_port.py)
@@ -7361,7 +7393,7 @@
   - `class TurnFailureDiagnosticBuilder`: Factory methods constructing TurnFailureDiagnostic objects from runtime failures.
     - `summarize_schema(schema: Optional[Dict[str, object]], focus_fields: Optional[List[str]]) -> str` - *Build a compact human- and LLM-readable summary of required fields, types, and enums.*
     - `from_schema_validation_error(turn_number: int, tool_name: str, tool_input: Optional[Dict[str, object]], ...) -> TurnFailureDiagnostic` - *Create a diagnostic for pre-execution JSON schema validation failures.*
-    - `from_tool_execution_error(turn_number: int, tool_name: str, tool_input: Optional[Dict[str, object]], ...) -> TurnFailureDiagnostic` - *Create a diagnostic for runtime tool execution errors or domain validation rejections.*
+    - `from_tool_execution_error(turn_number: int, tool_name: str, tool_input: Optional[Dict[str, object]], ...) -> TurnFailureDiagnostic` - *Create a diagnostic for runtime tool execution errors via the 10-class remediation playbook.*
     - `from_guardrail_verdict(turn_number: int, tool_name: str, guard_name: str, ...) -> TurnFailureDiagnostic` - *Create a diagnostic when a tool call is blocked or suppressed by ToolGuardrailController.*
     - `from_stop_gate_rejection(turn_number: int, gate_name: str, reason: str, ...) -> TurnFailureDiagnostic` - *Create a diagnostic when a turn attempts to finish but is blocked by a stop gate.*
     - `from_slop_rejection(turn_number: int, violations: List[str], stage_name: str) -> TurnFailureDiagnostic` - *Create a diagnostic when final text or submission violates the Anti-Slop Quality Gate.*
@@ -9528,6 +9560,11 @@
     - `record_denial() -> bool` - *Record a denial/rejection event. Returns True if breaker just tripped.*
     - `record_success() -> None` - *Reset consecutive denials upon successful action.*
     - `reset() -> None`
+  - `class TransientToolErrorBudget`: Soft per-signature retry budget preventing session lockout during legitimate debugging.
+    - `__init__(max_identical_errors: int)`
+    - `record_error(tool_name: str, args: Optional[Dict[str, Any]]) -> tuple[int, Optional[str]]` - *Record a non-security transient/debug tool failure and emit diagnostic guidance on repeats.*
+    - `count_for(tool_name: str, args: Optional[Dict[str, Any]]) -> int`
+    - `reset() -> None`
   - `class ReadBeforeMutateGuard`: Enforces that existing files must be observed/read before being modified in the current session.
     - `__init__()`
     - `record_read(path: str) -> None` - *Record path read and sync with FilePatchEngine observation tracker.*
@@ -9716,6 +9753,7 @@
   - `class ToolGuardrailController`: Unified Tool Guardrail Controller.
     - `__init__(settings: Optional[Dict[str, Any]])`
     - `record_denial() -> bool` - *Record an external or internal denial/rejection event.*
+    - `record_transient_error(tool_name: str, args: Optional[Dict[str, Any]]) -> tuple[int, Optional[str]]` - *Record a non-security transient execution failure without tripping the security breaker.*
     - `record_success() -> None` - *Record a successful advancing tool execution.*
     - `validate_tool_call(tool_name: str, args: Dict[str, Any], context: Optional[Dict[str, Any]]) -> GuardrailVerdict` - *Validasi menyeluruh panggilan tool sebelum dieksekusi.*
     - `record_tool_call(tool_name: str, args: Dict[str, Any], result: Any) -> None` - *Catat eksekusi tool untuk memperbarui state pembacaan dan penghitungan kuota.*
@@ -9951,6 +9989,14 @@
     - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
   - `async handle_manage_cron(params: CronActionInput, context: Optional[Any]) -> Dict[str, Any]`: Schedules, lists, or removes dynamic recurring cron tasks.
+
+#### `custom_indicator_manager_tool.py` - *Custom Indicator Quantitative Fortress Lifecycle Tool (`manage_custom_indicator`).*
+- **Path**: [`src/monika/application/analysis/tools/domain/custom_indicator_manager_tool.py`](src/monika/application/analysis/tools/domain/custom_indicator_manager_tool.py)
+- **Classes**:
+  - `class ManageCustomIndicatorInput(BaseModel)`: Input schema for Custom Indicator Fortress CRUD, validation & MQL5 export.
+- **Top-Level Functions**:
+  - `async execute_manage_custom_indicator(params: ManageCustomIndicatorInput) -> Dict[str, Any]`: Execute Custom Indicator Fortress lifecycle action.
+  - `async handle_manage_custom_indicator(params: ManageCustomIndicatorInput, context: Optional[Any]) -> str`: List, validate (Dual Invariance + Fortress), CRUD, or export MQL5 for custom indicators.
 
 #### `custom_indicator_tool.py` - *Pure-Compute Custom Technical Indicator Evaluator (`evaluate_custom_indicator`).*
 - **Path**: [`src/monika/application/analysis/tools/domain/custom_indicator_tool.py`](src/monika/application/analysis/tools/domain/custom_indicator_tool.py)
@@ -12099,11 +12145,12 @@
 #### `confidence_calibrator.py`
 - **Path**: [`src/monika/application/calibration/confidence_calibrator.py`](src/monika/application/calibration/confidence_calibrator.py)
 - **Top-Level Functions**:
-  - `fit_platt_scaling(confidences: list[float], outcomes: list[int], max_iter: int) -> tuple[float, float]`: Fits logistic sigmoid parameters A and B using Newton-Raphson method with Platt's bayesian prior.
+  - `fit_platt_scaling(confidences: list[float], outcomes: list[int], max_iter: int) -> tuple[float, float]`: Fit monotonic logit-space Platt scaling parameters A >= 0 and B using damped Newton-Raphson.
   - `fit_isotonic_pav(confidences: list[float], outcomes: list[int]) -> list[dict[str, float]]`: Pool-Adjacent-Violators (PAV) algorithm for non-parametric isotonic regression.
-  - `calibrate_probability(raw_conf: float, platt_params: tuple[float, float] | None, pav_bins: list[dict[str, float]] | None) -> float`: Evaluates calibrated probability from raw model confidence using Platt Scaling or Isotonic PAV.
+  - `calibrate_probability(raw_conf: float, platt_params: tuple[float, float] | None, pav_bins: list[dict[str, float]] | None) -> float`: Evaluate calibrated probability using logit-space Platt Scaling or monotonic linear-interpolated PAV.
+  - `evaluate_oos_brier_gate(confidences: list[float], outcomes: list[int]) -> dict[str, Any]`: Chronological 60/40 out-of-sample Brier check gating calibration activation.
   - `async compute_confidence_calibration(session: Any) -> dict`
-  - `async get_calibrated_confidence(session: Any, raw_conf: float, regime: str | None) -> float`: Reads saved Platt parameters from SystemConfig and returns calibrated probability.
+  - `async get_calibrated_confidence(session: Any, raw_conf: float, regime: str | None) -> float`: Read saved calibration parameters from SystemConfig and fail closed on invalid/unvalidated inputs.
   - `async apply_calibration_correction(session: Any, settings: dict) -> None`
 
 #### `prescreen_calibrator.py`
@@ -13787,6 +13834,12 @@
 #### `__init__.py` - *Monika Application Service Layer.*
 - **Path**: [`src/monika/application/services/__init__.py`](src/monika/application/services/__init__.py)
 
+#### `_custom_indicator_worker.py` - *Isolated subprocess worker for executing user-authored Python custom indicators safely.*
+- **Path**: [`src/monika/application/services/_custom_indicator_worker.py`](src/monika/application/services/_custom_indicator_worker.py)
+- **Top-Level Functions**:
+  - `run_indicator_worker_payload(req: dict[str, Any]) -> dict[str, Any]`: Execute one JSON-deserialized indicator or full Quant Fortress request in-process.
+  - `main() -> int`: Read JSON payload from stdin, evaluate custom indicator, and emit JSON to stdout.
+
 #### `_dashboard_risk_approvals.py` - *Risk overview, correlation matrix, tactical directives, and trade approval operations*
 - **Path**: [`src/monika/application/services/_dashboard_risk_approvals.py`](src/monika/application/services/_dashboard_risk_approvals.py)
 - **Top-Level Functions**:
@@ -13958,6 +14011,31 @@
   - `resolve_settings_ops(runtime_ops: Optional[SettingsRuntimeOpsPort]) -> SettingsRuntimeOpsPort`
   - `as_int(val: object, default: int) -> int`
   - `as_str_list(val: object) -> list[str]`
+
+#### `custom_indicator_sandbox.py` - *Confined subprocess executor for untrusted custom indicator evaluation (timeout + memory cap).*
+- **Path**: [`src/monika/application/services/custom_indicator_sandbox.py`](src/monika/application/services/custom_indicator_sandbox.py)
+- **Top-Level Functions**:
+  - `run_custom_indicator_confined_sync(code_str: str, df: pd.DataFrame) -> dict[str, np.ndarray]`: Validate AST and evaluate custom indicator inside a Win32-Job confined `-I` subprocess.
+  - `run_quant_fortress_confined_sync(code_str: str, df: pd.DataFrame) -> QuantFortressReport`: Run full Dual Invariance & Quant Fortress suite in a single confined `-I` subprocess.
+  - `async run_custom_indicator_confined(code_str: str, df: pd.DataFrame) -> dict[str, np.ndarray]`: Async wrapper running confined custom indicator evaluation off the event loop.
+  - `async run_quant_fortress_confined(code_str: str, df: pd.DataFrame) -> QuantFortressReport`: Async wrapper running full Quant Fortress inside a single confined `-I` subprocess.
+
+#### `custom_indicator_service.py` - *Application service for Custom Indicator Fortress CRUD, MQL5 export, and chart evaluation.*
+- **Path**: [`src/monika/application/services/custom_indicator_service.py`](src/monika/application/services/custom_indicator_service.py)
+- **Classes**:
+  - `class CustomIndicatorService`: Application service orchestrating Custom Indicator Fortress validation, persistence & chart eval.
+    - `async list_indicators() -> list[dict[str, Any]]`
+    - `async get_indicator(indicator_id_or_slug: str) -> Optional[dict[str, Any]]`
+    - `async validate_indicator() -> QuantFortressReport` - *Validate custom indicator AST, confined execution, Dual Invariance, and Statistical Fortress.*
+    - `async create_indicator(payload: Mapping[str, Any]) -> dict[str, Any]` - *Validate security/causality and persist a new Custom Indicator (fail closed on AST/lookahead error).*
+    - `async update_indicator(indicator_id: str, payload: Mapping[str, Any]) -> Optional[dict[str, Any]]` - *Update and re-validate a Custom Indicator if Python source code changes.*
+    - `async delete_indicator(indicator_id: str) -> bool`
+    - `async assert_indicators_strategy_eligible(indicator_refs: Sequence[str]) -> None` - *Fail closed if any custom indicator referenced by a strategy is rejected or in Feasibility Stop.*
+    - `async evaluate_workspace_custom_indicators(df: pd.DataFrame, workspace_config: Mapping[str, Any]) -> tuple[dict[str, list[dict[str, Any]]], dict[str, dict[str, Any]]]` - *Compute active custom indicator series for Chart Workspace rendering.*
+- **Top-Level Functions**:
+  - `normalize_indicator_slug(raw_name_or_slug: str) -> str`: Normalize display name or slug into a safe lowercase snake_case slug.
+  - `normalize_render_mode(raw_mode: object) -> str`: Validate indicator rendering pane mode, defaulting safely to 'oscillator'.
+  - `generate_mql5_indicator_source(item: Mapping[str, Any]) -> str`: Render a deterministic MQL5 (.mq5) indicator scaffold documenting the Fortress scorecard.
 
 #### `custom_strategy_service.py` - *Application service for Custom Strategy Lab CRUD, AST validation, AI drafting, and analytics.*
 - **Path**: [`src/monika/application/services/custom_strategy_service.py`](src/monika/application/services/custom_strategy_service.py)
@@ -16561,6 +16639,11 @@
   - `class BenchmarkRun(Base)`: Stores metadata for an automated LLM benchmark execution.
   - `class BenchmarkResult(Base)`: Stores per-task, per-model benchmark scoring and cost telemetry.
 
+#### `custom_indicators.py` - *ORM model for validated user/agent-authored Custom Technical Indicators (Fase P4-B).*
+- **Path**: [`src/monika/infrastructure/database/domain_models/custom_indicators.py`](src/monika/infrastructure/database/domain_models/custom_indicators.py)
+- **Classes**:
+  - `class CustomIndicator(Base)`: Persisted custom technical indicator with Dual Invariance & statistical fortress scorecard.
+
 #### `custom_strategies.py` - *ORM model for user-defined visual and sandboxed Python strategies (Fase 5).*
 - **Path**: [`src/monika/infrastructure/database/domain_models/custom_strategies.py`](src/monika/infrastructure/database/domain_models/custom_strategies.py)
 - **Classes**:
@@ -16751,6 +16834,12 @@
 - **Top-Level Functions**:
   - `upgrade() -> None`
   - `downgrade() -> None`
+
+#### `0008_custom_indicators.py` - *Add custom_indicators table for Quantitative Fortress & Chart Studio persistence.*
+- **Path**: [`src/monika/infrastructure/database/migrations/versions/0008_custom_indicators.py`](src/monika/infrastructure/database/migrations/versions/0008_custom_indicators.py)
+- **Top-Level Functions**:
+  - `upgrade() -> None`: Create custom_indicators table and indexes idempotently.
+  - `downgrade() -> None`: Drop custom_indicators indexes and table idempotently.
 
 ### Folder: `src/monika/infrastructure/database/repositories` <a id="folder-srcmonikainfrastructuredatabaserepositories"></a>
 
@@ -17117,6 +17206,17 @@
     - `async get_latest_ohlcv_timestamp(symbol: str, timeframe: str) -> Optional[datetime]`
     - `async get_latest_indicator_timestamp(symbol: str, timeframe: str) -> Optional[datetime]`
     - `async get_macro_freshness_timestamps() -> MacroFreshnessTimestamps`
+
+#### `custom_indicator_store_repository.py` - *Concrete SQLAlchemy implementation of `CustomIndicatorStorePort`.*
+- **Path**: [`src/monika/infrastructure/database/repositories/custom_indicator_store_repository.py`](src/monika/infrastructure/database/repositories/custom_indicator_store_repository.py)
+- **Classes**:
+  - `class SqlAlchemyCustomIndicatorRepository(CustomIndicatorStorePort)`: SQLAlchemy CRUD store for custom quantitative indicators.
+    - `async list_indicators() -> list[dict[str, object]]`
+    - `async get_indicator(indicator_id: str) -> Optional[dict[str, object]]`
+    - `async get_indicator_by_slug(slug: str) -> Optional[dict[str, object]]`
+    - `async create_indicator(payload: Mapping[str, object]) -> dict[str, object]`
+    - `async update_indicator(indicator_id: str, payload: Mapping[str, object]) -> Optional[dict[str, object]]`
+    - `async delete_indicator(indicator_id: str) -> bool`
 
 #### `delivery_ledger_repo.py`
 - **Path**: [`src/monika/infrastructure/database/repositories/delivery_ledger_repo.py`](src/monika/infrastructure/database/repositories/delivery_ledger_repo.py)
@@ -20623,6 +20723,17 @@
   - `async ai_draft_custom_strategy(req: StrategyAiDraftRequest, request: Request) -> Any`: Generate an AST-validated strategy draft via strategy_discovery or deterministic template.
   - `async export_visual_strategy_to_python(strategy_id: str, request: Request) -> Any`: Compile a saved visual strategy into editable sandboxed Python code.
   - `async get_backtest_run_analytics(run_id: int, request: Request) -> Any`: Return institutional equity curve, Monte Carlo drawdown quantiles, CSCV PBO, and Quant Tearsheet.
+
+#### `custom_indicators.py`
+- **Path**: [`src/monika/interfaces/dashboard/routes/custom_indicators.py`](src/monika/interfaces/dashboard/routes/custom_indicators.py)
+- **Top-Level Functions**:
+  - `async list_custom_indicators(request: Request, active_only: bool) -> Any`: List persisted user/agent custom quantitative indicators.
+  - `async validate_custom_indicator_code(req: CustomIndicatorValidateRequest, request: Request) -> Any`: Run AST sandbox, Win32-Job confined check, Dual Invariance & statistical Fortress scoring.
+  - `async create_custom_indicator(req: CustomIndicatorUpsertRequest, request: Request) -> Any`: Create and persist a validated custom quantitative indicator.
+  - `async get_custom_indicator(indicator_id: str, request: Request) -> Any`: Fetch a single persisted custom indicator by ID or slug.
+  - `async update_custom_indicator(indicator_id: str, req: CustomIndicatorUpsertRequest, request: Request) -> Any`: Update and re-validate an existing custom indicator.
+  - `async delete_custom_indicator(indicator_id: str, request: Request) -> Any`: Delete a custom indicator by ID.
+  - `async export_custom_indicator_mql5(indicator_id: str, request: Request) -> Any`: Export deterministic MQL5 (.mq5) indicator scaffold documenting the Quantitative Fortress scorecard.
 
 #### `intelligence.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/intelligence.py`](src/monika/interfaces/dashboard/routes/intelligence.py)

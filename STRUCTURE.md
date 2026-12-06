@@ -380,6 +380,7 @@ Monika/
 │       │   │   │   │   ├── code_search_tool.py
 │       │   │   │   │   ├── computer_use_tool.py
 │       │   │   │   │   ├── cron_tool.py
+│       │   │   │   │   ├── custom_indicator_manager_tool.py
 │       │   │   │   │   ├── custom_indicator_tool.py
 │       │   │   │   │   ├── delegate_tool.py
 │       │   │   │   │   ├── deliverables_tool.py
@@ -912,6 +913,7 @@ Monika/
 │       │   │   │   ├── presets.py
 │       │   │   │   └── serializer.py
 │       │   │   ├── __init__.py
+│       │   │   ├── _custom_indicator_worker.py
 │       │   │   ├── _dashboard_risk_approvals.py
 │       │   │   ├── acp_service.py
 │       │   │   ├── agent_interrupt_registry.py
@@ -924,6 +926,8 @@ Monika/
 │       │   │   ├── cli_runtime_service.py
 │       │   │   ├── config_management_service.py
 │       │   │   ├── cookie_vault_service.py
+│       │   │   ├── custom_indicator_sandbox.py
+│       │   │   ├── custom_indicator_service.py
 │       │   │   ├── custom_strategy_service.py
 │       │   │   ├── dashboard_analysis_service.py
 │       │   │   ├── dashboard_query_service.py
@@ -1534,10 +1538,12 @@ Monika/
 │       │   │   │   └── swings.py
 │       │   │   ├── __init__.py
 │       │   │   ├── _classic_extended.py
+│       │   │   ├── _custom_indicator_ast.py
 │       │   │   ├── candlestick_patterns.py
 │       │   │   ├── chart_patterns.py
 │       │   │   ├── classic.py
 │       │   │   ├── cointegration.py
+│       │   │   ├── custom_indicator_validator.py
 │       │   │   ├── factor_primitives.py
 │       │   │   ├── microstructure.py
 │       │   │   ├── order_flow.py
@@ -1582,6 +1588,7 @@ Monika/
 │       │   │   ├── brief_data_hub_port.py
 │       │   │   ├── broker_gateway_port.py
 │       │   │   ├── calibration_validation_store_port.py
+│       │   │   ├── custom_indicator_store_port.py
 │       │   │   ├── delivery_ledger_port.py
 │       │   │   ├── diagnostics_runtime_port.py
 │       │   │   ├── execution.py
@@ -1847,6 +1854,7 @@ Monika/
 │       │   │   │   ├── analysis.py
 │       │   │   │   ├── base.py
 │       │   │   │   ├── benchmark.py
+│       │   │   │   ├── custom_indicators.py
 │       │   │   │   ├── custom_strategies.py
 │       │   │   │   ├── market.py
 │       │   │   │   ├── memory.py
@@ -1864,6 +1872,7 @@ Monika/
 │       │   │   │   │   ├── 0005_news_full_content_and_twitter_meta.py
 │       │   │   │   │   ├── 0006_chart_drawings_and_pending_orders.py
 │       │   │   │   │   ├── 0007_custom_strategies.py
+│       │   │   │   │   ├── 0008_custom_indicators.py
 │       │   │   │   │   └── __init__.py
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── env.py
@@ -1896,6 +1905,7 @@ Monika/
 │       │   │   │   ├── benchmark_repository.py
 │       │   │   │   ├── brief_data_hub_repository.py
 │       │   │   │   ├── calibration_validation_repository.py
+│       │   │   │   ├── custom_indicator_store_repository.py
 │       │   │   │   ├── delivery_ledger_repo.py
 │       │   │   │   ├── execution_order_store_repository.py
 │       │   │   │   ├── execution_sync_store_repository.py
@@ -2283,6 +2293,7 @@ Monika/
 │       │   │   │   ├── config_redaction.py
 │       │   │   │   ├── credentials.py
 │       │   │   │   ├── custom_backtest.py
+│       │   │   │   ├── custom_indicators.py
 │       │   │   │   ├── intelligence.py
 │       │   │   │   ├── mcp_clients.py
 │       │   │   │   ├── mcp_server.py
@@ -2414,6 +2425,7 @@ Monika/
 │   │   │   │   │   ├── ChartPaneControlsBar.tsx
 │   │   │   │   │   ├── ChartStatusBar.tsx
 │   │   │   │   │   ├── chartUtils.ts
+│   │   │   │   │   ├── renderCustomIndicatorSeries.ts
 │   │   │   │   │   ├── renderOscillatorPanes.ts
 │   │   │   │   │   ├── renderOverlaySeries.ts
 │   │   │   │   │   ├── renderPriceLines.ts
@@ -2426,6 +2438,7 @@ Monika/
 │   │   │   │   │   └── useChartDrawings.ts
 │   │   │   │   ├── indicator_studio/
 │   │   │   │   │   └── tabs/
+│   │   │   │   │       ├── CustomIndicatorsTab.tsx
 │   │   │   │   │       ├── ExecutionTab.tsx
 │   │   │   │   │       ├── OscillatorsTab.tsx
 │   │   │   │   │       ├── OverlaysSecondaryRows.tsx
@@ -3510,6 +3523,7 @@ Monika/
 │   │   │   │   ├── test_fase2b_agents_memories_skills.py
 │   │   │   │   ├── test_fase3_brief_data_hub.py
 │   │   │   │   ├── test_order_flow_engine.py
+│   │   │   │   ├── test_p4b_custom_indicator_service_and_api.py
 │   │   │   │   ├── test_performance_and_vectorization.py
 │   │   │   │   ├── test_portfolio_service.py
 │   │   │   │   ├── test_services_dashboard_and_queries_full_coverage.py
@@ -3695,6 +3709,7 @@ Monika/
 │   │   │   │   ├── test_alpha_catalog_integrity.py
 │   │   │   │   ├── test_alpha_zoo_academic_primitives_full_coverage.py
 │   │   │   │   ├── test_causality_no_lookahead.py
+│   │   │   │   ├── test_custom_indicator_quant_fortress.py
 │   │   │   │   ├── test_domain_indicators_full_coverage.py
 │   │   │   │   ├── test_factor_primitives.py
 │   │   │   │   ├── test_factor_primitives_polars.py
@@ -4394,4 +4409,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 452 | **Total Tracked Files**: 3911
+**Total Tracked Directories**: 452 | **Total Tracked Files**: 3926
