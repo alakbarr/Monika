@@ -12,13 +12,6 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 
-from monika.application.analysis.tools.domain.document_parser import (
-    MAX_DOCUMENT_BYTES,
-    PARSE_TIMEOUT_SECONDS,
-    SUPPORTED_DOC_EXTENSIONS,
-    normalize_document_extension,
-    store_validated_document_upload,
-)
 from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
 from monika.interfaces.dashboard.schemas import UploadRefResponse
 
@@ -40,7 +33,9 @@ def _get_store_validated_upload() -> Any:
 def _get_store_validated_document() -> Any:
     if store_validated_document is not None:
         return store_validated_document
-    return store_validated_document_upload
+    from monika.application.analysis.tools.domain.document_parser import store_validated_document_upload as _impl
+
+    return _impl
 
 
 uploads_router = APIRouter(
@@ -76,6 +71,13 @@ async def upload_image(
     raw_bytes = b"".join(chunks)
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+
+    from monika.application.analysis.tools.domain.document_parser import (
+        MAX_DOCUMENT_BYTES,
+        PARSE_TIMEOUT_SECONDS,
+        SUPPORTED_DOC_EXTENSIONS,
+        normalize_document_extension,
+    )
 
     filename = str(getattr(file, "filename", None) or "upload")
     content_type = getattr(file, "content_type", None)

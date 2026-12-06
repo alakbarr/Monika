@@ -6,6 +6,7 @@ import asyncio
 import json
 import sys
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -510,12 +511,17 @@ async def test_academic_search_parallel_multisource_dedup_and_failures(monkeypat
         assert (await client._search_semantic_scholar("q", 2))["success"] is False
 
         # Exception inside asyncio.gather element + CancelledError propagation
-        with (
-            patch.object(client, "_search_arxiv", AsyncMock(side_effect=RuntimeError("boom"))),
-            patch.object(client, "_search_semantic_scholar", AsyncMock(return_value={"success": True, "papers": []})),
-        ):
-            res_ex = await client.search_papers("q", sources=["arxiv", "semanticscholar"])
-            assert res_ex["success"] is True and "arxiv" in res_ex["partial_errors"]
+        class _FailingArxivClient(academic_search.AcademicSearchClient):
+            async def _search_arxiv(
+                self, clean_query: str, max_results: int, *, categories: Any = None
+            ) -> dict[str, Any]:
+                raise RuntimeError("boom")
+
+            async def _search_semantic_scholar(self, clean_query: str, max_results: int) -> dict[str, Any]:
+                return {"success": True, "papers": []}
+
+        res_ex = await _FailingArxivClient().search_papers("q", sources=["arxiv", "semanticscholar"])
+        assert res_ex["success"] is True and "arxiv" in res_ex["partial_errors"]
 
         # Deduplicate enrichment when second paper supplies pdf_url / open_access_pdf / doi missing on first
         deduped = client._deduplicate_papers(
@@ -553,9 +559,14 @@ async def test_academic_search_parallel_multisource_dedup_and_failures(monkeypat
         assert (await client._search_semantic_scholar("q", 1))["papers"] == []
 
         # CancelledError propagation in each source + search_papers gather
-        with patch.object(client, "_search_arxiv", AsyncMock(side_effect=asyncio.CancelledError())):
-            with pytest.raises(asyncio.CancelledError):
-                await client.search_papers("q", sources=["arxiv"])
+        class _CancelArxivClient(academic_search.AcademicSearchClient):
+            async def _search_arxiv(
+                self, clean_query: str, max_results: int, *, categories: Any = None
+            ) -> dict[str, Any]:
+                raise asyncio.CancelledError()
+
+        with pytest.raises(asyncio.CancelledError):
+            await _CancelArxivClient().search_papers("q", sources=["arxiv"])
         mp.setattr(academic_search, "async_validate_request_url", AsyncMock(side_effect=asyncio.CancelledError()))
         with pytest.raises(asyncio.CancelledError):
             await client._search_arxiv("q", 1)
@@ -633,7 +644,7 @@ async def test_p3a_adapters_tools_handlers_and_definitions(tmp_path) -> None:
         create_web_reader=lambda max_chars=12000: mock_reader,
         create_academic_search_client=lambda: mock_acad,
     )
-    with patch.object(news_tools, "_runtime_port", return_value=runtime_port):
+    with patch("monika.application.bootstrap.resolve_port", return_value=runtime_port):
         await news_tools.handle_read_url({"url": "https://ex.com/doc.pdf", "page_start": 2, "page_end": 5})
         mock_reader.read_url.assert_awaited_with("https://ex.com/doc.pdf", page_start=2, page_end=5)
         await news_tools.handle_search_academic({"query": "vpin", "sources": "arxiv,openalex", "categories": ["q-fin"]})

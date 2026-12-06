@@ -382,6 +382,7 @@ Monika/
 │       │   │   │   │   ├── delegate_tool.py
 │       │   │   │   │   ├── deliverables_tool.py
 │       │   │   │   │   ├── doc_index_tool.py
+│       │   │   │   │   ├── document_parser.py
 │       │   │   │   │   ├── file_tools.py
 │       │   │   │   │   ├── kanban_tools.py
 │       │   │   │   │   ├── lsp_tool.py
@@ -1144,6 +1145,7 @@ Monika/
 │       │   │   ├── http_auth.py
 │       │   │   ├── log_redactor.py
 │       │   │   ├── nt_guard.py
+│       │   │   ├── owner_principal.py
 │       │   │   ├── prompt_injection_scanner.py
 │       │   │   ├── ssrf_guard.py
 │       │   │   ├── supply_chain_quarantine.py
@@ -3027,6 +3029,7 @@ Monika/
 │   │   │   │   ├── test_chat_audit_500_regressions_part2.py
 │   │   │   │   ├── test_commit0c_streaming_and_harness_hygiene.py
 │   │   │   │   ├── test_p1_decision_router_and_kv_invariance.py
+│   │   │   │   ├── test_p3d_omnichannel_parity.py
 │   │   │   │   ├── test_phase1_grounding_and_streaming.py
 │   │   │   │   ├── test_phase2_prompt_and_self_awareness.py
 │   │   │   │   ├── test_phase3_safety_and_routing.py
@@ -4387,4 +4390,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 452 | **Total Tracked Files**: 3904
+**Total Tracked Directories**: 452 | **Total Tracked Files**: 3907

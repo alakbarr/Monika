@@ -331,10 +331,6 @@ async def test_bind_skill_to_agents_and_runtime_isolation(tmp_path: Path, monkey
         with (
             patch("monika.application.analysis.tools.handlers.skills_tools.load_skill", return_value="content"),
             patch.object(get_skills_runtime().hub, "get_skill", return_value=None),
-            patch(
-                "monika.application.analysis.tools.handlers.skills_tools._resolve_skill_dir",
-                return_value=tmp_path / "missing_dir",
-            ),
         ):
             view_res = await skills_tools.handle_skill_view({"skill_name": "wyckoff_test_playbook"})
             assert view_res["status"] == "success"

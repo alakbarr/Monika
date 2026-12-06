@@ -1361,6 +1361,12 @@
   - `is_dangerous_nt_namespace(path_input: Union[str, Path]) -> bool`: Check if a raw path uses Windows NT-namespace or extended UNC prefix.
   - `assert_safe_nt_path(path_input: Union[str, Path]) -> str`: Assert that the path is not a dangerous NT-namespace path.
 
+#### `owner_principal.py` - *Unified Omnichannel Owner Principal Identity Resolution.*
+- **Path**: [`src/monika/core/security/owner_principal.py`](src/monika/core/security/owner_principal.py)
+- **Top-Level Functions**:
+  - `get_configured_owner_principal_id(settings: Optional[Mapping[str, Any]]) -> str`: Resolve the canonical configured `owner_principal_id` from settings or environment.
+  - `resolve_owner_principal_id(raw_user_id: Any) -> str`: Resolve canonical memory/ownership principal ID without breaking non-owner isolation.
+
 #### `prompt_injection_scanner.py` - *Prompt Injection & Jailbreak Defensive Scanner.*
 - **Path**: [`src/monika/core/security/prompt_injection_scanner.py`](src/monika/core/security/prompt_injection_scanner.py)
 - **Classes**:
@@ -9960,6 +9966,24 @@
 - **Top-Level Functions**:
   - `search_system_docs_impl() -> Dict[str, Any]`: Search indexed documentation and UI panels with heading weights and round-robin diversity.
   - `async handle_search_system_docs(params: SearchSystemDocsInput, context: Optional[Any]) -> str`: Search Monika architecture docs, design sitemap, AST index, OpenAPI spec, and UI panels.
+
+#### `document_parser.py` - *Shared ZIP-Bomb-Guarded Document Extraction, Sanitization, and Session Upload Resolution.*
+- **Path**: [`src/monika/application/analysis/tools/domain/document_parser.py`](src/monika/application/analysis/tools/domain/document_parser.py)
+- **Classes**:
+  - `class ParsedDocumentResult`: Bounded, prompt-injection-sanitized extracted document payload.
+- **Top-Level Functions**:
+  - `check_zip_bomb(raw_bytes: bytes) -> None`: Reject malformed or oversized ZIP-backed Office files (.xlsx/.docx) before decompression.
+  - `extract_pdf_pages_sync(pdf_bytes: bytes) -> tuple[str, int]`: Extract text from up to 25 PDF pages inside a worker thread.
+  - `extract_docx_sync(raw_bytes: bytes) -> tuple[str, str]`: Extract paragraphs and tables from a .docx document with ZIP-bomb protection.
+  - `extract_xlsx_sync(raw_bytes: bytes) -> tuple[str, str]`: Extract bounded read-only spreadsheet data from .xlsx with ZIP-bomb protection.
+  - `extract_csv_sync(raw_bytes: bytes) -> tuple[str, str]`: Extract bounded CSV rows into readable pipe-delimited text.
+  - `extract_plain_text_sync(raw_bytes: bytes, ext: str) -> tuple[str, str]`: Decode plain-text/code/config files safely, pretty-validating JSON when possible.
+  - `extract_document_sync(raw_bytes: bytes, ext: str) -> tuple[str, str]`: Dispatch document extraction by normalized lowercase extension.
+  - `normalize_document_extension(filename: Optional[str], mime_type: Optional[str]) -> str`: Resolve lowercase file extension from filename or MIME type fallback.
+  - `parse_and_sanitize_document_bytes(raw_bytes: bytes) -> ParsedDocumentResult`: Validate bounds, extract document text with ZIP-bomb checks, and apply PromptInjectionScanner.
+  - `format_untrusted_document_block(parsed: ParsedDocumentResult) -> str`: Wrap sanitized document text inside an explicit untrusted quarantine tag.
+  - `store_validated_document_upload(raw_bytes: bytes) -> Dict[str, Any]`: Validate, parse, sanitize, and persist a document payload in bounded SpillStore.
+  - `load_session_upload_attachments(session_id: str, attachments: Any) -> Tuple[Optional[bytes], List[str]]`: Safely resolve image bytes and quarantined document blocks from WS message attachments.
 
 #### `file_tools.py` - *Universal Filesystem Domain Tools.*
 - **Path**: [`src/monika/application/analysis/tools/domain/file_tools.py`](src/monika/application/analysis/tools/domain/file_tools.py)
