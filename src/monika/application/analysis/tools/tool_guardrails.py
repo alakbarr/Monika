@@ -28,6 +28,7 @@ from monika.application.analysis.tools._guardrail_evaluators import (
     DenialCircuitBreakerGuard,
     PlanModeGuard,
     ReadBeforeMutateGuard,
+    TransientToolErrorBudget,
     record_controller_tool_call,
     validate_controller_tool_call,
 )
@@ -493,11 +494,20 @@ class ToolGuardrailController:
             else self.settings.get("denial_breaker_threshold", 3)
         )
         self.denial_breaker = DenialCircuitBreakerGuard(threshold=int(denial_thresh))
+        self.transient_error_budget = TransientToolErrorBudget(
+            max_identical_errors=int(self.settings.get("transient_error_budget", 2))
+        )
         self.plan_mode = PlanModeGuard()
 
     def record_denial(self) -> bool:
         """Record an external or internal denial/rejection event."""
         return self.denial_breaker.record_denial()
+
+    def record_transient_error(
+        self, tool_name: str, args: Optional[Dict[str, Any]] = None
+    ) -> tuple[int, Optional[str]]:
+        """Record a non-security transient execution failure without tripping the security breaker."""
+        return self.transient_error_budget.record_error(tool_name, args)
 
     def record_success(self) -> None:
         """Record a successful advancing tool execution."""
@@ -525,6 +535,7 @@ class ToolGuardrailController:
         self.anti_oscillation.reset()
         self.category_turn_cap.reset()
         self.denial_breaker.reset()
+        self.transient_error_budget.reset()
 
     def reset_all(self) -> None:
         """Reset seluruh guard (misal: siklus baru dimulai)."""
@@ -533,6 +544,7 @@ class ToolGuardrailController:
         self.read_before_mutate.reset()
         self.category_turn_cap.reset()
         self.denial_breaker.reset()
+        self.transient_error_budget.reset()
 
 
 __all__ = [
@@ -552,4 +564,5 @@ __all__ = [
     "TOOL_CATEGORIES",
     "ToolCallSignature",
     "ToolGuardrailController",
+    "TransientToolErrorBudget",
 ]

@@ -554,6 +554,9 @@ class SystemDoctor:
         self.check_mt5(settings)
         self.check_database_url_and_offline_integrity(settings)
         self.check_wal_integrity_and_repair()
+        from monika.application.diagnostics._doctor_runtime_probes import run_extended_offline_probes
+
+        run_extended_offline_probes(self, settings)
         if self.live_probes:
             await asyncio.gather(
                 self.check_database_migrations(),

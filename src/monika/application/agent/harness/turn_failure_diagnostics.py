@@ -174,42 +174,25 @@ class TurnFailureDiagnosticBuilder:
         tool_input: Optional[Dict[str, object]] = None,
         error_msg: str = "",
         error_str: Optional[str] = None,
+        *,
+        model_name: Optional[str] = None,
+        elapsed_seconds: Optional[float] = None,
     ) -> TurnFailureDiagnostic:
-        """Create a diagnostic for runtime tool execution errors or domain validation rejections."""
+        """Create a diagnostic for runtime tool execution errors via the 10-class remediation playbook."""
+        from monika.application.agent.harness._remediation_playbook import classify_tool_error
+
         actual_err = error_msg or error_str or "Unknown execution error"
         actual_input = tool_input if isinstance(tool_input, dict) else {}
-        err_lower = actual_err.lower()
-        if "ditolak" in err_lower or "rejected" in err_lower or "validation" in err_lower or "missing_" in err_lower:
-            root_cause = f"Domain/business validation rejected '{tool_name}' payload: {actual_err}"
-            remediation = (
-                f"Address every specific validation error listed in '{actual_err}' (e.g. missing prerequisite tool "
-                f"calls, invalid R:R or SL/TP geometry, weak invalidation, or missing currency bias) and re-submit "
-                f"'{tool_name}' with corrected parameters."
-            )
-        elif "timeout" in err_lower or "timed out" in err_lower or "connection" in err_lower:
-            root_cause = (
-                f"Transient infrastructure timeout/connection error while executing '{tool_name}': {actual_err}"
-            )
-            remediation = (
-                f"Do not abort the task. Either retry '{tool_name}' once with narrower parameters or proceed using "
-                f"already pre-fetched context data while explicitly noting the unavailable source."
-            )
-        else:
-            compact_args = ""
-            try:
-                compact_args = json.dumps(actual_input, default=str)[:200]
-            except Exception:
-                compact_args = str(actual_input)[:200]
-            root_cause = f"Execution of '{tool_name}' with args {compact_args} raised an error: {actual_err}"
-            remediation = (
-                f"Verify parameter names and values for '{tool_name}', fix the cause of '{actual_err}', "
-                f"and continue executing the remaining steps to complete the task."
-            )
-
+        err_class, root_cause, remediation = classify_tool_error(
+            tool_name,
+            actual_err,
+            model_name=model_name,
+            elapsed_seconds=elapsed_seconds,
+        )
         return TurnFailureDiagnostic(
             turn_number=turn_number,
             category="tool_execution_error",
-            what_failed=f"Tool '{tool_name}' returned an execution or validation error.",
+            what_failed=f"Tool '{tool_name}' failed [{err_class.value}].",
             root_cause=root_cause,
             actionable_remediation=remediation,
             tool_name=tool_name,

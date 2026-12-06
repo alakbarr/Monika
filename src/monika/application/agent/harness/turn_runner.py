@@ -20,6 +20,7 @@ import logging
 import time
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
+from monika.application.agent.harness._task_completion_verifier import enrich_step_error_with_thinking_guidance
 from monika.application.agent.harness.context_budget_manager import ContextBudgetManager
 from monika.application.agent.harness.harness_state import LoopRunState, init_loop_run_state
 from monika.application.agent.harness.message_repair import repair_message_history
@@ -138,8 +139,8 @@ class TurnRunner:
                     metadata={"turn": turns, "step": total_steps, "global_step": total_steps},
                 )
                 step_cap = ContextBudgetManager.clamp_step_timeout(effective_timeout, deadline)
+                step_llm_start = time.monotonic()
                 try:
-                    step_llm_start = time.monotonic()
                     sys_prompt_for_llm = (
                         harness._surface_node_0 if harness._surface_node_0 is not None else system_prompt
                     )
@@ -157,8 +158,12 @@ class TurnRunner:
                     step_error = None
                     break
                 except Exception as exc:
+                    elapsed_step = time.monotonic() - step_llm_start
                     if ContextBudgetManager.is_timeout_exception(exc):
-                        step_error = TimeoutError(f"LLM call timed out after {int(step_cap)}s")
+                        base_to = TimeoutError(f"LLM call timed out after {int(step_cap)}s")
+                        step_error = enrich_step_error_with_thinking_guidance(
+                            harness, base_to, elapsed_seconds=elapsed_step
+                        )
                         has_retry_budget = deadline is None or (deadline - time.monotonic()) >= 60.0
                         if in_step_retries < allowed_timeout_retries and has_retry_budget:
                             in_step_retries += 1
@@ -168,7 +173,7 @@ class TurnRunner:
                             continue
                         logger.error(f"[UnifiedAgentLoop] {step_error}")
                         break
-                    step_error = exc
+                    step_error = enrich_step_error_with_thinking_guidance(harness, exc, elapsed_seconds=elapsed_step)
                     err_str = str(exc).lower()
                     if (
                         "maximum context length" in err_str
@@ -790,8 +795,4 @@ class TurnRunner:
         )
 
 
-__all__ = [
-    "MAX_IN_STEP_RETRIES",
-    "TurnRunner",
-    "init_loop_run_state",
-]
+__all__ = ["MAX_IN_STEP_RETRIES", "TurnRunner", "init_loop_run_state"]

@@ -269,6 +269,7 @@ class ToolDispatchCoordinator:
         max_tool_result_chars: int,
         tool_calls_made: int,
         escalation_steps: int,
+        turn_state: Optional[Any] = None,
     ) -> Tuple[int, int]:
         return ToolOutcomeProcessor.process_and_append_tool_outcomes(
             harness,
@@ -286,6 +287,7 @@ class ToolDispatchCoordinator:
             max_tool_result_chars=max_tool_result_chars,
             tool_calls_made=tool_calls_made,
             escalation_steps=escalation_steps,
+            turn_state=turn_state,
         )
 
     @staticmethod
@@ -559,12 +561,34 @@ class ToolDispatchCoordinator:
                 repeat_suppress_threshold=effective_repeat_threshold,
             )
         else:
+            from monika.application.agent.harness._remediation_playbook import is_security_denial_outcome
+
             if harness._is_mandatory_stage_tool(call.name, stage_ctx):
                 unpersisted_validation_failures.add(call.name)
-            elif deferred_read_errors is not None and ToolDispatchCoordinator.is_read_only_planned_call(call):
-                deferred_read_errors.append(call.name)
-            else:
+            elif is_security_denial_outcome(outcome.error_code, outcome.content):
                 ToolDispatchCoordinator._record_batch_or_immediate_denial(harness, call.name, deferred_batch_denials)
+            else:
+                if deferred_read_errors is not None and ToolDispatchCoordinator.is_read_only_planned_call(call):
+                    deferred_read_errors.append(call.name)
+                rec_trans = getattr(harness.guardrail_controller, "record_transient_error", None)
+                if callable(rec_trans):
+                    raw_tr = rec_trans(call.name, args_dict)
+                    hint = raw_tr[1] if isinstance(raw_tr, tuple) and len(raw_tr) == 2 else None
+                    if hint and isinstance(hint, str) and hint not in outcome.content:
+                        outcome = ToolCallOutcome(
+                            call_id=outcome.call_id,
+                            name=outcome.name,
+                            content=f"{hint}\n{outcome.content}",
+                            is_error=outcome.is_error,
+                            error_code=outcome.error_code,
+                            additional_contexts=outcome.additional_contexts,
+                            media_blocks=outcome.media_blocks,
+                            presentation_card=outcome.presentation_card,
+                        )
+                elif deferred_read_errors is None or not ToolDispatchCoordinator.is_read_only_planned_call(call):
+                    ToolDispatchCoordinator._record_batch_or_immediate_denial(
+                        harness, call.name, deferred_batch_denials
+                    )
         recovery.mark_completed(call.call_id)
 
         if outcome.presentation_card is None:
@@ -704,6 +728,7 @@ class ToolDispatchCoordinator:
                 max_tool_result_chars=ctx.max_tool_result_chars,
                 tool_calls_made=ctx.tool_calls_made,
                 escalation_steps=ctx.escalation_steps,
+                turn_state=ctx.turn_state,
             )
             await ToolOutcomeProcessor.flush_pending_vision_fallback(
                 harness,

@@ -9,6 +9,7 @@ ReadBeforeMutateGuard, PlanModeGuard) and ToolGuardrailController evaluation hel
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
@@ -160,6 +161,38 @@ class DenialCircuitBreakerGuard:
     def reset(self) -> None:
         self._consecutive_denials = 0
         self._is_tripped = False
+
+
+class TransientToolErrorBudget:
+    """Soft per-signature retry budget preventing session lockout during legitimate debugging."""
+
+    def __init__(self, max_identical_errors: int = 2):
+        self.max_identical_errors = max(1, int(max_identical_errors))
+        self._error_counts: Dict[str, int] = {}
+
+    @staticmethod
+    def _sig(tool_name: str, args: Optional[Dict[str, Any]]) -> str:
+        raw = json.dumps({"t": tool_name, "a": args or {}}, sort_keys=True, default=str)
+        return raw[:400]
+
+    def record_error(self, tool_name: str, args: Optional[Dict[str, Any]] = None) -> tuple[int, Optional[str]]:
+        """Record a non-security transient/debug tool failure and emit diagnostic guidance on repeats."""
+        key = self._sig(tool_name, args)
+        count = self._error_counts.get(key, 0) + 1
+        self._error_counts[key] = count
+        if count >= self.max_identical_errors:
+            return (
+                count,
+                f"[TransientToolErrorBudget] Tool '{tool_name}' failed {count}x with identical inputs; "
+                "switch diagnostic approach, inspect runtime state, or alter parameters.",
+            )
+        return count, None
+
+    def count_for(self, tool_name: str, args: Optional[Dict[str, Any]] = None) -> int:
+        return self._error_counts.get(self._sig(tool_name, args), 0)
+
+    def reset(self) -> None:
+        self._error_counts.clear()
 
 
 class ReadBeforeMutateGuard:

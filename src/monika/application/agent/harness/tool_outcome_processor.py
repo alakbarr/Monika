@@ -16,6 +16,12 @@ import json
 import logging
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from monika.application.agent.harness._remediation_playbook import (
+    classify_tool_error,
+    extract_error_message_from_outcome,
+    has_embedded_diagnostic,
+)
+from monika.application.agent.harness._task_completion_verifier import record_turn_outcome_effect
 from monika.application.agent.harness.tool_scheduler import ToolCallOutcome, ToolCallRecovery
 from monika.application.agent.harness.turn_tool_pipeline import UNTRUSTED_EXTERNAL_TOOLS
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
@@ -284,16 +290,28 @@ class ToolOutcomeProcessor:
         max_tool_result_chars: int,
         tool_calls_made: int,
         escalation_steps: int,
+        turn_state: Optional[Any] = None,
     ) -> Tuple[int, int]:
         """Process tool outcomes, append tool/result events, and forward multimodal image blocks."""
         turn_media_blocks: List[Dict[str, Any]] = []
         turn_media_sources: List[str] = []
         deferred_schema_events: List[Dict[str, Any]] = []
+        client_model = getattr(getattr(harness, "llm_client", None), "model", None)
         for outcome in outcomes:
             tool_calls_made += 1
             effective_content = outcome.content
+            if turn_state is not None:
+                record_turn_outcome_effect(turn_state, outcome.name, outcome.content, outcome.is_error)
             if outcome.is_error:
                 escalation_steps += 1
+                if not has_embedded_diagnostic(effective_content):
+                    err_txt = extract_error_message_from_outcome(effective_content)
+                    err_cls, _rc, rem = classify_tool_error(
+                        outcome.name,
+                        err_txt,
+                        model_name=str(client_model) if isinstance(client_model, str) else None,
+                    )
+                    effective_content = f"[SELF-DIAGNOSIS | Class={err_cls.value}] {rem}\n{effective_content}"
             else:
                 called_tools.add(outcome.name)
                 if outcome.name in dynamic_promoted_lru:

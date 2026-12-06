@@ -354,12 +354,16 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
 
     if handler is None:
         logger.warning(f"Unknown tool called: '{tool_name}' (normalized: '{normalized_name}')")
-        return {
-            "error": f"Unknown tool: '{tool_name}'. Please call one of the valid registered tools.",
-            "tool": tool_name,
-            "error_type": "UnknownToolError",
-            "suggested_action": "Verify tool name and invoke a valid registered tool.",
-        }
+        from monika.application.agent.harness._remediation_playbook import format_unknown_tool_error
+        from monika.application.analysis.tools.tools_definitions import ALL_TOOLS
+        from monika.application.analysis.tools.unified_registry import unified_tool_registry
+
+        reg_list_fn = getattr(unified_tool_registry, "list_tools", None)
+        raw_reg = reg_list_fn(only_available=False) if callable(reg_list_fn) else ()
+        known = [str(t.get("name") or "") for t in ALL_TOOLS] + (
+            [str(e.name) for e in raw_reg] if isinstance(raw_reg, (list, tuple)) else []
+        )
+        return format_unknown_tool_error(tool_name, known)
 
     if isinstance(tool_input, dict):
         executor._resolve_symbol(tool_input)

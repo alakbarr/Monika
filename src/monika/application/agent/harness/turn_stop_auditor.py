@@ -543,6 +543,21 @@ class TurnStopAuditor:
                 logger.warning(f"[{stage_name}][AgentHarness] Grounding guard failing closed after retry.")
                 final_text = fail_closed_text
 
+        # ── 5d. Post-Action Verification Gate ──
+        if final_text and turns < effective_max_turns + turns_added:
+            from monika.application.agent.harness._task_completion_verifier import verify_turn_completion_effects
+
+            effect_msg = verify_turn_completion_effects(stop_gate_context, final_text)
+            if effect_msg:
+                logger.info(f"[{stage_name}][AgentHarness] {effect_msg}")
+                current_messages.append({"role": "user", "content": effect_msg})
+                return StopAuditVerdict(
+                    can_break=False,
+                    final_text=final_text,
+                    unverified_stop_gate_error=effect_msg,
+                    emergency_recovery_turns_added=turns_added,
+                )
+
         # ── 6. Anti-Slop Quality Gate (Enforce Professional Zero-Slop Output) ──
         if final_text:
             from monika.application.agent.harness._grounding_provenance import (
