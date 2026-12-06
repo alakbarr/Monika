@@ -29,6 +29,7 @@ from monika.interfaces.dashboard.routes import (
     config_router,
     credentials_router,
     custom_backtest_router,
+    custom_indicators_router,
     get_dashboard_dependency,
     intelligence_router,
     mcp_clients_router,
@@ -49,8 +50,9 @@ from monika.interfaces.dashboard.routes.system import _parse_iso_datetime, get_h
 
 
 def test_modular_routers_exported_and_mounted():
-    """Verify all 22 routers are properly populated and included in all_routers."""
-    assert len(all_routers) == 22
+    """Verify all 23 routers are properly populated and included in all_routers."""
+    assert len(all_routers) == 23
+    assert custom_indicators_router in all_routers
     assert missions_router in all_routers
     assert system_router in all_routers
     assert tokens_router in all_routers
