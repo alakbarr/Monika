@@ -1,0 +1,6661 @@
+# ==============================================================================
+# Monika Factory Model & Provider Seed Catalog (Git-Tracked Baseline)
+# Bootstrapped automatically into git-ignored `config/models.yaml` on first write.
+# ==============================================================================
+
+schema_version: 1
+providers:
+  gemini:
+    id: gemini
+    display_name: Google Gemini
+    protocol: google_gemini
+    api_style: google
+    base_url: https://generativelanguage.googleapis.com/v1beta
+    api_key_env: GEMINI_API_KEY
+    fallback_api_key_envs:
+    - GEMINI_API_KEYS
+    - GEMINI_PAID_API_KEY
+    api_key_rotation: true
+    prefixes:
+    - 'gemini:'
+    - google/
+    probe_model: gemini-3.5-flash-lite
+    model_aliases:
+      gemini-4: gemini-4-argon
+      gemma-4-31b: gemma-4-31b-it
+      gemma-4-26b: gemma-4-26b-a4b-it
+      gemini-3.1-pro: gemini-3.1-pro-preview
+      gemini-pro: gemini-3.1-pro-preview
+      gemini-2.5-pro: gemini-3.1-pro-preview
+      gemini-1.5-pro: gemini-3.1-pro-preview
+      gemini-3-pro: gemini-3.1-pro-preview
+      text-embedding-004: gemini-embedding-2
+      gemini-embedding-2-preview: gemini-embedding-2
+    timeout_seconds: 360.0
+    max_retries: 3
+    default_context_window: 1048576
+    default_max_output_tokens: 65536
+    streaming:
+      idle_timeout_seconds: 120.0
+      first_chunk_timeout_seconds: 300.0
+      safety_timeout_seconds: 1200.0
+    rate_limits:
+      hot_path_max_wait_seconds: 10.0
+      interactive_max_wait_seconds: 20.0
+      normal_max_wait_seconds: 65.0
+      max_concurrent_per_key: 2
+      tpm_safety_factor: 0.9
+      window_seconds: 62.0
+      rpd_alert_threshold_pct: 85.0
+    features:
+      tool_calling: true
+      thinking_budget: true
+      json_mode: true
+    discovery:
+      auto_sync: true
+      models_endpoint: https://generativelanguage.googleapis.com/v1beta/models
+  openai:
+    id: openai
+    display_name: OpenAI
+    enabled: false
+    base_url: https://api.openai.com/v1
+    base_url_env: OPENAI_BASE_URL
+    api_key_env: OPENAI_API_KEY
+    prefixes:
+    - openai/
+    probe_model: gpt-5.4-mini
+    timeout_seconds: 360.0
+    default_context_window: 128000
+    default_max_output_tokens: 16384
+    streaming:
+      idle_timeout_seconds: 120.0
+      first_chunk_timeout_seconds: 300.0
+      safety_timeout_seconds: 1200.0
+    features:
+      tool_calling: true
+      reasoning_effort: true
+      json_schema: true
+    discovery:
+      models_endpoint: https://api.openai.com/v1/models
+  anthropic:
+    id: anthropic
+    display_name: Anthropic Claude
+    protocol: anthropic_messages
+    api_style: anthropic
+    enabled: false
+    base_url: https://api.anthropic.com
+    base_url_env: ANTHROPIC_BASE_URL
+    api_key_env: ANTHROPIC_API_KEY
+    fallback_api_key_envs:
+    - ANTHROPIC_API_KEYS
+    prefixes:
+    - anthropic/
+    probe_model: claude-haiku-4-5-20251001
+    model_aliases:
+      opus-5.5: claude-opus-5.5
+      opus-5: claude-opus-5
+      opus-4.8: claude-opus-4-8
+      claude-opus-4.8: claude-opus-4-8
+      opus-4.7: claude-opus-4-7
+      claude-opus-4.7: claude-opus-4-7
+      opus-4.6: claude-opus-4-6
+      claude-opus-4.6: claude-opus-4-6
+      opus-4.5: claude-opus-4-5
+      claude-opus-4.5: claude-opus-4-5
+      sonnet-5.5: claude-sonnet-5.5
+      sonnet-5: claude-sonnet-5
+      sonnet-4.6: claude-sonnet-4-6
+      claude-sonnet-4.6: claude-sonnet-4-6
+      sonnet-4.5: claude-sonnet-4-5
+      claude-sonnet-4.5: claude-sonnet-4-5
+      haiku-5.5: claude-haiku-5.5
+      haiku-4.5: claude-haiku-4-5-20251001
+      claude-haiku-4.5: claude-haiku-4-5-20251001
+      claude-haiku-4-5: claude-haiku-4-5-20251001
+      fable-5.1: claude-fable-5.1
+      fable-5: claude-fable-5
+    timeout_seconds: 360.0
+    max_retries: 3
+    default_context_window: 200000
+    default_max_output_tokens: 64000
+    streaming:
+      idle_timeout_seconds: 120.0
+      first_chunk_timeout_seconds: 300.0
+      safety_timeout_seconds: 1200.0
+    features:
+      tool_calling: true
+      prompt_caching: true
+      extended_thinking: true
+    discovery:
+      models_endpoint: https://api.anthropic.com/v1/models
+  deepseek:
+    id: deepseek
+    display_name: DeepSeek
+    enabled: false
+    base_url: https://api.deepseek.com/v1
+    api_key_env: DEEPSEEK_API_KEY
+    prefixes:
+    - deepseek/
+    probe_model: deepseek-chat
+    timeout_seconds: 360.0
+    default_context_window: 128000
+    default_max_output_tokens: 16384
+    streaming:
+      idle_timeout_seconds: 120.0
+      first_chunk_timeout_seconds: 300.0
+      safety_timeout_seconds: 1200.0
+    features:
+      tool_calling: true
+      reasoning_content: true
+      json_mode: true
+    discovery:
+      models_endpoint: https://api.deepseek.com/models
+  groq:
+    id: groq
+    display_name: Groq
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    fallback_api_key_envs:
+    - GROQ_API_KEYS
+    api_key_rotation: true
+    prefixes:
+    - 'groq:'
+    - groq/
+    probe_model: groq-qwen3.8-27b
+    model_aliases:
+      groq-gpt-oss-120b: openai/gpt-oss-120b
+      groq-gpt-oss-20b: openai/gpt-oss-20b
+      groq-qwen3.8-27b: qwen/qwen3.8-27b
+      qwen3.8-27b: qwen/qwen3.8-27b
+      groq-compound: qwen/qwen3.8-27b
+      groq-compound-mini: qwen/qwen3.8-27b
+      groq/compound: qwen/qwen3.8-27b
+      groq/compound-mini: qwen/qwen3.8-27b
+      groq-qwen3.6-27b: qwen/qwen3.8-27b
+      qwen3.6-27b: qwen/qwen3.8-27b
+      qwen/qwen3.6-27b: qwen/qwen3.8-27b
+    timeout_seconds: 360.0
+    default_max_output_tokens: 8192
+    streaming:
+      idle_timeout_seconds: 120.0
+      first_chunk_timeout_seconds: 180.0
+      safety_timeout_seconds: 600.0
+    features:
+      tool_calling: true
+      json_mode: true
+    discovery:
+      auto_sync: true
+      models_endpoint: https://api.groq.com/openai/v1/models
+  zai:
+    id: zai
+    display_name: Z.AI (GLM)
+    enabled: false
+    base_url: https://api.z.ai/api/paas/v4
+    api_key_env: ZAI_API_KEY
+    fallback_api_key_envs:
+    - ZAI_API_KEYS
+    - GLM_API_KEY
+    prefixes:
+    - 'zai:'
+    - zai/
+    - z-ai/
+    probe_model: glm-5.3-flash
+    default_context_window: 128000
+    default_max_output_tokens: 32768
+    streaming:
+      idle_timeout_seconds: 60.0
+      first_chunk_timeout_seconds: 120.0
+      safety_timeout_seconds: 600.0
+    features:
+      tool_calling: true
+      reasoning: true
+      json_schema: true
+    discovery:
+      enabled: false
+  typesafe:
+    id: typesafe
+    display_name: TypeSafe Decisions
+    protocol: typesafe_decisions
+    api_style: typesafe
+    base_url: https://api.typesafe.ai
+    api_key_env: TYPESAFE_API_KEY
+    prefixes:
+    - typesafe/
+    - 'typesafe:'
+    probe_model: jev-latest
+    timeout_seconds: 30.0
+    default_context_window: 64000
+    streaming:
+      enabled: false
+    features:
+      tool_calling: false
+      json_mode: true
+    discovery:
+      enabled: false
+  openrouter:
+    id: openrouter
+    display_name: OpenRouter
+    kind: router
+    base_url: https://openrouter.ai/api/v1
+    base_url_env: OPENROUTER_BASE_URL
+    api_key_env: OPENROUTER_PAID_API_KEY
+    fallback_api_key_envs:
+    - OPENROUTER_API_KEYS
+    - OPENROUTER_API_KEY
+    api_key_rotation: true
+    prefixes:
+    - openrouter/
+    probe_model: openrouter/free
+    model_aliases:
+      claude-fable-5.1: anthropic/claude-fable-5.1
+      fable-5.1: anthropic/claude-fable-5.1
+      claude-fable-5: anthropic/claude-fable-5
+      fable-5: anthropic/claude-fable-5
+      claude-opus-5.5: anthropic/claude-opus-5.5
+      opus-5.5: anthropic/claude-opus-5.5
+      claude-opus-5: anthropic/claude-opus-5
+      opus-5: anthropic/claude-opus-5
+      claude-opus-4.8: anthropic/claude-opus-4.8
+      opus-4.8: anthropic/claude-opus-4.8
+      claude-opus-4.7: anthropic/claude-opus-4.7
+      opus-4.7: anthropic/claude-opus-4.7
+      claude-opus-4.6: anthropic/claude-opus-4.6
+      opus-4.6: anthropic/claude-opus-4.6
+      claude-opus-4.5: anthropic/claude-opus-4.5
+      opus-4.5: anthropic/claude-opus-4.5
+      claude-sonnet-5.5: anthropic/claude-sonnet-5.5
+      sonnet-5.5: anthropic/claude-sonnet-5.5
+      claude-sonnet-5: anthropic/claude-sonnet-5
+      sonnet-5: anthropic/claude-sonnet-5
+      claude-sonnet-4.6: anthropic/claude-sonnet-4.6
+      claude-sonnet-4-6: anthropic/claude-sonnet-4.6
+      sonnet-4.6: anthropic/claude-sonnet-4.6
+      claude-sonnet-4.5: anthropic/claude-sonnet-4.5
+      claude-sonnet-4-5: anthropic/claude-sonnet-4.5
+      sonnet-4.5: anthropic/claude-sonnet-4.5
+      claude-haiku-5.5: anthropic/claude-haiku-5.5
+      haiku-5.5: anthropic/claude-haiku-5.5
+      claude-haiku-4.5: anthropic/claude-haiku-4.5-20251001
+      claude-haiku-4-5: anthropic/claude-haiku-4.5-20251001
+      claude-haiku-4-5-20251001: anthropic/claude-haiku-4.5-20251001
+      haiku-4.5: anthropic/claude-haiku-4.5-20251001
+      deepseek-v4-pro: deepseek/deepseek-v4-pro
+      deepseek-v4-pro-0813: deepseek/deepseek-v4-pro-0813
+      deepseek-v4.1-flash: deepseek/deepseek-v4.1-flash
+      deepseek-v4-flash: deepseek/deepseek-v4-flash
+      deepseek-v4-flash-0731: deepseek/deepseek-v4-flash-0731
+      glm-5.3-flash: z-ai/glm-5.3-flash
+      glm-5.3: z-ai/glm-5.3
+      glm-5.2: z-ai/glm-5.2
+      glm-5.2:free: z-ai/glm-5.2:free
+      glm-5.1: z-ai/glm-5.1
+      glm-5: z-ai/glm-5
+      zhipu/glm-5.3: z-ai/glm-5.3
+      zhipu/glm-5.2: z-ai/glm-5.2
+      zhipu/glm-5.2:free: z-ai/glm-5.2:free
+      zhipu/glm-5.1: z-ai/glm-5.1
+      gemini-4-hydrogen: google/gemini-4-hydrogen
+      gemini-4-neon: google/gemini-4-neon
+      gemini-4-carbon: google/gemini-4-carbon
+      gemini-4-argon: google/gemini-4-argon
+      gemini-3.1-pro-preview: google/gemini-3.1-pro-preview
+      gemini-2.5-pro: google/gemini-2.5-pro
+      gemini-2.5-flash: google/gemini-3.5-flash
+      gemini-3.8-flash: google/gemini-3.8-flash
+      gemini-3.7-flash: google/gemini-3.7-flash
+      gemini-3.6-flash: google/gemini-3.6-flash
+      gemini-3.5-flash: google/gemini-3.5-flash
+      gemini-3.5-flash-lite: google/gemini-3.5-flash-lite
+      gemini-3.1-flash-lite: google/gemini-3.1-flash-lite
+      gemini-3.0-flash-preview: google/gemini-3.0-flash-preview
+      muse-spark-1.3: meta/muse-spark-1.3
+      muse-spark-1.3-openrouter: meta/muse-spark-1.3
+      muse-spark-1.3-contributor: meta/muse-spark-1.3-contributor
+      muse-spark-1.3-contributor-openrouter: meta/muse-spark-1.3-contributor
+      muse-spark-1.2: meta/muse-spark-1.2
+      muse-spark-1.2-openrouter: meta/muse-spark-1.2
+      muse-spark-1.2-contributor: meta/muse-spark-1.2-contributor
+      muse-spark-1.2-contributor-openrouter: meta/muse-spark-1.2-contributor
+      minimax-m3: minimax/minimax-m3
+      minimax-m3:free: minimax/minimax-m3:free
+      minimax-m3.1-flash: minimax/minimax-m3.1-flash
+      kimi-k3: moonshotai/kimi-k3
+      moonshot/kimi-k3: moonshotai/kimi-k3
+      gpt-6-astra: openai/gpt-6-astra
+      gpt-6.1-sol: openai/gpt-6.1-sol
+      gpt-sol-6.1: openai/gpt-6.1-sol
+      gpt-6-sol: openai/gpt-6-sol
+      gpt-sol-6: openai/gpt-6-sol
+      gpt-6-luna: openai/gpt-6-luna
+      gpt-6-luna-xhigh: openai/gpt-6-luna
+      gpt-6-luna-max: openai/gpt-6-luna
+      gpt-6-luna-decision: openai/gpt-6-luna
+      gpt-5.6-luna-xhigh: openai/gpt-5.6-luna
+      gpt-5.6-luna-max: openai/gpt-5.6-luna
+      gpt-5.6-sol-high: openai/gpt-5.6-sol
+      gpt-5.6-sol: openai/gpt-5.6-sol
+      gpt-sol-5.6: openai/gpt-5.6-sol
+      gpt-5.6-terra: openai/gpt-5.6-terra
+      gpt-5.6-luna: openai/gpt-5.6-luna
+      gpt-5.5: openai/gpt-5.5
+      gpt-5.4: openai/gpt-5.4
+      gpt-5.4-mini: openai/gpt-5.4-mini
+      gpt-5.4-nano: openai/gpt-5.4-nano
+      gpt-5.1: openai/gpt-5.1
+      gpt-5-mini: openai/gpt-5.6-luna
+      qwen3.8-max: qwen/qwen3.8-max
+      qwen3.8-2.4t-a95b: qwen/qwen3.8-2.4t-a95b
+      qwen3.8-27b: qwen/qwen3.8-27b
+      qwen3.6-27b: qwen/qwen3.6-27b
+      step-5-preview: stepfun/step-5-preview
+      grok-4.6: x-ai/grok-4.6
+      grok-4.5: x-ai/grok-4.5
+      grok-4.3: x-ai/grok-4.3
+      mimo-v2.6-pro: xiaomi/mimo-v2.6-pro
+      mimo-v2.6-flash: xiaomi/mimo-v2.6-flash
+      mimo-v2.5-pro: xiaomi/mimo-v2.5-pro
+      mimo-v2.5: xiaomi/mimo-v2.5
+      ox-alpha: stealth/ox-alpha
+      0x-alpha: stealth/ox-alpha
+      whisper-large-v3: openai/whisper-large-v3
+      whisper-large-v3-turbo: openai/whisper-large-v3-turbo
+      gemma-4-31b-it:free: google/gemma-4-31b-it:free
+      gemma-4-31b:free: google/gemma-4-31b-it:free
+      gemma-4-26b-a4b-it:free: google/gemma-4-26b-a4b-it:free
+      gemma-4-26b:free: google/gemma-4-26b-a4b-it:free
+      nemotron-3-ultra:free: nvidia/nemotron-3-ultra-550b-a55b:free
+      nemotron-3-ultra-550b-a55b:free: nvidia/nemotron-3-ultra-550b-a55b:free
+      nemotron-3.5-lightning:free: nvidia/nemotron-3.5-lightning:free
+      nemotron-3-super:free: nvidia/nemotron-3-super-120b-a12b:free
+      nemotron-3-super-120b-a12b:free: nvidia/nemotron-3-super-120b-a12b:free
+      nemotron-3-nano:free: nvidia/nemotron-3-nano-30b-a3b:free
+      nemotron-3-nano-30b-a3b:free: nvidia/nemotron-3-nano-30b-a3b:free
+      nemotron-3-nano-omni:free: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free
+      nemotron-3-nano-omni-30b-a3b-reasoning:free: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free
+      nemotron-nano-12b-vl:free: nvidia/nemotron-nano-12b-v2-vl:free
+      nemotron-nano-12b-v2-vl:free: nvidia/nemotron-nano-12b-v2-vl:free
+      nemotron-nano-9b:free: nvidia/nemotron-nano-9b-v2:free
+      nemotron-nano-9b-v2:free: nvidia/nemotron-nano-9b-v2:free
+      nemotron-3.5-safety:free: nvidia/nemotron-3.5-content-safety:free
+      nemotron-3.5-content-safety:free: nvidia/nemotron-3.5-content-safety:free
+      north-mini-code:free: cohere/north-mini-code:free
+      laguna-s-2.1:free: poolside/laguna-s-2.1:free
+      laguna-xs-2.1:free: poolside/laguna-xs-2.1:free
+      inkling:free: thinkingmachines/inkling:free
+      inkling-small:free: thinkingmachines/inkling-small:free
+      dots-3-note:free: dots-studio/dots-3-note-preview:free
+      dots-3-note-preview:free: dots-studio/dots-3-note-preview:free
+      lfm-2.5-2.6b:free: liquid/lfm-2.5-2.6b:free
+      openrouter-free: openrouter/free
+      jev-router: typesafe/jev-router
+      jev-latest: typesafe/jev-router
+      typesafe/jev-latest: typesafe/jev-router
+      kev: jaredpalmer/kev-4b
+      kev-4b: jaredpalmer/kev-4b
+      liquid-d1: liquid/lfm-2.5-2.6b:free
+      lfm-7b-d1: liquid/lfm-2.5-2.6b:free
+      liquid/lfm-7b-d1: liquid/lfm-2.5-2.6b:free
+      luna-decision: openai/gpt-6-luna-decisions
+      luna/decision: openai/gpt-6-luna-decisions
+      gpt-6-luna-decisions: openai/gpt-6-luna-decisions
+      mercury-decide: inception/mercury-2.5
+      mercury/decide: inception/mercury-2.5
+    default_headers:
+      HTTP-Referer: https://monika.local
+      X-Title: Monika MT5 Trading Agent
+    timeout_seconds: 360.0
+    default_context_window: 128000
+    default_max_output_tokens: 16384
+    streaming:
+      idle_timeout_seconds: 120.0
+      first_chunk_timeout_seconds: 300.0
+      safety_timeout_seconds: 1200.0
+    rate_limits:
+      hot_path_max_wait_seconds: 10.0
+      interactive_max_wait_seconds: 20.0
+      normal_max_wait_seconds: 65.0
+      max_concurrent_per_key: 2
+      tpm_safety_factor: 0.9
+      window_seconds: 62.0
+    features:
+      tool_calling: true
+      reasoning: true
+      json_schema: true
+      prompt_caching: true
+    discovery:
+      auto_sync: true
+      models_endpoint: https://openrouter.ai/api/v1/models
+  ninerouter:
+    id: ninerouter
+    display_name: 9Router
+    kind: router
+    enabled: false
+    base_url: http://localhost:20128/v1
+    base_url_env: NINEROUTER_BASE_URL
+    allow_local_endpoint: true
+    api_key_env: NINEROUTER_API_KEY
+    prefixes:
+    - 9router/
+    - '9router:'
+    - 9r/
+    - '9r:'
+    - kr/
+    - if/
+    - oc/
+    - ocz/
+    - mmf/
+    - gc/
+    - af/
+    - ag/
+    - cx/
+    - cc/
+    - gh/
+    - combo/
+    probe_model: kr/claude-sonnet-4.5
+    model_aliases:
+      gc/gemini-2.5-flash: gc/gemini-3.5-flash
+    default_context_window: 128000
+    default_max_output_tokens: 16384
+    streaming:
+      idle_timeout_seconds: 45.0
+      first_chunk_timeout_seconds: 120.0
+      safety_timeout_seconds: 600.0
+    features:
+      tool_calling: true
+      reasoning: true
+      json_schema: true
+      prompt_caching: true
+    discovery:
+      models_endpoint: http://localhost:20128/v1/models
+  opencode:
+    id: opencode
+    display_name: OpenCode Zen / Free
+    kind: harness
+    protocol: opencode_harness
+    api_style: multi_dialect
+    enabled: false
+    base_url: https://opencode.ai/inference
+    auth_mode: cli_harness
+    api_key_env: OPENCODE_API_KEY
+    prefixes:
+    - opencode/
+    - 'opencode:'
+    - oc/
+    - 'oc:'
+    probe_model: opencode/hy4-flash-free
+    model_aliases:
+      gemini-4-argon-contributor: gemini-4-argon
+      claude-haiku-5.5: claude-haiku-5-5
+    default_context_window: 200000
+    default_max_output_tokens: 65536
+    streaming:
+      idle_timeout_seconds: 60.0
+      first_chunk_timeout_seconds: 120.0
+      safety_timeout_seconds: 600.0
+    features:
+      tool_calling: true
+      reasoning: true
+      json_schema: true
+    discovery:
+      auto_sync: true
+      models_endpoint: https://opencode.ai/console/api/v1/models
+    plan: go
+    transport: auto
+    zdr_only: false
+  opencode_go:
+    id: opencode_go
+    display_name: OpenCode Go Subscription
+    kind: harness
+    protocol: opencode_harness
+    api_style: multi_dialect
+    enabled: false
+    base_url: https://opencode.ai/inference/go
+    auth_mode: cli_harness
+    api_key_env: OPENCODE_API_KEY
+    prefixes:
+    - opencode_go/
+    - 'opencode_go:'
+    - opencode-go/
+    - 'opencode-go:'
+    probe_model: opencode_go/hy4-flash-free
+    model_aliases:
+      gemini-4-argon-contributor: gemini-4-argon
+      claude-haiku-5.5: claude-haiku-5-5
+      muse-spark-1.3: muse-spark-1.3-contributor
+      muse-spark-1.2: muse-spark-1.2-contributor
+    default_context_window: 200000
+    default_max_output_tokens: 131072
+    streaming:
+      idle_timeout_seconds: 60.0
+      first_chunk_timeout_seconds: 120.0
+      safety_timeout_seconds: 600.0
+    features:
+      tool_calling: true
+      reasoning: true
+      json_schema: true
+    discovery:
+      auto_sync: true
+      models_endpoint: https://opencode.ai/inference/go/openai/v1/models
+    plan: go
+    transport: auto
+    zdr_only: false
+  antigravity:
+    id: antigravity
+    display_name: Antigravity ACP Bridge
+    kind: harness
+    protocol: antigravity_acp
+    enabled: false
+    base_url: http://127.0.0.1:8877/v1
+    base_url_env: ANTIGRAVITY_BRIDGE_URL
+    allow_local_endpoint: true
+    auth_mode: oauth_bridge
+    prefixes:
+    - antigravity/
+    - 'antigravity:'
+    - agy/
+    - 'agy:'
+    probe_model: antigravity-acp-bridge
+    timeout_seconds: 780.0
+    max_concurrent: 2
+    default_context_window: 1048576
+    default_max_output_tokens: 65536
+    streaming:
+      idle_timeout_seconds: 180.0
+      first_chunk_timeout_seconds: 480.0
+      safety_timeout_seconds: 840.0
+    features:
+      tool_calling: true
+      reasoning: true
+      reasoning_effort: true
+      thinking_budget: true
+      json_mode: true
+    discovery:
+      auto_sync: true
+      models_endpoint: http://127.0.0.1:8877/v1/models
+  ollama:
+    id: ollama
+    display_name: Ollama Local
+    kind: local
+    api_style: ollama
+    enabled: false
+    base_url: http://localhost:11434
+    base_url_env: OLLAMA_BASE_URL
+    allow_local_endpoint: true
+    auth_mode: none
+    prefixes:
+    - 'ollama:'
+    - ollama/
+    probe_model: qwen2.5-coder:7b
+    streaming:
+      enabled: false
+    features:
+      tool_calling: true
+      json_mode: true
+    discovery:
+      models_endpoint: http://localhost:11434/api/tags
+  openai_compatible:
+    id: openai_compatible
+    display_name: OpenAI-Compatible Custom Endpoint
+    kind: local
+    enabled: false
+    base_url: http://localhost:1234/v1
+    base_url_env: OPENAI_COMPATIBLE_BASE_URL
+    allow_local_endpoint: true
+    api_key_env: OPENAI_COMPATIBLE_API_KEY
+    prefixes:
+    - 'openai_compatible:'
+    timeout_seconds: 360.0
+    streaming:
+      idle_timeout_seconds: 120.0
+      first_chunk_timeout_seconds: 300.0
+      safety_timeout_seconds: 1200.0
+    features:
+      tool_calling: true
+      json_mode: true
+  codex:
+    id: codex
+    display_name: Codex CLI Harness
+    kind: harness
+    protocol: openai_responses
+    enabled: false
+    base_url: https://api.openai.com/v1
+    auth_mode: cli_harness
+    api_key_env: CODEX_ACCESS_TOKEN
+    prefixes:
+    - codex/
+    - 'codex:'
+    default_context_window: 200000
+    default_max_output_tokens: 65536
+    streaming:
+      idle_timeout_seconds: 60.0
+      first_chunk_timeout_seconds: 120.0
+      safety_timeout_seconds: 600.0
+    features:
+      tool_calling: true
+      reasoning_effort: true
+      json_schema: true
+    discovery:
+      enabled: false
+  claude_agent:
+    id: claude_agent
+    display_name: Claude Code CLI Harness
+    kind: harness
+    protocol: claude_agent_cli
+    api_style: anthropic
+    enabled: false
+    auth_mode: cli_harness
+    prefixes:
+    - claude_agent/
+    - 'claude_agent:'
+    default_context_window: 200000
+    default_max_output_tokens: 64000
+    streaming:
+      idle_timeout_seconds: 60.0
+      safety_timeout_seconds: 600.0
+    features:
+      tool_calling: true
+      reasoning: true
+      json_schema: false
+    discovery:
+      enabled: false
+models:
+  kr/claude-sonnet-4.5:
+    id: kr/claude-sonnet-4.5
+    provider: ninerouter
+    wire_model: kr/claude-sonnet-4.5
+    cost_tier: free
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 16384
+      supports_vision: true
+      supports_caching: true
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 3.0
+      output_per_1m: 15.0
+      cached_read_per_1m: 0.3
+    tags:
+    - free
+  kr/claude-sonnet-4.5-thinking:
+    id: kr/claude-sonnet-4.5-thinking
+    provider: ninerouter
+    wire_model: kr/claude-sonnet-4.5-thinking
+    cost_tier: free
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 16384
+      supports_caching: true
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: high
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  kr/claude-opus-5:
+    id: kr/claude-opus-5
+    provider: ninerouter
+    wire_model: kr/claude-opus-5
+    cost_tier: free
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 16384
+      supports_vision: true
+      supports_caching: true
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 5.0
+      output_per_1m: 25.0
+      cached_read_per_1m: 0.5
+    tags:
+    - free
+  kr/claude-opus-5-thinking:
+    id: kr/claude-opus-5-thinking
+    provider: ninerouter
+    wire_model: kr/claude-opus-5-thinking
+    cost_tier: free
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 16384
+      supports_caching: true
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: high
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  kr/claude-haiku-4.5:
+    id: kr/claude-haiku-4.5
+    provider: ninerouter
+    wire_model: kr/claude-haiku-4.5
+    cost_tier: free
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 16384
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 1.0
+      output_per_1m: 5.0
+      cached_read_per_1m: 0.1
+    tags:
+    - free
+  kr/glm-5:
+    id: kr/glm-5
+    provider: ninerouter
+    wire_model: kr/glm-5
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 32768
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  kr/minimax-m2.5:
+    id: kr/minimax-m2.5
+    provider: ninerouter
+    wire_model: kr/minimax-m2.5
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 32768
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  kr/deepseek-3.2:
+    id: kr/deepseek-3.2
+    provider: ninerouter
+    wire_model: kr/deepseek-3.2
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 16384
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  kr/qwen3-coder-next:
+    id: kr/qwen3-coder-next
+    provider: ninerouter
+    wire_model: kr/qwen3-coder-next
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 32768
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  oc/union-alpha:
+    id: oc/union-alpha
+    provider: ninerouter
+    wire_model: oc/union-alpha
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 16384
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  oc/muse-spark-1.2-contributor-free:
+    id: oc/muse-spark-1.2-contributor-free
+    provider: ninerouter
+    wire_model: oc/muse-spark-1.2-contributor-free
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 16384
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  oc/muse-spark-1.3-contributor-free:
+    id: oc/muse-spark-1.3-contributor-free
+    provider: ninerouter
+    wire_model: oc/muse-spark-1.3-contributor-free
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 16384
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  oc/jev-1.13-free:
+    id: oc/jev-1.13-free
+    provider: ninerouter
+    wire_model: oc/jev-1.13-free
+    cost_tier: free
+    capabilities:
+      model_class: decision
+      context_window: 64000
+      supports_tool_calling: false
+      supports_streaming: false
+      supports_native_decisions: true
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+    - decision
+  ocz/deepseek-v4-flash-free:
+    id: ocz/deepseek-v4-flash-free
+    provider: ninerouter
+    wire_model: ocz/deepseek-v4-flash-free
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 16384
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  ocz/mimo-v2.6-flash-free:
+    id: ocz/mimo-v2.6-flash-free
+    provider: ninerouter
+    wire_model: ocz/mimo-v2.6-flash-free
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 16384
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  ocz/ling-3.0-flash-fin-free:
+    id: ocz/ling-3.0-flash-fin-free
+    provider: ninerouter
+    wire_model: ocz/ling-3.0-flash-fin-free
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 16384
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  ocz/nemotron-3-ultra-free:
+    id: ocz/nemotron-3-ultra-free
+    provider: ninerouter
+    wire_model: ocz/nemotron-3-ultra-free
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 16384
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  if/kimi-k2:
+    id: if/kimi-k2
+    provider: ninerouter
+    wire_model: if/kimi-k2
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 16384
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  if/qwen3-coder-plus:
+    id: if/qwen3-coder-plus
+    provider: ninerouter
+    wire_model: if/qwen3-coder-plus
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 32768
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  if/deepseek-v3.2:
+    id: if/deepseek-v3.2
+    provider: ninerouter
+    wire_model: if/deepseek-v3.2
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 16384
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  if/deepseek-r1:
+    id: if/deepseek-r1
+    provider: ninerouter
+    wire_model: if/deepseek-r1
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 65536
+      supports_tool_calling: false
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: high
+      requires_roundtrip: true
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 0.55
+      output_per_1m: 2.19
+      cached_read_per_1m: 0.14
+      note: DeepSeek R1 official API rate
+    tags:
+    - free
+  if/glm-4.7:
+    id: if/glm-4.7
+    provider: ninerouter
+    wire_model: if/glm-4.7
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 16384
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  mmf/mimo-auto:
+    id: mmf/mimo-auto
+    provider: ninerouter
+    wire_model: mmf/mimo-auto
+    cost_tier: free
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  gc/gemini-3.5-flash:
+    id: gc/gemini-3.5-flash
+    provider: ninerouter
+    wire_model: gc/gemini-3.5-flash
+    cost_tier: free
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: gemini_context
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 1.5
+      output_per_1m: 9.0
+      cached_read_per_1m: 0.15
+    tags:
+    - free
+  gc/gemini-3-flash-preview:
+    id: gc/gemini-3-flash-preview
+    provider: ninerouter
+    wire_model: gc/gemini-3-flash-preview
+    cost_tier: free
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 16384
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: gemini_context
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  af/gpt-oss-120b:
+    id: af/gpt-oss-120b
+    provider: ninerouter
+    wire_model: af/gpt-oss-120b
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 65536
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  af/kimi-k2.7-code:
+    id: af/kimi-k2.7-code
+    provider: ninerouter
+    wire_model: af/kimi-k2.7-code
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 32768
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  ag/gemini-3.8-flash-high:
+    id: ag/gemini-3.8-flash-high
+    provider: ninerouter
+    wire_model: ag/gemini-3.8-flash-high
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: gemini_context
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+  ag/claude-sonnet-4-6:
+    id: ag/claude-sonnet-4-6
+    provider: ninerouter
+    wire_model: ag/claude-sonnet-4-6
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 64000
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 3.0
+      output_per_1m: 15.0
+      cached_read_per_1m: 0.3
+  cx/gpt-5.6-sol:
+    id: cx/gpt-5.6-sol
+    provider: ninerouter
+    wire_model: cx/gpt-5.6-sol
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_tier: standard
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 5.0
+      output_per_1m: 30.0
+      cached_read_per_1m: 0.5
+  cx/gpt-5.4-mini:
+    id: cx/gpt-5.4-mini
+    provider: ninerouter
+    wire_model: cx/gpt-5.4-mini
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 32768
+      supports_vision: true
+      supports_caching: true
+      prompt_tier: standard
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 0.75
+      output_per_1m: 4.5
+      cached_read_per_1m: 0.075
+  cc/claude-opus-5:
+    id: cc/claude-opus-5
+    provider: ninerouter
+    wire_model: cc/claude-opus-5
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 32768
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 5.0
+      output_per_1m: 25.0
+      cached_read_per_1m: 0.5
+  gh/claude-sonnet-4.6:
+    id: gh/claude-sonnet-4.6
+    provider: ninerouter
+    wire_model: gh/claude-sonnet-4.6
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 64000
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 3.0
+      output_per_1m: 15.0
+      cached_read_per_1m: 0.3
+  combo/free-fallback:
+    id: combo/free-fallback
+    provider: ninerouter
+    wire_model: combo/free-fallback
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 16384
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  combo/smart-code:
+    id: combo/smart-code
+    provider: ninerouter
+    wire_model: combo/smart-code
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 32768
+      supports_caching: true
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+  typesafe/jev-router:
+    id: typesafe/jev-router
+    provider: openrouter
+    wire_model: typesafe/jev-router
+    cost_tier: free
+    capabilities:
+      context_window: 64000
+      max_output_tokens: 16384
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 0.042
+      cached_read_per_1m: 0.042
+      note: TypeSafe Jev Decision Model - output free
+    rate_limits:
+      rpm: 1200
+    tags:
+    - free
+  jev-latest:
+    id: jev-latest
+    provider: openrouter
+    wire_model: jev-latest
+    cost_tier: free
+    capabilities:
+      model_class: decision
+      context_window: 64000
+      max_output_tokens: 2048
+      supports_tool_calling: false
+      supports_streaming: false
+      supports_native_decisions: true
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 0.042
+      cached_read_per_1m: 0.042
+      note: TypeSafe Jev Decision Model - output free
+    rate_limits:
+      rpm: 1200
+    tags:
+    - free
+    - decision
+  jev-1.13:
+    id: jev-1.13
+    provider: typesafe
+    wire_model: jev-1.13
+    cost_tier: free
+    capabilities:
+      model_class: decision
+      context_window: 64000
+      max_output_tokens: 2048
+      supports_tool_calling: false
+      supports_streaming: false
+      supports_native_decisions: true
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 0.042
+      cached_read_per_1m: 0.042
+      note: TypeSafe Jev 1.13 - output free
+    rate_limits:
+      rpm: 1200
+    tags:
+    - free
+    - decision
+  jaredpalmer/kev-4b:
+    id: jaredpalmer/kev-4b
+    provider: typesafe
+    wire_model: jaredpalmer/kev-4b
+    cost_tier: free
+    capabilities:
+      model_class: decision
+      context_window: 64000
+      supports_tool_calling: false
+      supports_streaming: false
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    rate_limits:
+      rpm: 600
+    tags:
+    - free
+    - decision
+  kev-4b:
+    id: kev-4b
+    provider: typesafe
+    wire_model: kev-4b
+    cost_tier: free
+    capabilities:
+      model_class: decision
+      context_window: 64000
+      supports_tool_calling: false
+      supports_streaming: false
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+    - decision
+  openrouter/typesafe/jev-latest:
+    id: openrouter/typesafe/jev-latest
+    provider: openrouter
+    wire_model: openrouter/typesafe/jev-latest
+    cost_tier: free
+    capabilities:
+      context_window: 64000
+      max_output_tokens: 16384
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    rate_limits:
+      rpm: 600
+    tags:
+    - free
+  liquid-d1:
+    id: liquid-d1
+    provider: openrouter
+    wire_model: liquid-d1
+    cost_tier: free
+    capabilities:
+      model_class: decision
+      context_window: 64000
+      max_output_tokens: 16384
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+      note: Liquid LFM Free
+    rate_limits:
+      rpm: 1200
+    tags:
+    - free
+    - decision
+  luna-decision:
+    id: luna-decision
+    provider: openrouter
+    wire_model: luna-decision
+    cost_tier: free
+    capabilities:
+      model_class: decision
+      context_window: 64000
+      max_output_tokens: 65536
+      supports_native_decisions: true
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 0.1
+      output_per_1m: 0.5
+      cached_read_per_1m: 0.01
+    rate_limits:
+      rpm: 1200
+    tags:
+    - free
+    - decision
+  mercury-decide:
+    id: mercury-decide
+    provider: openrouter
+    wire_model: mercury-decide
+    cost_tier: free
+    capabilities:
+      model_class: decision
+      context_window: 64000
+      max_output_tokens: 16384
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 0.1
+      output_per_1m: 0.5
+      cached_read_per_1m: 0.01
+    rate_limits:
+      rpm: 1200
+    tags:
+    - free
+    - decision
+  fable-5:
+    id: fable-5
+    provider: openrouter
+    wire_model: fable-5
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 16384
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: standard
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+  claude-fable-5:
+    id: claude-fable-5
+    provider: openrouter
+    wire_model: claude-fable-5
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 16384
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: standard
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 10.0
+      output_per_1m: 50.0
+      cached_read_per_1m: 1.0
+  fable-5.1:
+    id: fable-5.1
+    provider: openrouter
+    wire_model: fable-5.1
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 16384
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: standard
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 10.0
+      output_per_1m: 50.0
+      cached_read_per_1m: 1.0
+  claude-fable-5.1:
+    id: claude-fable-5.1
+    provider: openrouter
+    wire_model: claude-fable-5.1
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 16384
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: standard
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 10.0
+      output_per_1m: 50.0
+      cached_read_per_1m: 1.0
+  claude-opus-5.5:
+    id: claude-opus-5.5
+    provider: openrouter
+    wire_model: claude-opus-5.5
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 32768
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 5.0
+      output_per_1m: 25.0
+      cached_read_per_1m: 0.5
+  opus-5.5:
+    id: opus-5.5
+    provider: openrouter
+    wire_model: opus-5.5
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 32768
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 5.0
+      output_per_1m: 25.0
+      cached_read_per_1m: 0.5
+  opus-5:
+    id: opus-5
+    provider: openrouter
+    wire_model: opus-5
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 64000
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 5.0
+      output_per_1m: 25.0
+      cached_read_per_1m: 0.5
+  claude-opus-5:
+    id: claude-opus-5
+    provider: openrouter
+    wire_model: claude-opus-5
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 32768
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 5.0
+      output_per_1m: 25.0
+      cached_read_per_1m: 0.5
+  opus-4.8:
+    id: opus-4.8
+    provider: openrouter
+    wire_model: opus-4.8
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 64000
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 5.0
+      output_per_1m: 25.0
+      cached_read_per_1m: 0.5
+  claude-opus-4.8:
+    id: claude-opus-4.8
+    provider: openrouter
+    wire_model: claude-opus-4.8
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 64000
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 5.0
+      output_per_1m: 25.0
+      cached_read_per_1m: 0.5
+  opus-4.7:
+    id: opus-4.7
+    provider: openrouter
+    wire_model: opus-4.7
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 64000
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 5.0
+      output_per_1m: 25.0
+      cached_read_per_1m: 0.5
+  claude-opus-4.7:
+    id: claude-opus-4.7
+    provider: openrouter
+    wire_model: claude-opus-4.7
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 64000
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 5.0
+      output_per_1m: 25.0
+      cached_read_per_1m: 0.5
+  opus-4.6:
+    id: opus-4.6
+    provider: openrouter
+    wire_model: opus-4.6
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 64000
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 5.0
+      output_per_1m: 25.0
+      cached_read_per_1m: 0.5
+  claude-opus-4.6:
+    id: claude-opus-4.6
+    provider: openrouter
+    wire_model: claude-opus-4.6
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 64000
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 5.0
+      output_per_1m: 25.0
+      cached_read_per_1m: 0.5
+  opus-4.5:
+    id: opus-4.5
+    provider: openrouter
+    wire_model: opus-4.5
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 64000
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 5.0
+      output_per_1m: 25.0
+      cached_read_per_1m: 0.5
+  claude-opus-4.5:
+    id: claude-opus-4.5
+    provider: openrouter
+    wire_model: claude-opus-4.5
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 64000
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 5.0
+      output_per_1m: 25.0
+      cached_read_per_1m: 0.5
+  sonnet-5.5:
+    id: sonnet-5.5
+    provider: openrouter
+    wire_model: sonnet-5.5
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 32768
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 2.0
+      output_per_1m: 10.0
+      cached_read_per_1m: 0.2
+  sonnet-5:
+    id: sonnet-5
+    provider: openrouter
+    wire_model: sonnet-5
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 64000
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 2.0
+      output_per_1m: 10.0
+      cached_read_per_1m: 0.2
+  claude-sonnet-5:
+    id: claude-sonnet-5
+    provider: openrouter
+    wire_model: claude-sonnet-5
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 32768
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 2.0
+      output_per_1m: 10.0
+      cached_read_per_1m: 0.2
+  sonnet-4.6:
+    id: sonnet-4.6
+    provider: openrouter
+    wire_model: sonnet-4.6
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 64000
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 3.0
+      output_per_1m: 15.0
+      cached_read_per_1m: 0.3
+  claude-sonnet-4.6:
+    id: claude-sonnet-4.6
+    provider: openrouter
+    wire_model: claude-sonnet-4.6
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 64000
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 3.0
+      output_per_1m: 15.0
+      cached_read_per_1m: 0.3
+  claude-sonnet-4-6:
+    id: claude-sonnet-4-6
+    provider: openrouter
+    wire_model: claude-sonnet-4-6
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 64000
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 3.0
+      output_per_1m: 15.0
+      cached_read_per_1m: 0.3
+  sonnet-4.5:
+    id: sonnet-4.5
+    provider: openrouter
+    wire_model: sonnet-4.5
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 64000
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 3.0
+      output_per_1m: 15.0
+      cached_read_per_1m: 0.3
+  claude-sonnet-4.5:
+    id: claude-sonnet-4.5
+    provider: openrouter
+    wire_model: claude-sonnet-4.5
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 64000
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 3.0
+      output_per_1m: 15.0
+      cached_read_per_1m: 0.3
+  haiku-5.5:
+    id: haiku-5.5
+    provider: openrouter
+    wire_model: haiku-5.5
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 16384
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: standard
+    pricing:
+      input_per_1m: 1.0
+      output_per_1m: 5.0
+      cached_read_per_1m: 0.1
+  claude-haiku-5.5:
+    id: claude-haiku-5.5
+    provider: openrouter
+    wire_model: claude-haiku-5.5
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 16384
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: standard
+    pricing:
+      input_per_1m: 1.0
+      output_per_1m: 5.0
+      cached_read_per_1m: 0.1
+  haiku-4.5:
+    id: haiku-4.5
+    provider: openrouter
+    wire_model: haiku-4.5
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 16384
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: standard
+    pricing:
+      input_per_1m: 1.0
+      output_per_1m: 5.0
+      cached_read_per_1m: 0.1
+  claude-haiku-4.5:
+    id: claude-haiku-4.5
+    provider: openrouter
+    wire_model: claude-haiku-4.5
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 16384
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: standard
+    pricing:
+      input_per_1m: 1.0
+      output_per_1m: 5.0
+      cached_read_per_1m: 0.1
+  claude-haiku-4-5-20251001:
+    id: claude-haiku-4-5-20251001
+    provider: openrouter
+    wire_model: claude-haiku-4-5-20251001
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 16384
+      supports_caching: true
+      prompt_tier: standard
+    pricing:
+      input_per_1m: 1.0
+      output_per_1m: 5.0
+      cached_read_per_1m: 0.1
+  deepseek-v4-pro:
+    id: deepseek-v4-pro
+    provider: openrouter
+    wire_model: deepseek-v4-pro
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 32768
+      supports_caching: true
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 0.66
+      output_per_1m: 1.98
+      cached_read_per_1m: 0.022
+      note: off-peak; peak=1.32/0.044/3.96
+  deepseek-v4-pro-0813:
+    id: deepseek-v4-pro-0813
+    provider: openrouter
+    wire_model: deepseek-v4-pro-0813
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 16384
+      prompt_tier: standard
+    pricing:
+      input_per_1m: 0.66
+      output_per_1m: 1.98
+      cached_read_per_1m: 0.022
+  deepseek-v4-flash:
+    id: deepseek-v4-flash
+    provider: openrouter
+    wire_model: deepseek-v4-flash
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 32768
+      supports_caching: true
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 0.22
+      output_per_1m: 0.66
+      cached_read_per_1m: 0.007
+      note: off-peak; peak=0.44/0.014/1.32
+  deepseek-v4-flash-0731:
+    id: deepseek-v4-flash-0731
+    provider: openrouter
+    wire_model: deepseek-v4-flash-0731
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 16384
+      prompt_tier: standard
+    pricing:
+      input_per_1m: 0.22
+      output_per_1m: 0.66
+      cached_read_per_1m: 0.007
+  glm-5.3:
+    id: glm-5.3
+    provider: openrouter
+    wire_model: glm-5.3
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 16384
+      prompt_tier: standard
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 0.1
+      output_per_1m: 4.2
+      cached_read_per_1m: 0.048
+  glm-5.2:
+    id: glm-5.2
+    provider: openrouter
+    wire_model: glm-5.2
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 32768
+      supports_caching: true
+      prompt_tier: standard
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 0.2
+      output_per_1m: 1.0
+      cached_read_per_1m: 0.02
+  glm-5.2:free:
+    id: glm-5.2:free
+    provider: openrouter
+    wire_model: glm-5.2:free
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  z-ai/glm-5.2:free:
+    id: z-ai/glm-5.2:free
+    provider: openrouter
+    wire_model: z-ai/glm-5.2:free
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 32768
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  glm-5.1:
+    id: glm-5.1
+    provider: openrouter
+    wire_model: glm-5.1
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 32768
+      supports_caching: true
+      prompt_tier: standard
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 0.2
+      output_per_1m: 1.0
+      cached_read_per_1m: 0.02
+  gpt-6-astra:
+    id: gpt-6-astra
+    provider: openrouter
+    wire_model: gpt-6-astra
+    capabilities:
+      context_window: 500000
+      max_output_tokens: 32768
+      supports_vision: true
+      supports_caching: true
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 2.0
+      output_per_1m: 10.0
+      cached_read_per_1m: 0.1
+  gpt-6.1-sol:
+    id: gpt-6.1-sol
+    provider: openrouter
+    wire_model: gpt-6.1-sol
+    capabilities:
+      context_window: 1050000
+      max_output_tokens: 32768
+      supports_vision: true
+      supports_caching: true
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 2.0
+      output_per_1m: 10.0
+      cached_read_per_1m: 0.1
+  gpt-6-sol:
+    id: gpt-6-sol
+    provider: openrouter
+    wire_model: gpt-6-sol
+    capabilities:
+      context_window: 1050000
+      max_output_tokens: 32768
+      supports_vision: true
+      supports_caching: true
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 2.0
+      output_per_1m: 10.0
+      cached_read_per_1m: 0.1
+  gpt-6-luna:
+    id: gpt-6-luna
+    provider: openrouter
+    wire_model: gpt-6-luna
+    capabilities:
+      context_window: 1050000
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 0.1
+      output_per_1m: 0.5
+      cached_read_per_1m: 0.01
+  gpt-6-luna-xhigh:
+    id: gpt-6-luna-xhigh
+    provider: openrouter
+    wire_model: gpt-6-luna-xhigh
+    capabilities:
+      context_window: 1050000
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: xhigh
+    pricing:
+      input_per_1m: 0.1
+      output_per_1m: 0.5
+      cached_read_per_1m: 0.01
+  gpt-6-luna-max:
+    id: gpt-6-luna-max
+    provider: openrouter
+    wire_model: gpt-6-luna-max
+    capabilities:
+      context_window: 1050000
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: max
+    pricing:
+      input_per_1m: 0.1
+      output_per_1m: 0.5
+      cached_read_per_1m: 0.01
+  gpt-6-luna-decision:
+    id: gpt-6-luna-decision
+    provider: openrouter
+    wire_model: gpt-6-luna-decision
+    capabilities:
+      model_class: decision
+      context_window: 1050000
+      max_output_tokens: 65536
+      supports_caching: true
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    tags:
+    - decision
+  gpt-5.6-luna-xhigh:
+    id: gpt-5.6-luna-xhigh
+    provider: openrouter
+    wire_model: gpt-5.6-luna-xhigh
+    capabilities:
+      context_window: 1050000
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: xhigh
+    pricing:
+      input_per_1m: 0.2
+      output_per_1m: 1.2
+      cached_read_per_1m: 0.02
+  gpt-5.6-luna-max:
+    id: gpt-5.6-luna-max
+    provider: openrouter
+    wire_model: gpt-5.6-luna-max
+    capabilities:
+      context_window: 1050000
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: max
+    pricing:
+      input_per_1m: 0.2
+      output_per_1m: 1.2
+      cached_read_per_1m: 0.02
+  gpt-5.6-sol-high:
+    id: gpt-5.6-sol-high
+    provider: openrouter
+    wire_model: gpt-5.6-sol-high
+    capabilities:
+      context_window: 1050000
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: high
+    pricing:
+      input_per_1m: 5.0
+      output_per_1m: 30.0
+      cached_read_per_1m: 0.5
+  gpt-5.6-sol-medium:
+    id: gpt-5.6-sol-medium
+    provider: openrouter
+    wire_model: gpt-5.6-sol-medium
+    capabilities:
+      context_window: 1050000
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: medium
+    pricing:
+      input_per_1m: 5.0
+      output_per_1m: 30.0
+      cached_read_per_1m: 0.5
+  claude-sonnet-5.5:
+    id: claude-sonnet-5.5
+    provider: openrouter
+    wire_model: claude-sonnet-5.5
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 32768
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: anthropic_system_and_3
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 2.0
+      output_per_1m: 10.0
+      cached_read_per_1m: 0.2
+  deepseek-v4.1-flash:
+    id: deepseek-v4.1-flash
+    provider: openrouter
+    wire_model: deepseek-v4.1-flash
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 32768
+      supports_caching: true
+      prompt_tier: standard
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 0.3
+      output_per_1m: 1.2
+      cached_read_per_1m: 0.006
+  glm-5.3-flash:
+    id: glm-5.3-flash
+    provider: openrouter
+    wire_model: glm-5.3-flash
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 16384
+      supports_caching: true
+      prompt_tier: standard
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 0.15
+      output_per_1m: 0.5
+      cached_read_per_1m: 0.03
+  muse-spark-1.3:
+    id: muse-spark-1.3
+    provider: openrouter
+    wire_model: muse-spark-1.3
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 16384
+      prompt_tier: standard
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 1.5
+      output_per_1m: 7.5
+      cached_read_per_1m: 0.15
+  opencode/deepseek-v4.1-flash-free:
+    id: opencode/deepseek-v4.1-flash-free
+    provider: opencode
+    wire_model: deepseek-v4.1-flash-free
+    cost_tier: free
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 32000
+      supported_tool_choices:
+      - auto
+      - none
+      - required
+      - tool
+      zdr: true
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - high
+      - max
+      default_effort: medium
+      reasoning_field: reasoning_content
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+    - opencode
+  opencode/hy4-flash-free:
+    id: opencode/hy4-flash-free
+    provider: opencode
+    wire_model: hy4-flash-free
+    cost_tier: free
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      supports_tool_calling: false
+      supported_tool_choices: []
+      supports_structured_output: false
+      zdr: true
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - none
+      - high
+      default_effort: medium
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+    - opencode
+  opencode/beam-free:
+    id: opencode/beam-free
+    provider: opencode
+    wire_model: beam-free
+    cost_tier: free
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 131072
+      supported_tool_choices:
+      - auto
+      - none
+      - required
+      - tool
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      - max
+      default_effort: medium
+      reasoning_field: reasoning_content
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+    - opencode
+  opencode/nemotron-3.5-super-vl-free:
+    id: opencode/nemotron-3.5-super-vl-free
+    provider: opencode
+    wire_model: nemotron-3.5-super-vl-free
+    cost_tier: free
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 131072
+      supports_structured_output: false
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - none
+      - minimal
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: medium
+      reasoning_field: reasoning_content
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+    - opencode
+  opencode/nemotron-3.5-lightning-free:
+    id: opencode/nemotron-3.5-lightning-free
+    provider: opencode
+    wire_model: nemotron-3.5-lightning-free
+    cost_tier: free
+    capabilities:
+      context_window: 262144
+      max_output_tokens: 262144
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      default_effort: medium
+      reasoning_field: reasoning_content
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+    - opencode
+  opencode/big-pickle:
+    id: opencode/big-pickle
+    provider: opencode
+    wire_model: big-pickle
+    cost_tier: free
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 32000
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - high
+      - max
+      default_effort: medium
+      reasoning_field: reasoning_content
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+    - opencode
+  opencode/flint-40b-free:
+    id: opencode/flint-40b-free
+    provider: opencode
+    wire_model: flint-40b-free
+    cost_tier: free
+    capabilities:
+      context_window: 262144
+      max_output_tokens: 65536
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      - max
+      default_effort: medium
+      reasoning_field: reasoning_content
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+    - opencode
+  opencode/iceman-free:
+    id: opencode/iceman-free
+    provider: opencode
+    wire_model: iceman-free
+    cost_tier: free
+    capabilities:
+      context_window: 262144
+      max_output_tokens: 131072
+      supports_tool_calling: false
+      supported_tool_choices: []
+      supports_structured_output: false
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      default_effort: medium
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+    - opencode
+  opencode/mimo-v2.6-flash-free:
+    id: opencode/mimo-v2.6-flash-free
+    provider: opencode
+    wire_model: mimo-v2.6-flash-free
+    cost_tier: free
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 32000
+      supports_structured_output: false
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      default_effort: medium
+      reasoning_field: reasoning_content
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+    - opencode
+  opencode/seaglass-alpha-free:
+    id: opencode/seaglass-alpha-free
+    provider: opencode
+    wire_model: seaglass-alpha-free
+    cost_tier: free
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 131072
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - minimal
+      - low
+      - medium
+      - high
+      - xhigh
+      - max
+      default_effort: medium
+      reasoning_field: reasoning_content
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+    - opencode
+  opencode/tidepool-alpha-free:
+    id: opencode/tidepool-alpha-free
+    provider: opencode
+    wire_model: tidepool-alpha-free
+    cost_tier: free
+    capabilities:
+      context_window: 200000
+      max_output_tokens: 32000
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - high
+      - max
+      default_effort: medium
+      reasoning_field: reasoning_content
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+    - opencode
+  opencode/jev-1.13-free:
+    id: opencode/jev-1.13-free
+    provider: opencode
+    wire_model: jev-1.13-free
+    cost_tier: free
+    capabilities:
+      model_class: decision
+      context_window: 64000
+      supports_tool_calling: false
+      supported_tool_choices: []
+      supports_temperature: false
+      supports_top_p: false
+      supports_native_decisions: true
+      zdr: true
+      wire_dialect: systemone
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+    - opencode
+  muse-spark-1.3-contributor:
+    id: muse-spark-1.3-contributor
+    provider: opencode_go
+    wire_model: muse-spark-1.3-contributor
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 131072
+      supports_tool_calling: false
+      supported_tool_choices: []
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: responses
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - minimal
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: medium
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  muse-spark-1.3-opencode:
+    id: muse-spark-1.3-opencode
+    provider: opencode
+    wire_model: muse-spark-1.3-contributor
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+    pricing:
+      input_per_1m: 0.1
+      output_per_1m: 0.2
+      cached_read_per_1m: 0.01
+      note: Meta Muse Spark 1.3 Contributor data-sharing rate on OpenRouter
+  muse-spark-1.3-contributor-openrouter:
+    id: muse-spark-1.3-contributor-openrouter
+    provider: openrouter
+    wire_model: meta/muse-spark-1.3-contributor
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 16384
+      prompt_tier: standard
+    pricing:
+      input_per_1m: 0.1
+      output_per_1m: 0.2
+      cached_read_per_1m: 0.01
+      note: Meta Muse Spark 1.3 Contributor data-sharing rate on OpenRouter
+  muse-spark-1.3-openrouter:
+    id: muse-spark-1.3-openrouter
+    provider: openrouter
+    wire_model: meta/muse-spark-1.3
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 16384
+      prompt_tier: standard
+    pricing:
+      input_per_1m: 1.5
+      output_per_1m: 7.5
+      cached_read_per_1m: 0.15
+  step-5-preview:
+    id: step-5-preview
+    provider: openrouter
+    wire_model: step-5-preview
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 16384
+      prompt_tier: standard
+    pricing:
+      input_per_1m: 1.0
+      output_per_1m: 4.0
+      cached_read_per_1m: 0.1
+  mimo-v2.6-pro:
+    id: mimo-v2.6-pro
+    provider: openrouter
+    wire_model: mimo-v2.6-pro
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 131072
+      supports_structured_output: false
+      prompt_tier: standard
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 0.8
+      output_per_1m: 3.2
+      cached_read_per_1m: 0.08
+  mimo-v2.6-flash:
+    id: mimo-v2.6-flash
+    provider: openrouter
+    wire_model: mimo-v2.6-flash
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 131072
+      supports_structured_output: false
+      prompt_tier: standard
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 0.15
+      output_per_1m: 0.6
+      cached_read_per_1m: 0.015
+  gpt-5.6-sol:
+    id: gpt-5.6-sol
+    provider: openrouter
+    wire_model: gpt-5.6-sol
+    capabilities:
+      context_window: 1050000
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 5.0
+      output_per_1m: 30.0
+      cached_read_per_1m: 0.5
+  gpt-5.6-terra:
+    id: gpt-5.6-terra
+    provider: openrouter
+    wire_model: gpt-5.6-terra
+    capabilities:
+      context_window: 1050000
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 2.0
+      output_per_1m: 12.0
+      cached_read_per_1m: 0.2
+  gpt-5.5:
+    id: gpt-5.5
+    provider: openrouter
+    wire_model: gpt-5.5
+    capabilities:
+      context_window: 1050000
+      max_output_tokens: 32768
+      supports_vision: true
+      supports_caching: true
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 5.0
+      output_per_1m: 30.0
+      cached_read_per_1m: 0.5
+  gpt-5.4:
+    id: gpt-5.4
+    provider: openrouter
+    wire_model: gpt-5.4
+    capabilities:
+      context_window: 1050000
+      max_output_tokens: 32768
+      supports_vision: true
+      supports_caching: true
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 2.5
+      output_per_1m: 15.0
+      cached_read_per_1m: 0.25
+  gpt-5.6-luna:
+    id: gpt-5.6-luna
+    provider: openrouter
+    wire_model: gpt-5.6-luna
+    capabilities:
+      context_window: 1050000
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 0.2
+      output_per_1m: 1.2
+      cached_read_per_1m: 0.02
+  gpt-5.4-mini:
+    id: gpt-5.4-mini
+    provider: openrouter
+    wire_model: gpt-5.4-mini
+    capabilities:
+      context_window: 1050000
+      max_output_tokens: 32768
+      supports_vision: true
+      supports_caching: true
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 0.75
+      output_per_1m: 4.5
+      cached_read_per_1m: 0.075
+  gpt-5.4-nano:
+    id: gpt-5.4-nano
+    provider: openrouter
+    wire_model: gpt-5.4-nano
+    capabilities:
+      context_window: 1050000
+      max_output_tokens: 16384
+      supports_vision: true
+      supports_caching: true
+      prompt_tier: standard
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 0.2
+      output_per_1m: 1.25
+      cached_read_per_1m: 0.02
+  muse-spark-1.2:
+    id: muse-spark-1.2
+    provider: openrouter
+    wire_model: muse-spark-1.2
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 16384
+      prompt_tier: standard
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 0.2
+      output_per_1m: 1.0
+      cached_read_per_1m: 0.02
+  muse-spark-1.2-contributor:
+    id: muse-spark-1.2-contributor
+    provider: opencode_go
+    wire_model: muse-spark-1.2-contributor
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 131072
+      supports_tool_calling: false
+      supported_tool_choices: []
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: responses
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - minimal
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: medium
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  muse-spark-1.2-opencode:
+    id: muse-spark-1.2-opencode
+    provider: opencode
+    wire_model: muse-spark-1.2-contributor
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+    pricing:
+      input_per_1m: 0.1
+      output_per_1m: 0.2
+      cached_read_per_1m: 0.01
+      note: Meta Muse Spark 1.2 Contributor data-sharing rate on OpenRouter
+  muse-spark-1.2-contributor-openrouter:
+    id: muse-spark-1.2-contributor-openrouter
+    provider: openrouter
+    wire_model: meta/muse-spark-1.2-contributor
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 16384
+      prompt_tier: standard
+    pricing:
+      input_per_1m: 0.1
+      output_per_1m: 0.2
+      cached_read_per_1m: 0.01
+      note: Meta Muse Spark 1.2 Contributor data-sharing rate on OpenRouter
+  muse-spark-1.2-openrouter:
+    id: muse-spark-1.2-openrouter
+    provider: openrouter
+    wire_model: meta/muse-spark-1.2
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 16384
+      prompt_tier: standard
+    pricing:
+      input_per_1m: 0.2
+      output_per_1m: 1.0
+      cached_read_per_1m: 0.02
+  minimax-m3:
+    id: minimax-m3
+    provider: openrouter
+    wire_model: minimax-m3
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 131072
+      supports_structured_output: false
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 0.2
+      output_per_1m: 1.0
+      cached_read_per_1m: 0.02
+  minimax-m3:free:
+    id: minimax-m3:free
+    provider: openrouter
+    wire_model: minimax-m3:free
+    cost_tier: free
+    capabilities:
+      context_window: 1000000
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  minimax/minimax-m3:free:
+    id: minimax/minimax-m3:free
+    provider: openrouter
+    wire_model: minimax/minimax-m3:free
+    cost_tier: free
+    capabilities:
+      context_window: 1000000
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  minimax-m3.1-flash:
+    id: minimax-m3.1-flash
+    provider: openrouter
+    wire_model: minimax-m3.1-flash
+    cost_tier: free
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 512000
+      supports_structured_output: false
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  kimi-k3:
+    id: kimi-k3
+    provider: openrouter
+    wire_model: kimi-k3
+    capabilities:
+      context_window: 256000
+      max_output_tokens: 16384
+      prompt_tier: standard
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 3.0
+      output_per_1m: 15.0
+      cached_read_per_1m: 0.3
+  qwen3.8-max:
+    id: qwen3.8-max
+    provider: openrouter
+    wire_model: qwen3.8-max
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 32768
+      supports_caching: true
+      prompt_tier: standard
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 1.6
+      output_per_1m: 6.4
+      cached_read_per_1m: 0.16
+  qwen3.8-2.4t-a95b:
+    id: qwen3.8-2.4t-a95b
+    provider: openrouter
+    wire_model: qwen3.8-2.4t-a95b
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 32768
+      supports_caching: true
+      prompt_tier: standard
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 0.6
+      output_per_1m: 2.4
+      cached_read_per_1m: 0.06
+  grok-4.6:
+    id: grok-4.6
+    provider: openrouter
+    wire_model: grok-4.6
+    capabilities:
+      context_window: 131072
+      max_output_tokens: 32768
+      supports_caching: true
+      prompt_tier: standard
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 3.0
+      output_per_1m: 15.0
+      cached_read_per_1m: 0.3
+  grok-4.5:
+    id: grok-4.5
+    provider: openrouter
+    wire_model: grok-4.5
+    capabilities:
+      context_window: 131072
+      max_output_tokens: 32768
+      supports_caching: true
+      prompt_tier: standard
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 3.0
+      output_per_1m: 15.0
+      cached_read_per_1m: 0.3
+  grok-4.3:
+    id: grok-4.3
+    provider: openrouter
+    wire_model: grok-4.3
+    capabilities:
+      context_window: 131072
+      max_output_tokens: 32768
+      supports_caching: true
+      prompt_tier: standard
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 0.5
+      output_per_1m: 2.5
+      cached_read_per_1m: 0.05
+  mimo-v2.5-pro:
+    id: mimo-v2.5-pro
+    provider: openrouter
+    wire_model: mimo-v2.5-pro
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 32768
+      supports_caching: true
+      prompt_tier: standard
+    pricing:
+      input_per_1m: 0.5
+      output_per_1m: 2.0
+      cached_read_per_1m: 0.05
+  mimo-v2.5:
+    id: mimo-v2.5
+    provider: openrouter
+    wire_model: mimo-v2.5
+    capabilities:
+      context_window: 128000
+      max_output_tokens: 32768
+      supports_caching: true
+      prompt_tier: standard
+    pricing:
+      input_per_1m: 0.2
+      output_per_1m: 1.0
+      cached_read_per_1m: 0.02
+  ox-alpha:
+    id: ox-alpha
+    provider: openrouter
+    wire_model: ox-alpha
+    cost_tier: free
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 16384
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  gemma-4-31b-it:
+    id: gemma-4-31b-it
+    provider: gemini
+    wire_model: gemma-4-31b-it
+    cost_tier: free
+    capabilities:
+      context_window: 262144
+      max_output_tokens: 16384
+      supports_vision: true
+      supports_caching: true
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    rate_limits:
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+    tags:
+    - free
+  gemma-4-26b-a4b-it:
+    id: gemma-4-26b-a4b-it
+    provider: gemini
+    wire_model: gemma-4-26b-a4b-it
+    cost_tier: free
+    capabilities:
+      context_window: 262144
+      max_output_tokens: 16384
+      supports_vision: true
+      supports_caching: true
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    rate_limits:
+      rpm: 30
+      tpm: 16000
+      rpd: 14400
+    tags:
+    - free
+  gemma-4-31b:free:
+    id: gemma-4-31b:free
+    provider: openrouter
+    wire_model: gemma-4-31b:free
+    cost_tier: free
+    capabilities:
+      context_window: 262144
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  google/gemma-4-31b-it:free:
+    id: google/gemma-4-31b-it:free
+    provider: openrouter
+    wire_model: google/gemma-4-31b-it:free
+    cost_tier: free
+    capabilities:
+      context_window: 262144
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  gemma-4-26b:free:
+    id: gemma-4-26b:free
+    provider: openrouter
+    wire_model: gemma-4-26b:free
+    cost_tier: free
+    capabilities:
+      context_window: 262144
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  google/gemma-4-26b-a4b-it:free:
+    id: google/gemma-4-26b-a4b-it:free
+    provider: openrouter
+    wire_model: google/gemma-4-26b-a4b-it:free
+    cost_tier: free
+    capabilities:
+      context_window: 262144
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  nemotron-3-ultra:free:
+    id: nemotron-3-ultra:free
+    provider: openrouter
+    wire_model: nemotron-3-ultra:free
+    cost_tier: free
+    capabilities:
+      context_window: 1000000
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  nvidia/nemotron-3-ultra-550b-a55b:free:
+    id: nvidia/nemotron-3-ultra-550b-a55b:free
+    provider: openrouter
+    wire_model: nvidia/nemotron-3-ultra-550b-a55b:free
+    cost_tier: free
+    capabilities:
+      context_window: 1000000
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  nemotron-3.5-lightning:free:
+    id: nemotron-3.5-lightning:free
+    provider: openrouter
+    wire_model: nemotron-3.5-lightning:free
+    cost_tier: free
+    capabilities:
+      context_window: 1000000
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  nvidia/nemotron-3.5-lightning:free:
+    id: nvidia/nemotron-3.5-lightning:free
+    provider: openrouter
+    wire_model: nvidia/nemotron-3.5-lightning:free
+    cost_tier: free
+    capabilities:
+      context_window: 1000000
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  nemotron-3-super:free:
+    id: nemotron-3-super:free
+    provider: openrouter
+    wire_model: nemotron-3-super:free
+    cost_tier: free
+    capabilities:
+      context_window: 262144
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  nvidia/nemotron-3-super-120b-a12b:free:
+    id: nvidia/nemotron-3-super-120b-a12b:free
+    provider: openrouter
+    wire_model: nvidia/nemotron-3-super-120b-a12b:free
+    cost_tier: free
+    capabilities:
+      context_window: 262144
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  nemotron-3-nano:free:
+    id: nemotron-3-nano:free
+    provider: openrouter
+    wire_model: nemotron-3-nano:free
+    cost_tier: free
+    capabilities:
+      context_window: 256000
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  nvidia/nemotron-3-nano-30b-a3b:free:
+    id: nvidia/nemotron-3-nano-30b-a3b:free
+    provider: openrouter
+    wire_model: nvidia/nemotron-3-nano-30b-a3b:free
+    cost_tier: free
+    capabilities:
+      context_window: 256000
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  nemotron-3-nano-omni:free:
+    id: nemotron-3-nano-omni:free
+    provider: openrouter
+    wire_model: nemotron-3-nano-omni:free
+    cost_tier: free
+    capabilities:
+      context_window: 256000
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free:
+    id: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free
+    provider: openrouter
+    wire_model: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free
+    cost_tier: free
+    capabilities:
+      context_window: 256000
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  nemotron-nano-12b-vl:free:
+    id: nemotron-nano-12b-vl:free
+    provider: openrouter
+    wire_model: nemotron-nano-12b-vl:free
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  nvidia/nemotron-nano-12b-v2-vl:free:
+    id: nvidia/nemotron-nano-12b-v2-vl:free
+    provider: openrouter
+    wire_model: nvidia/nemotron-nano-12b-v2-vl:free
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  nemotron-nano-9b:free:
+    id: nemotron-nano-9b:free
+    provider: openrouter
+    wire_model: nemotron-nano-9b:free
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  nvidia/nemotron-nano-9b-v2:free:
+    id: nvidia/nemotron-nano-9b-v2:free
+    provider: openrouter
+    wire_model: nvidia/nemotron-nano-9b-v2:free
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  nemotron-3.5-safety:free:
+    id: nemotron-3.5-safety:free
+    provider: openrouter
+    wire_model: nemotron-3.5-safety:free
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  nvidia/nemotron-3.5-content-safety:free:
+    id: nvidia/nemotron-3.5-content-safety:free
+    provider: openrouter
+    wire_model: nvidia/nemotron-3.5-content-safety:free
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  north-mini-code:free:
+    id: north-mini-code:free
+    provider: openrouter
+    wire_model: north-mini-code:free
+    cost_tier: free
+    capabilities:
+      context_window: 256000
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  cohere/north-mini-code:free:
+    id: cohere/north-mini-code:free
+    provider: openrouter
+    wire_model: cohere/north-mini-code:free
+    cost_tier: free
+    capabilities:
+      context_window: 256000
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  laguna-s-2.1:free:
+    id: laguna-s-2.1:free
+    provider: openrouter
+    wire_model: laguna-s-2.1:free
+    cost_tier: free
+    capabilities:
+      context_window: 262144
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  poolside/laguna-s-2.1:free:
+    id: poolside/laguna-s-2.1:free
+    provider: openrouter
+    wire_model: poolside/laguna-s-2.1:free
+    cost_tier: free
+    capabilities:
+      context_window: 262144
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  laguna-xs-2.1:free:
+    id: laguna-xs-2.1:free
+    provider: openrouter
+    wire_model: laguna-xs-2.1:free
+    cost_tier: free
+    capabilities:
+      context_window: 262144
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  poolside/laguna-xs-2.1:free:
+    id: poolside/laguna-xs-2.1:free
+    provider: openrouter
+    wire_model: poolside/laguna-xs-2.1:free
+    cost_tier: free
+    capabilities:
+      context_window: 262144
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  inkling:free:
+    id: inkling:free
+    provider: openrouter
+    wire_model: inkling:free
+    cost_tier: free
+    capabilities:
+      context_window: 262144
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  thinkingmachines/inkling:free:
+    id: thinkingmachines/inkling:free
+    provider: openrouter
+    wire_model: thinkingmachines/inkling:free
+    cost_tier: free
+    capabilities:
+      context_window: 262144
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  inkling-small:free:
+    id: inkling-small:free
+    provider: openrouter
+    wire_model: inkling-small:free
+    cost_tier: free
+    capabilities:
+      context_window: 262144
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  thinkingmachines/inkling-small:free:
+    id: thinkingmachines/inkling-small:free
+    provider: openrouter
+    wire_model: thinkingmachines/inkling-small:free
+    cost_tier: free
+    capabilities:
+      context_window: 262144
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  dots-3-note:free:
+    id: dots-3-note:free
+    provider: openrouter
+    wire_model: dots-3-note:free
+    cost_tier: free
+    capabilities:
+      context_window: 512000
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  dots-studio/dots-3-note-preview:free:
+    id: dots-studio/dots-3-note-preview:free
+    provider: openrouter
+    wire_model: dots-studio/dots-3-note-preview:free
+    cost_tier: free
+    capabilities:
+      context_window: 512000
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  lfm-2.5-2.6b:free:
+    id: lfm-2.5-2.6b:free
+    provider: openrouter
+    wire_model: lfm-2.5-2.6b:free
+    cost_tier: free
+    capabilities:
+      context_window: 65536
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  liquid/lfm-2.5-2.6b:free:
+    id: liquid/lfm-2.5-2.6b:free
+    provider: openrouter
+    wire_model: liquid/lfm-2.5-2.6b:free
+    cost_tier: free
+    capabilities:
+      context_window: 65536
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+      note: Liquid LFM Free
+    tags:
+    - free
+  openrouter/free:
+    id: openrouter/free
+    provider: openrouter
+    wire_model: openrouter/free
+    cost_tier: free
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+  gemini-3.1-pro-preview:
+    id: gemini-3.1-pro-preview
+    provider: openrouter
+    wire_model: gemini-3.1-pro-preview
+    capabilities:
+      context_window: 2000000
+      max_output_tokens: 32768
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: gemini_context
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 2.0
+      output_per_1m: 12.0
+      cached_read_per_1m: 0.2
+      note: tier <=200K ctx; >200K = 4.00/0.40/18.00
+  gemini-2.5-pro:
+    id: gemini-2.5-pro
+    provider: openrouter
+    wire_model: gemini-2.5-pro
+    capabilities:
+      context_window: 2000000
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: gemini_context
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      input_per_1m: 1.25
+      output_per_1m: 10.0
+      cached_read_per_1m: 0.125
+  deepseek-r1:
+    id: deepseek-r1
+    provider: openrouter
+    wire_model: deepseek-r1
+    capabilities:
+      context_window: 64000
+      max_output_tokens: 65536
+      supports_tool_calling: false
+      prompt_tier: standard
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      requires_roundtrip: true
+    pricing:
+      input_per_1m: 0.55
+      output_per_1m: 2.19
+      cached_read_per_1m: 0.14
+      note: DeepSeek R1 official API rate
+  gemini-3.8-live:
+    id: gemini-3.8-live
+    provider: gemini
+    wire_model: gemini-3.8-live
+    cost_tier: free
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 65536
+      supports_vision: true
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 1.5
+      output_per_1m: 7.5
+      cached_read_per_1m: 0.15
+    tags:
+    - free
+  gemini-3.8-live-extended-thinking:
+    id: gemini-3.8-live-extended-thinking
+    provider: gemini
+    wire_model: gemini-3.8-live-extended-thinking
+    cost_tier: free
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 16384
+      supports_vision: true
+    reasoning:
+      supported: true
+      style: budget
+      supported_efforts:
+      - low
+      - medium
+      - high
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 2.0
+      output_per_1m: 10.0
+      cached_read_per_1m: 0.2
+    tags:
+    - free
+  gemini-3.5-transcribe-live:
+    id: gemini-3.5-transcribe-live
+    provider: gemini
+    wire_model: gemini-3.5-transcribe-live
+    cost_tier: free
+    capabilities:
+      model_class: transcription
+      context_window: 1000000
+      supports_structured_output: false
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 0.3
+      output_per_1m: 2.5
+      cached_read_per_1m: 0.03
+    tags:
+    - free
+    - transcription
+  gemini-3-flash-live:
+    id: gemini-3-flash-live
+    provider: gemini
+    wire_model: gemini-3-flash-live
+    cost_tier: free
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 65536
+      supports_vision: true
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 1.5
+      output_per_1m: 7.5
+      cached_read_per_1m: 0.15
+    tags:
+    - free
+  gemini-4-argon:
+    id: gemini-4-argon
+    provider: antigravity
+    wire_model: gemini-4-argon
+    cost_tier: free
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: gemini_context
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+      input_per_1m: 4.0
+      output_per_1m: 20.0
+      cached_read_per_1m: 0.2
+      note: Google Gemini 4 Argon standard rate (eff. Dec 1, 2026; intro $2/$10)
+    tags:
+    - free
+  gemini-4-argon-contributor:
+    id: gemini-4-argon-contributor
+    provider: opencode
+    wire_model: gemini-4-argon-contributor
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 65536
+      supports_caching: true
+      prompt_tier: full_frontier
+  gemini-4-argon-opencode:
+    id: gemini-4-argon-opencode
+    provider: opencode
+    wire_model: gemini-4-argon-contributor
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 65536
+      supports_caching: true
+      prompt_tier: full_frontier
+  gemini-4-argon-openrouter:
+    id: gemini-4-argon-openrouter
+    provider: openrouter
+    wire_model: google/gemini-4-argon
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 16384
+      supports_caching: true
+      prompt_tier: standard
+    pricing:
+      input_per_1m: 4.0
+      output_per_1m: 20.0
+      cached_read_per_1m: 0.2
+      note: Google Gemini 4 Argon standard rate (eff. Dec 1, 2026; intro $2/$10)
+  gemini-4-neon-openrouter:
+    id: gemini-4-neon-openrouter
+    provider: openrouter
+    wire_model: google/gemini-4-neon
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 16384
+      supports_caching: true
+      prompt_tier: standard
+    pricing:
+      input_per_1m: 3.0
+      output_per_1m: 15.0
+      cached_read_per_1m: 0.15
+      note: Google Gemini 4 Neon standard rate
+  gemini-4-carbon-openrouter:
+    id: gemini-4-carbon-openrouter
+    provider: openrouter
+    wire_model: google/gemini-4-carbon
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 16384
+      supports_caching: true
+      prompt_tier: standard
+    pricing:
+      input_per_1m: 4.0
+      output_per_1m: 20.0
+      cached_read_per_1m: 0.2
+      note: Google Gemini 4 Carbon standard rate (eff. Dec 1, 2026; intro $2/$10)
+  gemini-4-carbon:
+    id: gemini-4-carbon
+    provider: gemini
+    wire_model: gemini-4-carbon
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: gemini_context
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: budget
+      supported_efforts:
+      - low
+      - medium
+      - high
+    pricing:
+      free_tier_eligible: true
+      input_per_1m: 4.0
+      output_per_1m: 20.0
+      cached_read_per_1m: 0.2
+      note: Google Gemini 4 Carbon standard rate (eff. Dec 1, 2026; intro $2/$10)
+  gemini-4-neon:
+    id: gemini-4-neon
+    provider: gemini
+    wire_model: gemini-4-neon
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: gemini_context
+      prompt_tier: full_frontier
+    reasoning:
+      supported: true
+      style: budget
+      supported_efforts:
+      - minimal
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      free_tier_eligible: true
+      input_per_1m: 3.0
+      output_per_1m: 15.0
+      cached_read_per_1m: 0.15
+      note: Google Gemini 4 Neon standard rate
+  gemini-3.8-flash:
+    id: gemini-3.8-flash
+    provider: gemini
+    wire_model: gemini-3.8-flash
+    cost_tier: free
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: gemini_context
+    reasoning:
+      supported: true
+      style: budget
+      supported_efforts:
+      - low
+      - medium
+      - high
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 1.5
+      output_per_1m: 7.5
+      cached_read_per_1m: 0.15
+    rate_limits:
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+    tags:
+    - free
+  gemini-3.8-flash-openrouter:
+    id: gemini-3.8-flash-openrouter
+    provider: openrouter
+    wire_model: google/gemini-3.8-flash
+    cost_tier: free
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 16384
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    rate_limits:
+      rpm: 15
+      rpd: 500
+    tags:
+    - free
+  gemini-3.8-flash-antigravity:
+    id: gemini-3.8-flash-antigravity
+    provider: antigravity
+    wire_model: gemini-3.8-flash
+    cost_tier: free
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      supports_caching: true
+      effort_suffix_mode: required_suffix
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+      input_per_1m: 1.5
+      output_per_1m: 7.5
+      cached_read_per_1m: 0.15
+    tags:
+    - free
+  gemini-4-argon-antigravity:
+    id: gemini-4-argon-antigravity
+    provider: antigravity
+    wire_model: gemini-4-argon
+    cost_tier: free
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      supports_caching: true
+      effort_suffix_mode: required_suffix
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+      input_per_1m: 4.0
+      output_per_1m: 20.0
+      cached_read_per_1m: 0.2
+      note: Google Gemini 4 Argon standard rate (eff. Dec 1, 2026; intro $2/$10)
+    tags:
+    - free
+  gemini-4-carbon-antigravity:
+    id: gemini-4-carbon-antigravity
+    provider: antigravity
+    wire_model: gemini-4-carbon
+    cost_tier: free
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      supports_caching: true
+      effort_suffix_mode: required_suffix
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+      input_per_1m: 4.0
+      output_per_1m: 20.0
+      cached_read_per_1m: 0.2
+      note: Google Gemini 4 Carbon standard rate (eff. Dec 1, 2026; intro $2/$10)
+    tags:
+    - free
+  gemini-4-hydrogen:
+    id: gemini-4-hydrogen
+    provider: antigravity
+    wire_model: gemini-4-hydrogen
+    cost_tier: free
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: gemini_context
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - minimal
+      - low
+      - medium
+      - high
+      - xhigh
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+      input_per_1m: 1.5
+      output_per_1m: 7.5
+      cached_read_per_1m: 0.075
+      note: Google Gemini 4 Hydrogen standard rate
+    tags:
+    - free
+  gemini-4-hydrogen-antigravity:
+    id: gemini-4-hydrogen-antigravity
+    provider: antigravity
+    wire_model: gemini-4-hydrogen
+    cost_tier: free
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      supports_caching: true
+      effort_suffix_mode: required_suffix
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+      input_per_1m: 1.5
+      output_per_1m: 7.5
+      cached_read_per_1m: 0.075
+      note: Google Gemini 4 Hydrogen standard rate
+    tags:
+    - free
+  gemini-4-hydrogen-gemini:
+    id: gemini-4-hydrogen-gemini
+    provider: gemini
+    wire_model: gemini-4-hydrogen
+    cost_tier: free
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      supports_caching: true
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 1.5
+      output_per_1m: 7.5
+      cached_read_per_1m: 0.075
+      note: Google Gemini 4 Hydrogen standard rate
+    tags:
+    - free
+  gemini-4-neon-antigravity:
+    id: gemini-4-neon-antigravity
+    provider: antigravity
+    wire_model: gemini-4-neon
+    cost_tier: free
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      supports_caching: true
+      effort_suffix_mode: required_suffix
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+      input_per_1m: 3.0
+      output_per_1m: 15.0
+      cached_read_per_1m: 0.15
+      note: Google Gemini 4 Neon standard rate
+    tags:
+    - free
+  gemini-decision-1:
+    id: gemini-decision-1
+    provider: gemini
+    wire_model: gemini-decision-1
+    cost_tier: free
+    capabilities:
+      model_class: decision
+      context_window: 262144
+      supports_tool_calling: false
+      supports_streaming: false
+      supports_native_decisions: true
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 0.1
+      cached_read_per_1m: 0.01
+      note: Google Gemini Decision 1 - $0.10/1M input, $0 output
+    rate_limits:
+      rpm: 200
+      tpm: 50000
+      rpd: 10000
+    tags:
+    - free
+    - decision
+  antigravity-preview-latest:
+    id: antigravity-preview-latest
+    provider: gemini
+    wire_model: antigravity-preview-latest
+    cost_tier: free
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      supports_tool_calling: false
+      supports_streaming: false
+      supports_vision: true
+      supports_caching: true
+    reasoning:
+      supported: true
+      style: budget
+      supported_efforts:
+      - low
+      - medium
+      - high
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 2.0
+      output_per_1m: 10.0
+      cached_read_per_1m: 0.2
+      note: Google Antigravity Agent Preview Latest (Interactions API)
+    rate_limits:
+      rpm: 60
+      tpm: 100000
+      rpd: 100
+    tags:
+    - free
+  antigravity-preview-09-2026:
+    id: antigravity-preview-09-2026
+    provider: gemini
+    wire_model: antigravity-preview-09-2026
+    cost_tier: free
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      supports_tool_calling: false
+      supports_streaming: false
+      supports_vision: true
+      supports_caching: true
+    reasoning:
+      supported: true
+      style: budget
+      supported_efforts:
+      - low
+      - medium
+      - high
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 2.0
+      output_per_1m: 10.0
+      cached_read_per_1m: 0.2
+      note: Google Antigravity Agent Preview 09-2026 (Interactions API)
+    rate_limits:
+      rpm: 60
+      tpm: 100000
+      rpd: 100
+    tags:
+    - free
+  antigravity-preview-05-2026:
+    id: antigravity-preview-05-2026
+    provider: gemini
+    wire_model: antigravity-preview-05-2026
+    cost_tier: free
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      supports_tool_calling: false
+      supports_streaming: false
+      supports_vision: true
+      supports_caching: true
+    reasoning:
+      supported: true
+      style: budget
+      supported_efforts:
+      - low
+      - medium
+      - high
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 2.0
+      output_per_1m: 10.0
+      cached_read_per_1m: 0.2
+      note: Google Antigravity Agent Preview 05-2026 (Interactions API)
+    rate_limits:
+      rpm: 60
+      tpm: 100000
+      rpd: 100
+    tags:
+    - free
+  gemini-3.7-flash:
+    id: gemini-3.7-flash
+    provider: gemini
+    wire_model: gemini-3.7-flash
+    cost_tier: free
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: gemini_context
+    reasoning:
+      supported: true
+      style: budget
+      supported_efforts:
+      - low
+      - medium
+      - high
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 1.5
+      output_per_1m: 7.5
+      cached_read_per_1m: 0.15
+      note: Free tier direct / Paid tier rate
+    rate_limits:
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+    tags:
+    - free
+  gemini-3.6-flash:
+    id: gemini-3.6-flash
+    provider: gemini
+    wire_model: gemini-3.6-flash
+    cost_tier: free
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: gemini_context
+    reasoning:
+      supported: true
+      style: budget
+      supported_efforts:
+      - low
+      - medium
+      - high
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 1.5
+      output_per_1m: 7.5
+      cached_read_per_1m: 0.15
+    rate_limits:
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+    tags:
+    - free
+  gemini-3.5-flash:
+    id: gemini-3.5-flash
+    provider: gemini
+    wire_model: gemini-3.5-flash
+    cost_tier: free
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: gemini_context
+    reasoning:
+      supported: true
+      style: budget
+      supported_efforts:
+      - low
+      - medium
+      - high
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 1.5
+      output_per_1m: 9.0
+      cached_read_per_1m: 0.15
+    rate_limits:
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+    tags:
+    - free
+  gemini-3.0-flash-preview:
+    id: gemini-3.0-flash-preview
+    provider: gemini
+    wire_model: gemini-3.0-flash-preview
+    cost_tier: free
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 65536
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 0.5
+      output_per_1m: 3.0
+      cached_read_per_1m: 0.05
+    rate_limits:
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+    tags:
+    - free
+  gemini-3.5-flash-lite:
+    id: gemini-3.5-flash-lite
+    provider: gemini
+    wire_model: gemini-3.5-flash-lite
+    cost_tier: free
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: gemini_context
+    reasoning:
+      supported: true
+      style: budget
+      supported_efforts:
+      - low
+      - medium
+      - high
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 0.3
+      output_per_1m: 2.5
+      cached_read_per_1m: 0.03
+    rate_limits:
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+    tags:
+    - free
+  gemini-3.1-flash-lite:
+    id: gemini-3.1-flash-lite
+    provider: gemini
+    wire_model: gemini-3.1-flash-lite
+    cost_tier: free
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: gemini_context
+    reasoning:
+      supported: true
+      style: budget
+      supported_efforts:
+      - low
+      - medium
+      - high
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 0.25
+      output_per_1m: 1.5
+      cached_read_per_1m: 0.025
+    rate_limits:
+      rpm: 15
+      tpm: 250000
+      rpd: 500
+    tags:
+    - free
+  groq-compound:
+    id: groq-compound
+    provider: groq
+    wire_model: qwen/qwen3.8-27b
+    cost_tier: free
+    capabilities:
+      context_window: 32000
+      max_output_tokens: 8192
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    rate_limits:
+      rpm: 30
+      tpm: 70000
+      rpd: 250
+    status: deprecated
+    tags:
+    - free
+  groq-compound-mini:
+    id: groq-compound-mini
+    provider: groq
+    wire_model: qwen/qwen3.8-27b
+    cost_tier: free
+    capabilities:
+      context_window: 32000
+      max_output_tokens: 8192
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    rate_limits:
+      rpm: 30
+      tpm: 70000
+      rpd: 250
+      tpd: 2000000
+    status: deprecated
+    tags:
+    - free
+  groq-gpt-oss-120b:
+    id: groq-gpt-oss-120b
+    provider: groq
+    wire_model: openai/gpt-oss-120b
+    cost_tier: free
+    capabilities:
+      context_window: 32000
+      max_output_tokens: 65536
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    rate_limits:
+      rpm: 30
+      tpm: 8000
+      rpd: 1000
+      tpd: 200000
+    tags:
+    - free
+  groq-gpt-oss-20b:
+    id: groq-gpt-oss-20b
+    provider: groq
+    wire_model: openai/gpt-oss-20b
+    cost_tier: free
+    capabilities:
+      context_window: 32000
+      max_output_tokens: 65536
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    rate_limits:
+      rpm: 30
+      tpm: 8000
+      rpd: 1000
+      tpd: 200000
+    tags:
+    - free
+  qwen3.6-27b:
+    id: qwen3.6-27b
+    provider: groq
+    wire_model: qwen/qwen3.8-27b
+    cost_tier: free
+    capabilities:
+      context_window: 32000
+      max_output_tokens: 32768
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    rate_limits:
+      rpm: 30
+      tpm: 8000
+      rpd: 1000
+      tpd: 200000
+    tags:
+    - free
+  groq-qwen3.6-27b:
+    id: groq-qwen3.6-27b
+    provider: groq
+    wire_model: qwen/qwen3.8-27b
+    cost_tier: free
+    capabilities:
+      context_window: 32000
+      max_output_tokens: 32768
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    rate_limits:
+      rpm: 30
+      tpm: 8000
+      rpd: 1000
+      tpd: 200000
+    tags:
+    - free
+  qwen3.8-27b:
+    id: qwen3.8-27b
+    provider: groq
+    wire_model: qwen/qwen3.8-27b
+    cost_tier: free
+    capabilities:
+      context_window: 32000
+      max_output_tokens: 32768
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 0.35
+      output_per_1m: 2.75
+      cached_read_per_1m: 0.035
+    rate_limits:
+      rpm: 30
+      tpm: 8000
+      rpd: 1000
+      tpd: 2000000
+    tags:
+    - free
+  groq-qwen3.8-27b:
+    id: groq-qwen3.8-27b
+    provider: groq
+    wire_model: qwen/qwen3.8-27b
+    cost_tier: free
+    capabilities:
+      context_window: 32000
+      max_output_tokens: 32768
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    rate_limits:
+      rpm: 30
+      tpm: 8000
+      rpd: 1000
+      tpd: 2000000
+    tags:
+    - free
+  llama3.2:
+    id: llama3.2
+    provider: ollama
+    wire_model: llama3.2
+    cost_tier: free
+    capabilities:
+      context_window: 128000
+      supports_caching: true
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: local
+    tags:
+    - free
+  whisper-large-v3:
+    id: whisper-large-v3
+    provider: groq
+    wire_model: whisper-large-v3
+    cost_tier: free
+    capabilities:
+      model_class: transcription
+      context_window: 32000
+      max_output_tokens: 448
+      supports_tool_calling: false
+      supports_structured_output: false
+      supports_json_mode: false
+      supports_streaming: false
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+    - transcription
+  openai/whisper-large-v3:
+    id: openai/whisper-large-v3
+    provider: openrouter
+    wire_model: openai/whisper-large-v3
+    capabilities:
+      model_class: transcription
+      context_window: 32000
+      max_output_tokens: 448
+      supports_tool_calling: false
+      supports_structured_output: false
+      supports_json_mode: false
+      supports_streaming: false
+    tags:
+    - transcription
+  openai/whisper-large-v3-turbo:
+    id: openai/whisper-large-v3-turbo
+    provider: openrouter
+    wire_model: openai/whisper-large-v3-turbo
+    capabilities:
+      model_class: transcription
+      context_window: 32000
+      max_output_tokens: 448
+      supports_tool_calling: false
+      supports_structured_output: false
+      supports_json_mode: false
+      supports_streaming: false
+    tags:
+    - transcription
+  gemini-2.5-flash:
+    id: gemini-2.5-flash
+    provider: gemini
+    wire_model: gemini-2.5-flash
+    cost_tier: free
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: gemini_context
+    reasoning:
+      supported: true
+      style: budget
+      supported_efforts:
+      - low
+      - medium
+      - high
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 0.15
+      output_per_1m: 0.6
+      cached_read_per_1m: 0.0375
+    rate_limits:
+      rpm: 5
+      tpm: 250000
+      rpd: 20
+    tags:
+    - free
+  gemini-2.5-flash-lite:
+    id: gemini-2.5-flash-lite
+    provider: gemini
+    wire_model: gemini-2.5-flash-lite
+    cost_tier: free
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 65536
+      supports_vision: true
+      supports_caching: true
+      prompt_cache_strategy: gemini_context
+    reasoning:
+      supported: true
+      style: budget
+      supported_efforts:
+      - low
+      - medium
+      - high
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      input_per_1m: 0.1
+      output_per_1m: 0.4
+      cached_read_per_1m: 0.025
+    rate_limits:
+      rpm: 10
+      tpm: 250000
+      rpd: 20
+    tags:
+    - free
+  gemini-embedding-2:
+    id: gemini-embedding-2
+    provider: gemini
+    wire_model: gemini-embedding-2
+    cost_tier: free
+    capabilities:
+      context_window: 8192
+      max_output_tokens: 65536
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    rate_limits:
+      rpm: 100
+      tpm: 30000
+      rpd: 1000
+    tags:
+    - free
+  opencode/hungerg-free:
+    id: opencode/hungerg-free
+    provider: opencode
+    wire_model: hungerg-free
+    cost_tier: free
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 65536
+      supports_tool_calling: false
+      supported_tool_choices: []
+      supports_structured_output: false
+      zdr: true
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      default_effort: medium
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+    - opencode
+  opencode/iceman-contributor-free:
+    id: opencode/iceman-contributor-free
+    provider: opencode
+    wire_model: iceman-contributor-free
+    cost_tier: free
+    capabilities:
+      context_window: 262144
+      max_output_tokens: 131072
+      supports_tool_calling: false
+      supported_tool_choices: []
+      supports_structured_output: false
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      default_effort: medium
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+    - opencode
+  opencode/jev-1.14:
+    id: opencode/jev-1.14
+    provider: opencode_go
+    wire_model: jev-1.14
+    cost_tier: subscription
+    capabilities:
+      model_class: decision
+      context_window: 64000
+      supports_tool_calling: false
+      supported_tool_choices: []
+      supports_temperature: false
+      supports_top_p: false
+      supports_native_decisions: true
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: systemone
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/gemini-decision-1:
+    id: opencode/gemini-decision-1
+    provider: opencode_go
+    wire_model: gemini-decision-1
+    cost_tier: subscription
+    capabilities:
+      model_class: decision
+      context_window: 128000
+      supports_tool_calling: false
+      supported_tool_choices: []
+      supports_temperature: false
+      supports_top_p: false
+      supports_native_decisions: true
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: systemone
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/gpt-6-luna-decision:
+    id: opencode/gpt-6-luna-decision
+    provider: opencode_go
+    wire_model: gpt-6-luna-decision
+    cost_tier: subscription
+    capabilities:
+      model_class: decision
+      context_window: 128000
+      supports_tool_calling: false
+      supported_tool_choices: []
+      supports_temperature: false
+      supports_top_p: false
+      supports_native_decisions: true
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: systemone
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/deepseek-v4.1-flash:
+    id: opencode/deepseek-v4.1-flash
+    provider: opencode_go
+    wire_model: deepseek-v4.1-flash
+    cost_tier: subscription
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 384000
+      supported_tool_choices:
+      - auto
+      - none
+      - required
+      - tool
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - high
+      - max
+      default_effort: medium
+      reasoning_field: reasoning_content
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/deepseek-v4-pro:
+    id: opencode/deepseek-v4-pro
+    provider: opencode_go
+    wire_model: deepseek-v4-pro
+    cost_tier: subscription
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 384000
+      supported_tool_choices:
+      - auto
+      - none
+      - required
+      - tool
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - high
+      - max
+      default_effort: medium
+      reasoning_field: reasoning_content
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/glm-5.2:
+    id: opencode/glm-5.2
+    provider: opencode_go
+    wire_model: glm-5.2
+    cost_tier: subscription
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 131072
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - high
+      - max
+      default_effort: medium
+      reasoning_field: reasoning_content
+    pricing:
+      billing_mode: subscription
+    status: deprecated
+    tags:
+    - opencode
+  opencode/glm-5.3:
+    id: opencode/glm-5.3
+    provider: opencode_go
+    wire_model: glm-5.3
+    cost_tier: subscription
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 131072
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - high
+      - max
+      default_effort: medium
+      reasoning_field: reasoning_content
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/glm-5.3-flash:
+    id: opencode/glm-5.3-flash
+    provider: opencode_go
+    wire_model: glm-5.3-flash
+    cost_tier: subscription
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 131072
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - high
+      - max
+      default_effort: medium
+      reasoning_field: reasoning_content
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/grok-4.7:
+    id: opencode/grok-4.7
+    provider: opencode_go
+    wire_model: grok-4.7
+    cost_tier: subscription
+    capabilities:
+      context_window: 500000
+      max_output_tokens: 500000
+      supported_tool_choices:
+      - auto
+      - none
+      - required
+      - tool
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: responses
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: medium
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/muse-spark-1.2:
+    id: opencode/muse-spark-1.2
+    provider: opencode_go
+    wire_model: muse-spark-1.2
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 131072
+      supports_tool_calling: false
+      supported_tool_choices: []
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: responses
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - minimal
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: medium
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/muse-spark-1.3:
+    id: opencode/muse-spark-1.3
+    provider: opencode_go
+    wire_model: muse-spark-1.3
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 131072
+      supports_tool_calling: false
+      supported_tool_choices: []
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: responses
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - minimal
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: medium
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/gpt-5.6-luna:
+    id: opencode/gpt-5.6-luna
+    provider: opencode_go
+    wire_model: gpt-5.6-luna
+    cost_tier: subscription
+    capabilities:
+      context_window: 1050000
+      max_output_tokens: 128000
+      supported_tool_choices:
+      - auto
+      - none
+      - required
+      - tool
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: responses
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - none
+      - low
+      - medium
+      - high
+      - xhigh
+      - max
+      default_effort: medium
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/gpt-6-luna:
+    id: opencode/gpt-6-luna
+    provider: opencode_go
+    wire_model: gpt-6-luna
+    cost_tier: subscription
+    capabilities:
+      context_window: 1050000
+      max_output_tokens: 128000
+      supported_tool_choices:
+      - auto
+      - none
+      - required
+      - tool
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: responses
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - none
+      - low
+      - medium
+      - high
+      - xhigh
+      - max
+      default_effort: medium
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/claude-haiku-5-5:
+    id: opencode/claude-haiku-5-5
+    provider: opencode_go
+    wire_model: claude-haiku-5-5
+    cost_tier: subscription
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 128000
+      supported_tool_choices:
+      - auto
+      - none
+      - required
+      - tool
+      supports_temperature: false
+      supports_top_p: false
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: messages
+    reasoning:
+      supported: true
+      style: toggle
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      - max
+      default_effort: medium
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/hy3:
+    id: opencode/hy3
+    provider: opencode_go
+    wire_model: hy3
+    cost_tier: subscription
+    capabilities:
+      context_window: 256000
+      max_output_tokens: 128000
+      supports_tool_calling: false
+      supported_tool_choices: []
+      supports_structured_output: false
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - none
+      - low
+      - high
+      default_effort: medium
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/hy4-preview:
+    id: opencode/hy4-preview
+    provider: opencode_go
+    wire_model: hy4-preview
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      supports_tool_calling: false
+      supported_tool_choices: []
+      supports_structured_output: false
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - none
+      - high
+      default_effort: medium
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/hy4:
+    id: opencode/hy4
+    provider: opencode_go
+    wire_model: hy4
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      supports_tool_calling: false
+      supported_tool_choices: []
+      supports_structured_output: false
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - none
+      - high
+      default_effort: medium
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/kimi-k2.7-code:
+    id: opencode/kimi-k2.7-code
+    provider: opencode_go
+    wire_model: kimi-k2.7-code
+    cost_tier: subscription
+    capabilities:
+      context_window: 262144
+      max_output_tokens: 262144
+      supported_tool_choices:
+      - auto
+      - none
+      supports_temperature: false
+      supports_top_p: false
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      default_effort: medium
+      reasoning_field: reasoning_content
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/kimi-k3:
+    id: opencode/kimi-k3
+    provider: opencode_go
+    wire_model: kimi-k3
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 1048576
+      supported_tool_choices:
+      - auto
+      - none
+      - required
+      supports_temperature: false
+      supports_top_p: false
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - max
+      default_effort: medium
+      reasoning_field: reasoning_content
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/kimi-k3.1-pro:
+    id: opencode/kimi-k3.1-pro
+    provider: opencode_go
+    wire_model: kimi-k3.1-pro
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 1048576
+      supported_tool_choices:
+      - auto
+      - none
+      - required
+      supports_temperature: false
+      supports_top_p: false
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - high
+      - max
+      default_effort: medium
+      reasoning_field: reasoning_content
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/mimo-v2.6-flash:
+    id: opencode/mimo-v2.6-flash
+    provider: opencode_go
+    wire_model: mimo-v2.6-flash
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 131072
+      supports_structured_output: false
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      default_effort: medium
+      reasoning_field: reasoning_content
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/mimo-v2.6-pro:
+    id: opencode/mimo-v2.6-pro
+    provider: opencode_go
+    wire_model: mimo-v2.6-pro
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 131072
+      supports_structured_output: false
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      default_effort: medium
+      reasoning_field: reasoning_content
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/minimax-m3:
+    id: opencode/minimax-m3
+    provider: opencode_go
+    wire_model: minimax-m3
+    cost_tier: subscription
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 131072
+      supports_structured_output: false
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: messages
+    reasoning:
+      supported: true
+      style: toggle
+      default_effort: medium
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/minimax-m3.1-flash:
+    id: opencode/minimax-m3.1-flash
+    provider: opencode_go
+    wire_model: minimax-m3.1-flash
+    cost_tier: subscription
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 512000
+      supports_structured_output: false
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      - max
+      default_effort: medium
+      reasoning_field: reasoning_content
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/longcat-2.0:
+    id: opencode/longcat-2.0
+    provider: opencode_go
+    wire_model: longcat-2.0
+    cost_tier: subscription
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 131072
+      supports_tool_calling: false
+      supported_tool_choices: []
+      supports_structured_output: false
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      style: toggle
+      default_effort: medium
+      reasoning_field: reasoning_content
+    pricing:
+      billing_mode: subscription
+    status: deprecated
+    tags:
+    - opencode
+  opencode/longcat-2.5:
+    id: opencode/longcat-2.5
+    provider: opencode_go
+    wire_model: longcat-2.5
+    cost_tier: subscription
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 262144
+      supports_tool_calling: false
+      supported_tool_choices: []
+      supports_structured_output: false
+      supports_temperature: false
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      style: toggle
+      default_effort: medium
+      reasoning_field: reasoning_content
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/longcat-2.5-free:
+    id: opencode/longcat-2.5-free
+    provider: opencode
+    wire_model: longcat-2.5-free
+    cost_tier: free
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 262144
+      supports_tool_calling: false
+      supported_tool_choices: []
+      supports_structured_output: false
+      supports_temperature: false
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      style: toggle
+      default_effort: medium
+      reasoning_field: reasoning_content
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    status: deprecated
+    tags:
+    - free
+    - opencode
+  opencode/step-5-preview:
+    id: opencode/step-5-preview
+    provider: opencode_go
+    wire_model: step-5-preview
+    cost_tier: subscription
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 65536
+      supports_tool_calling: false
+      supported_tool_choices: []
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: chat-completions
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      default_effort: medium
+      reasoning_field: reasoning_content
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/qwen4-max:
+    id: opencode/qwen4-max
+    provider: opencode_go
+    wire_model: qwen4-max
+    cost_tier: subscription
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 131072
+      supported_tool_choices:
+      - auto
+      - none
+      - tool
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: messages
+    reasoning:
+      supported: true
+      style: toggle
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: medium
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/qwen3.8-max:
+    id: opencode/qwen3.8-max
+    provider: opencode_go
+    wire_model: qwen3.8-max
+    cost_tier: subscription
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 131072
+      supported_tool_choices:
+      - auto
+      - none
+      - tool
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: messages
+    reasoning:
+      supported: true
+      style: toggle
+      supported_efforts:
+      - low
+      - medium
+      - xhigh
+      default_effort: medium
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/qwen3.8-flash:
+    id: opencode/qwen3.8-flash
+    provider: opencode_go
+    wire_model: qwen3.8-flash
+    cost_tier: subscription
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 131072
+      supported_tool_choices:
+      - auto
+      - none
+      - tool
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: messages
+    reasoning:
+      supported: true
+      style: toggle
+      supported_efforts:
+      - low
+      - medium
+      - xhigh
+      default_effort: medium
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/qwen3.7-plus:
+    id: opencode/qwen3.7-plus
+    provider: opencode_go
+    wire_model: qwen3.7-plus
+    cost_tier: subscription
+    capabilities:
+      context_window: 1000000
+      max_output_tokens: 65536
+      supported_tool_choices:
+      - auto
+      - none
+      - tool
+      supports_structured_output: false
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: messages
+    reasoning:
+      supported: true
+      style: toggle
+      default_effort: medium
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  opencode/gemini-4-argon:
+    id: opencode/gemini-4-argon
+    provider: opencode_go
+    wire_model: gemini-4-argon
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      supported_tool_choices:
+      - auto
+      - none
+      - required
+      - tool
+      supports_temperature: false
+      supports_top_p: false
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: generate-content
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      default_effort: medium
+    pricing:
+      billing_mode: subscription
+    tags:
+    - opencode
+  gemini-4-argon-low:
+    id: gemini-4-argon-low
+    provider: antigravity
+    wire_model: gemini-4-argon-low
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  gemini-4-argon-medium:
+    id: gemini-4-argon-medium
+    provider: antigravity
+    wire_model: gemini-4-argon-medium
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  gemini-4-argon-high:
+    id: gemini-4-argon-high
+    provider: antigravity
+    wire_model: gemini-4-argon-high
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  gemini-4-carbon-low:
+    id: gemini-4-carbon-low
+    provider: antigravity
+    wire_model: gemini-4-carbon-low
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  gemini-4-carbon-medium:
+    id: gemini-4-carbon-medium
+    provider: antigravity
+    wire_model: gemini-4-carbon-medium
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  gemini-4-carbon-high:
+    id: gemini-4-carbon-high
+    provider: antigravity
+    wire_model: gemini-4-carbon-high
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  gemini-4-hydrogen-low:
+    id: gemini-4-hydrogen-low
+    provider: antigravity
+    wire_model: gemini-4-hydrogen-low
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  gemini-4-hydrogen-medium:
+    id: gemini-4-hydrogen-medium
+    provider: antigravity
+    wire_model: gemini-4-hydrogen-medium
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  gemini-4-hydrogen-high:
+    id: gemini-4-hydrogen-high
+    provider: antigravity
+    wire_model: gemini-4-hydrogen-high
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  gemini-4-hydrogen-xhigh:
+    id: gemini-4-hydrogen-xhigh
+    provider: antigravity
+    wire_model: gemini-4-hydrogen-xhigh
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  gemini-4-neon-low:
+    id: gemini-4-neon-low
+    provider: antigravity
+    wire_model: gemini-4-neon-low
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  gemini-4-neon-medium:
+    id: gemini-4-neon-medium
+    provider: antigravity
+    wire_model: gemini-4-neon-medium
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  gemini-4-neon-high:
+    id: gemini-4-neon-high
+    provider: antigravity
+    wire_model: gemini-4-neon-high
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  gemini-4-neon-xhigh:
+    id: gemini-4-neon-xhigh
+    provider: antigravity
+    wire_model: gemini-4-neon-xhigh
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  gemini-pro-orchestrator-g1-pro:
+    id: gemini-pro-orchestrator-g1-pro
+    provider: antigravity
+    wire_model: gemini-pro-orchestrator-g1-pro
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  gemini-pro-orchestrator-neon:
+    id: gemini-pro-orchestrator-neon
+    provider: antigravity
+    wire_model: gemini-pro-orchestrator-neon
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  gemini-3.8-flash-low:
+    id: gemini-3.8-flash-low
+    provider: antigravity
+    wire_model: gemini-3.8-flash-low
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  gemini-3.8-flash-medium:
+    id: gemini-3.8-flash-medium
+    provider: antigravity
+    wire_model: gemini-3.8-flash-medium
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  gemini-3.8-flash-high:
+    id: gemini-3.8-flash-high
+    provider: antigravity
+    wire_model: gemini-3.8-flash-high
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  claude-opus-5-5-low:
+    id: claude-opus-5-5-low
+    provider: antigravity
+    wire_model: claude-opus-5-5-low
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  claude-opus-5-5-medium:
+    id: claude-opus-5-5-medium
+    provider: antigravity
+    wire_model: claude-opus-5-5-medium
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  claude-opus-5-5-high:
+    id: claude-opus-5-5-high
+    provider: antigravity
+    wire_model: claude-opus-5-5-high
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  claude-sonnet-5-5-low:
+    id: claude-sonnet-5-5-low
+    provider: antigravity
+    wire_model: claude-sonnet-5-5-low
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  claude-sonnet-5-5-medium:
+    id: claude-sonnet-5-5-medium
+    provider: antigravity
+    wire_model: claude-sonnet-5-5-medium
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  claude-sonnet-5-5-high:
+    id: claude-sonnet-5-5-high
+    provider: antigravity
+    wire_model: claude-sonnet-5-5-high
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  gpt-oss-120b-medium:
+    id: gpt-oss-120b-medium
+    provider: antigravity
+    wire_model: gpt-oss-120b-medium
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      prompt_tier: full_frontier
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      default_effort: medium
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - subscription
+  antigravity-acp-bridge:
+    id: antigravity-acp-bridge
+    provider: antigravity
+    wire_model: antigravity-acp-bridge
+    cost_tier: subscription
+    capabilities:
+      context_window: 1048576
+      max_output_tokens: 65536
+      effort_suffix_mode: required_suffix
+    pricing:
+      free_tier_eligible: true
+      billing_mode: subscription
+    tags:
+    - acp
+    - bridge
+  meta-llama/llama-3.3-70b-instruct:free:
+    id: meta-llama/llama-3.3-70b-instruct:free
+    provider: openrouter
+    wire_model: meta-llama/llama-3.3-70b-instruct:free
+    cost_tier: free
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: free
+    tags:
+    - free
+    - eval
+  qwen2.5-coder:7b:
+    id: qwen2.5-coder:7b
+    provider: ollama
+    wire_model: qwen2.5-coder:7b
+    cost_tier: free
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: local
+    tags:
+    - free
+    - local
+    - eval

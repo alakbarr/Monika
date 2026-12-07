@@ -428,8 +428,8 @@ async def save_token_usage_record(
                 resolved_cost_source = f"{provider_name}_rate_card"
 
         log_entry = TokenUsageLog(
-            provider=str(provider_name)[:20],
-            model_name=str(model_name)[:50],
+            provider=str(provider_name)[:64],
+            model_name=str(model_name)[:160],
             task_name=task_name,
             task_role=resolved_role,
             subsystem=resolved_subsystem,
@@ -443,10 +443,10 @@ async def save_token_usage_record(
             cache_creation_tokens=canon_usage.cache_creation_tokens,
             cost_estimate=cost_estimate,
             is_paid=resolved_is_paid,
-            cost_source=str(resolved_cost_source)[:32],
+            cost_source=str(resolved_cost_source)[:64],
             execution_time_ms=execution_time_ms,
             status=status,
-            slot_name=slot_name,
+            slot_name=str(slot_name)[:40],
         )
 
         if session is not None:

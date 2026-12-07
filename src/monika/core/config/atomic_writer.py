@@ -200,6 +200,24 @@ class AtomicConfigWriter:
         config_dir = target.parent
         config_dir.mkdir(parents=True, exist_ok=True)
 
+        from monika.core.config.file_lock import config_file_lock
+
+        with config_file_lock(config_dir):
+            cls._write_locked(target, config_dir, data, create_backup=create_backup)
+
+        logger.info(f"Atomically wrote config to {target}")
+        return target
+
+    @classmethod
+    def _write_locked(
+        cls,
+        target: Path,
+        config_dir: Path,
+        data: dict[str, Any],
+        *,
+        create_backup: bool,
+    ) -> None:
+        """Execute atomic YAML write while holding the directory config lock."""
         if create_backup and target.exists():
             cls.backup(target)
 
@@ -258,7 +276,6 @@ class AtomicConfigWriter:
                         logging.getLogger("monika.suppressed").debug("suppressed")
 
         logger.info(f"Atomically wrote config to {target}")
-        return target
 
     @classmethod
     def update_in_place(
@@ -276,6 +293,24 @@ class AtomicConfigWriter:
         config_dir = target.parent
         config_dir.mkdir(parents=True, exist_ok=True)
 
+        from monika.core.config.file_lock import config_file_lock
+
+        with config_file_lock(config_dir):
+            cls._update_in_place_locked(target, config_dir, update_dict, create_backup=create_backup)
+
+        logger.info(f"Atomically updated config in {target} (comments preserved)")
+        return target
+
+    @classmethod
+    def _update_in_place_locked(
+        cls,
+        target: Path,
+        config_dir: Path,
+        update_dict: dict[str, Any],
+        *,
+        create_backup: bool,
+    ) -> None:
+        """Execute round-trip YAML merge while holding the directory config lock."""
         if create_backup and target.exists():
             cls.backup(target)
 
@@ -318,6 +353,3 @@ class AtomicConfigWriter:
                     os.remove(temp_name)
                 except OSError:
                     logging.getLogger("monika.suppressed").debug("suppressed")
-
-        logger.info(f"Atomically updated config in {target} (comments preserved)")
-        return target

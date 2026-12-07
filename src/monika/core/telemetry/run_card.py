@@ -112,10 +112,14 @@ class RunCardGenerator:
         risk_cfg = cfg.get("trading", {}).get("risk", {})
         mt5_cfg = cfg.get("execution", {}).get("mt5", {})
         profile_mode = cfg.get("trading", {}).get("mode", "paper")
+        from monika.core.models.store import ModelCatalogStore
+
+        models_catalog_hash = ModelCatalogStore.get_instance().get_snapshot().models_catalog_hash
 
         config_fingerprint = {
             "settings_hash": _compute_hash(cfg),
             "risk_config_hash": _compute_hash(risk_cfg),
+            "models_catalog_hash": models_catalog_hash,
             "trading_mode": profile_mode,
             "account_login": str(mt5_cfg.get("account", "unspecified")),
             "server": str(mt5_cfg.get("server", "unspecified")),

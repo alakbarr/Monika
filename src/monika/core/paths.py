@@ -172,6 +172,41 @@ def get_runtime_playbooks_dir() -> Path:
     return p
 
 
+def get_runtime_models_dir() -> Path:
+    """Return dynamic runtime models directory inside DATA_DIR (respecting MONIKA_RUNTIME_DATA_DIR)."""
+    override = os.environ.get("MONIKA_RUNTIME_DATA_DIR")
+    base = Path(override).resolve() if override else get_data_dir()
+    p = base / "runtime_models"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def get_models_seed_path() -> Path:
+    """Return git-tracked factory baseline catalog path (`config/models.seed.yaml`)."""
+    cfg_seed = (get_config_dir() / "models.seed.yaml").resolve()
+    if cfg_seed.is_file():
+        return cfg_seed
+    return (REPO_ROOT / "config" / "models.seed.yaml").resolve()
+
+
+def resolve_models_catalog_path() -> Path:
+    """Resolve active `models.yaml` path mirroring active profile selection before canonical `config/`."""
+    marker_candidates = [Path("profiles/active_profile"), get_profiles_dir() / "active_profile"]
+    for marker in marker_candidates:
+        if marker.exists():
+            try:
+                p_name = marker.read_text(encoding="utf-8").strip()
+                if p_name and p_name != "default":
+                    cand_dir = marker.parent / p_name
+                    if (cand_dir / "models.yaml").is_file() or (cand_dir / "settings.yaml").is_file():
+                        return (cand_dir / "models.yaml").resolve()
+            except OSError:
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
+    return (get_config_dir() / "models.yaml").resolve()
+
+
 def get_state_dir() -> Path:
     """Return canonical ADR-004 runtime auxiliary SQLite state directory (``<data_dir>/state``)."""
     state_dir = get_data_dir() / "state"

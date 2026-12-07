@@ -41,7 +41,7 @@ class BenchmarkResult(Base):
     task_id: Mapped[str] = mapped_column(String(80), index=True)
     category: Mapped[str] = mapped_column(String(40))
     model_name: Mapped[str] = mapped_column(String(160), index=True)
-    provider: Mapped[str] = mapped_column(String(40))
+    provider: Mapped[str] = mapped_column(String(64))
     context_key: Mapped[str] = mapped_column(String(160))
     input_tokens: Mapped[Optional[int]] = mapped_column(Integer, default=0, nullable=True)
     output_tokens: Mapped[Optional[int]] = mapped_column(Integer, default=0, nullable=True)

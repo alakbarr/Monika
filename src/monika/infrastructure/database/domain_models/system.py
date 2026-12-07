@@ -140,12 +140,10 @@ class TokenUsageLog(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
-    provider: Mapped[str] = mapped_column(String(20))  # claude, gemini, openrouter, openai, deepseek, groq, ollama
-    model_name: Mapped[str] = mapped_column(String(50))
+    provider: Mapped[str] = mapped_column(String(64))  # direct, router, harness, local, or custom provider id
+    model_name: Mapped[str] = mapped_column(String(160))
     task_name: Mapped[str] = mapped_column(String(100))
-    task_role: Mapped[Optional[str]] = mapped_column(
-        String(100), nullable=True, index=True
-    )  # 32 task roles dari settings.yaml
+    task_role: Mapped[Optional[str]] = mapped_column(String(100), nullable=True, index=True)  # 47 canonical task roles
     subsystem: Mapped[Optional[str]] = mapped_column(
         String(50), nullable=True, index=True
     )  # stage1, stage2, debate, news, risk_gate, etc.
@@ -161,12 +159,12 @@ class TokenUsageLog(Base):
     cache_creation_tokens: Mapped[int] = mapped_column(Integer, default=0)  # prompt cache write
     cost_estimate: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     is_paid: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
-    cost_source: Mapped[Optional[str]] = mapped_column(String(32), nullable=True, index=True)
+    cost_source: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     execution_time_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # latency ms
     status: Mapped[str] = mapped_column(
         String(20), default="success", index=True
     )  # success, fallback, error, rate_limited
-    slot_name: Mapped[str] = mapped_column(String(20), default="primary")  # primary, fallback_1, etc.
+    slot_name: Mapped[str] = mapped_column(String(40), default="primary")  # primary, fallback_1, etc.
 
 
 class SystemConfig(Base):

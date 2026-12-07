@@ -50,6 +50,7 @@ class ConfigReloader:
             cfg_dir = os.path.dirname(os.path.abspath(self.config_path))
             for filename in _SPLIT_CONFIG_FILENAMES:
                 paths.append(os.path.join(cfg_dir, filename))
+            paths.append(os.path.join(cfg_dir, "models.yaml"))
         return paths
 
     def _collect_mtimes(self) -> dict[str, float]:
@@ -130,6 +131,15 @@ class ConfigReloader:
             self._watched_mtimes = current_mtimes
             self.last_mtime = current_mtimes.get(self.config_path)
             subs_snapshot = list(self.subscribers)
+
+        try:
+            from monika.core.models.store import ModelCatalogStore
+
+            store = ModelCatalogStore.get_instance()
+            store.get_snapshot(refresh_if_stale=True)
+            store.bump_settings_version()
+        except Exception as model_sync_err:
+            logger.debug("[HotReload] ModelCatalogStore sync skipped: %s", model_sync_err)
 
         # Notify subscriber snapshot outside state lock to prevent lock inversion
         for sub in subs_snapshot:

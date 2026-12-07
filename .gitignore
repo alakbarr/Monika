@@ -11,6 +11,11 @@ config/settings.yaml
 config/settings.yaml.*
 !settings.example.yaml
 !config/settings.example.yaml
+models.yaml
+config/models.yaml
+config/models.yaml.*
+!models.seed.yaml
+!config/models.seed.yaml
 
 # Python Virtual Environments & Packages
 venv/

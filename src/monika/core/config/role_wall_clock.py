@@ -105,6 +105,16 @@ def resolve_role_wall_clock_budget(
                     wall_cap = role_cfg["max_wall_clock_seconds"]
                     explicit_wall_override = True
                 thinking_level = resolve_role_thinking_level(role_cfg)
+                if (
+                    thinking_level == "none"
+                    and isinstance(role_cfg.get("primary"), str)
+                    and role_cfg["primary"].strip()
+                ):
+                    from monika.core.models.resolver import resolve_reasoning_config
+
+                    r_spec = resolve_reasoning_config(role_cfg["primary"])
+                    if r_spec.supported and r_spec.default_effort:
+                        thinking_level = r_spec.default_effort.strip().lower()
 
     resolved_cost = None if cost_cap is None or float(cost_cap) <= 0 else float(cost_cap)
     resolved_wall = None if wall_cap is None or float(wall_cap) <= 0 else float(wall_cap)

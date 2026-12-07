@@ -730,7 +730,7 @@ class BacktestTrade(Base):
     pnl_pips: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     pnl_pct: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     executed_lots: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
-    model_used: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    model_used: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
     input_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     output_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     source_strategy_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)

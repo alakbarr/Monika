@@ -31,9 +31,13 @@ class ConfigManager(metaclass=ContainerSingletonMeta):
     def __init__(self, config_paths: list[str] | None = None):
         if config_paths is None:
             from monika.core.config.settings import resolve_config_path
+            from monika.core.paths import resolve_models_catalog_path
 
             resolved_cfg = resolve_config_path()
             self.config_paths = [resolved_cfg] if os.path.exists(resolved_cfg) else []
+            models_cfg = str(resolve_models_catalog_path())
+            if os.path.exists(models_cfg) and models_cfg not in self.config_paths:
+                self.config_paths.append(models_cfg)
         else:
             self.config_paths = config_paths
         self._record_mtimes()
@@ -102,6 +106,15 @@ class ConfigManager(metaclass=ContainerSingletonMeta):
 
         if "llm" in new_settings:
             self.publish("llm", new_settings["llm"])
+
+        try:
+            from monika.core.models.store import ModelCatalogStore
+
+            snap = ModelCatalogStore.get_instance().get_snapshot(refresh_if_stale=True)
+            ModelCatalogStore.get_instance().bump_settings_version()
+            self.publish("models", {"models_catalog_hash": snap.models_catalog_hash})
+        except Exception as model_err:
+            logger.debug(f"ModelCatalogStore update publish skipped: {model_err}")
 
         if "scheduler" in new_settings:
             self.publish("scheduler", new_settings["scheduler"])

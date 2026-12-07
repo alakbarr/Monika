@@ -262,6 +262,9 @@
   - `get_runtime_skills_dir() -> Path`: Return dynamic runtime skills directory inside DATA_DIR (respecting MONIKA_RUNTIME_DATA_DIR).
   - `get_runtime_strategies_dir() -> Path`: Return dynamic runtime strategies directory inside DATA_DIR.
   - `get_runtime_playbooks_dir() -> Path`: Return dynamic runtime playbooks directory inside runtime skills.
+  - `get_runtime_models_dir() -> Path`: Return dynamic runtime models directory inside DATA_DIR (respecting MONIKA_RUNTIME_DATA_DIR).
+  - `get_models_seed_path() -> Path`: Return git-tracked factory baseline catalog path (`config/models.seed.yaml`).
+  - `resolve_models_catalog_path() -> Path`: Resolve active `models.yaml` path mirroring active profile selection before canonical `config/`.
   - `get_state_dir() -> Path`: Return canonical ADR-004 runtime auxiliary SQLite state directory (``<data_dir>/state``).
   - `get_session_db_path() -> Path`: Return canonical ADR-004 path for ``session_db.sqlite``.
   - `get_checkpoints_db_path() -> Path`: Return canonical ADR-004 path for LangGraph ``checkpoints.sqlite``.
