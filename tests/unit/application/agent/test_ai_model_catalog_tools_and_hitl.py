@@ -363,6 +363,8 @@ async def test_ai_catalog_tool_handlers_grounding_ssrf_and_anti_spoofing(
     assert spoof_free["status"] == "SUCCESS"
     assert spoof_free["model"]["tier1_corroborated"] is False
     assert spoof_free["model"]["pricing"]["is_free"] is False
+    assert spoof_free["model"]["pricing"]["billing_mode"] == "per_token"
+    assert spoof_free["model"]["cost_tier"] == "balanced"
 
     ssrf_model = await model_catalog_tools.handle_register_ai_model(
         {"model_id": "m", "provider": "openrouter", "base_url": "http://169.254.169.254/latest", "reason": "ssrf"},

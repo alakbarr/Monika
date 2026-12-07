@@ -568,8 +568,13 @@ class ModelSpec(BaseModel):
         validate_safe_headers_and_body(self.extra_headers, self.extra_body)
         if self.id in self.aliases:
             raise ValueError(f"Model '{self.id}' must not list itself in aliases")
-        if self.source == "ai_grounded" and self.pricing.is_free and not self.tier1_corroborated:
+        if self.source == "ai_grounded" and not self.tier1_corroborated:
             self.pricing.is_free = False
+            self.pricing.free_tier_eligible = False
+            if self.pricing.billing_mode in ("free", "local", "subscription"):
+                self.pricing.billing_mode = "per_token"
+            if self.cost_tier == "free":
+                self.cost_tier = "balanced"
         return self
 
 

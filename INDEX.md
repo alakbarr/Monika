@@ -10015,6 +10015,9 @@
 #### `__init__.py` - *Modular tool definitions for AI Trading Agent pipelines.*
 - **Path**: [`src/monika/application/analysis/tools/definitions/__init__.py`](src/monika/application/analysis/tools/definitions/__init__.py)
 
+#### `_model_catalog.py` - *Tool schema definitions for Unified Dynamic Model & Provider Catalog (UDMC) operations.*
+- **Path**: [`src/monika/application/analysis/tools/definitions/_model_catalog.py`](src/monika/application/analysis/tools/definitions/_model_catalog.py)
+
 #### `_strategy_lab.py` - *Tool definitions for Autonomous Missions, Strategy Lab, and MT5 Trader Toolkit.*
 - **Path**: [`src/monika/application/analysis/tools/definitions/_strategy_lab.py`](src/monika/application/analysis/tools/definitions/_strategy_lab.py)
 
@@ -10794,6 +10797,29 @@
   - `async handle_resume_mission(args: dict[str, object], session: object) -> dict[str, object]`: Resume a paused or interrupted mission.
   - `async handle_extend_mission_budget(args: dict[str, object], session: object) -> dict[str, object]`: Extend budget ceilings for an autonomous mission.
   - `async handle_cancel_mission(args: dict[str, object], session: object) -> dict[str, object]`: Cancel an autonomous mission.
+
+#### `model_catalog_tools.py` - *AI Chat Tool Handlers for Unified Dynamic Model & Provider Catalog (UDMC).*
+- **Path**: [`src/monika/application/analysis/tools/handlers/model_catalog_tools.py`](src/monika/application/analysis/tools/handlers/model_catalog_tools.py)
+- **Classes**:
+  - `class InspectAiCatalogHandler(ToolHandler)`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
+  - `class GroundAiModelHandler(ToolHandler)`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
+  - `class SyncProviderModelsHandler(ToolHandler)`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
+  - `class RegisterAiModelHandler(ToolHandler)`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
+  - `class RemoveAiModelHandler(ToolHandler)`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
+  - `class ManageAiProviderHandler(ToolHandler)`
+    - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
+- **Top-Level Functions**:
+  - `async handle_inspect_ai_catalog(args: dict, session: Optional[Any], executor: Optional[Any]) -> Dict[str, Any]`: Read-only inspection of live providers, models, discovery state, and task-role matrix.
+  - `async handle_ground_ai_model(args: dict, session: Optional[Any], executor: Optional[Any]) -> Dict[str, Any]`: Ground a model candidate using official provider discovery endpoints & optional HTTPS refs.
+  - `async handle_sync_provider_models(args: dict, session: Optional[Any], executor: Optional[Any]) -> Dict[str, Any]`: Synchronize live model discovery across Direct Providers, Routers, and Harnesses.
+  - `async handle_register_ai_model(args: dict, session: Optional[Any], executor: Optional[Any]) -> Dict[str, Any]`: HITL-gated registration/update of an AI model with fail-closed Tier-1 billing & SSRF checks.
+  - `async handle_remove_ai_model(args: dict, session: Optional[Any], executor: Optional[Any]) -> Dict[str, Any]`: HITL-gated removal of an obsolete model, requiring `replace_with` when bound to roles.
+  - `async handle_manage_ai_provider(args: dict, session: Optional[Any], executor: Optional[Any]) -> Dict[str, Any]`: HITL-gated provider/router/harness management (`upsert`, `enable`, `disable`, `delete`).
 
 #### `model_config_tools.py` - *HITL-Gated Model Switching Tool Handler (`switch_agent_model`).*
 - **Path**: [`src/monika/application/analysis/tools/handlers/model_config_tools.py`](src/monika/application/analysis/tools/handlers/model_config_tools.py)
@@ -20477,6 +20503,9 @@
 #### `inspect_ctrl.py` - *Inspection, Diagnostics, and Session Commands for Monika.*
 - **Path**: [`src/monika/interfaces/cli/commands/inspect_ctrl.py`](src/monika/interfaces/cli/commands/inspect_ctrl.py)
 
+#### `models_ctrl.py` - *CLI Command Controllers for `monika models` and `monika providers` (online-first + offline fallback).*
+- **Path**: [`src/monika/interfaces/cli/commands/models_ctrl.py`](src/monika/interfaces/cli/commands/models_ctrl.py)
+
 #### `parser.py` - *CLI Argument Parser and Subcommand Registration for Monika.*
 - **Path**: [`src/monika/interfaces/cli/commands/parser.py`](src/monika/interfaces/cli/commands/parser.py)
 - **Classes**:
@@ -20490,6 +20519,11 @@
 - **Path**: [`src/monika/interfaces/cli/commands/parser_analytics.py`](src/monika/interfaces/cli/commands/parser_analytics.py)
 - **Top-Level Functions**:
   - `register_analytics_subparsers(subparsers: Any) -> None`: Register profile, query, simulation, plugin, benchmark, eval, auth, and audit subparsers.
+
+#### `parser_models.py` - *CLI Subparser Registrations for `monika models` and `monika providers`.*
+- **Path**: [`src/monika/interfaces/cli/commands/parser_models.py`](src/monika/interfaces/cli/commands/parser_models.py)
+- **Top-Level Functions**:
+  - `register_models_subparsers(subparsers: Any, default_api_url: str) -> None`: Register `models` and `providers` subcommands on the root parser.
 
 #### `parser_ops.py` - *Operations, Daemon, Config, Inspect, and Chat Subparser Builders for Monika CLI.*
 - **Path**: [`src/monika/interfaces/cli/commands/parser_ops.py`](src/monika/interfaces/cli/commands/parser_ops.py)
@@ -21884,6 +21918,19 @@
   - `async handle_mission_callback(bot: Any, update: Update, query: Any, ...) -> bool`: Handle durable mission:* inline callbacks directly against MissionStorePort.
   - `async handle_missions_command(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`: Handle /missions and /mission <status|steer|pause|resume|extend|cancel> commands.
   - `async handle_profile_rollback_command(bot: Any, update: Update, _ctx: ContextTypes.DEFAULT_TYPE) -> None`: Handle /profile rollback to restore previous_strategy_profile safely.
+
+#### `admin_models.py` - *Telegram Admin Commands & Opaque Single-Use Callback Registry for UDMC Models & Providers.*
+- **Path**: [`src/monika/interfaces/telegram/controllers/admin_models.py`](src/monika/interfaces/telegram/controllers/admin_models.py)
+- **Classes**:
+  - `class TelegramModelCallbackRegistry`: Thread-safe 18-byte single-use chat_id-bound callback token store for <=64-byte Telegram buttons.
+    - `__init__() -> None`
+    - `mint(chat_id: int, action: str, payload: dict[str, Any]) -> str` - *Issue an 18-character opaque token bound to `chat_id`.*
+    - `consume(chat_id: int, token: str) -> Optional[tuple[str, dict[str, Any]]]` - *Atomically verify chat ownership & TTL and consume single-use token.*
+- **Top-Level Functions**:
+  - `get_model_callback_registry() -> TelegramModelCallbackRegistry`: Return the process-wide Telegram UDMC callback registry.
+  - `escape_tier_badge(item: Dict[str, Any]) -> str`
+  - `async cmd_model(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`: Interactive & persisted UDMC model management (/model).
+  - `async cmd_provider(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`: Manage dynamic AI providers, routers, and harnesses (/provider).
 
 #### `admin_ops.py` - *Operator Administration, Counterfactual, Chat Export, Backup, Playbooks, and Cron Handlers.*
 - **Path**: [`src/monika/interfaces/telegram/controllers/admin_ops.py`](src/monika/interfaces/telegram/controllers/admin_ops.py)

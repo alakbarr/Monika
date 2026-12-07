@@ -363,6 +363,7 @@ Monika/
 │       │   │   ├── tools/
 │       │   │   │   ├── definitions/
 │       │   │   │   │   ├── __init__.py
+│       │   │   │   │   ├── _model_catalog.py
 │       │   │   │   │   ├── _strategy_lab.py
 │       │   │   │   │   ├── _system_extended.py
 │       │   │   │   │   ├── _triggers.py
@@ -466,6 +467,7 @@ Monika/
 │       │   │   │   │   ├── market_data.py
 │       │   │   │   │   ├── market_data_tools.py
 │       │   │   │   │   ├── mission_tools.py
+│       │   │   │   │   ├── model_catalog_tools.py
 │       │   │   │   │   ├── model_config_tools.py
 │       │   │   │   │   ├── mt5_trader_toolkit.py
 │       │   │   │   │   ├── news_tools.py
@@ -2220,8 +2222,10 @@ Monika/
 │       │   │   │   ├── daemon_runner.py
 │       │   │   │   ├── eval_ctrl.py
 │       │   │   │   ├── inspect_ctrl.py
+│       │   │   │   ├── models_ctrl.py
 │       │   │   │   ├── parser.py
 │       │   │   │   ├── parser_analytics.py
+│       │   │   │   ├── parser_models.py
 │       │   │   │   └── parser_ops.py
 │       │   │   ├── overlays/
 │       │   │   │   ├── __init__.py
@@ -2367,6 +2371,7 @@ Monika/
 │       │   │   ├── controllers/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── admin_missions.py
+│       │   │   │   ├── admin_models.py
 │       │   │   │   ├── admin_ops.py
 │       │   │   │   ├── admin_plugins.py
 │       │   │   │   ├── admin_strategies.py
@@ -3079,6 +3084,7 @@ Monika/
 │   │   │   │   │   └── test_turn_lease_manager.py
 │   │   │   │   ├── turn_phase_machine/
 │   │   │   │   │   └── test_runtime_lifecycle.py
+│   │   │   │   ├── test_ai_model_catalog_tools_and_hitl.py
 │   │   │   │   ├── test_chat_audit_500_regressions_part1.py
 │   │   │   │   ├── test_chat_audit_500_regressions_part2.py
 │   │   │   │   ├── test_commit0c_streaming_and_harness_hygiene.py
@@ -4136,6 +4142,7 @@ Monika/
 │   │   │   │   ├── test_claude_oauth.py
 │   │   │   │   ├── test_cli.py
 │   │   │   │   ├── test_cli_hardening_and_modernization.py
+│   │   │   │   ├── test_cli_models_and_providers.py
 │   │   │   │   ├── test_cli_startup_budget.py
 │   │   │   │   ├── test_cli_theme.py
 │   │   │   │   ├── test_doctor_and_profile.py
@@ -4199,6 +4206,7 @@ Monika/
 │   │   │   │   ├── test_plugins_telegram.py
 │   │   │   │   ├── test_session_approval.py
 │   │   │   │   ├── test_telegram_message_formatter.py
+│   │   │   │   ├── test_telegram_model_catalog.py
 │   │   │   │   ├── test_telegram_pairing.py
 │   │   │   │   ├── test_telegram_streaming_tools.py
 │   │   │   │   └── test_voice_handler.py
@@ -4367,7 +4375,8 @@ Monika/
 │   │   ├── scraper_engine_ultra_lightweight_architecture.md
 │   │   ├── SITEMAP.md
 │   │   ├── subscription_providers_overhaul.md
-│   │   └── ui_ux_overhaul_v6.md
+│   │   ├── ui_ux_overhaul_v6.md
+│   │   └── unified_dynamic_model_catalog.md
 │   ├── images/
 │   │   ├── dashboard/
 │   │   │   ├── 01_tui_overview_dark.svg
@@ -4468,4 +4477,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 458 | **Total Tracked Files**: 3979
+**Total Tracked Directories**: 458 | **Total Tracked Files**: 3988

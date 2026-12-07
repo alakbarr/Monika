@@ -187,6 +187,23 @@ def test_provider_model_and_document_validators() -> None:
         capabilities=CapabilitiesSpec(context_window=128000, max_output_tokens=8192),
     )
     assert m_grounded.pricing.is_free is False
+    assert m_grounded.pricing.billing_mode == "per_token"
+    assert m_grounded.cost_tier == "balanced"
+
+    m_grounded_spoof = ModelSpec(
+        id="custom_one/free-spoof-2",
+        provider="custom_one",
+        wire_model="free-spoof-2",
+        cost_tier="free",
+        source="ai_grounded",
+        tier1_corroborated=False,
+        pricing=PricingSpec(is_free=True, free_tier_eligible=True, billing_mode="free"),
+        capabilities=CapabilitiesSpec(context_window=128000, max_output_tokens=8192),
+    )
+    assert m_grounded_spoof.pricing.is_free is False
+    assert m_grounded_spoof.pricing.free_tier_eligible is False
+    assert m_grounded_spoof.pricing.billing_mode == "per_token"
+    assert m_grounded_spoof.cost_tier == "balanced"
 
     PricingTierSpec(threshold_tokens=200000, input_rate=4.0, cached_input_rate=0.4, output_rate=18.0)
 
