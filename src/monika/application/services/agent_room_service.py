@@ -80,10 +80,24 @@ def _extract_role_model_meta(role: str, task_roles: Dict[str, Any], catalog: Dic
         except (OSError, ValueError, RuntimeError) as exc:
             logger.debug("Optional UDMC agent room role meta lookup skipped: %s", exc)
     fast_reflex = is_fast_reflex_role(role)
+    ordered_fallbacks: List[str] = []
+    for idx in range(1, 9):
+        fb_val = str(role_cfg.get(f"fallback_{idx}") or "").strip()
+        if fb_val and fb_val not in ordered_fallbacks:
+            ordered_fallbacks.append(fb_val)
+    raw_list_fbs = role_cfg.get("fallbacks")
+    if isinstance(raw_list_fbs, list):
+        for item in raw_list_fbs:
+            fb_str = str(item or "").strip()
+            if fb_str and fb_str not in ordered_fallbacks:
+                ordered_fallbacks.append(fb_str)
+    fallback_1 = ordered_fallbacks[0] if ordered_fallbacks else None
     return {
         "role": role,
         "effective_config_role": effective_role,
         "primary_model": primary or None,
+        "fallback_1": fallback_1,
+        "fallbacks": ordered_fallbacks,
         "provider": str(provider) if provider else None,
         "thinking": role_cfg.get("thinking"),
         "temperature": role_cfg.get("temperature"),

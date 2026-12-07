@@ -3,15 +3,9 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { BacktestLaunchAndRunsRow } from '../backtest/BacktestLaunchAndRunsRow';
 import { BacktestMetricsAndTradesView } from '../backtest/BacktestMetricsAndTradesView';
 import { ConfigEditorMasthead } from '../config/ConfigEditorMasthead';
-import { inputStyle } from '../config/ConfigParamConstants';
-import { RiskConfigSection, SchedulerConfigSection } from '../config/RiskAndSchedulerSections';
+import { PaperConfigSection } from '../config/PaperConfigSection';
 import { StrategyProfileGovernanceCard } from '../config/StrategyProfileGovernanceCard';
-import {
-  LlmConfigSection,
-  PaperConfigSection,
-  RawConfigSection,
-  SymbolsConfigSection,
-} from '../config/SymbolsLlmPaperRawSections';
+import { SymbolsConfigSection } from '../config/SymbolsConfigSection';
 import { PositionRow } from '../positions/PositionRow';
 import { RiskProtocolsAndGuardianRow } from '../risk/RiskProtocolsAndGuardianRow';
 import { RiskScorecardAndMatrixRow } from '../risk/RiskScorecardAndMatrixRow';
@@ -199,76 +193,42 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
     expect(screen.getByText('-2.50% (0.0 pips)')).toBeInTheDocument();
   });
 
-  it('closes Config sub-modules (Masthead, ParamConstants, Risk/Scheduler, StrategyProfile, Symbols/LLM/Paper/Raw)', () => {
-    expect(inputStyle(true).cursor).toBe('text');
-    expect(inputStyle(false).cursor).toBe('not-allowed');
-
-    render(
+  it('closes Config sub-modules (Masthead, StrategyProfile, Symbols, Paper)', () => {
+    const masthead = render(
       <ConfigEditorMasthead
         userRole={null}
         isAdmin={false}
         hasChanges={true}
+        changeCount={0}
         saving={false}
+        paperEnabled={false}
+        activeProfileLabel="Hybrid Optimal"
         onReset={vi.fn()}
         onOpenDiffModal={vi.fn()}
       />,
     );
     expect(screen.getByText('ROLE: VIEWER')).toBeInTheDocument();
+    expect(screen.getByText('MODE: LIVE BROKER')).toBeInTheDocument();
+    expect(screen.getByText('PROFILE: Hybrid Optimal')).toBeInTheDocument();
     expect(screen.getByText('UNSAVED CHANGES')).toBeInTheDocument();
-
-    // RiskAndSchedulerSections: NaN val, capped USD input + invalid edit, non-admin disabled styles
-    const updateField = vi.fn();
-    const { rerender: rerenderRisk } = render(
-      <RiskConfigSection
+    masthead.rerender(
+      <ConfigEditorMasthead
+        userRole="admin"
         isAdmin={true}
-        getFieldValue={(path, fb) => {
-          const joined = path.join('.');
-          if (joined === 'trading.risk.risk_percent_per_trade') return 'not-a-number';
-          if (joined === 'trading.risk.max_risk_amount_usd') return 1500;
-          return fb;
-        }}
-        updateField={updateField}
+        hasChanges={true}
+        changeCount={3}
+        saving={true}
+        paperEnabled={true}
+        onReset={vi.fn()}
+        onOpenDiffModal={vi.fn()}
       />,
     );
-    const spinbuttons = screen.getAllByRole('spinbutton');
-    // Edit float & integer (index 3 = max_concurrent_positions) risk params with valid & invalid numbers
-    fireEvent.change(spinbuttons[0], { target: { value: 'abc' } });
-    fireEvent.change(spinbuttons[3], { target: { value: '7' } });
-    fireEvent.change(spinbuttons[3], { target: { value: 'abc' } });
-    expect(updateField).toHaveBeenCalledWith(['trading', 'risk', 'max_concurrent_positions'], 7);
-    expect(updateField).toHaveBeenCalledWith(['trading', 'risk', 'max_concurrent_positions'], 5);
+    expect(screen.getByText('3 UNSAVED')).toBeInTheDocument();
+    expect(screen.getByText('Saving...')).toBeInTheDocument();
 
-    // Max risk USD spinbutton (valid and NaN)
-    const usdInput = spinbuttons[spinbuttons.length - 1];
-    fireEvent.change(usdInput, { target: { value: '2500' } });
-    expect(updateField).toHaveBeenCalledWith(['trading', 'risk', 'max_risk_amount_usd'], 2500);
-    fireEvent.change(usdInput, { target: { value: 'abc' } });
-    expect(updateField).toHaveBeenCalledWith(['trading', 'risk', 'max_risk_amount_usd'], 1000);
+    const updateField = vi.fn();
 
-    // Toggle Uncapped checkbox to null
-    fireEvent.click(screen.getByRole('checkbox', { name: /Uncapped/i }));
-    expect(updateField).toHaveBeenCalledWith(['trading', 'risk', 'max_risk_amount_usd'], null);
-
-    // Non-admin + uncapped NaN state + SchedulerConfigSection non-admin
-    rerenderRisk(
-      <RiskConfigSection
-        isAdmin={false}
-        getFieldValue={(_path, fb) => fb}
-        updateField={updateField}
-      />,
-    );
-    expect(screen.getByText('null (Pure % Compounding)')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('checkbox', { name: /Uncapped/i }));
-    rerenderRisk(
-      <RiskConfigSection
-        isAdmin={false}
-        getFieldValue={(path) => (path.join('.') === 'trading.risk.max_risk_amount_usd' ? 'bad' : 1)}
-        updateField={updateField}
-      />,
-    );
-    render(<SchedulerConfigSection isAdmin={false} getFieldValue={(_p, fb) => fb} updateField={updateField} />);
-
-    // StrategyProfileGovernanceCard: admin vs viewer, stageProfile (with existing nested config & empty prev config), mode select, checkboxes, live badge
+    // StrategyProfileGovernanceCard: admin vs viewer, stageProfile (with existing nested config & empty prev config), mode select, checkboxes, compactMetric branches
     let configState: Record<string, unknown> = {
       trading: {
         strategy_profile: 'ai_only',
@@ -292,9 +252,9 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
         risk: { max_positions: 17 },
         strategies: { connors_rsi2_equity: { enabled: true }, index_ibs_pullback: { enabled: true } },
         expected_trades_per_year: '1,170',
-        expected_win_rate_pct: '81.6%',
+        expected_win_rate_pct: 'not claimed (7Y unified OOS)',
         expected_cagr_pct: '28.2%',
-        expected_max_dd_pct: '10.8%',
+        expected_max_dd_pct: '10.8% (7Y unified OOS verified long note)',
       },
       {
         profile_id: 'hybrid_optimal',
@@ -314,7 +274,7 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
         short_name: 'Pure Quant',
         decision_mode: 'quant_profile',
         expected_trades_per_year: 90,
-        expected_win_rate_pct: '54%',
+        expected_win_rate_pct: undefined,
         expected_cagr_pct: '18%',
         expected_max_dd_pct: '3.2%',
       },
@@ -334,7 +294,6 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
         setConfig={setConfig}
       />,
     );
-    expect(screen.getByText('MODE: LIVE BROKER')).toBeInTheDocument();
     expect(screen.getAllByText('Recommended').length).toBeGreaterThanOrEqual(1);
 
     fireEvent.click(screen.getByRole('button', { name: /Hybrid Macro Council/i }));
@@ -351,13 +310,10 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Pure Quant/i }));
     expect((configState.trading as Record<string, unknown>).strategy_profile).toBe('pure_quant');
 
-    // Mode select & strategy checkbox
-    fireEvent.change(screen.getByLabelText('Decision Mode'), { target: { value: 'quant_profile' } });
-    expect(updateField).toHaveBeenCalledWith(['trading', 'decision_mode'], 'quant_profile');
+    // Strategy checkbox & non-admin viewer guard
     fireEvent.click(screen.getByLabelText(/Connors RSI\(2\)/i));
     expect(updateField).toHaveBeenCalled();
 
-    // Non-admin viewer guard
     rerenderStrat(
       <StrategyProfileGovernanceCard
         isAdmin={false}
@@ -367,43 +323,45 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
         setConfig={setConfig}
       />,
     );
-    expect(screen.getByLabelText('Decision Mode')).toBeDisabled();
+    expect(screen.getByLabelText(/Connors RSI\(2\)/i)).toBeDisabled();
 
-    // SymbolsLlmPaperRawSections: empty watchlist/roles fallbacks, re-enabling paper trading, non-admin raw/schema
+    // SymbolsConfigSection & PaperConfigSection fallbacks, re-enabling paper trading & Live confirm modal
     render(<SymbolsConfigSection getFieldValue={() => null} />);
-    render(<LlmConfigSection getFieldValue={() => ({ fallback_only: {} })} />);
-    expect(screen.getByText('fallback_only')).toBeInTheDocument();
-    expect(screen.getByText('8192')).toBeInTheDocument();
 
-    const disableSpy = vi.fn();
     const paperUpd = vi.fn();
-    render(
+    const paperView = render(
       <PaperConfigSection
         isAdmin={true}
-        getFieldValue={(p) => (p.includes('streak_loss_policy') ? 'strict' : false)}
+        getFieldValue={(p, fb) => {
+          if (p.join('.') === 'paper_trading.min_win_rate_for_live') return 0.55;
+          if (p.includes('enabled')) return false;
+          return fb;
+        }}
         updateField={paperUpd}
-        onRequestDisablePaper={disableSpy}
       />,
     );
+    expect(screen.getByText(/≥ 55% win rate/i)).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText(/Enable Paper Trading/i));
-    expect(paperUpd).toHaveBeenCalledWith(['paper_trading', 'enabled'], true);
-    expect(paperUpd).toHaveBeenCalledWith(['trading', 'paper_trading', 'enabled'], true);
-    expect(disableSpy).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByDisplayValue('strict'), { target: { value: 'disabled' } });
-    expect(paperUpd).toHaveBeenCalledWith(['trading', 'paper_trading', 'streak_loss_policy'], 'disabled');
+    expect(paperUpd).toHaveBeenCalledWith(['paper_trading', 'enabled'], true, [['trading', 'paper_trading', 'enabled']]);
 
-    const setRawMode = vi.fn();
-    render(
-      <RawConfigSection
-        isAdmin={false}
-        rawViewMode="schema"
-        setRawViewMode={setRawMode}
-        rawYaml="k: v"
-        schema={null}
+    paperView.rerender(
+      <PaperConfigSection
+        isAdmin={true}
+        getFieldValue={(p, fb) => {
+          if (p.join('.') === 'paper_trading.min_win_rate_for_live') return 62;
+          if (p.includes('enabled')) return true;
+          return fb;
+        }}
+        updateField={paperUpd}
       />,
     );
-    expect(screen.getByText('TradingAgentConfig (JSON Schema)')).toBeInTheDocument();
-    fireEvent.change(screen.getByDisplayValue('{}'), { target: { value: 'ignored' } });
+    expect(screen.getByText(/≥ 62% win rate/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText(/Enable Paper Trading/i));
+    expect(screen.getByText(/S0 CAPITAL SHIELD/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'KEEP PAPER TRADING SAFE' }));
+    fireEvent.click(screen.getByLabelText(/Enable Paper Trading/i));
+    fireEvent.click(screen.getByRole('button', { name: 'DISARM SHIELD & SWITCH TO LIVE' }));
+    expect(paperUpd).toHaveBeenCalledWith(['paper_trading', 'enabled'], false, [['trading', 'paper_trading', 'enabled']]);
   });
 
   it('closes PositionRow, RiskProtocolsAndGuardianRow, and RiskScorecardAndMatrixRow partial branches', () => {

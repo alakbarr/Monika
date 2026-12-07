@@ -265,6 +265,9 @@ class EnvFileManager:
         cls,
         keys: Iterable[str],
         env_path: Optional[str] = None,
+        *,
+        unmasked_keys: frozenset[str] = frozenset(),
+        full_mask_keys: frozenset[str] = frozenset(),
     ) -> Dict[str, Dict[str, Any]]:
         """Return safe presence and masked-preview metadata for allowed env keys without exposing secrets."""
         target_keys = [str(k).strip() for k in keys if str(k).strip()]
@@ -288,6 +291,13 @@ class EnvFileManager:
             except OSError as exc:
                 logger.warning("Failed reading env metadata from %s: %s", target_path, exc)
 
+        def _format_preview(k_name: str, raw_val: str) -> str:
+            if k_name in full_mask_keys:
+                return "********"
+            if k_name in unmasked_keys:
+                return raw_val
+            return cls._mask_secret_preview(raw_val)
+
         statuses: Dict[str, Dict[str, Any]] = {}
         for key in target_keys:
             env_val = str(os.environ.get(key, "") or "").strip()
@@ -296,13 +306,13 @@ class EnvFileManager:
                 statuses[key] = {
                     "is_set": True,
                     "source": "both" if dotenv_val else "env",
-                    "masked_preview": cls._mask_secret_preview(env_val),
+                    "masked_preview": _format_preview(key, env_val),
                 }
             elif dotenv_val:
                 statuses[key] = {
                     "is_set": True,
                     "source": "dotenv",
-                    "masked_preview": cls._mask_secret_preview(dotenv_val),
+                    "masked_preview": _format_preview(key, dotenv_val),
                 }
             else:
                 statuses[key] = {

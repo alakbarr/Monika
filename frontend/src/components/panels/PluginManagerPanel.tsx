@@ -5,6 +5,7 @@ import { sounds } from '../../lib/soundEffects';
 import { ConfirmModal } from '../ui/ConfirmModal';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { InstalledPluginsView } from './plugins/InstalledPluginsView';
+import { PluginConfigDrawer } from './plugins/PluginConfigDrawer';
 import {
   CustomPipInstallerView,
   MarketplacePluginsView,
@@ -28,6 +29,25 @@ export const PluginManagerPanel: React.FC = () => {
   const [installing, setInstalling] = useState<boolean>(false);
   const [consoleOutput, setConsoleOutput] = useState<string | null>(null);
   const [showConsoleModal, setShowConsoleModal] = useState<boolean>(false);
+  const [configPlugin, setConfigPlugin] = useState<PluginItem | null>(null);
+  const [configSchema, setConfigSchema] = useState<Record<string, unknown> | null>(null);
+  const [configLoading, setConfigLoading] = useState<boolean>(false);
+  const [configError, setConfigError] = useState<string | null>(null);
+
+  const handleConfigure = async (plugin: PluginItem) => {
+    setConfigPlugin(plugin);
+    setConfigSchema(null);
+    setConfigError(null);
+    setConfigLoading(true);
+    try {
+      const schema = await api.pluginSchema(plugin.id);
+      setConfigSchema(schema);
+    } catch (err: unknown) {
+      setConfigError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setConfigLoading(false);
+    }
+  };
 
   const loadData = async () => {
     setLoading(true);
@@ -208,6 +228,7 @@ export const PluginManagerPanel: React.FC = () => {
           actionPendingId={actionPendingId}
           onToggle={handleToggle}
           onUninstall={setUninstallTarget}
+          onConfigure={handleConfigure}
         />
       )}
 
@@ -221,6 +242,16 @@ export const PluginManagerPanel: React.FC = () => {
 
       {showConsoleModal && (
         <PluginConsoleModal installing={installing} consoleOutput={consoleOutput} onClose={() => setShowConsoleModal(false)} />
+      )}
+
+      {configPlugin && (
+        <PluginConfigDrawer
+          plugin={configPlugin}
+          schema={configSchema}
+          loading={configLoading}
+          error={configError}
+          onClose={() => setConfigPlugin(null)}
+        />
       )}
 
       <ConfirmModal

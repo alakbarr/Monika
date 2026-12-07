@@ -155,10 +155,10 @@ describe('Catalog & Ops panels: PluginManagerPanel, SessionBrowserPanel, SkillMa
       fireEvent.change(catSelect, { target: { value: 'all' } });
 
       // Toggle while pending blocks concurrent toggle, then resolves with plugins
-      const toggleButtons = screen.getAllByRole('button', { name: /ON \(Active\)|OFF \(Standby\)/i });
-      fireEvent.click(toggleButtons[0]);
+      const toggleSwitches = screen.getAllByRole('checkbox', { name: /Toggle /i });
+      fireEvent.click(toggleSwitches[0]);
       expect(screen.getByText('Updating...')).toBeInTheDocument();
-      fireEvent.click(toggleButtons[1]); // blocked because actionPendingId !== null
+      fireEvent.click(toggleSwitches[1]); // blocked because actionPendingId !== null
       expect(toggleSpy).toHaveBeenCalledTimes(1);
 
       await act(async () => {
@@ -168,14 +168,15 @@ describe('Catalog & Ops panels: PluginManagerPanel, SessionBrowserPanel, SkillMa
       });
 
       // Toggle fallback state update (OFF then ON)
-      fireEvent.click(screen.getAllByRole('button', { name: /ON \(Active\)/i })[0]);
-      await waitFor(() => expect(screen.getAllByRole('button', { name: /OFF \(Standby\)/i })).toHaveLength(2));
-      fireEvent.click(screen.getAllByRole('button', { name: /OFF \(Standby\)/i })[0]);
-      await waitFor(() => expect(screen.getAllByRole('button', { name: /ON \(Active\)/i })).toHaveLength(2));
+      const switchesAfter = () => screen.getAllByRole('checkbox', { name: /Toggle /i }) as HTMLInputElement[];
+      fireEvent.click(switchesAfter()[0]);
+      await waitFor(() => expect(switchesAfter().filter((el) => !el.checked)).toHaveLength(2));
+      fireEvent.click(switchesAfter()[0]);
+      await waitFor(() => expect(switchesAfter().filter((el) => el.checked)).toHaveLength(2));
       expect(toggleSpy).toHaveBeenCalledTimes(3);
 
       // Toggle failure banner + dismiss
-      fireEvent.click(screen.getAllByRole('button', { name: /ON \(Active\)/i })[0]);
+      fireEvent.click(switchesAfter()[0]);
       expect(await screen.findByText(/Failed to toggle plugin status: Error: Toggle rejected/)).toBeInTheDocument();
       expect(consoleSpy).toHaveBeenCalled();
       fireEvent.click(screen.getByRole('button', { name: 'Dismiss status message' }));

@@ -5,7 +5,10 @@ interface ConfigEditorMastheadProps {
   userRole: string | null;
   isAdmin: boolean;
   hasChanges: boolean;
+  changeCount?: number;
   saving: boolean;
+  activeProfileLabel?: string;
+  paperEnabled?: boolean;
   onReset: () => void;
   onOpenDiffModal: () => void;
 }
@@ -14,22 +17,36 @@ export const ConfigEditorMasthead: React.FC<ConfigEditorMastheadProps> = ({
   userRole,
   isAdmin,
   hasChanges,
+  changeCount = 0,
   saving,
+  activeProfileLabel,
+  paperEnabled = true,
   onReset,
   onOpenDiffModal,
 }) => (
   <div className="ws-toolbar">
-    <div className="ws-toolbar-group">
+    <div className="ws-toolbar-group" style={{ flexWrap: 'wrap' }}>
       <span className={`ws-pill ${isAdmin ? 'ws-pill--gain' : ''}`} style={{ fontFamily: 'var(--font-mono)' }}>
         ROLE: {(userRole || 'VIEWER').toUpperCase()}
       </span>
+      <span
+        className={`ws-pill ${paperEnabled ? '' : 'ws-pill--loss'}`}
+        style={{ fontFamily: 'var(--font-mono)' }}
+      >
+        {paperEnabled ? 'MODE: PAPER SAFE' : 'MODE: LIVE BROKER'}
+      </span>
+      {activeProfileLabel && (
+        <span className="ws-pill" style={{ fontFamily: 'var(--font-mono)' }}>
+          PROFILE: {activeProfileLabel}
+        </span>
+      )}
       {hasChanges && (
         <span className="ws-pill ws-pill--warn" style={{ fontFamily: 'var(--font-mono)' }}>
-          UNSAVED CHANGES
+          {changeCount > 0 ? `${changeCount} UNSAVED` : 'UNSAVED CHANGES'}
         </span>
       )}
       <span className="ws-section-sub">
-        TradingAgentConfig schema · auto backup (.bak) &amp; hot-reload
+        Auto-backup &amp; instant RiskGate hot-reload
       </span>
     </div>
 

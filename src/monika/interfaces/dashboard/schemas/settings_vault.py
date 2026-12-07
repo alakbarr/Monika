@@ -146,6 +146,14 @@ class McpClientTestResponse(BaseSchema):
 class CredentialEnvItem(BaseSchema):
     key: str
     category: str
+    group: str = ""
+    label: str = ""
+    description: str = ""
+    input_kind: Literal["secret", "key_pool", "text", "number"] = "secret"
+    doc_url: Optional[str] = None
+    is_sensitive: bool = True
+    read_only: bool = False
+    protection_reason: Optional[str] = None
     is_set: bool = False
     source: str = "unset"
     masked_preview: str = ""
@@ -155,6 +163,7 @@ class CredentialEnvListResponse(BaseSchema):
     status: str = "success"
     count: int = 0
     items: List[CredentialEnvItem] = Field(default_factory=list)
+    protected_items: List[CredentialEnvItem] = Field(default_factory=list)
 
 
 class CredentialEnvUpdateRequest(BaseSchema):

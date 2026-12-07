@@ -210,6 +210,7 @@ describe('api & coreAndTradingApi endpoint serialization', () => {
     await api.cycleLineage('cyc-9', 0);
     await api.plugins();
     await api.pluginCatalog();
+    await api.pluginSchema('my/plugin');
     await api.pluginToggle('p1', 'data', true);
     await api.pluginInstall('pkg-a');
     await api.pluginUninstall('pkg-a');
@@ -337,6 +338,7 @@ describe('api & coreAndTradingApi endpoint serialization', () => {
     expect(calledUrls).toContain('/api/v1/market/chart-workspace/EUR%2FUSD?count=300&timeframe=M15');
     expect(calledUrls).toContain('/api/v1/orders/pending?symbol=EURUSD&is_paper=true');
     expect(calledUrls).toContain('/api/v1/market/drawings/EUR%2FUSD?timeframe=H4');
+    expect(calledUrls).toContain('/api/v1/config/plugins/my%2Fplugin/schema');
     expect(calledUrls).toContain('/api/v1/trades/history/export?symbol=EURUSD&mode=live&source=quant&strategy_id=ibs&date_from=2026-01-01&date_to=2026-01-31');
   });
 });

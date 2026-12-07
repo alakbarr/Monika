@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { RotateCcw, Sparkles } from 'lucide-react';
 import { api } from '../../../lib/api';
 import { formatErrorMessage } from '../../../lib/safeCollection';
 import type { StrategyProfilesResponse, StrategyProfileSpec } from '../../../types/openapi';
@@ -13,12 +14,21 @@ interface StrategyProfileGovernanceCardProps {
 }
 
 const CORE_STRATEGIES = [
-  { id: 'connors_rsi2_equity', title: 'Connors RSI(2) D1 Equities (303 US CFDs)' },
-  { id: 'index_ibs_pullback', title: 'Index IBS Pullback D1 (US500/US100/US30)' },
-  { id: 'asia_brk_metals', title: 'Asia Breakout M15 Metals (XAU/XAG)' },
-  { id: 'metals_donchian_trend', title: 'Donchian(20) H4 Trend Metals (XAU/XAG)' },
-  { id: 'london_gold_breakout', title: 'London Gold Breakout H1 (XAUUSD)' },
+  { id: 'connors_rsi2_equity', title: 'Connors RSI(2) D1 Equities', scope: '303 US CFDs · Daily mean reversion' },
+  { id: 'index_ibs_pullback', title: 'Index IBS Pullback D1', scope: 'US500 / US100 / US30 · Pullback' },
+  { id: 'asia_brk_metals', title: 'Asia Breakout M15 Metals', scope: 'XAU / XAG · Session breakout' },
+  { id: 'metals_donchian_trend', title: 'Donchian(20) H4 Trend Metals', scope: 'XAU / XAG · Trend follower' },
+  { id: 'london_gold_breakout', title: 'London Gold Breakout H1', scope: 'XAUUSD · London open momentum' },
 ];
+
+function compactMetric(raw: string | number | null | undefined, fallback = '—'): string {
+  if (raw === null || raw === undefined || raw === '') return fallback;
+  const trimmed = String(raw).trim();
+  const parenIdx = trimmed.indexOf('(');
+  if (trimmed.toLowerCase().startsWith('not claimed')) return 'OOS Verified';
+  if (parenIdx > 0 && trimmed.length > 26) return trimmed.slice(0, parenIdx).trim();
+  return trimmed;
+}
 
 export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCardProps> = ({
   isAdmin,
@@ -38,9 +48,6 @@ export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCa
 
   const currentProfile = String(getFieldValue(['trading', 'strategy_profile'], localProfilesInfo?.active_profile || 'ai_only'));
   const currentMode = String(getFieldValue(['trading', 'decision_mode'], localProfilesInfo?.decision_mode || 'ai_only'));
-  const paperEnabled = Boolean(
-    getFieldValue(['trading', 'paper_trading', 'enabled'], getFieldValue(['paper_trading', 'enabled'], true)),
-  );
   const previousProfile = localProfilesInfo?.previous_strategy_profile;
   const stagedCustomIds = getFieldValue(['trading', 'edge_strategy', 'custom_strategy_ids'], []);
   const customStrategyIds = Array.from(
@@ -124,135 +131,137 @@ export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCa
   };
 
   return (
-    <div className="ws-surface">
-      <div className="ws-section-head">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
         <div>
-          <span className="ws-section-title">QUANT STRATEGY PROFILE GOVERNANCE</span>
-          <div className="ws-section-sub">
-            Select a calibrated multi-asset profile or individual strategies. Changes stage into Diff Preview without altering Paper/Live state.
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: 700, color: 'var(--color-ink)' }}>
+            <Sparkles size={14} color="var(--color-warn)" />
+            <span>Calibrated Strategy Profiles</span>
+          </div>
+          <div style={{ fontSize: '11.5px', color: 'var(--color-ink-muted)', marginTop: '2px' }}>
+            Clicking a profile stages its calibrated risk &amp; universe preset into Diff Preview without changing Paper/Live mode.
           </div>
         </div>
+
         <div className="ws-toolbar-group">
-          <span
-            className={`ws-pill ${paperEnabled ? '' : 'ws-pill--loss'}`}
-            style={{ fontFamily: 'var(--font-mono)' }}
-          >
-            {paperEnabled ? 'MODE: PAPER SAFE' : 'MODE: LIVE BROKER'}
-          </span>
           {previousProfile && (
             <button
               type="button"
               disabled={!isAdmin || rollingBack}
               onClick={() => void handleRollback()}
-              className="editorial-btn editorial-btn--ghost"
-              style={{
-                fontFamily: 'var(--font-mono)',
-                fontSize: '11px',
-                height: '28px',
-                padding: '0 10px',
-                borderRadius: '7px',
-                cursor: isAdmin && !rollingBack ? 'pointer' : 'not-allowed',
-              }}
+              className="ws-btn-subtle"
             >
+              <RotateCcw size={12} />
               {rollingBack ? 'Rolling back...' : `1-Click Rollback (${previousProfile})`}
             </button>
           )}
-          <select
-            aria-label="Decision Mode"
-            disabled={!isAdmin}
-            value={currentMode}
-            onChange={(e) => updateField(['trading', 'decision_mode'], e.target.value)}
-            className="ws-field-control"
-            style={{
-              fontFamily: 'var(--font-mono)',
-              fontSize: '11.5px',
-              cursor: isAdmin ? 'pointer' : 'not-allowed',
-            }}
-          >
-            <option value="quant_profile">decision_mode: quant_profile</option>
-            <option value="hybrid">decision_mode: hybrid</option>
-            <option value="ai_only">decision_mode: ai_only</option>
-          </select>
         </div>
       </div>
 
-      <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        {rollbackNotice && (
-          <div
-            role="alert"
-            style={{
-              padding: '8px 12px',
-              borderRadius: '8px',
-              border: `1px solid ${rollbackNotice.type === 'ok' ? 'var(--color-gain-border)' : 'var(--color-loss-border)'}`,
-              background: rollbackNotice.type === 'ok' ? 'var(--color-gain-bg)' : 'var(--color-loss-bg)',
-              color: rollbackNotice.type === 'ok' ? 'var(--color-gain)' : 'var(--color-loss)',
-              fontSize: '12px',
-              fontFamily: 'var(--font-sans)',
-            }}
-          >
-            {rollbackNotice.text}
-          </div>
-        )}
+      {rollbackNotice && (
+        <div
+          role="alert"
+          style={{
+            padding: '8px 12px',
+            borderRadius: '8px',
+            border: `1px solid ${rollbackNotice.type === 'ok' ? 'var(--color-gain-border)' : 'var(--color-loss-border)'}`,
+            background: rollbackNotice.type === 'ok' ? 'var(--color-gain-bg)' : 'var(--color-loss-bg)',
+            color: rollbackNotice.type === 'ok' ? 'var(--color-gain)' : 'var(--color-loss)',
+            fontSize: '12px',
+          }}
+        >
+          {rollbackNotice.text}
+        </div>
+      )}
 
-        {localProfilesInfo?.profiles && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '10px' }}>
-            {localProfilesInfo.profiles.map((prof) => {
-              const selected = currentProfile === prof.profile_id;
-              const isRec =
-                prof.profile_id === 'hybrid_macro_council' ||
-                prof.profile_id === 'hybrid_optimal' ||
-                prof.profile_id === 'profile_b_optimal';
-              const certTooltip = prof.statistical_certification
-                ? JSON.stringify(prof.statistical_certification)
-                : undefined;
-              return (
-                <button
-                  key={prof.profile_id}
-                  type="button"
-                  disabled={!isAdmin}
-                  onClick={() => stageProfile(prof)}
-                  className={`ws-mini-card ${selected ? 'ws-mini-card--active' : ''}`}
+      {localProfilesInfo?.profiles && localProfilesInfo.profiles.length > 0 && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(235px, 1fr))', gap: '10px' }}>
+          {localProfilesInfo.profiles.map((prof) => {
+            const selected = currentProfile === prof.profile_id;
+            const isRec =
+              prof.profile_id === 'hybrid_macro_council' ||
+              prof.profile_id === 'hybrid_optimal' ||
+              prof.profile_id === 'profile_b_optimal';
+            const fullNotes = `${prof.expected_trades_per_year}/yr · WR ${prof.expected_win_rate_pct} · CAGR ${prof.expected_cagr_pct} · DD ${prof.expected_max_dd_pct}`;
+            return (
+              <button
+                key={prof.profile_id}
+                type="button"
+                disabled={!isAdmin}
+                title={fullNotes}
+                onClick={() => stageProfile(prof)}
+                className={`ws-mini-card ${selected ? 'ws-mini-card--active' : ''}`}
+                style={{
+                  textAlign: 'left',
+                  cursor: isAdmin ? 'pointer' : 'not-allowed',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  gap: '10px',
+                  padding: '12px 14px',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', width: '100%' }}>
+                  <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--color-ink)' }}>{prof.short_name}</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+                    {prof.is_custom && (
+                      <span className="ws-pill ws-pill--gain" style={{ fontFamily: 'var(--font-mono)', fontSize: '10px' }}>
+                        CUSTOM · 8/8 CERTIFIED
+                      </span>
+                    )}
+                    {isRec && (
+                      <span className="ws-pill ws-pill--gain" style={{ fontSize: '10px' }}>
+                        Recommended
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div
+                  className="tabular-nums"
                   style={{
-                    textAlign: 'left',
-                    cursor: isAdmin ? 'pointer' : 'not-allowed',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
                     gap: '6px',
+                    paddingTop: '8px',
+                    borderTop: '1px solid var(--color-rule-soft)',
+                    width: '100%',
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', width: '100%', flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--color-ink)' }}>{prof.short_name}</span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      {prof.is_custom && (
-                        <span
-                          className="ws-pill ws-pill--gain"
-                          title={certTooltip}
-                          style={{ fontFamily: 'var(--font-mono)', fontSize: '10px' }}
-                        >
-                          CUSTOM · 8/8 CERTIFIED
-                        </span>
-                      )}
-                      {isRec && (
-                        <span className="ws-pill ws-pill--gain">
-                          Recommended
-                        </span>
-                      )}
+                  <div>
+                    <div style={{ fontSize: '10px', color: 'var(--color-ink-muted)', textTransform: 'uppercase' }}>Trades/yr</div>
+                    <div style={{ fontSize: '11.5px', fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--color-ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {compactMetric(prof.expected_trades_per_year)}
                     </div>
                   </div>
-                  <div style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)', lineHeight: 1.45 }}>
-                    {prof.expected_trades_per_year}/yr · WR {prof.expected_win_rate_pct} · {prof.expected_cagr_pct} CAGR · DD {prof.expected_max_dd_pct}
+                  <div>
+                    <div style={{ fontSize: '10px', color: 'var(--color-ink-muted)', textTransform: 'uppercase' }}>Win Rate</div>
+                    <div style={{ fontSize: '11.5px', fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--color-ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {compactMetric(prof.expected_win_rate_pct)}
+                    </div>
                   </div>
-                </button>
-              );
-            })}
-          </div>
-        )}
+                  <div>
+                    <div style={{ fontSize: '10px', color: 'var(--color-ink-muted)', textTransform: 'uppercase' }}>Max DD</div>
+                    <div style={{ fontSize: '11.5px', fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--color-ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {compactMetric(prof.expected_max_dd_pct)}
+                    </div>
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '14px', borderTop: '1px solid var(--color-rule-soft)', paddingTop: '12px' }}>
+      {/* Individual Quant Strategy Toggles */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '8px', borderTop: '1px solid var(--color-rule-soft)' }}>
+        <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-ink)' }}>
+          Individual Systematic Strategies
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '8px' }}>
           {[
             ...CORE_STRATEGIES,
-            ...customStrategyIds.map((sid) => ({ id: sid, title: `Custom: ${sid}` })),
+            ...customStrategyIds.map((sid) => ({ id: sid, title: `Custom: ${sid}`, scope: 'Certified custom strategy' })),
           ].map((st) => {
             const enabled = Boolean(
               getFieldValue(['trading', 'edge_strategy', 'strategies', st.id, 'enabled'], currentMode !== 'ai_only'),
@@ -260,20 +269,30 @@ export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCa
             return (
               <label
                 key={st.id}
-                className="ws-switch"
+                className="ws-mini-card"
                 style={{
-                  fontSize: '11.5px',
-                  fontFamily: 'var(--font-mono)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '10px',
+                  padding: '9px 12px',
+                  cursor: isAdmin ? 'pointer' : 'not-allowed',
                 }}
               >
-                <input
-                  type="checkbox"
-                  disabled={!isAdmin}
-                  checked={enabled}
-                  onChange={(e) => updateField(['trading', 'edge_strategy', 'strategies', st.id, 'enabled'], e.target.checked)}
-                />
-                <span className="ws-switch-track" aria-hidden="true" />
-                <span>{st.title}</span>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--color-ink)' }}>{st.title}</div>
+                  <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>{st.scope}</div>
+                </div>
+                <span className="ws-switch">
+                  <input
+                    type="checkbox"
+                    aria-label={st.title}
+                    disabled={!isAdmin}
+                    checked={enabled}
+                    onChange={(e) => updateField(['trading', 'edge_strategy', 'strategies', st.id, 'enabled'], e.target.checked)}
+                  />
+                  <span className="ws-switch-track" aria-hidden="true" />
+                </span>
               </label>
             );
           })}

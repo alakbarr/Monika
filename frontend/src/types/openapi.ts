@@ -137,6 +137,8 @@ export interface AgentMemoryUpsertRequest {
 export interface AgentRoleMetaItem {
   chat_allowed?: boolean;
   effective_config_role: string;
+  fallback_1?: string | null;
+  fallbacks?: string[];
   is_fast_reflex?: boolean;
   max_tokens?: number | null;
   primary_model?: string | null;
@@ -873,15 +875,24 @@ export interface CostBucketLimitsItem {
 
 export interface CredentialEnvItem {
   category: string;
+  description?: string;
+  doc_url?: string | null;
+  group?: string;
+  input_kind?: "secret" | "key_pool" | "text" | "number";
+  is_sensitive?: boolean;
   is_set?: boolean;
   key: string;
+  label?: string;
   masked_preview?: string;
+  protection_reason?: string | null;
+  read_only?: boolean;
   source?: string;
 }
 
 export interface CredentialEnvListResponse {
   count?: number;
   items?: CredentialEnvItem[];
+  protected_items?: CredentialEnvItem[];
   status?: string;
 }
 

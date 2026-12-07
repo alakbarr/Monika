@@ -60,6 +60,7 @@ const VALID_TABS = new Set<string>([
   'strategy_backtest',
   'llm_benchmark',
   'settings_trade_risk',
+  'settings_engine_data',
   'settings_app',
   'settings_llm',
   'settings_budget',

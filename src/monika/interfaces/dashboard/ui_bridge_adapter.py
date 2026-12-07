@@ -80,6 +80,8 @@ _TAB_ALIASES: dict[str, str] = {
     "backtest": "strategy_backtest",
     "benchmark": "llm_benchmark",
     "plugins": "settings_plugins_mcp",
+    "engine_data": "settings_engine_data",
+    "system_settings": "settings_engine_data",
 }
 VALID_DASHBOARD_TABS: frozenset[str] = frozenset(
     {
@@ -103,6 +105,7 @@ VALID_DASHBOARD_TABS: frozenset[str] = frozenset(
         "strategy_backtest",
         "llm_benchmark",
         "settings_trade_risk",
+        "settings_engine_data",
         "settings_app",
         "settings_llm",
         "settings_budget",

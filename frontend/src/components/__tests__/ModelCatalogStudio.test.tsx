@@ -271,6 +271,7 @@ describe('UDMC Model & Provider Studio Full Coverage', () => {
       .mockRejectedValueOnce(new Error('Provider in use'))
       .mockResolvedValueOnce({ status: 'success', provider_id: 'opencode' } as never);
 
+    const onNavigateCredential = vi.fn();
     const { rerender: rrProv } = render(
       <ProvidersManagerSection
         isAdmin={true}
@@ -284,13 +285,22 @@ describe('UDMC Model & Provider Studio Full Coverage', () => {
             model_count: undefined,
             discovered_count: undefined,
           } as unknown as ProviderSpecItem,
-          SAMPLE_PROVIDERS[1],
+          { ...SAMPLE_PROVIDERS[1], discovery_status: 'error' },
         ]}
         onChanged={onChanged}
         onFeedback={onFeedback}
         onOpenDiscovery={onOpenDiscovery}
+        onNavigateCredential={onNavigateCredential}
       />,
     );
+
+    // Status filter pills & credential shortcut
+    fireEvent.click(screen.getByRole('button', { name: /^Active \(/i }));
+    expect(screen.queryByText('OpenRouter')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Disabled \(/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^All \(/i }));
+    fireEvent.click(screen.getByTitle('Configure OPENROUTER_API_KEY in Credential Vault'));
+    expect(onNavigateCredential).toHaveBeenCalledWith('OPENROUTER_API_KEY');
 
     fireEvent.click(screen.getByRole('button', { name: 'DISCOVERY BROWSER' }));
     expect(onOpenDiscovery).toHaveBeenCalledWith();
@@ -330,7 +340,7 @@ describe('UDMC Model & Provider Studio Full Coverage', () => {
     fireEvent.change(screen.getByLabelText('Provider base URL'), { target: { value: 'http://192.168.1.10:8000/v1' } });
     fireEvent.change(screen.getByLabelText('Provider API key env'), { target: { value: 'VLLM_API_KEY' } });
     fireEvent.change(screen.getByLabelText('Provider discovery URL'), { target: { value: 'http://192.168.1.10:8000/v1/models' } });
-    fireEvent.click(screen.getByLabelText('Allow Local / LAN'));
+    fireEvent.click(screen.getByLabelText('Allow Local / LAN Endpoint'));
     fireEvent.click(screen.getByLabelText('Enabled'));
     fireEvent.click(screen.getByRole('button', { name: 'SAVE PROVIDER' }));
     await waitFor(() => expect(onFeedback).toHaveBeenCalledWith({ type: 'err', msg: 'SSRF blocked' }));
@@ -347,6 +357,10 @@ describe('UDMC Model & Provider Studio Full Coverage', () => {
     fireEvent.click(screen.getByLabelText('Edit provider openrouter'));
     fireEvent.click(screen.getByRole('button', { name: 'SAVE PROVIDER' }));
     await waitFor(() => expect(api.updateProvider).toHaveBeenCalledWith('openrouter', expect.anything()));
+    fireEvent.click(screen.getByLabelText('Edit provider opencode'));
+    fireEvent.click(screen.getByRole('dialog', { name: 'Provider Editor' }));
+    fireEvent.click(screen.getByLabelText('Edit provider opencode'));
+    fireEvent.click(screen.getByLabelText('Close provider editor'));
     fireEvent.click(screen.getByLabelText('Edit provider opencode'));
     fireEvent.click(screen.getByRole('button', { name: 'CANCEL' }));
 

@@ -6,11 +6,13 @@ export const AUTH_TOKEN_CHANGED_EVENT = 'monika:auth-token-changed';
 
 export class ApiError extends Error {
   readonly status: number;
+  readonly details?: Record<string, unknown>;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, details?: Record<string, unknown>) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.details = details;
   }
 }
 
@@ -113,8 +115,8 @@ async function apiRequest<T>(
   const res = await fetch(`${BASE}${endpoint}`, init);
   notifyAuthErrorIfNeeded(res.status);
   if (!res.ok) {
-    const errData = (await res.json().catch(() => ({}))) as { detail?: string; message?: string };
-    throw new ApiError(errData.detail || errData.message || `API ${method} ${endpoint}: ${res.status}`, res.status);
+    const errData = (await res.json().catch(() => ({}))) as { detail?: string; message?: string } & Record<string, unknown>;
+    throw new ApiError(errData.detail || errData.message || `API ${method} ${endpoint}: ${res.status}`, res.status, errData);
   }
   return res.json() as Promise<T>;
 }

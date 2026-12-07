@@ -2541,11 +2541,7 @@ Monika/
 │   │   │   │   ├── config/
 │   │   │   │   │   ├── ConfigDiffModal.tsx
 │   │   │   │   │   ├── ConfigEditorMasthead.tsx
-│   │   │   │   │   ├── ConfigParamConstants.ts
-│   │   │   │   │   ├── ConfigSection.tsx
-│   │   │   │   │   ├── RiskAndSchedulerSections.tsx
-│   │   │   │   │   ├── StrategyProfileGovernanceCard.tsx
-│   │   │   │   │   └── SymbolsLlmPaperRawSections.tsx
+│   │   │   │   │   └── StrategyProfileGovernanceCard.tsx
 │   │   │   │   ├── debates/
 │   │   │   │   │   └── DebateOutcomeCard.tsx
 │   │   │   │   ├── dossier/
@@ -4477,4 +4473,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 458 | **Total Tracked Files**: 3988
+**Total Tracked Directories**: 458 | **Total Tracked Files**: 3984

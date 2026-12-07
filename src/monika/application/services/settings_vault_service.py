@@ -22,12 +22,18 @@ from monika.application.services.cookie_vault_service import as_int, as_str_list
 from monika.application.services.model_catalog_service import ModelCatalogService
 from monika.core.config.atomic_writer import AtomicConfigWriter
 from monika.core.config.catalog_materializer import materialize_models_catalog
+from monika.core.config.credential_catalog import (
+    CREDENTIAL_SPEC_BY_KEY,
+    PROTECTED_SPEC_BY_KEY,
+    PROTECTED_SYSTEM_ENV_SPECS,
+)
 from monika.core.config.env_file_manager import EnvFileManager
 from monika.core.config.file_lock import config_file_lock
 from monika.core.config.schemas import McpServerConfig, TradingAgentConfig
 from monika.core.config.security import (
     MUTABLE_CREDENTIAL_ENV_KEYS,
     is_sensitive_config_key,
+    validate_credential_value,
     validate_env_mutation,
 )
 from monika.core.config.settings import load_settings
@@ -114,15 +120,9 @@ def _mask_env_map(raw_env: Mapping[str, Any]) -> Dict[str, str]:
 
 
 def _categorize_env_key(key: str) -> str:
-    upper = key.upper()
-    if upper.startswith(("MT5_", "IBKR_")):
-        return "broker"
-    if upper.startswith(("TAVILY_", "BRAVE_", "FINNHUB_", "FRED_", "ALPHA_VANTAGE_", "POLYGON_")):
-        return "search_data"
-    if upper.startswith(("TELEGRAM_", "DISCORD_")):
-        return "notifications"
-    if upper.startswith(("TWITTER_", "TRADINGVIEW_", "NOTION_")):
-        return "social_workspace"
+    spec = CREDENTIAL_SPEC_BY_KEY.get(key.upper())
+    if spec is not None:
+        return spec.category
     return "llm"
 
 
@@ -566,6 +566,8 @@ class SettingsVaultService:
                     candidate_keys.append(api_env)
 
         for api_env in candidate_keys:
+            if api_env.upper() in PROTECTED_SPEC_BY_KEY:
+                continue
             try:
                 validate_env_mutation(api_env)
             except ValueError:
@@ -583,18 +585,72 @@ class SettingsVaultService:
     ) -> Dict[str, Any]:
         settings = await load_effective_settings(settings_path, fallback_settings)
         allowed = cls.get_allowed_credential_keys(settings, settings_path=settings_path)
-        statuses = EnvFileManager.get_masked_key_statuses(sorted(allowed.keys()), env_path=env_path)
-        items = [
+        sorted_allowed = sorted(allowed.keys())
+        unmasked_keys = frozenset(
+            k
+            for k in sorted_allowed
+            if (spec := CREDENTIAL_SPEC_BY_KEY.get(k)) is not None
+            and not spec.is_sensitive
+            and not is_sensitive_config_key(k)
+        )
+        statuses = EnvFileManager.get_masked_key_statuses(
+            sorted_allowed,
+            env_path=env_path,
+            unmasked_keys=unmasked_keys,
+        )
+        items = []
+        for key in sorted_allowed:
+            spec = CREDENTIAL_SPEC_BY_KEY.get(key)
+            items.append(
+                {
+                    "key": key,
+                    "category": allowed[key],
+                    "group": spec.group if spec else "Custom Provider Keys",
+                    "label": spec.label if spec else key.replace("_", " ").title(),
+                    "description": (
+                        spec.description if spec else "Custom provider API key referenced by your model catalog."
+                    ),
+                    "input_kind": spec.input_kind if spec else "secret",
+                    "doc_url": spec.doc_url if spec else None,
+                    "is_sensitive": spec.is_sensitive if spec else True,
+                    "read_only": False,
+                    "protection_reason": None,
+                    "is_set": bool(statuses[key]["is_set"]),
+                    "source": str(statuses[key]["source"]),
+                    "masked_preview": str(statuses[key]["masked_preview"]),
+                }
+            )
+
+        protected_keys = [spec.key for spec in PROTECTED_SYSTEM_ENV_SPECS]
+        protected_statuses = EnvFileManager.get_masked_key_statuses(
+            protected_keys,
+            env_path=env_path,
+            full_mask_keys=frozenset(protected_keys),
+        )
+        protected_items = [
             {
-                "key": key,
-                "category": allowed[key],
-                "is_set": bool(statuses[key]["is_set"]),
-                "source": str(statuses[key]["source"]),
-                "masked_preview": str(statuses[key]["masked_preview"]),
+                "key": spec.key,
+                "category": spec.category,
+                "group": spec.group,
+                "label": spec.label,
+                "description": spec.description,
+                "input_kind": spec.input_kind,
+                "doc_url": spec.doc_url,
+                "is_sensitive": True,
+                "read_only": True,
+                "protection_reason": spec.protection_reason,
+                "is_set": bool(protected_statuses[spec.key]["is_set"]),
+                "source": str(protected_statuses[spec.key]["source"]),
+                "masked_preview": str(protected_statuses[spec.key]["masked_preview"]),
             }
-            for key in sorted(allowed.keys())
+            for spec in PROTECTED_SYSTEM_ENV_SPECS
         ]
-        return {"status": "success", "count": len(items), "items": items}
+        return {
+            "status": "success",
+            "count": len(items),
+            "items": items,
+            "protected_items": protected_items,
+        }
 
     @classmethod
     async def upsert_env_credentials(
@@ -617,6 +673,7 @@ class SettingsVaultService:
             validate_env_mutation(key, val)
             if not val or val == "********":
                 continue
+            validate_credential_value(key, val)
             updates[key] = val
 
         if not updates:

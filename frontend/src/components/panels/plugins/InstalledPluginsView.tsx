@@ -11,6 +11,7 @@ interface InstalledPluginsViewProps {
   actionPendingId: string | null;
   onToggle: (plugin: PluginItem) => void;
   onUninstall: (id: string) => void;
+  onConfigure?: (plugin: PluginItem) => void;
 }
 
 export const InstalledPluginsView: React.FC<InstalledPluginsViewProps> = ({
@@ -23,6 +24,7 @@ export const InstalledPluginsView: React.FC<InstalledPluginsViewProps> = ({
   actionPendingId,
   onToggle,
   onUninstall,
+  onConfigure,
 }) => (
   <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
     <div className="ws-surface" style={{ padding: '10px 14px', display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
@@ -97,7 +99,17 @@ export const InstalledPluginsView: React.FC<InstalledPluginsViewProps> = ({
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--color-rule-soft)', paddingTop: '10px' }}>
-              <div>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                {onConfigure && (
+                  <button
+                    type="button"
+                    onClick={() => onConfigure(plugin)}
+                    disabled={isPending}
+                    className="ws-btn-subtle"
+                  >
+                    Configure
+                  </button>
+                )}
                 {plugin.can_uninstall && (
                   <button
                     type="button"
@@ -111,22 +123,21 @@ export const InstalledPluginsView: React.FC<InstalledPluginsViewProps> = ({
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => onToggle(plugin)}
-                disabled={isPending || !plugin.can_toggle}
-                className="ws-btn-subtle"
-                style={{
-                  borderColor: isActive ? 'var(--color-gain-border)' : 'var(--color-rule-soft)',
-                  background: isActive ? 'var(--color-gain-bg)' : 'var(--color-canvas)',
-                  color: isActive ? 'var(--color-gain)' : 'var(--color-ink-muted)',
-                  fontWeight: 600,
-                }}
+              <label
+                className="ws-switch"
+                style={{ fontSize: '11.5px', fontFamily: 'var(--font-mono)', fontWeight: 600 }}
                 title={!plugin.can_toggle ? 'Core invariant cannot be toggled off' : 'Click to toggle ON/OFF'}
               >
-                <span>{isPending ? '...' : isActive ? '●' : '○'}</span>
-                <span>{isPending ? 'Updating...' : isActive ? 'ON (Active)' : 'OFF (Standby)'}</span>
-              </button>
+                <input
+                  type="checkbox"
+                  aria-label={`Toggle ${plugin.name}`}
+                  checked={isActive}
+                  disabled={isPending || !plugin.can_toggle}
+                  onChange={() => onToggle(plugin)}
+                />
+                <span className="ws-switch-track" aria-hidden="true" />
+                <span>{isPending ? 'Updating...' : isActive ? 'Active' : 'Standby'}</span>
+              </label>
             </div>
           </div>
         );

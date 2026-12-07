@@ -675,6 +675,7 @@
 - **Top-Level Functions**:
   - `is_sensitive_config_key(key: str) -> bool`: Return True when a config or env key holds secret material rather than numeric/token budgets.
   - `validate_env_mutation(key: str, value: str | None) -> None`: Validates whether an environment variable is safe to mutate via CLI/API.
+  - `validate_credential_value(key: str, value: str) -> None`: Validate format and SSRF/bounds invariants for allowlisted dashboard credential updates.
 
 #### `settings.py`
 - **Path**: [`src/monika/core/config/settings.py`](src/monika/core/config/settings.py)

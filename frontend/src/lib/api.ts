@@ -330,6 +330,8 @@ export const api = {
   },
   plugins: () => apiGet<PluginsResponse>('/plugins'),
   pluginCatalog: () => apiGet<PluginCatalogResponse>('/plugins/catalog'),
+  pluginSchema: (pluginId: string) =>
+    apiGet<Record<string, unknown>>(`/config/plugins/${encodeURIComponent(pluginId)}/schema`),
   pluginToggle: (pluginId: string, category: string, enabled: boolean) =>
     apiPost<PluginToggleResponse>('/plugins/toggle', { plugin_id: pluginId, category, enabled }),
   pluginInstall: (packageName: string) => apiPost<PluginInstallResponse>('/plugins/install', { package_name: packageName }),

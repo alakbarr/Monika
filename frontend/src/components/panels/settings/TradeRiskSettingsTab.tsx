@@ -1,256 +1,151 @@
-import React, { useEffect, useState, useMemo, useCallback } from 'react';
-import { Skeleton } from '../../ui/Skeleton';
-import { api } from '../../../lib/api';
-import { useDashboardStore } from '../../../store/dashboardStore';
+import React, { useEffect, useState } from 'react';
 import {
-  Shield,
-  Clock,
-  Cpu,
+  Activity,
   AlertCircle,
+  Bot,
+  Briefcase,
   CheckCircle2,
-  FileCode,
   ChevronRight,
-  TrendingUp,
+  Clock,
   FileText,
+  Layers,
+  Shield,
+  TrendingUp,
 } from 'lucide-react';
-import { ConfigDiffModal, type DiffItem } from '../config/ConfigDiffModal';
-import { ConfigSection, type ConfigSectionType } from '../config/ConfigSection';
+import { Skeleton } from '../../ui/Skeleton';
+import { ConfigDiffModal } from '../config/ConfigDiffModal';
 import { ConfigEditorMasthead } from '../config/ConfigEditorMasthead';
+import { PaperConfigSection } from '../config/PaperConfigSection';
+import { SettingsConfigProvider } from '../config/SettingsConfigContext';
+import { useOptionalSettingsConfig, useSettingsConfig } from '../config/settingsConfigHook';
+import { SettingsSectionRenderer } from '../config/SettingsSectionRenderer';
+import { StickySaveBar } from '../config/StickySaveBar';
 import { StrategyProfileGovernanceCard } from '../config/StrategyProfileGovernanceCard';
-import type { StrategyProfilesResponse } from '../../../types/openapi';
-import YAML from 'yaml';
+import { SymbolsConfigSection } from '../config/SymbolsConfigSection';
+import { TRADE_RISK_SECTIONS, getSectionFieldPaths } from '../config/settingsFieldCatalog';
 
-export const TradeRiskSettingsTab: React.FC = () => {
-  const { userRole, fetchUserRole } = useDashboardStore();
-  const [loading, setLoading] = useState<boolean>(true);
-  const [saving, setSaving] = useState<boolean>(false);
-  const [activeSection, setActiveSection] = useState<ConfigSectionType>('risk');
-  const [rawViewMode, setRawViewMode] = useState<'yaml' | 'schema'>('yaml');
-  const [initialConfig, setInitialConfig] = useState<Record<string, unknown>>({});
-  const [config, setConfig] = useState<Record<string, unknown>>({});
-  const [rawYaml, setRawYaml] = useState<string>('');
-  const [initialRawYaml, setInitialRawYaml] = useState<string>('');
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
-  const [schema, setSchema] = useState<Record<string, unknown> | null>(null);
-  const [profilesInfo, setProfilesInfo] = useState<StrategyProfilesResponse | null>(null);
-  const [showDiffModal, setShowDiffModal] = useState<boolean>(false);
+const SECTION_ICONS: Record<string, React.ElementType> = {
+  strategy: Layers,
+  risk: Shield,
+  symbols: TrendingUp,
+  automation: Bot,
+  broker: Briefcase,
+  paper: FileText,
+  schedule: Clock,
+  indicators_backtest: Activity,
+};
 
-  const isAdmin = userRole === 'admin';
+const TradeRiskSettingsInner: React.FC<{ standalone: boolean }> = ({ standalone }) => {
+  const {
+    loading,
+    saving,
+    isAdmin,
+    userRole,
+    profilesInfo,
+    hasChanges,
+    diffItems,
+    dirtyPathSet,
+    validationErrors,
+    feedback,
+    showDiffModal,
+    setShowDiffModal,
+    focusTarget,
+    clearFocusTarget,
+    getFieldValue,
+    updateField,
+    setConfig,
+    resetChanges,
+    loadConfig,
+    saveChanges,
+    navigateToCredential,
+  } = useSettingsConfig();
 
-  const loadConfig = useCallback(async () => {
-    setLoading(true);
-    setFeedback(null);
-    try {
-      await fetchUserRole();
-      const [res, schemaRes, profRes] = await Promise.all([
-        api.configSettings(),
-        api.configSchema().catch(() => null),
-        api.strategyProfiles().catch(() => null),
-      ]);
-      const loaded = res.settings || {};
-      setConfig(JSON.parse(JSON.stringify(loaded)));
-      setInitialConfig(JSON.parse(JSON.stringify(loaded)));
-      setRawYaml(res.raw_yaml || '');
-      setInitialRawYaml(res.raw_yaml || '');
-      if (schemaRes) setSchema(schemaRes);
-      if (profRes) setProfilesInfo(profRes);
-    } catch (err) {
-      setFeedback({ type: 'error', message: `Failed to load config: ${err instanceof Error ? err.message : String(err)}` });
-    } finally {
-      setLoading(false);
-    }
-  }, [fetchUserRole]);
+  const [activeIdx, setActiveIdx] = useState<number>(0);
+  const [highlightedFieldId, setHighlightedFieldId] = useState<string | null>(null);
 
   useEffect(() => {
-    loadConfig();
-  }, [loadConfig]);
-
-  const hasChanges = useMemo(
-    () => JSON.stringify(config) !== JSON.stringify(initialConfig) || rawYaml !== initialRawYaml,
-    [rawYaml, initialRawYaml, config, initialConfig],
-  );
-
-  useEffect(() => {
-    if (!hasChanges) return;
-    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [hasChanges]);
-
-  const effectiveTargetConfig = useMemo(() => {
-    if (activeSection === 'raw' && rawViewMode === 'yaml' && rawYaml !== initialRawYaml) {
-      try {
-        const parsed = YAML.parse(rawYaml);
-        if (parsed && typeof parsed === 'object') return parsed as Record<string, unknown>;
-      } catch {
-        // invalid YAML fallback
-      }
+    if (!focusTarget || focusTarget.tab !== 'settings_trade_risk') return;
+    if (focusTarget.sectionId) {
+      const idx = TRADE_RISK_SECTIONS.findIndex((s) => s.id === focusTarget.sectionId);
+      if (idx >= 0) setActiveIdx(idx);
     }
-    return config;
-  }, [activeSection, rawViewMode, rawYaml, initialRawYaml, config]);
-
-  const diffItems = useMemo(() => {
-    const diffs: DiffItem[] = [];
-    const walk = (o1: Record<string, unknown>, o2: Record<string, unknown>, prefix = '') => {
-      const keys = Array.from(new Set([...Object.keys(o1), ...Object.keys(o2)]));
-      for (const k of keys) {
-        const p = prefix ? `${prefix}.${k}` : k;
-        const v1 = o1?.[k];
-        const v2 = o2?.[k];
-        if (v1 === undefined && v2 !== undefined) {
-          diffs.push({ path: p, oldVal: undefined, newVal: v2 });
-        } else if (v1 !== undefined && v2 === undefined) {
-          diffs.push({ path: p, oldVal: v1, newVal: undefined });
-        } else if (
-          typeof v1 === 'object' &&
-          v1 !== null &&
-          typeof v2 === 'object' &&
-          v2 !== null &&
-          !Array.isArray(v1) &&
-          !Array.isArray(v2)
-        ) {
-          walk(v1 as Record<string, unknown>, v2 as Record<string, unknown>, p);
-        } else if (JSON.stringify(v1) !== JSON.stringify(v2)) {
-          diffs.push({ path: p, oldVal: v1, newVal: v2 });
-        }
-      }
-    };
-    walk(initialConfig, effectiveTargetConfig);
-    return diffs;
-  }, [initialConfig, effectiveTargetConfig]);
-
-  const getFieldValue = (path: string[], fallback: unknown = ''): unknown => {
-    let curr: unknown = config;
-    for (const key of path) {
-      if (curr === undefined || curr === null || typeof curr !== 'object') return fallback;
-      curr = (curr as Record<string, unknown>)[key];
+    if (focusTarget.fieldId) {
+      setHighlightedFieldId(focusTarget.fieldId);
+      const timer = window.setTimeout(() => setHighlightedFieldId(null), 2600);
+      clearFocusTarget();
+      return () => window.clearTimeout(timer);
     }
-    return curr !== undefined && curr !== null ? curr : fallback;
-  };
-
-  const updateField = (path: string[], val: unknown) => {
-    setConfig((prev) => {
-      const copy = JSON.parse(JSON.stringify(prev)) as Record<string, unknown>;
-      let curr = copy;
-      for (let i = 0; i < path.length - 1; i++) {
-        const k = path[i];
-        if (!curr[k] || typeof curr[k] !== 'object') curr[k] = {};
-        curr = curr[k] as Record<string, unknown>;
-      }
-      curr[path[path.length - 1]] = val;
-      return copy;
-    });
-  };
-
-  const handleReset = () => {
-    setConfig(JSON.parse(JSON.stringify(initialConfig)));
-    setRawYaml(initialRawYaml);
-    setFeedback(null);
-  };
-
-  const handleSave = async () => {
-    if (!isAdmin) {
-      setFeedback({ type: 'error', message: 'Forbidden: Saving settings requires Admin privileges.' });
-      return;
-    }
-    setSaving(true);
-    setFeedback(null);
-    try {
-      let payload = config;
-      if (activeSection === 'raw' && rawViewMode === 'yaml' && rawYaml !== initialRawYaml) {
-        try {
-          const parsed = YAML.parse(rawYaml);
-          if (!parsed || typeof parsed !== 'object') {
-            throw new Error('Root of YAML document must be a dictionary/object.');
-          }
-          const isPaperEnabledIn = (obj: Record<string, unknown>): boolean => {
-            const topPt = obj.paper_trading;
-            if (topPt && typeof topPt === 'object' && 'enabled' in topPt && (topPt as Record<string, unknown>).enabled === false) {
-              return false;
-            }
-            const tradingObj = obj.trading;
-            if (tradingObj && typeof tradingObj === 'object') {
-              const nestedPt = (tradingObj as Record<string, unknown>).paper_trading;
-              if (nestedPt && typeof nestedPt === 'object' && 'enabled' in nestedPt && (nestedPt as Record<string, unknown>).enabled === false) {
-                return false;
-              }
-            }
-            return true;
-          };
-          const wasPaper = isPaperEnabledIn(initialConfig);
-          const nextPaper = isPaperEnabledIn(parsed as Record<string, unknown>);
-          if (wasPaper && !nextPaper) {
-            const confirmed = window.confirm(
-              'WARNING: Raw YAML disables paper_trading.enabled (LIVE mode). Backend Paper Graduation Gate (FR-5.3) will enforce graduation eligibility. Proceed?',
-            );
-            if (!confirmed) {
-              setSaving(false);
-              return;
-            }
-          }
-          payload = parsed as Record<string, unknown>;
-        } catch (yamlErr: unknown) {
-          setFeedback({
-            type: 'error',
-            message: `Invalid YAML syntax: ${yamlErr instanceof Error ? yamlErr.message : String(yamlErr)}`,
-          });
-          setShowDiffModal(false);
-          setSaving(false);
-          return;
-        }
-      }
-      const res = await api.updateConfigSettings(payload, 'Updated via Dashboard Settings');
-      setFeedback({
-        type: 'success',
-        message: `Success: Configuration persisted and backed up to ${res.backup_path || 'settings.yaml.bak'}. Hot-reloaded: ${res.reloaded ? 'YES' : 'NO'}.`,
-      });
-      setInitialConfig(JSON.parse(JSON.stringify(payload)));
-      setConfig(JSON.parse(JSON.stringify(payload)));
-      setShowDiffModal(false);
-      api.configSettings().then((r) => {
-        setRawYaml(r.raw_yaml || '');
-        setInitialRawYaml(r.raw_yaml || '');
-      });
-      api.strategyProfiles().then(setProfilesInfo).catch(() => {});
-    } catch (err: unknown) {
-      setFeedback({
-        type: 'error',
-        message: `Failed to save settings: ${err instanceof Error ? err.message : String(err)}`,
-      });
-      setShowDiffModal(false);
-    } finally {
-      setSaving(false);
-    }
-  };
+    clearFocusTarget();
+  }, [focusTarget, clearFocusTarget]);
 
   if (loading) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-        <Skeleton height={80} />
-        <div style={{ display: 'grid', gridTemplateColumns: '240px 1fr', gap: '20px' }}>
-          <Skeleton height={360} />
+        <Skeleton height={60} />
+        <div style={{ display: 'grid', gridTemplateColumns: '248px 1fr', gap: '16px' }}>
+          <Skeleton height={380} />
           <Skeleton height={500} />
         </div>
       </div>
     );
   }
 
+  const activeSection = TRADE_RISK_SECTIONS[activeIdx];
+  const paperEnabled = Boolean(
+    getFieldValue(['paper_trading', 'enabled'], true) && getFieldValue(['trading', 'paper_trading', 'enabled'], true),
+  );
+  const activeProfileId = String(
+    getFieldValue(['trading', 'strategy_profile'], profilesInfo?.active_profile || 'ai_only'),
+  );
+  const activeProfileObj = profilesInfo?.profiles?.find((p) => p.profile_id === activeProfileId);
+  const activeProfileLabel = activeProfileObj?.short_name || activeProfileId;
+
+  const sectionHasDirty = (sec: (typeof TRADE_RISK_SECTIONS)[number]): boolean => {
+    const secId = sec.id;
+    const paths = getSectionFieldPaths(sec);
+    if (secId === 'strategy') {
+      for (const p of dirtyPathSet) {
+        if (p === 'trading.strategy_profile' || p.startsWith('trading.edge_strategy.strategies')) return true;
+      }
+    }
+    if (secId === 'symbols') {
+      for (const p of dirtyPathSet) {
+        if (
+          p === 'trading.asset_universe' ||
+          p === 'trading.symbols' ||
+          p === 'trading.restricted_assets' ||
+          p.startsWith('execution.max_spread_multiplier')
+        ) {
+          return true;
+        }
+      }
+    }
+    if (secId === 'paper' && (dirtyPathSet.has('paper_trading.enabled') || dirtyPathSet.has('trading.paper_trading.enabled'))) {
+      return true;
+    }
+    for (const p of paths) {
+      if (dirtyPathSet.has(p)) return true;
+    }
+    return false;
+  };
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <ConfigEditorMasthead
         userRole={userRole}
         isAdmin={isAdmin}
         hasChanges={hasChanges}
+        changeCount={diffItems.length}
         saving={saving}
-        onReset={handleReset}
+        activeProfileLabel={activeProfileLabel}
+        paperEnabled={paperEnabled}
+        onReset={resetChanges}
         onOpenDiffModal={() => setShowDiffModal(true)}
       />
 
       {feedback && (
         <div
+          role="status"
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -271,12 +166,9 @@ export const TradeRiskSettingsTab: React.FC = () => {
           {feedback.type === 'error' && (
             <button
               type="button"
-              onClick={loadConfig}
+              onClick={() => void loadConfig()}
               className="ws-btn-subtle"
-              style={{
-                borderColor: 'var(--color-loss-border)',
-                color: 'var(--color-loss)',
-              }}
+              style={{ borderColor: 'var(--color-loss-border)', color: 'var(--color-loss)' }}
             >
               Retry
             </button>
@@ -284,49 +176,29 @@ export const TradeRiskSettingsTab: React.FC = () => {
         </div>
       )}
 
-      <StrategyProfileGovernanceCard
-        isAdmin={isAdmin}
-        profilesInfo={profilesInfo}
-        getFieldValue={getFieldValue}
-        updateField={updateField}
-        setConfig={setConfig}
-      />
-
       <div className="ws-settings-split">
         <div className="ws-sidebar-pane">
           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-            {[
-              { id: 'risk', label: 'Risk Management', icon: Shield, desc: 'Drawdown, limits & sizing' },
-              { id: 'symbols', label: 'Asset Universe & Spreads', icon: TrendingUp, desc: 'Permitted, restricted & max spread' },
-              { id: 'llm', label: 'LLM Task Roles Snapshot', icon: Cpu, desc: 'Routing table overview' },
-              { id: 'scheduler', label: 'Scheduler Intervals', icon: Clock, desc: 'Cycle & news frequencies' },
-              { id: 'paper', label: 'Paper Trading', icon: FileText, desc: 'Simulation guardrails' },
-              { id: 'raw', label: 'Raw YAML Viewer', icon: FileCode, desc: 'Direct settings.yaml' },
-            ].map((sec) => {
-              const active = activeSection === sec.id;
-              const Icon = sec.icon;
+            {TRADE_RISK_SECTIONS.map((sec, idx) => {
+              const active = idx === activeIdx;
+              const Icon = SECTION_ICONS[sec.id];
+              const dirty = sectionHasDirty(sec);
               return (
                 <button
                   key={sec.id}
                   type="button"
-                  onClick={() => setActiveSection(sec.id as ConfigSectionType)}
+                  onClick={() => setActiveIdx(idx)}
                   className={`ws-sidebar-item ${active ? 'ws-sidebar-item--active' : ''}`}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '8px',
-                  }}
+                  style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
                     <Icon size={15} style={{ flexShrink: 0, color: active ? 'var(--color-ink)' : 'var(--color-ink-muted)' }} />
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontWeight: active ? 700 : 500, fontSize: '12px', color: 'var(--color-ink)' }}>
-                        {sec.label}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: active ? 700 : 500, fontSize: '12px', color: 'var(--color-ink)' }}>
+                        <span>{sec.label}</span>
+                        {dirty && <span className="ws-dirty-dot" title="Contains unsaved edits" />}
                       </div>
-                      <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>
-                        {sec.desc}
-                      </div>
+                      <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>{sec.shortDesc}</div>
                     </div>
                   </div>
                   <ChevronRight size={12} style={{ opacity: active ? 1 : 0.35, flexShrink: 0 }} />
@@ -337,30 +209,131 @@ export const TradeRiskSettingsTab: React.FC = () => {
         </div>
 
         <div className="ws-surface">
-          <div className="ws-section-body" style={{ padding: '18px 20px' }}>
-            <ConfigSection
-              activeSection={activeSection}
-              isAdmin={isAdmin}
-              getFieldValue={getFieldValue}
-              updateField={updateField}
-              rawViewMode={rawViewMode}
-              setRawViewMode={setRawViewMode}
-              rawYaml={rawYaml}
-              setRawYaml={setRawYaml}
-              schema={schema}
-            />
+          <div className="ws-section-body" style={{ padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
+            {activeSection.id === 'strategy' && (
+              <>
+                <div style={{ borderBottom: '1px solid var(--color-rule-soft)', paddingBottom: '12px' }}>
+                  <h3 style={{ fontSize: '15px', fontWeight: 700, color: 'var(--color-ink)', margin: '0 0 4px 0' }}>
+                    {activeSection.title}
+                  </h3>
+                  <p style={{ fontSize: '12px', color: 'var(--color-ink-muted)', margin: 0 }}>{activeSection.subtitle}</p>
+                </div>
+                <StrategyProfileGovernanceCard
+                  isAdmin={isAdmin}
+                  profilesInfo={profilesInfo}
+                  getFieldValue={getFieldValue}
+                  updateField={updateField}
+                  setConfig={setConfig}
+                  onProfilesRefresh={loadConfig}
+                />
+                <SettingsSectionRenderer
+                  section={activeSection}
+                  isAdmin={isAdmin}
+                  getFieldValue={getFieldValue}
+                  updateField={updateField}
+                  dirtyPathSet={dirtyPathSet}
+                  validationErrors={validationErrors}
+                  highlightedFieldId={highlightedFieldId}
+                  onNavigateCredential={navigateToCredential}
+                  hideHeader={true}
+                />
+              </>
+            )}
+
+            {activeSection.id === 'symbols' && (
+              <>
+                <SymbolsConfigSection
+                  isAdmin={isAdmin}
+                  getFieldValue={getFieldValue}
+                  updateField={updateField}
+                />
+                <SettingsSectionRenderer
+                  section={activeSection}
+                  isAdmin={isAdmin}
+                  getFieldValue={getFieldValue}
+                  updateField={updateField}
+                  dirtyPathSet={dirtyPathSet}
+                  validationErrors={validationErrors}
+                  highlightedFieldId={highlightedFieldId}
+                  onNavigateCredential={navigateToCredential}
+                  hideHeader={true}
+                />
+              </>
+            )}
+
+            {activeSection.id === 'paper' && (
+              <>
+                <div style={{ borderBottom: '1px solid var(--color-rule-soft)', paddingBottom: '12px' }}>
+                  <h3 style={{ fontSize: '15px', fontWeight: 700, color: 'var(--color-ink)', margin: '0 0 4px 0' }}>
+                    {activeSection.title}
+                  </h3>
+                  <p style={{ fontSize: '12px', color: 'var(--color-ink-muted)', margin: 0 }}>{activeSection.subtitle}</p>
+                </div>
+                <PaperConfigSection
+                  isAdmin={isAdmin}
+                  getFieldValue={getFieldValue}
+                  updateField={updateField}
+                />
+                <SettingsSectionRenderer
+                  section={activeSection}
+                  isAdmin={isAdmin}
+                  getFieldValue={getFieldValue}
+                  updateField={updateField}
+                  dirtyPathSet={dirtyPathSet}
+                  validationErrors={validationErrors}
+                  highlightedFieldId={highlightedFieldId}
+                  onNavigateCredential={navigateToCredential}
+                  hideHeader={true}
+                />
+              </>
+            )}
+
+            {activeSection.id !== 'strategy' && activeSection.id !== 'symbols' && activeSection.id !== 'paper' && (
+              <SettingsSectionRenderer
+                section={activeSection}
+                isAdmin={isAdmin}
+                getFieldValue={getFieldValue}
+                updateField={updateField}
+                dirtyPathSet={dirtyPathSet}
+                validationErrors={validationErrors}
+                highlightedFieldId={highlightedFieldId}
+                onNavigateCredential={navigateToCredential}
+              />
+            )}
           </div>
         </div>
       </div>
 
-      <ConfigDiffModal
-        isOpen={showDiffModal}
-        onClose={() => setShowDiffModal(false)}
-        onConfirm={handleSave}
-        saving={saving}
-        diffItems={diffItems}
-        targetConfig={effectiveTargetConfig}
-      />
+      {standalone && (
+        <>
+          <StickySaveBar
+            changeCount={diffItems.length}
+            isAdmin={isAdmin}
+            saving={saving}
+            onReset={resetChanges}
+            onOpenReview={() => setShowDiffModal(true)}
+          />
+          <ConfigDiffModal
+            isOpen={showDiffModal}
+            onClose={() => setShowDiffModal(false)}
+            onConfirm={() => void saveChanges()}
+            saving={saving}
+            diffItems={diffItems}
+          />
+        </>
+      )}
     </div>
+  );
+};
+
+export const TradeRiskSettingsTab: React.FC = () => {
+  const existingCtx = useOptionalSettingsConfig();
+  if (existingCtx) {
+    return <TradeRiskSettingsInner standalone={false} />;
+  }
+  return (
+    <SettingsConfigProvider>
+      <TradeRiskSettingsInner standalone={true} />
+    </SettingsConfigProvider>
   );
 };

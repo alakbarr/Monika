@@ -33,6 +33,55 @@ logger = logging.getLogger("Monika.Application.ConfigManagementService")
 
 MAX_BACKUP_FILES = 10
 
+_REPLACE_MAP_PATHS: tuple[tuple[str, ...], ...] = (
+    ("execution", "max_spread_multiplier"),
+    ("trading", "risk", "max_spread_points"),
+    ("trading", "risk", "min_sl_atr_multiplier_by_symbol"),
+    ("trading", "risk", "group_position_limits"),
+    ("trading", "risk", "strategy_min_rr_overrides"),
+    ("trading", "risk", "max_score_discrepancy_by_symbol"),
+    ("trading", "risk", "flash_crash", "symbol_rules"),
+    ("paper_trading", "spread_multipliers"),
+    ("trading", "paper_trading", "spread_multipliers"),
+    ("ssvp", "max_score_discrepancy_by_symbol"),
+    ("ssvp", "magnitude_staleness_thresholds"),
+    ("scraping", "sources"),
+    ("backtest", "friction_profiles"),
+    ("benchmark", "router_matrix"),
+    ("harness", "domain_budgets"),
+    ("data_quality", "max_ohlcv_age_hours"),
+    ("data_quality", "max_macro_age_days"),
+    ("pattern_similarity", "window_sizes"),
+    ("pattern_similarity", "lookback_years"),
+)
+
+
+def _get_nested_dict_at(root: Dict[str, Any], path: tuple[str, ...]) -> Optional[Dict[str, Any]]:
+    curr: Any = root
+    for segment in path:
+        if not isinstance(curr, dict) or segment not in curr:
+            return None
+        curr = curr[segment]
+    return curr if isinstance(curr, dict) else None
+
+
+def _apply_replace_map_paths(
+    merged: Dict[str, Any],
+    incoming: Dict[str, Any],
+) -> None:
+    """Replace leaf dictionary maps atomically so key deletions persist instead of being resurrected by _deep_merge."""
+    for path in _REPLACE_MAP_PATHS:
+        incoming_map = _get_nested_dict_at(incoming, path)
+        if incoming_map is None:
+            continue
+        parent = _get_nested_dict_at(merged, path[:-1])
+        if parent is not None:
+            parent[path[-1]] = copy.deepcopy(incoming_map)
+        if path[:2] == ("trading", "risk") and isinstance(merged.get("risk"), dict):
+            legacy_parent = _get_nested_dict_at(merged["risk"], path[2:-1])
+            if legacy_parent is not None:
+                legacy_parent.pop(path[-1], None)
+
 
 class PaperGraduationGateError(PermissionError):
     """Raised when transitioning from PAPER to LIVE without satisfying FR-5.3 or audited override."""
@@ -318,6 +367,7 @@ class ConfigManagementService:
                         canonical_risk_in = _deep_merge(canonical_risk_in, existing_tr_risk)
                     trading_sec["risk"] = canonical_risk_in
             merged_settings = _deep_merge(existing_settings, clean_payload) if existing_settings else clean_payload
+            _apply_replace_map_paths(merged_settings, clean_payload)
 
             coupled_warnings: list[str] = []
             payload_tr = clean_payload.get("trading")

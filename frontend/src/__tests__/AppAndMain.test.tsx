@@ -308,6 +308,7 @@ describe('App & main.tsx', () => {
       ['strategy_backtest', 'mock-backtest'],
       ['llm_benchmark', 'mock-benchmark'],
       ['settings_trade_risk', 'mock-settings'],
+      ['settings_engine_data', 'mock-settings'],
       ['settings_app', 'mock-settings'],
       ['settings_llm', 'mock-settings'],
       ['settings_budget', 'mock-settings'],

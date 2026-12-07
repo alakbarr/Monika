@@ -7,6 +7,9 @@ Prevents unauthorized modifications to critical system variables.
 from __future__ import annotations
 
 import re
+from urllib.parse import urlparse
+
+from monika.core.config.credential_catalog import CREDENTIAL_SPEC_BY_KEY
 
 SENSITIVE_KEY_PATTERN = re.compile(
     r"(^|_)("
@@ -70,47 +73,29 @@ BLOCKED_ENV_VARS: frozenset[str] = frozenset(
         "ALL_PROXY",
         "MONIKA_RUST_LIB_PATH",
         "PAPER_TRADING_MODE",
+        "MT5_EXPECTED_TRADE_MODE",
         "MONIKA_ENABLE_WEB_PTY",
         "DASHBOARD_API_KEY",
         "DASHBOARD_API_KEYS",
         "DASHBOARD_ELEVATE_PIN",
         "SETTINGS_PATH",
+        "MONIKA_ORDER_SIGNING_SECRET",
+        "MONIKA_MANDATE_SECRET",
+        "MONIKA_MANDATE_PREVIOUS_SECRET",
+        "MONIKA_AUDIT_SECRET",
+        "ACP_AUTH_TOKEN",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "OBSIDIAN_VAULT_PATH",
+        "EXCEL_JOURNAL_PATH",
+        "MT5_RPC_TLS_CA",
+        "MT5_RPC_TLS_CERT",
+        "MT5_RPC_TLS_KEY",
     }
 )
 
-MUTABLE_CREDENTIAL_ENV_KEYS: frozenset[str] = frozenset(
-    {
-        "GEMINI_API_KEY",
-        "GEMINI_API_KEYS",
-        "ANTHROPIC_API_KEY",
-        "OPENAI_API_KEY",
-        "GROQ_API_KEY",
-        "DEEPSEEK_API_KEY",
-        "OPENROUTER_API_KEY",
-        "NINEROUTER_API_KEY",
-        "ZAI_API_KEY",
-        "TAVILY_API_KEY",
-        "TAVILY_API_KEYS",
-        "BRAVE_API_KEY",
-        "FINNHUB_API_KEY",
-        "FRED_API_KEY",
-        "ALPHA_VANTAGE_API_KEY",
-        "POLYGON_API_KEY",
-        "TWITTER_BEARER_TOKEN",
-        "TELEGRAM_BOT_TOKEN",
-        "TELEGRAM_CHAT_ID",
-        "TELEGRAM_ALLOWED_USERS",
-        "DISCORD_WEBHOOK_URL",
-        "NOTION_API_KEY",
-        "MT5_ACCOUNT",
-        "MT5_PASSWORD",
-        "MT5_SERVER",
-        "IBKR_HOST",
-        "IBKR_PORT",
-        "IBKR_CLIENT_ID",
-        "TRADINGVIEW_WEBHOOK_SECRET",
-    }
-)
+MUTABLE_CREDENTIAL_ENV_KEYS: frozenset[str] = frozenset(CREDENTIAL_SPEC_BY_KEY.keys())
+
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def validate_env_mutation(
@@ -134,10 +119,46 @@ def validate_env_mutation(
         return
     if (
         upper_key in BLOCKED_ENV_VARS
-        or upper_key.endswith("_CLI_PATH")
+        or upper_key.endswith(("_CLI_PATH", "_BASE_URL", "_PROXY_URL", "_PROXY"))
         or (upper_key.startswith("MONIKA_") and upper_key.endswith("_DIR"))
     ):
         raise ValueError(f"Modifikasi variabel lingkungan '{key}' dilarang demi keamanan sistem.")
+
+
+def validate_credential_value(key: str, value: str) -> None:
+    """Validate format and SSRF/bounds invariants for allowlisted dashboard credential updates."""
+    if _CONTROL_CHAR_RE.search(value):
+        raise ValueError(f"Credential '{key}' cannot contain control characters.")
+    spec = CREDENTIAL_SPEC_BY_KEY.get(key.upper())
+    if spec is None:
+        return
+    if spec.allowed_url_hosts:
+        parsed = urlparse(value)
+        host = (parsed.hostname or "").lower()
+        if (
+            parsed.scheme != "https"
+            or parsed.username is not None
+            or parsed.password is not None
+            or host not in spec.allowed_url_hosts
+            or not parsed.path
+            or parsed.path == "/"
+        ):
+            hosts_display = ", ".join(spec.allowed_url_hosts)
+            raise ValueError(f"'{key}' must be a valid https:// URL hosted on: {hosts_display}.")
+    if key.upper() == "IBKR_PORT":
+        try:
+            port = int(value)
+        except ValueError as exc:
+            raise ValueError("IBKR_PORT must be an integer between 1 and 65535.") from exc
+        if port < 1 or port > 65535:
+            raise ValueError("IBKR_PORT must be an integer between 1 and 65535.")
+    elif key.upper() == "IBKR_CLIENT_ID":
+        try:
+            client_id = int(value)
+        except ValueError as exc:
+            raise ValueError("IBKR_CLIENT_ID must be an integer between 0 and 999999.") from exc
+        if client_id < 0 or client_id > 999999:
+            raise ValueError("IBKR_CLIENT_ID must be an integer between 0 and 999999.")
 
 
 __all__ = [
@@ -146,5 +167,6 @@ __all__ = [
     "NON_SENSITIVE_KEYS",
     "SENSITIVE_KEY_PATTERN",
     "is_sensitive_config_key",
+    "validate_credential_value",
     "validate_env_mutation",
 ]

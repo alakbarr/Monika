@@ -703,6 +703,24 @@
             "title": "Effective Config Role",
             "type": "string"
           },
+          "fallback_1": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback 1"
+          },
+          "fallbacks": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Fallbacks",
+            "type": "array"
+          },
           "is_fast_reflex": {
             "default": false,
             "title": "Is Fast Reflex",
@@ -5302,6 +5320,43 @@
             "title": "Category",
             "type": "string"
           },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "doc_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc Url"
+          },
+          "group": {
+            "default": "",
+            "title": "Group",
+            "type": "string"
+          },
+          "input_kind": {
+            "default": "secret",
+            "enum": [
+              "secret",
+              "key_pool",
+              "text",
+              "number"
+            ],
+            "title": "Input Kind",
+            "type": "string"
+          },
+          "is_sensitive": {
+            "default": true,
+            "title": "Is Sensitive",
+            "type": "boolean"
+          },
           "is_set": {
             "default": false,
             "title": "Is Set",
@@ -5311,10 +5366,31 @@
             "title": "Key",
             "type": "string"
           },
+          "label": {
+            "default": "",
+            "title": "Label",
+            "type": "string"
+          },
           "masked_preview": {
             "default": "",
             "title": "Masked Preview",
             "type": "string"
+          },
+          "protection_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protection Reason"
+          },
+          "read_only": {
+            "default": false,
+            "title": "Read Only",
+            "type": "boolean"
           },
           "source": {
             "default": "unset",
@@ -5341,6 +5417,13 @@
               "$ref": "#/components/schemas/CredentialEnvItem"
             },
             "title": "Items",
+            "type": "array"
+          },
+          "protected_items": {
+            "items": {
+              "$ref": "#/components/schemas/CredentialEnvItem"
+            },
+            "title": "Protected Items",
             "type": "array"
           },
           "status": {

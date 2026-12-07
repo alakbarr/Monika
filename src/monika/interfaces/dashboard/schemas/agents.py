@@ -16,6 +16,8 @@ class AgentRoleMetaItem(BaseSchema):
     role: str
     effective_config_role: str
     primary_model: Optional[str] = None
+    fallback_1: Optional[str] = None
+    fallbacks: List[str] = Field(default_factory=list)
     provider: Optional[str] = None
     thinking: Optional[Any] = None
     temperature: Optional[float] = None

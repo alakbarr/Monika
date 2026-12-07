@@ -14,7 +14,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from monika.core.config.file_lock import config_file_lock
 from monika.core.container import ServiceContainer
@@ -276,6 +276,27 @@ async def update_config_settings(
         )
     except Exception as e:
         err_id = uuid.uuid4().hex[:8]
+        ve = (
+            e if isinstance(e, ValidationError) else (e.__cause__ if isinstance(e.__cause__, ValidationError) else None)
+        )
+        if ve is not None:
+            logger.warning(f"[ConfigUpdate] Schema validation failed [ErrorID: {err_id}]: {ve}")
+            field_errors = [
+                {
+                    "path": ".".join(str(part) for part in err.get("loc", ())),
+                    "message": _redact_string_secrets(str(err.get("msg", "Invalid value"))),
+                }
+                for err in ve.errors()
+            ]
+            return JSONResponse(
+                status_code=422,
+                content={
+                    "status": "validation_error",
+                    "message": "Configuration validation failed",
+                    "error_id": err_id,
+                    "validation_errors": field_errors,
+                },
+            )
         logger.warning(f"[ConfigUpdate] Validation failed [ErrorID: {err_id}]: {e}")
         return JSONResponse(
             status_code=422,
