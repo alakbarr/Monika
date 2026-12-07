@@ -74,6 +74,18 @@ def _load_model_aliases() -> Dict[str, str]:
                     short_tier = role_name.replace("chat_interactive_", "").lower()
                     aliases[short_tier] = role_cfg["primary"]
 
+        try:
+            from monika.core.models.store import ModelCatalogStore
+
+            snap = ModelCatalogStore.get_instance().get_snapshot()
+            for mid, spec in snap.document.models.items():
+                if spec.status == "active":
+                    aliases[mid.lower()] = mid
+                    for a in spec.aliases:
+                        aliases.setdefault(a.lower(), mid)
+        except (OSError, ValueError, RuntimeError) as exc:
+            logger.debug("Optional UDMC chat model alias lookup skipped: %s", exc)
+
         for k in settings.get("llm", {}).get("model_catalog", {}).keys():
             aliases[k.lower()] = k
 

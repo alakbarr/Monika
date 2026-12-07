@@ -29,6 +29,41 @@ from monika.infrastructure.providers.failover.slot_selector import (
     sync_runtime_hot_models,
 )
 
+_MODEL_404_ALERT_LAST_TS: dict[tuple[str, str], float] = {}
+_MODEL_404_DEBOUNCE_SECONDS: float = 3600.0
+
+
+def _schedule_debounced_404_alert(wrapper: Any, provider: str, model: str, detail: str) -> None:
+    """Emit a rate-limited live alert when a cataloged model returns runtime 404 / NOT_FOUND."""
+    key = (str(provider or "").lower(), str(model or ""))
+    now_mono = time.monotonic()
+    last_ts = _MODEL_404_ALERT_LAST_TS.get(key)
+    if last_ts is not None and (now_mono - last_ts) < _MODEL_404_DEBOUNCE_SECONDS:
+        return
+    _MODEL_404_ALERT_LAST_TS[key] = now_mono
+    logger.warning(
+        "[ModelRuntime404] Provider '%s' returned NOT_FOUND for model '%s' (%s). "
+        "Run 'monika models discover' or deprecate via UI/CLI.",
+        provider,
+        model,
+        detail,
+    )
+    try:
+        from monika.core.streaming.live_event_hub import broadcast_live_event
+
+        task = asyncio.create_task(
+            broadcast_live_event(
+                "model_runtime_404",
+                {"provider": provider, "model": model, "detail": detail[:240], "task_role": wrapper.task_role},
+            )
+        )
+        bg = getattr(wrapper, "_background_tasks", None)
+        if isinstance(bg, set):
+            bg.add(task)
+            task.add_done_callback(bg.discard)
+    except Exception:
+        logger.debug("Debounced 404 event scheduling skipped")
+
 
 async def handle_timeout_failure(
     wrapper: Any,
@@ -75,7 +110,7 @@ async def handle_timeout_failure(
     last_error = f"Model {model} ({slot_name}) timed out in {method_name}{detail}"
     logger.warning(f"{last_error}. Trying next fallback...")
     ProviderCircuitBreaker.record_provider_failure(provider, is_server_or_timeout=True, reason="timeout", model=model)
-    apply_slot_cooldown_backoff(wrapper, slot_name)
+    apply_slot_cooldown_backoff(wrapper, slot_name, model=model)
     last_failed_dict = {
         "slot": slot_name,
         "model": model,
@@ -182,6 +217,9 @@ async def handle_slot_exception(
         )
         ProviderCircuitBreaker.blacklist_model(provider, model, reason=reason.value, duration=7200.0)
         wrapper._slot_cooldowns[slot_name] = time.time() + 7200.0
+        cd_models = getattr(wrapper, "_slot_cooldown_models", None)
+        if isinstance(cd_models, dict):
+            cd_models[slot_name] = model
         return (
             False,
             slot_retries,
@@ -271,6 +309,8 @@ async def handle_slot_exception(
     ):
         cd_time = 7200.0 if reason.is_hard_quota_exhausted else 1800.0
         ProviderCircuitBreaker.blacklist_model(provider, model, reason=reason.value, duration=cd_time)
+        if reason == FailoverReason.MODEL_NOT_FOUND:
+            _schedule_debounced_404_alert(wrapper, provider, model, detail)
 
     if reason == FailoverReason.NETWORK_CONNECTION or "connection refused" in err_msg:
         EndpointBlackhole.blackhole_endpoint(model, ttl_seconds=30.0)
@@ -286,17 +326,17 @@ async def handle_slot_exception(
         reasons[slot_name] = cooldown_reason
     if is_pool_exhausted and earliest_ready is not None:
         cd_duration = min(max(5.0, float(earliest_ready)), 1800.0)
-        apply_slot_cooldown_backoff(wrapper, slot_name, cooldown_seconds=cd_duration)
+        apply_slot_cooldown_backoff(wrapper, slot_name, cooldown_seconds=cd_duration, model=model)
     elif retry_delay and retry_delay > 0:
         cd_duration = min(retry_delay, 1800.0)
         logger.info(
             f"[{wrapper.task_role}] Honoring upstream Retry-After delay of {cd_duration:.1f}s for {slot_name}/{model}"
         )
-        apply_slot_cooldown_backoff(wrapper, slot_name, cooldown_seconds=cd_duration)
+        apply_slot_cooldown_backoff(wrapper, slot_name, cooldown_seconds=cd_duration, model=model)
     elif provider == "antigravity" and reason == FailoverReason.SERVER_ERROR:
-        apply_slot_cooldown_backoff(wrapper, slot_name, cooldown_seconds=15.0)
+        apply_slot_cooldown_backoff(wrapper, slot_name, cooldown_seconds=15.0, model=model)
     else:
-        apply_slot_cooldown_backoff(wrapper, slot_name)
+        apply_slot_cooldown_backoff(wrapper, slot_name, model=model)
 
     if is_hot_path:
         logger.warning(

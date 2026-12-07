@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import atexit
 import collections
+import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
@@ -26,7 +27,6 @@ from monika.infrastructure.auth.acp_protocol import (
     ACP_CLIENT_NAME,
     ACP_CLIENT_VERSION,
     ACPTurnResult,
-    AVAILABLE_ACP_MODELS,
     BRIDGE_PROTOCOL_VERSION,
     BRIDGE_VERSION_HEADER,
     BUSY_WAIT_SEC,
@@ -170,7 +170,7 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
             )
             return False
         provided = auth_header[7:].strip()
-        if not hmac_compare(provided, expected):
+        if not hmac.compare_digest(provided, expected):
             self._drain_request_body()
             self._send_error_json(
                 401,
@@ -247,6 +247,7 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
         if path in ("/models", "/v1/models"):
             from urllib.parse import parse_qs
 
+            _POOL.refresh_from_catalog(default_state=_STATE)
             q_prof = (parse_qs(query_str).get("profile") or [None])[0]
             try:
                 target_state, _ = self._resolve_request_target(q_prof)
@@ -281,6 +282,7 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
                 return
             from urllib.parse import parse_qs
 
+            _POOL.refresh_from_catalog(default_state=_STATE)
             q_prof = (parse_qs(query_str).get("profile") or [None])[0]
             if q_prof is None and self.headers.get("Content-Length"):
                 body_opt = self._read_json_body()
@@ -293,6 +295,14 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {**self._health_payload(), **res})
             except BridgeUpstreamError as exc:
                 self._send_error_json(exc.http_status, exc.message, retry_after=exc.retry_after)
+            return
+
+        if path == "/v1/admin/reload":
+            if not self._check_bearer_auth():
+                return
+            self._drain_request_body()
+            info = _POOL.refresh_from_catalog(force=True, default_state=_STATE)
+            self._send_json(200, info)
             return
 
         if path not in ("/chat/completions", "/v1/chat/completions"):
@@ -681,13 +691,6 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
         )
 
 
-def hmac_compare(provided: str, expected: str) -> bool:
-    """Constant-time string comparison helper wrapping `hmac.compare_digest`."""
-    import hmac
-
-    return hmac.compare_digest(provided, expected)
-
-
 def main() -> int:
     """Start the hardened Antigravity ACP HTTP bridge on loopback only."""
     global _BRIDGE_AUTH_TOKEN
@@ -749,7 +752,6 @@ __all__ = [
     "ACP_CLIENT_NAME",
     "ACP_CLIENT_VERSION",
     "ACPTurnResult",
-    "AVAILABLE_ACP_MODELS",
     "AntigravityACPWorker",
     "AntigravityBridgeHandler",
     "BRIDGE_PROTOCOL_VERSION",

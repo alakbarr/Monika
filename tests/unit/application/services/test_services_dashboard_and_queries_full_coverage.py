@@ -1428,12 +1428,28 @@ async def test_dashboard_analysis_and_query_services_full_coverage(
             "OPENROUTER_API_KEY",
             "OPENROUTER_PAID_API_KEY",
             "OPENROUTER_FREE_API_KEYS",
+            "OPENROUTER_API_KEYS",
             "DEEPSEEK_API_KEY",
             "GROQ_API_KEY",
+            "GROQ_API_KEYS",
             "XAI_API_KEY",
+            "TYPESAFE_API_KEY",
+            "TYPESAFE_API_KEYS",
+            "NINEROUTER_API_KEY",
+            "ZAI_API_KEY",
+            "OPENCODE_API_KEY",
+            "OPENCODE_ZEN_API_KEY",
+            "ANTIGRAVITY_API_KEY",
+            "ANTIGRAVITY_GEMINI_API_KEY",
             "OLLAMA_BASE_URL",
         ):
             monkeypatch.delenv(env_k, raising=False)
+        from monika.core.models.store import ModelCatalogStore
+
+        for _pspec in ModelCatalogStore.get_instance().get_snapshot().document.providers.values():
+            for _env_n in (_pspec.api_key_env, *_pspec.fallback_api_key_envs, _pspec.base_url_env):
+                if _env_n:
+                    monkeypatch.delenv(_env_n, raising=False)
         monkeypatch.setenv("GEMINI_API_KEYS", "your_gemini_api_key_here")
         assert (await DashboardQueryService.get_health_diagnostics(start_time=now.timestamp() - 5))[
             "llm_api_available"

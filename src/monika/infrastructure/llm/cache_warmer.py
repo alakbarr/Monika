@@ -50,14 +50,29 @@ def is_replayable(
     if "dummy" in m_lower or "mock" in m_lower:
         return False
 
-    # Supported caching providers / models
-    is_supported_family = any(
+    # Supported caching providers / models (UDMC catalog first, family heuristic fallback)
+    catalog_caching: Optional[bool] = None
+    try:
+        from monika.core.models.resolver import resolve_model_entry
+        from monika.core.models.store import ModelCatalogStore
+
+        _, spec = resolve_model_entry(model_name, ModelCatalogStore.get_instance().get_snapshot())
+        if spec is not None:
+            catalog_caching = bool(spec.capabilities.supports_caching)
+    except OSError, ValueError, RuntimeError:
+        catalog_caching = None
+
+    if catalog_caching is False:
+        return False
+    is_supported_family = bool(catalog_caching) or any(
         fam in m_lower
         for fam in (
             "claude",
             "anthropic",
             "gemini",
             "gpt-4",
+            "gpt-5",
+            "gpt-6",
             "o1",
             "o3",
             "deepseek",

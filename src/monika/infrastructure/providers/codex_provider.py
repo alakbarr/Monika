@@ -30,6 +30,7 @@ from monika.infrastructure.providers.base_provider import (
     BaseLLMClient,
     MockResponse,
     extract_and_parse_json,
+    resolve_provider_runtime_config,
 )
 from monika.infrastructure.providers.openai_provider import validate_provider_base_url
 from monika.infrastructure.providers.responses_protocol import (
@@ -77,7 +78,7 @@ class CodexProvider(BaseLLMClient):
         self.client = None
         self.session_id = str(kwargs.get("session_id") or uuid.uuid4())
 
-        provider_cfg = (settings or {}).get("llm", {}).get("providers", {}).get("codex", {})
+        provider_cfg = resolve_provider_runtime_config(settings, "codex")
         resolved_base = validate_provider_base_url(
             base_url or os.getenv("CODEX_BASE_URL") or provider_cfg.get("base_url") or DEFAULT_CODEX_BASE_URL
         )
@@ -111,7 +112,7 @@ class CodexProvider(BaseLLMClient):
         self._explicit_account_id = extracted or ""
 
     def _build_stream_config(self) -> StreamConfig:
-        provider_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get("codex", {})
+        provider_cfg = resolve_provider_runtime_config(self.settings, "codex")
         stream_cfg = provider_cfg.get("streaming", {}) if isinstance(provider_cfg, dict) else {}
         timeout_sec = float(provider_cfg.get("timeout_seconds", 360.0)) if isinstance(provider_cfg, dict) else 360.0
         return StreamConfig(

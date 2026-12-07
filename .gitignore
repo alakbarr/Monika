@@ -16,6 +16,8 @@ config/models.yaml
 config/models.yaml.*
 !models.seed.yaml
 !config/models.seed.yaml
+.monika_config.lock
+config/.monika_config.lock
 
 # Python Virtual Environments & Packages
 venv/

@@ -53,6 +53,7 @@ def test_models_v2_catalog_url_normalization_aliases_and_usage_metadata() -> Non
     assert w_free == "future-model-free" and sp_free.is_free is True and sp_free.zdr is False
 
     # All 11 live free models + jev-1.13-free present
+    free_ids = oc_models.get_opencode_free_model_ids()
     for fid in (
         "deepseek-v4.1-flash-free",
         "hy4-flash-free",
@@ -67,12 +68,13 @@ def test_models_v2_catalog_url_normalization_aliases_and_usage_metadata() -> Non
         "tidepool-alpha-free",
         "jev-1.13-free",
     ):
-        assert fid in oc_models.OPENCODE_FREE_MODEL_IDS
+        assert fid in free_ids
 
     # ZDR flags
-    assert oc_models._OPENCODE_MODEL_SPECS["deepseek-v4.1-flash-free"].zdr is True
-    assert oc_models._OPENCODE_MODEL_SPECS["hy4-flash-free"].zdr is True
-    assert oc_models._OPENCODE_MODEL_SPECS["big-pickle"].zdr is False
+    all_specs = oc_models.get_opencode_model_specs()
+    assert all_specs["deepseek-v4.1-flash-free"].zdr is True
+    assert all_specs["hy4-flash-free"].zdr is True
+    assert all_specs["big-pickle"].zdr is False
 
     # Nested usage.opencode extraction (dict, object with model_extra, and chunk extra)
     nested_dict = {

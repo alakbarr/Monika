@@ -17,7 +17,7 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from monika.infrastructure.providers.capabilities import MODEL_CAPABILITIES, get_model_capabilities as get_capabilities
+from monika.infrastructure.providers.capabilities import get_model_capabilities as get_capabilities
 
 logger = logging.getLogger("TradingAgent.Utils.ContextTracker")
 

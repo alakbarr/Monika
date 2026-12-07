@@ -15,7 +15,10 @@ import logging
 import os
 from typing import Any, Optional
 
-from monika.core.security.credential_vault import vault
+from monika.infrastructure.providers.base_provider import (
+    resolve_catalog_api_key,
+    resolve_provider_runtime_config,
+)
 from monika.infrastructure.providers.openai_provider import OpenAIProvider, validate_provider_base_url
 
 logger = logging.getLogger("TradingAgent.Providers.ZAI")
@@ -41,14 +44,12 @@ class ZAIProvider(OpenAIProvider):
         base_url: Optional[str] = None,
         **kwargs: Any,
     ):
-        provider_cfg = (settings or {}).get("llm", {}).get("providers", {}).get("zai", {})
-        resolved_key = (
-            api_key
-            or vault.get_secret("ZAI_API_KEY")
-            or os.getenv("ZAI_API_KEY")
-            or vault.get_secret("GLM_API_KEY")
-            or os.getenv("GLM_API_KEY")
-            or provider_cfg.get("api_key")
+        provider_cfg = resolve_provider_runtime_config(settings, "zai")
+        resolved_key = resolve_catalog_api_key(
+            "zai",
+            explicit_key=api_key,
+            settings=settings,
+            fallback_envs=("ZAI_API_KEY", "GLM_API_KEY"),
         )
 
         resolved_base_url = validate_provider_base_url(

@@ -320,6 +320,26 @@ class CreditBalanceTracker:
                 "groq-qwen3.8-27b": {"rpd_limit": 1000, "tpd_limit": 2000000, "label": "Groq Qwen 3.8 27B"},
             }
         )
+        try:
+            from monika.core.models.store import ModelCatalogStore
+
+            snap = ModelCatalogStore.get_instance().get_snapshot()
+            for mid, spec in snap.document.models.items():
+                key_l = mid.lower()
+                if spec.status != "active" or key_l in LIMITS:
+                    continue
+                if spec.provider == "gemini" and spec.pricing.is_free and spec.capabilities.model_class != "embedding":
+                    LIMITS[key_l] = {
+                        "rpd_limit": get_model_quota(mid, tier="free").rpd * healthy_gemini_keys,
+                        "label": mid,
+                        "is_gemini": True,
+                    }
+                elif spec.provider == "groq":
+                    rpd_val = int((spec.rate_limits.rpd if spec.rate_limits else None) or 1000)
+                    tpd_val = int((spec.rate_limits.tpd if spec.rate_limits else None) or 200000)
+                    LIMITS[key_l] = {"rpd_limit": rpd_val, "tpd_limit": tpd_val, "label": mid}
+        except (OSError, ValueError, RuntimeError) as exc:
+            logger.debug("Optional UDMC credit quota enrichment skipped: %s", exc)
 
         quota_data: dict[str, dict[str, Any]] = {}
         for r in rows:

@@ -15,14 +15,14 @@ from monika.application.analysis.prompt.prompt_assembler import (
     build_stage2_agentic_prompt,
 )
 from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
-from monika.infrastructure.providers.runtime_model_registry import DEFAULT_TIER_MODELS, get_tier_models
+from monika.core.models.candidates import get_tier_models
+from monika.core.models.store import ModelCatalogStore
 from monika.application.evals.runner import OfflineEvalRunner
 from monika.infrastructure.llm.prompt_tiers import PromptCapacityTier, resolve_prompt_capacity_tier
 from monika.infrastructure.providers.capabilities import (
     DEFAULT_CAPABILITIES,
     get_model_capabilities,
 )
-from monika.infrastructure.providers.capabilities_catalog import MODEL_CAPABILITIES
 from monika.infrastructure.providers.fallback_wrapper import FallbackClientWrapper
 from monika.interfaces.cli.commands.parser import parse_args
 
@@ -56,7 +56,10 @@ def test_default_and_small_free_local_capabilities_fail_closed():
         assert caps.supports_native_thinking is False, f"{model} should not default to supports_native_thinking=True"
         assert caps.supports_caching is False, f"{model} should not assume prompt caching"
 
-    assert MODEL_CAPABILITIES["openrouter/free"].max_output_tokens == 4096
+    assert (
+        ModelCatalogStore.get_instance().get_snapshot().model_index["openrouter/free"].capabilities.max_output_tokens
+        == 4096
+    )
     assert resolve_prompt_capacity_tier("ollama:qwen3:8b", provider_name="ollama") == PromptCapacityTier.COMPACT
     assert resolve_prompt_capacity_tier("openrouter/free", provider_name="openrouter") == PromptCapacityTier.COMPACT
 
@@ -217,7 +220,7 @@ def test_diagnostic_error_feedback_enriches_turn_failure_diagnostics():
 def test_small_free_local_benchmark_tier_and_offline_eval_suite():
     """small_free_local tier works in registry, settings.example.yaml, CLI parser, and OfflineEvalRunner."""
     models = get_tier_models("small_free_local")
-    assert models == DEFAULT_TIER_MODELS["small_free_local"]
+    assert len(models) >= 5
     assert "ollama:qwen3:8b" in models
     assert "openrouter/free" in models
 

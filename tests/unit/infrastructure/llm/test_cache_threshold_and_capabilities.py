@@ -8,10 +8,7 @@ import pytest
 
 from monika.core.config.profile_applicator import ALL_TASK_ROLES
 from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
-from monika.infrastructure.providers.capabilities import (
-    MODEL_CAPABILITIES,
-    get_model_capabilities,
-)
+from monika.infrastructure.providers.capabilities import get_model_capabilities
 from monika.infrastructure.providers.openai_provider import OpenAIProvider
 from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
 
@@ -29,17 +26,12 @@ def test_capabilities_resolution() -> None:
     assert get_model_capabilities("glm-5.3-flash").supports_caching is True
     assert get_model_capabilities("openrouter/free").supports_caching is False
     assert get_model_capabilities("free").supports_caching is False
-    assert MODEL_CAPABILITIES["free"].supports_caching is False
+    assert get_model_capabilities("free").supports_caching is False
 
-    # Canonical entries present in MODEL_CAPABILITIES
-    assert "deepseek-v4.1-flash-1017" in MODEL_CAPABILITIES
-    assert MODEL_CAPABILITIES["deepseek-v4.1-flash-1017"].supports_caching is True
-
-    assert "gemini-2.5-flash-lite" in MODEL_CAPABILITIES
-    assert MODEL_CAPABILITIES["gemini-2.5-flash-lite"].supports_caching is True
-
-    assert "gemini-3-flash-preview" in MODEL_CAPABILITIES
-    assert MODEL_CAPABILITIES["gemini-3-flash-preview"].supports_caching is True
+    # Canonical entries present in UDMC / capabilities resolver
+    assert get_model_capabilities("deepseek-v4.1-flash-1017").supports_caching is True
+    assert get_model_capabilities("gemini-2.5-flash-lite").supports_caching is True
+    assert get_model_capabilities("gemini-3-flash-preview").supports_caching is True
 
 
 def test_openrouter_provider_order_derivation() -> None:

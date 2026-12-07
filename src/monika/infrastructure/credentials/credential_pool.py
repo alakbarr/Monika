@@ -299,10 +299,14 @@ class CredentialPool(metaclass=ContainerSingletonMeta):
             self._initialize_from_env()
 
     def _initialize_from_env(self) -> None:
-        """Populate initial keys from environment variables and CredentialVault across all supported providers."""
+        """Populate initial keys from UDMC catalog env definitions and CredentialVault."""
+        self.sync_from_catalog()
+
+    def sync_from_catalog(self) -> int:
+        """Load or refresh API keys from UDMC ProviderSpec env declarations + CredentialVault."""
         from monika.core.security.credential_vault import vault
 
-        provider_env_map = {
+        provider_env_map: dict[str, list[str]] = {
             "gemini": ["GEMINI_API_KEYS", "GEMINI_PAID_API_KEY", "GEMINI_API_KEY"],
             "anthropic": ["ANTHROPIC_API_KEYS", "ANTHROPIC_API_KEY"],
             "openai": ["OPENAI_API_KEYS", "OPENAI_API_KEY"],
@@ -314,15 +318,30 @@ class CredentialPool(metaclass=ContainerSingletonMeta):
             "typesafe": ["TYPESAFE_API_KEYS", "TYPESAFE_API_KEY"],
         }
 
+        try:
+            from monika.core.models.store import ModelCatalogStore
+
+            snap = ModelCatalogStore.get_instance().get_snapshot()
+            for pid, pspec in snap.document.providers.items():
+                pool_prov = (
+                    "opencode" if pid in ("opencode", "opencode_go") else ("9router" if pid == "ninerouter" else pid)
+                )
+                env_list = provider_env_map.setdefault(pool_prov, [])
+                for env_name in (pspec.api_key_env, *pspec.fallback_api_key_envs):
+                    cleaned_env = str(env_name or "").strip()
+                    if cleaned_env and cleaned_env not in env_list:
+                        env_list.append(cleaned_env)
+        except (OSError, ValueError, RuntimeError) as exc:
+            logger.debug("Optional UDMC credential env discovery skipped: %s", exc)
+
         gemini_tier_map = {
             "GEMINI_API_KEYS": "free",
             "GEMINI_PAID_API_KEY": "paid",
             "GEMINI_API_KEY": "default",
         }
-
+        before_total = self.total_keys()
         for prov, env_vars in provider_env_map.items():
             for var in env_vars:
-                # Query CredentialVault first (Windows Credential Manager / Encrypted File Vault / env)
                 val = vault.get_secret(var)
                 if val is None or not val.strip():
                     val = os.getenv(var, "").strip()
@@ -332,6 +351,7 @@ class CredentialPool(metaclass=ContainerSingletonMeta):
                     key_tier = gemini_tier_map.get(var, "default") if prov == "gemini" else "default"
                     for k in [k.strip() for k in val.split(",") if k.strip()]:
                         self.add_key(prov, k, tier=key_tier)
+        return max(0, self.total_keys() - before_total)
 
     def add_key(self, provider: str, key: str, tier: str = "default") -> None:
         """Add a key to the provider's pool if not already present."""

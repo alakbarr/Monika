@@ -58,10 +58,12 @@ def apply_reasoning_params(
     thinking_budget_override: Optional[int] = None,
 ) -> None:
     """Mutate completion kwargs with reasoning effort, DeepSeek thinking body, and Groq output caps."""
-    from monika.core.config.antigravity_spec import base_provider_name, is_antigravity_provider
+    from monika.infrastructure.providers.base_provider import (
+        resolve_catalog_model_spec,
+        resolve_provider_runtime_config,
+    )
 
-    providers_map = provider_obj.settings.get("llm", {}).get("providers", {})
-    provider_config = providers_map.get(provider_name) or providers_map.get(base_provider_name(provider_name)) or {}
+    provider_config = resolve_provider_runtime_config(provider_obj.settings, provider_name)
     supports_reasoning_effort = (
         provider_config.get("features", {}).get("reasoning_effort")
         or provider_config.get("features", {}).get("reasoning")
@@ -69,7 +71,10 @@ def apply_reasoning_params(
     )
 
     model_lower = provider_obj.model.lower()
-    is_reasoning_model = any(x in model_lower for x in REASONING_SUBSTRINGS)
+    spec = resolve_catalog_model_spec(provider_obj.model, provider_hint=provider_name)
+    is_reasoning_model = (
+        bool(spec.reasoning.supported) if spec is not None else any(x in model_lower for x in REASONING_SUBSTRINGS)
+    )
     is_strict_o_series = any(
         model_lower.startswith(prefix) or f"/{prefix}" in model_lower for prefix in ("o1", "o3", "o4")
     )
@@ -132,12 +137,15 @@ def apply_reasoning_params(
             kwargs.pop("max_tokens", None)
         else:
             kwargs["max_tokens"] = safe_tokens
-    elif is_antigravity_provider(provider_name) and supports_reasoning_effort:
-        kwargs["reasoning_effort"] = "low"
-    elif is_strict_o_series:
-        kwargs["max_completion_tokens"] = requested_tokens
-        kwargs.pop("max_tokens", None)
-        kwargs.pop("temperature", None)
+    else:
+        from monika.core.config.antigravity_spec import is_antigravity_provider
+
+        if is_antigravity_provider(provider_name) and supports_reasoning_effort:
+            kwargs["reasoning_effort"] = "low"
+        elif is_strict_o_series:
+            kwargs["max_completion_tokens"] = requested_tokens
+            kwargs.pop("max_tokens", None)
+            kwargs.pop("temperature", None)
 
     if provider_name == "groq":
         if "max_tokens" in kwargs:

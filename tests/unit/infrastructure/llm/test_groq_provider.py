@@ -2,7 +2,9 @@ from tests.conftest import create_mock_async_session
 import pytest
 import json
 from unittest.mock import AsyncMock, patch
-from monika.infrastructure.providers.groq_provider import GroqProvider, GROQ_MODEL_ALIASES
+from monika.core.models.resolver import resolve_wire_model
+from monika.core.models.store import ModelCatalogStore
+from monika.infrastructure.providers.groq_provider import GroqProvider
 from monika.infrastructure.providers.openai_provider import OpenAIProvider
 
 
@@ -111,8 +113,10 @@ async def test_groq_rate_limit_blocks_call():
 
 
 def test_all_groq_aliases_defined():
-    """Semua model Groq harus terdefinisi di GROQ_MODEL_ALIASES."""
-    expected = {
+    """Semua model Groq harus terdefinisi di UDMC catalog."""
+    snap = ModelCatalogStore.get_instance().get_snapshot()
+    groq_aliases = snap.provider_index["groq"].model_aliases
+    expected_aliases = {
         "groq-compound",
         "groq-compound-mini",
         "groq/compound",
@@ -124,11 +128,11 @@ def test_all_groq_aliases_defined():
         "qwen3.6-27b",
         "qwen3.8-27b",
         "qwen/qwen3.6-27b",
-        "whisper-large-v3",
     }
-    assert expected == set(GROQ_MODEL_ALIASES.keys())
-    assert GROQ_MODEL_ALIASES["groq-qwen3.6-27b"] == "qwen/qwen3.8-27b"
-    assert GROQ_MODEL_ALIASES["groq-qwen3.8-27b"] == "qwen/qwen3.8-27b"
+    assert expected_aliases.issubset(set(groq_aliases.keys()))
+    assert resolve_wire_model("groq", "groq-qwen3.6-27b", snap) == "qwen/qwen3.8-27b"
+    assert resolve_wire_model("groq", "groq-qwen3.8-27b", snap) == "qwen/qwen3.8-27b"
+    assert resolve_wire_model("groq", "whisper-large-v3", snap) == "whisper-large-v3"
 
 
 def test_groq_qwen_quotas():

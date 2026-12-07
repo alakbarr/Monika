@@ -1,9 +1,8 @@
 import pytest
 from monika.infrastructure.providers.capabilities import (
-    ModelCapabilities,
-    MODEL_CAPABILITIES,
-    get_model_capabilities,
     DEFAULT_CAPABILITIES,
+    ModelCapabilities,
+    get_model_capabilities,
 )
 
 

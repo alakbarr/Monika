@@ -26,6 +26,7 @@ from monika.infrastructure.auth.acp_protocol import (
     MAX_CONCURRENT_SESSIONS,
     BridgeState,
     BridgeUpstreamError,
+    get_available_acp_models,
 )
 from monika.infrastructure.auth.antigravity_profiles import ProfilePaths, resolve_profile_paths
 from monika.infrastructure.auth.acp_worker import AntigravityACPWorker
@@ -95,22 +96,56 @@ class ProfileWorkerPool:
             if pid not in self._runtimes:
                 self._runtimes[pid] = self._build_runtime(pid, spec)
 
+    def _sync_profiles_locked(self, loaded: Mapping[str, AntigravityProfileConfig]) -> None:
+        for pid, spec in loaded.items():
+            existing = self._runtimes.get(pid)
+            if existing is None:
+                self._runtimes[pid] = self._build_runtime(pid, spec)
+            elif existing.spec != spec:
+                existing.spec = spec
+                existing.state.auth_method = spec.auth_method
+                existing.state.storage_mode = spec.storage_mode
+                existing.worker.update_profile_config(spec)
+
     def ensure_loaded(self) -> None:
         """Lazily load configured profiles from settings on first daemon request or boot."""
         with self._lock:
             if self._loaded:
                 return
             self._loaded = True
-            loaded = self._load_profiles_from_settings()
-            for pid, spec in loaded.items():
-                existing = self._runtimes.get(pid)
-                if existing is None:
-                    self._runtimes[pid] = self._build_runtime(pid, spec)
-                elif existing.spec != spec:
-                    existing.spec = spec
-                    existing.state.auth_method = spec.auth_method
-                    existing.state.storage_mode = spec.storage_mode
-                    existing.worker.update_profile_config(spec)
+            self._sync_profiles_locked(self._load_profiles_from_settings())
+
+    def refresh_from_catalog(
+        self,
+        *,
+        force: bool = False,
+        default_state: BridgeState | None = None,
+    ) -> dict[str, Any]:
+        """Hot-reload ModelCatalogStore on (mtime_ns, size) change and update active ACP models & profiles."""
+        from monika.core.models.store import ModelCatalogStore
+
+        store = ModelCatalogStore.get_instance()
+        prev_ver = store.get_snapshot(refresh_if_stale=False).active_version
+        snap = store.reload_active() if force else store.get_snapshot(refresh_if_stale=True)
+        reloaded = snap.active_version != prev_ver
+        live_models = get_available_acp_models()
+
+        with self._lock:
+            if reloaded or force:
+                self._sync_profiles_locked(self._load_profiles_from_settings())
+            seen_states: list[BridgeState] = [rt.state for rt in self._runtimes.values()]
+            if default_state is not None and default_state not in seen_states:
+                seen_states.append(default_state)
+
+        for st in seen_states:
+            with st.state_lock:
+                st.available_models = list(live_models)
+
+        return {
+            "reloaded": reloaded,
+            "catalog_version": snap.active_version,
+            "models_count": len(live_models),
+        }
 
     def default_runtime(self) -> ProfileRuntime:
         with self._lock:

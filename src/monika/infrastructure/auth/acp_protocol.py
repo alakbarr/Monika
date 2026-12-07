@@ -52,7 +52,7 @@ ANTIGRAVITY_AUTH_STDOUT_PREFIX = "Open the following link to authenticate the AC
 PROFILE_HEADER = "X-Monika-Antigravity-Profile"
 BRIDGE_VERSION_HEADER = "X-Monika-Bridge-Version"
 
-AVAILABLE_ACP_MODELS: tuple[str, ...] = (
+_FALLBACK_ACP_MODELS: tuple[str, ...] = (
     "gemini-4-argon-low",
     "gemini-4-argon-medium",
     "gemini-4-argon-high",
@@ -67,19 +67,35 @@ AVAILABLE_ACP_MODELS: tuple[str, ...] = (
     "gemini-4-neon-medium",
     "gemini-4-neon-high",
     "gemini-4-neon-xhigh",
-    "gemini-pro-orchestrator-g1-pro",
-    "gemini-pro-orchestrator-neon",
     "gemini-3.8-flash-low",
     "gemini-3.8-flash-medium",
     "gemini-3.8-flash-high",
-    "claude-opus-5-5-low",
-    "claude-opus-5-5-medium",
-    "claude-opus-5-5-high",
-    "claude-sonnet-5-5-low",
-    "claude-sonnet-5-5-medium",
-    "claude-sonnet-5-5-high",
-    "gpt-oss-120b-medium",
 )
+
+
+def get_available_acp_models() -> list[str]:
+    """Return live Antigravity ACP model IDs from UDMC ModelCatalogStore."""
+    try:
+        from monika.core.models.store import ModelCatalogStore
+
+        snap = ModelCatalogStore.get_instance().get_snapshot()
+        ordered: list[str] = []
+        seen: set[str] = set()
+        for mid, spec in snap.document.models.items():
+            if spec.status != "active" or spec.capabilities.model_class == "embedding":
+                continue
+            if spec.provider != "antigravity" and "antigravity" not in spec.provider_wire_models:
+                continue
+            candidate = (spec.provider_wire_models.get("antigravity") or spec.wire_model or mid).strip()
+            if candidate and candidate not in seen:
+                seen.add(candidate)
+                ordered.append(candidate)
+        if ordered:
+            return ordered
+    except Exception:
+        logging.getLogger("monika.suppressed").debug("suppressed")
+    return list(_FALLBACK_ACP_MODELS)
+
 
 _EFFORT_LEVELS: frozenset[str] = frozenset({"low", "medium", "high", "xhigh"})
 
@@ -515,7 +531,7 @@ class BridgeState:
     next_start_mono: float = 0.0
     authenticated: bool = False
     tier: str | None = None
-    available_models: list[str] = field(default_factory=lambda: list(AVAILABLE_ACP_MODELS))
+    available_models: list[str] = field(default_factory=get_available_acp_models)
     agy_path: str | None = None
     family_hourly_timestamps: dict[str, collections.deque[float]] = field(default_factory=dict)
     profile_id: str = "default"
@@ -528,7 +544,6 @@ __all__ = [
     "ACP_CLIENT_VERSION",
     "ACPTurnResult",
     "ANTIGRAVITY_AUTH_STDOUT_PREFIX",
-    "AVAILABLE_ACP_MODELS",
     "BRIDGE_PROTOCOL_VERSION",
     "BRIDGE_VERSION_HEADER",
     "BUSY_WAIT_SEC",
@@ -561,6 +576,7 @@ __all__ = [
     "format_blocked_tool_error",
     "get_antigravity_gemini_dir",
     "get_antigravity_sandbox_dir",
+    "get_available_acp_models",
     "map_acp_rpc_error",
     "resolve_model_family_and_effort",
     "resolve_model_with_effort",

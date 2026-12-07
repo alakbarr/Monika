@@ -23,7 +23,7 @@ from monika.application.analytics.paper_suspension import (
     get_suspended_symbols,
     suspend_symbol,
 )
-from monika.core.analytics.pricing import FREE_TIER_MODELS
+from monika.core.models.store import ModelCatalogStore
 from monika.core.native.rust_bridge import cscv_pbo_from_chunks_f64
 from monika.core.security.terminal_guard import is_secret_credential_file
 from monika.core.serialization import fast_json
@@ -65,9 +65,10 @@ def test_r13_core_security_validation_serialization_and_universe() -> None:
     )
     assert ok_inv is False
 
-    # 4. groq-compound removed from FREE_TIER_MODELS
-    assert "groq-compound" not in FREE_TIER_MODELS
-    assert "groq-compound-mini" not in FREE_TIER_MODELS
+    # 4. groq-compound marked deprecated in UDMC seed catalog
+    snap = ModelCatalogStore.get_instance().get_snapshot()
+    assert snap.model_index["groq-compound"].status == "deprecated"
+    assert snap.model_index["groq-compound-mini"].status == "deprecated"
 
     # 5. fast_json refuses raw __dict__ secret leaks and normalizes NaN in fallback
     class _SecretObj:

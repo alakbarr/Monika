@@ -14,6 +14,7 @@ from typing import Any, Dict, Optional, Union
 import yaml
 
 logger = logging.getLogger("TradingAgent.Config.AtomicWriter")
+_FAST_YAML_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
 
 # Regexes to detect scalar strings that PyYAML / YAML 1.1 coerces into int/bool if unquoted:
 # - Sexagesimal time strings: "15:00", "07:00", "20:00:00"
@@ -190,11 +191,12 @@ class AtomicConfigWriter:
         data: dict[str, Any],
         *,
         create_backup: bool = True,
+        preserve_comments: bool = True,
     ) -> Path:
         """
         Atomically writes full data dict to YAML path using temporary file and atomic replace.
-        Prefers ruamel.yaml for comment preservation; falls back to standard pyyaml.
-        If target file exists, synchronizes on existing round-trip AST to preserve comments.
+        Prefers ruamel.yaml for comment preservation when `preserve_comments=True`; falls back to PyYAML
+        and uses C-accelerated SafeDumper directly for bulk machine-generated catalogs when False.
         """
         target = Path(path).resolve()
         config_dir = target.parent
@@ -203,7 +205,13 @@ class AtomicConfigWriter:
         from monika.core.config.file_lock import config_file_lock
 
         with config_file_lock(config_dir):
-            cls._write_locked(target, config_dir, data, create_backup=create_backup)
+            cls._write_locked(
+                target,
+                config_dir,
+                data,
+                create_backup=create_backup,
+                preserve_comments=preserve_comments,
+            )
 
         logger.info(f"Atomically wrote config to {target}")
         return target
@@ -216,55 +224,57 @@ class AtomicConfigWriter:
         data: dict[str, Any],
         *,
         create_backup: bool,
+        preserve_comments: bool = True,
     ) -> None:
         """Execute atomic YAML write while holding the directory config lock."""
         if create_backup and target.exists():
             cls.backup(target)
 
-        # Try ruamel.yaml first
         ruamel_success = False
         temp_name = None
-        try:
-            from ruamel.yaml import YAML
+        if preserve_comments:
+            try:
+                from ruamel.yaml import YAML
 
-            ryaml = YAML()
-            ryaml.preserve_quotes = True
+                ryaml = YAML()
+                ryaml.preserve_quotes = True
 
-            sanitized_data = cls._sanitize_scalars(data)
-            dump_data = sanitized_data
+                sanitized_data = cls._sanitize_scalars(data)
+                dump_data = sanitized_data
 
-            if target.exists():
-                try:
-                    with open(target, encoding="utf-8") as f:
-                        doc = ryaml.load(f)
-                    if isinstance(doc, dict):
-                        cls._sync_dict_to_ruamel(doc, sanitized_data)
-                        dump_data = doc
-                except Exception as read_err:
-                    logger.debug(f"Failed loading existing AST for comment preservation ({read_err})")
+                if target.exists():
+                    try:
+                        with open(target, encoding="utf-8") as f:
+                            doc = ryaml.load(f)
+                        if isinstance(doc, dict):
+                            cls._sync_dict_to_ruamel(doc, sanitized_data)
+                            dump_data = doc
+                    except Exception as read_err:
+                        logger.debug(f"Failed loading existing AST for comment preservation ({read_err})")
 
-            with tempfile.NamedTemporaryFile("w", dir=str(config_dir), delete=False, encoding="utf-8") as tf:
-                temp_name = tf.name
-                ryaml.dump(dump_data, tf)
-                tf.flush()
-                os.fsync(tf.fileno())
+                with tempfile.NamedTemporaryFile("w", dir=str(config_dir), delete=False, encoding="utf-8") as tf:
+                    temp_name = tf.name
+                    ryaml.dump(dump_data, tf)
+                    tf.flush()
+                    os.fsync(tf.fileno())
 
-            cls._atomic_replace(temp_name, str(target))
-            ruamel_success = True
-        except Exception as r_err:
-            logger.debug(f"ruamel.yaml atomic write failed ({r_err}), falling back to yaml.dump")
-            if temp_name and os.path.exists(temp_name):
-                try:
-                    os.remove(temp_name)
-                except OSError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                cls._atomic_replace(temp_name, str(target))
+                ruamel_success = True
+            except Exception as r_err:
+                logger.debug(f"ruamel.yaml atomic write failed ({r_err}), falling back to yaml.dump")
+                if temp_name and os.path.exists(temp_name):
+                    try:
+                        os.remove(temp_name)
+                    except OSError:
+                        logging.getLogger("monika.suppressed").debug("suppressed")
 
         if not ruamel_success:
             fallback_temp = None
+            dumper = yaml.SafeDumper if preserve_comments else _FAST_YAML_DUMPER
             try:
                 with tempfile.NamedTemporaryFile("w", dir=str(config_dir), delete=False, encoding="utf-8") as tf:
                     fallback_temp = tf.name
-                    yaml.dump(data, tf, default_flow_style=False, sort_keys=False, allow_unicode=True)
+                    yaml.dump(data, tf, Dumper=dumper, default_flow_style=False, sort_keys=False, allow_unicode=True)
                     tf.flush()
                     os.fsync(tf.fileno())
                 cls._atomic_replace(fallback_temp, str(target))

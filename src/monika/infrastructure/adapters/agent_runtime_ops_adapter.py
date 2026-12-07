@@ -236,9 +236,19 @@ class InfrastructureAgentRuntimeOpsAdapter(AgentRuntimeOpsPort):
         return dict(health) if isinstance(health, Mapping) else {}
 
     def get_groq_model_aliases(self) -> dict[str, str]:
-        from monika.infrastructure.providers import groq_provider as groq_mod
+        from monika.core.models.store import ModelCatalogStore
 
-        return {str(k): str(v) for k, v in groq_mod.GROQ_MODEL_ALIASES.items()}
+        snap = ModelCatalogStore.get_instance().get_snapshot()
+        aliases: dict[str, str] = {}
+        groq_prov = snap.provider_index.get("groq")
+        if groq_prov is not None:
+            aliases.update({str(k): str(v) for k, v in groq_prov.model_aliases.items()})
+        for mid, spec in snap.document.models.items():
+            if spec.provider == "groq" and spec.status == "active":
+                aliases.setdefault(str(mid), str(spec.wire_model))
+                for alias in spec.aliases:
+                    aliases.setdefault(str(alias), str(spec.wire_model))
+        return aliases
 
     def probe_broker_library_mode(self) -> str:
         from monika.infrastructure.brokers import mt5_compat as mt5_compat_mod

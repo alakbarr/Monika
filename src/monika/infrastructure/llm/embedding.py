@@ -95,7 +95,17 @@ async def generate_gemini_embedding(
     # Strip model prefix if passed like models/gemini-embedding-001
     clean_model = target_model.split("/")[-1]
 
-    # Auto-migrate deprecated/retired models (e.g. text-embedding-004 -> gemini-embedding-001)
+    # Auto-migrate deprecated/retired embedding models via UDMC catalog + legacy fallback
+    try:
+        from monika.core.models.resolver import resolve_wire_model
+        from monika.core.models.store import ModelCatalogStore
+
+        migrated_udmc = resolve_wire_model("gemini", clean_model, ModelCatalogStore.get_instance().get_snapshot())
+        if migrated_udmc and migrated_udmc != clean_model:
+            clean_model = migrated_udmc
+    except (OSError, ValueError, RuntimeError) as exc:
+        logger.debug("Optional UDMC embedding alias resolution skipped: %s", exc)
+
     if clean_model in LEGACY_MODEL_MIGRATIONS:
         migrated_model = LEGACY_MODEL_MIGRATIONS[clean_model]
         logger.debug(f"[Embedding] Migrating deprecated model '{clean_model}' to '{migrated_model}'")

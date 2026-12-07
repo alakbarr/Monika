@@ -98,7 +98,7 @@ def _write_minimal_settings(path: Path, extra: dict | None = None) -> Path:
                 "gpt-test": {
                     "provider": "openai",
                     "model_name": "gpt-test",
-                    "api_key_env": "CUSTOM_LLM_PRO_KEY",
+                    "api_key_env": "CUSTOM_LLM_PRO_API_KEY",
                     "custom": True,
                 }
             },
@@ -612,7 +612,7 @@ async def test_safe_mode_and_settings_vault_routes(tmp_path: Path, monkeypatch: 
         r_cget = await client.get("/api/v1/credentials/env", headers={"X-API-Key": "adm_key_99"})
         assert r_cget.status_code == 200
         keys_returned = {item["key"]: item for item in r_cget.json()["items"]}
-        assert "CUSTOM_LLM_PRO_KEY" in keys_returned
+        assert "CUSTOM_LLM_PRO_API_KEY" in keys_returned
         assert keys_returned["GEMINI_API_KEY"]["masked_preview"] == "****3456"
 
         # Reject blocked/disallowed env key
@@ -623,15 +623,15 @@ async def test_safe_mode_and_settings_vault_routes(tmp_path: Path, monkeypatch: 
         )
         assert r_cbad.status_code == 422
 
-        # Skip placeholder '********' and update CUSTOM_LLM_PRO_KEY + delete
+        # Skip placeholder '********' and update CUSTOM_LLM_PRO_API_KEY + delete
         r_cput = await client.put(
             "/api/v1/credentials/env",
             headers={"X-API-Key": "adm_key_99"},
-            json={"entries": {"GEMINI_API_KEY": "********", "CUSTOM_LLM_PRO_KEY": "cust-key-xyz99"}},
+            json={"entries": {"GEMINI_API_KEY": "********", "CUSTOM_LLM_PRO_API_KEY": "cust-key-xyz99"}},
         )
-        assert r_cput.status_code == 200 and r_cput.json()["updated_keys"] == ["CUSTOM_LLM_PRO_KEY"]
+        assert r_cput.status_code == 200 and r_cput.json()["updated_keys"] == ["CUSTOM_LLM_PRO_API_KEY"]
         assert (
-            await client.delete("/api/v1/credentials/env/CUSTOM_LLM_PRO_KEY", headers={"X-API-Key": "adm_key_99"})
+            await client.delete("/api/v1/credentials/env/CUSTOM_LLM_PRO_API_KEY", headers={"X-API-Key": "adm_key_99"})
         ).status_code == 200
 
         # Cookie Sessions HTTP endpoints
@@ -751,12 +751,24 @@ async def test_fase6_edge_and_error_branches_for_full_coverage(tmp_path: Path, m
                 "providers": {
                     "broken": "not_dict",
                     "openai": {"enabled": True, "rate_limits": {"tpm_safety_factor": None}},
+                    "gemini": {"enabled": None, "rate_limits": {"max_concurrent_per_key": 3}},
                 }
             }
         },
         {},
     )
-    assert view_minimal["buckets"] == {} and "openai" in view_minimal["provider_rate_limits"]
+    assert (
+        view_minimal["buckets"] == {} and view_minimal["provider_rate_limits"]["gemini"]["max_concurrent_per_key"] == 3
+    )
+
+    # _resolve_catalog_doc edge fallbacks: missing sibling, non-dict YAML, invalid YAML
+    edge_dir = tmp_path / "sib_edges"
+    edge_dir.mkdir(parents=True, exist_ok=True)
+    assert SettingsVaultService._resolve_catalog_doc(edge_dir / "settings.yaml") is not None
+    (edge_dir / "models.yaml").write_text("- not-a-dict\n", encoding="utf-8")
+    assert SettingsVaultService._resolve_catalog_doc(edge_dir / "settings.yaml") is not None
+    (edge_dir / "models.yaml").write_text("bad: [\n", encoding="utf-8")
+    assert SettingsVaultService._resolve_catalog_doc(edge_dir / "settings.yaml") is not None
 
     for bad_name, bad_payload, base in [
         ("bad name!", {"transport": "stdio", "command": "python"}, None),
@@ -871,6 +883,12 @@ async def test_fase6_edge_and_error_branches_for_full_coverage(tmp_path: Path, m
         await SettingsVaultService.update_budget_and_limits(
             patch={"daily_budget_usd": 12.0},
             settings_path=settings_path,
+            runtime_ops=fake_ops,
+            operator_store=fake_op_store,
+        )
+        await SettingsVaultService.update_budget_and_limits(
+            patch={"daily_budget_usd": 11.0},
+            settings_path=tmp_path / "new_sub" / "fresh_settings.yaml",
             runtime_ops=fake_ops,
             operator_store=fake_op_store,
         )

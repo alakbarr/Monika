@@ -142,19 +142,34 @@ class DashboardQueryService:
 
     @staticmethod
     def _detect_active_llm_providers() -> list[str]:
-        provider_env_map: tuple[tuple[str, tuple[str, ...]], ...] = (
-            ("gemini", ("GEMINI_API_KEYS", "GEMINI_PAID_API_KEY", "GEMINI_API_KEY")),
-            ("anthropic", ("ANTHROPIC_API_KEY",)),
-            ("openai", ("OPENAI_API_KEY",)),
-            ("openrouter", ("OPENROUTER_PAID_API_KEY", "OPENROUTER_FREE_API_KEYS", "OPENROUTER_API_KEY")),
-            ("deepseek", ("DEEPSEEK_API_KEY",)),
-            ("groq", ("GROQ_API_KEY",)),
-            ("xai", ("XAI_API_KEY",)),
-            ("ollama", ("OLLAMA_BASE_URL",)),
-        )
+        env_map: dict[str, list[str]] = {
+            "gemini": ["GEMINI_API_KEYS", "GEMINI_PAID_API_KEY", "GEMINI_API_KEY"],
+            "anthropic": ["ANTHROPIC_API_KEY"],
+            "openai": ["OPENAI_API_KEY"],
+            "openrouter": ["OPENROUTER_PAID_API_KEY", "OPENROUTER_FREE_API_KEYS", "OPENROUTER_API_KEY"],
+            "deepseek": ["DEEPSEEK_API_KEY"],
+            "groq": ["GROQ_API_KEY"],
+            "xai": ["XAI_API_KEY"],
+            "ollama": ["OLLAMA_BASE_URL"],
+        }
+        try:
+            from monika.core.models.store import ModelCatalogStore
+
+            snap = ModelCatalogStore.get_instance().get_snapshot()
+            for pid, pspec in snap.document.providers.items():
+                keys = env_map.setdefault(pid, [])
+                cand_envs = [pspec.api_key_env, *pspec.fallback_api_key_envs]
+                if pspec.auth_mode == "none" or pspec.kind == "local":
+                    cand_envs.append(pspec.base_url_env)
+                for env_name in cand_envs:
+                    cleaned = str(env_name or "").strip()
+                    if cleaned and cleaned not in keys:
+                        keys.append(cleaned)
+        except (OSError, ValueError, RuntimeError) as exc:
+            logger.debug("Optional UDMC active provider env lookup skipped: %s", exc)
         return [
             prov
-            for prov, env_vars in provider_env_map
+            for prov, env_vars in env_map.items()
             if any(not is_placeholder_secret(part) for var in env_vars for part in os.getenv(var, "").split(","))
         ]
 

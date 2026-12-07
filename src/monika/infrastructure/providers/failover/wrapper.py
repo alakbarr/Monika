@@ -39,6 +39,7 @@ class FallbackClientWrapper(BaseLLMClient):
     _shared_role_slot_cooldowns: dict[str, dict[str, float]] = {}
     _shared_role_backoff: dict[str, dict[str, int]] = {}
     _shared_role_cooldown_reasons: dict[str, dict[str, str]] = {}
+    _shared_role_slot_cooldown_models: dict[str, dict[str, str]] = {}
     _KEYLESS_OR_SESSION_PROVIDERS = _KEYLESS_OR_SESSION_PROVIDERS
     _SENTINEL_API_KEYS = _SENTINEL_API_KEYS
 
@@ -73,11 +74,15 @@ class FallbackClientWrapper(BaseLLMClient):
             if self.task_role not in self._shared_role_cooldown_reasons:
                 self._shared_role_cooldown_reasons[self.task_role] = {}
             self._slot_cooldown_reasons: dict[str, str] = self._shared_role_cooldown_reasons[self.task_role]
+
+            if self.task_role not in self._shared_role_slot_cooldown_models:
+                self._shared_role_slot_cooldown_models[self.task_role] = {}
+            self._slot_cooldown_models: dict[str, str] = self._shared_role_slot_cooldown_models[self.task_role]
         self._primary_cooldown_until = self._slot_cooldowns.get("primary")
         self._last_fallback_audit_db_ts: dict[tuple[str, str], float] = {}
         self._active_slot: str = "primary"
         self._background_tasks: set[asyncio.Task[Any]] = set()
-        self._slot_clients: dict[tuple[str, str], tuple[Any, Any]] = {}
+        self._slot_clients: dict[tuple[str, str, int, int], tuple[Any, Any]] = {}
 
         try:
             primary_provider = factory._resolve_provider(primary, role_config=role_config, slot_name="primary")
@@ -184,16 +189,23 @@ class FallbackClientWrapper(BaseLLMClient):
 
     def _identity_for_slot(self, provider: str, model: str, client: Any = None) -> BackendIdentity:
         from monika.core.config.antigravity_spec import is_antigravity_provider, parse_antigravity_provider_spec
+        from monika.core.models.store import ModelCatalogStore
 
+        snap = ModelCatalogStore.get_instance().get_snapshot()
         if is_antigravity_provider(provider):
             _, prof_id = parse_antigravity_provider_spec(provider)
             eff_profile = prof_id or getattr(client, "profile_id", None) or "default"
-            raw_base = getattr(client, "base_url", None) or (
-                (getattr(self, "settings", None) or {})
-                .get("llm", {})
-                .get("providers", {})
-                .get("antigravity", {})
-                .get("base_url")
+            ag_spec = snap.provider_index.get("antigravity")
+            raw_base = (
+                getattr(client, "base_url", None)
+                or (ag_spec.base_url if ag_spec else None)
+                or (
+                    (getattr(self, "settings", None) or {})
+                    .get("llm", {})
+                    .get("providers", {})
+                    .get("antigravity", {})
+                    .get("base_url")
+                )
             )
             scoped_endpoint = (
                 f"{str(raw_base).rstrip('/')}#profile={eff_profile}"
@@ -210,6 +222,11 @@ class FallbackClientWrapper(BaseLLMClient):
         raw_key = getattr(client, "api_key", None) or getattr(client, "_api_key", None)
         api_key = str(raw_key) if raw_key and str(raw_key) not in self._SENTINEL_API_KEYS else None
         raw_base = getattr(client, "base_url", None)
+        if not raw_base:
+            norm_p = "ninerouter" if provider in ("9router", "nine_router", "9r") else provider.split("@", 1)[0].lower()
+            pspec = snap.provider_index.get(norm_p)
+            if pspec is not None and pspec.base_url:
+                raw_base = pspec.base_url
         if not raw_base:
             prov_cfg = (getattr(self, "settings", None) or {}).get("llm", {}).get("providers", {}).get(provider, {})
             if isinstance(prov_cfg, dict):
@@ -313,7 +330,10 @@ class FallbackClientWrapper(BaseLLMClient):
                 model = self.fallbacks[0] if self.fallbacks else self.primary
         else:
             model = self.fallbacks[0] if self.fallbacks else self.primary
-        cache_key = (str(slot_name), str(model))
+        from monika.core.models.store import ModelCatalogStore
+
+        snap = ModelCatalogStore.get_instance().get_snapshot()
+        cache_key = (str(slot_name), str(model), snap.active_version, snap.settings_version)
         factory_fn = getattr(self.factory, "_create_client_instance", None)
         cached_entry = self._slot_clients.get(cache_key)
         if cached_entry is not None and cached_entry[0] == factory_fn:

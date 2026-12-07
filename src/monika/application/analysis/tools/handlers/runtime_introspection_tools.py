@@ -290,6 +290,24 @@ async def _collect_models_section(settings: Dict[str, Any], query: Optional[str]
     llm_cfg = settings.get("llm", {}) if isinstance(settings.get("llm"), dict) else {}
     task_roles_raw = llm_cfg.get("task_roles", {}) if isinstance(llm_cfg.get("task_roles"), dict) else {}
     catalog_raw = llm_cfg.get("model_catalog", {}) if isinstance(llm_cfg.get("model_catalog"), dict) else {}
+    if not catalog_raw:
+        try:
+            from monika.core.models.store import ModelCatalogStore
+
+            snap = ModelCatalogStore.get_instance().get_snapshot()
+            catalog_raw = {
+                mid: {
+                    "provider": spec.provider,
+                    "model_class": spec.capabilities.model_class,
+                    "supports_tool_calling": spec.capabilities.supports_tool_calling,
+                    "supports_vision": spec.capabilities.supports_vision,
+                    "cost_tier": spec.cost_tier,
+                }
+                for mid, spec in snap.document.models.items()
+                if spec.status == "active"
+            }
+        except OSError, ValueError, RuntimeError:
+            catalog_raw = {}
 
     roles_summary: Dict[str, Any] = {}
     for role_name, cfg in sorted(task_roles_raw.items()):

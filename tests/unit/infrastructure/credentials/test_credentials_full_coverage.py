@@ -101,6 +101,10 @@ async def test_credential_pool_full_branches(monkeypatch: pytest.MonkeyPatch) ->
         "OPENROUTER_API_KEY",
         "TYPESAFE_API_KEYS",
         "TYPESAFE_API_KEY",
+        "NINEROUTER_API_KEY",
+        "NINEROUTER_KEY",
+        "OPENAI_COMPATIBLE_API_KEY",
+        "CODEX_ACCESS_TOKEN",
     ):
         monkeypatch.delenv(env_key, raising=False)
 

@@ -901,7 +901,7 @@ async def test_remaining_branch_coverage_for_gate5(tmp_path: Path, monkeypatch: 
             0,
             GeminiQuotaExhaustedError("out", model="gemini-4-hydrogen", earliest_ready_in=45.0),
         )
-        mock_cd.assert_called_once_with(w_mock, "primary", cooldown_seconds=45.0)
+        mock_cd.assert_called_once_with(w_mock, "primary", cooldown_seconds=45.0, model="gemini-4-hydrogen")
 
     # 4. slot_selector gemini is_model_paid error + TypeError fallback (lines 188-189, 193-194)
     from monika.infrastructure.providers.failover.slot_selector import resolve_slot_provider_if_usable

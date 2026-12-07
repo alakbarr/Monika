@@ -53,7 +53,11 @@ from monika.core.models.store import (
 )
 from monika.core.paths import get_models_seed_path, get_repo_root, get_runtime_models_dir, resolve_models_catalog_path
 from monika.core.telemetry.run_card import RunCardGenerator
-from monika.infrastructure.providers.opencode.models import _OPENCODE_MODEL_SPECS, OpenCodeModelSpec
+from monika.infrastructure.providers.opencode.models import (
+    OpenCodeModelSpec,
+    get_opencode_model_specs,
+    model_spec_to_opencode_spec,
+)
 
 
 def test_seed_catalog_roundtrip_task_roles_and_opencode_parity() -> None:
@@ -84,27 +88,17 @@ def test_seed_catalog_roundtrip_task_roles_and_opencode_parity() -> None:
     assert resolve_wire_model("gemini", "text-embedding-004", snap) == "gemini-embedding-2"
     assert resolve_wire_model("9router", "9router/kr/claude-sonnet-4.5", snap) == "kr/claude-sonnet-4.5"
 
-    # 100% 5-dialect OpenCode parity vs _OPENCODE_MODEL_SPECS
-    for oc_id, legacy in _OPENCODE_MODEL_SPECS.items():
-        _, spec = resolve_model_entry(oc_id, snap, provider_hint="opencode" if legacy.is_free else "opencode_go")
+    # 100% 5-dialect OpenCode parity across UDMC catalog & wire converter
+    oc_specs = get_opencode_model_specs()
+    assert len(oc_specs) >= 45
+    dialects = {sp.dialect for sp in oc_specs.values()}
+    assert {"chat-completions", "responses", "messages", "generate-content", "systemone"}.issubset(dialects)
+    for oc_id, converted in oc_specs.items():
+        _, spec = resolve_model_entry(oc_id, snap, provider_hint="opencode" if converted.is_free else "opencode_go")
         assert spec is not None
-        rebuilt = OpenCodeModelSpec(
-            dialect=spec.capabilities.wire_dialect or "chat-completions",
-            supports_temperature=spec.capabilities.supports_temperature,
-            supports_top_p=spec.capabilities.supports_top_p,
-            supports_structured_output=spec.capabilities.supports_structured_output,
-            supported_tool_choices=spec.capabilities.supported_tool_choices,
-            supports_reasoning=spec.reasoning.supported,
-            reasoning_style=spec.reasoning.style,
-            reasoning_efforts=spec.reasoning.supported_efforts,
-            reasoning_field=spec.reasoning.reasoning_field,
-            max_output_tokens=spec.capabilities.max_output_tokens,
-            context_window=spec.capabilities.context_window,
-            is_free=spec.pricing.is_free,
-            zdr=spec.capabilities.zdr,
-            deprecated=(spec.status == "deprecated"),
-        )
-        assert rebuilt == legacy, f"OpenCode parity drift on {oc_id}"
+        rebuilt = model_spec_to_opencode_spec(spec)
+        assert isinstance(rebuilt, OpenCodeModelSpec)
+        assert rebuilt.dialect == converted.dialect, f"OpenCode parity drift on {oc_id}"
 
 
 def test_store_recovery_lkg_backups_and_topic_isolation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

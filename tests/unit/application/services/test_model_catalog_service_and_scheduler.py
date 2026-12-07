@@ -607,8 +607,12 @@ async def test_model_catalog_service_crud_bootstrap_replace_delete_and_grounding
     global_store = ModelCatalogStore.get_instance()
     global_store.configure_paths(models_path=models_path, seed_path=seed_path, discovery_path=disc_path)
     try:
-        # Exercise resolve_catalog_paths when global store has custom overrides
+        # Exercise resolve_catalog_paths when global store has custom overrides and explicit discovery override only
         assert resolve_catalog_paths(settings_path=settings_path)[0] == models_path.resolve()
+        disc_only_store = ModelCatalogStore(discovery_path=tmp_path / "explicit_disc.json")
+        resolved_m, _, resolved_d, _ = resolve_catalog_paths(store=disc_only_store, settings_path=settings_path)
+        assert resolved_m == (settings_path.parent / "models.yaml").resolve()
+        assert resolved_d == (tmp_path / "explicit_disc.json").resolve()
         allowed = SettingsVaultService.get_allowed_credential_keys({})
         assert (
             "GEMINI_ALT_API_KEY" in allowed and "CUSTOM_GW_API_KEY" in allowed and "MODEL_OWN_CUSTOM_API_KEY" in allowed

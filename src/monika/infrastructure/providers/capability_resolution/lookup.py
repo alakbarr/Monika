@@ -2,19 +2,52 @@
 # File: infrastructure/providers/capability_resolution/lookup.py
 # ==============================================================================
 
-"""Model capability lookup, prefix normalization, and Decision Model aliases."""
+"""Dynamic model capability lookup, prefix normalization, and Decision Model aliases over UDMC."""
 
+from __future__ import annotations
+
+from dataclasses import dataclass
 import re
 from typing import Optional
 
-from monika.infrastructure.providers.capabilities_catalog import (
-    DEFAULT_CAPABILITIES,
-    MODEL_CAPABILITIES,
-    ModelCapabilities,
-)
+from monika.core.models.resolver import resolve_model_entry, split_provider_prefix
+from monika.core.models.schema import ModelSpec
+from monika.core.models.store import ModelCatalogStore
 
-# Canonical OpenRouter slug mapping for Decision Model variants (SSoT).
-# Keeps distinct models separate (e.g. gpt-6-luna-decision stays separate from luna-decision).
+
+@dataclass(frozen=True)
+class ModelCapabilities:
+    """Declarative capability flags for a model or family of models."""
+
+    supports_tool_choice: bool = True
+    supports_json_mode: bool = True
+    supports_structured_output: bool = True
+    supports_streaming: bool = True
+    requires_reasoning_roundtrip: bool = False
+    requires_reasoning_split: bool = False
+    max_output_tokens: int = 4096
+    context_window: int = 32768
+    prompt_cache_strategy: str = "none"
+    supports_caching: bool = False
+    normalize_content: bool = False
+    supports_native_thinking: bool = False
+    supports_native_decisions: bool = False
+    supports_vision: bool = False
+    model_class: str = ""
+
+    @property
+    def supports_tool_calling(self) -> bool:
+        """Backward/catalog alias for supports_tool_choice."""
+        return self.supports_tool_choice
+
+    @property
+    def supports_structured_outputs(self) -> bool:
+        """Plural alias matching startup_checks / catalog naming."""
+        return self.supports_structured_output
+
+
+DEFAULT_CAPABILITIES = ModelCapabilities()
+
 DECISION_MODEL_OPENROUTER_ALIASES: dict[str, str] = {
     "kev": "jaredpalmer/kev-4b",
     "kev-4b": "jaredpalmer/kev-4b",
@@ -34,13 +67,35 @@ DECISION_MODEL_OPENROUTER_ALIASES: dict[str, str] = {
 }
 
 
+def _capabilities_from_spec(spec: ModelSpec) -> ModelCapabilities:
+    c = spec.capabilities
+    r = spec.reasoning
+    return ModelCapabilities(
+        supports_tool_choice=c.supports_tool_calling,
+        supports_json_mode=c.supports_json_mode,
+        supports_structured_output=c.supports_structured_output,
+        supports_streaming=c.supports_streaming,
+        requires_reasoning_roundtrip=r.requires_roundtrip,
+        requires_reasoning_split=r.requires_split,
+        max_output_tokens=c.max_output_tokens,
+        context_window=c.context_window,
+        prompt_cache_strategy=c.prompt_cache_strategy,
+        supports_caching=c.supports_caching,
+        normalize_content=c.normalize_content,
+        supports_native_thinking=r.supported,
+        supports_native_decisions=c.supports_native_decisions,
+        supports_vision=c.supports_vision,
+        model_class=c.model_class,
+    )
+
+
 def normalize_decision_model_alias(
     model_name: str,
     *,
     strip_openrouter_prefix: bool = True,
     route_typesafe_to_openrouter: bool = False,
 ) -> str:
-    """Normalize Decision Model aliases to canonical OpenRouter IDs across all layers."""
+    """Normalize Decision Model aliases via UDMC catalog + OpenRouter slug fallback."""
     clean = (model_name or "").strip()
     if strip_openrouter_prefix and clean.lower().startswith("openrouter/"):
         clean = clean[len("openrouter/") :]
@@ -54,130 +109,14 @@ def normalize_decision_model_alias(
         "typesafe/jev-router",
     ):
         return "typesafe/jev-router"
+    snap = ModelCatalogStore.get_instance().get_snapshot()
+    _, spec = resolve_model_entry(clean, snap, provider_hint="openrouter")
+    if spec is not None and spec.capabilities.model_class == "decision":
+        return spec.provider_wire_models.get("openrouter") or spec.wire_model or clean
     return clean
 
 
-def get_model_capabilities(model_name: Optional[str]) -> ModelCapabilities:
-    """
-    Look up capabilities for a model with prefix/substring matching and graceful default fallback.
-    Supports comprehensive canonicalization across all routing prefixes, vendor slugs, and feature suffixes.
-    """
-    if not model_name:
-        return DEFAULT_CAPABILITIES
-
-    raw_clean = model_name.strip().lower()
-    if raw_clean in MODEL_CAPABILITIES:
-        return MODEL_CAPABILITIES[raw_clean]
-
-    clean_name = raw_clean
-    if clean_name.startswith(("antigravity:", "antigravity/", "antigravity@", "agy:", "agy/", "agy@")):
-        if ":" in clean_name:
-            clean_name = clean_name.split(":", 1)[1].strip()
-        elif "/" in clean_name:
-            clean_name = clean_name.split("/", 1)[1].strip()
-
-    # Repeatedly strip known router and vendor prefixes
-    router_prefixes = (
-        "9router/",
-        "9r/",
-        "kr/",
-        "if/",
-        "oc/",
-        "ocz/",
-        "mmf/",
-        "gc/",
-        "af/",
-        "ag/",
-        "cx/",
-        "cc/",
-        "gh/",
-        "combo/",
-    )
-    vendor_prefixes = (
-        "anthropic/",
-        "google/",
-        "openai/",
-        "deepseek/",
-        "z-ai/",
-        "zhipu/",
-        "meta/",
-        "meta-llama/",
-        "mistralai/",
-        "qwen/",
-        "moonshotai/",
-        "moonshot/",
-        "minimax/",
-        "nvidia/",
-        "cohere/",
-        "poolside/",
-        "thinkingmachines/",
-        "liquid/",
-        "openrouter/",
-        "typesafe/",
-        "jaredpalmer/",
-        "dots-studio/",
-        "ollama:",
-        "groq:",
-        "groq/",
-    )
-    suffixes = (":free", "-free", "-preview", "-thinking", "-contributor", "-opencode", "-openrouter")
-
-    # Stage 1: Strip router prefixes first (so provider-qualified keys like 'openrouter/free' or 'groq/compound' match)
-    changed = True
-    while changed:
-        changed = False
-        for p in router_prefixes:
-            if clean_name.startswith(p):
-                clean_name = clean_name[len(p) :]
-                changed = True
-                break
-
-    if clean_name in MODEL_CAPABILITIES:
-        return MODEL_CAPABILITIES[clean_name]
-
-    # Stage 2: Strip vendor / local-runtime prefixes while preserving ':free' / ':8b' tags for exact lookup
-    changed = True
-    while changed:
-        changed = False
-        for p in router_prefixes:
-            if clean_name.startswith(p):
-                clean_name = clean_name[len(p) :]
-                changed = True
-                break
-        for v in vendor_prefixes:
-            if clean_name.startswith(v):
-                clean_name = clean_name[len(v) :]
-                changed = True
-                break
-
-    after_vendor = clean_name
-    if after_vendor in MODEL_CAPABILITIES:
-        return MODEL_CAPABILITIES[after_vendor]
-
-    # Stage 3: Strip known suffixes and trailing date stamps
-    changed = True
-    while changed:
-        changed = False
-        for s in suffixes:
-            if clean_name.endswith(s):
-                clean_name = clean_name[: -len(s)]
-                changed = True
-                break
-
-    clean_name = re.sub(r"-\d{4,8}$", "", clean_name)
-
-    # 1. Exact match in canonical registry
-    if clean_name in MODEL_CAPABILITIES:
-        return MODEL_CAPABILITIES[clean_name]
-
-    # 2. Substring / longest matching key lookup across vendor-stripped and suffix-stripped names
-    # Avoid matching the ultra-short generic 'free' key unless explicitly free-suffixed/prefixed
-    matching_keys = [k for k in MODEL_CAPABILITIES if k != "free" and (k in after_vendor or k in clean_name)]
-    if matching_keys:
-        best_key = max(matching_keys, key=len)
-        return MODEL_CAPABILITIES[best_key]
-
-    # 3. Comprehensive family heuristics fallbacks
+def _heuristic_fallback_capabilities(clean_name: str, raw_clean: str, after_vendor: str) -> ModelCapabilities:
     if "whisper" in clean_name:
         return ModelCapabilities(
             supports_tool_choice=False,
@@ -237,7 +176,11 @@ def get_model_capabilities(model_name: Optional[str]) -> ModelCapabilities:
             context_window=128000,
             supports_native_thinking=True,
         )
-    if "deepseek-r1" in clean_name or bool(re.search(r"(?:^|[-_/:])r1(?:$|[-_/:])", clean_name)):
+    if (
+        "deepseek-r1" in clean_name
+        or "deepseek-reasoner" in clean_name
+        or bool(re.search(r"(?:^|[-_/:])r1(?:$|[-_/:])", clean_name))
+    ):
         return ModelCapabilities(
             supports_caching=True,
             supports_structured_output=True,
@@ -323,17 +266,76 @@ def get_model_capabilities(model_name: Optional[str]) -> ModelCapabilities:
             supports_native_thinking=False,
             supports_native_decisions=("kev" not in clean_name),
         )
-
     if ":free" in raw_clean or raw_clean.endswith("-free") or clean_name == "free":
-        return MODEL_CAPABILITIES["free"]
-
+        return ModelCapabilities(
+            max_output_tokens=4096,
+            context_window=32768,
+            supports_caching=False,
+        )
     return DEFAULT_CAPABILITIES
+
+
+def get_model_capabilities(model_name: Optional[str]) -> ModelCapabilities:
+    """
+    Look up capabilities from UDMC catalog snapshot (`ModelCatalogStore`) with prefix/suffix
+    normalization, substring match across active entries, and conservative heuristic fallback.
+    """
+    if not model_name:
+        return DEFAULT_CAPABILITIES
+
+    snap = ModelCatalogStore.get_instance().get_snapshot()
+    raw_clean = model_name.strip().lower()
+    _, spec = resolve_model_entry(raw_clean, snap)
+    if spec is not None:
+        return _capabilities_from_spec(spec)
+
+    # Peel configured prefixes + arbitrary vendor namespace segments (e.g. 'my-proxy/anthropic/opus-5.5')
+    split_prov, clean_name = split_provider_prefix(raw_clean, snap)
+    if split_prov:
+        _, spec = resolve_model_entry(clean_name, snap, provider_hint=split_prov.split("@", 1)[0])
+        if spec is not None:
+            return _capabilities_from_spec(spec)
+
+    work = clean_name.lower()
+    for _ in range(4):
+        if "/" not in work:
+            break
+        work = work.split("/", 1)[1]
+        _, spec = resolve_model_entry(work, snap)
+        if spec is not None:
+            return _capabilities_from_spec(spec)
+
+    after_vendor = work
+    suffixes = (":free", "-free", "-preview", "-thinking", "-contributor", "-opencode", "-openrouter")
+    changed = True
+    while changed:
+        changed = False
+        for s in suffixes:
+            if work.endswith(s):
+                work = work[: -len(s)]
+                changed = True
+                break
+    work = re.sub(r"-\d{4,8}$", "", work)
+
+    _, spec = resolve_model_entry(work, snap)
+    if spec is not None:
+        return _capabilities_from_spec(spec)
+
+    # Longest catalog ID substring match (excluding short generic tokens like 'free')
+    matching_keys = [k for k in snap.model_index if k != "free" and len(k) >= 6 and (k in after_vendor or k in work)]
+    if matching_keys:
+        best_key = max(matching_keys, key=len)
+        return _capabilities_from_spec(snap.model_index[best_key])
+
+    return _heuristic_fallback_capabilities(work, raw_clean, after_vendor)
 
 
 get_capabilities = get_model_capabilities
 
 __all__ = [
     "DECISION_MODEL_OPENROUTER_ALIASES",
+    "DEFAULT_CAPABILITIES",
+    "ModelCapabilities",
     "get_capabilities",
     "get_model_capabilities",
     "normalize_decision_model_alias",

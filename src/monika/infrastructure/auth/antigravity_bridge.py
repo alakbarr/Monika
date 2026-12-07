@@ -224,7 +224,7 @@ def _role_uses_antigravity(role_cfg: dict[str, Any]) -> bool:
 
 
 def is_antigravity_needed_in_settings(settings: dict[str, Any] | None) -> bool:
-    """Check if settings explicitly enable or actively reference the Antigravity provider."""
+    """Check if settings or live UDMC catalog enable or actively reference the Antigravity provider."""
     if not isinstance(settings, dict):
         return False
 
@@ -240,11 +240,27 @@ def is_antigravity_needed_in_settings(settings: dict[str, Any] | None) -> bool:
         if ag_cfg.get("enabled") is True:
             return True
 
+    from monika.core.models.resolver import resolve_model_entry
+    from monika.core.models.store import ModelCatalogStore
+
+    snap = ModelCatalogStore.get_instance().get_snapshot()
+    if not snap.bootstrapped_from_seed:
+        ag_spec = snap.provider_index.get("antigravity")
+        if ag_spec is not None and ag_spec.enabled:
+            return True
+
     task_roles = llm_cfg.get("task_roles") or {}
     if isinstance(task_roles, dict):
         for role_cfg in task_roles.values():
-            if isinstance(role_cfg, dict) and _role_uses_antigravity(role_cfg):
+            if not isinstance(role_cfg, dict):
+                continue
+            if _role_uses_antigravity(role_cfg):
                 return True
+            for slot_val in role_cfg.values():
+                if isinstance(slot_val, str) and slot_val.strip():
+                    _, mspec = resolve_model_entry(slot_val.strip(), snap)
+                    if mspec is not None and mspec.provider == "antigravity":
+                        return True
 
     return False
 

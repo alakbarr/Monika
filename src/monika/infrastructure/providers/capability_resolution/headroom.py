@@ -118,20 +118,8 @@ def resolve_effective_max_tokens(
     clean_prov = base_provider_name(provider_name) if isinstance(provider_name, str) else ""
 
     settings_max_tokens: Optional[int] = None
-    if isinstance(settings, dict):
-        llm_cfg = settings.get("llm", {})
-        if isinstance(llm_cfg, dict):
-            models_cfg = llm_cfg.get("models", {})
-            if isinstance(models_cfg, dict) and clean_model in models_cfg:
-                m_entry = models_cfg[clean_model]
-                if isinstance(m_entry, dict) and "max_tokens" in m_entry:
-                    settings_max_tokens = int(m_entry["max_tokens"])
-            if settings_max_tokens is None:
-                provs_cfg = llm_cfg.get("providers", {})
-                if isinstance(provs_cfg, dict) and clean_prov in provs_cfg:
-                    p_entry = provs_cfg[clean_prov]
-                    if isinstance(p_entry, dict) and "max_tokens" in p_entry:
-                        settings_max_tokens = int(p_entry["max_tokens"])
+    if isinstance(settings, dict) and isinstance(settings.get("max_tokens"), int):
+        settings_max_tokens = int(settings["max_tokens"])
 
     caps = get_model_capabilities(clean_model)
     model_ceiling = caps.max_output_tokens if caps and caps.max_output_tokens else 8192

@@ -139,6 +139,7 @@
 - [`src/monika/infrastructure/database/migrations`](#folder-srcmonikainfrastructuredatabasemigrations)
 - [`src/monika/infrastructure/database/migrations/versions`](#folder-srcmonikainfrastructuredatabasemigrationsversions)
 - [`src/monika/infrastructure/database/repositories`](#folder-srcmonikainfrastructuredatabaserepositories)
+- [`src/monika/infrastructure/discovery`](#folder-srcmonikainfrastructurediscovery)
 - [`src/monika/infrastructure/graph`](#folder-srcmonikainfrastructuregraph)
 - [`src/monika/infrastructure/graph/checkpointers`](#folder-srcmonikainfrastructuregraphcheckpointers)
 - [`src/monika/infrastructure/llm`](#folder-srcmonikainfrastructurellm)
@@ -300,13 +301,6 @@
 #### `__init__.py` - *Pure domain-agnostic analytics primitives and pricing helpers.*
 - **Path**: [`src/monika/core/analytics/__init__.py`](src/monika/core/analytics/__init__.py)
 
-#### `_pricing_catalog.py` - *Model pricing catalog entries and tier definitions for the Monika pricing engine.*
-- **Path**: [`src/monika/core/analytics/_pricing_catalog.py`](src/monika/core/analytics/_pricing_catalog.py)
-- **Classes**:
-  - `class PricingTier`: Tiered pricing definition for models with threshold-based rates.
-  - `class Price`
-    - `effective_cache_write() -> float`
-
 #### `gemini_model_families.py` - *Pure model-family predicates for specialized Gemini API endpoints.*
 - **Path**: [`src/monika/core/analytics/gemini_model_families.py`](src/monika/core/analytics/gemini_model_families.py)
 - **Top-Level Functions**:
@@ -323,19 +317,22 @@
 #### `pricing.py` - *Production Pricing Engine — Sumber Tunggal Kebenaran (Single Source of Truth)*
 - **Path**: [`src/monika/core/analytics/pricing.py`](src/monika/core/analytics/pricing.py)
 - **Classes**:
+  - `class PricingTier`: Tiered pricing definition for models with threshold-based rates.
+  - `class Price`: Per-1M USD rate schedule for an LLM model.
+    - `effective_cache_write() -> float`
   - `class CanonicalUsage`: Normalized multi-provider token usage snapshot.
     - `total_tokens() -> int`
     - `from_counts() -> CanonicalUsage` - *Normalize raw provider counts explicitly without heuristic overlap guessing.*
-    - `from_anthropic(usage: Any) -> CanonicalUsage` - *Anthropic official API returns input_tokens as ALREADY UNCACHED tokens.*
-    - `from_openai(usage: Any) -> CanonicalUsage` - *OpenAI API prompt_tokens includes cached_tokens in prompt_tokens_details.*
-    - `from_gemini(usage_metadata: Any) -> CanonicalUsage`
+    - `from_anthropic(usage: Any) -> CanonicalUsage` - *Normalize Anthropic official API usage (input_tokens is already uncached).*
+    - `from_openai(usage: Any) -> CanonicalUsage` - *Normalize OpenAI API usage (prompt_tokens includes cached_tokens).*
+    - `from_gemini(usage_metadata: Any) -> CanonicalUsage` - *Normalize Gemini usageMetadata (prompt_token_count includes cached_content_token_count).*
 - **Top-Level Functions**:
-  - `infer_provider_from_model(model_name: str) -> str`: Inferensi otomatis provider berdasarkan nama model jika provider tidak diberikan.
+  - `infer_provider_from_model(model_name: str) -> str`: Inferensi otomatis provider berdasarkan UDMC catalog & prefix model.
   - `is_paid_model(model_name: str, provider: str | dict[str, Any] | None, is_direct_free_tier: bool | None) -> bool`: Evaluasi apakah pemanggilan model masuk kategori Berbayar (Paid Tier).
   - `is_free_tier(model_name: str, provider: str | dict[str, Any] | None, is_direct_free_tier: bool | None) -> bool`: Evaluasi apakah pemanggilan model masuk kategori Free Tier ($0).
-  - `get_price(model_name: str) -> Price`: Mengembalikan objek Price untuk model yang diberikan.
-  - `cost_usd_decimal(model_name: str, input_tokens: int, output_tokens: int, ...) -> Decimal`: Menghitung estimasi biaya pemanggilan API dalam USD menggunakan decimal.Decimal
-  - `cost_usd(model_name: str, input_tokens: int, output_tokens: int, ...) -> float`: Menghitung estimasi biaya pemanggilan API dalam USD (kembalian float).
+  - `get_price(model_name: str) -> Price`: Mengembalikan objek Price untuk model yang diberikan dari UDMC catalog.
+  - `cost_usd_decimal(model_name: str, input_tokens: int, output_tokens: int, ...) -> Decimal`: Menghitung estimasi biaya USD menggunakan decimal.Decimal (presisi 6 desimal).
+  - `cost_usd(model_name: str, input_tokens: int, output_tokens: int, ...) -> float`: Menghitung estimasi biaya pemanggilan API dalam USD (float).
   - `cost_decimal_from_canonical(model_name: str, usage: CanonicalUsage, provider: str | dict[str, Any] | None) -> Decimal`: Calculate Decimal USD cost directly from CanonicalUsage.
   - `cost_from_canonical(model_name: str, usage: CanonicalUsage, provider: str | dict[str, Any] | None) -> float`: Calculate USD cost directly from CanonicalUsage.
 
@@ -455,7 +452,7 @@
   - `class CycleBudgetConfig(SubscriptableConfig)`
   - `class CostBucketConfig(SubscriptableConfig)`
   - `class CostTrackingConfig(SubscriptableConfig)`
-  - `class CustomModelSpec(SubscriptableConfig)`: Strongly-typed specification for an entry in llm.model_catalog.
+  - `class DiscoverySettingsConfig(SubscriptableConfig)`: Settings v5 runtime control knobs for UDMC catalog discovery scheduler.
   - `class LLMConfig(SubscriptableConfig)`
   - `class SchedulerConfig(SubscriptableConfig)`
   - `class IBKRConfig(SubscriptableConfig)`: Interactive Brokers TWS / IB Gateway configuration (paper port 7497 default, live blocked by default).
@@ -602,8 +599,7 @@
 - **Classes**:
   - `class ModelCompatibilityResult`: Typed outcome of validating a model assignment against a Monika task role.
 - **Top-Level Functions**:
-  - `load_static_capabilities_catalog() -> dict[str, dict[str, Any]]`: Read static model capability entries from ``capabilities_catalog.json`` without outer imports.
-  - `normalize_model_identifier(raw_model: str) -> tuple[str, str, str]`: Normalize provider prefixes/tags and return ``(raw_clean, canonical_id, inferred_provider)``.
+  - `normalize_model_identifier(raw_model: str) -> tuple[str, str, str]`: Normalize provider prefixes/tags using UDMC catalog and return ``(raw_clean, canonical_id, inferred_provider)``.
   - `determine_model_class(model_id: str, catalog_entry: Mapping[str, Any]) -> str`: Resolve explicit model class: ``decision`` | ``transcription`` | ``embedding`` | ``generation``.
   - `resolve_semantic_target_roles(target: str) -> list[str]`: Resolve user-friendly target role aliases (e.g. ``modelmu``, ``agen fundamental``) to canonical roles.
   - `resolve_effective_thinking(role_name: str) -> Optional[str]`: Determine valid thinking level via explicit arg -> role inheritance -> catalog default -> safe tier.
@@ -622,11 +618,11 @@
 #### `profile_applicator.py` - *Profile Applicator for Monika LLM Task Roles.*
 - **Path**: [`src/monika/core/config/profile_applicator.py`](src/monika/core/config/profile_applicator.py)
 - **Classes**:
-  - `class ProfileApplicator`: Generates complete canonical task-role LLM configuration dictionary based on profile and available keys.
+  - `class ProfileApplicator`: Generates complete canonical task-role LLM configuration dictionary based on profile and UDMC catalog.
     - `register_credential_probe(probe: Callable[[dict[str, str]], dict[str, bool]] | None) -> None` - *Register an optional outer-layer credential probe for OAuth/CLI subscription providers.*
-    - `detect_available_providers(env_dict: dict[str, str] | None, credential_probe: Callable[[dict[str, str]], dict[str, bool]] | None) -> dict[str, bool]` - *Detect which providers have valid API keys or subscription credentials (zero subprocesses).*
-    - `build_task_roles_config(profile_key: str, available_providers: dict[str, bool] | None) -> dict[str, Any]` - *Build complete task_roles dictionary for all 61 canonical roles deterministically.*
-    - `apply_profile_to_settings(settings_path: str, profile_key: str, available_providers: dict[str, bool] | None) -> bool` - *Atomically applies profile to settings.yaml, fully replacing task_roles*
+    - `detect_available_providers(env_dict: dict[str, str] | None, credential_probe: Callable[[dict[str, str]], dict[str, bool]] | None) -> dict[str, bool]` - *Detect enabled UDMC providers (direct, routers, harnesses, custom) with configured credentials/endpoints.*
+    - `build_task_roles_config(profile_key: str, available_providers: dict[str, bool] | None) -> dict[str, Any]` - *Build complete canonical task_roles dictionary dynamically from active UDMC models & providers.*
+    - `apply_profile_to_settings(settings_path: str, profile_key: str, available_providers: dict[str, bool] | None) -> bool` - *Atomically applies profile to settings.yaml, fully replacing task_roles across all canonical roles.*
 
 #### `protocols.py` - *Configuration Protocols and Decoupled Extensibility Hooks.*
 - **Path**: [`src/monika/core/config/protocols.py`](src/monika/core/config/protocols.py)
@@ -937,7 +933,13 @@
     - `reload_active() -> ModelCatalogSnapshot` - *Force reload of active `models.yaml` and notify `'active'` subscribers if content changed.*
     - `reload_discovery() -> ModelCatalogSnapshot` - *Reload `discovered_catalog.json` and notify `'discovery'` subscribers only.*
     - `bump_settings_version() -> ModelCatalogSnapshot` - *Increment `settings_version` (when task_roles change) and notify `'settings'`/`'all'` subscribers.*
+    - `set_role_model(task_role: str, model_name: str, slot: str) -> None` - *Set a transient zero-downtime model override for `(task_role, slot)`.*
+    - `get_role_model(task_role: str, slot: str) -> Optional[str]` - *Return active transient override or live hot-reloaded slot model for `task_role`.*
+    - `clear_overrides(task_role: Optional[str]) -> None` - *Reset transient role overrides for one role or all roles.*
+    - `get_all_overrides() -> dict[str, dict[str, str]]` - *Return shallow snapshot copy of transient role model overrides.*
+    - `get_live_task_roles() -> dict[str, dict[str, Any]]` - *Return latest hot-reloaded `llm.task_roles` mapping pushed into the store.*
 - **Top-Level Functions**:
+  - `parse_catalog_document_cached(path: Path) -> ModelCatalogDocument`: Parse and schema-validate a catalog YAML file using C-accelerated YAML + SHA-256 cache.
   - `save_models_good_backup(path: Path) -> None`: Atomically write `<models_path>.good` after validated mutations.
   - `build_catalog_indexes(doc: ModelCatalogDocument) -> tuple[dict[str, ProviderSpec], dict[str, ModelSpec], dict[str, str], dict[tuple[str, str], str], dict[tuple[str, str], str], dict[str, str]]`: Construct provider, model, provider-scoped wire/canonical, and global alias indexes.
 
@@ -1489,8 +1491,6 @@
     - `async close() -> None`
 - **Top-Level Functions**:
   - `quiet_dns_warnings() -> Iterator[None]`: Downgrade fail-closed DNS resolution failures to DEBUG for browser subresources.
-  - `canonicalize_ip_or_host(host_str: str) -> str`: Canonicalizes non-standard IP representations (integer decimal, hex, octal, shorthand)
-  - `is_ip_private_or_reserved(ip_str: str) -> bool`: Checks whether an IP address belongs to private, loopback, link-local, or mapped ranges.
   - `resolve_allowed_ports(settings: dict[str, Any] | None) -> set[int]`: Resolve SSRF allowed ports from `security.ssrf_allowed_ports` or fail-closed defaults.
   - `validate_url_syntax(url: str, allowed_ports: set[int] | None) -> tuple[str, str, int, bool]`: Validate URL scheme, blocked hostnames, port, and literal IPs without DNS lookup.
   - `resolve_and_validate_ips(hostname: str, port: int, family: int) -> list[ResolveResult]`: Resolve hostname synchronously and return pinned public IP ResolveResults or fail closed.
@@ -4956,6 +4956,17 @@
     - `async resolve_approval(approval_id: str) -> MissionApprovalRecord | None`
 - **Top-Level Functions**:
   - `compute_goal_hash(goal: str, archetype: MissionArchetype | str) -> str`: Compute a deterministic normalized dedup hash for an autonomous mission goal.
+
+#### `model_discovery_port.py` - *Canonical Domain Port: Live Model & Provider Discovery Port.*
+- **Path**: [`src/monika/domain/ports/model_discovery_port.py`](src/monika/domain/ports/model_discovery_port.py)
+- **Classes**:
+  - `class DiscoveredModelEntry`: Immutable snapshot of a single model discovered from an upstream API or harness.
+  - `class ProviderDiscoveryResult`: Outcome of probing a single provider/router/harness endpoint.
+  - `class ModelProbeResult`: Outcome of a minimal single-model live connectivity & readiness smoke test.
+  - `class ModelDiscoveryPort(Protocol)`: Canonical domain port for live multi-protocol model discovery and smoke probing.
+    - `async discover_provider(provider_id: str) -> ProviderDiscoveryResult` - *Discover models available on `provider_id` without mutating active catalog state.*
+    - `async discover_all() -> Mapping[str, ProviderDiscoveryResult]` - *Discover models across all configured (or specified) enabled providers.*
+    - `async probe_model(model_id: str) -> ModelProbeResult` - *Execute a minimal non-trading smoke test verifying model route connectivity.*
 
 #### `model_provider_port.py` - *Canonical Domain Port #5: Model Provider & LLM Client Gateway Port.*
 - **Path**: [`src/monika/domain/ports/model_provider_port.py`](src/monika/domain/ports/model_provider_port.py)
@@ -13738,6 +13749,18 @@
 - **Top-Level Functions**:
   - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerMarketStorePort.
 
+#### `model_sync_scheduler.py` - *Periodic Hybrid Model Catalog Sync & Deprecation Alert Scheduler.*
+- **Path**: [`src/monika/application/scheduler/model_sync_scheduler.py`](src/monika/application/scheduler/model_sync_scheduler.py)
+- **Classes**:
+  - `class ModelSyncScheduler`: Periodic background discovery scheduler keeping `discovered_catalog.json` fresh 24/7.
+    - `__init__(settings: Optional[dict[str, Any]]) -> None`
+    - `is_running() -> bool` - *Return True while the periodic discovery loop is active.*
+    - `is_enabled() -> bool`
+    - `interval_seconds() -> float`
+    - `async run_once() -> dict[str, Any]` - *Run one non-overlapping hybrid provider sync cycle.*
+    - `async start() -> None` - *Start periodic hybrid model sync loop until `stop()` is signalled.*
+    - `async stop() -> None` - *Signal scheduler loop to exit cleanly.*
+
 #### `news_watcher.py` - *News Watcher: Filter breaking news berbasis kata kunci (minim biaya API).*
 - **Path**: [`src/monika/application/scheduler/news_watcher.py`](src/monika/application/scheduler/news_watcher.py)
 - **Classes**:
@@ -13998,6 +14021,27 @@
   - `async get_risk_scorecard() -> Dict[str, Any]`
   - `async get_risk_correlation_matrix() -> Dict[str, Any]`
   - `async approve_trade() -> tuple[int, Dict[str, Any]]`
+
+#### `_model_catalog_ops.py` - *Transactional file, validation, role-compatibility, and discovery-diff helpers*
+- **Path**: [`src/monika/application/services/_model_catalog_ops.py`](src/monika/application/services/_model_catalog_ops.py)
+- **Classes**:
+  - `class CatalogConflictError(ValueError)`: Raised (HTTP 409) when delete/mutate violates referential integrity.
+    - `__init__(message: str) -> None`
+  - `class CatalogNotFoundError(LookupError)`: Raised (HTTP 404) when provider or model does not exist.
+  - `class CatalogValidationError(ValueError)`: Raised (HTTP 422) on schema, SSRF, role-compatibility, or policy violation.
+- **Top-Level Functions**:
+  - `resolve_catalog_paths() -> tuple[Path, Path, Path, Path]`: Resolve `(models_path, seed_path, discovery_path, settings_file)` hermetically.
+  - `load_or_bootstrap_models_doc(models_path: Path, seed_path: Path) -> ModelCatalogDocument`: Load `models.yaml`, atomically bootstrapping from `models.seed.yaml` on first write.
+  - `persist_models_doc(models_path: Path, doc: ModelCatalogDocument) -> Path`: Validate full document invariants, write `models.yaml` atomically, and update `.good`.
+  - `load_settings_raw_dict(settings_file: Path) -> dict[str, Any]`: Read raw `settings.yaml` mapping cleanly (preserving env placeholders untouched).
+  - `persist_settings_raw_dict(settings_file: Path, data: Mapping[str, Any]) -> Path`: Atomically write raw `settings.yaml` with backup rotation.
+  - `persist_discovery_doc(discovery_path: Path, doc: DiscoveredCatalogDocument) -> Path`: Persist `discovered_catalog.json` atomically without touching `models.yaml`.
+  - `build_snapshot_from_doc(doc: ModelCatalogDocument, discovery: Optional[DiscoveredCatalogDocument]) -> ModelCatalogSnapshot`: Build an in-memory snapshot over a candidate `ModelCatalogDocument`.
+  - `find_model_role_references(model_id: str, settings: Mapping[str, Any], snap: ModelCatalogSnapshot) -> list[dict[str, str]]`: Return every `(role, slot)` reference in `settings.llm.task_roles` matching `model_id`.
+  - `check_role_assignment_compatible(spec: ModelSpec, prov_spec: ProviderSpec, role_name: str) -> None`: Fail closed if `spec` is incompatible with `role_name` (`slot`) or Antigravity policies.
+  - `is_tier1_corroborated_free(spec: ModelSpec, discovery: DiscoveredCatalogDocument) -> bool`: Return True strictly when a persisted healthy Tier-1 probe confirms `spec` is free.
+  - `enforce_model_grounding_security(spec: ModelSpec, discovery: DiscoveredCatalogDocument) -> ModelSpec`: Recompute `tier1_corroborated` strictly from persisted probe state before persistence.
+  - `compute_discovery_diff(prev_doc: DiscoveredCatalogDocument, new_doc: DiscoveredCatalogDocument, active_doc: ModelCatalogDocument, ...) -> dict[str, Any]`: Compare previous vs new discovery records strictly for `status=='ok'` providers.
 
 #### `acp_service.py` - *Agent Client Protocol (ACP) Service.*
 - **Path**: [`src/monika/application/services/acp_service.py`](src/monika/application/services/acp_service.py)
@@ -14357,6 +14401,24 @@
     - `async search_memory() -> Dict[str, Any]`
     - `get_playbook_history(name: str) -> List[Dict[str, Any]]`
     - `rollback_playbook(name: str, target_hash: Optional[str]) -> bool`
+
+#### `model_catalog_service.py` - *Unified Application Gateway for 24/7 Dynamic AI Model & Provider Management.*
+- **Path**: [`src/monika/application/services/model_catalog_service.py`](src/monika/application/services/model_catalog_service.py)
+- **Classes**:
+  - `class ModelCatalogService`: Async transactional facade for dynamic AI model/provider CRUD, sync, grounding, & role assignment.
+    - `list_providers() -> list[dict[str, Any]]`
+    - `get_provider(provider_id: str) -> ProviderSpec`
+    - `async upsert_provider(payload: ProviderSpec | Mapping[str, Any]) -> ProviderSpec`
+    - `async delete_provider(provider_id: str) -> dict[str, Any]`
+    - `list_models() -> list[dict[str, Any]]`
+    - `get_model(model_id: str) -> ModelSpec`
+    - `async upsert_model(payload: ModelSpec | Mapping[str, Any]) -> ModelSpec`
+    - `async delete_model(model_id: str) -> dict[str, Any]`
+    - `async assign_role_model(role_name: str) -> dict[str, Any]`
+    - `async sync_providers() -> dict[str, Any]`
+    - `async ground_model_candidate(query: str) -> dict[str, Any]` - *Ground a model candidate using persisted catalog/discovery and official persisted endpoints only.*
+    - `async probe_model_live(model_id: str) -> ModelProbeResult`
+    - `async update_provider_rate_limits(provider_rate_limits: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]` - *Update provider `enabled` and `rate_limits` inside `config/models.yaml` cleanly.*
 
 #### `observability_query_service.py` - *Application facade for Observability, Traces, Playbook Tree, Tokens, and MCP Runtime.*
 - **Path**: [`src/monika/application/services/observability_query_service.py`](src/monika/application/services/observability_query_service.py)
@@ -15093,6 +15155,15 @@
     - `trip_feed_circuit(feed_name: str, reason: str) -> bool`
     - `reap_stale_scraper_profiles() -> int`
 
+#### `model_discovery_adapter.py` - *Concrete Infrastructure Adapter implementing Domain Port `ModelDiscoveryPort`.*
+- **Path**: [`src/monika/infrastructure/adapters/model_discovery_adapter.py`](src/monika/infrastructure/adapters/model_discovery_adapter.py)
+- **Classes**:
+  - `class InfrastructureModelDiscoveryAdapter(ModelDiscoveryPort)`: Bridges `ModelCatalogStore` and multi-protocol probes under `ModelDiscoveryPort`.
+    - `__init__() -> None`
+    - `async discover_provider(provider_id: str) -> ProviderDiscoveryResult`
+    - `async discover_all() -> dict[str, ProviderDiscoveryResult]`
+    - `async probe_model(model_id: str) -> ModelProbeResult`
+
 #### `model_provider_adapter.py` - *Concrete Infrastructure Adapter for Canonical Domain Port #5 (ModelProviderGatewayPort).*
 - **Path**: [`src/monika/infrastructure/adapters/model_provider_adapter.py`](src/monika/infrastructure/adapters/model_provider_adapter.py)
 - **Classes**:
@@ -15273,6 +15344,7 @@
   - `class ProfileWorkerPool`: Coordinates lazy per-profile `AntigravityACPWorker` instances inside one bridge daemon.
     - `__init__(profiles: Mapping[str, AntigravityProfileConfig] | None) -> None`
     - `ensure_loaded() -> None` - *Lazily load configured profiles from settings on first daemon request or boot.*
+    - `refresh_from_catalog() -> dict[str, Any]` - *Hot-reload ModelCatalogStore on (mtime_ns, size) change and update active ACP models & profiles.*
     - `default_runtime() -> ProfileRuntime`
     - `get_runtime(raw_profile_id: str | None) -> ProfileRuntime`
     - `probe_default_on_boot() -> None`
@@ -15286,6 +15358,7 @@
   - `class ACPTurnResult`: Completed ACP turn result.
   - `class BridgeState`: Mutable coordinator state for bounded concurrency, pacing, cooldowns, and health latch.
 - **Top-Level Functions**:
+  - `get_available_acp_models() -> list[str]`: Return live Antigravity ACP model IDs from UDMC ModelCatalogStore.
   - `resolve_model_with_effort(model: str, body: dict[str, Any] | None) -> tuple[str, str]`: Resolve client model identifier + reasoning_effort into a valid `agy` ACP modelId.
   - `resolve_model_family_and_effort(model: str, body: dict[str, Any] | None) -> tuple[str, str, str]`: Return `(base_family, resolved_effort, legacy_model_id)` for ACP `set_config_option` / `set_model`.
   - `build_clean_agy_env() -> dict[str, str]`: Construct a strict allowlist environment for `agy.exe` with zero Monika secrets.
@@ -15303,7 +15376,6 @@
     - `do_GET() -> None`
     - `do_POST() -> None`
 - **Top-Level Functions**:
-  - `hmac_compare(provided: str, expected: str) -> bool`: Constant-time string comparison helper wrapping `hmac.compare_digest`.
   - `main() -> int`: Start the hardened Antigravity ACP HTTP bridge on loopback only.
 
 #### `acp_worker.py` - *Persistent stdio JSON-RPC 2.0 worker driving `agy acp` subprocesses.*
@@ -15329,7 +15401,7 @@
   - `get_antigravity_bridge_token(sandbox_dir: Path | None) -> str | None`: Read the per-boot local bearer token written by the running Antigravity bridge.
   - `find_agy_binary() -> Path | None`: Locate the official Google Antigravity CLI binary (`agy` / `agy.exe`).
   - `is_antigravity_installed() -> bool`: Check whether the official Antigravity CLI (`agy`) binary is installed locally.
-  - `is_antigravity_needed_in_settings(settings: dict[str, Any] | None) -> bool`: Check if settings explicitly enable or actively reference the Antigravity provider.
+  - `is_antigravity_needed_in_settings(settings: dict[str, Any] | None) -> bool`: Check if settings or live UDMC catalog enable or actively reference the Antigravity provider.
   - `check_antigravity_bridge_health(proxy_url: str | None, timeout: float) -> dict[str, Any]`: Probe the local Antigravity ACP bridge `/v1/health` endpoint without triggering LLM generation.
   - `terminate_pid_tree(pid: int | None) -> bool`: Terminate a spawned process tree safely by PID.
   - `safe_unlink_private_file(path: Path) -> None`: Remove a private runtime file, self-healing legacy Windows read/write-only ACLs.
@@ -15925,6 +15997,7 @@
     - `get_instance() -> 'CredentialPool'`
     - `reset() -> None`
     - `__init__(base_cooldown_seconds: float, max_cooldown_seconds: float, auto_init_env: bool, ...)`
+    - `sync_from_catalog() -> int` - *Load or refresh API keys from UDMC ProviderSpec env declarations + CredentialVault.*
     - `add_key(provider: str, key: str, tier: str) -> None` - *Add a key to the provider's pool if not already present.*
     - `has_provider_keys(provider: str) -> bool` - *Return True if at least one active (non-permanently-dead) key is registered for provider.*
     - `total_keys(provider: Optional[str]) -> int` - *Return total keys count for a provider or across all providers.*
@@ -18270,6 +18343,43 @@
     - `async resolve_chart_workspace_config(symbol: Optional[str], user_id: str) -> dict[str, Any]` - *Resolve effective chart workspace configuration for symbol or fallback to global.*
     - `async get_chart_workspace_bundle(user_id: str) -> dict[str, Any]` - *Return raw global config and all symbol override configs as a bundle.*
 
+### Folder: `src/monika/infrastructure/discovery` <a id="folder-srcmonikainfrastructurediscovery"></a>
+
+#### `__init__.py` - *Multi-protocol model discovery probes and smoke testers.*
+- **Path**: [`src/monika/infrastructure/discovery/__init__.py`](src/monika/infrastructure/discovery/__init__.py)
+
+#### `base.py` - *SSRF-hardened async HTTP transport, credential lookup, and shared discovery helpers.*
+- **Path**: [`src/monika/infrastructure/discovery/base.py`](src/monika/infrastructure/discovery/base.py)
+- **Classes**:
+  - `class ProbeHttpResponse`: Bounded result from a discovery or smoke-probe HTTP request.
+- **Top-Level Functions**:
+  - `now_utc_iso() -> str`: Return current timezone-aware UTC ISO-8601 timestamp.
+  - `resolve_credential(env_name: Optional[str], fallback_envs: Sequence[str]) -> Optional[str]`: Resolve first non-empty secret from encrypted vault or environment variables.
+  - `resolve_probe_endpoint(provider: ProviderSpec, suffix: str) -> Optional[str]`: Return configured discovery endpoint or derive one cleanly from provider base_url.
+  - `async safe_http_request_json(method: str, url: str, headers: Optional[Mapping[str, str]], ...) -> ProbeHttpResponse`: Execute an SSRF-validated, timeout-bounded, redirect-blocking HTTP JSON request.
+  - `async safe_http_get_json(url: str, headers: Optional[dict[str, str]], allow_local_endpoint: bool, ...) -> ProbeHttpResponse`: Convenience SSRF-safe GET JSON wrapper used as default `HttpFetcher`.
+
+#### `harness_probes.py` - *Harness Discovery Probes for OpenCode (Cloud HTTP + Local CLI + ACP Options)*
+- **Path**: [`src/monika/infrastructure/discovery/harness_probes.py`](src/monika/infrastructure/discovery/harness_probes.py)
+- **Top-Level Functions**:
+  - `async probe_opencode_models(provider: ProviderSpec) -> ProviderDiscoveryResult`: Merge OpenCode models from Cloud HTTP -> Local CLI `--verbose` -> ACP `configOptions`.
+  - `async probe_antigravity_models(provider: ProviderSpec) -> ProviderDiscoveryResult`: Offline-safe Antigravity discovery against running localhost bridge HTTP API.
+
+#### `http_probes.py` - *SSRF-hardened HTTP catalog probes for Direct Providers, Routers, and Local Servers.*
+- **Path**: [`src/monika/infrastructure/discovery/http_probes.py`](src/monika/infrastructure/discovery/http_probes.py)
+- **Top-Level Functions**:
+  - `async probe_openrouter_models(provider: ProviderSpec) -> ProviderDiscoveryResult`: Probe OpenRouter `/api/v1/models` with exact Decimal pricing & per-row isolation.
+  - `async probe_google_gemini_models(provider: ProviderSpec) -> ProviderDiscoveryResult`: Probe Gemini `/v1beta/models` authenticated strictly via `x-goog-api-key` header.
+  - `async probe_anthropic_models(provider: ProviderSpec) -> ProviderDiscoveryResult`: Probe Anthropic `/v1/models` with `x-api-key` and `anthropic-version` headers.
+  - `async probe_openai_compat_models(provider: ProviderSpec) -> ProviderDiscoveryResult`: Shared probe for OpenAI, DeepSeek, Groq, Z.ai, 9Router, vLLM, LM Studio & custom gateways.
+  - `async probe_ollama_models(provider: ProviderSpec) -> ProviderDiscoveryResult`: Probe local/LAN Ollama daemon `/api/tags` cleanly (offline-safe).
+
+#### `runner.py` - *Discovery Dispatcher & Single-Model Connectivity Smoke Probe Runner.*
+- **Path**: [`src/monika/infrastructure/discovery/runner.py`](src/monika/infrastructure/discovery/runner.py)
+- **Top-Level Functions**:
+  - `async run_provider_discovery(provider: ProviderSpec) -> ProviderDiscoveryResult`: Dispatch live model discovery for `provider` using the appropriate protocol probe.
+  - `async smoke_probe_model(route: ResolvedModelRoute) -> ModelProbeResult`: Run a fail-closed, SSRF-safe non-trading smoke test against a resolved model route.
+
 ### Folder: `src/monika/infrastructure/graph` <a id="folder-srcmonikainfrastructuregraph"></a>
 
 #### `__init__.py` - *Graph infrastructure persistence package.*
@@ -18599,7 +18709,7 @@
   - `get_rpd_alert_threshold_pct() -> float`: Return configured pool RPD warning threshold percentage (0 = disabled, default 85%).
   - `get_pool_key_counts(limiter_cls: Any) -> tuple[int, int, int, list[str]]`: Return (total_keys, healthy_keys, forbidden_keys, forbidden_key_ids) for configured Gemini keys.
   - `get_quota_for_model(model_name: str) -> dict[str, int]`: Return backward-compatible {'rpd': ..., 'rpm': ...} quota dict.
-  - `configure_from_settings(settings: dict[str, Any]) -> None`: Load per-key Gemini quotas, model_catalog overrides, and wait budgets from settings.
+  - `configure_from_settings(settings: dict[str, Any]) -> None`: Load per-key Gemini quotas, UDMC rate_limits, and wait budgets from catalog and settings.
   - `estimate_gemini_payload_tokens(payload: Any) -> int`: Estimate Gemini input token count without double-counting raw base64 inlineData.
   - `resolve_gemini_priority(task_role: Optional[str]) -> tuple[int, float]`: Map task_role to (priority_tier, max_wait_seconds).
   - `load_disk_state(path: Any, daily_counts: dict[Any, dict[str, Any]], cooldowns_mono: dict[Any, float], ...) -> None`: Load persisted daily counts, calibrated limits, and long cooldowns from JSON.
@@ -18666,7 +18776,7 @@
   - `get_paid_key() -> Optional[str]`: Mengambil API key khusus tier berbayar (fallback: OPENROUTER_API_KEY).
   - `get_free_keys() -> list[str]`: Mengambil daftar API key khusus tier gratis dari OPENROUTER_API_KEYS.
   - `get_all_keys() -> list[str]`: Menggabungkan seluruh kunci (paid + free) tanpa duplikasi.
-  - `is_free_tier_model(model: str) -> bool`: Mendeteksi apakah model merupakan varian free-tier OpenRouter.
+  - `is_free_tier_model(model: str) -> bool`: Mendeteksi apakah model merupakan varian free-tier OpenRouter berbasis UDMC + pola ':free'.
 
 #### `streaming.py` - *Universal async streaming consumer with idle-timeout liveness detection.*
 - **Path**: [`src/monika/infrastructure/llm/rate_limiting/streaming.py`](src/monika/infrastructure/llm/rate_limiting/streaming.py)
@@ -19055,13 +19165,6 @@
 #### `capabilities.py` - *Declarative Model Capabilities Resolver facade.*
 - **Path**: [`src/monika/infrastructure/providers/capabilities.py`](src/monika/infrastructure/providers/capabilities.py)
 
-#### `capabilities_catalog.py` - *Static Declarative Model Capabilities Catalog.*
-- **Path**: [`src/monika/infrastructure/providers/capabilities_catalog.py`](src/monika/infrastructure/providers/capabilities_catalog.py)
-- **Classes**:
-  - `class ModelCapabilities`: Declarative capability flags for a model or family of models.
-    - `supports_tool_calling() -> bool` - *Backward/catalog alias for supports_tool_choice.*
-    - `supports_structured_outputs() -> bool` - *Plural alias matching startup_checks / catalog naming.*
-
 #### `circuit_breaker.py` - *Provider Circuit Breaker & Endpoint Blackhole Cache.*
 - **Path**: [`src/monika/infrastructure/providers/circuit_breaker.py`](src/monika/infrastructure/providers/circuit_breaker.py)
 - **Classes**:
@@ -19111,7 +19214,7 @@
 #### `gemini_protocol.py` - *Gemini Protocol, Schema Sanitization, and Response Liveness Checkers.*
 - **Path**: [`src/monika/infrastructure/providers/gemini_protocol.py`](src/monika/infrastructure/providers/gemini_protocol.py)
 - **Top-Level Functions**:
-  - `supports_gemini_xhigh_thinking(model_name: str) -> bool`: Only Gemini 4 Hydrogen and Gemini 4 Neon support XHIGH; Carbon and Argon cap at HIGH.
+  - `supports_gemini_xhigh_thinking(model_name: str) -> bool`: Return True when the Gemini model supports XHIGH thinking (via UDMC catalog or known frontier tier).
   - `resolve_gemini_thinking_level(model_name: str, thinking_level: Optional[str]) -> str`: Resolve vendor Gemini API thinkingLevel respecting model-specific XHIGH vs HIGH caps.
 
 #### `gemini_provider.py` - *Backwards-compatible facade for modularized GeminiProvider.*
@@ -19135,13 +19238,14 @@
 - **Classes**:
   - `class NineRouterProvider(OpenAIProvider)`: Provider untuk 9Router (NymRouter) Local/Remote AI Gateway.
     - `__init__(model: str, max_tokens: int, max_tool_turns: int, ...)`
-    - `is_model_free(model_name: Optional[str]) -> bool` - *Cek apakah model termasuk free-tier 9Router.*
+    - `is_model_free(model_name: Optional[str]) -> bool` - *Cek apakah model termasuk free-tier 9Router berdasarkan katalog UDMC.*
     - `async fetch_available_models(timeout: float) -> List[Dict[str, Any]]` - *Dynamic Model Introspection:*
     - `is_alive(host: str, port: int) -> bool` - *Cek apakah 9Router gateway aktif di localhost/remote port.*
     - `ensure_running(host: str, port: int, wait_seconds: float) -> bool` - *Pastikan 9Router aktif, atau otomatis spawn jika offline.*
     - `async async_ensure_running(host: str, port: int, wait_seconds: float) -> bool` - *Async non-blocking check/auto-spawn for 9Router AI Gateway.*
 - **Top-Level Functions**:
-  - `normalize_9router_model_name(model_name: str) -> str`: Normalisasi identifier model untuk 9Router:
+  - `get_9router_free_model_ids() -> frozenset[str]`: Return live free-tier model IDs routed via 9Router from UDMC.
+  - `normalize_9router_model_name(model_name: str) -> str`: Normalisasi identifier model untuk 9Router berbasis katalog UDMC.
   - `is_9router_alive(host: str, port: int, timeout: float) -> bool`: Cek apakah 9Router gateway aktif dan merespon port TCP.
   - `try_auto_spawn_9router(host: str, port: int, wait_seconds: float) -> bool`: Mencoba menyalakan 9Router AI Gateway secara otomatis di background
   - `async async_try_auto_spawn_9router(host: str, port: int, wait_seconds: float) -> bool`: Async non-blocking version of try_auto_spawn_9router using asyncio.sleep.
@@ -19205,23 +19309,6 @@
   - `make_responses_sse_parser(stream_state: dict[str, Any], on_delta: Optional[Callable[[str], Any]]) -> Callable[[dict[str, Any], StreamResult], bool]`: Build SSE event parser compatible with `streaming.streaming_request`.
   - `stream_result_to_mock_response(stream_result: StreamResult, stream_state: dict[str, Any]) -> MockResponse`: Convert accumulated Responses SSE `StreamResult` into canonical `MockResponse`.
   - `async execute_responses_request() -> tuple[StreamResult, dict[str, Any]]`: Execute a streaming OpenAI Responses request and fail closed on incomplete SSE EOF.
-
-#### `runtime_model_registry.py` - *Runtime Model Registry for Dynamic Zero-Downtime Hot-Swapping.*
-- **Path**: [`src/monika/infrastructure/providers/runtime_model_registry.py`](src/monika/infrastructure/providers/runtime_model_registry.py)
-- **Classes**:
-  - `class RuntimeModelRegistry`: Thread-safe registry for runtime dynamic model overrides per task role.
-    - `__init__()`
-    - `get_instance() -> 'RuntimeModelRegistry'`
-    - `reset() -> None`
-    - `set_role_model(task_role: str, model_name: str, slot: str) -> None` - *Dynamically override the model for a specific task role and slot.*
-    - `get_role_model(task_role: str, slot: str) -> Optional[str]` - *Get the active runtime override for a role slot, if any.*
-    - `clear_overrides(task_role: Optional[str]) -> None` - *Reset runtime overrides to defaults defined in settings.yaml.*
-    - `get_all_overrides() -> Dict[str, Dict[str, str]]`
-- **Top-Level Functions**:
-  - `get_candidate_models(settings: Optional[dict[str, Any]], tier: Optional[str]) -> list[str]`: Return active candidate models for benchmark by tier or settings.yaml.
-  - `get_tier_models(tier_name: str, settings: Optional[dict[str, Any]]) -> list[str]`: Return candidate models for a specific benchmark tier.
-  - `get_router_matrix(settings: Optional[dict[str, Any]]) -> dict[str, list[str]]`: Return router matrix comparing the same model across direct/openrouter/9router.
-  - `make_role_config(max_tokens: int, max_tool_turns: int, temperature: float, ...) -> dict[str, Any]`: Generic benchmark role_config accepted by create_client().
 
 #### `schema_normalizer.py` - *Universal Tool Schema Normalizer for LLM Providers.*
 - **Path**: [`src/monika/infrastructure/providers/schema_normalizer.py`](src/monika/infrastructure/providers/schema_normalizer.py)
@@ -19402,11 +19489,15 @@
   - `resolve_effective_role_params() -> EffectiveRoleParams`: Resolve canonical role thinking level, quantized budget, and single-pass effective max_tokens.
   - `validate_role_token_headroom(settings: Optional[Dict[str, Any]], default_min_output_reserve: int) -> Dict[str, Any]`: Validate task_roles token budgets against thinking_budget + min_output_reserve invariant.
 
-#### `lookup.py` - *Model capability lookup, prefix normalization, and Decision Model aliases.*
+#### `lookup.py` - *Dynamic model capability lookup, prefix normalization, and Decision Model aliases over UDMC.*
 - **Path**: [`src/monika/infrastructure/providers/capability_resolution/lookup.py`](src/monika/infrastructure/providers/capability_resolution/lookup.py)
+- **Classes**:
+  - `class ModelCapabilities`: Declarative capability flags for a model or family of models.
+    - `supports_tool_calling() -> bool` - *Backward/catalog alias for supports_tool_choice.*
+    - `supports_structured_outputs() -> bool` - *Plural alias matching startup_checks / catalog naming.*
 - **Top-Level Functions**:
-  - `normalize_decision_model_alias(model_name: str) -> str`: Normalize Decision Model aliases to canonical OpenRouter IDs across all layers.
-  - `get_model_capabilities(model_name: Optional[str]) -> ModelCapabilities`: Look up capabilities for a model with prefix/substring matching and graceful default fallback.
+  - `normalize_decision_model_alias(model_name: str) -> str`: Normalize Decision Model aliases via UDMC catalog + OpenRouter slug fallback.
+  - `get_model_capabilities(model_name: Optional[str]) -> ModelCapabilities`: Look up capabilities from UDMC catalog snapshot (`ModelCatalogStore`) with prefix/suffix
 
 ### Folder: `src/monika/infrastructure/providers/factory` <a id="folder-srcmonikainfrastructureprovidersfactory"></a>
 
@@ -19425,12 +19516,12 @@
   - `resolve_task_client_or_fallback(task_role: str, settings: Optional[dict], fallback: Any) -> Any`: Resolve dedicated client for `task_role` when `llm.task_roles` is configured, else return `fallback`.
   - `create_client(model_name: str, settings: dict, role_config: Optional[dict]) -> BaseLLMClient`
 
-#### `provider_resolver.py` - *Provider prefix parsing, compatibility checks, thinking-level & pricing resolution.*
+#### `provider_resolver.py` - *Provider prefix parsing, compatibility checks, thinking-level & pricing resolution via UDMC.*
 - **Path**: [`src/monika/infrastructure/providers/factory/provider_resolver.py`](src/monika/infrastructure/providers/factory/provider_resolver.py)
 - **Top-Level Functions**:
   - `split_provider_prefix(model_name: str) -> tuple[Optional[str], str]`: Split an explicit 'provider:model_name' or subscription 'provider/model_name' prefix.
   - `is_model_compatible_with_provider(model_name: str, provider_name: str, catalog: dict, ...) -> bool`: Check whether a model is compatible with a role-configured provider override.
-  - `resolve_provider(model_name: str, catalog: dict, providers_dict: dict, ...) -> str`: Resolve canonical provider identifier from model prefix, role overrides, catalog, or heuristics.
+  - `resolve_provider(model_name: str, catalog: dict, providers_dict: dict, ...) -> str`: Resolve canonical provider identifier from model prefix, role overrides, UDMC catalog, or heuristics.
   - `is_model_paid(model_name: str, catalog: dict, providers_dict: dict, ...) -> bool`: Determine whether a candidate model/slot is paid or free for budget gating.
   - `resolve_thinking_level(model_name: str, role_config: dict, provider_name: str, ...) -> str`: Resolve thinking level with multi-tier granular priority.
 
@@ -19467,7 +19558,7 @@
 #### `slot_selector.py` - *Candidate slot eligibility, credential/circuit verification, and client configuration.*
 - **Path**: [`src/monika/infrastructure/providers/failover/slot_selector.py`](src/monika/infrastructure/providers/failover/slot_selector.py)
 - **Top-Level Functions**:
-  - `sync_runtime_hot_models(wrapper: Any) -> None`: Apply hot-swapped primary and fallback models from RuntimeModelRegistry non-destructively.
+  - `sync_runtime_hot_models(wrapper: Any) -> None`: Apply hot-swapped primary and fallback models from UDMC ModelCatalogStore non-destructively.
   - `maybe_restore_primary(wrapper: Any) -> bool`: Check if primary provider cooldown has expired and restore it.
   - `resolve_candidate_models(wrapper: Any) -> list[tuple[str, str]]`
   - `apply_slot_cooldown_backoff(wrapper: Any, slot_name: str) -> None`
@@ -19602,7 +19693,7 @@
 - **Path**: [`src/monika/infrastructure/providers/openai/completion_flow.py`](src/monika/infrastructure/providers/openai/completion_flow.py)
 - **Top-Level Functions**:
   - `init_openai_provider_state(provider_obj: Any, model: str, api_key: Optional[str], ...) -> None`: Initialize API keys, base URLs, retry limits, and the AsyncOpenAI client.
-  - `resolve_direct_model_name(cls_name: str, model: str, target_prov: str) -> str`: Resolve OpenAI direct model alias when target provider is openai/codex.
+  - `resolve_direct_model_name(cls_name: str, model: str, target_prov: str) -> str`: Resolve OpenAI direct model alias via UDMC catalog when target provider is openai/codex.
   - `async create_chat_completion(provider_obj: Any, kwargs: dict[str, Any]) -> Any`: Attach session affinity headers and prompt cache keys, then dispatch completion.
   - `prepare_generation_inputs(provider_obj: Any, user_message: str, system_prompt: Any, ...) -> tuple[str, list[dict[str, Any]], float, int, dict[str, Any]]`: Build formatted messages, effective temperature/max_tokens, and usage context.
   - `async try_credit_clamp_retry(provider_obj: Any, exc: Exception, call_kwargs: dict[str, Any], ...) -> tuple[bool, Optional[str]]`: Handle OpenRouter 402 insufficient-credit / can-only-afford recovery retries.
@@ -19706,7 +19797,10 @@
   - `make_opencode_session_id() -> str`
   - `make_opencode_request_id() -> str`
   - `normalize_opencode_root(raw_url: str, plan: str) -> str`: Strip dialect-specific suffixes to obtain the OpenCode root URL.
-  - `resolve_opencode_model(model: str) -> tuple[str, OpenCodeModelSpec]`: Strip prefixes, apply plan-aware aliases, and return ``(wire_model, spec)``.
+  - `model_spec_to_opencode_spec(spec: ModelSpec) -> OpenCodeModelSpec`: Convert a UDMC ModelSpec into a wire-level OpenCodeModelSpec.
+  - `get_opencode_model_specs() -> dict[str, OpenCodeModelSpec]`: Return dynamic mapping of OpenCode wire model ID -> OpenCodeModelSpec from UDMC.
+  - `get_opencode_free_model_ids() -> frozenset[str]`: Return live free-tier OpenCode model IDs from UDMC.
+  - `resolve_opencode_model(model: str) -> tuple[str, OpenCodeModelSpec]`: Strip prefixes, apply plan-aware catalog aliases, and return ``(wire_model, spec)``.
   - `clamp_tool_choice(spec: OpenCodeModelSpec, tool_choice: Any, has_tools: bool) -> Any`: Clamp tool_choice against model spec supported modes.
   - `clamp_reasoning_effort(spec: OpenCodeModelSpec, default_thinking_level: Optional[str], thinking_level: Optional[str]) -> Optional[str]`: Clamp requested reasoning effort to the nearest mode supported by spec.
   - `extract_opencode_usage_metadata(usage_obj: Any, extra_obj: Any) -> dict[str, Any]`: Extract OpenCode v2 nested ``usage.opencode`` billing, allowance, and token breakdowns.
@@ -19734,9 +19828,6 @@
 
 #### `__init__.py` - *Modular OpenRouter provider package.*
 - **Path**: [`src/monika/infrastructure/providers/openrouter/__init__.py`](src/monika/infrastructure/providers/openrouter/__init__.py)
-
-#### `aliases.py` - *OpenRouter canonical model alias lookup table.*
-- **Path**: [`src/monika/infrastructure/providers/openrouter/aliases.py`](src/monika/infrastructure/providers/openrouter/aliases.py)
 
 #### `client.py` - *OpenRouterProvider implementation with multi-key rotation and shared failover execution.*
 - **Path**: [`src/monika/infrastructure/providers/openrouter/client.py`](src/monika/infrastructure/providers/openrouter/client.py)
@@ -20841,9 +20932,9 @@
 #### `config_models.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/config_models.py`](src/monika/interfaces/dashboard/routes/config_models.py)
 - **Top-Level Functions**:
-  - `async list_model_catalog(request: Request, container: ServiceContainer) -> ModelCatalogResponse`: List all configured LLM models in llm.model_catalog with active role usage.
-  - `async upsert_custom_model(payload: CustomModelCreateRequest, request: Request, container: ServiceContainer) -> Any`: Register or update a custom model entry in llm.model_catalog with live hot-reload.
-  - `async delete_custom_model(model_id: str, request: Request, container: ServiceContainer) -> Any`: Remove an unused model from llm.model_catalog (HTTP 409 if referenced by any active task role).
+  - `async list_model_catalog(request: Request, container: ServiceContainer) -> ModelCatalogResponse`: List all configured LLM models in UDMC catalog with active role usage.
+  - `async upsert_custom_model(payload: CustomModelCreateRequest, request: Request, container: ServiceContainer) -> Any`: Register or update a custom model entry in `models.yaml` with live hot-reload.
+  - `async delete_custom_model(model_id: str, request: Request, container: ServiceContainer) -> Any`: Remove an unused model from `models.yaml` (HTTP 409 if referenced by any active task role).
   - `async test_model_connection(payload: ModelTestRequest, request: Request, container: ServiceContainer) -> Any`: Run a short live connectivity & latency probe against a configured LLM model.
   - `async patch_task_role_config(role: str, payload: TaskRolePatchRequest, request: Request, ...) -> Any`: Update a single canonical LLM task role with headroom validation, hot-reload, and live WS broadcast.
 
@@ -21541,6 +21632,7 @@
     - `get_default_chat_agent(is_admin: bool, session_id: Optional[str]) -> Any`
     - `reset() -> None`
 - **Top-Level Functions**:
+  - `get_available_gateway_models() -> List[Dict[str, str]]`: Return dynamic virtual personas + active UDMC catalog models for /v1/models.
   - `async generate_live_sse_stream(request_id: str, model: str, token_queue: asyncio.Queue[Optional[str]]) -> AsyncGenerator[str, None]`: Emit Server-Sent Events (SSE) incrementally from live agent delta queue.
   - `async generate_stream_chunks(request_id: str, model: str, text_chunks: List[str]) -> AsyncGenerator[str, None]`: Emit Server-Sent Events (SSE) in OpenAI streaming format.
   - `set_agent_runner(runner: Optional[Callable[[str, str, Dict[str, Any]], Awaitable[str]]]) -> None`: Inject a custom agent execution pipeline or mock runner.
@@ -21555,7 +21647,7 @@
   - `class ChatCompletionRequest(BaseModel)`
 - **Top-Level Functions**:
   - `async health_check()`: Health check endpoint.
-  - `async list_models()`: List available models.
+  - `async list_models()`: List dynamically available virtual + UDMC catalog models.
   - `async chat_completions(req: ChatCompletionRequest, request: Request)`: OpenAI-compatible Chat Completions endpoint supporting JSON and SSE streaming.
   - `async tradingview_webhook(request: Request)`: TradingView webhook ingress with raw-body HMAC signature, timestamp & nonce checks.
   - `async general_webhook_ingress(request: Request)`: General purpose webhook ingress endpoint for external integrations.

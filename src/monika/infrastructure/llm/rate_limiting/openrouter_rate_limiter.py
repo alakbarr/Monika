@@ -57,17 +57,43 @@ def get_all_keys() -> list[str]:
 
 
 def is_free_tier_model(model: str) -> bool:
-    """Mendeteksi apakah model merupakan varian free-tier OpenRouter."""
+    """Mendeteksi apakah model merupakan varian free-tier OpenRouter berbasis UDMC + pola ':free'."""
     if not model:
         return False
     m = model.lower()
-    if m.endswith(":free"):
+    if m.endswith(":free") or ":free" in m:
         return True
-    if m in ("ox-alpha", "0x-alpha", "stealth/ox-alpha", "openrouter/free", "openrouter-free"):
+    if m in ("ox-alpha", "0x-alpha", "stealth/ox-alpha", "openrouter/free", "openrouter-free") or "ox-alpha" in m:
         return True
-    if "ox-alpha" in m or ":free" in m:
-        return True
+    try:
+        from monika.core.models.resolver import resolve_model_entry
+        from monika.core.models.store import ModelCatalogStore
+
+        snap = ModelCatalogStore.get_instance().get_snapshot()
+        _, spec = resolve_model_entry(model, snap, provider_hint="openrouter")
+        if spec is not None and (spec.provider == "openrouter" or "openrouter" in spec.provider_wire_models):
+            return bool(spec.pricing.is_free)
+    except (OSError, ValueError, RuntimeError) as exc:
+        logger.debug("Optional UDMC OpenRouter pricing lookup skipped: %s", exc)
     return False
+
+
+def _resolve_openrouter_quota_per_key(model: str, is_free: bool) -> dict[str, int]:
+    base = dict(DEFAULT_FREE_QUOTA_PER_KEY if is_free else DEFAULT_PAID_QUOTA_PER_KEY)
+    try:
+        from monika.core.models.resolver import resolve_model_entry
+        from monika.core.models.store import ModelCatalogStore
+
+        snap = ModelCatalogStore.get_instance().get_snapshot()
+        _, spec = resolve_model_entry(model, snap, provider_hint="openrouter")
+        if spec is not None and spec.rate_limits is not None:
+            for k in ("rpm", "rpd"):
+                val = getattr(spec.rate_limits, k, None)
+                if isinstance(val, (int, float)) and not isinstance(val, bool) and int(val) > 0:
+                    base[k] = int(val)
+    except (OSError, ValueError, RuntimeError) as exc:
+        logger.debug("Optional UDMC OpenRouter rate_limits lookup skipped: %s", exc)
+    return base
 
 
 # Default limits per key on OpenRouter (RPM 20, RPD 200 for free; RPM 100, RPD 10000 for paid)
@@ -178,7 +204,7 @@ class OpenRouterRateLimiter:
     async def try_acquire(self, model: str, api_key: Optional[str] = None) -> bool:
         self._ensure_loaded()
         is_free = is_free_tier_model(model)
-        quota = DEFAULT_FREE_QUOTA_PER_KEY if is_free else DEFAULT_PAID_QUOTA_PER_KEY
+        quota = _resolve_openrouter_quota_per_key(model, is_free)
         max_rpm = quota.get("rpm", 20 if is_free else 100)
         max_rpd = quota.get("rpd", 200 if is_free else 10000)
         today = time.strftime("%Y-%m-%d", time.gmtime())
@@ -221,7 +247,7 @@ class OpenRouterRateLimiter:
     async def check_quota(self, model: str, api_key: Optional[str] = None) -> bool:
         self._ensure_loaded()
         is_free = is_free_tier_model(model)
-        quota = DEFAULT_FREE_QUOTA_PER_KEY if is_free else DEFAULT_PAID_QUOTA_PER_KEY
+        quota = _resolve_openrouter_quota_per_key(model, is_free)
         today = time.strftime("%Y-%m-%d", time.gmtime())
         key_tuple = (model, self._resolve_key_id(api_key))
         async with self._get_lock():
@@ -234,7 +260,7 @@ class OpenRouterRateLimiter:
     async def get_usage(self, model: str, api_key: Optional[str] = None) -> dict:
         self._ensure_loaded()
         is_free = is_free_tier_model(model)
-        quota = DEFAULT_FREE_QUOTA_PER_KEY if is_free else DEFAULT_PAID_QUOTA_PER_KEY
+        quota = _resolve_openrouter_quota_per_key(model, is_free)
         today = time.strftime("%Y-%m-%d", time.gmtime())
         key_tuple = (model, self._resolve_key_id(api_key))
         count = 0

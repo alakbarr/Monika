@@ -9,7 +9,8 @@ import pytest
 import yaml
 
 from monika.application.agent.chat.coordinator import ChatAgent
-from monika.core.config.schemas import CustomModelSpec, LLMConfig
+from monika.core.config.schemas import LLMConfig
+from monika.core.models.schema import CapabilitiesSpec, ModelCatalogDocument, ModelSpec, ProviderSpec
 from monika.interfaces.dashboard.rbac import Role
 from monika.interfaces.dashboard.routes import config as config_mod
 from monika.interfaces.dashboard.routes import config_models as cm_mod
@@ -18,30 +19,41 @@ from monika.interfaces.dashboard.routes.ws import common as ws_common
 
 
 def _seed_settings_yaml(path: Path) -> Path:
+    models_path = path.parent / "models.yaml"
+    models_doc = ModelCatalogDocument(
+        schema_version=1,
+        providers={
+            "gemini": ProviderSpec(
+                id="gemini", display_name="Gemini", base_url="https://generativelanguage.googleapis.com/v1beta"
+            ),
+            "openai": ProviderSpec(id="openai", display_name="OpenAI", base_url="https://api.openai.com/v1"),
+        },
+        models={
+            "gemini-3.5-flash-lite": ModelSpec(
+                id="gemini-3.5-flash-lite",
+                provider="gemini",
+                wire_model="gemini-3.5-flash-lite",
+                cost_tier="free",
+                capabilities=CapabilitiesSpec(
+                    context_window=1_000_000, supports_tool_calling=True, supports_caching=True
+                ),
+            ),
+            "custom/unused-model": ModelSpec(
+                id="custom/unused-model",
+                provider="openai",
+                wire_model="gpt-custom",
+                capabilities=CapabilitiesSpec(context_window=128_000),
+                source="user",
+            ),
+            "custom/fb-single": ModelSpec(id="custom/fb-single", provider="openai", wire_model="custom/fb-single"),
+            "custom/fb-list": ModelSpec(id="custom/fb-list", provider="openai", wire_model="custom/fb-list"),
+            "custom/fbs": ModelSpec(id="custom/fbs", provider="openai", wire_model="custom/fbs"),
+        },
+    )
+    models_path.write_text(yaml.safe_dump(models_doc.model_dump(mode="json"), sort_keys=False), encoding="utf-8")
     data = {
+        "_config_version": 5,
         "llm": {
-            "providers": {
-                "gemini": {"enabled": True},
-                "openai": {"enabled": True},
-            },
-            "model_catalog": {
-                "gemini-3.5-flash-lite": {
-                    "provider": "gemini",
-                    "context_window": 1000000,
-                    "supports_tool_calling": True,
-                    "supports_caching": True,
-                    "cost_tier": "free",
-                },
-                "custom/unused-model": {
-                    "provider": "openai",
-                    "model_name": "gpt-custom",
-                    "context_window": 128000,
-                    "custom": True,
-                },
-                "custom/fb-single": {"provider": "openai"},
-                "custom/fb-list": {"provider": "openai"},
-                "custom/fbs": {"provider": "openai"},
-            },
             "task_roles": {
                 "chat_fast": {
                     "primary": "gemini-3.5-flash-lite",
@@ -57,7 +69,7 @@ def _seed_settings_yaml(path: Path) -> Path:
                     "thinking": "medium",
                 },
             },
-        }
+        },
     }
     path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
     return path
@@ -79,13 +91,20 @@ def _make_app(role: Role = Role.ADMIN, user_id: str = "dash_admin") -> FastAPI:
 
 
 def test_custom_model_spec_and_helpers() -> None:
-    cfg = LLMConfig(
-        model_catalog={
-            "custom/alpha": CustomModelSpec(provider="openai", context_window=64000, custom=True),
-        }
+    doc = ModelCatalogDocument(
+        providers={"openai": ProviderSpec(id="openai", display_name="OpenAI")},
+        models={
+            "custom/alpha": ModelSpec(
+                id="custom/alpha",
+                provider="openai",
+                wire_model="custom/alpha",
+                capabilities=CapabilitiesSpec(context_window=64000),
+                source="user",
+            )
+        },
     )
-    assert cfg.model_catalog is not None
-    assert cfg.model_catalog["custom/alpha"].provider == "openai"
+    assert LLMConfig().task_roles is None
+    assert doc.models["custom/alpha"].provider == "openai"
 
     assert cm_mod._extract_referenced_models("not-a-dict") == set()
     refs = cm_mod._extract_referenced_models(
@@ -229,10 +248,15 @@ def test_config_models_crud_and_live_task_role_patch(tmp_path: Path, monkeypatch
         assert res_headroom.status_code == 422
         assert res_headroom.json()["status"] == "headroom_error"
 
-        # PATCH /task-roles valid update via legacy alias + clearing optional field + live tier_models broadcast
+        # PATCH /task-roles valid update via legacy alias + clearing optional field + list/fallback + compatibility error
         res_patch = client.patch(
             "/api/v1/config/task-roles/chat_telegram",
-            json={"primary": "custom/my-fast-v2", "fallback_1": None, "temperature": 0.15},
+            json={
+                "primary": "custom/my-fast-v2",
+                "fallback_1": "custom/fb-single",
+                "fallbacks": ["custom/fbs"],
+                "temperature": 0.15,
+            },
         )
         assert res_patch.status_code == 200
         pdata = res_patch.json()
@@ -243,10 +267,36 @@ def test_config_models_crud_and_live_task_role_patch(tmp_path: Path, monkeypatch
         assert last_event_payload["tier_models"]["fast"] == "custom/my-fast-v2"
         assert "chat_fast" in last_event_payload["task_roles"]
 
-    # GET /models fallback when settings file does not exist on disk
+        assert (
+            client.patch(
+                "/api/v1/config/task-roles/chat_fast", json={"primary": "nonexistent/not-in-catalog"}
+            ).status_code
+            == 422
+        )
+
+    # _store_for_settings_path matching global store + POST/PATCH without existing settings.yaml + non-llm fallback
+    from monika.core.models.store import ModelCatalogStore
+
+    global_store = ModelCatalogStore.get_instance()
+    assert cm_mod._store_for_settings_path(global_store.resolve_active_path().parent / "settings.yaml") is global_store
+
     missing_path = tmp_path / "missing_settings.yaml"
     monkeypatch.setattr(config_mod, "_resolve_settings_path", lambda: str(missing_path))
     assert cm_mod._read_raw_yaml_sync(missing_path) == {}
+    with (
+        patch.object(cm_mod, "broadcast_live_event", AsyncMock()),
+        patch.object(cm_mod, "refresh_active_chat_agents_settings", MagicMock(return_value=0)),
+        patch.object(config_mod, "reload_runtime_components", MagicMock(return_value=True)),
+    ):
+        assert (
+            TestClient(app)
+            .post("/api/v1/config/models", json={"model_id": "custom/no-settings", "provider": "openai"})
+            .status_code
+            == 200
+        )
+    with patch.object(cm_mod, "resolve_container_dependency", return_value={"other": 1}):
+        res_nolim = TestClient(app).get("/api/v1/config/models")
+        assert res_nolim.status_code == 200
     with patch.object(
         cm_mod, "resolve_container_dependency", return_value={"llm": {"model_catalog": {"m": {}}, "providers": {}}}
     ):
@@ -254,11 +304,33 @@ def test_config_models_crud_and_live_task_role_patch(tmp_path: Path, monkeypatch
         assert res_fb.status_code == 200
         assert res_fb.json()["count"] == 1
     with patch.object(
-        cm_mod, "resolve_container_dependency", return_value={"llm": {"model_catalog": None, "providers": None}}
+        cm_mod, "resolve_container_dependency", return_value={"llm": {"model_catalog": "not-a-dict", "providers": None}}
     ):
         res_empty_cat = TestClient(app).get("/api/v1/config/models")
         assert res_empty_cat.status_code == 200
         assert res_empty_cat.json()["count"] == 0
+
+    # Patch temperature only (no model slot candidates) & global_store path alignment
+    (tmp_path / "global_cfg").mkdir(parents=True, exist_ok=True)
+    settings_path_global = _seed_settings_yaml(tmp_path / "global_cfg" / "settings.yaml")
+    models_path_global = settings_path_global.parent / "models.yaml"
+    models_path_global.write_text((tmp_path / "models.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    global_store.configure_paths(models_path=models_path_global)
+    monkeypatch.setattr(config_mod, "_resolve_settings_path", lambda: str(settings_path_global))
+    try:
+        with (
+            patch.object(cm_mod, "broadcast_live_event", AsyncMock()),
+            patch.object(cm_mod, "refresh_active_chat_agents_settings", MagicMock(return_value=0)),
+            patch.object(config_mod, "reload_runtime_components", MagicMock(return_value=True)),
+        ):
+            r_temp = TestClient(app).patch("/api/v1/config/task-roles/chat_fast", json={"temperature": 0.2})
+            assert r_temp.status_code == 200
+            r_global_slot = TestClient(app).patch(
+                "/api/v1/config/task-roles/chat_fast", json={"primary": "gemini-3.5-flash-lite"}
+            )
+            assert r_global_slot.status_code == 200
+    finally:
+        global_store.clear_path_overrides()
 
 
 def test_session_routes_crud_and_ownership_enforcement() -> None:

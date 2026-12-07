@@ -8,10 +8,14 @@ import re
 from typing import Any, Optional
 
 from monika.core.config.antigravity_spec import base_provider_name
-from monika.infrastructure.providers.base_provider import _flatten_system_prompt
+from monika.infrastructure.providers.base_provider import (
+    _flatten_system_prompt,
+    resolve_catalog_wire_model,
+    resolve_provider_runtime_config,
+    resolve_streaming_enabled,
+)
 from monika.infrastructure.providers.openai.reasoning import append_system_message
 from monika.infrastructure.providers.openai.stream_recovery import (
-    OPENAI_DIRECT_MODEL_ALIASES,
     logger,
     record_response_usage,
     validate_provider_base_url,
@@ -53,8 +57,7 @@ def init_openai_provider_state(
         dict(default_headers) if isinstance(default_headers, dict) and default_headers else None
     )
 
-    providers_map = (settings or {}).get("llm", {}).get("providers", {})
-    provider_cfg = providers_map.get(cfg_prov, {}) or (providers_map.get("openai", {}) if cfg_prov == "openai" else {})
+    provider_cfg = resolve_provider_runtime_config(settings, cfg_prov, "openai" if cfg_prov == "openai" else "")
     explicit_retries = kwargs.get("max_retries")
     provider_obj._configured_max_retries = (
         explicit_retries if explicit_retries is not None else provider_cfg.get("max_retries", 0)
@@ -85,10 +88,10 @@ def init_openai_provider_state(
 
 
 def resolve_direct_model_name(cls_name: str, model: str, target_prov: str) -> str:
-    """Resolve OpenAI direct model alias when target provider is openai/codex."""
+    """Resolve OpenAI direct model alias via UDMC catalog when target provider is openai/codex."""
     if cls_name in ("OpenAIProvider", "CodexProvider") and target_prov in ("openai", "codex"):
         clean_m = model[len("openai/") :] if model.lower().startswith("openai/") else model
-        return OPENAI_DIRECT_MODEL_ALIASES.get(clean_m.lower(), clean_m)
+        return resolve_catalog_wire_model("openai", clean_m, default_model=clean_m)
     return model
 
 
@@ -114,10 +117,7 @@ async def create_chat_completion(provider_obj: Any, kwargs: dict[str, Any]) -> A
         kwargs["prompt_cache_key"] = key_str[:64]
 
     cfg_prov_lookup = base_provider_name(str(provider_name))
-    provider_cfg = (provider_obj.settings or {}).get("llm", {}).get("providers", {}).get(cfg_prov_lookup, {}) or (
-        provider_obj.settings or {}
-    ).get("llm", {}).get(cfg_prov_lookup, {})
-    use_streaming = provider_cfg.get("streaming", {}).get("enabled", bool(provider_obj.settings))
+    use_streaming = resolve_streaming_enabled(provider_obj.settings, cfg_prov_lookup)
 
     if not use_streaming:
         return await provider_obj._call_chat_completions_with_recovery(kwargs)

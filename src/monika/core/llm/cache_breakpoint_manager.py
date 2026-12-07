@@ -304,39 +304,13 @@ This constitution establishes immutable operating standards for all participants
         settings: Optional[Dict[str, Any]] = None,
         model_name: Optional[str] = None,
     ) -> bool:
-        """Return True when model_catalog marks model_name as cost_tier == 'free' (no paid KV-cache ROI)."""
-        if not settings or not model_name:
+        """Return True when UDMC catalog marks model_name as free-tier / zero-ROI for paid KV-cache padding."""
+        if not settings or not model_name or not str(model_name).strip():
             return False
-        llm_cfg = (
-            settings.get("llm")
-            if (isinstance(settings, dict) or hasattr(settings, "get"))
-            else getattr(settings, "llm", None)
-        )
-        if llm_cfg is None:
-            return False
-        catalog = (
-            llm_cfg.get("model_catalog")
-            if (isinstance(llm_cfg, dict) or hasattr(llm_cfg, "get"))
-            else getattr(llm_cfg, "model_catalog", None)
-        )
-        if not isinstance(catalog, dict):
-            return False
-        mod_clean = str(model_name).strip()
-        entry = catalog.get(mod_clean)
-        if entry is None:
-            mod_low = mod_clean.lower()
-            for k, v in catalog.items():
-                if isinstance(k, str) and k.lower() == mod_low:
-                    entry = v
-                    break
-        if entry is None:
-            return False
-        cost_tier = (
-            entry.get("cost_tier")
-            if (isinstance(entry, dict) or hasattr(entry, "get"))
-            else getattr(entry, "cost_tier", None)
-        )
-        return isinstance(cost_tier, str) and cost_tier.strip().lower() == "free"
+        from monika.core.models.resolver import resolve_cache_config
+
+        _, _, _, is_zero_roi = resolve_cache_config(str(model_name).strip())
+        return bool(is_zero_roi)
 
     @classmethod
     def should_inject_anchor(

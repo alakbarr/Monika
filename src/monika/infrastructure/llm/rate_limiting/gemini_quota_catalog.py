@@ -116,9 +116,15 @@ def canonical_gemini_model_name(model_name: str) -> str:
                 changed = True
     if m.endswith("-high"):
         m = m[:-5]
-    from monika.infrastructure.providers.gemini_protocol import GEMINI_MODEL_ALIASES
+    try:
+        from monika.core.models.resolver import resolve_wire_model
+        from monika.core.models.store import ModelCatalogStore
 
-    return GEMINI_MODEL_ALIASES.get(m, m)
+        snap = ModelCatalogStore.get_instance().get_snapshot()
+        resolved = resolve_wire_model("gemini", m, snap)
+        return resolved or m
+    except OSError, ValueError, RuntimeError:
+        return m
 
 
 def _read_secret_or_env(var_name: str) -> str:
@@ -270,9 +276,60 @@ def get_quota_for_model(
     return {"rpd": q.rpd * mult, "rpm": q.rpm * mult}
 
 
+def _sync_gemini_rl_from_dict(rl_cfg: dict[str, Any]) -> None:
+    for wait_key in (
+        "hot_path_max_wait_seconds",
+        "interactive_max_wait_seconds",
+        "normal_max_wait_seconds",
+    ):
+        if wait_key in rl_cfg and rl_cfg[wait_key] is not None:
+            _PROVIDER_RATE_CONFIG[wait_key] = max(0.0, float(rl_cfg[wait_key]))
+    if "max_concurrent_per_key" in rl_cfg and rl_cfg["max_concurrent_per_key"] is not None:
+        _PROVIDER_RATE_CONFIG["max_concurrent_per_key"] = float(max(1, int(rl_cfg["max_concurrent_per_key"])))
+    if "tpm_safety_factor" in rl_cfg and rl_cfg["tpm_safety_factor"] is not None:
+        sf = float(rl_cfg["tpm_safety_factor"])
+        _PROVIDER_RATE_CONFIG["tpm_safety_factor"] = min(1.0, max(0.5, sf))
+    if "window_seconds" in rl_cfg and rl_cfg["window_seconds"] is not None:
+        ws = float(rl_cfg["window_seconds"])
+        _PROVIDER_RATE_CONFIG["window_seconds"] = min(120.0, max(60.0, ws))
+    if "rpd_alert_threshold_pct" in rl_cfg and rl_cfg["rpd_alert_threshold_pct"] is not None:
+        rpd_pct = float(rl_cfg["rpd_alert_threshold_pct"])
+        _PROVIDER_RATE_CONFIG["rpd_alert_threshold_pct"] = min(100.0, max(0.0, rpd_pct))
+
+
+def _record_catalog_quota(canon_key: str, rl: dict[str, Any]) -> None:
+    parsed_rl: dict[str, int | float] = {}
+    for field in ("rpm", "tpm", "rpd", "max_concurrent_per_key"):
+        val = rl.get(field)
+        if isinstance(val, (int, float)) and not isinstance(val, bool) and int(val) > 0:
+            parsed_rl[field] = int(val)
+    iv_val = rl.get("min_dispatch_interval_seconds")
+    if isinstance(iv_val, (int, float)) and not isinstance(iv_val, bool):
+        iv_f = float(iv_val)
+        if math.isfinite(iv_f) and iv_f >= 0.0:
+            parsed_rl["min_dispatch_interval_seconds"] = min(10.0, iv_f)
+    if parsed_rl:
+        _CATALOG_MODEL_QUOTAS[canon_key] = parsed_rl
+
+
 def configure_from_settings(settings: dict[str, Any]) -> None:
-    """Load per-key Gemini quotas, model_catalog overrides, and wait budgets from settings."""
+    """Load per-key Gemini quotas, UDMC rate_limits, and wait budgets from catalog and settings."""
     with _STATE_LOCK:
+        try:
+            from monika.core.models.store import ModelCatalogStore
+
+            snap = ModelCatalogStore.get_instance().get_snapshot()
+            gem_prov = snap.provider_index.get("gemini")
+            if gem_prov is not None and gem_prov.rate_limits is not None:
+                _sync_gemini_rl_from_dict(gem_prov.rate_limits.model_dump(exclude_none=True))
+            for mid, mspec in snap.document.models.items():
+                if mspec.provider == "gemini" and mspec.rate_limits is not None:
+                    rl_dict = mspec.rate_limits.model_dump(exclude_none=True)
+                    if rl_dict:
+                        _record_catalog_quota(canonical_gemini_model_name(mid).lower(), rl_dict)
+        except (OSError, ValueError, RuntimeError) as exc:
+            logger.debug("Optional UDMC Gemini rate-limit load skipped: %s", exc)
+
         llm_cfg = (settings or {}).get("llm", {})
         if not isinstance(llm_cfg, dict):
             llm_cfg = {}
@@ -287,23 +344,10 @@ def configure_from_settings(settings: dict[str, Any]) -> None:
                 rl = entry.get("rate_limits")
                 if not isinstance(rl, dict):
                     continue
-                parsed_rl: dict[str, int | float] = {}
-                for field in ("rpm", "tpm", "rpd", "max_concurrent_per_key"):
-                    val = rl.get(field)
-                    if isinstance(val, (int, float)) and not isinstance(val, bool) and int(val) > 0:
-                        parsed_rl[field] = int(val)
-                iv_val = rl.get("min_dispatch_interval_seconds")
-                if isinstance(iv_val, (int, float)) and not isinstance(iv_val, bool):
-                    iv_f = float(iv_val)
-                    if math.isfinite(iv_f) and iv_f >= 0.0:
-                        parsed_rl["min_dispatch_interval_seconds"] = min(10.0, iv_f)
-                if parsed_rl:
-                    canon_key = canonical_gemini_model_name(str(entry_key)).lower()
-                    _CATALOG_MODEL_QUOTAS[canon_key] = dict(parsed_rl)
-                    raw_mname = entry.get("model_name")
-                    if isinstance(raw_mname, str) and raw_mname.strip():
-                        canon_alias = canonical_gemini_model_name(raw_mname).lower()
-                        _CATALOG_MODEL_QUOTAS[canon_alias] = dict(parsed_rl)
+                _record_catalog_quota(canonical_gemini_model_name(str(entry_key)).lower(), rl)
+                raw_mname = entry.get("model_name")
+                if isinstance(raw_mname, str) and raw_mname.strip():
+                    _record_catalog_quota(canonical_gemini_model_name(raw_mname).lower(), rl)
 
         gemini_cfg = (settings or {}).get("gemini", {}) or llm_cfg.get("providers", {}).get("gemini", {})
         if isinstance(gemini_cfg, dict):
@@ -320,26 +364,7 @@ def configure_from_settings(settings: dict[str, Any]) -> None:
 
             rl_cfg = gemini_cfg.get("rate_limits") or gemini_cfg.get("rate_limiting") or {}
             if isinstance(rl_cfg, dict):
-                for wait_key in (
-                    "hot_path_max_wait_seconds",
-                    "interactive_max_wait_seconds",
-                    "normal_max_wait_seconds",
-                ):
-                    if wait_key in rl_cfg and rl_cfg[wait_key] is not None:
-                        _PROVIDER_RATE_CONFIG[wait_key] = max(0.0, float(rl_cfg[wait_key]))
-                if "max_concurrent_per_key" in rl_cfg and rl_cfg["max_concurrent_per_key"] is not None:
-                    _PROVIDER_RATE_CONFIG["max_concurrent_per_key"] = float(
-                        max(1, int(rl_cfg["max_concurrent_per_key"]))
-                    )
-                if "tpm_safety_factor" in rl_cfg and rl_cfg["tpm_safety_factor"] is not None:
-                    sf = float(rl_cfg["tpm_safety_factor"])
-                    _PROVIDER_RATE_CONFIG["tpm_safety_factor"] = min(1.0, max(0.5, sf))
-                if "window_seconds" in rl_cfg and rl_cfg["window_seconds"] is not None:
-                    ws = float(rl_cfg["window_seconds"])
-                    _PROVIDER_RATE_CONFIG["window_seconds"] = min(120.0, max(60.0, ws))
-                if "rpd_alert_threshold_pct" in rl_cfg and rl_cfg["rpd_alert_threshold_pct"] is not None:
-                    rpd_pct = float(rl_cfg["rpd_alert_threshold_pct"])
-                    _PROVIDER_RATE_CONFIG["rpd_alert_threshold_pct"] = min(100.0, max(0.0, rpd_pct))
+                _sync_gemini_rl_from_dict(rl_cfg)
 
 
 def _resolve_quota_cfg(canon: str, per_key: bool, quota_fn: Any = None) -> dict[str, int]:

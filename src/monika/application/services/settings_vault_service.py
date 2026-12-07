@@ -21,6 +21,7 @@ from monika.application.bootstrap import resolve_port
 from monika.application.services.cookie_vault_service import as_int, as_str_list, resolve_settings_ops
 from monika.application.services.model_catalog_service import ModelCatalogService
 from monika.core.config.atomic_writer import AtomicConfigWriter
+from monika.core.config.catalog_materializer import materialize_models_catalog
 from monika.core.config.env_file_manager import EnvFileManager
 from monika.core.config.file_lock import config_file_lock
 from monika.core.config.schemas import McpServerConfig, TradingAgentConfig
@@ -30,7 +31,8 @@ from monika.core.config.security import (
     validate_env_mutation,
 )
 from monika.core.config.settings import load_settings
-from monika.core.models.store import ModelCatalogStore
+from monika.core.models.schema import ModelCatalogDocument
+from monika.core.models.store import ModelCatalogLoadError, ModelCatalogStore, parse_catalog_document_cached
 from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort
 from monika.domain.ports.settings_vault_port import SettingsRuntimeOpsPort
 
@@ -75,6 +77,12 @@ def _read_yaml_dict(settings_path: Path) -> Dict[str, Any]:
     with open(settings_path, "r", encoding="utf-8") as fh:
         loaded = yaml.safe_load(fh)
     return loaded if isinstance(loaded, dict) else {}
+
+
+def _read_and_materialize_yaml_sync(settings_path: Path) -> Dict[str, Any]:
+    if settings_path.is_file():
+        materialize_models_catalog(settings_path)
+    return _read_yaml_dict(settings_path)
 
 
 def _write_and_reload_yaml(settings_path: Path, merged: Dict[str, Any]) -> Dict[str, Any]:
@@ -146,7 +154,13 @@ class SettingsVaultService:
         )
 
     @classmethod
-    def _extract_budget_view(cls, settings: Mapping[str, Any], live_status: Dict[str, Any]) -> Dict[str, Any]:
+    def _extract_budget_view(
+        cls,
+        settings: Mapping[str, Any],
+        live_status: Dict[str, Any],
+        *,
+        settings_path: Optional[Path | str] = None,
+    ) -> Dict[str, Any]:
         cost_cfg = settings.get("cost_tracking", {}) if isinstance(settings.get("cost_tracking"), dict) else {}
         llm_cfg = settings.get("llm", {}) if isinstance(settings.get("llm"), dict) else {}
         cycle_cfg = llm_cfg.get("cycle_budget", {}) if isinstance(llm_cfg.get("cycle_budget"), dict) else {}
@@ -164,7 +178,7 @@ class SettingsVaultService:
                 }
 
         provider_limits: Dict[str, Dict[str, Any]] = {}
-        catalog_doc = ModelCatalogStore.get_instance().get_snapshot().document
+        catalog_doc = cls._resolve_catalog_doc(settings_path)
         for pid, pspec in sorted(catalog_doc.providers.items()):
             rl_dump = pspec.rate_limits.model_dump(mode="python", exclude_none=True) if pspec.rate_limits else {}
             entry: Dict[str, Any] = {"provider": pid, "enabled": pspec.enabled}
@@ -217,7 +231,7 @@ class SettingsVaultService:
     ) -> Dict[str, Any]:
         settings = await load_effective_settings(settings_path, fallback_settings)
         live_status = await cls._ops(runtime_ops).get_budget_status(settings=settings)
-        return cls._extract_budget_view(settings, live_status)
+        return cls._extract_budget_view(settings, live_status, settings_path=settings_path)
 
     @classmethod
     async def update_budget_and_limits(
@@ -231,7 +245,7 @@ class SettingsVaultService:
     ) -> tuple[Dict[str, Any], Dict[str, Any], bool]:
         target_path = Path(str(settings_path))
         async with config_file_lock(target_path.parent):
-            existing = await asyncio.to_thread(_read_yaml_dict, target_path)
+            existing = await asyncio.to_thread(_read_and_materialize_yaml_sync, target_path)
             merged = copy.deepcopy(existing)
             cost_sec = merged.setdefault("cost_tracking", {})
             llm_sec = merged.setdefault("llm", {})
@@ -270,20 +284,6 @@ class SettingsVaultService:
                 await ModelCatalogService.update_provider_rate_limits(
                     patch["provider_rate_limits"], settings_path=target_path
                 )
-                providers_sec = llm_sec.setdefault("providers", {})
-                for prov_name, prov_patch in patch["provider_rate_limits"].items():
-                    if not isinstance(prov_patch, dict):
-                        continue
-                    prov_entry = dict(providers_sec.get(prov_name) or {})
-                    if "enabled" in prov_patch and prov_patch["enabled"] is not None:
-                        prov_entry["enabled"] = bool(prov_patch["enabled"])
-                    rl_entry = dict(prov_entry.get("rate_limits") or {})
-                    for key in _PROVIDER_RATE_LIMIT_KEYS:
-                        if key in prov_patch and prov_patch[key] is not None:
-                            rl_entry[key] = prov_patch[key]
-                    if rl_entry:
-                        prov_entry["rate_limits"] = rl_entry
-                    providers_sec[prov_name] = prov_entry
 
             updated = await asyncio.to_thread(_write_and_reload_yaml, target_path, merged)
             ModelCatalogStore.get_instance().bump_settings_version()
@@ -293,7 +293,7 @@ class SettingsVaultService:
             op_store.invalidate_cost_tracker_cache()
 
         live_status = await cls._ops(runtime_ops).get_budget_status(settings=updated)
-        return cls._extract_budget_view(updated, live_status), updated, reloaded
+        return cls._extract_budget_view(updated, live_status, settings_path=target_path), updated, reloaded
 
     @classmethod
     async def clear_budget_pause(
@@ -459,7 +459,7 @@ class SettingsVaultService:
         target_path = Path(str(settings_path))
         ops = cls._ops(runtime_ops)
         async with config_file_lock(target_path.parent):
-            existing = await asyncio.to_thread(_read_yaml_dict, target_path)
+            existing = await asyncio.to_thread(_read_and_materialize_yaml_sync, target_path)
             merged = copy.deepcopy(existing)
             mcp_sec = merged.setdefault("mcp", {})
             client_sec = mcp_sec.setdefault("client", {})
@@ -491,7 +491,7 @@ class SettingsVaultService:
         target_path = Path(str(settings_path))
         ops = cls._ops(runtime_ops)
         async with config_file_lock(target_path.parent):
-            existing = await asyncio.to_thread(_read_yaml_dict, target_path)
+            existing = await asyncio.to_thread(_read_and_materialize_yaml_sync, target_path)
             servers_sec = existing.get("mcp", {}).get("client", {}).get("servers", {})
             if not isinstance(servers_sec, dict) or clean_name not in servers_sec:
                 raise KeyError(clean_name)
@@ -528,10 +528,26 @@ class SettingsVaultService:
         )
 
     @classmethod
-    def get_allowed_credential_keys(cls, settings: Optional[Mapping[str, Any]]) -> Dict[str, str]:
+    def _resolve_catalog_doc(cls, settings_path: Optional[Path | str] = None) -> ModelCatalogDocument:
+        if settings_path is not None:
+            models_file = Path(str(settings_path)).parent / "models.yaml"
+            if models_file.is_file():
+                try:
+                    return parse_catalog_document_cached(models_file)
+                except (OSError, ModelCatalogLoadError, ValueError, yaml.YAMLError) as exc:
+                    logger.debug("Falling back from sibling models.yaml '%s': %s", models_file, exc)
+        return ModelCatalogStore.get_instance().get_snapshot().document
+
+    @classmethod
+    def get_allowed_credential_keys(
+        cls,
+        settings: Optional[Mapping[str, Any]],
+        *,
+        settings_path: Optional[Path | str] = None,
+    ) -> Dict[str, str]:
         allowed: Dict[str, str] = {key: _categorize_env_key(key) for key in sorted(MUTABLE_CREDENTIAL_ENV_KEYS)}
         candidate_keys: list[str] = []
-        catalog_doc = ModelCatalogStore.get_instance().get_snapshot().document
+        catalog_doc = cls._resolve_catalog_doc(settings_path)
         for pspec in catalog_doc.providers.values():
             if pspec.api_key_env:
                 candidate_keys.append(pspec.api_key_env)
@@ -566,7 +582,7 @@ class SettingsVaultService:
         env_path: Optional[str] = None,
     ) -> Dict[str, Any]:
         settings = await load_effective_settings(settings_path, fallback_settings)
-        allowed = cls.get_allowed_credential_keys(settings)
+        allowed = cls.get_allowed_credential_keys(settings, settings_path=settings_path)
         statuses = EnvFileManager.get_masked_key_statuses(sorted(allowed.keys()), env_path=env_path)
         items = [
             {
@@ -591,7 +607,7 @@ class SettingsVaultService:
         runtime_ops: Optional[SettingsRuntimeOpsPort] = None,
     ) -> Dict[str, Any]:
         settings = await load_effective_settings(settings_path, fallback_settings)
-        allowed = cls.get_allowed_credential_keys(settings)
+        allowed = cls.get_allowed_credential_keys(settings, settings_path=settings_path)
         updates: Dict[str, str] = {}
         for raw_key, raw_val in entries.items():
             key = str(raw_key).strip()
@@ -639,7 +655,7 @@ class SettingsVaultService:
     ) -> Dict[str, Any]:
         clean_key = key.strip()
         settings = await load_effective_settings(settings_path, fallback_settings)
-        allowed = cls.get_allowed_credential_keys(settings)
+        allowed = cls.get_allowed_credential_keys(settings, settings_path=settings_path)
         if clean_key not in allowed:
             raise ValueError(f"Credential key '{clean_key}' is not in the mutable credential allowlist.")
         validate_env_mutation(clean_key)

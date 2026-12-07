@@ -13,30 +13,10 @@ from typing import Any, ClassVar, Optional
 from monika.core.security.log_redactor import mask_credential
 from monika.infrastructure.llm.rate_limiting.groq_rate_limiter import GroqRateLimiter, get_api_keys
 from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError, RateLimitError
+from monika.infrastructure.providers.base_provider import resolve_catalog_wire_model, resolve_provider_runtime_config
 from monika.infrastructure.providers.openai_provider import OpenAIProvider, validate_provider_base_url
 
 logger = logging.getLogger(__name__)
-
-# NOTE: These aliases map settings.yaml names to Groq API model IDs.
-# Validated at startup via run_startup_checks() in main.py.
-# If Groq changes model IDs, update here and re-verify.
-GROQ_MODEL_ALIASES = {
-    # Active production models on Groq
-    "groq-gpt-oss-120b": "openai/gpt-oss-120b",
-    "groq-gpt-oss-20b": "openai/gpt-oss-20b",
-    "groq-qwen3.8-27b": "qwen/qwen3.8-27b",
-    "qwen3.8-27b": "qwen/qwen3.8-27b",
-    # Backward compatibility / decommissioned model redirects (prevent 404s)
-    "groq-compound": "qwen/qwen3.8-27b",
-    "groq-compound-mini": "qwen/qwen3.8-27b",
-    "groq/compound": "qwen/qwen3.8-27b",
-    "groq/compound-mini": "qwen/qwen3.8-27b",
-    "groq-qwen3.6-27b": "qwen/qwen3.8-27b",
-    "qwen3.6-27b": "qwen/qwen3.8-27b",
-    "qwen/qwen3.6-27b": "qwen/qwen3.8-27b",
-    # Audio transcription models
-    "whisper-large-v3": "whisper-large-v3",
-}
 
 _groq_limiter = GroqRateLimiter()
 
@@ -64,7 +44,7 @@ class GroqProvider(OpenAIProvider):
         thinking_level: str = "none",
         **kwargs,
     ):
-        actual_model = GROQ_MODEL_ALIASES.get(model, model)
+        actual_model = resolve_catalog_wire_model("groq", model, default_model=model)
         self._api_keys = [api_key] if api_key else get_api_keys()
         initial_key = self._api_keys[0] if self._api_keys else None
         super().__init__(
@@ -134,7 +114,7 @@ class GroqProvider(OpenAIProvider):
             try:
                 from openai import AsyncOpenAI
 
-                groq_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get("groq", {})
+                groq_cfg = resolve_provider_runtime_config(self.settings, "groq")
                 timeout = float(groq_cfg.get("timeout_seconds", 360.0))
                 explicit_retries = self.kwargs.get("max_retries")
                 max_retries = int(explicit_retries if explicit_retries is not None else groq_cfg.get("max_retries", 0))

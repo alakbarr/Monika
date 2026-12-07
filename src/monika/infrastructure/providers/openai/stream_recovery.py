@@ -25,19 +25,6 @@ _BLOCKED_METADATA_HOSTS: frozenset[str] = frozenset(
     {"169.254.169.254", "169.254.170.2", "metadata.google.internal", "100.100.100.200", "fd00:ec2::254"}
 )
 
-OPENAI_DIRECT_MODEL_ALIASES: dict[str, str] = {
-    "gpt-6-luna-xhigh": "gpt-6-luna",
-    "gpt-6-luna-max": "gpt-6-luna",
-    "gpt-6-luna-decision": "gpt-6-luna",
-    "gpt-5.6-luna-xhigh": "gpt-5.6-luna",
-    "gpt-5.6-luna-max": "gpt-5.6-luna",
-    "gpt-5.6-sol-high": "gpt-5.6-sol",
-    "gpt-5.6-sol-medium": "gpt-5.6-sol",
-    "gpt-sol-6.1": "gpt-6.1-sol",
-    "gpt-sol-6": "gpt-6-sol",
-    "gpt-sol-5.6": "gpt-5.6-sol",
-}
-
 
 def validate_provider_base_url(raw_url: str) -> str:
     """Validate LLM provider base URL against unsafe schemes, metadata endpoints, and cleartext public HTTP."""
@@ -70,15 +57,16 @@ def validate_provider_base_url(raw_url: str) -> str:
 
 def build_stream_config(settings: Optional[dict[str, Any]], provider_name: str) -> StreamConfig:
     """Build StreamConfig defaults tailored to provider settings."""
-    llm_cfg = (settings or {}).get("llm", {})
-    provider_cfg = llm_cfg.get(provider_name, {}) or llm_cfg.get("providers", {}).get(provider_name, {})
-    stream_cfg = provider_cfg.get("streaming", {})
+    from monika.infrastructure.providers.base_provider import resolve_provider_stream_config
+
     default_idle = 30.0 if provider_name == "groq" else 120.0
     default_first = 60.0 if provider_name == "groq" else 300.0
-    return StreamConfig(
-        idle_timeout=float(stream_cfg.get("idle_timeout_seconds", default_idle)),
-        safety_timeout=float(stream_cfg.get("safety_timeout_seconds", 1200.0)),
-        first_chunk_timeout=float(stream_cfg.get("first_chunk_timeout_seconds", default_first)),
+    return resolve_provider_stream_config(
+        settings,
+        provider_name,
+        default_idle=default_idle,
+        default_first=default_first,
+        default_safety=1200.0,
     )
 
 
@@ -374,7 +362,6 @@ async def record_response_usage(
 
 
 __all__ = [
-    "OPENAI_DIRECT_MODEL_ALIASES",
     "_BLOCKED_METADATA_HOSTS",
     "build_stream_config",
     "call_chat_completions_with_recovery",

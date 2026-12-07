@@ -11,21 +11,43 @@ from monika.infrastructure.providers.circuit_breaker import EndpointBlackhole, P
 from monika.infrastructure.providers.failover.cooldown_state import proxy_logger as logger
 
 
+def _sync_role_cooldown_model(wrapper: Any, slot_name: str, model: str) -> None:
+    """Clear slot cooldown if the slot now serves a different model after hot-swap/reload."""
+    cd_models = getattr(wrapper, "_slot_cooldown_models", None)
+    if not isinstance(cd_models, dict):
+        return
+    prev_model = cd_models.get(slot_name)
+    if prev_model and prev_model != model:
+        wrapper._slot_cooldowns.pop(slot_name, None)
+        wrapper._slot_backoff_count.pop(slot_name, None)
+        reasons = getattr(wrapper, "_slot_cooldown_reasons", None)
+        if isinstance(reasons, dict):
+            reasons.pop(slot_name, None)
+        cd_models.pop(slot_name, None)
+        if slot_name == "primary":
+            wrapper._primary_cooldown_until = None
+
+
 def sync_runtime_hot_models(wrapper: Any) -> None:
-    """Apply hot-swapped primary and fallback models from RuntimeModelRegistry non-destructively."""
+    """Apply hot-swapped primary and fallback models from UDMC ModelCatalogStore non-destructively."""
+    from monika.core.models.store import ModelCatalogStore
+
     base_primary = getattr(wrapper, "_base_primary", wrapper.primary)
     base_fallbacks = list(getattr(wrapper, "_base_fallbacks", wrapper.fallbacks))
     try:
-        from monika.infrastructure.providers.runtime_model_registry import RuntimeModelRegistry
+        store = ModelCatalogStore.get_instance()
+        hot_primary = store.get_role_model(wrapper.task_role, "primary")
 
-        registry = RuntimeModelRegistry.get_instance()
-        hot_primary = registry.get_role_model(wrapper.task_role, "primary")
         wrapper.primary = hot_primary or base_primary
+        _sync_role_cooldown_model(wrapper, "primary", wrapper.primary)
+
         rebuilt = list(base_fallbacks)
         for i in range(len(rebuilt)):
-            hot_fb = registry.get_role_model(wrapper.task_role, f"fallback_{i + 1}")
+            slot_key = f"fallback_{i + 1}"
+            hot_fb = store.get_role_model(wrapper.task_role, slot_key)
             if hot_fb:
                 rebuilt[i] = hot_fb
+            _sync_role_cooldown_model(wrapper, slot_key, rebuilt[i])
         wrapper.fallbacks = rebuilt
     except Exception:
         wrapper.primary = base_primary
@@ -83,11 +105,20 @@ def resolve_candidate_models(wrapper: Any) -> list[tuple[str, str]]:
     return models_to_try
 
 
-def apply_slot_cooldown_backoff(wrapper: Any, slot_name: str, *, cooldown_seconds: Optional[float] = None) -> None:
+def apply_slot_cooldown_backoff(
+    wrapper: Any,
+    slot_name: str,
+    *,
+    cooldown_seconds: Optional[float] = None,
+    model: Optional[str] = None,
+) -> None:
     cnt = wrapper._slot_backoff_count.get(slot_name, 0)
     cd_duration = cooldown_seconds if cooldown_seconds is not None else min(60.0 * (2**cnt), 1800.0)
     wrapper._slot_cooldowns[slot_name] = time.time() + cd_duration
     wrapper._slot_backoff_count[slot_name] = cnt + 1
+    cd_models = getattr(wrapper, "_slot_cooldown_models", None)
+    if isinstance(cd_models, dict) and model:
+        cd_models[slot_name] = model
     if slot_name == "primary":
         wrapper._primary_cooldown_until = wrapper._slot_cooldowns[slot_name]
 
@@ -108,6 +139,7 @@ def resolve_slot_provider_if_usable(
         )
         return None, None
 
+    _sync_role_cooldown_model(wrapper, slot_name, model)
     now = time.time()
     if slot_name in wrapper._slot_cooldowns and wrapper._slot_cooldowns[slot_name] > now:
         remaining = wrapper._slot_cooldowns[slot_name] - now
@@ -261,7 +293,10 @@ def resolve_slot_provider_if_usable(
 
 
 async def create_and_configure_slot_client(wrapper: Any, slot_name: str, model: str) -> tuple[Optional[Any], str, bool]:
-    cache_key = (str(slot_name), str(model))
+    from monika.core.models.store import ModelCatalogStore
+
+    snap = ModelCatalogStore.get_instance().get_snapshot()
+    cache_key = (str(slot_name), str(model), snap.active_version, snap.settings_version)
     factory_fn = getattr(wrapper.factory, "_create_client_instance", None)
     cached_entry = wrapper._slot_clients.get(cache_key)
     client: Optional[Any] = None

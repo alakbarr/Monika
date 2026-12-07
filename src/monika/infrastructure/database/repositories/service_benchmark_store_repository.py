@@ -19,8 +19,7 @@ from monika.infrastructure.database import db as db_mod
 from monika.infrastructure.database.domain_models.benchmark import BenchmarkResult, BenchmarkRun
 from monika.infrastructure.database.domain_models.custom_strategies import CustomStrategy
 from monika.infrastructure.database.models import BacktestRun, BacktestTrade
-from monika.infrastructure.providers.runtime_model_registry import (
-    CANDIDATE_MODELS,
+from monika.core.models.candidates import (
     get_candidate_models,
     get_router_matrix,
     get_tier_models,
@@ -194,7 +193,7 @@ class SqlAlchemyServiceBenchmarkStoreRepository(ServiceBenchmarkStorePort):
 
     def get_runtime_model_registry_bundle(self) -> dict[str, object]:
         return {
-            "CANDIDATE_MODELS": CANDIDATE_MODELS,
+            "CANDIDATE_MODELS": get_candidate_models(),
             "get_candidate_models": get_candidate_models,
             "get_router_matrix": get_router_matrix,
             "get_tier_models": get_tier_models,

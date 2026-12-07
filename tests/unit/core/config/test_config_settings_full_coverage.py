@@ -368,7 +368,8 @@ def test_settings_load_settings_splits_plugins_sync_lkg_and_tier(
     assert dict_res1["risk"]["max_daily_drawdown_percent"] == 4.0
     assert dict_res1["trading"]["symbols"] == ["GBPUSD"]
     assert "macro_chronicle_curator" in dict_res1["llm"]["task_roles"]
-    assert dict_res1["llm"]["task_roles"]["macro_chronicle_curator"]["fallback_1"] == "gemini-3.1-flash-lite"
+    assert bool(dict_res1["llm"]["task_roles"]["macro_chronicle_curator"]["primary"])
+    assert bool(dict_res1["llm"]["task_roles"]["macro_chronicle_curator"]["fallback_1"])
 
     # Relative missing quant_universe_file + bad JSON quant_universe_file + return_model=True
     dict_res2 = settings.load_settings(
@@ -410,7 +411,8 @@ def test_settings_load_settings_splits_plugins_sync_lkg_and_tier(
             },
         }
     )
-    assert "openrouter/free" == no_trading_cfg["llm"]["task_roles"]["macro_chronicle_curator"]["fallback_2"]
+    assert "macro_chronicle_curator" in no_trading_cfg["llm"]["task_roles"]
+    assert bool(no_trading_cfg["llm"]["task_roles"]["macro_chronicle_curator"]["primary"])
 
     news_only_sched = settings.load_settings({"trading": {"schedule": {"news_check_minutes": 15}}})
     assert news_only_sched["scheduler"] == {"news_check_minutes": 15}

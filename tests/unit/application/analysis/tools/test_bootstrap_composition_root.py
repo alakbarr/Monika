@@ -164,7 +164,7 @@ def test_r43_unified_plugin_engine_and_singletons_in_container():
     from monika.infrastructure.llm.llmlingua_compressor import AdaptiveLLMLinguaCompressor
     from monika.infrastructure.mcp.client import McpClientManager
     from monika.infrastructure.network.http_client_factory import HttpClientFactory
-    from monika.infrastructure.providers.runtime_model_registry import RuntimeModelRegistry
+    from monika.core.models.store import ModelCatalogStore
     from monika.infrastructure.storage.spill_store import SpillStore
     from monika.interfaces.gateway.webhook_ingress import WebhookIngressRouter
 
@@ -189,7 +189,7 @@ def test_r43_unified_plugin_engine_and_singletons_in_container():
         (lambda: RingBufferHub.get_instance(), RingBufferHub),
         (lambda: IdempotencyGuard.get_instance(), IdempotencyGuard),
         (lambda: MT5Client.get_instance(), MT5Client),
-        (lambda: RuntimeModelRegistry.get_instance(), RuntimeModelRegistry),
+        (lambda: ModelCatalogStore.get_instance(), ModelCatalogStore),
         (lambda: CredentialPool.get_instance(), CredentialPool),
         (lambda: AdaptiveLLMLinguaCompressor.get_instance(), AdaptiveLLMLinguaCompressor),
         (lambda: DataFeedCircuitBreaker.get_instance(), DataFeedCircuitBreaker),

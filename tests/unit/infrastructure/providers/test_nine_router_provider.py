@@ -8,8 +8,8 @@ import pytest
 import unittest.mock as mock
 from monika.infrastructure.providers.nine_router_provider import (
     NineRouterProvider,
+    get_9router_free_model_ids,
     normalize_9router_model_name,
-    FREE_TIER_MODELS_9ROUTER,
 )
 from monika.infrastructure.providers.provider_registry import ProviderRegistry
 from monika.infrastructure.providers.llm_factory import LLMFactory

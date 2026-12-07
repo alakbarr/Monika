@@ -8,6 +8,7 @@ from typing import Any, NoReturn, Optional
 from monika.core.security.log_redactor import mask_credential
 from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError, RateLimitError
 from monika.infrastructure.llm.rate_limiting.openrouter_rate_limiter import get_all_keys, is_free_tier_model
+from monika.infrastructure.providers.base_provider import resolve_provider_runtime_config
 from monika.infrastructure.providers.capabilities import (
     DEFAULT_CAPABILITIES,
     EFFORT_TO_MAX_TOKENS_FLOOR,
@@ -22,7 +23,7 @@ logger = logging.getLogger("TradingAgent.OpenRouterProvider")
 
 def apply_provider_routing(provider: Any, kwargs: dict) -> None:
     """Inject OpenRouter provider routing configuration for latency, session affinity, and safety."""
-    or_cfg = (provider.settings or {}).get("llm", {}).get("providers", {}).get("openrouter", {})
+    or_cfg = resolve_provider_runtime_config(provider.settings, "openrouter")
     require_params = bool(or_cfg.get("require_parameters", False))
     sort_pref = str(or_cfg.get("sort", "latency"))
     provider_order = or_cfg.get("order")
@@ -100,7 +101,7 @@ def apply_reasoning_params(
         if isinstance(extra, dict):
             extra["reasoning"] = {"effort": effort}
 
-        or_cfg = (provider.settings or {}).get("llm", {}).get("providers", {}).get("openrouter", {})
+        or_cfg = resolve_provider_runtime_config(provider.settings, "openrouter")
         caps = get_model_capabilities(provider.model)
         explicit_floor_cfg = or_cfg.get("enforce_thinking_floor")
         base_model = str(provider.model).split(":", 1)[0] if ":" in str(provider.model) else str(provider.model)

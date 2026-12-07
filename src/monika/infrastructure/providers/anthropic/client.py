@@ -20,6 +20,8 @@ from anthropic import (
     RateLimitError as AnthropicRateLimitError,
 )
 
+from monika.core.models.resolver import resolve_model_entry
+from monika.core.models.store import ModelCatalogStore
 from monika.infrastructure.llm.rate_limiting.claude_rate_limiter import ClaudeRateLimiter
 from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError
 from monika.infrastructure.llm.rate_limiting.streaming import (
@@ -28,9 +30,7 @@ from monika.infrastructure.llm.rate_limiting.streaming import (
     StreamTimeoutError,
 )
 from monika.infrastructure.providers.anthropic.message_builder import (
-    ANTHROPIC_MODEL_ALIASES,
     THINKING_BUDGETS,
-    THINKING_CAPABLE_MODELS,
     _build_system_blocks,
     normalize_agent_messages,
     resolve_anthropic_tool_choice,
@@ -40,7 +40,15 @@ from monika.infrastructure.providers.anthropic.transport import (
     classify_structured_schema,
     consume_anthropic_stream,
 )
-from monika.infrastructure.providers.base_provider import BaseLLMClient
+from monika.infrastructure.providers.base_provider import (
+    BaseLLMClient,
+    resolve_catalog_api_key,
+    resolve_catalog_wire_model,
+    resolve_provider_runtime_config,
+    resolve_provider_stream_config,
+    resolve_streaming_enabled,
+    schedule_async_client_close,
+)
 
 logger = logging.getLogger("TradingAgent.LLM")
 _FACADE_MODULE = "monika.infrastructure.providers.anthropic_provider"
@@ -60,7 +68,6 @@ def _safe_int(val: Any) -> int:
 class AnthropicProvider(BaseLLMClient):
     """Klien async Anthropic (Claude) dengan dukungan tool loop multi-turn."""
 
-    THINKING_CAPABLE_MODELS = THINKING_CAPABLE_MODELS
     THINKING_BUDGETS = THINKING_BUDGETS
 
     def __init__(
@@ -74,13 +81,20 @@ class AnthropicProvider(BaseLLMClient):
         **kwargs,
     ):
         clean_model = model[len("anthropic/") :] if model.lower().startswith("anthropic/") else model
-        resolved_model = ANTHROPIC_MODEL_ALIASES.get(clean_model.lower(), clean_model)
+        resolved_model = resolve_catalog_wire_model("anthropic", clean_model, default_model=clean_model)
         super().__init__(resolved_model, max_tokens, max_tool_turns, thinking_level, settings, temperature, **kwargs)
         self.raw_model_name = model
         self.provider_name = "anthropic"
-        from monika.core.security.credential_vault import vault
 
-        api_key = kwargs.get("api_key") or vault.get_secret("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_API_KEY", "")
+        api_key = (
+            resolve_catalog_api_key(
+                "anthropic",
+                explicit_key=kwargs.get("api_key"),
+                settings=settings,
+                fallback_envs=("ANTHROPIC_API_KEY",),
+            )
+            or ""
+        )
         auth_token = kwargs.get("auth_token")
 
         if isinstance(api_key, str) and api_key.startswith("sk-ant-oat"):
@@ -99,7 +113,7 @@ class AnthropicProvider(BaseLLMClient):
             self.client = None
         else:
             self.api_key = api_key or ""
-            provider_cfg = (settings or {}).get("llm", {}).get("providers", {}).get("anthropic", {})
+            provider_cfg = resolve_provider_runtime_config(settings, "anthropic")
             max_retries = int(provider_cfg.get("max_retries", 0))
             timeout_sec = float(provider_cfg.get("timeout_seconds", 360.0))
             client_kwargs: dict[str, Any] = {"max_retries": max_retries, "timeout": timeout_sec}
@@ -118,15 +132,9 @@ class AnthropicProvider(BaseLLMClient):
         super().set_api_key(api_key)
         self.api_key = api_key
         old_client = getattr(self, "client", None)
-        if old_client is not None and hasattr(old_client, "close"):
-            try:
-                loop = asyncio.get_running_loop()
-                task = loop.create_task(old_client.close())
-                task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
-            except RuntimeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+        schedule_async_client_close(old_client)
         try:
-            provider_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get("anthropic", {})
+            provider_cfg = resolve_provider_runtime_config(self.settings, "anthropic")
             max_retries = int(provider_cfg.get("max_retries", 0))
             timeout_sec = float(provider_cfg.get("timeout_seconds", 360.0))
             self.client = anthropic.AsyncAnthropic(api_key=api_key, max_retries=max_retries, timeout=timeout_sec)
@@ -158,12 +166,12 @@ class AnthropicProvider(BaseLLMClient):
             self.thinking_level = "low"
 
     def _build_stream_config(self) -> StreamConfig:
-        provider_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get("anthropic", {})
-        stream_cfg = provider_cfg.get("streaming", {})
-        return StreamConfig(
-            idle_timeout=float(stream_cfg.get("idle_timeout_seconds", 120.0)),
-            safety_timeout=float(stream_cfg.get("safety_timeout_seconds", 1200.0)),
-            first_chunk_timeout=float(stream_cfg.get("first_chunk_timeout_seconds", 300.0)),
+        return resolve_provider_stream_config(
+            self.settings,
+            "anthropic",
+            default_idle=120.0,
+            default_first=300.0,
+            default_safety=1200.0,
         )
 
     async def _consume_anthropic_stream(self, create_kwargs: dict, config: Optional[StreamConfig] = None):
@@ -173,16 +181,19 @@ class AnthropicProvider(BaseLLMClient):
         return await consume_anthropic_stream(self.client, self.model, create_kwargs, config)
 
     def _is_thinking_capable(self) -> bool:
-        clean = self.model.lower().replace("anthropic/", "")
-        clean_bare = clean[7:] if clean.startswith("claude-") else clean
-        return any(x in clean or x.replace("claude-", "") in clean_bare for x in self.THINKING_CAPABLE_MODELS)
+        snap = ModelCatalogStore.get_instance().get_snapshot()
+        _, spec = resolve_model_entry(self.model, snap, provider_hint="anthropic")
+        if spec is not None:
+            return bool(spec.reasoning.supported)
+        from monika.infrastructure.providers.capabilities import get_model_capabilities
+
+        return bool(get_model_capabilities(self.model).supports_native_thinking)
 
     async def _dispatch_messages_request(self, create_kwargs: dict) -> Any:
         assert self.client is not None
         limiter_cls = _facade_attr("ClaudeRateLimiter", ClaudeRateLimiter)
         await limiter_cls.acquire_session_slot(self.model)
-        provider_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get("anthropic", {})
-        use_streaming = provider_cfg.get("streaming", {}).get("enabled", bool(self.settings))
+        use_streaming = resolve_streaming_enabled(self.settings, "anthropic")
         if use_streaming:
             return await self._consume_anthropic_stream(create_kwargs)
         return await self.client.messages.create(**create_kwargs)

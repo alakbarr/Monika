@@ -297,25 +297,12 @@ class CostTrackingConfig(SubscriptableConfig):
     general: CostBucketConfig | None = None
 
 
-class CustomModelSpec(SubscriptableConfig):
-    """Strongly-typed specification for an entry in llm.model_catalog."""
+class DiscoverySettingsConfig(SubscriptableConfig):
+    """Settings v5 runtime control knobs for UDMC catalog discovery scheduler."""
 
-    provider: str = Field(default="openai", min_length=1, max_length=64)
-    model_name: str | None = Field(default=None, max_length=256)
-    context_window: int | None = Field(default=None, ge=1024, le=10_000_000)
-    max_output_tokens: int | None = Field(default=None, ge=256, le=1_000_000)
-    supports_tool_calling: bool = True
-    supports_caching: bool = False
-    supports_vision: bool = False
-    supports_native_decisions: bool = False
-    model_class: str | None = Field(default=None, max_length=32)
-    cost_tier: str | None = Field(default=None, max_length=32)
-    default_thinking: str | None = Field(default=None, max_length=32)
-    deprecated: bool = False
-    base_url: str | None = Field(default=None, max_length=512)
-    api_key_env: str | None = Field(default=None, max_length=128)
-    rate_limits: dict[str, Any] | None = None
-    custom: bool = False
+    enabled: bool = True
+    auto_sync_interval_hours: int = Field(default=12, ge=1, le=720)
+    sync_on_startup: bool = True
 
 
 class LLMConfig(SubscriptableConfig):
@@ -325,8 +312,7 @@ class LLMConfig(SubscriptableConfig):
     active_profile: str | None = None
     daily_token_budget: int | None = Field(default=None, ge=0)
     task_roles: dict[str, TaskRoleConfig] | None = None
-    providers: dict[str, Any] | None = None
-    model_catalog: dict[str, CustomModelSpec] | None = None
+    discovery: DiscoverySettingsConfig | None = Field(default_factory=DiscoverySettingsConfig)
     credential_pool: dict[str, Any] | None = None
     per_turn_timeout_seconds: float | None = Field(default=360.0, ge=5.0, le=900.0)
     chat_sticky_model: bool | None = Field(

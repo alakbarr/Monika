@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from monika.core.security.env_sanitizer import DANGEROUS_INJECTION_KEYS
 
 DEFAULT_ANTIGRAVITY_PROFILE = "default"
+DEFAULT_ANTIGRAVITY_GEMINI_API_KEY_ENV = "ANTIGRAVITY_GEMINI_API_KEY"
 PROFILE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 API_KEY_ENV_RE = re.compile(r"^(?:GEMINI|GOOGLE|ANTIGRAVITY|AGY)_[A-Z0-9_]{1,48}$")
 FORBIDDEN_API_KEY_ENVS: frozenset[str] = frozenset({"GOOGLE_APPLICATION_CREDENTIALS"})
@@ -124,6 +125,7 @@ def resolve_configured_antigravity_profiles(
     llm_cfg: Mapping[str, Any] | None,
 ) -> dict[str, AntigravityProfileConfig]:
     """Validate and resolve configured Antigravity profiles, always including `default` first."""
+    has_explicit_providers = isinstance(llm_cfg, Mapping) and "providers" in llm_cfg
     providers = (llm_cfg or {}).get("providers") or {}
     ag_cfg = providers.get("antigravity") or providers.get("agy") or {}
     raw_profiles = ag_cfg.get("profiles") if isinstance(ag_cfg, Mapping) else None
@@ -135,6 +137,20 @@ def resolve_configured_antigravity_profiles(
         for key, val in raw_profiles.items():
             pid = validate_profile_id(str(key))
             parsed[pid] = AntigravityProfileConfig.model_validate(val or {})
+    elif not has_explicit_providers:
+        try:
+            from monika.core.models.store import ModelCatalogStore
+
+            snap = ModelCatalogStore.get_instance().get_snapshot()
+            ag_spec = snap.provider_index.get("antigravity")
+            if ag_spec is not None and ag_spec.profiles:
+                for pid_raw, prof_spec in ag_spec.profiles.items():
+                    pid = validate_profile_id(str(pid_raw))
+                    parsed[pid] = AntigravityProfileConfig.model_validate(prof_spec.model_dump())
+        except (OSError, ValueError, RuntimeError) as exc:
+            import logging as _logging
+
+            _logging.getLogger(__name__).debug("Optional Antigravity catalog lookup skipped: %s", exc)
 
     if DEFAULT_ANTIGRAVITY_PROFILE not in parsed:
         parsed[DEFAULT_ANTIGRAVITY_PROFILE] = AntigravityProfileConfig(
@@ -181,6 +197,18 @@ def _extract_slot_provider(
         cat_prov = cat_entry.get("provider")
         if isinstance(cat_prov, str) and cat_prov.strip():
             return cat_prov.strip().lower()
+
+    if not catalog:
+        try:
+            from monika.core.models.resolver import resolve_model_entry
+
+            _, spec = resolve_model_entry(m)
+            if spec is not None and spec.provider.strip():
+                return spec.provider.strip().lower()
+        except (OSError, ValueError, RuntimeError) as exc:
+            import logging as _logging
+
+            _logging.getLogger(__name__).debug("Optional slot provider catalog lookup skipped: %s", exc)
 
     return default_provider
 
@@ -245,6 +273,7 @@ __all__ = [
     "AntigravityAuthMethod",
     "AntigravityProfileConfig",
     "AntigravityStorageMode",
+    "DEFAULT_ANTIGRAVITY_GEMINI_API_KEY_ENV",
     "DEFAULT_ANTIGRAVITY_PROFILE",
     "FORBIDDEN_API_KEY_ENVS",
     "FORBIDDEN_SECRET_PREFIXES",

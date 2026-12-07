@@ -20,6 +20,10 @@ from monika.infrastructure.llm.rate_limiting.streaming import (
     StreamTimeoutError,
     streaming_request,
 )
+from monika.infrastructure.providers.base_provider import (
+    resolve_provider_runtime_config,
+    resolve_streaming_enabled,
+)
 from monika.infrastructure.providers.gemini.auth_cooldown import (
     execute_with_gemini_lease,
     logger,
@@ -99,8 +103,8 @@ async def execute_generate_loop(
     kwargs: dict[str, Any],
 ) -> Optional[str]:
     """Execute Gemini generate/generateContent HTTP call with leased key rotation and MAX_TOKENS recovery."""
-    provider_cfg = (provider_obj.settings or {}).get("llm", {}).get("providers", {}).get("gemini", {})
-    use_streaming = provider_cfg.get("streaming", {}).get("enabled", bool(provider_obj.settings))
+    provider_cfg = resolve_provider_runtime_config(provider_obj.settings, "gemini")
+    use_streaming = resolve_streaming_enabled(provider_obj.settings, "gemini")
     endpoint = "streamGenerateContent?alt=sse" if use_streaming else "generateContent"
     url = f"{provider_obj.BASE_URL}/{provider_obj.resolved_model}:{endpoint}"
     fb_url = f"{provider_obj.BASE_URL}/{provider_obj.resolved_model}:generateContent"

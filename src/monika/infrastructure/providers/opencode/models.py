@@ -9,12 +9,13 @@ import time
 from typing import Any, Optional
 
 from monika.core.analytics.pricing import cost_usd, is_paid_model
+from monika.core.models.resolver import resolve_model_entry, resolve_wire_model
+from monika.core.models.schema import ModelSpec
+from monika.core.models.store import ModelCatalogStore
 
 DEFAULT_OPENCODE_BASE_URL = "https://opencode.ai/inference/go/openai/v1"
 DEFAULT_OPENCODE_GO_ROOT = "https://opencode.ai/inference/go"
 DEFAULT_OPENCODE_ZEN_ROOT = "https://opencode.ai/inference"
-
-_CONSOLE_UNALIAS_MODELS: frozenset[str] = frozenset({"muse-spark-1.2", "muse-spark-1.3"})
 
 
 def make_opencode_session_id() -> str:
@@ -73,465 +74,90 @@ class OpenCodeModelSpec:
     deprecated: bool = False
 
 
-_OPENCODE_MODEL_ALIASES: dict[str, str] = {
-    "gemini-4-argon-contributor": "gemini-4-argon",
-    "claude-haiku-5.5": "claude-haiku-5-5",
-    "muse-spark-1.3": "muse-spark-1.3-contributor",
-    "muse-spark-1.2": "muse-spark-1.2-contributor",
-}
+def model_spec_to_opencode_spec(spec: ModelSpec) -> OpenCodeModelSpec:
+    """Convert a UDMC ModelSpec into a wire-level OpenCodeModelSpec."""
+    return OpenCodeModelSpec(
+        dialect=spec.capabilities.wire_dialect or "chat-completions",
+        supports_temperature=spec.capabilities.supports_temperature,
+        supports_top_p=spec.capabilities.supports_top_p,
+        supports_structured_output=spec.capabilities.supports_structured_output,
+        supported_tool_choices=spec.capabilities.supported_tool_choices,
+        supports_reasoning=spec.reasoning.supported,
+        reasoning_style=spec.reasoning.style,
+        reasoning_efforts=spec.reasoning.supported_efforts,
+        reasoning_field=spec.reasoning.reasoning_field,
+        max_output_tokens=spec.capabilities.max_output_tokens,
+        context_window=spec.capabilities.context_window,
+        is_free=spec.pricing.is_free,
+        zdr=spec.capabilities.zdr,
+        deprecated=(spec.status == "deprecated"),
+    )
 
-_OPENCODE_MODEL_SPECS: dict[str, OpenCodeModelSpec] = {
-    # ── OpenCode Free Tier Chat Models (v2 ACP keyless; ZDR prioritized first) ──
-    "deepseek-v4.1-flash-free": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supported_tool_choices=("auto", "none", "required", "tool"),
-        reasoning_efforts=("low", "high", "max"),
-        reasoning_field="reasoning_content",
-        max_output_tokens=32000,
-        context_window=200000,
-        is_free=True,
-        zdr=True,
-    ),
-    "hy4-flash-free": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supports_structured_output=False,
-        supported_tool_choices=(),
-        reasoning_efforts=("none", "high"),
-        max_output_tokens=65536,
-        context_window=1048576,
-        is_free=True,
-        zdr=True,
-    ),
-    "beam-free": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supported_tool_choices=("auto", "none", "required", "tool"),
-        reasoning_efforts=("low", "medium", "high", "xhigh", "max"),
-        reasoning_field="reasoning_content",
-        max_output_tokens=131072,
-        context_window=1048576,
-        is_free=True,
-        zdr=False,
-    ),
-    "big-pickle": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supported_tool_choices=("auto",),
-        reasoning_efforts=("low", "high", "max"),
-        reasoning_field="reasoning_content",
-        max_output_tokens=32000,
-        context_window=200000,
-        is_free=True,
-        zdr=False,
-    ),
-    "flint-40b-free": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supported_tool_choices=("auto",),
-        reasoning_efforts=("low", "medium", "high", "xhigh", "max"),
-        reasoning_field="reasoning_content",
-        max_output_tokens=65536,
-        context_window=262144,
-        is_free=True,
-        zdr=False,
-    ),
-    "iceman-free": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supports_structured_output=False,
-        supported_tool_choices=(),
-        reasoning_style="none",
-        reasoning_efforts=(),
-        max_output_tokens=131072,
-        context_window=262144,
-        is_free=True,
-        zdr=False,
-    ),
-    "mimo-v2.6-flash-free": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supports_structured_output=False,
-        supported_tool_choices=("auto",),
-        reasoning_style="none",
-        reasoning_efforts=(),
-        reasoning_field="reasoning_content",
-        max_output_tokens=32000,
-        context_window=200000,
-        is_free=True,
-        zdr=False,
-    ),
-    "nemotron-3.5-lightning-free": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supported_tool_choices=("auto",),
-        reasoning_efforts=("low", "medium", "high"),
-        reasoning_field="reasoning_content",
-        max_output_tokens=262144,
-        context_window=262144,
-        is_free=True,
-        zdr=False,
-    ),
-    "nemotron-3.5-super-vl-free": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supports_structured_output=False,
-        supported_tool_choices=("auto",),
-        reasoning_efforts=("none", "minimal", "low", "medium", "high", "xhigh"),
-        reasoning_field="reasoning_content",
-        max_output_tokens=131072,
-        context_window=1048576,
-        is_free=True,
-        zdr=False,
-    ),
-    "seaglass-alpha-free": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supported_tool_choices=("auto",),
-        reasoning_efforts=("minimal", "low", "medium", "high", "xhigh", "max"),
-        reasoning_field="reasoning_content",
-        max_output_tokens=131072,
-        context_window=1048576,
-        is_free=True,
-        zdr=False,
-    ),
-    "tidepool-alpha-free": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supported_tool_choices=("auto",),
-        reasoning_efforts=("low", "high", "max"),
-        reasoning_field="reasoning_content",
-        max_output_tokens=32000,
-        context_window=200000,
-        is_free=True,
-        zdr=False,
-    ),
-    "hungerg-free": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supports_structured_output=False,
-        supported_tool_choices=(),
-        reasoning_efforts=("low", "medium", "high"),
-        max_output_tokens=65536,
-        context_window=1000000,
-        is_free=True,
-        zdr=True,
-    ),
-    "iceman-contributor-free": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supports_structured_output=False,
-        supported_tool_choices=(),
-        reasoning_style="none",
-        reasoning_efforts=(),
-        context_window=262144,
-        is_free=True,
-        zdr=False,
-    ),
-    # ── OpenCode System One Decision Models (jev-1.13-free is keyless direct HTTP) ──
-    "jev-1.13-free": OpenCodeModelSpec(
-        dialect="systemone",
-        supports_temperature=False,
-        supports_top_p=False,
-        supports_structured_output=True,
-        supported_tool_choices=(),
-        supports_reasoning=False,
-        reasoning_style="none",
-        reasoning_efforts=(),
-        max_output_tokens=4096,
-        context_window=64000,
-        is_free=True,
-        zdr=True,
-    ),
-    "jev-1.14": OpenCodeModelSpec(
-        dialect="systemone",
-        supports_temperature=False,
-        supports_top_p=False,
-        supports_structured_output=True,
-        supported_tool_choices=(),
-        supports_reasoning=False,
-        reasoning_style="none",
-        reasoning_efforts=(),
-        max_output_tokens=4096,
-        context_window=64000,
-    ),
-    "gemini-decision-1": OpenCodeModelSpec(
-        dialect="systemone",
-        supports_temperature=False,
-        supports_top_p=False,
-        supports_structured_output=True,
-        supported_tool_choices=(),
-        supports_reasoning=False,
-        reasoning_style="none",
-        reasoning_efforts=(),
-        max_output_tokens=4096,
-        context_window=128000,
-    ),
-    "gpt-6-luna-decision": OpenCodeModelSpec(
-        dialect="systemone",
-        supports_temperature=False,
-        supports_top_p=False,
-        supports_structured_output=True,
-        supported_tool_choices=(),
-        supports_reasoning=False,
-        reasoning_style="none",
-        reasoning_efforts=(),
-        max_output_tokens=4096,
-        context_window=128000,
-    ),
-    # ── OpenCode Go & Console Models ──
-    "deepseek-v4.1-flash": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supported_tool_choices=("auto", "none", "required", "tool"),
-        reasoning_efforts=("low", "high", "max"),
-        reasoning_field="reasoning_content",
-        max_output_tokens=384000,
-    ),
-    "deepseek-v4-pro": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supported_tool_choices=("auto", "none", "required", "tool"),
-        reasoning_efforts=("high", "max"),
-        reasoning_field="reasoning_content",
-        max_output_tokens=384000,
-    ),
-    "glm-5.2": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supported_tool_choices=("auto",),
-        reasoning_efforts=("high", "max"),
-        reasoning_field="reasoning_content",
-        deprecated=True,
-    ),
-    "glm-5.3": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supported_tool_choices=("auto",),
-        reasoning_efforts=("low", "high", "max"),
-        reasoning_field="reasoning_content",
-    ),
-    "glm-5.3-flash": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supported_tool_choices=("auto",),
-        reasoning_efforts=("low", "high", "max"),
-        reasoning_field="reasoning_content",
-    ),
-    "grok-4.7": OpenCodeModelSpec(
-        dialect="responses",
-        supported_tool_choices=("auto", "none", "required", "tool"),
-        reasoning_efforts=("low", "medium", "high", "xhigh"),
-        max_output_tokens=500000,
-        context_window=500000,
-    ),
-    "muse-spark-1.2": OpenCodeModelSpec(
-        dialect="responses",
-        supported_tool_choices=(),
-        reasoning_efforts=("minimal", "low", "medium", "high", "xhigh"),
-        context_window=1048576,
-    ),
-    "muse-spark-1.3": OpenCodeModelSpec(
-        dialect="responses",
-        supported_tool_choices=(),
-        reasoning_efforts=("minimal", "low", "medium", "high", "xhigh"),
-        context_window=1048576,
-    ),
-    "muse-spark-1.2-contributor": OpenCodeModelSpec(
-        dialect="responses",
-        supported_tool_choices=(),
-        reasoning_efforts=("minimal", "low", "medium", "high", "xhigh"),
-        context_window=1048576,
-    ),
-    "muse-spark-1.3-contributor": OpenCodeModelSpec(
-        dialect="responses",
-        supported_tool_choices=(),
-        reasoning_efforts=("minimal", "low", "medium", "high", "xhigh"),
-        context_window=1048576,
-    ),
-    "gpt-5.6-luna": OpenCodeModelSpec(
-        dialect="responses",
-        supports_temperature=True,
-        supports_top_p=True,
-        supported_tool_choices=("auto", "none", "required", "tool"),
-        reasoning_efforts=("none", "low", "medium", "high", "xhigh", "max"),
-        max_output_tokens=128000,
-        context_window=1050000,
-    ),
-    "gpt-6-luna": OpenCodeModelSpec(
-        dialect="responses",
-        supports_temperature=True,
-        supports_top_p=True,
-        supported_tool_choices=("auto", "none", "required", "tool"),
-        reasoning_efforts=("none", "low", "medium", "high", "xhigh", "max"),
-        max_output_tokens=128000,
-        context_window=1050000,
-    ),
-    "claude-haiku-5-5": OpenCodeModelSpec(
-        dialect="messages",
-        supports_temperature=False,
-        supports_top_p=False,
-        supported_tool_choices=("auto", "none", "required", "tool"),
-        reasoning_style="toggle",
-        reasoning_efforts=("low", "medium", "high", "xhigh", "max"),
-        max_output_tokens=128000,
-    ),
-    "hy3": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supports_structured_output=False,
-        supported_tool_choices=(),
-        reasoning_efforts=("none", "low", "high"),
-        max_output_tokens=128000,
-        context_window=256000,
-    ),
-    "hy4-preview": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supports_structured_output=False,
-        supported_tool_choices=(),
-        reasoning_efforts=("none", "high"),
-        max_output_tokens=65536,
-        context_window=1048576,
-    ),
-    "hy4": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supports_structured_output=False,
-        supported_tool_choices=(),
-        reasoning_efforts=("none", "high"),
-        max_output_tokens=65536,
-        context_window=1048576,
-    ),
-    "kimi-k2.7-code": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supports_temperature=False,
-        supports_top_p=False,
-        supported_tool_choices=("auto", "none"),
-        reasoning_style="none",
-        reasoning_efforts=(),
-        reasoning_field="reasoning_content",
-        max_output_tokens=262144,
-        context_window=262144,
-    ),
-    "kimi-k3": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supports_temperature=False,
-        supports_top_p=False,
-        supported_tool_choices=("auto", "none", "required"),
-        reasoning_efforts=("max",),
-        reasoning_field="reasoning_content",
-        max_output_tokens=1048576,
-        context_window=1048576,
-    ),
-    "kimi-k3.1-pro": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supports_temperature=False,
-        supports_top_p=False,
-        supported_tool_choices=("auto", "none", "required"),
-        reasoning_efforts=("low", "high", "max"),
-        reasoning_field="reasoning_content",
-        max_output_tokens=1048576,
-        context_window=1048576,
-    ),
-    "mimo-v2.6-flash": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supports_structured_output=False,
-        supported_tool_choices=("auto",),
-        reasoning_style="none",
-        reasoning_efforts=(),
-        reasoning_field="reasoning_content",
-        context_window=1048576,
-    ),
-    "mimo-v2.6-pro": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supports_structured_output=False,
-        supported_tool_choices=("auto",),
-        reasoning_style="none",
-        reasoning_efforts=(),
-        reasoning_field="reasoning_content",
-        context_window=1048576,
-    ),
-    "minimax-m3": OpenCodeModelSpec(
-        dialect="messages",
-        supports_structured_output=False,
-        supported_tool_choices=("auto",),
-        reasoning_style="toggle",
-        reasoning_efforts=(),
-    ),
-    "minimax-m3.1-flash": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supports_structured_output=False,
-        supported_tool_choices=("auto",),
-        reasoning_efforts=("low", "medium", "high", "xhigh", "max"),
-        reasoning_field="reasoning_content",
-        max_output_tokens=512000,
-    ),
-    "longcat-2.0": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supports_structured_output=False,
-        supported_tool_choices=(),
-        reasoning_style="toggle",
-        reasoning_efforts=(),
-        reasoning_field="reasoning_content",
-        deprecated=True,
-    ),
-    "longcat-2.5": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supports_temperature=False,
-        supports_top_p=True,
-        supports_structured_output=False,
-        supported_tool_choices=(),
-        reasoning_style="toggle",
-        reasoning_efforts=(),
-        reasoning_field="reasoning_content",
-        max_output_tokens=262144,
-    ),
-    "longcat-2.5-free": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supports_temperature=False,
-        supports_top_p=True,
-        supports_structured_output=False,
-        supported_tool_choices=(),
-        reasoning_style="toggle",
-        reasoning_efforts=(),
-        reasoning_field="reasoning_content",
-        max_output_tokens=262144,
-        is_free=True,
-        zdr=False,
-        deprecated=True,
-    ),
-    "step-5-preview": OpenCodeModelSpec(
-        dialect="chat-completions",
-        supported_tool_choices=(),
-        reasoning_efforts=("low", "medium", "high"),
-        reasoning_field="reasoning_content",
-        max_output_tokens=65536,
-    ),
-    "qwen4-max": OpenCodeModelSpec(
-        dialect="messages",
-        supported_tool_choices=("auto", "none", "tool"),
-        reasoning_style="toggle",
-        reasoning_efforts=("low", "medium", "high", "xhigh"),
-    ),
-    "qwen3.8-max": OpenCodeModelSpec(
-        dialect="messages",
-        supported_tool_choices=("auto", "none", "tool"),
-        reasoning_style="toggle",
-        reasoning_efforts=("low", "medium", "xhigh"),
-    ),
-    "qwen3.8-flash": OpenCodeModelSpec(
-        dialect="messages",
-        supported_tool_choices=("auto", "none", "tool"),
-        reasoning_style="toggle",
-        reasoning_efforts=("low", "medium", "xhigh"),
-    ),
-    "qwen3.7-plus": OpenCodeModelSpec(
-        dialect="messages",
-        supports_structured_output=False,
-        supported_tool_choices=("auto", "none", "tool"),
-        reasoning_style="toggle",
-        reasoning_efforts=(),
-        max_output_tokens=65536,
-    ),
-    "gemini-4-argon": OpenCodeModelSpec(
-        dialect="generate-content",
-        supports_temperature=False,
-        supports_top_p=False,
-        supported_tool_choices=("auto", "none", "required", "tool"),
-        reasoning_efforts=("low", "medium", "high"),
-        max_output_tokens=65536,
-        context_window=1048576,
-    ),
-}
 
-OPENCODE_FREE_MODEL_IDS: frozenset[str] = frozenset(
-    model_id for model_id, spec in _OPENCODE_MODEL_SPECS.items() if spec.is_free
-)
+def _iter_opencode_models() -> list[ModelSpec]:
+    snap = ModelCatalogStore.get_instance().get_snapshot()
+    return [
+        spec
+        for spec in snap.document.models.values()
+        if spec.provider in ("opencode", "opencode_go")
+        or "opencode" in spec.provider_wire_models
+        or "opencode_go" in spec.provider_wire_models
+    ]
+
+
+def get_opencode_model_specs() -> dict[str, OpenCodeModelSpec]:
+    """Return dynamic mapping of OpenCode wire model ID -> OpenCodeModelSpec from UDMC."""
+    specs: dict[str, OpenCodeModelSpec] = {}
+    for mspec in _iter_opencode_models():
+        if mspec.id.endswith("-opencode") and mspec.wire_model != mspec.id:
+            continue
+        raw_key = (
+            mspec.provider_wire_models.get("opencode")
+            or mspec.provider_wire_models.get("opencode_go")
+            or mspec.wire_model
+            or mspec.id
+        )
+        for prefix in ("opencode/", "opencode_go/", "opencode-go/", "oc/"):
+            if raw_key.lower().startswith(prefix):
+                raw_key = raw_key[len(prefix) :]
+                break
+        specs[raw_key] = model_spec_to_opencode_spec(mspec)
+    return specs
+
+
+def get_opencode_free_model_ids() -> frozenset[str]:
+    """Return live free-tier OpenCode model IDs from UDMC."""
+    return frozenset(mid for mid, sp in get_opencode_model_specs().items() if sp.is_free)
+
+
+def _infer_opencode_fallback_spec(wire_model: str) -> OpenCodeModelSpec:
+    low = wire_model.lower()
+    if low.startswith("jev-") or low.endswith("-decision"):
+        return OpenCodeModelSpec(
+            dialect="systemone",
+            supports_temperature=False,
+            supports_top_p=False,
+            supported_tool_choices=(),
+            supports_reasoning=False,
+            reasoning_style="none",
+            reasoning_efforts=(),
+            max_output_tokens=4096,
+            is_free=low.endswith("-free"),
+            zdr=True,
+        )
+    if low.startswith("gemini-"):
+        return OpenCodeModelSpec(dialect="generate-content")
+    if low.startswith("claude-"):
+        return OpenCodeModelSpec(dialect="messages", reasoning_style="toggle")
+    if low.startswith(("gpt-", "grok-", "muse-")):
+        return OpenCodeModelSpec(dialect="responses")
+    if low.endswith("-free"):
+        return OpenCodeModelSpec(dialect="chat-completions", is_free=True, zdr=False)
+    return OpenCodeModelSpec(dialect="chat-completions")
 
 
 def resolve_opencode_model(model: str, *, plan: str = "go") -> tuple[str, OpenCodeModelSpec]:
-    """Strip prefixes, apply plan-aware aliases, and return ``(wire_model, spec)``."""
+    """Strip prefixes, apply plan-aware catalog aliases, and return ``(wire_model, spec)``."""
     clean = str(model or "").strip()
     for prefix in (
         "opencode:",
@@ -548,39 +174,27 @@ def resolve_opencode_model(model: str, *, plan: str = "go") -> tuple[str, OpenCo
             break
 
     plan_norm = str(plan or "go").strip().lower()
-    if plan_norm in ("zen", "console", "free") and clean in _CONSOLE_UNALIAS_MODELS:
-        wire_model = clean
-    else:
-        wire_model = _OPENCODE_MODEL_ALIASES.get(clean, clean)
+    provider_hint = "opencode" if plan_norm in ("zen", "console", "free") else "opencode_go"
+    snap = ModelCatalogStore.get_instance().get_snapshot()
 
-    spec = _OPENCODE_MODEL_SPECS.get(wire_model)
-    if spec is None:
-        low = wire_model.lower()
-        if low.startswith("jev-") or low.endswith("-decision"):
-            is_free_dec = low.endswith("-free")
-            spec = OpenCodeModelSpec(
-                dialect="systemone",
-                supports_temperature=False,
-                supports_top_p=False,
-                supported_tool_choices=(),
-                supports_reasoning=False,
-                reasoning_style="none",
-                reasoning_efforts=(),
-                max_output_tokens=4096,
-                is_free=is_free_dec,
-                zdr=True,
-            )
-        elif low.startswith("gemini-"):
-            spec = OpenCodeModelSpec(dialect="generate-content")
-        elif low.startswith("claude-"):
-            spec = OpenCodeModelSpec(dialect="messages", reasoning_style="toggle")
-        elif low.startswith(("gpt-", "grok-", "muse-")):
-            spec = OpenCodeModelSpec(dialect="responses")
-        elif low.endswith("-free"):
-            spec = OpenCodeModelSpec(dialect="chat-completions", is_free=True, zdr=False)
-        else:
-            spec = OpenCodeModelSpec(dialect="chat-completions")
-    return wire_model, spec
+    wire_model = resolve_wire_model(provider_hint, clean, snap) or clean
+    if "/" in wire_model and not wire_model.startswith(("opencode/", "opencode_go/")):
+        # Catalog entries for OpenCode never wrap wire_model with unrelated upstream prefixes
+        wire_model = clean
+
+    mspec: Optional[ModelSpec] = snap.document.models.get(f"opencode/{wire_model}")
+    if mspec is None:
+        _, cand = resolve_model_entry(wire_model, snap, provider_hint=provider_hint)
+        if cand is not None and (
+            cand.provider in ("opencode", "opencode_go")
+            or "opencode" in cand.provider_wire_models
+            or "opencode_go" in cand.provider_wire_models
+        ):
+            mspec = cand
+
+    if mspec is not None:
+        return wire_model, model_spec_to_opencode_spec(mspec)
+    return wire_model, _infer_opencode_fallback_spec(wire_model)
 
 
 def clamp_tool_choice(spec: OpenCodeModelSpec, tool_choice: Any, has_tools: bool) -> Any:
@@ -729,16 +343,16 @@ __all__ = [
     "DEFAULT_OPENCODE_BASE_URL",
     "DEFAULT_OPENCODE_GO_ROOT",
     "DEFAULT_OPENCODE_ZEN_ROOT",
-    "OPENCODE_FREE_MODEL_IDS",
     "OpenCodeModelSpec",
-    "_OPENCODE_MODEL_ALIASES",
-    "_OPENCODE_MODEL_SPECS",
     "clamp_reasoning_effort",
     "clamp_tool_choice",
     "compute_cost_telemetry",
     "extract_opencode_usage_metadata",
+    "get_opencode_free_model_ids",
+    "get_opencode_model_specs",
     "make_opencode_request_id",
     "make_opencode_session_id",
+    "model_spec_to_opencode_spec",
     "normalize_opencode_root",
     "resolve_opencode_model",
 ]

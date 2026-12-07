@@ -18,7 +18,7 @@ from monika.domain.ports.model_provider_port import (
 )
 from monika.infrastructure.providers import llm_factory as _llm_factory
 from monika.infrastructure.providers.capabilities import get_model_capabilities
-from monika.infrastructure.providers.runtime_model_registry import get_candidate_models
+from monika.core.models.candidates import get_candidate_models
 from monika.infrastructure.providers.structured_fallback import invoke_validated_json_with_repair
 
 

@@ -19,6 +19,30 @@ def _env(key: str, default: Any = None) -> Any:
     return _sc._get_env(key, default)
 
 
+def _resolve_probe_catalog(settings: Any) -> dict[str, dict[str, Any]]:
+    llm_cfg = settings.get("llm", {}) if isinstance(settings, dict) else {}
+    explicit = llm_cfg.get("model_catalog") if isinstance(llm_cfg, dict) else None
+    if isinstance(explicit, dict) and explicit:
+        return explicit
+    try:
+        from monika.core.models.store import ModelCatalogStore
+
+        snap = ModelCatalogStore.get_instance().get_snapshot()
+        out: dict[str, dict[str, Any]] = {}
+        for mid, spec in snap.document.models.items():
+            entry: dict[str, Any] = {
+                "provider": spec.provider,
+                "cost_tier": spec.cost_tier,
+                "supports_tool_calling": spec.capabilities.supports_tool_calling,
+            }
+            out[mid] = entry
+            for alias in spec.aliases:
+                out.setdefault(alias, entry)
+        return out
+    except OSError, ValueError, RuntimeError:
+        return {}
+
+
 async def check_api_keys(checker: Any) -> Tuple[bool, List[str]]:
     ok = True
     warnings: List[str] = []
@@ -35,9 +59,19 @@ async def check_api_keys(checker: Any) -> Tuple[bool, List[str]]:
         "9router": [],
         "nine_router": [],
     }
+    try:
+        from monika.core.models.store import ModelCatalogStore
+
+        for pid, pspec in ModelCatalogStore.get_instance().get_snapshot().document.providers.items():
+            if pid not in env_map and pspec.auth_mode == "api_key":
+                keys = [k for k in (pspec.api_key_env, *pspec.fallback_api_key_envs) if k]
+                if keys:
+                    env_map[pid] = keys
+    except (OSError, ValueError, RuntimeError) as exc:
+        logger.debug("Optional UDMC provider env map lookup skipped: %s", exc)
 
     providers_cfg = checker.settings.get("llm", {}).get("providers", {})
-    model_catalog = checker.settings.get("llm", {}).get("model_catalog", {})
+    model_catalog = _resolve_probe_catalog(checker.settings)
 
     from monika.application.bootstrap import resolve_port
     from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
@@ -420,7 +454,7 @@ def check_model_roles(checker: Any) -> Tuple[bool, List[str]]:
             model_name = role_cfg.get(slot)
             if not model_name:
                 continue
-            catalog = checker.settings.get("llm", {}).get("model_catalog", {})
+            catalog = _resolve_probe_catalog(checker.settings)
             clean_name = model_name.split(":", 1)[1] if ":" in model_name else model_name
             if "/" in clean_name and clean_name.split("/", 1)[0].strip().lower().startswith(("antigravity@", "agy@")):
                 clean_name = clean_name.split("/", 1)[1]

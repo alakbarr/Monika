@@ -20,16 +20,36 @@ from monika.core.telemetry.tracing.exporters import global_trace_store
 logger = logging.getLogger("Monika.Core.Telemetry.Doctor")
 
 
+def _effective_doctor_catalog(llm_cfg: Dict[str, Any]) -> Dict[str, Any]:
+    explicit = llm_cfg.get("model_catalog") if isinstance(llm_cfg, dict) else None
+    if isinstance(explicit, dict) and explicit:
+        return explicit
+    try:
+        from monika.core.models.store import ModelCatalogStore
+
+        snap = ModelCatalogStore.get_instance().get_snapshot()
+        return {
+            mid: {
+                "provider": spec.provider,
+                "model_class": spec.capabilities.model_class,
+                "supports_tool_calling": spec.capabilities.supports_tool_calling,
+            }
+            for mid, spec in snap.document.models.items()
+        }
+    except OSError, ValueError, RuntimeError:
+        return {}
+
+
 def _probe_llm_provider_health(doctor: Any, settings: Dict[str, Any]) -> None:
     llm_cfg = settings.get("llm") if isinstance(settings, dict) else None
     if not isinstance(llm_cfg, dict) or not llm_cfg:
         doctor._record("LLM", "Provider-Health", "WARN", "Section llm missing in settings.")
         return
     roles = llm_cfg.get("task_roles")
-    catalog = llm_cfg.get("model_catalog")
     if not isinstance(roles, dict) or not roles:
         doctor._record("LLM", "Provider-Health", "WARN", "No llm.task_roles mapped.")
         return
+    catalog = _effective_doctor_catalog(llm_cfg)
     cat_len = len(catalog) if isinstance(catalog, dict) else 0
     has_cat = cat_len > 0
     doctor._record(
@@ -43,8 +63,11 @@ def _probe_llm_provider_health(doctor: Any, settings: Dict[str, Any]) -> None:
 def _probe_model_role_compatibility(doctor: Any, settings: Dict[str, Any]) -> None:
     llm_cfg = settings.get("llm") if isinstance(settings, dict) else {}
     roles = llm_cfg.get("task_roles") if isinstance(llm_cfg, dict) else {}
-    catalog = llm_cfg.get("model_catalog") if isinstance(llm_cfg, dict) else {}
-    if not isinstance(roles, dict) or not roles or not isinstance(catalog, dict) or not catalog:
+    if not isinstance(roles, dict) or not roles:
+        doctor._record("LLM", "Model-Role-Parity", "INFO", "Skipped role-compatibility check (empty roles/catalog).")
+        return
+    catalog = _effective_doctor_catalog(llm_cfg) if isinstance(llm_cfg, dict) else {}
+    if not isinstance(catalog, dict) or not catalog:
         doctor._record("LLM", "Model-Role-Parity", "INFO", "Skipped role-compatibility check (empty roles/catalog).")
         return
     mismatches: list[str] = []

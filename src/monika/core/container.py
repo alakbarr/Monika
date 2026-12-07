@@ -305,7 +305,10 @@ def resolve_container_singleton(
     catalog: bool = False,
 ) -> T:
     """Resolve or lazily initialize a container-managed singleton instance."""
-    return get_container().resolve_singleton(key, factory, lock=lock, catalog=catalog)
+    container = get_container()
+    if not hasattr(container, "resolve_singleton"):
+        return ServiceContainer.get_instance().resolve_singleton(key, factory, lock=lock, catalog=catalog)
+    return container.resolve_singleton(key, factory, lock=lock, catalog=catalog)
 
 
 def clear_container_singleton(key: str, *, lock: Any = None, catalog: bool = False) -> None:

@@ -6,6 +6,8 @@ import os
 import sys
 from typing import Any, Optional
 
+from monika.core.models.resolver import resolve_route
+from monika.core.models.store import ModelCatalogStore
 from monika.core.paths import get_data_dir
 from monika.infrastructure.providers.base_provider import BaseLLMClient
 from monika.infrastructure.providers.circuit_breaker import (
@@ -47,7 +49,7 @@ class LLMFactory:
         self.settings = settings
         self._llm_config = settings.get("llm", {})
         self._providers = self._llm_config.get("providers", {})
-        self._catalog = self._llm_config.get("model_catalog", {})
+        self._catalog = self._llm_config.get("model_catalog") or settings.get("model_catalog") or {}
         raw_roles = self._llm_config.get("task_roles", {})
         if isinstance(raw_roles, dict):
             from monika.core.config.role_profiles import normalize_task_roles_dict
@@ -79,17 +81,45 @@ class LLMFactory:
                 )
                 role_config = self._task_roles.get(alias_role)
                 task_role = alias_role
+        default_mod = (
+            self._llm_config.get("default_model")
+            or self._task_roles.get("chat_fast", {}).get("primary")
+            or "gpt-6.1-sol-medium"
+        )
         if not role_config:
-            default_mod = (
-                self._llm_config.get("default_model")
-                or self._task_roles.get("chat_fast", {}).get("primary")
-                or (next(iter(self._catalog.keys())) if self._catalog else "gpt-6.1-sol-medium")
-            )
             default_prov = (
                 self._llm_config.get("default_provider")
                 or self._task_roles.get("chat_fast", {}).get("provider")
                 or "openrouter"
             )
+            if not self._llm_config.get("default_model") and not self._task_roles.get("chat_fast", {}).get("primary"):
+                if self._catalog:
+                    default_mod = next(iter(self._catalog.keys()))
+                else:
+                    snap = ModelCatalogStore.get_instance().get_snapshot()
+                    if snap.document.models:
+                        prov_match = next(
+                            (
+                                mid
+                                for mid, sp in snap.document.models.items()
+                                if sp.status == "active"
+                                and sp.provider == default_prov
+                                and sp.capabilities.model_class == "generation"
+                                and sp.capabilities.prompt_tier != "compact"
+                            ),
+                            None,
+                        )
+                        std_match = next(
+                            (
+                                mid
+                                for mid, sp in snap.document.models.items()
+                                if sp.status == "active"
+                                and sp.capabilities.model_class == "generation"
+                                and sp.capabilities.prompt_tier != "compact"
+                            ),
+                            None,
+                        )
+                        default_mod = prov_match or std_match or next(iter(snap.document.models.keys()))
             self._log().warning(
                 f"Unknown task role: {task_role}, falling back to configured default '{default_mod}' ({default_prov})"
             )
@@ -109,11 +139,7 @@ class LLMFactory:
                 },
             }
 
-        primary_model = (
-            role_config.get("primary")
-            or self._llm_config.get("default_model")
-            or (next(iter(self._catalog.keys())) if self._catalog else "gpt-6.1-sol-medium")
-        )
+        primary_model = role_config.get("primary") or default_mod
         primary_prov = self._resolve_provider(primary_model, role_config=role_config, slot_name="primary")
         _, primary_clean = self._split_provider_prefix(primary_model)
         seen_routes: set[tuple[str, str]] = {(primary_prov, primary_clean)}
@@ -201,12 +227,15 @@ class LLMFactory:
                 current_elo = float(s.get("elo", 1200.0))
                 break
 
+        snap = ModelCatalogStore.get_instance().get_snapshot()
         for s in standings:
             candidate = s.get("name")
             cand_elo = float(s.get("elo", 1200.0))
             cand_matches = int(s.get("matches", 0))
             if candidate and candidate != current_primary and cand_matches >= min_matches:
-                if (cand_elo - current_elo) >= min_elo_delta and (candidate in self._catalog or ":" in candidate):
+                if (cand_elo - current_elo) >= min_elo_delta and (
+                    candidate in self._catalog or candidate in snap.model_index or ":" in candidate
+                ):
                     return candidate
         return None
 
@@ -259,26 +288,58 @@ class LLMFactory:
             resolve_configured_antigravity_profiles,
         )
 
+        snap = ModelCatalogStore.get_instance().get_snapshot()
         provider_name = self._resolve_provider(model_name, role_config=role_config, slot_name=slot_name)
         base_prov = base_provider_name(provider_name)
-        provider_config = self._providers.get(base_prov)
-        if provider_config is None and provider_name in ("9router", "ninerouter", "nine_router"):
+        canon_lookup = "ninerouter" if base_prov in ("9router", "nine_router", "9r") else base_prov
+        pspec = snap.provider_index.get(canon_lookup)
+        route = resolve_route(model_name, snap, provider_hint=provider_name)
+
+        explicit_pcfg = self._providers.get(base_prov)
+        if explicit_pcfg is None and provider_name in ("9router", "ninerouter", "nine_router"):
             for alt in ("ninerouter", "9router", "nine_router"):
                 if alt in self._providers:
-                    provider_config = self._providers[alt]
+                    explicit_pcfg = self._providers[alt]
                     break
-        if provider_config is None and provider_name in ("opencode_go", "opencode-go"):
-            provider_config = self._providers.get("opencode")
-        provider_config = provider_config or {}
+        if explicit_pcfg is None and provider_name in ("opencode_go", "opencode-go"):
+            explicit_pcfg = self._providers.get("opencode")
+
+        provider_config: dict[str, Any] = {}
+        if pspec is not None:
+            provider_config = {
+                "enabled": pspec.enabled,
+                "timeout_seconds": pspec.timeout_seconds,
+                "max_retries": pspec.max_retries,
+                "streaming": pspec.streaming.model_dump(mode="python"),
+                "allow_local_endpoint": pspec.allow_local_endpoint,
+            }
+            if route.base_url:
+                provider_config["base_url"] = route.base_url
+            if route.extra_headers:
+                provider_config["default_headers"] = dict(route.extra_headers)
+            if pspec.plan:
+                provider_config["plan"] = pspec.plan
+            if pspec.transport:
+                provider_config["transport"] = pspec.transport
+            if pspec.cli_path:
+                provider_config["cli_path"] = pspec.cli_path
+            provider_config["zdr_only"] = pspec.zdr_only
+        if isinstance(explicit_pcfg, dict) and explicit_pcfg:
+            provider_config.update(explicit_pcfg)
 
         if provider_config and not provider_config.get("enabled", True):
-            if not role_config.get("_benchmark_mode") and not (":" in model_name):
+            should_enforce_disabled = (not snap.bootstrapped_from_seed) or (
+                isinstance(explicit_pcfg, dict) and explicit_pcfg.get("enabled") is False
+            )
+            if should_enforce_disabled and not role_config.get("_benchmark_mode") and not (":" in model_name):
                 self._log().warning(f"Provider {provider_name} is disabled.")
                 return None
 
         if is_antigravity_provider(provider_name):
             _, ag_pid = parse_antigravity_provider_spec(provider_name)
-            ag_profiles = resolve_configured_antigravity_profiles({"providers": self._providers})
+            ag_profiles = resolve_configured_antigravity_profiles(
+                {"providers": self._providers} if self._providers else None
+            )
             prof_cfg = ag_profiles.get(ag_pid or "default")
             if prof_cfg is None or not prof_cfg.enabled:
                 self._log().warning(f"Antigravity profile '{ag_pid}' is disabled or undefined.")
@@ -286,10 +347,33 @@ class LLMFactory:
 
         thinking_level = self._resolve_thinking_level(model_name, role_config, provider_name, slot_name=slot_name)
 
+        _SELF_ALIASING_DRIVERS = frozenset(
+            {
+                "openrouter",
+                "anthropic",
+                "gemini",
+                "groq",
+                "openai",
+                "opencode",
+                "opencode_go",
+                "opencode-go",
+                "9router",
+                "ninerouter",
+                "nine_router",
+                "deepseek",
+                "zai",
+                "typesafe",
+                "antigravity",
+                "agy",
+            }
+        )
         _, lookup_model_name = self._split_provider_prefix(model_name)
         cat_entry = self._catalog.get(model_name) or self._catalog.get(lookup_model_name) or {}
-        clean_model_name = lookup_model_name
-        if isinstance(cat_entry, dict):
+        if base_prov in _SELF_ALIASING_DRIVERS:
+            clean_model_name = lookup_model_name
+        else:
+            clean_model_name = route.wire_model if route.model_spec is not None else lookup_model_name
+        if isinstance(cat_entry, dict) and cat_entry:
             mapped_model = cat_entry.get("model_name") or cat_entry.get("model") or cat_entry.get("remote_model")
             if mapped_model:
                 mapped_str = str(mapped_model)
@@ -347,6 +431,18 @@ class LLMFactory:
             cred_pool = None
             pooled_key = None
 
+        if not pooled_key and route.api_key_env:
+            try:
+                from monika.core.security.credential_vault import vault
+
+                for env_cand in (route.api_key_env, *route.fallback_api_key_envs):
+                    val = vault.get_secret(env_cand) or os.getenv(env_cand)
+                    if val:
+                        pooled_key = val
+                        break
+            except Exception:
+                logging.getLogger("monika.suppressed").debug("suppressed")
+
         if provider_name == "typesafe":
             m_lower = model_name.lower()
             is_openrouter_route = (
@@ -371,9 +467,10 @@ class LLMFactory:
         from monika.infrastructure.providers.provider_registry import ProviderRegistry
 
         factory_settings = getattr(self, "_settings", None) or getattr(self, "settings", None)
+        params_model_name = route.wire_model if route.model_spec is not None else clean_model_name
         role_params = resolve_effective_role_params(
             task_role=task_role,
-            model_name=clean_model_name,
+            model_name=params_model_name,
             provider_name=provider_name,
             role_config=role_config,
             thinking_level=thinking_level,
@@ -392,6 +489,8 @@ class LLMFactory:
             api_key=pooled_key,
             provider_config=provider_config,
             gemini_tier=slot_gemini_tier,
+            wire_protocol=route.protocol,
+            default_headers=route.extra_headers or None,
         )
         if client is None:
             return None

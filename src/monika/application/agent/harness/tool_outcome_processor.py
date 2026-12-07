@@ -85,6 +85,16 @@ def client_supports_vision(client: Any, settings: Optional[Dict[str, Any]] = Non
                     cat_sv = entry.get("supports_vision")
                     if isinstance(cat_sv, bool):
                         return cat_sv
+    if model_str:
+        try:
+            from monika.core.models.resolver import resolve_model_entry
+            from monika.core.models.store import ModelCatalogStore
+
+            _, spec = resolve_model_entry(model_str, ModelCatalogStore.get_instance().get_snapshot())
+            if spec is not None:
+                return bool(spec.capabilities.supports_vision)
+        except (OSError, ValueError, RuntimeError) as exc:
+            logger.debug("Optional UDMC vision lookup skipped: %s", exc)
     if any(tok in model_str for tok in _TEXT_ONLY_MODEL_TOKENS):
         return False
     if any(tok in model_str for tok in _VISION_MODEL_TOKENS):

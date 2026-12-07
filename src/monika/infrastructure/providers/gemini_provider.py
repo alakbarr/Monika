@@ -25,7 +25,6 @@ from monika.infrastructure.llm.rate_limiting.streaming import (
 from monika.infrastructure.providers.gemini.auth_cooldown import logger
 from monika.infrastructure.providers.gemini.client import GeminiProvider
 from monika.infrastructure.providers.gemini_protocol import (
-    GEMINI_MODEL_ALIASES,
     GEMINI_THINKING_LEVEL_MAP,
     _check_gemini_block,
     _gemini_stream_parser,
@@ -34,7 +33,6 @@ from monika.infrastructure.providers.gemini_protocol import (
 
 __all__ = [
     "APIStatusError",
-    "GEMINI_MODEL_ALIASES",
     "GEMINI_THINKING_LEVEL_MAP",
     "GeminiProvider",
     "GeminiRateLimiter",

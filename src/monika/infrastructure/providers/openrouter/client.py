@@ -19,8 +19,11 @@ from monika.infrastructure.llm.rate_limiting.openrouter_rate_limiter import (
     get_paid_key,
     is_free_tier_model,
 )
+from monika.infrastructure.providers.base_provider import (
+    resolve_catalog_wire_model,
+    resolve_provider_runtime_config,
+)
 from monika.infrastructure.providers.openai_provider import OpenAIProvider, validate_provider_base_url
-from monika.infrastructure.providers.openrouter.aliases import OPENROUTER_MODEL_ALIASES
 from monika.infrastructure.providers.openrouter.routing import (
     apply_provider_routing,
     apply_reasoning_params,
@@ -64,7 +67,7 @@ class OpenRouterProvider(OpenAIProvider):
         temperature: float = 0.0,
         **kwargs,
     ):
-        resolved_model = OPENROUTER_MODEL_ALIASES.get(model, model)
+        resolved_model = resolve_catalog_wire_model("openrouter", model, default_model=model)
         self.raw_model_name = model
         self.is_free = is_free_tier_model(self.raw_model_name) or is_free_tier_model(resolved_model)
 
@@ -104,19 +107,27 @@ class OpenRouterProvider(OpenAIProvider):
         self.client = self._get_client_for_key(initial_key)
 
     @staticmethod
-    def _pool_cache_key(api_key: str) -> str:
+    def _pool_cache_key(api_key: str, base_url: str = "") -> str:
         try:
             loop_id = id(asyncio.get_running_loop())
         except RuntimeError:
             loop_id = 0
+        url_hash = hashlib.sha256(base_url.strip().rstrip("/").encode("utf-8")).hexdigest()[:12]
         key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:16]
-        return f"{loop_id}:{key_hash}"
+        return f"{loop_id}:{url_hash}:{key_hash}"
 
     def _get_client_for_key(self, api_key: str):
-        """Reuse cached AsyncOpenAI client instance per event loop and hashed API key."""
+        """Reuse cached AsyncOpenAI client instance per event loop, endpoint, and hashed API key."""
         if not api_key:
             return None
-        cache_key = self._pool_cache_key(api_key)
+        or_cfg = resolve_provider_runtime_config(self.settings, "openrouter")
+        base_url = validate_provider_base_url(
+            self.kwargs.get("base_url")
+            or os.getenv("OPENROUTER_BASE_URL")
+            or or_cfg.get("base_url")
+            or "https://openrouter.ai/api/v1"
+        )
+        cache_key = self._pool_cache_key(api_key, base_url)
         with self.__class__._pool_lock:
             cached = self.__class__._client_pool.get(cache_key)
             if cached is not None:
@@ -124,16 +135,9 @@ class OpenRouterProvider(OpenAIProvider):
             try:
                 from openai import AsyncOpenAI
 
-                or_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get("openrouter", {})
                 timeout_sec = float(or_cfg.get("timeout_seconds", 360.0))
                 explicit_retries = self.kwargs.get("max_retries")
                 max_retries = int(explicit_retries if explicit_retries is not None else or_cfg.get("max_retries", 0))
-                base_url = validate_provider_base_url(
-                    self.kwargs.get("base_url")
-                    or os.getenv("OPENROUTER_BASE_URL")
-                    or or_cfg.get("base_url")
-                    or "https://openrouter.ai/api/v1"
-                )
                 client = AsyncOpenAI(
                     api_key=api_key,
                     base_url=base_url,

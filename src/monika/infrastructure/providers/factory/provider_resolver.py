@@ -1,8 +1,8 @@
-"""Provider prefix parsing, compatibility checks, thinking-level & pricing resolution."""
+"""Provider prefix parsing, compatibility checks, thinking-level & pricing resolution via UDMC."""
 
 import logging
 import os
-from typing import Optional
+from typing import Any, Optional
 
 from monika.core.analytics.gemini_model_families import (
     is_gemini_decision_model,
@@ -16,6 +16,13 @@ from monika.core.config.antigravity_spec import (
     resolve_configured_antigravity_profiles,
 )
 from monika.core.config.role_profiles import LEGACY_ROLE_ALIASES
+from monika.core.models.resolver import (
+    is_model_compatible_with_provider as _udmc_compatible_with_provider,
+    resolve_model_entry,
+    resolve_reasoning_config,
+    split_provider_prefix as _udmc_split_provider_prefix,
+)
+from monika.core.models.store import ModelCatalogStore
 
 logger = logging.getLogger("TradingAgent.LLMFactory")
 
@@ -53,13 +60,14 @@ KNOWN_PROVIDER_PREFIXES: tuple[str, ...] = (
 
 def split_provider_prefix(model_name: str) -> tuple[Optional[str], str]:
     """Split an explicit 'provider:model_name' or subscription 'provider/model_name' prefix."""
+    snap = ModelCatalogStore.get_instance().get_snapshot()
     if ":" in model_name:
         prefix, remainder = model_name.split(":", 1)
         prefix_lower = prefix.strip().lower()
         if prefix_lower.startswith(("antigravity@", "agy@")) and remainder.strip():
             _, profile_id = parse_antigravity_provider_spec(prefix_lower)
             return canonical_antigravity_provider(profile_id), remainder.strip()
-        if prefix_lower in KNOWN_PROVIDER_PREFIXES and remainder.strip():
+        if remainder.strip() and (prefix_lower in KNOWN_PROVIDER_PREFIXES or prefix_lower in snap.provider_index):
             return prefix_lower, remainder.strip()
     elif "/" in model_name:
         prefix, remainder = model_name.split("/", 1)
@@ -67,22 +75,43 @@ def split_provider_prefix(model_name: str) -> tuple[Optional[str], str]:
         if prefix_lower.startswith(("antigravity@", "agy@")) and remainder.strip():
             _, profile_id = parse_antigravity_provider_spec(prefix_lower)
             return canonical_antigravity_provider(profile_id), remainder.strip()
-        if (
-            prefix_lower
-            in (
-                "antigravity",
-                "agy",
-                "claude_agent",
-                "claude-agent",
-                "ca",
-                "codex",
-                "opencode",
-                "opencode_go",
-                "opencode-go",
-            )
-            and remainder.strip()
+        if remainder.strip() and prefix_lower in (
+            "antigravity",
+            "agy",
+            "claude_agent",
+            "claude-agent",
+            "ca",
+            "codex",
+            "opencode",
+            "opencode_go",
+            "opencode-go",
         ):
             return prefix_lower, remainder.strip()
+
+    udmc_prov, udmc_rem = _udmc_split_provider_prefix(model_name, snap)
+    if udmc_prov and udmc_prov != "openrouter" and udmc_rem:
+        # Preserve full router-prefixed IDs (openrouter/, 9r/, kr/, etc.) for router drivers
+        if f"{udmc_prov}/" == model_name[: len(udmc_prov) + 1].lower() or any(
+            model_name.lower().startswith(p)
+            for p in (
+                "9r/",
+                "9router/",
+                "kr/",
+                "if/",
+                "oc/",
+                "ocz/",
+                "mmf/",
+                "gc/",
+                "af/",
+                "ag/",
+                "cx/",
+                "cc/",
+                "gh/",
+                "combo/",
+            )
+        ):
+            return None, model_name
+        return udmc_prov, udmc_rem
     return None, model_name
 
 
@@ -94,7 +123,20 @@ def is_model_compatible_with_provider(
     explicit_prov, clean_name = split_provider_prefix(model_name)
     raw_lower = model_name.strip().lower()
     name = clean_name.strip().lower()
-    cat = model_info if isinstance(model_info, dict) else (catalog.get(model_name) or catalog.get(clean_name) or {})
+    snap = ModelCatalogStore.get_instance().get_snapshot()
+    _, spec = resolve_model_entry(model_name, snap)
+    if not catalog and model_info is None and spec is not None:
+        return _udmc_compatible_with_provider(model_name, provider_name, snap)
+
+    cat = (
+        model_info
+        if isinstance(model_info, dict)
+        else (
+            catalog.get(model_name)
+            or catalog.get(clean_name)
+            or ({"provider": spec.provider, "model_name": spec.wire_model} if spec else {})
+        )
+    )
     mapped_name = str(cat.get("model_name") or cat.get("model") or cat.get("remote_model") or "").strip().lower()
     combined_names = (name, mapped_name) if mapped_name else (name,)
 
@@ -210,6 +252,22 @@ def is_model_compatible_with_provider(
         return cat.get("provider") != "ollama"
     if prov == "ollama":
         return cat.get("provider") == "ollama" or "ollama" in name or "local" in name
+
+    # Custom user-registered provider in UDMC
+    return _udmc_compatible_with_provider(model_name, provider_name, snap)
+
+
+def _is_prov_disabled(prov_name: str, providers_dict: dict, snap: Any) -> bool:
+    base_p = base_provider_name(prov_name)
+    if providers_dict:
+        prov_cfg = providers_dict.get(base_p)
+        if isinstance(prov_cfg, dict) and prov_cfg.get("enabled") is False:
+            return True
+    elif snap is not None and not snap.bootstrapped_from_seed:
+        norm = "ninerouter" if base_p in ("9router", "nine_router", "9r") else base_p
+        pspec = snap.provider_index.get(norm)
+        if pspec is not None and not pspec.enabled:
+            return True
     return False
 
 
@@ -220,13 +278,33 @@ def resolve_provider(
     role_config: Optional[dict] = None,
     slot_name: Optional[str] = None,
 ) -> str:
-    """Resolve canonical provider identifier from model prefix, role overrides, catalog, or heuristics."""
+    """Resolve canonical provider identifier from model prefix, role overrides, UDMC catalog, or heuristics."""
     explicit_prefix, clean_name = split_provider_prefix(model_name)
     if explicit_prefix:
         return explicit_prefix
 
+    if (
+        model_name.strip()
+        .lower()
+        .startswith(
+            ("9r/", "9router/", "kr/", "if/", "oc/", "ocz/", "mmf/", "gc/", "af/", "ag/", "cx/", "cc/", "gh/", "combo/")
+        )
+    ):
+        return "9router"
+
+    snap = ModelCatalogStore.get_instance().get_snapshot()
     model_info = catalog.get(model_name) or catalog.get(clean_name) or {}
     catalog_provider = model_info.get("provider") if isinstance(model_info, dict) else None
+    if not catalog_provider:
+        _, spec = resolve_model_entry(model_name, snap)
+        if spec is not None and spec.provider:
+            p_raw = spec.provider.strip().lower()
+            if p_raw == "ninerouter":
+                catalog_provider = "9router"
+            elif p_raw == "opencode_go":
+                catalog_provider = "opencode"
+            else:
+                catalog_provider = p_raw
 
     if catalog_provider == "typesafe":
         return "typesafe"
@@ -248,9 +326,7 @@ def resolve_provider(
             if role_prov_norm.startswith(("antigravity@", "agy@")):
                 _, pid = parse_antigravity_provider_spec(role_prov_norm)
                 role_prov_norm = canonical_antigravity_provider(pid)
-            prov_cfg = providers_dict.get(base_provider_name(role_prov_norm))
-            is_role_prov_disabled = isinstance(prov_cfg, dict) and prov_cfg.get("enabled") is False
-            if not is_role_prov_disabled:
+            if not _is_prov_disabled(role_prov_norm, providers_dict, snap):
                 if slot_prov:
                     if is_model_compatible_with_provider(clean_name, role_prov_norm, catalog, model_info):
                         return role_prov_norm
@@ -264,10 +340,16 @@ def resolve_provider(
                     return role_prov_norm
 
     if catalog_provider:
-        return str(catalog_provider)
+        prov_str = str(catalog_provider)
+        if (
+            _is_prov_disabled(prov_str, providers_dict, snap)
+            and not _is_prov_disabled("openrouter", providers_dict, snap)
+            and prov_str in ("anthropic", "openai", "deepseek", "zai")
+        ):
+            return "openrouter"
+        return prov_str
 
     name = clean_name.lower()
-
     if (
         name.startswith(("9router/", "9r/", "kr/", "if/", "oc/", "ocz/", "mmf/", "gc/", "af/", "combo/"))
         or "9router" in name
@@ -304,21 +386,18 @@ def resolve_provider(
     if "gemini" in name:
         return "gemini"
     if "claude" in name or "haiku" in name or "opus" in name or "sonnet" in name or "fable" in name:
-        prov_entry = providers_dict.get("anthropic")
-        if prov_entry is not None and prov_entry.get("enabled") is False:
-            if providers_dict.get("openrouter", {}).get("enabled", True):
+        if _is_prov_disabled("anthropic", providers_dict, snap):
+            if not _is_prov_disabled("openrouter", providers_dict, snap):
                 return "openrouter"
         return "anthropic"
     if "gpt" in name:
-        prov_entry = providers_dict.get("openai")
-        if prov_entry is not None and prov_entry.get("enabled") is False:
-            if providers_dict.get("openrouter", {}).get("enabled", True):
+        if _is_prov_disabled("openai", providers_dict, snap):
+            if not _is_prov_disabled("openrouter", providers_dict, snap):
                 return "openrouter"
         return "openai"
     if "deepseek" in name:
-        prov_entry = providers_dict.get("deepseek")
-        if prov_entry is not None and prov_entry.get("enabled") is False:
-            if providers_dict.get("openrouter", {}).get("enabled", True):
+        if _is_prov_disabled("deepseek", providers_dict, snap):
+            if not _is_prov_disabled("openrouter", providers_dict, snap):
                 return "openrouter"
         return "deepseek"
     if "ollama" in name:
@@ -365,9 +444,12 @@ def is_model_paid(
         elif slot_tier == "free":
             is_direct_free_tier = True
 
+    snap = ModelCatalogStore.get_instance().get_snapshot()
     if is_direct_free_tier is None and resolved_prov == "gemini":
         gem_cfg = providers_dict.get("gemini") or {}
         cfg_tier = str(gem_cfg.get("tier") or "").strip().lower()
+        if not cfg_tier and snap.provider_index.get("gemini"):
+            cfg_tier = str(snap.provider_index["gemini"].features.get("tier") or "").strip().lower()
         if cfg_tier == "paid":
             is_direct_free_tier = False
         elif cfg_tier == "free":
@@ -391,7 +473,7 @@ def is_model_paid(
     ag_auth_method: Optional[str] = None
     if resolved_prov and is_antigravity_provider(resolved_prov):
         _, ag_pid = parse_antigravity_provider_spec(resolved_prov)
-        ag_profiles = resolve_configured_antigravity_profiles({"providers": providers_dict})
+        ag_profiles = resolve_configured_antigravity_profiles({"providers": providers_dict} if providers_dict else None)
         if ag_pid and ag_pid in ag_profiles:
             ag_auth_method = ag_profiles[ag_pid].auth_method
 
@@ -403,7 +485,14 @@ def is_model_paid(
             opencode_plan = "go"
         else:
             oc_cfg = providers_dict.get("opencode")
-            raw_oc_plan = (oc_cfg.get("plan") if isinstance(oc_cfg, dict) else None) or os.getenv("OPENCODE_PLAN")
+            cat_plan = (
+                snap.provider_index["opencode"].plan
+                if (not snap.bootstrapped_from_seed and "opencode" in snap.provider_index)
+                else None
+            )
+            raw_oc_plan = (
+                (oc_cfg.get("plan") if isinstance(oc_cfg, dict) else None) or cat_plan or os.getenv("OPENCODE_PLAN")
+            )
             if isinstance(raw_oc_plan, str) and raw_oc_plan.strip():
                 opencode_plan = raw_oc_plan.strip().lower()
 
@@ -469,6 +558,10 @@ def resolve_thinking_level(
     cat_entry = catalog.get(model_name) or catalog.get(clean_lookup_name) or {}
     if isinstance(cat_entry, dict) and "default_thinking" in cat_entry:
         return str(cat_entry["default_thinking"]).lower()
+
+    rcfg = resolve_reasoning_config(model_name, provider_hint=base_provider_name(provider_name) or None)
+    if rcfg.default_effort and rcfg.default_effort != "none":
+        return rcfg.default_effort.lower()
 
     return "none"
 

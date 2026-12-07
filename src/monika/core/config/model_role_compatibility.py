@@ -2,112 +2,30 @@
 Model-to-Role Compatibility Guard (Single Source of Truth in core.config).
 
 Enforces explicit model class boundaries (``decision`` vs ``generation`` vs
-``transcription`` vs ``embedding``), fail-closed catalog verification across
-``settings.llm.model_catalog`` and ``capabilities_catalog.json``, semantic role
-aliases, thinking defaults/inheritance, and tool-calling capability checks.
+``transcription`` vs ``embedding``), fail-closed catalog verification over the
+Unified Dynamic Model & Provider Catalog (UDMC), semantic role aliases,
+thinking defaults/inheritance, and tool-calling capability checks.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from functools import lru_cache
-import json
-from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any, Optional
 
+from monika.core.config.antigravity_spec import is_antigravity_provider
 from monika.core.config.profile_applicator import ALL_TASK_ROLES
 from monika.core.config.role_profiles import (
     _DECISION_MODEL_ROLES,
     get_role_capability_profile,
     resolve_canonical_task_role,
 )
-from monika.core.paths import get_repo_root
+from monika.core.models.resolver import resolve_model_entry, split_provider_prefix
+from monika.core.models.schema import ModelSpec
+from monika.core.models.store import ModelCatalogStore
 
 _VALID_MODEL_CLASSES: frozenset[str] = frozenset({"decision", "generation", "transcription", "embedding"})
 _VALID_THINKING_LEVELS: tuple[str, ...] = ("none", "minimal", "low", "medium", "high", "max")
-
-_ROUTER_PREFIXES: tuple[str, ...] = (
-    "openrouter/",
-    "9router/",
-    "9r/",
-    "kr/",
-    "if/",
-    "oc/",
-    "ocz/",
-    "mmf/",
-    "gc/",
-    "af/",
-    "ag/",
-    "cx/",
-    "cc/",
-    "gh/",
-    "combo/",
-    "opencode/",
-)
-_VENDOR_PREFIXES: tuple[str, ...] = (
-    "anthropic/",
-    "google/",
-    "openai/",
-    "deepseek/",
-    "groq/",
-    "meta-llama/",
-    "qwen/",
-    "mistralai/",
-    "z-ai/",
-    "nvidia/",
-    "cohere/",
-    "inception/",
-    "liquid/",
-    "jaredpalmer/",
-    "typesafe/",
-)
-
-_DECISION_MODEL_ALIASES: dict[str, str] = {
-    "kev": "kev-4b",
-    "kev-4b": "kev-4b",
-    "jaredpalmer/kev-4b": "kev-4b",
-    "liquid-d1": "liquid-d1",
-    "lfm-7b-d1": "lfm-2.5-2.6b",
-    "lfm-2.5-2.6b": "lfm-2.5-2.6b",
-    "luna-decision": "luna-decision",
-    "luna/decision": "luna-decision",
-    "gpt-6-luna-decision": "gpt-6-luna-decision",
-    "gpt-6-luna-decisions": "gpt-6-luna-decision",
-    "mercury-decide": "mercury-decide",
-    "mercury/decide": "mercury-decide",
-    "mercury-2.5": "mercury-decide",
-    "gemini-decision-1": "gemini-decision-1",
-    "jev-latest": "jev-latest",
-    "jev-1.13": "jev-1.13",
-    "jev-1.13-free": "jev-1.13-free",
-    "jev-router": "jev-latest",
-}
-
-_DECISION_ONLY_MODELS: frozenset[str] = frozenset(
-    {
-        "gemini-decision-1",
-        "jev-latest",
-        "jev-1.13",
-        "jev-1.13-free",
-        "luna-decision",
-        "gpt-6-luna-decision",
-        "gpt-6-luna-decisions",
-        "mercury-decide",
-        "mercury-2.5",
-        "liquid-d1",
-        "lfm-2.5-2.6b",
-        "kev",
-        "kev-4b",
-    }
-)
-
-_TRANSCRIPTION_MODELS: frozenset[str] = frozenset(
-    {
-        "whisper-large-v3",
-        "whisper-large-v3-turbo",
-        "gemini-3.5-transcribe-live",
-    }
-)
 
 _DECISION_COMPATIBLE_ROLES: frozenset[str] = frozenset(_DECISION_MODEL_ROLES) | frozenset(
     {
@@ -172,75 +90,73 @@ class ModelCompatibilityResult:
     error: Optional[str] = None
 
 
-@lru_cache(maxsize=1)
-def load_static_capabilities_catalog() -> dict[str, dict[str, Any]]:
-    """Read static model capability entries from ``capabilities_catalog.json`` without outer imports."""
-    catalog_path = get_repo_root() / "src" / "monika" / "infrastructure" / "providers" / "capabilities_catalog.json"
-    if not catalog_path.is_file():
-        return {}
-    raw = json.loads(catalog_path.read_text(encoding="utf-8"))
-    models = raw.get("models") if isinstance(raw, dict) else None
-    if not isinstance(models, dict):
-        return {}
-    return {str(k).lower(): dict(v) for k, v in models.items() if isinstance(v, dict)}
+def _spec_to_catalog_dict(spec: ModelSpec) -> dict[str, Any]:
+    return {
+        "provider": spec.provider,
+        "model_name": spec.wire_model,
+        "model_class": spec.capabilities.model_class,
+        "context_window": spec.capabilities.context_window,
+        "max_output_tokens": spec.capabilities.max_output_tokens,
+        "supports_tool_calling": spec.capabilities.supports_tool_calling,
+        "supports_caching": spec.capabilities.supports_caching,
+        "supports_vision": spec.capabilities.supports_vision,
+        "supports_native_decisions": spec.capabilities.supports_native_decisions,
+        "default_thinking": spec.reasoning.default_effort,
+        "cost_tier": spec.cost_tier,
+        "deprecated": spec.status in ("deprecated", "disabled"),
+    }
+
+
+def _strip_route_tags(work: str) -> tuple[str, str]:
+    for suffix in (":free", ":thinking"):
+        if work.endswith(suffix):
+            work = work[: -len(suffix)]
+    route_hint = ""
+    if "@" in work and not work.startswith("@"):
+        head_ag, _, tail_ag = work.partition("@")
+        if ":" not in tail_ag and "/" not in tail_ag and is_antigravity_provider(work):
+            return "antigravity", ""
+        if not is_antigravity_provider(head_ag):
+            work = head_ag
+            route_hint = tail_ag
+    return work, route_hint
 
 
 def normalize_model_identifier(raw_model: str, *, explicit_provider: str = "") -> tuple[str, str, str]:
-    """Normalize provider prefixes/tags and return ``(raw_clean, canonical_id, inferred_provider)``."""
+    """Normalize provider prefixes/tags using UDMC catalog and return ``(raw_clean, canonical_id, inferred_provider)``."""
     raw_clean = (raw_model or "").strip()
     inferred_provider = (explicit_provider or "").strip().lower()
     if not raw_clean:
         return "", "", inferred_provider
 
-    work = raw_clean.lower()
-    for prefix in ("antigravity@", "agy@"):
-        if work.startswith(prefix):
-            inferred_provider = inferred_provider or "antigravity"
-            _, _, remainder = work.partition(":")
-            if remainder:
-                work = remainder.strip()
-            break
-    for prefix, prov in (
-        ("antigravity:", "antigravity"),
-        ("antigravity/", "antigravity"),
-        ("agy:", "antigravity"),
-        ("agy/", "antigravity"),
-        ("openrouter/", "openrouter"),
-    ):
-        if work.startswith(prefix):
-            inferred_provider = inferred_provider or prov
-            work = work[len(prefix) :].strip()
-            break
+    work, route_hint = _strip_route_tags(raw_clean.lower())
+    if work == "antigravity" and is_antigravity_provider(raw_clean.lower()):
+        return raw_clean, "antigravity", inferred_provider or "antigravity"
 
-    changed = True
-    while changed:
-        changed = False
-        for rp in _ROUTER_PREFIXES:
-            if rp == "openrouter/":
-                continue
-            if work.startswith(rp):
-                inferred_provider = inferred_provider or "ninerouter"
-                work = work[len(rp) :].strip()
-                changed = True
-                break
+    snap = ModelCatalogStore.get_instance().get_snapshot()
+    split_prov, bare = split_provider_prefix(work, snap)
+    if split_prov:
+        base_split = split_prov.split("@", 1)[0]
+        inferred_provider = inferred_provider or ("ninerouter" if base_split == "ninerouter" else base_split)
+        work = bare
 
-    for suffix in (":free", ":thinking"):
-        if work.endswith(suffix):
-            work = work[: -len(suffix)]
-    if "@" in work and not work.startswith("@"):
-        work, _, route_hint = work.partition("@")
-        inferred_provider = inferred_provider or route_hint
+    # Strip secondary vendor namespace (e.g. openrouter/anthropic/claude-opus-5.5 -> claude-opus-5.5)
+    resolved_id, spec = resolve_model_entry(work, snap, provider_hint=inferred_provider or None)
+    if spec is None and "/" in work:
+        vendor_head, vendor_tail = work.split("/", 1)
+        if not inferred_provider:
+            inferred_provider = vendor_head
+        resolved_tail, tail_spec = resolve_model_entry(vendor_tail, snap, provider_hint=inferred_provider or None)
+        canonical = resolved_tail.lower() if tail_spec is not None else vendor_tail
+        return raw_clean, canonical, inferred_provider or route_hint
 
-    vendor_stripped = work
-    for vp in _VENDOR_PREFIXES:
-        if vendor_stripped.startswith(vp):
-            inferred_provider = inferred_provider or vp.rstrip("/")
-            vendor_stripped = vendor_stripped[len(vp) :]
-            break
-
-    alias_target = _DECISION_MODEL_ALIASES.get(work) or _DECISION_MODEL_ALIASES.get(vendor_stripped)
-    canonical = alias_target or vendor_stripped
-    return raw_clean, canonical, inferred_provider
+    if spec is not None:
+        return (
+            raw_clean,
+            work if work in snap.model_index else resolved_id.lower(),
+            inferred_provider or spec.provider.split("@", 1)[0] or route_hint,
+        )
+    return raw_clean, work, inferred_provider or route_hint
 
 
 def determine_model_class(model_id: str, catalog_entry: Mapping[str, Any]) -> str:
@@ -249,14 +165,13 @@ def determine_model_class(model_id: str, catalog_entry: Mapping[str, Any]) -> st
     if explicit in _VALID_MODEL_CLASSES:
         return explicit
     _, canonical, _ = normalize_model_identifier(model_id)
-    raw_low = model_id.strip().lower()
     if (
         catalog_entry.get("supports_native_decisions") is True
-        or canonical in _DECISION_ONLY_MODELS
-        or raw_low in _DECISION_ONLY_MODELS
+        or canonical.endswith("-decision")
+        or canonical.startswith("decision-")
     ):
         return "decision"
-    if canonical in _TRANSCRIPTION_MODELS or "whisper" in canonical or "transcribe" in canonical:
+    if "whisper" in canonical or "transcribe" in canonical:
         return "transcription"
     if "embedding" in canonical or canonical.startswith("embed-"):
         return "embedding"
@@ -269,34 +184,29 @@ def _lookup_catalog_entry(
     settings: Optional[Mapping[str, Any]] = None,
     static_catalog: Optional[Mapping[str, Mapping[str, Any]]] = None,
 ) -> tuple[Optional[dict[str, Any]], str]:
+    _ = settings
     raw_clean, canonical, inferred_provider = normalize_model_identifier(raw_model)
     raw_low = raw_clean.lower()
 
-    llm_cfg = settings.get("llm") if isinstance(settings, Mapping) else None
-    runtime_catalog = llm_cfg.get("model_catalog") if isinstance(llm_cfg, Mapping) else None
-    if isinstance(runtime_catalog, Mapping):
-        for key, entry in runtime_catalog.items():
-            if not isinstance(entry, Mapping):
-                continue
-            key_str = str(key).strip()
-            key_norm = normalize_model_identifier(key_str)[1]
-            entry_model = str(entry.get("model_name") or "").strip()
-            entry_norm = normalize_model_identifier(entry_model)[1] if entry_model else ""
-            if raw_low == key_str.lower() or (canonical and (canonical == key_norm or canonical == entry_norm)):
-                resolved = dict(entry)
-                prov = str(resolved.get("provider") or inferred_provider or "")
-                return resolved, prov
+    if static_catalog is not None:
+        norm_static = {str(k).lower(): dict(v) for k, v in static_catalog.items() if isinstance(v, Mapping)}
+        for probe in (raw_low, canonical):
+            if probe and probe in norm_static:
+                entry = norm_static[probe]
+                prov = str(entry.get("provider") or inferred_provider or "")
+                return entry, prov
+        for key_id, entry in norm_static.items():
+            if normalize_model_identifier(key_id)[1] == canonical and canonical:
+                prov = str(entry.get("provider") or inferred_provider or "")
+                return dict(entry), prov
+        return None, inferred_provider
 
-    static = static_catalog if static_catalog is not None else load_static_capabilities_catalog()
-    for probe in (raw_low, canonical):
-        if probe and probe in static:
-            return dict(static[probe]), inferred_provider
-
-    # Check stripped raw path without leading router prefix (e.g. google/gemma-4-31b:free)
-    for key_id, entry in static.items():
-        if normalize_model_identifier(key_id)[1] == canonical and canonical:
-            return dict(entry), inferred_provider
-
+    snap = ModelCatalogStore.get_instance().get_snapshot()
+    _, spec = resolve_model_entry(raw_clean, snap, provider_hint=inferred_provider or None)
+    if spec is None and canonical and canonical != raw_low:
+        _, spec = resolve_model_entry(canonical, snap, provider_hint=inferred_provider or None)
+    if spec is not None:
+        return _spec_to_catalog_dict(spec), inferred_provider or spec.provider
     return None, inferred_provider
 
 
@@ -390,8 +300,8 @@ def validate_model_role_compatibility(
                 canonical_model_id=canonical_model,
                 provider=provider or inferred_provider,
                 error=(
-                    f"Model '{raw_clean}' is not in the model catalog (fail-closed). "
-                    "Register it first in llm.model_catalog or pass auto_catalog=True with provider metadata."
+                    f"Model '{raw_clean}' is not in the UDMC catalog (fail-closed). "
+                    "Register it first via 'monika models add' or /api/v1/config/models."
                 ),
             )
         entry = {}
@@ -472,9 +382,7 @@ def validate_model_role_compatibility(
             supports_tool_calling=supports_tool_calling,
             supports_vision=supports_vision,
             recommended_thinking=recommended_thinking,
-            error=(
-                f"Decision-only model '{raw_clean}' is incompatible with generation/reasoning role '{canonical_role}'."
-            ),
+            error=f"Decision-only model '{raw_clean}' is incompatible with generation/reasoning role '{canonical_role}'.",
         )
 
     if canonical_role in _DECISION_MODEL_ROLES and slot == "primary" and model_class != "decision":
@@ -536,7 +444,6 @@ def validate_model_role_compatibility(
 __all__ = [
     "ModelCompatibilityResult",
     "determine_model_class",
-    "load_static_capabilities_catalog",
     "normalize_model_identifier",
     "resolve_effective_thinking",
     "resolve_semantic_target_roles",

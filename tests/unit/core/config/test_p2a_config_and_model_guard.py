@@ -20,15 +20,14 @@ from monika.application.agent.routing.capability_packs import CapabilityPackRegi
 from monika.core.config import key_validator as kv
 from monika.core.config.model_role_compatibility import (
     determine_model_class,
-    load_static_capabilities_catalog,
     normalize_model_identifier,
     resolve_effective_thinking,
     resolve_semantic_target_roles,
     validate_model_role_compatibility,
 )
+from monika.core.models.store import ModelCatalogStore
 from monika.core.security.tool_classification import HITL_TOOL_EXECUTION_ALLOWLIST, classify_extended_hitl_tool
 from monika.infrastructure.adapters.model_provider_adapter import InfrastructureModelProviderAdapter
-from monika.infrastructure.providers.capabilities_catalog import MODEL_CAPABILITIES
 from monika.interfaces.dashboard.rbac import Role
 from monika.interfaces.dashboard.routes import config as config_mod
 from monika.interfaces.dashboard.routes import config_models as cm_mod
@@ -36,6 +35,7 @@ from monika.interfaces.dashboard.routes import config_models as cm_mod
 
 def _seed_p2a_yaml(path: Path) -> Path:
     data = {
+        "_config_version": 5,
         "paper_trading": {"enabled": True},
         "trading": {
             "risk": {
@@ -48,21 +48,6 @@ def _seed_p2a_yaml(path: Path) -> Path:
             }
         },
         "llm": {
-            "providers": {
-                "anthropic": {"enabled": True},
-                "gemini": {"enabled": True},
-                "openai": {"enabled": True},
-            },
-            "model_catalog": {
-                "gemini-4-hydrogen": {"provider": "gemini", "supports_tool_calling": True, "supports_vision": True},
-                "claude-opus-5.5": {"provider": "anthropic", "supports_tool_calling": True, "supports_vision": True},
-                "gemini-decision-1": {
-                    "provider": "gemini",
-                    "supports_tool_calling": False,
-                    "supports_native_decisions": True,
-                },
-                "whisper-large-v3": {"provider": "openai", "supports_tool_calling": False},
-            },
             "task_roles": {
                 "chat_medium": {
                     "primary": "gemini-4-hydrogen",
@@ -145,6 +130,8 @@ def test_key_canonicalization_and_coupled_risk_guard() -> None:
     assert "HIGH-RISK" in res_ok["coupling"]["hitl_warning"]
 
     assert kv.validate_merged_config_update("unknown_bad_sec.x", "1")["ok"] is False
+    v5_rejected = kv.validate_merged_config_update("llm.providers.openai.enabled", "false")
+    assert v5_rejected["ok"] is False and "Config v5" in str(v5_rejected["error"])
     assert kv.validate_merged_config_update("trading.risk.risk_percent_per_trade", "nan")["ok"] is False
     assert kv.validate_merged_config_update("trading.risk.bogus_field_xyz", "1.0")["ok"] is False
 
@@ -224,15 +211,15 @@ def test_model_role_compatibility_and_vision_catalog() -> None:
     assert resolve_semantic_target_roles("chat_fast") == ["chat_fast"]
     assert resolve_semantic_target_roles("invalid_role_999") == []
 
-    static_cat = load_static_capabilities_catalog()
-    assert "gemini-4-hydrogen" in static_cat
-    assert determine_model_class("gemini-decision-1", static_cat["gemini-decision-1"]) == "decision"
-    assert determine_model_class("whisper-large-v3", static_cat["whisper-large-v3"]) == "transcription"
+    snap = ModelCatalogStore.get_instance().get_snapshot()
+    assert "gemini-4-hydrogen" in snap.model_index
+    assert determine_model_class("gemini-decision-1", {"supports_native_decisions": True}) == "decision"
+    assert determine_model_class("whisper-large-v3", {"model_class": "transcription"}) == "transcription"
     assert determine_model_class("text-embedding-3-large", {}) == "embedding"
-    assert determine_model_class("claude-opus-5.5", static_cat["claude-opus-5.5"]) == "generation"
+    assert determine_model_class("claude-opus-5.5", {"model_class": "generation"}) == "generation"
 
-    assert MODEL_CAPABILITIES["claude-opus-5.5"].supports_vision is True
-    assert MODEL_CAPABILITIES["gemini-4-hydrogen"].supports_vision is True
+    assert snap.model_index["claude-opus-5.5"].capabilities.supports_vision is True
+    assert snap.model_index["gemini-4-hydrogen"].capabilities.supports_vision is True
     adapter = InfrastructureModelProviderAdapter()
     assert adapter.get_model_capabilities("claude-opus-5.5").supports_vision is True
 
@@ -282,15 +269,11 @@ def test_model_role_compatibility_and_vision_catalog() -> None:
     assert resolve_effective_thinking("chat_medium") == "medium"
 
     assert normalize_model_identifier("antigravity@profile-only")[:2] == ("antigravity@profile-only", "antigravity")
-    with_runtime_entry = {
-        "llm": {
-            "model_catalog": {
-                "bad": "not-a-dict",
-                "alias-key": {"provider": "openai", "model_name": "mapped-model", "supports_tool_calling": True},
-            }
-        }
+    custom_override = {
+        "bad": "not-a-dict",
+        "openai/mapped-model": {"provider": "openai", "supports_tool_calling": True},
     }
-    assert validate_model_role_compatibility("mapped-model", "chat_medium", settings=with_runtime_entry).ok is True
+    assert validate_model_role_compatibility("mapped-model", "chat_medium", static_catalog=custom_override).ok is True
     assert validate_model_role_compatibility("unknown-but-allowed", "chat_medium", allow_uncataloged=True).ok is True
     assert (
         validate_model_role_compatibility(
@@ -302,28 +285,19 @@ def test_model_role_compatibility_and_vision_catalog() -> None:
     )
 
 
-def test_static_catalog_missing_or_malformed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import monika.core.config.model_role_compatibility as mrc_mod
-
-    mrc_mod.load_static_capabilities_catalog.cache_clear()
-    try:
-        monkeypatch.setattr(mrc_mod, "get_repo_root", lambda: tmp_path)
-        assert mrc_mod.load_static_capabilities_catalog() == {}
-
-        bad_json = tmp_path / "src" / "monika" / "infrastructure" / "providers" / "capabilities_catalog.json"
-        bad_json.parent.mkdir(parents=True, exist_ok=True)
-        bad_json.write_text('{"models": "not-a-dict"}', encoding="utf-8")
-        mrc_mod.load_static_capabilities_catalog.cache_clear()
-        assert mrc_mod.load_static_capabilities_catalog() == {}
-    finally:
-        mrc_mod.load_static_capabilities_catalog.cache_clear()
-
-
 @pytest.mark.asyncio
 async def test_switch_agent_model_and_update_config_handlers(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from monika.core.paths import get_models_seed_path
+
+    scoped_store = ModelCatalogStore(
+        models_path=tmp_path / "models.yaml",
+        seed_path=get_models_seed_path(),
+        discovery_path=tmp_path / "discovered_catalog.json",
+    )
+    monkeypatch.setattr(ModelCatalogStore, "get_instance", classmethod(lambda cls: scoped_store))
     settings_path = _seed_p2a_yaml(tmp_path / "settings.yaml")
     exec_obj = SimpleNamespace(
         settings_path=str(settings_path),
@@ -489,7 +463,7 @@ async def test_switch_agent_model_and_update_config_handlers(
 
         exec_bad_sub = SimpleNamespace(
             settings_path=str(tmp_path / "fresh2.yaml"),
-            settings={"llm": {"model_catalog": "bad", "task_roles": "bad"}},
+            settings={"llm": {"task_roles": "bad"}},
             is_admin=True,
         )
         assert (

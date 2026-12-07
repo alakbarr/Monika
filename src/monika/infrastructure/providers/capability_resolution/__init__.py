@@ -24,6 +24,8 @@ from monika.infrastructure.providers.capability_resolution.headroom import (
 )
 from monika.infrastructure.providers.capability_resolution.lookup import (
     DECISION_MODEL_OPENROUTER_ALIASES,
+    DEFAULT_CAPABILITIES,
+    ModelCapabilities,
     get_capabilities,
     get_model_capabilities,
     normalize_decision_model_alias,
@@ -31,9 +33,11 @@ from monika.infrastructure.providers.capability_resolution.lookup import (
 
 __all__ = [
     "DECISION_MODEL_OPENROUTER_ALIASES",
+    "DEFAULT_CAPABILITIES",
     "EFFORT_TO_BUDGET",
     "EFFORT_TO_MAX_TOKENS_FLOOR",
     "EffectiveRoleParams",
+    "ModelCapabilities",
     "budget_to_thinking_level",
     "clamp_reasoning_effort",
     "effort_to_thinking_budget",

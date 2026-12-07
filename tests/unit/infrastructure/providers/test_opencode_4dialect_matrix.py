@@ -14,8 +14,8 @@ import pytest
 from aiohttp import web
 
 from monika.infrastructure.providers.opencode_provider import (
-    _OPENCODE_MODEL_SPECS,
     OpenCodeProvider,
+    get_opencode_model_specs,
     resolve_opencode_model,
 )
 
@@ -184,8 +184,9 @@ async def test_opencode_all_30_models_and_aliases_dispatch_to_correct_dialect(mo
     from openai._client import AsyncOpenAI as RealAsyncOpenAI
 
     monkeypatch.setattr("openai.AsyncOpenAI", RealAsyncOpenAI)
-    chat_specs = {mid: sp for mid, sp in _OPENCODE_MODEL_SPECS.items() if sp.dialect != "systemone"}
-    assert len(_OPENCODE_MODEL_SPECS) >= 45
+    oc_specs = get_opencode_model_specs()
+    chat_specs = {mid: sp for mid, sp in oc_specs.items() if sp.dialect != "systemone"}
+    assert len(oc_specs) >= 45
     assert len(chat_specs) >= 40
     async with _OpenCodeFourDialectMockServer() as srv:
         with patch(

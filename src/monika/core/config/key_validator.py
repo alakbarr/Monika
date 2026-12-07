@@ -297,6 +297,19 @@ def validate_merged_config_update(
 ) -> dict[str, Any]:
     """Canonicalize key, validate Pydantic TradingAgentConfig delta + merged schema, and check risk coupling."""
     canonical_key = canonicalize_config_key(dot_key)
+    if canonical_key in ("llm.providers", "llm.model_catalog") or canonical_key.startswith(
+        ("llm.providers.", "llm.model_catalog.")
+    ):
+        return {
+            "ok": False,
+            "error": (
+                f"'{canonical_key}' was retired in Config v5. Manage providers and models in config/models.yaml "
+                "via 'monika models' / 'monika providers' or /api/v1/config/models."
+            ),
+            "canonical_key": canonical_key,
+            "value": raw_value,
+            "coupling": {},
+        }
     key_err = validate_config_key(canonical_key)
     if key_err:
         return {

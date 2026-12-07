@@ -13,9 +13,11 @@ from typing import Any, Union
 
 import yaml
 
+from monika.core.config.catalog_materializer import materialize_models_catalog
+
 logger = logging.getLogger("TradingAgent.Config.Migrations")
 
-CURRENT_CONFIG_VERSION = 4
+CURRENT_CONFIG_VERSION = 5
 SUPPORT_FLOOR_VERSION = 1
 
 _RETIRED_SECTION_KEYS: dict[tuple[str, ...], tuple[str, ...]] = {
@@ -62,7 +64,7 @@ _RETIRED_SECTION_KEYS: dict[tuple[str, ...], tuple[str, ...]] = {
     ("agent_architecture",): ("risk_debate_rounds", "memory_reflection"),
     ("pattern_similarity",): ("significance_level", "auto_bootstrap"),
     ("scenario_tree",): ("branch_types", "persist_trees"),
-    ("llm",): ("stage_timeout_seconds",),
+    ("llm",): ("stage_timeout_seconds", "providers", "model_catalog"),
     ("backtest",): ("min_bars_between_signals",),
     ("analysis", "agentic"): ("allow_web_search_escalation",),
     ("ui",): ("steer_mode",),
@@ -322,9 +324,22 @@ def _apply_v3_to_v4(cfg: dict[str, Any]) -> dict[str, Any]:
     return settings
 
 
+def _apply_v4_to_v5(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Apply in-memory v4 -> v5 migration: remove legacy llm.providers and llm.model_catalog from settings."""
+    settings = copy.deepcopy(cfg)
+    llm_sec = settings.get("llm")
+    if isinstance(llm_sec, dict):
+        llm_sec.pop("providers", None)
+        llm_sec.pop("model_catalog", None)
+    _cleanup_legacy_keys(settings)
+    settings["_config_version"] = 5
+    return settings
+
+
 MIGRATION_REGISTRY[2] = _apply_v1_to_v2
 MIGRATION_REGISTRY[3] = _apply_v2_to_v3
 MIGRATION_REGISTRY[4] = _apply_v3_to_v4
+MIGRATION_REGISTRY[5] = _apply_v4_to_v5
 
 
 def migrate_settings(raw_settings: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
@@ -376,6 +391,17 @@ def migrate_settings(raw_settings: dict[str, Any]) -> tuple[dict[str, Any], list
         settings["_config_version"] = 4
         applied.append("Upgraded config version to 4")
         version = 4
+
+    if version < 5:
+        llm_sec = settings.get("llm")
+        if isinstance(llm_sec, dict):
+            if llm_sec.pop("providers", None) is not None:
+                applied.append("Removed legacy 'llm.providers' (moved to config/models.yaml)")
+            if llm_sec.pop("model_catalog", None) is not None:
+                applied.append("Removed legacy 'llm.model_catalog' (moved to config/models.yaml)")
+        settings["_config_version"] = 5
+        applied.append("Upgraded config version to 5")
+        version = 5
 
     applied.extend(_cleanup_legacy_keys(settings))
     return settings, applied
@@ -435,6 +461,7 @@ __all__ = [
     "register_migration",
     "get_config_version",
     "require_parseable_config",
+    "materialize_models_catalog",
     "migrate_config",
     "migrate_settings",
     "DEFAULT_SUBSETS",

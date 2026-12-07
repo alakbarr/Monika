@@ -1208,7 +1208,7 @@ async def test_openai_client_completion_flow_chat_and_subproviders(monkeypatch: 
         nr = nr_mod.NineRouterProvider("9router/gpt-4o", api_key="k")
         assert nr._get_provider_name() == "9router"
         assert nr._get_client("k", nr.base_url) is nr.client
-        assert nr.is_model_free(next(iter(nr_mod.FREE_TIER_MODELS_9ROUTER))) is True
+        assert nr.is_model_free(next(iter(nr_mod.get_9router_free_model_ids()))) is True
         assert nr.is_model_free("custom-m:free") is True
         nr.client = None
         assert await nr.fetch_available_models() == []

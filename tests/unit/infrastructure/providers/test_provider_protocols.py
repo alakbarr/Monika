@@ -9,9 +9,10 @@ from __future__ import annotations
 import threading
 from types import SimpleNamespace
 
+from monika.core.models.store import ModelCatalogStore
 from monika.infrastructure.llm.rate_limiting.streaming import StreamResult
+from monika.infrastructure.providers.base_provider import resolve_catalog_wire_model
 from monika.infrastructure.providers.gemini_protocol import (
-    GEMINI_MODEL_ALIASES,
     GEMINI_THINKING_LEVEL_MAP,
     _check_gemini_block,
     _gemini_stream_parser,
@@ -23,7 +24,6 @@ from monika.infrastructure.providers.openai_protocol import (
     make_openai_strict_schema,
     sanitize_tool_parameters_schema,
 )
-from monika.infrastructure.providers.runtime_model_registry import RuntimeModelRegistry
 
 
 # ---------------------------------------------------------------------------
@@ -152,7 +152,7 @@ def test_gemini_stream_parser_and_safety_blocks():
     assert _check_gemini_block({"candidates": [{"finishReason": "SAFETY"}]}) == "candidate_blocked:SAFETY"
     assert _check_gemini_block({"candidates": [{"finishReason": "STOP"}]}) is None
     assert GEMINI_THINKING_LEVEL_MAP["xhigh"] == "HIGH"
-    assert GEMINI_MODEL_ALIASES["gemini-4"] == "gemini-4-argon"
+    assert resolve_catalog_wire_model("gemini", "gemini-4") == "gemini-4-argon"
 
 
 def test_gemini_sanitize_schema_handles_refs_allof_nullable_and_enums():
@@ -190,10 +190,10 @@ def test_gemini_sanitize_schema_handles_refs_allof_nullable_and_enums():
 
 
 def test_runtime_model_registry_threadsafe_overrides():
-    reg = RuntimeModelRegistry.get_instance()
+    reg = ModelCatalogStore.get_instance()
     reg.clear_overrides()
     try:
-        assert RuntimeModelRegistry.get_instance() is reg
+        assert ModelCatalogStore.get_instance() is reg
 
         errors: list[Exception] = []
 

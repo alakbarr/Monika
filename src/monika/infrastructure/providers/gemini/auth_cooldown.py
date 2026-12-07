@@ -9,6 +9,7 @@ import time
 from typing import Any, Awaitable, Callable, Optional
 
 from monika.core.security.log_redactor import mask_credential
+from monika.infrastructure.providers.base_provider import resolve_provider_stream_config
 from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import (
     GeminiKeyLease,
     GeminiQuotaExhaustedError,
@@ -665,14 +666,17 @@ async def execute_with_gemini_lease(
 
 def build_stream_config(settings: Optional[dict[str, Any]], thinking_level: Any) -> StreamConfig:
     """Create StreamConfig with longer idle grace periods for thinking models."""
-    provider_cfg = (settings or {}).get("llm", {}).get("providers", {}).get("gemini", {})
-    stream_cfg = provider_cfg.get("streaming", {})
     default_idle = 240.0 if thinking_level not in (None, "none", "off", "") else 120.0
-    return StreamConfig(
-        idle_timeout=float(stream_cfg.get("idle_timeout_seconds", default_idle)),
-        safety_timeout=float(stream_cfg.get("safety_timeout_seconds", 1200.0)),
-        first_chunk_timeout=float(stream_cfg.get("first_chunk_timeout_seconds", 300.0)),
-    )
+    cfg = resolve_provider_stream_config(settings, "gemini", default_idle=default_idle)
+    provider_cfg = settings.get("llm", {}).get("providers", {}).get("gemini", {}) if isinstance(settings, dict) else {}
+    stream_cfg = provider_cfg.get("streaming", {}) if isinstance(provider_cfg, dict) else {}
+    if thinking_level not in (None, "none", "off", "") and "idle_timeout_seconds" not in stream_cfg:
+        return StreamConfig(
+            idle_timeout=240.0,
+            safety_timeout=cfg.safety_timeout,
+            first_chunk_timeout=cfg.first_chunk_timeout,
+        )
+    return cfg
 
 
 def set_thinking_budget_and_level(provider_obj: Any, budget: int) -> None:

@@ -17,7 +17,14 @@ from monika.core.primitives.decision_primitives import (
 from monika.core.security.credential_vault import vault
 from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError
 from monika.infrastructure.llm.rate_limiting.streaming import StreamConfig
-from monika.infrastructure.providers.base_provider import BaseLLMClient, MockResponse, extract_and_parse_json
+from monika.infrastructure.providers.base_provider import (
+    BaseLLMClient,
+    MockResponse,
+    extract_and_parse_json,
+    resolve_catalog_api_key,
+    resolve_provider_runtime_config,
+    resolve_provider_stream_config,
+)
 from monika.infrastructure.providers.openai_provider import validate_provider_base_url
 from monika.infrastructure.providers.opencode.acp_sandbox import find_opencode_binary
 from monika.infrastructure.providers.opencode.acp_transport import dispatch_acp
@@ -89,21 +96,21 @@ class OpenCodeProvider(BaseLLMClient):
         acp_worker: Optional[Any] = None,
         **kwargs: Any,
     ):
-        provider_cfg_raw = (settings or {}).get("llm", {}).get("providers", {}).get("opencode", {})
-        provider_cfg = provider_cfg_raw if isinstance(provider_cfg_raw, dict) else {}
+        provider_cfg = resolve_provider_runtime_config(settings, "opencode", "opencode_go")
 
-        resolved_key = (
-            api_key
-            or vault.get_secret("OPENCODE_API_KEY")
-            or os.getenv("OPENCODE_API_KEY")
-            or provider_cfg.get("api_key")
+        resolved_key = resolve_catalog_api_key(
+            "opencode",
+            explicit_key=api_key,
+            settings=settings,
+            fallback_envs=("OPENCODE_API_KEY",),
         )
         clean_key = resolved_key.strip() if isinstance(resolved_key, str) and resolved_key.strip() else None
 
         model_low = str(model or "").strip().lower()
         is_go_prefixed = model_low.startswith(("opencode_go:", "opencode_go/", "opencode-go:", "opencode-go/"))
 
-        cfg_plan = str(provider_cfg.get("plan") or "").strip().lower()
+        has_settings_llm = isinstance(settings, dict) and bool(settings.get("llm"))
+        cfg_plan = str(provider_cfg.get("plan") or "").strip().lower() if has_settings_llm else ""
         raw_explicit_plan = str(plan or kwargs.get("opencode_plan") or os.getenv("OPENCODE_PLAN") or "").strip().lower()
         is_override_plan = bool(raw_explicit_plan and raw_explicit_plan != cfg_plan)
         raw_plan = raw_explicit_plan or cfg_plan or ("go" if is_go_prefixed else "")
@@ -111,7 +118,7 @@ class OpenCodeProvider(BaseLLMClient):
             raw_plan = "zen"
 
         raw_explicit_base = (base_url or os.getenv("OPENCODE_BASE_URL") or "").strip()
-        cfg_base = str(provider_cfg.get("base_url") or "").strip()
+        cfg_base = str(provider_cfg.get("base_url") or "").strip() if has_settings_llm else ""
         is_override_base = bool(raw_explicit_base and raw_explicit_base != cfg_base)
 
         pre_wire, pre_spec = resolve_opencode_model(model, plan=raw_plan or "go")
@@ -253,13 +260,14 @@ class OpenCodeProvider(BaseLLMClient):
         }
 
     def _build_stream_config(self) -> StreamConfig:
-        provider_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get("opencode", {})
-        stream_cfg = provider_cfg.get("streaming", {}) if isinstance(provider_cfg, dict) else {}
+        provider_cfg = resolve_provider_runtime_config(self.settings, "opencode", "opencode_go")
         timeout_sec = float(provider_cfg.get("timeout_seconds", 180.0)) if isinstance(provider_cfg, dict) else 180.0
-        return StreamConfig(
-            idle_timeout=float(stream_cfg.get("idle_timeout_seconds", 60.0)),
-            safety_timeout=float(stream_cfg.get("safety_timeout_seconds", max(timeout_sec, 600.0))),
-            first_chunk_timeout=float(stream_cfg.get("first_chunk_timeout_seconds", 120.0)),
+        return resolve_provider_stream_config(
+            self.settings,
+            "opencode",
+            default_idle=60.0,
+            default_first=120.0,
+            default_safety=max(timeout_sec, 600.0),
         )
 
     def _get_openai_client(self) -> Any:
@@ -268,7 +276,7 @@ class OpenCodeProvider(BaseLLMClient):
         if self.client is None:
             from openai import AsyncOpenAI
 
-            provider_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get("opencode", {})
+            provider_cfg = resolve_provider_runtime_config(self.settings, "opencode", "opencode_go")
             max_retries = int(provider_cfg.get("max_retries", 0)) if isinstance(provider_cfg, dict) else 0
             timeout_sec = float(provider_cfg.get("timeout_seconds", 180.0)) if isinstance(provider_cfg, dict) else 180.0
             self.client = AsyncOpenAI(
@@ -286,7 +294,7 @@ class OpenCodeProvider(BaseLLMClient):
         if self._anthropic_client is None:
             from anthropic import AsyncAnthropic
 
-            provider_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get("opencode", {})
+            provider_cfg = resolve_provider_runtime_config(self.settings, "opencode", "opencode_go")
             max_retries = int(provider_cfg.get("max_retries", 0)) if isinstance(provider_cfg, dict) else 0
             timeout_sec = float(provider_cfg.get("timeout_seconds", 180.0)) if isinstance(provider_cfg, dict) else 180.0
             self._anthropic_client = AsyncAnthropic(

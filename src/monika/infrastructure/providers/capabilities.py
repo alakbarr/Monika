@@ -8,16 +8,13 @@ Delegates lookup, context limit cascades, and headroom math to
 `monika.infrastructure.providers.capability_resolution`.
 """
 
-from monika.infrastructure.providers.capabilities_catalog import (
-    DEFAULT_CAPABILITIES,
-    MODEL_CAPABILITIES,
-    ModelCapabilities,
-)
 from monika.infrastructure.providers.capability_resolution import (
     DECISION_MODEL_OPENROUTER_ALIASES,
+    DEFAULT_CAPABILITIES,
     EFFORT_TO_BUDGET,
     EFFORT_TO_MAX_TOKENS_FLOOR,
     EffectiveRoleParams,
+    ModelCapabilities,
     budget_to_thinking_level,
     clamp_reasoning_effort,
     effort_to_thinking_budget,
@@ -39,7 +36,6 @@ __all__ = [
     "DEFAULT_CAPABILITIES",
     "EFFORT_TO_BUDGET",
     "EFFORT_TO_MAX_TOKENS_FLOOR",
-    "MODEL_CAPABILITIES",
     "EffectiveRoleParams",
     "ModelCapabilities",
     "budget_to_thinking_level",

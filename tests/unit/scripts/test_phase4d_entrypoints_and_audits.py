@@ -259,7 +259,26 @@ def test_audit_settings_integrity_all_branches(monkeypatch, tmp_path: Path) -> N
     v_real = mod.audit_settings_integrity(REPO_ROOT / "config" / "settings.example.yaml")
     assert v_real == []
 
-    # 4. Trigger every violation branch on synthetic broken v3 YAML
+    # 4. Trigger every violation branch on synthetic broken YAML + valid sibling models.yaml
+    broken_models = tmp_path / "models.yaml"
+    broken_models.write_text(
+        "schema_version: 1\n"
+        "providers:\n"
+        "  openrouter:\n"
+        "    id: openrouter\n"
+        "    display_name: OpenRouter\n"
+        "    kind: router\n"
+        "  anthropic:\n"
+        "    id: anthropic\n"
+        "    display_name: Anthropic\n"
+        "    kind: direct\n"
+        "models:\n"
+        "  ok-model:\n"
+        "    id: ok-model\n"
+        "    provider: anthropic\n"
+        "    wire_model: ok-model\n",
+        encoding="utf-8",
+    )
     broken_yaml = tmp_path / "broken.yaml"
     broken_yaml.write_text(
         "_config_version: 3\n"
@@ -281,16 +300,11 @@ def test_audit_settings_integrity_all_branches(monkeypatch, tmp_path: Path) -> N
         "  brave_api_key: ${BRAVE_API_KEY:}\n"
         "llm:\n"
         "  providers:\n"
-        "    openai_compatible:\n"
-        "      base_url: http://localhost:8000/v1\n"
         "    openrouter:\n"
         "      enabled: true\n"
         "  model_catalog:\n"
         "    ok-model:\n"
         "      provider: openrouter\n"
-        "    bad-prov-model:\n"
-        "      provider: ghost_provider\n"
-        "    non-dict-model: bad\n"
         "  task_roles:\n"
         "    non_dict_role: bad\n"
         "    stage1_fundamental:\n"
@@ -321,33 +335,54 @@ def test_audit_settings_integrity_all_branches(monkeypatch, tmp_path: Path) -> N
     assert "trading.paper_trading" in joined
     assert "paper_trading.enabled" in joined
     assert "cot_leveraged_pct" in joined
-    assert "localhost:8000" in joined
-    assert "ghost_provider" in joined
+    assert "Legacy v4 'llm.providers'" in joined
+    assert "Legacy v4 'llm.model_catalog'" in joined
     assert "missing canonical roles" in joined
     assert "non-canonical roles" in joined
     assert "ghost-model" in joined
-    assert "contradicts model_catalog provider" in joined
+    assert "is incompatible with catalog model" in joined
     assert "nonexistent_task_id" in joined
     assert "Hardcoded secret-like value" in joined
 
+    # 4b. Catalog port-8000 conflict & parse error detection
+    broken_models.write_text(
+        "schema_version: 1\n"
+        "providers:\n"
+        "  openai_compatible:\n"
+        "    id: openai_compatible\n"
+        "    display_name: OpenAI Compatible\n"
+        "    kind: local\n"
+        "    allow_local_endpoint: true\n"
+        "    base_url: http://localhost:8000/v1\n",
+        encoding="utf-8",
+    )
+    v_port = mod.audit_settings_integrity(broken_yaml, require_paper_enabled=True)
+    assert any("localhost:8000" in msg for msg in v_port)
+    broken_models.write_text("schema_version: 1\nschema_version: 2\n", encoding="utf-8")
+    v_dup_m = mod.audit_settings_integrity(broken_yaml, require_paper_enabled=True)
+    assert any("Model catalog parse error" in msg for msg in v_dup_m)
+
     # 5. Direct model_extra branch (valid TradingAgentConfig with extra root, no llm/benchmark/dq/cost/ret)
+    broken_models.unlink()
     extra_only = tmp_path / "extra_only.yaml"
     extra_only.write_text(
-        "_config_version: 4\npaper_trading:\n  enabled: true\ncustom_unmanaged_ns:\n  foo: bar\n",
+        "_config_version: 5\npaper_trading:\n  enabled: true\ncustom_unmanaged_ns:\n  foo: bar\n",
         encoding="utf-8",
     )
     v_extra = mod.audit_settings_integrity(extra_only, require_paper_enabled=False)
     assert any("model_extra" in msg for msg in v_extra)
 
-    # 6. Branch where task_roles has exact 61 canonical roles with matching provider dict (no missing/extra roles)
+    # 6. Canonical v5 settings with compatible role provider override
     import yaml as pyyaml
+    from monika.core.models.resolver import resolve_model_entry
+    from monika.core.models.store import ModelCatalogStore
 
+    snap = ModelCatalogStore.get_instance().get_snapshot()
     ex_data = pyyaml.safe_load((REPO_ROOT / "config" / "settings.example.yaml").read_text(encoding="utf-8"))
-    ex_data["llm"]["task_roles"]["stage1_fundamental"]["provider"] = {
-        "primary": ex_data["llm"]["model_catalog"][ex_data["llm"]["task_roles"]["stage1_fundamental"]["primary"]][
-            "provider"
-        ]
-    }
+    primary_mid = ex_data["llm"]["task_roles"]["stage1_fundamental"]["primary"]
+    _, p_spec = resolve_model_entry(primary_mid, snap)
+    assert p_spec is not None
+    ex_data["llm"]["task_roles"]["stage1_fundamental"]["provider"] = {"primary": p_spec.provider.split("@", 1)[0]}
     ok_prov = tmp_path / "ok_prov.yaml"
     ok_prov.write_text(pyyaml.safe_dump(ex_data, sort_keys=False), encoding="utf-8")
     assert mod.audit_settings_integrity(ok_prov) == []

@@ -977,8 +977,9 @@ def test_profile_applicator_all_provider_cascades_and_apply(tmp_path: Path, monk
         ProfileApplicator.register_credential_probe(None)
         monkeypatch.undo()
 
-    # _first_enabled_fallback fallback return path
-    assert ProfileApplicator._first_enabled_fallback("m1", [(False, "m2"), (True, "m1")]) == "m1"
+    # Verify single-provider dynamic cascade never emits empty slots
+    single_roles = ProfileApplicator.build_task_roles_config("low_latency_cheap", {"openrouter": True})
+    assert single_roles["stage1_fundamental"]["primary"] != ""
 
     # Unknown profile fallback
     unknown_roles = ProfileApplicator.build_task_roles_config("unknown_profile", {"gemini": True})

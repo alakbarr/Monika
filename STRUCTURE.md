@@ -892,6 +892,7 @@ Monika/
 │       │   │   ├── macro_brief_scheduler.py
 │       │   │   ├── macro_data_scheduler.py
 │       │   │   ├── market_data_scheduler.py
+│       │   │   ├── model_sync_scheduler.py
 │       │   │   ├── news_watcher.py
 │       │   │   ├── order_reconciler.py
 │       │   │   ├── playbook_curator.py
@@ -922,6 +923,7 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   ├── _custom_indicator_worker.py
 │       │   │   ├── _dashboard_risk_approvals.py
+│       │   │   ├── _model_catalog_ops.py
 │       │   │   ├── acp_service.py
 │       │   │   ├── agent_interrupt_registry.py
 │       │   │   ├── agent_memory_service.py
@@ -947,6 +949,7 @@ Monika/
 │       │   │   ├── market_structure_service.py
 │       │   │   ├── market_workspace_service.py
 │       │   │   ├── memory_query_service.py
+│       │   │   ├── model_catalog_service.py
 │       │   │   ├── observability_query_service.py
 │       │   │   ├── onboarding_service.py
 │       │   │   ├── order_flow_service.py
@@ -992,7 +995,6 @@ Monika/
 │       ├── core/
 │       │   ├── analytics/
 │       │   │   ├── __init__.py
-│       │   │   ├── _pricing_catalog.py
 │       │   │   ├── gemini_model_families.py
 │       │   │   ├── paper_analytics.py
 │       │   │   ├── pricing.py
@@ -1619,6 +1621,7 @@ Monika/
 │       │   │   ├── mcp.py
 │       │   │   ├── memory_store_port.py
 │       │   │   ├── mission_store_port.py
+│       │   │   ├── model_discovery_port.py
 │       │   │   ├── model_provider_port.py
 │       │   │   ├── monika_api_port.py
 │       │   │   ├── notification_port.py
@@ -1705,6 +1708,7 @@ Monika/
 │       │   │   ├── graph_runtime_adapter.py
 │       │   │   ├── llm_runtime_adapter.py
 │       │   │   ├── market_data_feed_adapter.py
+│       │   │   ├── model_discovery_adapter.py
 │       │   │   ├── model_provider_adapter.py
 │       │   │   ├── notification_adapter.py
 │       │   │   ├── persistence_adapter.py
@@ -1983,6 +1987,12 @@ Monika/
 │       │   │   ├── sqlite_wal.py
 │       │   │   ├── telemetry_sinks.py
 │       │   │   └── webhook_nonce_store.py
+│       │   ├── discovery/
+│       │   │   ├── __init__.py
+│       │   │   ├── base.py
+│       │   │   ├── harness_probes.py
+│       │   │   ├── http_probes.py
+│       │   │   └── runner.py
 │       │   ├── graph/
 │       │   │   ├── checkpointers/
 │       │   │   │   ├── __init__.py
@@ -2130,7 +2140,6 @@ Monika/
 │       │   │   │   └── wire_formatters.py
 │       │   │   ├── openrouter/
 │       │   │   │   ├── __init__.py
-│       │   │   │   ├── aliases.py
 │       │   │   │   ├── client.py
 │       │   │   │   └── routing.py
 │       │   │   ├── __init__.py
@@ -2139,8 +2148,6 @@ Monika/
 │       │   │   ├── backend_identity.py
 │       │   │   ├── base_provider.py
 │       │   │   ├── capabilities.py
-│       │   │   ├── capabilities_catalog.json
-│       │   │   ├── capabilities_catalog.py
 │       │   │   ├── circuit_breaker.py
 │       │   │   ├── claude_agent_provider.py
 │       │   │   ├── codex_provider.py
@@ -2160,7 +2167,6 @@ Monika/
 │       │   │   ├── provider_failover_classifier.py
 │       │   │   ├── provider_registry.py
 │       │   │   ├── responses_protocol.py
-│       │   │   ├── runtime_model_registry.py
 │       │   │   ├── schema_normalizer.py
 │       │   │   ├── streaming_think_scrubber.py
 │       │   │   ├── structured_fallback.py
@@ -3544,6 +3550,7 @@ Monika/
 │   │   │   │   ├── test_f6_crit23_composition_and_savepoint_isolation.py
 │   │   │   │   ├── test_fase2b_agents_memories_skills.py
 │   │   │   │   ├── test_fase3_brief_data_hub.py
+│   │   │   │   ├── test_model_catalog_service_and_scheduler.py
 │   │   │   │   ├── test_order_flow_engine.py
 │   │   │   │   ├── test_p4b_custom_indicator_service_and_api.py
 │   │   │   │   ├── test_performance_and_vectorization.py
@@ -3960,6 +3967,8 @@ Monika/
 │   │   │   │   ├── test_unified_state_and_compression.py
 │   │   │   │   ├── test_user_market_intel.py
 │   │   │   │   └── test_utility_upgrades.py
+│   │   │   ├── discovery/
+│   │   │   │   └── test_discovery_probes_and_adapter.py
 │   │   │   ├── graph/
 │   │   │   │   └── test_sqlite_checkpointer_full_coverage.py
 │   │   │   ├── llm/
@@ -4441,4 +4450,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 455 | **Total Tracked Files**: 3955
+**Total Tracked Directories**: 457 | **Total Tracked Files**: 3962

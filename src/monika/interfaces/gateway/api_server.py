@@ -27,6 +27,7 @@ from monika.core.streaming.session_keys import SessionSource, build_session_key
 from monika.core.streaming.streaming_lease import get_stream_lease_coordinator, keepalive_stream_lease
 from monika.interfaces.gateway.agent_runtime import (
     AVAILABLE_MODELS,
+    get_available_gateway_models,
     GatewayAgentRuntime,
     execute_gateway_unified_agent as _execute_gateway_unified_agent,
     execute_query,
@@ -92,8 +93,8 @@ async def health_check():
 
 @gateway_router.get("/v1/models", response_model=GatewayModelsResponse)
 async def list_models():
-    """List available models."""
-    return {"object": "list", "data": AVAILABLE_MODELS}
+    """List dynamically available virtual + UDMC catalog models."""
+    return {"object": "list", "data": get_available_gateway_models()}
 
 
 @gateway_router.post("/v1/chat/completions", response_model=ChatCompletionResponse)

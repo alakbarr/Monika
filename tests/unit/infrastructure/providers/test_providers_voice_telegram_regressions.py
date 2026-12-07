@@ -11,9 +11,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from monika.infrastructure.providers.base_provider import resolve_catalog_wire_model
 from monika.infrastructure.providers.llm_factory import LLMFactory
 from monika.infrastructure.providers.nine_router_provider import normalize_9router_model_name
-from monika.infrastructure.providers.openrouter_provider import OPENROUTER_MODEL_ALIASES
 from monika.infrastructure.providers.provider_registry import ProviderRegistry
 from monika.infrastructure.providers.typesafe_provider import TypeSafeProvider
 from monika.interfaces.telegram.bot import TelegramBot as TelegramCallbackHandlerMixin
@@ -33,7 +33,7 @@ def test_decision_model_aliases_unified_across_all_providers() -> None:
     with patch.dict(os.environ, env, clear=False):
         factory = LLMFactory(settings={"model_catalog": {}, "llm": {"task_roles": {}}})
         for alias, canonical in expected.items():
-            assert OPENROUTER_MODEL_ALIASES[alias] == canonical
+            assert resolve_catalog_wire_model("openrouter", alias) == canonical
             ts = TypeSafeProvider(model=alias, api_key="sk-or-test")
             assert ts.model == canonical
             assert ts._get_openrouter_client().model == canonical
@@ -55,7 +55,7 @@ def test_decision_model_aliases_unified_across_all_providers() -> None:
 
 def test_gemini_2_5_pro_not_silently_downgraded_to_flash() -> None:
     """gemini-2.5-pro must NEVER be silently rewritten to a flash model in OpenRouter or 9Router."""
-    or_target = OPENROUTER_MODEL_ALIASES.get("gemini-2.5-pro", "")
+    or_target = resolve_catalog_wire_model("openrouter", "gemini-2.5-pro")
     assert "flash" not in or_target.lower()
     assert "gemini-2.5-pro" in or_target
 

@@ -23,6 +23,7 @@ import weakref
 from monika.core.config.antigravity_spec import validate_profile_id
 from monika.infrastructure.auth import antigravity_bridge as _antigravity_bridge
 from monika.infrastructure.auth.antigravity_bridge import DEFAULT_ANTIGRAVITY_PROXY_URL
+from monika.infrastructure.providers.base_provider import resolve_provider_runtime_config
 from monika.infrastructure.providers.circuit_breaker import HOT_PATH_ROLES
 from monika.infrastructure.providers.openai_provider import OpenAIProvider
 
@@ -63,7 +64,7 @@ class AntigravityProvider(OpenAIProvider):
         self.antigravity_auth_method = antigravity_auth_method
         self._v3_verified: bool = self.profile_id == "default"
 
-        provider_cfg = (settings or {}).get("llm", {}).get("providers", {}).get("antigravity", {}) or {}
+        provider_cfg = resolve_provider_runtime_config(settings, "antigravity")
         resolved_base_url = kwargs.get("base_url") or provider_cfg.get("base_url") or DEFAULT_ANTIGRAVITY_PROXY_URL
         cleaned_key = str(api_key).strip() if api_key else ""
         self._explicit_api_key = bool(cleaned_key and cleaned_key != _SENTINEL_BRIDGE_TOKEN)

@@ -17,16 +17,33 @@ from monika.application.services.agent_runtime_service import AgentRuntimeFacade
 
 logger = logging.getLogger("TradingAgent.Gateway.ApiServer")
 
-AVAILABLE_MODELS = [
+_VIRTUAL_GATEWAY_MODELS = [
     {"id": "monika-trader", "object": "model", "owned_by": "monika-system"},
     {"id": "monika-lite", "object": "model", "owned_by": "monika-system"},
     {"id": "monika-medium", "object": "model", "owned_by": "monika-system"},
     {"id": "monika-deep", "object": "model", "owned_by": "monika-system"},
-    {"id": "claude-sonnet-5", "object": "model", "owned_by": "anthropic"},
-    {"id": "gemini-3.8-flash", "object": "model", "owned_by": "google"},
-    {"id": "gpt-6-astra", "object": "model", "owned_by": "openai"},
-    {"id": "deepseek-v4-pro", "object": "model", "owned_by": "deepseek"},
 ]
+
+
+def get_available_gateway_models() -> List[Dict[str, str]]:
+    """Return dynamic virtual personas + active UDMC catalog models for /v1/models."""
+    items: List[Dict[str, str]] = [dict(m) for m in _VIRTUAL_GATEWAY_MODELS]
+    seen = {m["id"] for m in items}
+    try:
+        from monika.core.models.store import ModelCatalogStore
+
+        snap = ModelCatalogStore.get_instance().get_snapshot()
+        for mid, spec in snap.document.models.items():
+            if spec.status != "active" or mid in seen:
+                continue
+            seen.add(mid)
+            items.append({"id": mid, "object": "model", "owned_by": spec.provider})
+    except OSError, ValueError, RuntimeError:
+        logger.debug("Gateway UDMC model listing fallback to virtual personas")
+    return items
+
+
+AVAILABLE_MODELS = get_available_gateway_models()
 
 
 async def generate_live_sse_stream(

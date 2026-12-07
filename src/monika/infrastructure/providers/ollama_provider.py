@@ -2,7 +2,10 @@ import logging
 import os
 from typing import Any, Optional
 
-from monika.core.security.credential_vault import vault
+from monika.infrastructure.providers.base_provider import (
+    resolve_catalog_api_key,
+    resolve_provider_runtime_config,
+)
 from monika.infrastructure.providers.openai_provider import OpenAIProvider, validate_provider_base_url
 
 logger = logging.getLogger("TradingAgent.OllamaProvider")
@@ -30,7 +33,7 @@ class OllamaProvider(OpenAIProvider):
     ):
         effective_model = model_name or model or "llama3"
         effective_settings = settings or {}
-        ollama_cfg = effective_settings.get("llm", {}).get("providers", {}).get("ollama", {})
+        ollama_cfg = resolve_provider_runtime_config(effective_settings, "ollama")
         raw_base = (
             base_url or os.getenv("OLLAMA_BASE_URL") or ollama_cfg.get("base_url") or "http://localhost:11434"
         ).rstrip("/")
@@ -38,10 +41,12 @@ class OllamaProvider(OpenAIProvider):
             raw_base = f"{raw_base}/v1"
         validated_base_url = validate_provider_base_url(raw_base)
         resolved_api_key = (
-            api_key
-            or vault.get_secret("OLLAMA_API_KEY")
-            or os.getenv("OLLAMA_API_KEY")
-            or ollama_cfg.get("api_key")
+            resolve_catalog_api_key(
+                "ollama",
+                explicit_key=api_key,
+                settings=effective_settings,
+                fallback_envs=("OLLAMA_API_KEY",),
+            )
             or "ollama"
         )
         super().__init__(

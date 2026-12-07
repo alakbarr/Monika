@@ -345,7 +345,7 @@ def get_infra_runtime_bindings() -> dict[str, Any]:
         get_client_for_task,
         resolve_task_client_or_fallback,
     )
-    from monika.infrastructure.providers.runtime_model_registry import (
+    from monika.core.models.candidates import (
         get_candidate_models,
         get_router_matrix,
         get_tier_models,

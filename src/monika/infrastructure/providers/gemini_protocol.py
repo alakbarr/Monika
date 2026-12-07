@@ -132,42 +132,6 @@ def _sanitize_schema_for_gemini(schema: dict) -> dict:
     return sanitized
 
 
-GEMINI_MODEL_ALIASES = {
-    # Safe Gemini 3.x & 4.x Models (Active)
-    "gemini-4-hydrogen": "gemini-4-hydrogen",
-    "gemini-4-neon": "gemini-4-neon",
-    "gemini-4-carbon": "gemini-4-carbon",
-    "gemini-4-argon": "gemini-4-argon",
-    "gemini-4": "gemini-4-argon",
-    # Direct Google AI Studio Gemma 4 Open-Weights Endpoints (Free via GEMINI_API_KEYS)
-    "gemma-4-31b-it": "gemma-4-31b-it",
-    "gemma-4-31b": "gemma-4-31b-it",
-    "gemma-4-26b-a4b-it": "gemma-4-26b-a4b-it",
-    "gemma-4-26b": "gemma-4-26b-a4b-it",
-    "gemini-3.5-flash": "gemini-3.5-flash",
-    "gemini-3.6-flash": "gemini-3.6-flash",
-    "gemini-3.7-flash": "gemini-3.7-flash",
-    "gemini-3.8-flash": "gemini-3.8-flash",
-    "gemini-3.1-flash-lite": "gemini-3.1-flash-lite",
-    "gemini-3.5-flash-lite": "gemini-3.5-flash-lite",
-    "gemini-3.1-pro-preview": "gemini-3.1-pro-preview",
-    "gemini-3.1-pro": "gemini-3.1-pro-preview",
-    "gemini-pro": "gemini-3.1-pro-preview",
-    "gemini-2.5-pro": "gemini-3.1-pro-preview",
-    "gemini-1.5-pro": "gemini-3.1-pro-preview",
-    "gemini-3-pro": "gemini-3.1-pro-preview",
-    # Live & Audio Models
-    "gemini-3.8-live": "gemini-3.8-live",
-    "gemini-3.8-live-extended-thinking": "gemini-3.8-live-extended-thinking",
-    "gemini-3.5-transcribe-live": "gemini-3.5-transcribe-live",
-    "gemini-3-flash-live": "gemini-3-flash-live",
-    # Specialized Gemini API Endpoints (Decisions & Interactions)
-    "gemini-decision-1": "gemini-decision-1",
-    "antigravity-preview-latest": "antigravity-preview-latest",
-    "antigravity-preview-09-2026": "antigravity-preview-09-2026",
-    "antigravity-preview-05-2026": "antigravity-preview-05-2026",
-}
-
 GEMINI_THINKING_LEVEL_MAP = {
     "none": "MINIMAL",
     "minimal": "MINIMAL",
@@ -180,8 +144,15 @@ GEMINI_THINKING_LEVEL_MAP = {
 
 
 def supports_gemini_xhigh_thinking(model_name: str) -> bool:
-    """Only Gemini 4 Hydrogen and Gemini 4 Neon support XHIGH; Carbon and Argon cap at HIGH."""
-    lower = str(model_name or "").strip().lower()
+    """Return True when the Gemini model supports XHIGH thinking (via UDMC catalog or known frontier tier)."""
+    from monika.infrastructure.providers.base_provider import resolve_catalog_model_spec
+
+    cleaned = str(model_name or "").strip()
+    if cleaned:
+        spec = resolve_catalog_model_spec(cleaned, provider_hint="gemini")
+        if spec is not None and spec.reasoning.supported_efforts:
+            return "xhigh" in spec.reasoning.supported_efforts
+    lower = cleaned.lower()
     return "gemini-4-hydrogen" in lower or "gemini-4-neon" in lower
 
 
@@ -215,7 +186,6 @@ def _check_gemini_block(data: Any) -> Optional[str]:
 
 
 __all__ = [
-    "GEMINI_MODEL_ALIASES",
     "GEMINI_THINKING_LEVEL_MAP",
     "_check_gemini_block",
     "_gemini_stream_parser",

@@ -242,8 +242,10 @@ def prepare_profile_environment(
         clean_env["AGY_ACP_FORCE_FILE_STORAGE"] = "1"
         clean_env["SSH_CONNECTION"] = "127.0.0.1 0 127.0.0.1 0"
     elif spec.auth_method == "gemini-api-key":
-        assert spec.api_key_env is not None
-        clean_env["GEMINI_API_KEY"] = _resolve_profile_api_secret(spec.api_key_env)
+        from monika.core.config.antigravity_spec import DEFAULT_ANTIGRAVITY_GEMINI_API_KEY_ENV
+
+        key_env = spec.api_key_env or DEFAULT_ANTIGRAVITY_GEMINI_API_KEY_ENV
+        clean_env["GEMINI_API_KEY"] = _resolve_profile_api_secret(key_env)
     elif spec.auth_method == "agent-platform" and spec.api_key_env:
         clean_env["GOOGLE_API_KEY"] = _resolve_profile_api_secret(spec.api_key_env)
 

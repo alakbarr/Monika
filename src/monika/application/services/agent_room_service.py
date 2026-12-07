@@ -69,6 +69,16 @@ def _extract_role_model_meta(role: str, task_roles: Dict[str, Any], catalog: Dic
         provider = provider.get("primary")
     if not provider and isinstance(cat_entry, dict):
         provider = cat_entry.get("provider")
+    if not provider and primary:
+        try:
+            from monika.core.models.resolver import resolve_model_entry
+            from monika.core.models.store import ModelCatalogStore
+
+            _, spec = resolve_model_entry(primary, ModelCatalogStore.get_instance().get_snapshot())
+            if spec is not None:
+                provider = spec.provider
+        except (OSError, ValueError, RuntimeError) as exc:
+            logger.debug("Optional UDMC agent room role meta lookup skipped: %s", exc)
     fast_reflex = is_fast_reflex_role(role)
     return {
         "role": role,
@@ -111,6 +121,14 @@ class AgentRoomService:
         llm_cfg = cfg.get("llm", {}) if isinstance(cfg.get("llm"), dict) else {}
         task_roles = llm_cfg.get("task_roles", {}) if isinstance(llm_cfg.get("task_roles"), dict) else {}
         catalog = llm_cfg.get("model_catalog", {}) if isinstance(llm_cfg.get("model_catalog"), dict) else {}
+        if not catalog:
+            try:
+                from monika.core.models.store import ModelCatalogStore
+
+                snap = ModelCatalogStore.get_instance().get_snapshot()
+                catalog = {mid: {"provider": spec.provider} for mid, spec in snap.document.models.items()}
+            except OSError, ValueError, RuntimeError:
+                catalog = {}
 
         registry = get_agent_interrupt_registry()
         int_state = registry.status_snapshot()

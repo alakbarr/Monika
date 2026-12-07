@@ -1,24 +1,23 @@
 """
 Unit test untuk pricing and prompt caching discount calculation,
-serta audit kelengkapan 100% model di settings.yaml.
+serta audit kelengkapan 100% model di UDMC seed catalog & settings.example.yaml.
 """
 
-import os
-import yaml
 from pathlib import Path
-from monika.core.analytics.pricing import cost_usd, get_price, PRICING, OPENROUTER_PRICING_MAP, FREE_TIER_MODELS
+import yaml
+
 import monika.core.analytics.pricing as benchmark_pricing
+from monika.core.analytics.pricing import cost_usd, get_price
+from monika.core.models.store import ModelCatalogStore
+from monika.core.paths import get_models_seed_path
 
 
 def test_pricing_without_cache():
-    # claude-sonnet-5: in=2.00/1M, out=10.00/1M
     cost = cost_usd("claude-sonnet-5", input_tokens=1_000_000, output_tokens=1_000_000, cached_tokens=0)
     assert cost == 12.0
 
 
 def test_pricing_with_cache():
-    # claude-sonnet-5: in=2.00/1M, cached_in=0.20/1M, out=10.00/1M
-    # 500k normal input ($1.00) + 500k cached input ($0.10) + 1M output ($10.00) = $11.10
     cost = cost_usd("claude-sonnet-5", input_tokens=1_000_000, output_tokens=1_000_000, cached_tokens=500_000)
     assert cost == 11.10
 
@@ -36,50 +35,37 @@ def test_pricing_free_tier():
 
 
 def test_specific_model_pricing_accuracy():
-    """Menguji akurasi harga model-model kunci dari berbagai provider."""
-    # Kimi K3: in=3.00, out=15.00
+    """Menguji akurasi harga model-model kunci dari berbagai provider via UDMC catalog."""
     assert cost_usd("kimi-k3", 1_000_000, 1_000_000) == 18.0
     assert cost_usd("moonshotai/kimi-k3", 1_000_000, 1_000_000) == 18.0
-
-    # Qwen 3.8 Max: in=1.60, out=6.40
     assert cost_usd("qwen3.8-max", 1_000_000, 1_000_000) == 8.0
-
-    # Grok 4.5: in=3.00, out=15.00
     assert cost_usd("grok-4.5", 1_000_000, 1_000_000) == 18.0
-
-    # MiMo v2.5 Pro: in=0.50, out=2.00
     assert cost_usd("mimo-v2.5-pro", 1_000_000, 1_000_000) == 2.50
-
-    # DeepSeek V4 Pro: in=0.66, out=1.98
     assert cost_usd("deepseek-v4-pro", 1_000_000, 1_000_000) == 2.64
-
-    # Gemini 3.5 Flash Lite: in=0.30, out=2.50 (Paid Tier rate)
     assert cost_usd("gemini-3.5-flash-lite", 1_000_000, 1_000_000, is_direct_free_tier=False) == 2.80
 
 
 def test_all_settings_yaml_models_covered():
-    """Memverifikasi bahwa 100% model di settings.yaml (or settings.example.yaml in CI/worktree):model_catalog memiliki harga valid."""
+    """Memverifikasi 100% model di UDMC catalog & task_roles settings.example.yaml memiliki harga valid."""
     repo_root = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
-    settings_path = repo_root / "config" / "settings.yaml"
-    if not settings_path.is_file():
-        settings_path = repo_root / "config" / "settings.example.yaml"
-    with open(settings_path, "r", encoding="utf-8") as f:
-        cfg = yaml.safe_load(f)
+    settings_path = repo_root / "config" / "settings.example.yaml"
+    cfg = yaml.safe_load(settings_path.read_text(encoding="utf-8"))
+    snap = ModelCatalogStore(
+        models_path=repo_root / "config" / "nonexistent.yaml", seed_path=get_models_seed_path()
+    ).get_snapshot()
+    assert len(snap.document.models) > 0
 
-    catalog = cfg.get("llm", {}).get("model_catalog", {})
-    assert len(catalog) > 0, "model_catalog di settings.yaml tidak boleh kosong"
-
-    for model_name in catalog.keys():
+    for model_name in snap.document.models:
         price = get_price(model_name)
-        assert price is not None, f"Model {model_name} tidak menghasilkan objek Price"
-        assert price.input >= 0.0, f"Model {model_name} input price negatif"
-        assert price.output >= 0.0, f"Model {model_name} output price negatif"
-        cost = cost_usd(model_name, 1000, 1000)
-        assert cost >= 0.0, f"Model {model_name} cost_usd negatif"
+        assert price is not None and price.input >= 0.0 and price.output >= 0.0
+        assert cost_usd(model_name, 1000, 1000) >= 0.0
+
+    for role_cfg in cfg.get("llm", {}).get("task_roles", {}).values():
+        if isinstance(role_cfg, dict) and isinstance(role_cfg.get("primary"), str):
+            assert get_price(role_cfg["primary"]).input >= 0.0
 
 
 def test_benchmark_pricing_backward_compatibility():
-    """Memverifikasi bahwa benchmark.pricing mengekspor semua fungsi dari utils.analytics.pricing."""
     assert benchmark_pricing.cost_usd("claude-sonnet-5", 1000, 1000) == cost_usd("claude-sonnet-5", 1000, 1000)
     assert benchmark_pricing.get_price("kimi-k3") == get_price("kimi-k3")
-    assert "claude-opus-5" in benchmark_pricing.PRICING
+    assert "claude-opus-5" in ModelCatalogStore.get_instance().get_snapshot().model_index

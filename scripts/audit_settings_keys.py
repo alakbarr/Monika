@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Audit settings YAML integrity, strict v4 schema compliance, references, and runtime keys
-against config/settings.yaml (or settings.example.yaml).
+Audit settings YAML integrity, strict v5 schema compliance, references, and runtime keys
+against config/settings.yaml (or settings.example.yaml) and config/models.seed.yaml.
 """
 
 from __future__ import annotations
@@ -78,26 +78,62 @@ def _check_secrets(flat: dict[str, Any], violations: list[str]) -> None:
                 break
 
 
-def _check_llm_and_benchmark(raw: dict[str, Any], violations: list[str]) -> None:
+def _load_catalog_snapshot_for_audit(settings_path: str | Path) -> Any:
+    from monika.core.models.store import ModelCatalogStore
+    from monika.core.paths import get_models_seed_path
+
+    s_dir = Path(settings_path).resolve().parent
+    local_models = s_dir / "models.yaml"
+    seed_models = get_models_seed_path()
+    store = ModelCatalogStore(
+        models_path=local_models if local_models.is_file() else s_dir / "nonexistent_models.yaml", seed_path=seed_models
+    )
+    return store.get_snapshot()
+
+
+def _check_llm_and_benchmark(raw: dict[str, Any], violations: list[str], *, settings_path: str | Path) -> None:
     from monika.application.benchmark.task_specs.registry import TASKS
     from monika.core.config.role_profiles import ALL_TASK_ROLES
+    from monika.core.models.resolver import is_model_compatible_with_provider, resolve_model_entry
+
+    snap: Any = None
+    local_models = Path(settings_path).resolve().parent / "models.yaml"
+    if local_models.is_file():
+        try:
+            raw_models_doc = load_yaml_no_duplicates(local_models)
+            raw_provs = raw_models_doc.get("providers") if isinstance(raw_models_doc.get("providers"), dict) else {}
+            for pid, pcfg in raw_provs.items():
+                if isinstance(pcfg, dict):
+                    b_url = str(pcfg.get("base_url") or "")
+                    if "localhost:8000" in b_url or "127.0.0.1:8000" in b_url:
+                        violations.append(
+                            f"Catalog provider '{pid}' base_url conflicts with Dashboard port 8000: {b_url}"
+                        )
+        except Exception as exc:
+            violations.append(f"Model catalog parse error: {exc}")
+
+    try:
+        snap = _load_catalog_snapshot_for_audit(settings_path)
+    except Exception as exc:
+        detail = exc.__cause__ or exc
+        violations.append(f"Model catalog integrity error: {detail}")
+
+    if snap is not None:
+        for pid, pspec in snap.provider_index.items():
+            if pspec.base_url and ("localhost:8000" in pspec.base_url or "127.0.0.1:8000" in pspec.base_url):
+                violations.append(
+                    f"Catalog provider '{pid}' base_url conflicts with Dashboard port 8000: {pspec.base_url}"
+                )
 
     llm = raw.get("llm")
     if isinstance(llm, dict):
-        providers = llm.get("providers") if isinstance(llm.get("providers"), dict) else {}
-        catalog = llm.get("model_catalog") if isinstance(llm.get("model_catalog"), dict) else {}
+        if "providers" in llm:
+            violations.append("Legacy v4 'llm.providers' must not exist in settings v5 (moved to config/models.yaml)")
+        if "model_catalog" in llm:
+            violations.append(
+                "Legacy v4 'llm.model_catalog' must not exist in settings v5 (moved to config/models.yaml)"
+            )
         roles = llm.get("task_roles") if isinstance(llm.get("task_roles"), dict) else {}
-
-        oc_url = str((providers.get("openai_compatible") or {}).get("base_url", "") or "")
-        if "localhost:8000" in oc_url or "127.0.0.1:8000" in oc_url:
-            violations.append(f"llm.providers.openai_compatible.base_url conflicts with Dashboard port 8000: {oc_url}")
-
-        provider_names = set(providers.keys())
-        for m_id, m_cfg in catalog.items():
-            if isinstance(m_cfg, dict):
-                prov = m_cfg.get("provider")
-                if prov not in provider_names:
-                    violations.append(f"llm.model_catalog.{m_id} references unknown provider '{prov}'")
 
         missing_roles = sorted(set(ALL_TASK_ROLES) - set(roles.keys()))
         extra_roles = sorted(set(roles.keys()) - set(ALL_TASK_ROLES))
@@ -106,21 +142,25 @@ def _check_llm_and_benchmark(raw: dict[str, Any], violations: list[str]) -> None
         if extra_roles:
             violations.append(f"llm.task_roles contains non-canonical roles: {extra_roles}")
 
-        for role_name, rc in roles.items():
-            if not isinstance(rc, dict):
-                continue
-            role_prov_map = rc.get("provider") if isinstance(rc.get("provider"), dict) else {}
-            for slot, model_id in rc.items():
-                if (slot == "primary" or slot.startswith("fallback_")) and isinstance(model_id, str):
-                    if model_id not in catalog:
-                        violations.append(f"llm.task_roles.{role_name}.{slot} references unknown model '{model_id}'")
-                    elif slot in role_prov_map:
-                        cat_prov = catalog[model_id].get("provider")
-                        if role_prov_map[slot] != cat_prov:
+        if snap is not None:
+            for role_name, rc in roles.items():
+                if not isinstance(rc, dict):
+                    continue
+                role_prov_map = rc.get("provider") if isinstance(rc.get("provider"), dict) else {}
+                for slot, model_id in rc.items():
+                    if (slot == "primary" or slot.startswith("fallback_")) and isinstance(model_id, str):
+                        _, spec = resolve_model_entry(model_id, snap)
+                        if spec is None:
                             violations.append(
-                                f"llm.task_roles.{role_name}.provider.{slot}='{role_prov_map[slot]}' "
-                                f"contradicts model_catalog provider '{cat_prov}'"
+                                f"llm.task_roles.{role_name}.{slot} references unknown model '{model_id}'"
                             )
+                        elif slot in role_prov_map:
+                            slot_prov = str(role_prov_map[slot])
+                            if not is_model_compatible_with_provider(model_id, slot_prov, snap):
+                                violations.append(
+                                    f"llm.task_roles.{role_name}.provider.{slot}='{slot_prov}' "
+                                    f"is incompatible with catalog model '{model_id}'"
+                                )
 
     bench = raw.get("benchmark")
     if isinstance(bench, dict) and isinstance(bench.get("tiers"), dict):
@@ -136,7 +176,7 @@ def audit_settings_integrity(
     *,
     require_paper_enabled: bool = True,
 ) -> list[str]:
-    """Run full v4 anti-regression integrity audit on a settings YAML file. Returns list of violations."""
+    """Run full v5 anti-regression integrity audit on a settings YAML file. Returns list of violations."""
     from monika.core.config.migrations import CURRENT_CONFIG_VERSION, migrate_config
     from monika.core.config.schemas import CostTrackingConfig, DataRetentionDaysConfig, TradingAgentConfig
 
@@ -170,7 +210,7 @@ def audit_settings_integrity(
 
     _, was_migrated = migrate_config(raw)
     if was_migrated:
-        violations.append("migrate_config(raw) reported was_migrated=True (config is not canonical v4)")
+        violations.append("migrate_config(raw) reported was_migrated=True (config is not canonical v5)")
 
     if isinstance(raw.get("trading"), dict) and "paper_trading" in raw["trading"]:
         violations.append("Split 'trading.paper_trading' found; consolidate under canonical root 'paper_trading'")
@@ -183,7 +223,7 @@ def audit_settings_integrity(
         if null_tols:
             violations.append(f"data_quality.key_data_tolerance contains null values: {null_tols}")
 
-    _check_llm_and_benchmark(raw, violations)
+    _check_llm_and_benchmark(raw, violations, settings_path=settings_path)
     _check_secrets(flatten_dict(raw), violations)
     return violations
 

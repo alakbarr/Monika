@@ -3,6 +3,7 @@ import os
 from typing import Optional
 
 from monika.core.security.credential_vault import vault
+from monika.infrastructure.providers.base_provider import resolve_catalog_api_key, resolve_provider_runtime_config
 from monika.infrastructure.providers.openai_provider import OpenAIProvider, validate_provider_base_url
 
 logger = logging.getLogger(__name__)
@@ -26,14 +27,19 @@ class DeepSeekProvider(OpenAIProvider):
         **kwargs,
     ):
         clean_model = model[len("deepseek/") :] if model.lower().startswith("deepseek/") else model
-        ds_cfg = (settings or {}).get("llm", {}).get("providers", {}).get("deepseek", {})
+        ds_cfg = resolve_provider_runtime_config(settings, "deepseek")
         resolved_base_url = validate_provider_base_url(
             kwargs.get("base_url")
             or os.getenv("DEEPSEEK_BASE_URL")
             or ds_cfg.get("base_url")
             or "https://api.deepseek.com/v1"
         )
-        resolved_api_key = api_key or vault.get_secret("DEEPSEEK_API_KEY") or os.getenv("DEEPSEEK_API_KEY")
+        resolved_api_key = resolve_catalog_api_key(
+            "deepseek",
+            explicit_key=api_key,
+            settings=settings,
+            fallback_envs=("DEEPSEEK_API_KEY",),
+        )
         super().__init__(
             clean_model,
             max_tokens=max_tokens,

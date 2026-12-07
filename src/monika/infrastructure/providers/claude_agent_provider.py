@@ -39,6 +39,7 @@ from monika.infrastructure.providers.base_provider import (
     MockBlock,
     MockResponse,
     extract_and_parse_json,
+    resolve_provider_runtime_config,
 )
 from monika.infrastructure.providers.circuit_breaker import HOT_PATH_ROLES
 
@@ -272,7 +273,7 @@ class ClaudeAgentProvider(BaseLLMClient):
         self._oauth_token = api_key
         self._transport = transport
         self._transport_factory = transport_factory
-        provider_cfg = (settings or {}).get("llm", {}).get("providers", {}).get("claude_agent", {})
+        provider_cfg = resolve_provider_runtime_config(settings, "claude_agent")
         self.cli_path = (
             cli_path
             or os.getenv("CLAUDE_CLI_PATH")

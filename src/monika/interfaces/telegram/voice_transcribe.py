@@ -75,7 +75,17 @@ async def transcribe_audio_bytes(
         chat_m = chat_role.get("primary") or chat_role.get("model")
         if chat_m:
             candidate_models.append(chat_m)
-        for live_m in ("openai/whisper-large-v3-turbo", "gemini-3.8-flash", "gemini-4-argon"):
+        fallback_voice: list[str] = []
+        try:
+            from monika.core.models.store import ModelCatalogStore
+
+            snap = ModelCatalogStore.get_instance().get_snapshot()
+            for mid, spec in snap.document.models.items():
+                if spec.status == "active" and spec.capabilities.model_class == "transcription":
+                    fallback_voice.append(mid)
+        except OSError, ValueError, RuntimeError:
+            fallback_voice = []
+        for live_m in (*fallback_voice, "openai/whisper-large-v3-turbo", "gemini-3.8-flash", "gemini-4-argon"):
             if live_m not in candidate_models:
                 candidate_models.append(live_m)
 

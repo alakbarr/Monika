@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Optional
 
 import pytest
+import yaml
 
-from monika.infrastructure.providers import capabilities_catalog
+from monika.core.models.schema import ModelCatalogDocument, ModelSpec, CapabilitiesSpec, ProviderSpec
+from monika.core.models.store import ModelCatalogLoadError, ModelCatalogStore
 from monika.infrastructure.providers.backend_identity import (
     BackendIdentity,
     FailoverCandidateSkipper,
@@ -30,7 +33,7 @@ from monika.infrastructure.providers.base.telemetry import (
     save_token_usage_record,
 )
 from monika.infrastructure.providers.base.token_flush import TokenFlushWorkerRuntime
-from monika.infrastructure.providers.capabilities_catalog import DEFAULT_CAPABILITIES, _load_catalog
+from monika.infrastructure.providers.capabilities import DEFAULT_CAPABILITIES
 from monika.infrastructure.providers.capability_resolution.context_limits import (
     clamp_reasoning_effort,
     map_effort_for_model,
@@ -144,33 +147,15 @@ def test_mock_models_full_properties_and_response() -> None:
     assert MockResponse().content == []
 
 
-def test_capabilities_catalog_properties_and_validation(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_capabilities_catalog_properties_and_validation(tmp_path: Path) -> None:
     assert DEFAULT_CAPABILITIES.supports_tool_calling is True
     assert DEFAULT_CAPABILITIES.supports_structured_outputs is True
 
-    payload_holder = {"text": "[]"}
-
-    class _FakePath:
-        def __init__(self, *_a: Any) -> None:
-            pass
-
-        def with_name(self, _name: str) -> "_FakePath":
-            return self
-
-        def read_text(self, encoding: str = "utf-8") -> str:
-            return payload_holder["text"]
-
-    monkeypatch.setattr(capabilities_catalog, "Path", _FakePath)
-    with pytest.raises(RuntimeError, match="Invalid capabilities catalog"):
-        _load_catalog()
-
-    payload_holder["text"] = '{"models": [], "defaults": {}}'
-    with pytest.raises(RuntimeError, match="Malformed capabilities catalog"):
-        _load_catalog()
-
-    payload_holder["text"] = '{"models": {"bad": "str"}, "defaults": {}}'
-    with pytest.raises(RuntimeError, match="Malformed model capability entry"):
-        _load_catalog()
+    bad_catalog = tmp_path / "models.yaml"
+    bad_catalog.write_text("[]\n", encoding="utf-8")
+    store = ModelCatalogStore(models_path=bad_catalog, seed_path=tmp_path / "no_seed.yaml")
+    with pytest.raises((ModelCatalogLoadError, ValueError)):
+        store.get_snapshot()
 
 
 def test_lookup_aliases_and_family_heuristics() -> None:
@@ -208,18 +193,33 @@ def test_lookup_aliases_and_family_heuristics() -> None:
     assert get_model_capabilities("custom-unknown:free").context_window >= 32768
 
 
-def test_context_limits_and_effort_mapping() -> None:
-    model_override = {"llm": {"models": {"m": {"context_window": 111}}}}
-    prov_override = {"llm": {"providers": {"openai": {"context_window": 222}}}}
-    prov_no_cw = {"llm": {"providers": {"openai": {"other": 1}}}}
-    bad_models = {"llm": {"models": {"m": "invalid"}}}
-
+def test_context_limits_and_effort_mapping(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert resolve_effective_context_window("m", proxy_limit=8000) == 8000
-    assert resolve_effective_context_window("m", settings=model_override) == 111
-    assert resolve_effective_context_window("m", provider_name="openai", settings=prov_override) == 222
-    assert resolve_effective_context_window("m", provider_name="openai", settings=prov_no_cw) == 128000
+    assert resolve_effective_context_window("m", settings={"context_window": 111}) == 111
+    doc_override = ModelCatalogDocument(
+        providers={
+            "custom_p": ProviderSpec(
+                id="custom_p", display_name="Custom P", kind="direct", default_context_window=98304
+            )
+        },
+        models={
+            "custom-ctx-model": ModelSpec(
+                id="custom-ctx-model",
+                provider="custom_p",
+                wire_model="custom-ctx-model",
+                capabilities=CapabilitiesSpec(context_window=65536),
+            )
+        },
+    )
+    m_yaml = tmp_path / "ctx_models.yaml"
+    m_yaml.write_text(yaml.safe_dump(doc_override.model_dump(mode="json"), sort_keys=False), encoding="utf-8")
+    scoped = ModelCatalogStore(models_path=m_yaml, seed_path=tmp_path / "seed.yaml")
+    with monkeypatch.context() as mp:
+        mp.setattr(ModelCatalogStore, "get_instance", classmethod(lambda cls: scoped))
+        assert resolve_effective_context_window("custom-ctx-model") == 65536
+        assert resolve_effective_context_window("unknown-on-custom", provider_name="custom_p") == 98304
+    assert resolve_effective_context_window("m", provider_name="openai") == 128000
     assert resolve_effective_context_window("m", settings={"llm": "bad"}, provider_name="groq") == 32768
-    assert resolve_effective_context_window("m", provider_name="openai", settings=bad_models) == 128000
     assert resolve_effective_context_window("claude-opus-5", provider_name="anthropic") == 500000
     assert resolve_effective_context_window(None, settings={"context_window": 99999}) == 99999
     assert resolve_effective_context_window(None, provider_name="gemini") == 1048576
@@ -307,7 +307,7 @@ def test_headroom_resolution_and_validation(monkeypatch: pytest.MonkeyPatch) -> 
         resolve_effective_max_tokens(
             "custom-m",
             provider_name="anthropic",
-            settings={"llm": {"models": {"custom-m": "bad"}, "providers": {"anthropic": {"max_tokens": 3000}}}},
+            settings={"max_tokens": 3000},
             thinking_level="none",
         )
         == 3000

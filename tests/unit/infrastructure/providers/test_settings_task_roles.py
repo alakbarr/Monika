@@ -5,8 +5,11 @@
 import pytest
 import os
 from monika.core.config.settings import load_settings
+from monika.core.models.resolver import resolve_model_entry
+from monika.core.models.store import ModelCatalogStore
+from monika.infrastructure.providers.base_provider import resolve_catalog_wire_model
 from monika.infrastructure.providers.llm_factory import LLMFactory
-from monika.infrastructure.providers.openrouter_provider import OPENROUTER_MODEL_ALIASES
+from monika.infrastructure.providers.provider_registry import ProviderRegistry
 
 
 def test_task_roles_uniform_routing():
@@ -21,9 +24,9 @@ def test_task_roles_uniform_routing():
 
 
 def test_all_task_role_models_exist_in_catalog():
-    """Memastikan semua model di task_roles terdaftar di model_catalog."""
+    """Memastikan semua model di task_roles terdaftar di UDMC ModelCatalogStore."""
     settings = load_settings()
-    catalog = settings.get("llm", {}).get("model_catalog", {})
+    snap = ModelCatalogStore.get_instance().get_snapshot()
     task_roles = settings.get("llm", {}).get("task_roles", {})
 
     for role_name, role_cfg in task_roles.items():
@@ -40,13 +43,13 @@ def test_all_task_role_models_exist_in_catalog():
         ]:
             model = role_cfg.get(slot)
             if model:
-                assert model in catalog, f"Role '{role_name}' slot '{slot}' model '{model}' not found in model_catalog"
+                _, spec = resolve_model_entry(model, snap)
+                assert spec is not None, f"Role '{role_name}' slot '{slot}' model '{model}' not found in UDMC catalog"
 
 
 def test_ai_price_benchmark_models_registered():
-    """Memastikan model dari ai_price_benchmark.md terdaftar di model_catalog."""
-    settings = load_settings()
-    catalog = settings.get("llm", {}).get("model_catalog", {})
+    """Memastikan model dari ai_price_benchmark.md terdaftar di UDMC catalog."""
+    snap = ModelCatalogStore.get_instance().get_snapshot()
 
     expected_openrouter_models = [
         "fable-5",
@@ -97,10 +100,11 @@ def test_ai_price_benchmark_models_registered():
     ]
 
     for m in expected_openrouter_models:
-        assert m in catalog, f"Model '{m}' should be in model_catalog"
+        _, spec = resolve_model_entry(m, snap)
+        assert spec is not None, f"Model '{m}' should be in UDMC catalog"
         expected_provider = "groq" if m == "qwen3.8-27b" else "openrouter"
-        assert catalog[m]["provider"] == expected_provider, (
-            f"Model '{m}' should have provider '{expected_provider}', got '{catalog[m]['provider']}'"
+        assert spec.provider == expected_provider or expected_provider in spec.provider_wire_models, (
+            f"Model '{m}' should route via '{expected_provider}', got '{spec.provider}'"
         )
 
     expected_gemini_models = [
@@ -113,25 +117,26 @@ def test_ai_price_benchmark_models_registered():
     ]
 
     for m in expected_gemini_models:
-        assert m in catalog, f"Gemini flash model '{m}' should be in model_catalog"
-        assert catalog[m]["provider"] == "gemini", (
-            f"Gemini flash model '{m}' must stay on provider 'gemini', got '{catalog[m]['provider']}'"
+        _, spec = resolve_model_entry(m, snap, provider_hint="gemini")
+        assert spec is not None, f"Gemini flash model '{m}' should be in UDMC catalog"
+        assert spec.provider == "gemini", (
+            f"Gemini flash model '{m}' must stay on provider 'gemini', got '{spec.provider}'"
         )
 
 
 def test_openrouter_aliases_registered():
-    """Memastikan OPENROUTER_MODEL_ALIASES memetakan model-model utama."""
-    assert OPENROUTER_MODEL_ALIASES.get("ox-alpha") == "stealth/ox-alpha"
-    assert OPENROUTER_MODEL_ALIASES.get("glm-5.2") in ("z-ai/glm-5.2", "zhipu/glm-5.2")
-    assert OPENROUTER_MODEL_ALIASES.get("glm-5.2:free") in ("z-ai/glm-5.2:free", "zhipu/glm-5.2:free")
-    assert OPENROUTER_MODEL_ALIASES.get("glm-5.3") in ("z-ai/glm-5.3", "zhipu/glm-5.3")
-    assert OPENROUTER_MODEL_ALIASES.get("glm-5.1") in ("z-ai/glm-5.1", "zhipu/glm-5.1")
-    assert OPENROUTER_MODEL_ALIASES.get("kimi-k3") in ("moonshot/kimi-k3", "moonshotai/kimi-k3")
-    assert OPENROUTER_MODEL_ALIASES.get("minimax-m3") == "minimax/minimax-m3"
-    assert OPENROUTER_MODEL_ALIASES.get("minimax/minimax-m3:free") == "minimax/minimax-m3:free"
-    assert OPENROUTER_MODEL_ALIASES.get("qwen3.8-max") == "qwen/qwen3.8-max"
-    assert OPENROUTER_MODEL_ALIASES.get("grok-4.6") == "x-ai/grok-4.6"
-    assert OPENROUTER_MODEL_ALIASES.get("mimo-v2.5-pro") == "xiaomi/mimo-v2.5-pro"
+    """Memastikan UDMC catalog memetakan model-model utama OpenRouter."""
+    assert resolve_catalog_wire_model("openrouter", "ox-alpha") == "stealth/ox-alpha"
+    assert resolve_catalog_wire_model("openrouter", "glm-5.2") in ("z-ai/glm-5.2", "zhipu/glm-5.2")
+    assert resolve_catalog_wire_model("openrouter", "glm-5.2:free") in ("z-ai/glm-5.2:free", "zhipu/glm-5.2:free")
+    assert resolve_catalog_wire_model("openrouter", "glm-5.3") in ("z-ai/glm-5.3", "zhipu/glm-5.3")
+    assert resolve_catalog_wire_model("openrouter", "glm-5.1") in ("z-ai/glm-5.1", "zhipu/glm-5.1")
+    assert resolve_catalog_wire_model("openrouter", "kimi-k3") in ("moonshot/kimi-k3", "moonshotai/kimi-k3")
+    assert resolve_catalog_wire_model("openrouter", "minimax-m3") == "minimax/minimax-m3"
+    assert resolve_catalog_wire_model("openrouter", "minimax/minimax-m3:free") == "minimax/minimax-m3:free"
+    assert resolve_catalog_wire_model("openrouter", "qwen3.8-max") == "qwen/qwen3.8-max"
+    assert resolve_catalog_wire_model("openrouter", "grok-4.6") == "x-ai/grok-4.6"
+    assert resolve_catalog_wire_model("openrouter", "mimo-v2.5-pro") == "xiaomi/mimo-v2.5-pro"
 
 
 def test_llm_factory_resolves_all_task_roles():
@@ -148,9 +153,8 @@ def test_llm_factory_resolves_all_task_roles():
 
 
 def test_openrouter_free_models_registered_in_catalog():
-    """Memastikan seluruh model free tier OpenRouter baru terdaftar di model_catalog dengan cost_tier 'free'."""
-    settings = load_settings()
-    catalog = settings.get("llm", {}).get("model_catalog", {})
+    """Memastikan seluruh model free tier OpenRouter baru terdaftar di UDMC catalog sebagai free."""
+    snap = ModelCatalogStore.get_instance().get_snapshot()
 
     expected_free_models = [
         "gemma-4-31b:free",
@@ -191,9 +195,10 @@ def test_openrouter_free_models_registered_in_catalog():
     ]
 
     for model_name in expected_free_models:
-        assert model_name in catalog, f"Model '{model_name}' must be registered in model_catalog"
-        assert catalog[model_name]["provider"] == "openrouter", f"Model '{model_name}' provider should be openrouter"
-        assert catalog[model_name]["cost_tier"] == "free", f"Model '{model_name}' cost_tier should be 'free'"
+        _, spec = resolve_model_entry(model_name, snap, provider_hint="openrouter")
+        assert spec is not None, f"Model '{model_name}' must be registered in UDMC catalog"
+        assert spec.provider == "openrouter", f"Model '{model_name}' provider should be openrouter"
+        assert spec.cost_tier == "free" and spec.pricing.is_free, f"Model '{model_name}' must be free tier"
 
 
 def test_summarizer_task_role_and_factory():

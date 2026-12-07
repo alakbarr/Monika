@@ -60,6 +60,13 @@ class InfrastructureSettingsRuntimeAdapter(SettingsRuntimeOpsPort):
         catalog = settings_dict.get("llm", {})
         catalog_entry = catalog.get("model_catalog", {}).get(model_id, {}) if isinstance(catalog, dict) else {}
         provider = str(catalog_entry.get("provider") or "") if isinstance(catalog_entry, dict) else ""
+        if not provider:
+            from monika.core.models.resolver import resolve_model_entry
+            from monika.core.models.store import ModelCatalogStore
+
+            _, spec = resolve_model_entry(model_id, ModelCatalogStore.get_instance().get_snapshot())
+            if spec is not None:
+                provider = spec.provider
 
         started = time.perf_counter()
         try:

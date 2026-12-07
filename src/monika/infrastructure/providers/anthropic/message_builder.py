@@ -3,44 +3,6 @@
 import json
 from typing import Any, Optional
 
-ANTHROPIC_MODEL_ALIASES: dict[str, str] = {
-    "opus-5.5": "claude-opus-5.5",
-    "opus-5": "claude-opus-5",
-    "opus-4.8": "claude-opus-4-8",
-    "claude-opus-4.8": "claude-opus-4-8",
-    "opus-4.7": "claude-opus-4-7",
-    "claude-opus-4.7": "claude-opus-4-7",
-    "opus-4.6": "claude-opus-4-6",
-    "claude-opus-4.6": "claude-opus-4-6",
-    "opus-4.5": "claude-opus-4-5",
-    "claude-opus-4.5": "claude-opus-4-5",
-    "sonnet-5.5": "claude-sonnet-5.5",
-    "sonnet-5": "claude-sonnet-5",
-    "sonnet-4.6": "claude-sonnet-4-6",
-    "claude-sonnet-4.6": "claude-sonnet-4-6",
-    "sonnet-4.5": "claude-sonnet-4-5",
-    "claude-sonnet-4.5": "claude-sonnet-4-5",
-    "haiku-5.5": "claude-haiku-5.5",
-    "haiku-4.5": "claude-haiku-4-5-20251001",
-    "claude-haiku-4.5": "claude-haiku-4-5-20251001",
-    "claude-haiku-4-5": "claude-haiku-4-5-20251001",
-    "fable-5.1": "claude-fable-5.1",
-    "fable-5": "claude-fable-5",
-}
-
-THINKING_CAPABLE_MODELS = [
-    "claude-opus-5.5",
-    "claude-sonnet-5.5",
-    "claude-fable-5.1",
-    "claude-sonnet-5",
-    "claude-opus-5",
-    "claude-opus-4-8",
-    "claude-opus-4-7",
-    "claude-sonnet-4-6",
-    "claude-opus-4-6",
-    "claude-3-7-sonnet",
-]
-
 THINKING_BUDGETS = {
     "minimal": 1024,
     "low": 2048,
@@ -217,9 +179,7 @@ def extract_structured_payload(resp_obj: Any) -> Optional[dict]:
 
 
 __all__ = [
-    "ANTHROPIC_MODEL_ALIASES",
     "THINKING_BUDGETS",
-    "THINKING_CAPABLE_MODELS",
     "_build_system_blocks",
     "extract_structured_payload",
     "normalize_agent_messages",

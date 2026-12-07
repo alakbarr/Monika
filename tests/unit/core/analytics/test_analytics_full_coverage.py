@@ -4,14 +4,18 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
-from monika.core.analytics import _pricing_catalog, paper_analytics, pricing, trade_metrics
-from monika.core.analytics._pricing_catalog import OPENROUTER_PRICING_MAP, PRICING, Price, PricingTier
+from monika.core.analytics import paper_analytics, pricing, trade_metrics
 from monika.core.analytics.pricing import (
+    _FREE,
     CanonicalUsage,
+    Price,
+    PricingTier,
     cost_decimal_from_canonical,
     cost_from_canonical,
     cost_usd,
@@ -21,6 +25,8 @@ from monika.core.analytics.pricing import (
     is_free_tier,
     is_paid_model,
 )
+from monika.core.models.schema import ModelCatalogDocument, ModelSpec, PricingSpec, PricingTierSpec, ProviderSpec
+from monika.core.models.store import ModelCatalogStore
 from monika.core.analytics.trade_metrics import (
     binomial_confidence_interval,
     compute_closed_trade_metrics,
@@ -35,7 +41,7 @@ def test_pricing_catalog_explicit_cache_write() -> None:
     assert p_default.effective_cache_write == 2.5
 
 
-def test_pricing_inference_tiers_and_canonical_usage(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_pricing_inference_tiers_and_canonical_usage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # infer_provider_from_model every branch
     assert infer_provider_from_model("") == "unknown"
     assert infer_provider_from_model("antigravity/claude-opus-5") == "antigravity"
@@ -83,16 +89,16 @@ def test_pricing_inference_tiers_and_canonical_usage(monkeypatch: pytest.MonkeyP
     assert is_free_tier("antigravity/claude") is True
 
     # get_price all branches
-    assert get_price("") is _pricing_catalog._FREE
-    assert get_price("antigravity/test") is _pricing_catalog._FREE
-    first_or_key = next(iter(OPENROUTER_PRICING_MAP))
-    assert get_price(first_or_key) == PRICING[OPENROUTER_PRICING_MAP[first_or_key]]
-    assert get_price(f"proxy/{first_or_key}") == PRICING[OPENROUTER_PRICING_MAP[first_or_key]]
-    assert get_price("customproxy/af/gpt-oss-120b") is _pricing_catalog._FREE
-    assert get_price("prefix/claude-opus-5") == PRICING["claude-opus-5"]
-    assert get_price("my-wrapped-claude-opus-5-v1") == PRICING["claude-opus-5"]
-    assert get_price("ollama/custom-local") is _pricing_catalog._FREE
-    assert get_price("completely-missing-xyz-999") is _pricing_catalog._FREE
+    assert get_price("") is _FREE
+    assert get_price("antigravity/test") is _FREE
+    claude_price = get_price("claude-opus-5")
+    assert get_price("openrouter/anthropic/claude-opus-5") == claude_price
+    assert get_price("proxy/openrouter/anthropic/claude-opus-5") == claude_price
+    assert get_price("customproxy/af/gpt-oss-120b") is _FREE
+    assert get_price("prefix/claude-opus-5") == claude_price
+    assert get_price("my-wrapped-claude-opus-5-v1") == claude_price
+    assert get_price("ollama/custom-local") is _FREE
+    assert get_price("completely-missing-xyz-999") is _FREE
 
     # CanonicalUsage builders
     u = CanonicalUsage.from_counts(
@@ -128,14 +134,29 @@ def test_pricing_inference_tiers_and_canonical_usage(monkeypatch: pytest.MonkeyP
     assert cost_decimal_from_canonical("claude-opus-5", u_ant) > Decimal("0")
     assert cost_from_canonical("claude-opus-5", u_ant) > 0.0
 
-    tiered_price = Price(
-        input=2.0,
-        cached_input=0.2,
-        output=10.0,
-        tier=PricingTier(threshold_tokens=1000, input_rate=4.0, cached_input_rate=0.4, output_rate=20.0),
-        cache_write=3.0,
+    tier_doc = ModelCatalogDocument(
+        providers={"openrouter": ProviderSpec(id="openrouter", display_name="OpenRouter", kind="router")},
+        models={
+            "tiered-test-model": ModelSpec(
+                id="tiered-test-model",
+                provider="openrouter",
+                wire_model="tiered-test-model",
+                pricing=PricingSpec(
+                    input_per_1m=2.0,
+                    cached_read_per_1m=0.2,
+                    output_per_1m=10.0,
+                    cache_write_per_1m=3.0,
+                    tier=PricingTierSpec(
+                        threshold_tokens=1000, input_rate=4.0, cached_input_rate=0.4, output_rate=20.0
+                    ),
+                ),
+            )
+        },
     )
-    monkeypatch.setitem(PRICING, "tiered-test-model", tiered_price)
+    models_file = tmp_path / "models.yaml"
+    models_file.write_text(yaml.safe_dump(tier_doc.model_dump(mode="json"), sort_keys=False), encoding="utf-8")
+    temp_store = ModelCatalogStore(models_path=models_file, seed_path=tmp_path / "seed.yaml")
+    monkeypatch.setattr(ModelCatalogStore, "get_instance", classmethod(lambda cls: temp_store))
     below_cost = cost_usd_decimal(
         "tiered-test-model", input_tokens=500, output_tokens=500, cached_tokens=200, is_already_uncached=True
     )

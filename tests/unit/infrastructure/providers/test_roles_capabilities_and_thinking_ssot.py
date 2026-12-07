@@ -230,8 +230,8 @@ async def test_p2_fallback_wrapper_applies_prepared_call_without_singleton_mutat
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     cfg = _load_example_settings()
-    cfg["llm"]["providers"]["anthropic"] = {"enabled": True}
-    cfg["llm"]["model_catalog"]["claude-sonnet-4-6"] = {"provider": "anthropic"}
+    cfg["llm"].setdefault("providers", {})["anthropic"] = {"enabled": True}
+    cfg["llm"].setdefault("model_catalog", {})["claude-sonnet-4-6"] = {"provider": "anthropic"}
     factory = LLMFactory(cfg)
 
     observed_kwargs: list[dict[str, Any]] = []

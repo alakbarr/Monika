@@ -86,6 +86,44 @@ class ProviderRegistry:
             call_kwargs.setdefault("profile_id", profile_id or "default")
         provider = cls.get(key)
         if not provider:
+            from monika.core.models.store import ModelCatalogStore
+
+            snap = ModelCatalogStore.get_instance().get_snapshot()
+            pspec = snap.provider_index.get(key)
+            if pspec is not None:
+                proto = str(kwargs.get("wire_protocol") or pspec.protocol or "openai_chat")
+                if proto in ("openai_chat", "openai_responses"):
+                    from monika.infrastructure.providers.openai_provider import OpenAIProvider
+
+                    prov_cfg = dict(call_kwargs.get("provider_config") or {})
+                    resolved_base = prov_cfg.get("base_url") or call_kwargs.get("base_url") or pspec.base_url
+                    resolved_headers = (
+                        call_kwargs.get("default_headers") or prov_cfg.get("default_headers") or pspec.default_headers
+                    )
+                    raw_key = call_kwargs.get("api_key")
+                    if not raw_key and pspec.auth_mode == "none":
+                        raw_key = "none"
+                    return OpenAIProvider(
+                        model_name,
+                        max_tokens=role_config.get("max_tokens", 8192),
+                        max_tool_turns=role_config.get("max_tool_turns", 15),
+                        thinking_level=call_kwargs.get("thinking_level", "none"),
+                        settings=settings,
+                        temperature=float(role_config.get("temperature", 0.0)),
+                        base_url=resolved_base,
+                        provider_name=pspec.id,
+                        role=task_role,
+                        api_key=str(raw_key) if raw_key else None,
+                        default_headers=dict(resolved_headers) if resolved_headers else None,
+                        resolve_openai_env_key=False,
+                    )
+                if proto == "anthropic_messages":
+                    provider = cls.get("anthropic")
+                elif proto in ("gemini_generate", "gemini_interactions"):
+                    provider = cls.get("gemini")
+                elif proto == "ollama_chat":
+                    provider = cls.get("ollama")
+        if not provider:
             logger.error(f"[ProviderRegistry] Provider '{provider_name}' not implemented or registered.")
             return None
 
@@ -308,17 +346,18 @@ def _register_builtins():
             default_base = "https://openrouter.ai/api"
             default_key = vault.get_secret("OPENROUTER_API_KEY") or os.getenv("OPENROUTER_API_KEY")
             clean_model = normalize_decision_model_alias(model_name, strip_openrouter_prefix=True)
+            base_url = kwargs.get("base_url") or default_base
+            resolved_key = kwargs.get("api_key") or default_key
         else:
             default_base = "https://api.typesafe.ai"
             default_key = vault.get_secret("TYPESAFE_API_KEY") or os.getenv("TYPESAFE_API_KEY")
             clean_model = model_name
-
-        base_url = provider_config.get("base_url") or kwargs.get("base_url") or default_base
+            base_url = provider_config.get("base_url") or kwargs.get("base_url") or default_base
+            resolved_key = kwargs.get("api_key") or provider_config.get("api_key") or default_key
         confidence_thresh = float(role_config.get("confidence_threshold", 0.70))
         max_tokens = role_config.get("max_tokens", 8192)
         max_tool_turns = role_config.get("max_tool_turns", 15)
         temperature = float(role_config.get("temperature", 0.0))
-        resolved_key = kwargs.get("api_key") or provider_config.get("api_key") or default_key
         key_kwargs = {"api_key": resolved_key} if resolved_key else {}
         return TypeSafeProvider(
             model=clean_model,
@@ -334,10 +373,18 @@ def _register_builtins():
         )
 
     def _create_openai_compatible(model_name, settings, role_config, task_role="default", **kwargs):
+        from monika.core.models.store import ModelCatalogStore
         from monika.infrastructure.providers.openai_provider import OpenAIProvider
 
         provider_config = kwargs.get("provider_config", {})
-        base_url = provider_config.get("base_url", "http://localhost:8000/v1")
+        snap = ModelCatalogStore.get_instance().get_snapshot()
+        pspec = snap.provider_index.get("openai_compatible")
+        base_url = (
+            provider_config.get("base_url")
+            or kwargs.get("base_url")
+            or (pspec.base_url if pspec else None)
+            or "http://127.0.0.1:1234/v1"
+        )
         max_tokens = role_config.get("max_tokens", 8192)
         max_tool_turns = role_config.get("max_tool_turns", 15)
         temperature = float(role_config.get("temperature", 0.0))
@@ -431,7 +478,9 @@ def _register_builtins():
             return None
 
         profile_id = str(kwargs.get("profile_id") or "default").strip().lower()
-        profiles = resolve_configured_antigravity_profiles((settings or {}).get("llm"))
+        llm_section = (settings or {}).get("llm")
+        explicit_arg = llm_section if (isinstance(llm_section, dict) and llm_section.get("providers")) else None
+        profiles = resolve_configured_antigravity_profiles(explicit_arg)
         profile_cfg = profiles.get(profile_id)
         if profile_cfg is None or not profile_cfg.enabled:
             return None

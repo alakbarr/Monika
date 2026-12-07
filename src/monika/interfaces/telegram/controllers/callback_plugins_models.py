@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import logging
 from typing import Any
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -176,8 +177,16 @@ async def handle_model_callback(bot: Any, update: Update, query: Any, data: str)
             slot_val = role_cfg.get(slot) if isinstance(role_cfg, dict) else None
             if isinstance(slot_val, str) and slot_val:
                 raw_candidates.append(slot_val)
-        if isinstance(catalog_cfg, dict):
+        if isinstance(catalog_cfg, dict) and catalog_cfg:
             raw_candidates.extend(str(m) for m in catalog_cfg.keys() if m)
+        else:
+            try:
+                from monika.core.models.store import ModelCatalogStore
+
+                snap = ModelCatalogStore.get_instance().get_snapshot()
+                raw_candidates.extend(mid for mid, spec in snap.document.models.items() if spec.status == "active")
+            except (OSError, ValueError, RuntimeError) as exc:
+                logging.getLogger(__name__).debug("Optional UDMC Telegram model menu lookup skipped: %s", exc)
         for other_cfg in task_roles_cfg.values() if isinstance(task_roles_cfg, dict) else ():
             if isinstance(other_cfg, dict):
                 raw_candidates.extend(

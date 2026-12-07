@@ -334,6 +334,12 @@ def is_model_compatible_with_provider(
         spec_base = _normalize_provider_alias(spec.provider).split("@", 1)[0]
         if spec_base == norm_prov or norm_prov in spec.provider_wire_models:
             return True
+        # Gemini direct-only endpoints (decision/interaction) must never hijack into routers or local ACP bridges
+        if spec_base == "gemini" and (
+            spec.capabilities.model_class in ("decision", "interaction")
+            or low_bare.startswith(("gemini-decision", "antigravity-preview-"))
+        ):
+            return False
     return prov_spec.kind in ("router", "local")
 
 

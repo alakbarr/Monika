@@ -9,6 +9,12 @@ Single source of truth for dynamic provider/model schemas, reactive snapshot loa
 (`config/models.yaml` + `data/runtime_models/discovered_catalog.json`), and pure resolution.
 """
 
+from monika.core.models.candidates import (
+    get_candidate_models,
+    get_router_matrix,
+    get_tier_models,
+    make_role_config,
+)
 from monika.core.models.resolver import (
     DEFAULT_SAFE_CAPABILITIES,
     DEFAULT_SAFE_PRICING,
@@ -115,8 +121,12 @@ __all__ = [
     "StreamingConfigSpec",
     "build_catalog_indexes",
     "build_router_matrix",
+    "get_candidate_models",
     "get_capabilities",
+    "get_router_matrix",
+    "get_tier_models",
     "infer_opencode_dialect",
+    "make_role_config",
     "is_model_compatible_with_provider",
     "is_model_paid",
     "normalize_rate_per_1m",

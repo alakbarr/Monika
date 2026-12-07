@@ -13,7 +13,7 @@ notifications (`"active"`, `"discovery"`, `"settings"`).
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 import hashlib
 import json
@@ -22,7 +22,7 @@ from pathlib import Path
 import shutil
 import threading
 import time
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 import yaml
 
@@ -79,17 +79,64 @@ def _file_signature(path: Path) -> Optional[tuple[int, int, str]]:
     return int(st.st_mtime_ns), int(st.st_size), digest
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_PARSED_CATALOG_LOCK = threading.Lock()
+_PARSED_DOC_CACHE: dict[tuple[str, int, int, str], ModelCatalogDocument] = {}
+_PARSED_INDEX_CACHE: dict[
+    str,
+    tuple[
+        dict[str, ProviderSpec],
+        dict[str, ModelSpec],
+        dict[str, str],
+        dict[tuple[str, str], str],
+        dict[tuple[str, str], str],
+        dict[str, str],
+    ],
+] = {}
+
+
+def _clone_catalog_doc(doc: ModelCatalogDocument) -> ModelCatalogDocument:
+    return ModelCatalogDocument.model_construct(
+        schema_version=doc.schema_version,
+        providers=dict(doc.providers),
+        models=dict(doc.models),
+    )
+
+
 def _parse_active_catalog_file(path: Path) -> tuple[ModelCatalogDocument, str]:
-    raw_text = path.read_text(encoding="utf-8")
+    raw_bytes = path.read_bytes()
+    digest = hashlib.sha256(raw_bytes).hexdigest()
+    try:
+        st = path.stat()
+        cache_key = (str(path.resolve()), int(st.st_mtime_ns), int(st.st_size), digest)
+    except OSError:
+        cache_key = None
+
+    if cache_key is not None:
+        with _PARSED_CATALOG_LOCK:
+            cached_doc = _PARSED_DOC_CACHE.get(cache_key)
+            if cached_doc is not None:
+                return _clone_catalog_doc(cached_doc), digest
+
+    raw_text = raw_bytes.decode("utf-8")
     if not raw_text.strip():
         raise ModelCatalogLoadError(f"Model catalog file '{path}' is empty")
-    raw_loaded = yaml.safe_load(raw_text)
+    raw_loaded = yaml.load(raw_text, Loader=_YAML_LOADER)
     if not isinstance(raw_loaded, dict):
         raise ModelCatalogLoadError(f"Model catalog file '{path}' must decode to a YAML mapping")
     # Security invariant: NEVER run _resolve_env_vars() on models.yaml
     doc = ModelCatalogDocument.model_validate(raw_loaded)
-    digest = hashlib.sha256(raw_text.encode("utf-8")).hexdigest()
-    return doc, digest
+    if cache_key is not None:
+        with _PARSED_CATALOG_LOCK:
+            if len(_PARSED_DOC_CACHE) >= 8:
+                _PARSED_DOC_CACHE.clear()
+            _PARSED_DOC_CACHE[cache_key] = doc
+    return _clone_catalog_doc(doc), digest
+
+
+def parse_catalog_document_cached(path: Path) -> ModelCatalogDocument:
+    """Parse and schema-validate a catalog YAML file using C-accelerated YAML + SHA-256 cache."""
+    return _parse_active_catalog_file(path)[0]
 
 
 def _archive_corrupt_file(path: Path) -> None:
@@ -208,6 +255,8 @@ class ModelCatalogStore(metaclass=ContainerSingletonMeta):
         self._discovery_version: int = 0
         self._settings_version: int = 0
         self._snapshot: Optional[ModelCatalogSnapshot] = None
+        self._role_overrides: dict[str, dict[str, str]] = {}
+        self._live_task_roles: dict[str, dict[str, Any]] = {}
 
     @classmethod
     def get_instance(cls) -> ModelCatalogStore:
@@ -335,7 +384,23 @@ class ModelCatalogStore(metaclass=ContainerSingletonMeta):
         bootstrapped: bool,
         discovery: DiscoveredCatalogDocument,
     ) -> ModelCatalogSnapshot:
-        p_idx, m_idx, canon_lower, wire_idx, prov_canon_idx, global_aliases = build_catalog_indexes(doc)
+        cached_idx: Optional[tuple[Any, ...]] = None
+        if not doc.providers and not doc.models:
+            cached_idx = None
+        else:
+            with _PARSED_CATALOG_LOCK:
+                hit = _PARSED_INDEX_CACHE.get(digest)
+                if hit is not None and len(hit[0]) == len(doc.providers) and len(hit[1]) == len(doc.models):
+                    cached_idx = tuple(dict(d) for d in hit)
+        if cached_idx is None:
+            cached_idx = build_catalog_indexes(doc)
+            if doc.providers or doc.models:
+                with _PARSED_CATALOG_LOCK:
+                    if len(_PARSED_INDEX_CACHE) >= 8:
+                        _PARSED_INDEX_CACHE.clear()
+                    _PARSED_INDEX_CACHE[digest] = cached_idx
+                cached_idx = tuple(dict(d) for d in cached_idx)
+        p_idx, m_idx, canon_lower, wire_idx, prov_canon_idx, global_aliases = cached_idx
         return ModelCatalogSnapshot(
             document=doc,
             discovery=discovery,
@@ -433,9 +498,11 @@ class ModelCatalogStore(metaclass=ContainerSingletonMeta):
             self._emit(topics, snap)
         return snap
 
-    def bump_settings_version(self) -> ModelCatalogSnapshot:
+    def bump_settings_version(self, *, task_roles: Optional[Mapping[str, Any]] = None) -> ModelCatalogSnapshot:
         """Increment `settings_version` (when task_roles change) and notify `'settings'`/`'all'` subscribers."""
         with self._lock:
+            if isinstance(task_roles, Mapping):
+                self._live_task_roles = {str(r): dict(cfg) for r, cfg in task_roles.items() if isinstance(cfg, Mapping)}
             base = self._snapshot or self.get_snapshot(refresh_if_stale=False)
             self._settings_version += 1
             self._snapshot = self._compose_snapshot(
@@ -448,6 +515,44 @@ class ModelCatalogStore(metaclass=ContainerSingletonMeta):
         self._emit(["settings", "all"], snap)
         return snap
 
+    def set_role_model(self, task_role: str, model_name: str, slot: str = "primary") -> None:
+        """Set a transient zero-downtime model override for `(task_role, slot)`."""
+        with self._lock:
+            role_entry = self._role_overrides.setdefault(task_role, {})
+            role_entry[slot] = model_name
+            self._settings_version += 1
+
+    def get_role_model(self, task_role: str, slot: str = "primary") -> Optional[str]:
+        """Return active transient override or live hot-reloaded slot model for `task_role`."""
+        with self._lock:
+            override = self._role_overrides.get(task_role, {}).get(slot)
+            if override:
+                return override
+            live_cfg = self._live_task_roles.get(task_role)
+            if isinstance(live_cfg, Mapping):
+                val = live_cfg.get(slot)
+                return str(val).strip() if isinstance(val, str) and val.strip() else None
+            return None
+
+    def clear_overrides(self, task_role: Optional[str] = None) -> None:
+        """Reset transient role overrides for one role or all roles."""
+        with self._lock:
+            if task_role:
+                self._role_overrides.pop(task_role, None)
+            else:
+                self._role_overrides.clear()
+            self._settings_version += 1
+
+    def get_all_overrides(self) -> dict[str, dict[str, str]]:
+        """Return shallow snapshot copy of transient role model overrides."""
+        with self._lock:
+            return {k: dict(v) for k, v in self._role_overrides.items()}
+
+    def get_live_task_roles(self) -> dict[str, dict[str, Any]]:
+        """Return latest hot-reloaded `llm.task_roles` mapping pushed into the store."""
+        with self._lock:
+            return {k: dict(v) for k, v in self._live_task_roles.items()}
+
 
 __all__ = [
     "CatalogListener",
@@ -456,5 +561,6 @@ __all__ = [
     "ModelCatalogSnapshot",
     "ModelCatalogStore",
     "build_catalog_indexes",
+    "parse_catalog_document_cached",
     "save_models_good_backup",
 ]

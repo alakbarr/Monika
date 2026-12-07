@@ -231,9 +231,9 @@ class SqlAlchemyServiceTradingStoreRepository:
             await session.commit()
 
     def get_runtime_model_registry(self) -> object:
-        from monika.infrastructure.providers.runtime_model_registry import RuntimeModelRegistry
+        from monika.core.models.store import ModelCatalogStore
 
-        return RuntimeModelRegistry.get_instance()
+        return ModelCatalogStore.get_instance()
 
     async def create_voice_analysis_record(
         self,

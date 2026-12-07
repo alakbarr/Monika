@@ -20,6 +20,7 @@ from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
 from monika.application.bootstrap import ensure_infra_ports_registered
 from monika.application.services.config_management_service import ConfigManagementService
+from monika.application.services.model_catalog_service import ModelCatalogService
 import monika.core.config.atomic_writer as _atomic_writer_mod
 from monika.core.config.atomic_writer import AtomicConfigWriter as AtomicConfigWriter
 from monika.core.config.key_validator import canonicalize_config_key, validate_merged_config_update
@@ -29,7 +30,8 @@ from monika.core.config.model_role_compatibility import (
     validate_model_role_compatibility,
 )
 from monika.core.config.role_profiles import resolve_canonical_task_role
-from monika.core.config.schemas import CustomModelSpec, TradingAgentConfig
+from monika.core.config.schemas import TradingAgentConfig
+from monika.core.models.schema import ModelSpec
 from monika.core.config.settings import load_settings
 from monika.core.paths import get_config_dir, get_repo_root
 from monika.core.streaming.live_event_hub import broadcast_live_event
@@ -143,7 +145,6 @@ async def handle_switch_agent_model(
         )
     )
     llm_sec = _ensure_dict(base_settings, "llm")
-    catalog = _ensure_dict(llm_sec, "model_catalog")
     task_roles = _ensure_dict(llm_sec, "task_roles")
 
     compat_results = []
@@ -165,16 +166,26 @@ async def handle_switch_agent_model(
             }
         compat_results.append((canonical_role, compat))
 
-    if auto_catalog and raw_model not in catalog:
-        eff_provider = provider_override or compat_results[0][1].provider
-        if not eff_provider:
-            return {
-                "status": "REJECTED",
-                "reason_code": "missing_provider",
-                "error": f"auto_catalog=True untuk model baru '{raw_model}' memerlukan parameter 'provider'.",
-            }
-        spec = CustomModelSpec(provider=eff_provider, custom=True)
-        catalog[raw_model] = spec.model_dump(exclude_none=True)
+    if auto_catalog:
+        from monika.core.models.resolver import resolve_model_entry
+        from monika.core.models.store import ModelCatalogStore
+
+        snap = ModelCatalogStore.get_instance().get_snapshot()
+        _, existing_spec = resolve_model_entry(raw_model, snap)
+        if existing_spec is None:
+            eff_provider = provider_override or compat_results[0][1].provider
+            if not eff_provider:
+                return {
+                    "status": "REJECTED",
+                    "reason_code": "missing_provider",
+                    "error": f"auto_catalog=True untuk model baru '{raw_model}' memerlukan parameter 'provider'.",
+                }
+            spec = ModelSpec(id=raw_model, provider=eff_provider, wire_model=raw_model, source="user")
+            await ModelCatalogService.upsert_model(
+                spec,
+                caller_is_llm=True,
+                settings_path=settings_path,
+            )
 
     applied: Dict[str, Dict[str, Any]] = {}
     for canonical_role, compat in compat_results:

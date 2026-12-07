@@ -18,7 +18,7 @@ from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import (
 )
 from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError, RateLimitError, format_api_error_summary
 from monika.infrastructure.network.http_client_factory import HttpClientFactory
-from monika.infrastructure.providers.base_provider import extract_and_parse_json
+from monika.infrastructure.providers.base_provider import extract_and_parse_json, resolve_provider_runtime_config
 from monika.infrastructure.providers.gemini.auth_cooldown import (
     execute_with_gemini_lease,
     logger,
@@ -130,7 +130,7 @@ class GeminiInteractionsProvider(GeminiProvider):
             **kwargs,
         )
         self._role_config = dict(role_config or {})
-        gemini_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get("gemini", {})
+        gemini_cfg = resolve_provider_runtime_config(self.settings, "gemini")
         inter_cfg = gemini_cfg.get("interactions", {}) if isinstance(gemini_cfg, dict) else {}
         self.default_timeout_sec = float(
             self._role_config.get("per_model_timeout_seconds") or inter_cfg.get("timeout_seconds", 240.0)

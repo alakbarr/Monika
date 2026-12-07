@@ -16,7 +16,11 @@ import re
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Optional
 
-from monika.infrastructure.providers.base_provider import BaseLLMClient, _flatten_system_prompt
+from monika.infrastructure.providers.base_provider import (
+    BaseLLMClient,
+    _flatten_system_prompt,
+    resolve_catalog_model_spec,
+)
 
 logger = logging.getLogger("TradingAgent.OpenAIProvider")
 
@@ -236,21 +240,26 @@ class OpenAIChatComponent(BaseLLMClient):
         return norm_messages
 
     def _supports_native_tool_calling(self) -> bool:
-        """Return False when model config or catalog disables native function calling."""
+        """Return False when model config or UDMC catalog disables native function calling."""
         explicit = getattr(self, "supports_tool_calling", None)
         if isinstance(explicit, bool):
             return explicit
+        model_name = str(getattr(self, "model", "") or "")
         settings = getattr(self, "settings", None)
         if isinstance(settings, dict):
             llm_cfg = settings.get("llm")
             catalog = llm_cfg.get("model_catalog") if isinstance(llm_cfg, dict) else None
             if isinstance(catalog, dict):
-                model_name = str(getattr(self, "model", "") or "")
                 clean_name = model_name.split(":", 1)[1] if ":" in model_name else model_name
                 for candidate in (model_name, clean_name):
                     entry = catalog.get(candidate)
                     if isinstance(entry, dict) and isinstance(entry.get("supports_tool_calling"), bool):
                         return bool(entry["supports_tool_calling"])
+        if model_name:
+            provider_hint = self._get_provider_name() if hasattr(self, "_get_provider_name") else None
+            spec = resolve_catalog_model_spec(model_name, provider_hint=provider_hint)
+            if spec is not None:
+                return bool(spec.capabilities.supports_tool_calling)
         return True
 
     @staticmethod

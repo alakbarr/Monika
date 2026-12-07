@@ -6,8 +6,9 @@
 
 from typing import Optional
 
-from monika.infrastructure.providers.capabilities_catalog import DEFAULT_CAPABILITIES
-from monika.infrastructure.providers.capability_resolution.lookup import get_model_capabilities
+from monika.core.models.resolver import resolve_reasoning_config
+from monika.core.models.store import ModelCatalogStore
+from monika.infrastructure.providers.capability_resolution.lookup import DEFAULT_CAPABILITIES, get_model_capabilities
 
 
 def resolve_effective_context_window(
@@ -31,31 +32,47 @@ def resolve_effective_context_window(
     clean_model = str(model_name).strip().lower() if isinstance(model_name, str) else ""
     clean_prov = str(provider_name).strip().lower() if isinstance(provider_name, str) else ""
 
-    # Tier 2: Settings override
+    # Tier 2: Explicit runtime settings context_window + UDMC catalog lookup
     from monika.core.config.antigravity_spec import base_provider_name
 
     clean_prov_lookup = base_provider_name(clean_prov) if clean_prov else ""
     if isinstance(settings, dict):
-        llm_cfg = settings.get("llm", {})
-        if isinstance(llm_cfg, dict):
-            models_cfg = llm_cfg.get("models", {})
-            if isinstance(models_cfg, dict) and clean_model in models_cfg:
-                m_entry = models_cfg[clean_model]
-                if isinstance(m_entry, dict) and "context_window" in m_entry:
-                    return int(m_entry["context_window"])
-            provs_cfg = llm_cfg.get("providers", {})
-            if isinstance(provs_cfg, dict) and clean_prov_lookup in provs_cfg:
-                p_entry = provs_cfg[clean_prov_lookup]
-                if isinstance(p_entry, dict) and "context_window" in p_entry:
-                    return int(p_entry["context_window"])
-        if "context_window" in settings and isinstance(settings["context_window"], int):
+        if isinstance(settings.get("context_window"), int) and settings["context_window"] > 0:
             return int(settings["context_window"])
+        llm_cfg = settings.get("llm")
+        if isinstance(llm_cfg, dict):
+            for section_key in ("models", "model_catalog"):
+                section = llm_cfg.get(section_key)
+                if isinstance(section, dict) and clean_model:
+                    bare_m = clean_model.split(":", 1)[-1].split("/", 1)[-1]
+                    for cand_m in (str(model_name or "").strip(), clean_model, bare_m):
+                        entry = section.get(cand_m)
+                        if (
+                            isinstance(entry, dict)
+                            and isinstance(entry.get("context_window"), int)
+                            and entry["context_window"] > 0
+                        ):
+                            return int(entry["context_window"])
+            provs_cfg = llm_cfg.get("providers")
+            if isinstance(provs_cfg, dict) and clean_prov_lookup:
+                p_entry = provs_cfg.get(clean_prov_lookup) or provs_cfg.get(clean_prov)
+                if (
+                    isinstance(p_entry, dict)
+                    and isinstance(p_entry.get("context_window"), int)
+                    and p_entry["context_window"] > 0
+                ):
+                    return int(p_entry["context_window"])
 
-    # Tier 3: ModelCapabilities table lookup
+    # Tier 3: UDMC catalog model capabilities / provider default
     if clean_model:
         caps = get_model_capabilities(clean_model)
         if caps and caps.context_window and caps.context_window != DEFAULT_CAPABILITIES.context_window:
             return caps.context_window
+    if clean_prov_lookup:
+        snap = ModelCatalogStore.get_instance().get_snapshot()
+        pspec = snap.provider_index.get(clean_prov_lookup)
+        if pspec is not None and pspec.default_context_window > 0:
+            return pspec.default_context_window
 
     # Tier 4: Provider heuristics
     if "gemini" in clean_model or clean_prov == "gemini":
@@ -158,6 +175,23 @@ def map_effort_for_model(
 
     clean_prov = str(provider_name or "").strip().lower()
     clean_model = str(model_name or "").strip().lower()
+
+    if clean_model:
+        eff_lvl = "xhigh" if (lvl == "max" and clean_prov in ("openai", "openai_codex", "codex")) else lvl
+        rcfg = resolve_reasoning_config(clean_model, provider_hint=clean_prov or None)
+        if rcfg.supported and rcfg.supported_efforts:
+            efforts = tuple(e.lower() for e in rcfg.supported_efforts)
+            if eff_lvl in efforts:
+                return eff_lvl
+            if eff_lvl == "minimal" and "low" in efforts:
+                return "low"
+            if eff_lvl in ("max", "extended", "xhigh"):
+                for pref in ("max", "xhigh", "high"):
+                    if pref in efforts:
+                        return pref
+            if "medium" in efforts:
+                return "medium"
+            return efforts[-1]
 
     if clean_prov == "anthropic":
         return {"minimal": "low"}.get(lvl, lvl if lvl in ("low", "medium", "high", "xhigh", "max") else "medium")

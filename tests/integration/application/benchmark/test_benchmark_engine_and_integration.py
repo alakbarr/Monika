@@ -28,12 +28,11 @@ from monika.application.benchmark.decision_model_scorer import (
     _score_calibration,
     _score_schema,
 )
-from monika.infrastructure.providers.runtime_model_registry import (
+from monika.core.models.candidates import (
     get_candidate_models,
     get_tier_models,
     get_router_matrix,
     make_role_config,
-    CANDIDATE_MODELS,
 )
 from monika.application.benchmark.task_specs import TASKS, TaskSpec, BenchmarkCase
 from monika.interfaces.dashboard.routes.benchmark import benchmark_router

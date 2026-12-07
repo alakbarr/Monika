@@ -312,7 +312,7 @@ def test_v4_migration_consolidates_and_strips_retired_keys():
     }
     migrated, was_mod = migrate_config(legacy_v3)
     assert was_mod is True
-    assert migrated["_config_version"] == 4
+    assert migrated["_config_version"] == CURRENT_CONFIG_VERSION
     assert "risk_per_trade_pct" not in migrated
     assert "claude" not in migrated
     assert "progressive_tools" not in migrated
@@ -322,7 +322,7 @@ def test_v4_migration_consolidates_and_strips_retired_keys():
     assert migrated["analysis"]["fundamental_model_escalation"] == "claude-opus-5"
     assert migrated["analysis"]["stage2_max_tool_turns"] == 20
     validated = TradingAgentConfig.model_validate(migrated)
-    assert validated.config_version == 4
+    assert validated.config_version == CURRENT_CONFIG_VERSION
 
     # Idempotence on already-clean v4 config
     migrated2, was_mod2 = migrate_config(migrated)

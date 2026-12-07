@@ -62,6 +62,25 @@ GROQ_QUOTA = {k: {sub_k: sub_v * _num_keys for sub_k, sub_v in v.items()} for k,
 DEFAULT_QUOTA = {k: v * _num_keys for k, v in DEFAULT_QUOTA_PER_KEY.items()}
 
 
+def _resolve_groq_quota_per_key(model: str) -> dict[str, int]:
+    """Resolve Groq per-key RPM/RPD/TPM/TPD limits dynamically from UDMC rate_limits + legacy fallback."""
+    base = dict(GROQ_QUOTA_PER_KEY.get(model, DEFAULT_QUOTA_PER_KEY))
+    try:
+        from monika.core.models.resolver import resolve_model_entry
+        from monika.core.models.store import ModelCatalogStore
+
+        snap = ModelCatalogStore.get_instance().get_snapshot()
+        _, spec = resolve_model_entry(model, snap, provider_hint="groq")
+        if spec is not None and spec.rate_limits is not None:
+            for k in ("rpm", "rpd", "tpm", "tpd"):
+                val = getattr(spec.rate_limits, k, None)
+                if isinstance(val, (int, float)) and not isinstance(val, bool) and int(val) > 0:
+                    base[k] = int(val)
+    except (OSError, ValueError, RuntimeError) as exc:
+        logger.debug("Optional UDMC Groq rate_limits lookup skipped: %s", exc)
+    return base
+
+
 class GroqRateLimiter:
     """Sliding window rate limiter untuk Groq API — keyed per (model, key_id)."""
 
@@ -155,7 +174,7 @@ class GroqRateLimiter:
 
     async def try_acquire(self, model: str, api_key: Optional[str] = None) -> bool:
         self._ensure_loaded()
-        quota = GROQ_QUOTA_PER_KEY.get(model, DEFAULT_QUOTA_PER_KEY)
+        quota = _resolve_groq_quota_per_key(model)
         max_rpm = quota.get("rpm", 30)
         max_rpd = quota.get("rpd", 250)
         today = time.strftime("%Y-%m-%d", time.gmtime())
@@ -195,7 +214,7 @@ class GroqRateLimiter:
 
     async def check_quota(self, model: str, api_key: Optional[str] = None) -> bool:
         self._ensure_loaded()
-        quota = GROQ_QUOTA_PER_KEY.get(model, DEFAULT_QUOTA_PER_KEY)
+        quota = _resolve_groq_quota_per_key(model)
         today = time.strftime("%Y-%m-%d", time.gmtime())
         key_tuple = (model, self._resolve_key_id(api_key))
         async with self._get_lock():
@@ -207,7 +226,7 @@ class GroqRateLimiter:
 
     async def get_usage(self, model: str, api_key: Optional[str] = None) -> dict:
         self._ensure_loaded()
-        quota = GROQ_QUOTA_PER_KEY.get(model, DEFAULT_QUOTA_PER_KEY)
+        quota = _resolve_groq_quota_per_key(model)
         today = time.strftime("%Y-%m-%d", time.gmtime())
         key_tuple = (model, self._resolve_key_id(api_key))
         count = 0

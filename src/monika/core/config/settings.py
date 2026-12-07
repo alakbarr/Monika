@@ -561,6 +561,21 @@ def load_settings(
             except Exception as q_err:
                 logger.warning(f"Failed loading quant_universe_file '{quf}': {q_err}")
 
+    # Materialize legacy v4 llm.providers / llm.model_catalog to models.yaml before stripping in-memory
+    if isinstance(path, str) and os.path.isfile(path):
+        llm_pre = settings.get("llm")
+        raw_ver = settings.get("_config_version")
+        cur_ver = raw_ver if isinstance(raw_ver, int) else 4
+        if cur_ver < 5 and isinstance(llm_pre, dict) and ("providers" in llm_pre or "model_catalog" in llm_pre):
+            try:
+                from monika.core.config.catalog_materializer import materialize_models_catalog
+                from monika.core.models.store import ModelCatalogStore
+
+                if materialize_models_catalog(Path(path)):
+                    ModelCatalogStore.get_instance().reload_active()
+            except (OSError, ValueError, RuntimeError) as exc:
+                logger.warning("Failed auto-materializing v4 catalog from '%s': %s", path, exc)
+
     # Apply schema versioning and migrations before strict alias sync & validation
     settings, _ = migrate_config(settings)
 
@@ -595,45 +610,20 @@ def load_settings(
     llm_section = settings.get("llm")
     if isinstance(llm_section, dict):
         task_roles_section = llm_section.get("task_roles")
-        if (
-            isinstance(task_roles_section, dict)
-            and ("trade_reflection" in task_roles_section or "stage1_fundamental" in task_roles_section)
-            and "macro_chronicle_curator" not in task_roles_section
-        ):
-            catalog = llm_section.get("model_catalog")
-            catalog_dict = catalog if isinstance(catalog, dict) else {}
-            fb1 = "glm-5.3-flash" if (not catalog_dict or "glm-5.3-flash" in catalog_dict) else "gemini-3.1-flash-lite"
-            role_default: dict[str, Any] = {
-                "primary": "gemini-3.5-flash-lite",
-                "per_model_timeout_seconds": 600.0,
-                "thinking": {
-                    "primary": "high",
-                    "fallback_1": "high",
-                    "anthropic": "high",
-                    "gemini": "high",
-                    "openai": "high",
-                },
-                "max_tokens": 8192,
-                "max_tool_turns": None,
-                "max_cost_per_call": 0.03,
-                "temperature": 0.1,
-                "fallback_1": fb1,
-            }
-            if not catalog_dict or "openrouter/free" in catalog_dict:
-                role_default["fallback_2"] = "openrouter/free"
-            task_roles_section["macro_chronicle_curator"] = role_default
-
-        # Backfill newly promoted / G9 canonical roles on legacy full task_roles configs
+        # Backfill newly promoted / G9 canonical roles on partial or legacy task_roles configs
         if isinstance(task_roles_section, dict) and (
             "trade_reflection" in task_roles_section or "stage1_fundamental" in task_roles_section
         ):
-            from monika.core.config.profile_applicator import ProfileApplicator
+            try:
+                from monika.core.config.profile_applicator import ProfileApplicator
 
-            profile_key = str(llm_section.get("active_profile") or "low_latency_smart")
-            generated_roles = ProfileApplicator.build_task_roles_config(profile_key)
-            for canonical_role, generated_cfg in generated_roles.items():
-                if canonical_role not in task_roles_section:
-                    task_roles_section[canonical_role] = generated_cfg
+                profile_key = str(llm_section.get("active_profile") or "low_latency_smart")
+                generated_roles = ProfileApplicator.build_task_roles_config(profile_key)
+                for canonical_role, generated_cfg in generated_roles.items():
+                    if canonical_role not in task_roles_section:
+                        task_roles_section[canonical_role] = generated_cfg
+            except (OSError, ValueError, RuntimeError) as exc:
+                logger.debug("Optional canonical role backfill skipped during catalog failure: %s", exc)
 
     if validate or return_model:
         model = validate_config(settings)
@@ -677,10 +667,13 @@ def load_all_config(settings_path: str | None = None, validate: bool = True) -> 
     """Memuat pengaturan utama dari file YAML (settings.yaml)."""
     settings = load_settings(settings_path, validate=validate)
 
-    # Validasi struktur LLM baru
+    # Validasi struktur LLM v5
     if isinstance(settings, dict) and "llm" not in settings:
         logger.warning("Bagian 'llm' tidak ditemukan di settings.yaml. Default kosong.")
-        settings["llm"] = {"providers": {}, "model_catalog": {}, "task_roles": {}}
+        settings["llm"] = {
+            "discovery": {"enabled": True, "auto_sync_interval_hours": 12, "sync_on_startup": True},
+            "task_roles": {},
+        }
 
     return dict(settings) if isinstance(settings, dict) else settings.model_dump()
 

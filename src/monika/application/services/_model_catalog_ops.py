@@ -36,12 +36,16 @@ from monika.core.models.schema import (
     ProviderSpec,
 )
 from monika.core.models.store import (
+    ModelCatalogLoadError,
     ModelCatalogSnapshot,
     ModelCatalogStore,
     build_catalog_indexes,
+    parse_catalog_document_cached,
     save_models_good_backup,
 )
 from monika.core.paths import get_config_dir, get_runtime_models_dir, resolve_config_path
+
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 _TASK_SLOTS: tuple[str, ...] = ("primary", "fallback_1", "fallback_2", "fallback_3")
 _DECISION_COMPAT_ROLES: frozenset[str] = frozenset(_DECISION_MODEL_ROLES) | frozenset(
@@ -89,10 +93,12 @@ def resolve_catalog_paths(
     discovery_path = target_store.resolve_discovery_path()
     if settings_path is not None:
         settings_file = Path(settings_path).resolve()
-        if store is None and settings_file.parent != get_config_dir().resolve():
-            if models_path == (get_config_dir() / "models.yaml").resolve():
-                models_path = settings_file.parent / "models.yaml"
-            if discovery_path == (get_runtime_models_dir() / "discovered_catalog.json").resolve():
+        if (
+            getattr(target_store, "_explicit_models_path", None) is None
+            and settings_file.parent != get_config_dir().resolve()
+        ):
+            models_path = settings_file.parent / "models.yaml"
+            if getattr(target_store, "_explicit_discovery_path", None) is None:
                 discovery_path = settings_file.parent / "discovered_catalog.json"
     else:
         settings_file = resolve_config_path("settings.yaml").resolve()
@@ -102,17 +108,22 @@ def resolve_catalog_paths(
 def load_or_bootstrap_models_doc(models_path: Path, seed_path: Path) -> ModelCatalogDocument:
     """Load `models.yaml`, atomically bootstrapping from `models.seed.yaml` on first write."""
     if models_path.is_file():
-        raw = yaml.safe_load(models_path.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict):
-            raise CatalogValidationError(f"Catalog '{models_path}' must decode to a YAML mapping")
-        return ModelCatalogDocument.model_validate(raw)
+        try:
+            return parse_catalog_document_cached(models_path)
+        except (ModelCatalogLoadError, ValueError, yaml.YAMLError) as exc:
+            raise CatalogValidationError(f"Invalid catalog '{models_path}': {exc}") from exc
 
     if seed_path.is_file():
-        seed_raw = yaml.safe_load(seed_path.read_text(encoding="utf-8"))
-        if not isinstance(seed_raw, dict):
-            raise CatalogValidationError(f"Seed catalog '{seed_path}' must decode to a YAML mapping")
-        doc = ModelCatalogDocument.model_validate(seed_raw)
-        AtomicConfigWriter.write(models_path, doc.model_dump(mode="json", exclude_none=True), create_backup=False)
+        try:
+            doc = parse_catalog_document_cached(seed_path)
+        except (ModelCatalogLoadError, ValueError, yaml.YAMLError) as exc:
+            raise CatalogValidationError(f"Invalid seed catalog '{seed_path}': {exc}") from exc
+        AtomicConfigWriter.write(
+            models_path,
+            doc.model_dump(mode="json", exclude_none=True),
+            create_backup=False,
+            preserve_comments=False,
+        )
         save_models_good_backup(models_path)
         return doc
 
@@ -123,7 +134,7 @@ def persist_models_doc(models_path: Path, doc: ModelCatalogDocument) -> Path:
     """Validate full document invariants, write `models.yaml` atomically, and update `.good`."""
     validated = ModelCatalogDocument.model_validate(doc.model_dump(mode="python"))
     payload = validated.model_dump(mode="json", exclude_none=True)
-    written = AtomicConfigWriter.write(models_path, payload, create_backup=True)
+    written = AtomicConfigWriter.write(models_path, payload, create_backup=True, preserve_comments=False)
     save_models_good_backup(written)
     return written
 
@@ -132,7 +143,7 @@ def load_settings_raw_dict(settings_file: Path) -> dict[str, Any]:
     """Read raw `settings.yaml` mapping cleanly (preserving env placeholders untouched)."""
     if not settings_file.is_file():
         return {}
-    raw = yaml.safe_load(settings_file.read_text(encoding="utf-8"))
+    raw = yaml.load(settings_file.read_text(encoding="utf-8"), Loader=_YAML_LOADER)
     return dict(raw) if isinstance(raw, dict) else {}
 
 

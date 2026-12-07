@@ -5,6 +5,7 @@ Optimized for provider prompt prefix caching across Anthropic, Gemini, and OpenA
 
 from dataclasses import dataclass, field
 from enum import Enum
+import logging
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
@@ -232,12 +233,43 @@ def _resolve_model_ctx_and_free(clean_model: str, settings: Optional[Dict[str, A
 
     caps = get_model_capabilities(clean_model)
     ctx_win = int(getattr(caps, "context_window", 200000) or 200000)
+    is_free = False
+    try:
+        from monika.core.models.resolver import resolve_model_entry
+        from monika.core.models.store import ModelCatalogStore
+
+        snap = ModelCatalogStore.get_instance().get_snapshot()
+        _, spec = resolve_model_entry(clean_model, snap)
+        if spec is not None:
+            if spec.capabilities.context_window > 0:
+                ctx_win = spec.capabilities.context_window
+            if ctx_win < 500_000 and (spec.cost_tier == "free" or spec.pricing.is_free):
+                is_free = True
+    except (OSError, ValueError, RuntimeError) as exc:
+        logging.getLogger(__name__).debug("Optional UDMC prompt tier context lookup skipped: %s", exc)
+
     catalog_entry = _lookup_catalog_entry(clean_model, settings)
-    is_free = str(catalog_entry.get("cost_tier") or "").strip().lower() == "free"
-    cfg_ctx = catalog_entry.get("context_window")
-    if isinstance(cfg_ctx, int) and cfg_ctx > 0:
-        ctx_win = cfg_ctx
+    if catalog_entry:
+        if "cost_tier" in catalog_entry:
+            is_free = str(catalog_entry.get("cost_tier") or "").strip().lower() == "free"
+        cfg_ctx = catalog_entry.get("context_window")
+        if isinstance(cfg_ctx, int) and cfg_ctx > 0:
+            ctx_win = cfg_ctx
     return ctx_win, is_free
+
+
+def _resolve_udmc_prompt_tier(clean_model: str) -> Optional[str]:
+    """Return UDMC prompt_tier override for clean_model if present."""
+    try:
+        from monika.core.models.resolver import resolve_model_entry
+        from monika.core.models.store import ModelCatalogStore
+
+        _, spec = resolve_model_entry(clean_model, ModelCatalogStore.get_instance().get_snapshot())
+        if spec is not None:
+            return spec.capabilities.prompt_tier
+    except OSError, ValueError, RuntimeError:
+        return None
+    return None
 
 
 def resolve_prompt_capacity_tier(
@@ -266,6 +298,7 @@ def resolve_prompt_capacity_tier(
         return PromptCapacityTier.COMPACT
 
     ctx_win, is_free_tier = _resolve_model_ctx_and_free(clean_model, settings)
+    udmc_tier = _resolve_udmc_prompt_tier(clean_model)
     if (
         is_free_tier
         or ctx_win <= 32768
@@ -276,6 +309,8 @@ def resolve_prompt_capacity_tier(
         return PromptCapacityTier.COMPACT
 
     is_compact_variant = bool(_COMPACT_VARIANT_RE.search(clean_model))
+    if not is_compact_variant and udmc_tier == "full_frontier" and ctx_win >= 128000:
+        return PromptCapacityTier.FULL
     is_full_frontier = any(tag in clean_model for tag in _FULL_FRONTIER_MODEL_TAGS)
     if is_full_frontier and not is_compact_variant and ctx_win >= 128000:
         return PromptCapacityTier.FULL
@@ -521,7 +556,6 @@ def resolve_adaptive_compact_tool_budget(
 
     ctx_win, is_free_tier = _resolve_model_ctx_and_free(clean_model, settings)
     if is_free_tier or ctx_win <= 16384:
-        return 8
         return 8
     if "flash" in clean_model or "lite" in clean_model:
         return 14

@@ -22,8 +22,8 @@ from monika.infrastructure.providers.openai.reasoning import (
     apply_reasoning_params,
     quantize_and_set_thinking_budget,
 )
+from monika.infrastructure.providers.base_provider import resolve_provider_runtime_config
 from monika.infrastructure.providers.openai.stream_recovery import (
-    OPENAI_DIRECT_MODEL_ALIASES,
     build_stream_config,
     call_chat_completions_with_recovery,
     consume_openai_stream,
@@ -144,11 +144,9 @@ class OpenAIProvider(OpenAIChatComponent):
                 _logging.getLogger("monika.suppressed").debug("suppressed")
         try:
             from openai import AsyncOpenAI
-            from monika.core.config.antigravity_spec import base_provider_name
 
             prov_key = self._get_provider_name()
-            cfg_prov = base_provider_name(str(prov_key))
-            provider_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get(cfg_prov, {})
+            provider_cfg = resolve_provider_runtime_config(self.settings, prov_key)
             max_retries = getattr(self, "_configured_max_retries", provider_cfg.get("max_retries", 0))
             timeout_sec = float(provider_cfg.get("timeout_seconds", 360.0))
             base_url = (getattr(self.client, "base_url", None) if self.client is not None else None) or getattr(
@@ -406,7 +404,6 @@ class OpenAIProvider(OpenAIChatComponent):
 
 
 __all__ = [
-    "OPENAI_DIRECT_MODEL_ALIASES",
     "OpenAIProvider",
     "logger",
     "validate_provider_base_url",

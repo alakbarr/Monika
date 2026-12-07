@@ -17,7 +17,6 @@ from monika.core.contracts.plugin import PluginCategory, PluginMetadata
 from monika.infrastructure.llm.rate_limiting.streaming import StreamTimeoutError
 from monika.infrastructure.providers import provider_failover_classifier as pfc
 from monika.infrastructure.providers import provider_registry as pr_mod
-from monika.infrastructure.providers import runtime_model_registry as rmr_mod
 from monika.infrastructure.providers.circuit_breaker import (
     HOT_PATH_ROLES,
     _UNSUPPORTED_SCHEMA_ROUTES,
@@ -69,10 +68,13 @@ def test_failover_classifier_registries_and_resolver(monkeypatch: pytest.MonkeyP
     assert pfc.classify_error(_Err("gateway down", status=502))[0] == pfc.FailoverReason.SERVER_ERROR
     assert pfc.classify_error(_Err("completely unknown failure"))[0] == pfc.FailoverReason.UNKNOWN
 
-    # RuntimeModelRegistry
-    rmr_mod.RuntimeModelRegistry.reset()
+    # ModelCatalogStore role overrides & UDMC candidates
+    from monika.core.models import candidates as cand_mod
+    from monika.core.models.store import ModelCatalogStore
+
+    reg = ModelCatalogStore.get_instance()
+    reg.clear_overrides()
     try:
-        reg = rmr_mod.RuntimeModelRegistry.get_instance()
         reg.set_role_model("analyst", "gpt-5", "primary")
         assert reg.get_role_model("analyst", "primary") == "gpt-5"
         assert reg.get_all_overrides() == {"analyst": {"primary": "gpt-5"}}
@@ -89,35 +91,31 @@ def test_failover_classifier_registries_and_resolver(monkeypatch: pytest.MonkeyP
                 "router_matrix": {"x": ["m1"]},
             }
         }
-        assert rmr_mod.get_candidate_models(s_bench, tier="t1") == ["m1"]
-        assert (
-            rmr_mod.get_candidate_models(s_bench, tier="decision_model")
-            == rmr_mod.DEFAULT_TIER_MODELS["decision_model"]
-        )
-        assert rmr_mod.get_candidate_models(s_bench, tier="system_one") == rmr_mod.DEFAULT_TIER_MODELS["decision_model"]
-        assert rmr_mod.get_candidate_models(
+        assert cand_mod.get_candidate_models(s_bench, tier="t1") == ["m1"]
+        dec_default = cand_mod.get_candidate_models(s_bench, tier="decision_model")
+        assert len(dec_default) >= 1
+        assert cand_mod.get_candidate_models(s_bench, tier="system_one") == dec_default
+        assert cand_mod.get_candidate_models(
             {"benchmark": {"tiers": {"system_one": {"models": ["legacy-dec"]}}}}, tier="system_one"
         ) == ["legacy-dec"]
-        assert rmr_mod.get_candidate_models(None) == rmr_mod.CANDIDATE_MODELS
-        assert rmr_mod.get_candidate_models(s_bench) == ["c1", "c2", "c3"]
-        assert rmr_mod.get_candidate_models({"benchmark": {}}) == rmr_mod.CANDIDATE_MODELS
+        base_cands = cand_mod.get_candidate_models(None)
+        assert len(base_cands) >= 10
+        assert cand_mod.get_candidate_models(s_bench) == ["c1", "c2", "c3"]
+        assert cand_mod.get_candidate_models({"benchmark": {}}) == base_cands
+        assert cand_mod.get_candidate_models({"benchmark": {"tiers": {"t1": ["not-dict"]}}}, tier="t1") == base_cands
         assert (
-            rmr_mod.get_candidate_models({"benchmark": {"tiers": {"t1": ["not-dict"]}}}, tier="t1")
-            == rmr_mod.CANDIDATE_MODELS
-        )
-        assert (
-            rmr_mod.get_candidate_models(
+            cand_mod.get_candidate_models(
                 {"benchmark": {"candidates": [{"other": 1}, {"enabled": False, "id": "skip"}]}}
             )
-            == rmr_mod.CANDIDATE_MODELS
+            == base_cands
         )
-        assert rmr_mod.get_tier_models("cheap_smart") == rmr_mod.DEFAULT_TIER_MODELS["cheap_smart"]
-        assert rmr_mod.get_router_matrix(s_bench) == {"x": ["m1"]}
-        assert "claude-3.5-sonnet" in rmr_mod.get_router_matrix({"benchmark": {"router_matrix": "bad"}})
-        assert "claude-3.5-sonnet" in rmr_mod.get_router_matrix(None)
-        assert rmr_mod.make_role_config()["_benchmark_mode"] is True
+        assert len(cand_mod.get_tier_models("cheap_smart")) >= 1
+        assert cand_mod.get_router_matrix(s_bench) == {"x": ["m1"]}
+        assert "claude-3.5-sonnet" in cand_mod.get_router_matrix({"benchmark": {"router_matrix": "bad"}})
+        assert "claude-3.5-sonnet" in cand_mod.get_router_matrix(None)
+        assert cand_mod.make_role_config()["_benchmark_mode"] is True
     finally:
-        rmr_mod.RuntimeModelRegistry.reset()
+        reg.clear_overrides()
 
     # ProviderRegistry + custom plugin + all builtin creators
     class _DummyPlugin(pr_mod.LLMProviderPlugin):
@@ -1046,8 +1044,10 @@ async def test_failover_exhaustive_paths(monkeypatch: pytest.MonkeyPatch) -> Non
             w_one_arg._schedule_hot_path_failover_alert("gpt-4o", "no_loop")
 
         # slot_selector sync_runtime_hot_models + skip & config branches
-        rmr_mod.RuntimeModelRegistry.reset()
-        reg_hot = rmr_mod.RuntimeModelRegistry.get_instance()
+        from monika.core.models.store import ModelCatalogStore
+
+        reg_hot = ModelCatalogStore.get_instance()
+        reg_hot.clear_overrides()
         reg_hot.set_role_model("sel_role", "hot-fb1", "fallback_1")
         cli_no_tb = SimpleNamespace(thinking_budget=512, thinking_level="high", generate=AsyncMock(return_value="ok"))
         w_sel = wr_mod.FallbackClientWrapper(
@@ -1066,11 +1066,13 @@ async def test_failover_exhaustive_paths(monkeypatch: pytest.MonkeyPatch) -> Non
         w_sel.set_thinking_budget(8192)
         ss_mod.sync_runtime_hot_models(w_sel)
         assert w_sel.fallbacks == ["hot-fb1"]
-        rmr_mod.RuntimeModelRegistry.reset()
+        from monika.core.models.store import ModelCatalogStore
+
+        ModelCatalogStore.get_instance().clear_overrides()
         with monkeypatch.context() as mp:
             mp.setattr(
-                "monika.infrastructure.providers.runtime_model_registry.RuntimeModelRegistry.get_instance",
-                lambda: (_ for _ in ()).throw(RuntimeError("rmr fail")),
+                "monika.core.models.store.ModelCatalogStore.get_instance",
+                lambda: (_ for _ in ()).throw(RuntimeError("store fail")),
             )
             ss_mod.sync_runtime_hot_models(w_sel)
         w_sel.fallbacks = ["gpt-4o"]

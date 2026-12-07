@@ -14,204 +14,70 @@ import threading
 import time
 from typing import Any, ClassVar, Dict, List, Optional
 
-from monika.core.security.credential_vault import vault
+from monika.core.models.store import ModelCatalogStore
+from monika.infrastructure.providers.base_provider import (
+    resolve_catalog_api_key,
+    resolve_catalog_model_spec,
+    resolve_provider_runtime_config,
+)
 from monika.infrastructure.providers.openai_provider import OpenAIProvider, validate_provider_base_url
 
 logger = logging.getLogger("TradingAgent.NineRouterProvider")
 
-# Koleksi alias model 9Router ke upstream prefix resmi
-NINEROUTER_MODEL_ALIASES: Dict[str, str] = {
-    # --- Kiro AI (kr/ - Free Tier 50 credits/mo + free models) ---
-    "kr/claude-sonnet-4.5": "kr/claude-sonnet-4.5",
-    "kr/claude-sonnet-4.5-thinking": "kr/claude-sonnet-4.5-thinking",
-    "kr/claude-sonnet-4.5-agentic": "kr/claude-sonnet-4.5-agentic",
-    "kr/claude-sonnet-5": "kr/claude-sonnet-5",
-    "kr/claude-sonnet-5-thinking": "kr/claude-sonnet-5-thinking",
-    "kr/claude-opus-5": "kr/claude-opus-5",
-    "kr/claude-opus-5-thinking": "kr/claude-opus-5-thinking",
-    "kr/claude-opus-4.8": "kr/claude-opus-4.8",
-    "kr/claude-opus-4.7": "kr/claude-opus-4.7",
-    "kr/claude-opus-4.5": "kr/claude-opus-4.5",
-    "kr/claude-haiku-4.5": "kr/claude-haiku-4.5",
-    "kr/claude-haiku-4.5-thinking": "kr/claude-haiku-4.5-thinking",
-    "kr/glm-5": "kr/glm-5",
-    "kr/minimax-m2.5": "kr/minimax-m2.5",
-    "kr/deepseek-3.2": "kr/deepseek-3.2",
-    "kr/qwen3-coder-next": "kr/qwen3-coder-next",
-    "kr/gpt-5.6-sol": "kr/gpt-5.6-sol",
-    "kr/gpt-5.6-terra": "kr/gpt-5.6-terra",
-    "kr/gpt-5.6-luna": "kr/gpt-5.6-luna",
-    # --- OpenCode Free (oc/ - 100% Free Tier) ---
-    "oc/muse-spark-1.2-contributor-free": "oc/muse-spark-1.2-contributor-free",
-    "oc/muse-spark-1.3-contributor-free": "oc/muse-spark-1.3-contributor-free",
-    "oc/union-alpha": "oc/union-alpha",
-    "oc/jev-1.13-free": "oc/jev-1.13-free",
-    # --- OpenCode Zen Free (ocz/ - Free Tier Models) ---
-    "ocz/deepseek-v4-flash-free": "ocz/deepseek-v4-flash-free",
-    "ocz/mimo-v2.6-flash-free": "ocz/mimo-v2.6-flash-free",
-    "ocz/mimo-v2.5-free": "ocz/mimo-v2.5-free",
-    "ocz/ling-3.0-flash-fin-free": "ocz/ling-3.0-flash-fin-free",
-    "ocz/nemotron-3-ultra-free": "ocz/nemotron-3-ultra-free",
-    "ocz/nemotron-3.5-lightning-free": "ocz/nemotron-3.5-lightning-free",
-    "ocz/muse-spark-1.3-contributor-free": "ocz/muse-spark-1.3-contributor-free",
-    "ocz/muse-spark-1.2-contributor-free": "ocz/muse-spark-1.2-contributor-free",
-    "ocz/jev-1.13-free": "ocz/jev-1.13-free",
-    # --- iFlow AI (if/ - Free / Unlimited Tier) ---
-    "if/kimi-k2": "if/kimi-k2",
-    "if/qwen3-coder-plus": "if/qwen3-coder-plus",
-    "if/qwen3-max": "if/qwen3-max",
-    "if/qwen3-235b": "if/qwen3-235b",
-    "if/deepseek-v3.2": "if/deepseek-v3.2",
-    "if/deepseek-v3": "if/deepseek-v3",
-    "if/deepseek-r1": "if/deepseek-r1",
-    "if/glm-4.7": "if/glm-4.7",
-    "if/iflow-rome-30ba3b": "if/iflow-rome-30ba3b",
-    # --- MiMo Free (mmf/) ---
-    "mmf/mimo-auto": "mmf/mimo-auto",
-    # --- Gemini CLI Free (gc/) ---
-    "gc/gemini-3.5-flash": "gc/gemini-3.5-flash",
-    "gc/gemini-3.6-flash": "gc/gemini-3.6-flash",
-    "gc/gemini-3.7-flash": "gc/gemini-3.7-flash",
-    "gc/gemini-3.8-flash": "gc/gemini-3.8-flash",
-    "gc/gemini-3.1-flash-lite": "gc/gemini-3.1-flash-lite",
-    "gc/gemini-3.5-flash-lite": "gc/gemini-3.5-flash-lite",
-    "gc/gemini-2.5-flash": "gc/gemini-3.5-flash",
-    "gc/gemini-2.5-pro": "gc/gemini-2.5-pro",
-    "gc/gemini-3-flash-preview": "gc/gemini-3-flash-preview",
-    "gc/gemini-3.1-pro-preview": "gc/gemini-3.1-pro-preview",
-    # --- API Airforce Free (af/) ---
-    "af/gpt-oss-120b": "af/gpt-oss-120b",
-    "af/gpt-oss-20b": "af/gpt-oss-20b",
-    "af/kimi-k2.7-code": "af/kimi-k2.7-code",
-    # --- Antigravity OAuth (ag/) ---
-    "ag/gemini-3.8-flash-high": "ag/gemini-3.8-flash-high",
-    "ag/gemini-3.8-flash-medium": "ag/gemini-3.8-flash-medium",
-    "ag/gemini-3.8-flash": "ag/gemini-3.8-flash",
-    "ag/gemini-3.7-flash-high": "ag/gemini-3.7-flash-high",
-    "ag/gemini-3.6-flash-high": "ag/gemini-3.6-flash-high",
-    "ag/gemini-3.5-flash-high": "ag/gemini-3.5-flash-high",
-    "ag/claude-sonnet-4-6": "ag/claude-sonnet-4-6",
-    "ag/claude-opus-4-6-thinking": "ag/claude-opus-4-6-thinking",
-    "ag/gpt-oss-120b-medium": "ag/gpt-oss-120b-medium",
-    # --- Codex OAuth (cx/) ---
-    "cx/gpt-6-astra": "cx/gpt-6-astra",
-    "cx/gpt-5.6-sol": "cx/gpt-5.6-sol",
-    "cx/gpt-5.6-terra": "cx/gpt-5.6-terra",
-    "cx/gpt-5.6-luna": "cx/gpt-5.6-luna",
-    "cx/gpt-5.5": "cx/gpt-5.5",
-    "cx/gpt-5.4": "cx/gpt-5.4",
-    "cx/gpt-5.4-mini": "cx/gpt-5.4-mini",
-    "cx/gpt-5.3-codex-spark": "cx/gpt-5.3-codex-spark",
-    # --- Claude Code OAuth (cc/) ---
-    "cc/claude-opus-5": "cc/claude-opus-5",
-    "cc/claude-opus-5-5": "cc/claude-opus-5-5",
-    "cc/claude-fable-5": "cc/claude-fable-5",
-    "cc/claude-sonnet-5": "cc/claude-sonnet-5",
-    "cc/claude-haiku-4-5-20251001": "cc/claude-haiku-4-5-20251001",
-    # --- GitHub Copilot (gh/) ---
-    "gh/claude-sonnet-4.6": "gh/claude-sonnet-4.6",
-    "gh/claude-opus-4.6": "gh/claude-opus-4.6",
-    "gh/claude-opus-4.7": "gh/claude-opus-4.7",
-    "gh/gpt-5.4": "gh/gpt-5.4",
-    "gh/gpt-5.4-mini": "gh/gpt-5.4-mini",
-    "gh/gpt-5.2": "gh/gpt-5.2",
-    "gh/gemini-2.5-pro": "gh/gemini-2.5-pro",
-    # --- Virtual Combos (combo/) ---
-    "combo/free-fallback": "combo/free-fallback",
-    "combo/smart-code": "combo/smart-code",
-}
+_NINEROUTER_PREFIXES: tuple[str, ...] = (
+    "kr/",
+    "if/",
+    "oc/",
+    "ocz/",
+    "mmf/",
+    "gc/",
+    "af/",
+    "ag/",
+    "cx/",
+    "cc/",
+    "gh/",
+    "combo/",
+)
 
-# Daftar model Free Tier ($0 biaya API) di 9Router
-FREE_TIER_MODELS_9ROUTER: set[str] = {
-    # Kiro AI Free Models
-    "kr/claude-sonnet-4.5",
-    "kr/claude-sonnet-4.5-thinking",
-    "kr/claude-sonnet-4.5-agentic",
-    "kr/claude-sonnet-5",
-    "kr/claude-sonnet-5-thinking",
-    "kr/claude-opus-5",
-    "kr/claude-opus-5-thinking",
-    "kr/claude-opus-5-agentic",
-    "kr/claude-opus-4.8",
-    "kr/claude-opus-4.7",
-    "kr/claude-opus-4.5",
-    "kr/claude-haiku-4.5",
-    "kr/claude-haiku-4.5-thinking",
-    "kr/glm-5",
-    "kr/minimax-m2.5",
-    "kr/deepseek-3.2",
-    "kr/qwen3-coder-next",
-    "kr/gpt-5.6-sol",
-    "kr/gpt-5.6-terra",
-    "kr/gpt-5.6-luna",
-    # OpenCode Free
-    "oc/muse-spark-1.2-contributor-free",
-    "oc/muse-spark-1.3-contributor-free",
-    "oc/union-alpha",
-    "oc/jev-1.13-free",
-    # OpenCode Zen Free
-    "ocz/deepseek-v4-flash-free",
-    "ocz/mimo-v2.6-flash-free",
-    "ocz/mimo-v2.5-free",
-    "ocz/ling-3.0-flash-fin-free",
-    "ocz/nemotron-3-ultra-free",
-    "ocz/nemotron-3.5-lightning-free",
-    "ocz/muse-spark-1.3-contributor-free",
-    "ocz/muse-spark-1.2-contributor-free",
-    "ocz/jev-1.13-free",
-    # iFlow AI Free Tier
-    "if/kimi-k2",
-    "if/qwen3-coder-plus",
-    "if/qwen3-max",
-    "if/qwen3-235b",
-    "if/deepseek-v3.2",
-    "if/deepseek-v3",
-    "if/deepseek-r1",
-    "if/glm-4.7",
-    "if/iflow-rome-30ba3b",
-    # MiMo Free
-    "mmf/mimo-auto",
-    # Gemini CLI Free
-    "gc/gemini-3.5-flash",
-    "gc/gemini-3.6-flash",
-    "gc/gemini-3.7-flash",
-    "gc/gemini-3.8-flash",
-    "gc/gemini-3.1-flash-lite",
-    "gc/gemini-3.5-flash-lite",
-    "gc/gemini-2.5-flash",
-    "gc/gemini-2.5-pro",
-    "gc/gemini-3-flash-preview",
-    "gc/gemini-3.1-pro-preview",
-    # API Airforce Free
-    "af/gpt-oss-120b",
-    "af/gpt-oss-20b",
-    "af/kimi-k2.7-code",
-    # Virtual Combos Free
-    "combo/free-fallback",
-}
+
+def get_9router_free_model_ids() -> frozenset[str]:
+    """Return live free-tier model IDs routed via 9Router from UDMC."""
+    snap = ModelCatalogStore.get_instance().get_snapshot()
+    ids: set[str] = set()
+    for mid, spec in snap.document.models.items():
+        if (spec.provider == "ninerouter" or "ninerouter" in spec.provider_wire_models) and spec.pricing.is_free:
+            ids.add(mid.lower())
+            if spec.wire_model:
+                ids.add(spec.wire_model.lower())
+    return frozenset(ids)
 
 
 def normalize_9router_model_name(model_name: str) -> str:
-    """
-    Normalisasi identifier model untuk 9Router:
-    1. Menghilangkan prefix '9router/' atau '9r/' jika ada.
-    2. Mencari di NINEROUTER_MODEL_ALIASES.
-    3. Mengembalikan format standar upstream 9Router (misal 'kr/claude-sonnet-4.5').
-    """
+    """Normalisasi identifier model untuk 9Router berbasis katalog UDMC."""
     if not model_name:
         return ""
     clean = str(model_name).strip()
-    if clean.lower().startswith("9router/"):
+    low = clean.lower()
+    if low.startswith("9router/"):
         clean = clean[8:].strip()
-    elif clean.lower().startswith("9r/"):
+    elif low.startswith("9r/"):
         clean = clean[3:].strip()
+    if not clean:
+        return ""
 
-    # Cek alias terdaftar
-    if clean in NINEROUTER_MODEL_ALIASES:
-        return NINEROUTER_MODEL_ALIASES[clean]
-    if clean.lower() in NINEROUTER_MODEL_ALIASES:
-        return NINEROUTER_MODEL_ALIASES[clean.lower()]
+    snap = ModelCatalogStore.get_instance().get_snapshot()
+    nr_prov = snap.provider_index.get("ninerouter")
+    if nr_prov is not None:
+        alias_hit = nr_prov.model_aliases.get(clean) or nr_prov.model_aliases.get(clean.lower())
+        if alias_hit:
+            return alias_hit
 
+    low_clean = clean.lower()
+    if low_clean.startswith(_NINEROUTER_PREFIXES):
+        return low_clean
+    mspec = snap.model_index.get(low_clean)
+    if mspec is not None and mspec.provider == "ninerouter":
+        return mspec.wire_model or clean
     return clean
 
 
@@ -241,10 +107,7 @@ class NineRouterProvider(OpenAIProvider):
         self.raw_model_name = model
 
         # Resolusi Base URL
-        providers_all = (settings or {}).get("llm", {}).get("providers", {})
-        provider_cfg = (
-            providers_all.get("ninerouter") or providers_all.get("9router") or providers_all.get("nine_router") or {}
-        )
+        provider_cfg = resolve_provider_runtime_config(settings, "ninerouter", "9router", "nine_router")
         resolved_base_url = validate_provider_base_url(
             base_url
             or os.getenv("NINEROUTER_BASE_URL")
@@ -255,12 +118,12 @@ class NineRouterProvider(OpenAIProvider):
 
         # Resolusi API Key (default sk-9router-local jika tidak diatur)
         resolved_api_key = (
-            api_key
-            or vault.get_secret("NINEROUTER_API_KEY")
-            or vault.get_secret("NINEROUTER_KEY")
-            or os.getenv("NINEROUTER_API_KEY")
-            or os.getenv("NINEROUTER_KEY")
-            or provider_cfg.get("api_key")
+            resolve_catalog_api_key(
+                "ninerouter",
+                explicit_key=api_key,
+                settings=settings,
+                fallback_envs=("NINEROUTER_API_KEY", "NINEROUTER_KEY"),
+            )
             or "sk-9router-local"
         )
 
@@ -292,13 +155,16 @@ class NineRouterProvider(OpenAIProvider):
         return "9router"
 
     def is_model_free(self, model_name: Optional[str] = None) -> bool:
-        """Cek apakah model termasuk free-tier 9Router."""
+        """Cek apakah model termasuk free-tier 9Router berdasarkan katalog UDMC."""
         target = normalize_9router_model_name(model_name or self.model).lower()
-        if target in FREE_TIER_MODELS_9ROUTER:
+        if not target:
+            return False
+        spec = resolve_catalog_model_spec(target, provider_hint="ninerouter")
+        if spec is not None:
+            return bool(spec.pricing.is_free)
+        if target in get_9router_free_model_ids():
             return True
-        if target.endswith(":free") or ":free" in target:
-            return True
-        return False
+        return target.endswith(":free") or ":free" in target or target.startswith("combo/free")
 
     @staticmethod
     def _pool_cache_key(base_url: str, api_key: str) -> str:
@@ -320,13 +186,7 @@ class NineRouterProvider(OpenAIProvider):
             try:
                 from openai import AsyncOpenAI
 
-                providers_all = (self.settings or {}).get("llm", {}).get("providers", {})
-                provider_cfg = (
-                    providers_all.get("ninerouter")
-                    or providers_all.get("9router")
-                    or providers_all.get("nine_router")
-                    or {}
-                )
+                provider_cfg = resolve_provider_runtime_config(self.settings, "ninerouter", "9router", "nine_router")
                 timeout_sec = float(provider_cfg.get("timeout_seconds", 180.0))
                 explicit_retries = self.kwargs.get("max_retries")
                 max_retries = int(

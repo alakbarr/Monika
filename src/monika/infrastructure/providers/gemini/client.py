@@ -5,12 +5,20 @@ from __future__ import annotations
 import os
 from typing import Any, ClassVar, Optional
 
+from monika.core.models.store import ModelCatalogStore
 from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import (
     GeminiRateLimiter,
     canonical_gemini_model_name,
 )
 from monika.infrastructure.llm.rate_limiting.streaming import StreamConfig
-from monika.infrastructure.providers.base_provider import BaseLLMClient, MockResponse, extract_and_parse_json
+from monika.infrastructure.providers.base_provider import (
+    BaseLLMClient,
+    MockResponse,
+    extract_and_parse_json,
+    resolve_catalog_model_spec,
+    resolve_catalog_wire_model,
+    resolve_provider_runtime_config,
+)
 from monika.infrastructure.providers.gemini.auth_cooldown import (
     build_stream_config,
     get_api_key,
@@ -32,7 +40,6 @@ from monika.infrastructure.providers.gemini.request_builder import (
 from monika.infrastructure.providers.gemini.tool_transport import execute_tool_agent_loop
 from monika.infrastructure.providers.gemini.transport import execute_generate_loop
 from monika.infrastructure.providers.gemini_protocol import (
-    GEMINI_MODEL_ALIASES,
     GEMINI_THINKING_LEVEL_MAP,
     resolve_gemini_thinking_level,
 )
@@ -58,17 +65,21 @@ class GeminiProvider(BaseLLMClient):
     ):
         super().__init__(model, max_tokens, max_tool_turns, thinking_level, settings, temperature, **kwargs)
         self.provider_name = "gemini"
-        self.resolved_model = GEMINI_MODEL_ALIASES.get(model, model)
+        self.resolved_model = resolve_catalog_wire_model("gemini", model, default_model=model)
         self.thinking_level = thinking_level or "none"
         self.resolved_thinking_level = resolve_gemini_thinking_level(self.resolved_model, self.thinking_level)
         self.canonical_model = canonical_gemini_model_name(self.model)
         self.gemini_tier = kwargs.get("gemini_tier") or kwargs.get("tier")
         if not self.gemini_tier:
-            low_m = self.model.lower()
-            if any(k in low_m for k in ("pro", "argon", "carbon", "neon", "ultra")):
-                self.gemini_tier = "paid"
+            spec = resolve_catalog_model_spec(self.model, provider_hint="gemini")
+            if spec is not None:
+                self.gemini_tier = "free" if spec.pricing.is_free else "paid"
             else:
-                self.gemini_tier = "free"
+                low_m = self.model.lower()
+                if any(k in low_m for k in ("pro", "argon", "carbon", "neon", "ultra")):
+                    self.gemini_tier = "paid"
+                else:
+                    self.gemini_tier = "free"
 
         from monika.core.security.credential_vault import vault
 
@@ -78,7 +89,8 @@ class GeminiProvider(BaseLLMClient):
         else:
             api_keys_raw = vault.get_secret("GEMINI_API_KEYS") or os.getenv("GEMINI_API_KEYS", "")
             self.free_api_keys = [k.strip() for k in api_keys_raw.split(",") if k.strip()]
-        cfg_api_key = (self.settings or {}).get("llm", {}).get("providers", {}).get("gemini", {}).get("api_key", "")
+        gem_cfg = resolve_provider_runtime_config(self.settings, "gemini")
+        cfg_api_key = gem_cfg.get("api_key", "") or ""
         paid_key = vault.get_secret("GEMINI_PAID_API_KEY") or os.getenv("GEMINI_PAID_API_KEY")
         if not paid_key:
             paid_key = vault.get_secret("GEMINI_API_KEY") or os.getenv("GEMINI_API_KEY", cfg_api_key)

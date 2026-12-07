@@ -445,9 +445,9 @@ def test_migration_0007_idempotent_offline_and_catalog_non_dict(tmp_path: Path) 
     from alembic.runtime.migration import MigrationContext
     import sqlalchemy as sa
 
-    from monika.infrastructure.providers.runtime_model_registry import CANDIDATE_MODELS, get_candidate_models
+    from monika.core.models.candidates import get_candidate_models
 
-    assert get_candidate_models({"llm": {"model_catalog": ["invalid"]}}) == CANDIDATE_MODELS
+    assert get_candidate_models({"llm": {"model_catalog": ["invalid"]}}) == get_candidate_models()
 
     mig_path = (
         Path(__file__).resolve().parents[4]

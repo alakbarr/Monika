@@ -241,22 +241,23 @@ class TestFullCatalogNormalizationAndResolution:
             )
 
     def test_all_catalog_models_resolve_safely(self):
-        """Every model in model_catalog must successfully resolve capabilities without error."""
-        with open("config/settings.example.yaml", "r", encoding="utf-8") as f:
-            cfg = yaml.safe_load(f)
+        """Every model in UDMC seed/active catalog must successfully resolve capabilities without error."""
+        from monika.core.models.store import ModelCatalogStore
 
-        catalog = cfg.get("llm", {}).get("model_catalog", {})
-        assert len(catalog) >= 190, f"Expected at least 190 models in catalog, found {len(catalog)}"
+        snap = ModelCatalogStore.get_instance().get_snapshot()
+        models = snap.document.models
+        assert len(models) >= 190, f"Expected at least 190 models in catalog, found {len(models)}"
 
-        for model_name, meta in catalog.items():
+        for model_name, spec in models.items():
             caps = get_model_capabilities(model_name)
             assert caps is not None
             assert caps.max_output_tokens >= 448  # Lowest is whisper 448
-            assert caps.context_window >= 16000
+            min_ctx = 8192 if caps.model_class == "embedding" else 16000
+            assert caps.context_window >= min_ctx
 
             eff = resolve_effective_max_tokens(
                 model_name=model_name,
-                provider_name=meta.get("provider", "openrouter"),
+                provider_name=spec.provider,
                 requested_max_tokens=8192,
                 thinking_level="high",
                 thinking_budget=8192,

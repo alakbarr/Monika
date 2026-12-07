@@ -86,8 +86,12 @@ def test_resolve_profiles_and_tos_guardrails() -> None:
     assert list(profiles.keys()) == ["default", "enterprise"]
     assert profiles["default"].storage_mode == "isolated_file"
 
-    # Allows same-profile multi-model fallback and cross-tier fallback
-    cfg_ok = LLMConfig.model_validate(
+    # Allows same-profile multi-model fallback and cross-tier fallback via direct policy check + v5 ModelCatalogStore
+    from monika.core.config.antigravity_spec import validate_antigravity_role_policies, validate_profile_id
+    from monika.core.models.schema import AntigravityProfileSpec, ModelCatalogDocument, ProviderSpec
+    from monika.core.models.store import ModelCatalogStore
+
+    validate_antigravity_role_policies(
         {
             "providers": {
                 "antigravity": {
@@ -106,63 +110,83 @@ def test_resolve_profiles_and_tos_guardrails() -> None:
             },
         }
     )
-    assert cfg_ok.task_roles is not None
 
-    # Rejects undefined profile
-    with pytest.raises(ValueError, match="undefined Antigravity profile"):
-        LLMConfig.model_validate(
-            {
-                "task_roles": {
-                    "stage1": {"primary": "antigravity@missing:gemini-3.8-flash"},
+    doc_v5 = ModelCatalogDocument(
+        providers={
+            "antigravity": ProviderSpec(
+                id="antigravity",
+                display_name="Antigravity",
+                kind="harness",
+                profiles={
+                    "default": AntigravityProfileSpec(auth_method="oauth-personal"),
+                    "vertex": AntigravityProfileSpec(auth_method="agent-platform", gcp_project="p1", gcp_location="us"),
+                    "p1": AntigravityProfileSpec(auth_method="oauth-personal"),
+                    "p2": AntigravityProfileSpec(auth_method="oauth-personal"),
+                },
+            )
+        }
+    )
+    import tempfile
+    import yaml as pyyaml
+    from pathlib import Path
+    from unittest.mock import patch
+
+    with tempfile.TemporaryDirectory() as td:
+        m_file = Path(td) / "models.yaml"
+        m_file.write_text(pyyaml.safe_dump(doc_v5.model_dump(mode="json"), sort_keys=False), encoding="utf-8")
+        v5_store = ModelCatalogStore(models_path=m_file, seed_path=Path(td) / "seed.yaml")
+        with patch.object(ModelCatalogStore, "get_instance", classmethod(lambda cls: v5_store)):
+            cfg_ok = LLMConfig.model_validate(
+                {
+                    "task_roles": {
+                        "stage1": {
+                            "primary": "antigravity:gemini-4-hydrogen",
+                            "fallback_1": "antigravity:gemini-3.8-flash",
+                            "fallback_2": "antigravity@vertex:gemini-4-hydrogen",
+                        }
+                    }
                 }
-            }
-        )
+            )
+            assert cfg_ok.task_roles is not None
 
-    # Rejects oauth-personal -> oauth-personal across distinct profiles
-    with pytest.raises(ValueError, match="distinct 'oauth-personal'"):
-        LLMConfig.model_validate(
-            {
-                "providers": {
-                    "antigravity": {
-                        "profiles": {
-                            "default": {"auth_method": "oauth-personal"},
-                            "personal2": {"auth_method": "oauth-personal"},
+            # Rejects undefined profile
+            with pytest.raises(ValueError, match="undefined Antigravity profile"):
+                LLMConfig.model_validate(
+                    {
+                        "task_roles": {
+                            "stage1": {"primary": "antigravity@missing:gemini-3.8-flash"},
                         }
                     }
-                },
-                "task_roles": {
-                    "stage1": {
-                        "primary": "antigravity:gemini-4-hydrogen",
-                        "fallback_1": "antigravity@personal2/gemini-3.8-flash",
-                    }
-                },
-            }
-        )
+                )
 
-    # Rejects via provider dict / fallbacks list
-    with pytest.raises(ValueError, match="distinct 'oauth-personal'"):
-        LLMConfig.model_validate(
-            {
-                "providers": {
-                    "antigravity": {
-                        "profiles": {
-                            "p1": {"auth_method": "oauth-personal"},
-                            "p2": {"auth_method": "oauth-personal"},
+            # Rejects oauth-personal -> oauth-personal across distinct v5 store profiles
+            with pytest.raises(ValueError, match="distinct 'oauth-personal'"):
+                LLMConfig.model_validate(
+                    {
+                        "task_roles": {
+                            "stage1": {
+                                "primary": "antigravity:gemini-4-hydrogen",
+                                "fallback_1": "antigravity@p2/gemini-3.8-flash",
+                            }
                         }
                     }
-                },
-                "task_roles": {
-                    "stage1": {
-                        "primary": "gemini-4-hydrogen",
-                        "provider": {"primary": "antigravity@p1", "fallback": "antigravity@p2"},
-                        "fallback": ["gemini-3.8-flash"],
+                )
+
+            # Rejects via provider dict / fallbacks list
+            with pytest.raises(ValueError, match="distinct 'oauth-personal'"):
+                LLMConfig.model_validate(
+                    {
+                        "task_roles": {
+                            "stage1": {
+                                "primary": "gemini-4-hydrogen",
+                                "provider": {"primary": "antigravity@p1", "fallback": "antigravity@p2"},
+                                "fallback": ["gemini-3.8-flash"],
+                            }
+                        }
                     }
-                },
-            }
-        )
+                )
 
     # Edge-case branches: empty profile id, non-mapping task_roles/catalog/role_cfg, string role provider, catalog, default_provider
-    from monika.core.config.antigravity_spec import validate_antigravity_role_policies, validate_profile_id
 
     with pytest.raises(ValueError, match="Invalid Antigravity profile ID"):
         validate_profile_id("")
