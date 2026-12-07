@@ -122,6 +122,8 @@ class ToolExecutor(
         self._pending_files: list[dict] = []
         self.verification_ledger: Optional[Any] = None
         self.is_admin: bool = False
+        self.settings_path: Optional[Any] = None
+        self.reload_llm_settings: Optional[Any] = None
         try:
             from monika.core.llm.data_dedup import DataFetchDeduplicator
 

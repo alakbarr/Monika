@@ -20,13 +20,15 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import ApplicationBuilder, ContextTypes
 
-from monika.core.config.settings import is_placeholder_secret
+from monika.core.config.settings import is_placeholder_secret, load_settings
+from monika.core.models.store import ModelCatalogStore
 from monika.core.streaming.bot_loop_guard import BotLoopGuard
 from monika.core.streaming.message_debouncer import MessageDebouncer
 from monika.core.streaming.streaming_lease import StreamWriterLeaseCoordinator
 from monika.interfaces.telegram.command_router import COMMAND_REGISTRY, CommandRouter
 from monika.interfaces.telegram.controllers import (
     admin_missions,
+    admin_models,
     admin_ops,
     admin_plugins,
     admin_strategies,
@@ -117,6 +119,24 @@ class TelegramBot:
         else:
             self._app = lifecycle.build_ptb_application(self)
 
+        ModelCatalogStore.get_instance().subscribe("active", self._on_catalog_reloaded)
+
+    def _on_catalog_reloaded(self, _snapshot: Any) -> None:
+        """Propagate live UDMC model/provider reloads across active bot settings and all ChatAgents."""
+        try:
+            refreshed = load_settings()
+            if isinstance(self.settings, dict):
+                self.settings.clear()
+                self.settings.update(refreshed)
+        except (OSError, ValueError, RuntimeError) as exc:
+            logger.debug("Optional Telegram settings reload skipped: %s", exc)
+        active_settings = self.settings if isinstance(self.settings, dict) else {}
+        for agent in list(getattr(self, "_chat_agents", {}).values()):
+            if hasattr(agent, "update_settings"):
+                agent.update_settings(active_settings)
+            elif hasattr(agent, "settings"):
+                agent.settings = active_settings
+
     @property
     def is_running(self) -> bool:
         return self._is_running and self._app is not None
@@ -146,6 +166,10 @@ class TelegramBot:
 
     async def stop(self) -> None:
         self._is_running = False
+        try:
+            ModelCatalogStore.get_instance().unsubscribe("active", self._on_catalog_reloaded)
+        except (ValueError, RuntimeError) as exc:
+            logger.debug("ModelCatalogStore unsubscribe skipped during TelegramBot.stop(): %s", exc)
         if hasattr(self, "_message_debouncer") and self._message_debouncer:
             await self._message_debouncer.shutdown()
         if hasattr(self, "_stop_event") and self._stop_event:
@@ -418,6 +442,7 @@ def _bind_controller_commands() -> None:
         system_ops,
         system_analytics,
         admin_ops,
+        admin_models,
         admin_plugins,
         admin_strategies,
         admin_missions,

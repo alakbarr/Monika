@@ -59,6 +59,9 @@ def _ensure_dict(parent: Dict[str, Any], key: str) -> Dict[str, Any]:
     return created
 
 
+_ALLOWED_ROLE_SLOTS = frozenset({"primary", "fallback", *(f"fallback_{i}" for i in range(1, 9))})
+
+
 def _extract_tier_models(settings: Dict[str, Any]) -> Dict[str, str]:
     llm_cfg = settings.get("llm", {})
     task_roles = llm_cfg.get("task_roles", {}) if isinstance(llm_cfg, dict) else {}
@@ -100,6 +103,51 @@ def _read_yaml_dict_sync(path: Path) -> Dict[str, Any]:
     return loaded if isinstance(loaded, dict) else {}
 
 
+async def _sync_executor_and_runtime(
+    executor: Optional[Any],
+    settings_path: Path,
+    *,
+    reason: str,
+    model_id: Optional[str] = None,
+    updated_roles: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """Reload settings, bump UDMC snapshot version, hot-reload runtime/executor, and broadcast event."""
+    from monika.core.models.store import ModelCatalogStore
+
+    updated_settings = await asyncio.to_thread(load_settings, str(settings_path))
+    ModelCatalogStore.get_instance().bump_settings_version(
+        task_roles=(updated_settings.get("llm") or {}).get("task_roles")
+    )
+
+    if executor is not None:
+        if hasattr(executor, "settings") and isinstance(executor.settings, dict):
+            executor.settings.clear()
+            executor.settings.update(updated_settings)
+        reload_fn = getattr(executor, "reload_llm_settings", None)
+        if callable(reload_fn):
+            reload_fn(copy.deepcopy(updated_settings))
+
+    reloaded = ConfigManagementService.reload_runtime_components(updated_settings)
+    tier_models = _extract_tier_models(updated_settings)
+    await broadcast_live_event(
+        "config_updated",
+        {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "reason": reason,
+            "updated_roles": list(updated_roles or []),
+            "model_id": model_id,
+            "tier_models": tier_models,
+            "task_roles": updated_settings.get("llm", {}).get("task_roles", {}),
+            "reloaded": reloaded,
+        },
+    )
+    return {
+        "updated_settings": updated_settings,
+        "tier_models": tier_models,
+        "reloaded": reloaded,
+    }
+
+
 async def handle_switch_agent_model(
     args: dict,
     session: Optional[Any] = None,
@@ -130,6 +178,14 @@ async def handle_switch_agent_model(
     if requested_thinking is not None and not isinstance(requested_thinking, str):
         return {"status": "REJECTED", "error": "Parameter 'thinking' harus berupa string."}
 
+    slot = str(args.get("slot") or "primary").strip().lower()
+    if slot not in _ALLOWED_ROLE_SLOTS:
+        return {
+            "status": "REJECTED",
+            "reason_code": "invalid_slot",
+            "error": f"Slot role '{slot}' tidak valid. Gunakan 'primary', 'fallback', atau 'fallback_1'..'fallback_8'.",
+        }
+
     explicit_max_tokens = args.get("max_tokens")
     provider_override = str(args.get("provider") or "").strip().lower()
     auto_catalog = bool(args.get("auto_catalog", False))
@@ -152,7 +208,7 @@ async def handle_switch_agent_model(
         compat = validate_model_role_compatibility(
             raw_model,
             canonical_role,
-            slot="primary",
+            slot=slot,
             settings=base_settings,
             allow_uncataloged=auto_catalog,
         )
@@ -190,22 +246,30 @@ async def handle_switch_agent_model(
     applied: Dict[str, Dict[str, Any]] = {}
     for canonical_role, compat in compat_results:
         existing_role_cfg = dict(task_roles.get(canonical_role) or {})
-        existing_role_cfg["primary"] = raw_model
-        if provider_override or compat.provider:
-            existing_role_cfg["provider"] = provider_override or compat.provider
-        eff_thinking = resolve_effective_thinking(
-            canonical_role,
-            requested_thinking=requested_thinking,
-            existing_role_cfg=existing_role_cfg,
-        )
-        existing_role_cfg["thinking"] = eff_thinking
-        if explicit_max_tokens is not None:
-            existing_role_cfg["max_tokens"] = explicit_max_tokens
-        elif requested_thinking and isinstance(eff_thinking, str):
-            needed = _SAFE_THINKING_MIN_TOKENS.get(eff_thinking, 8192)
-            curr_mt = existing_role_cfg.get("max_tokens")
-            if isinstance(curr_mt, int) and curr_mt < needed:
-                existing_role_cfg["max_tokens"] = needed
+        existing_role_cfg[slot] = raw_model
+        if slot == "primary":
+            if provider_override or compat.provider:
+                existing_role_cfg["provider"] = provider_override or compat.provider
+            eff_thinking = resolve_effective_thinking(
+                canonical_role,
+                requested_thinking=requested_thinking,
+                existing_role_cfg=existing_role_cfg,
+            )
+            existing_role_cfg["thinking"] = eff_thinking
+            if explicit_max_tokens is not None:
+                existing_role_cfg["max_tokens"] = explicit_max_tokens
+            elif requested_thinking and isinstance(eff_thinking, str):
+                needed = _SAFE_THINKING_MIN_TOKENS.get(eff_thinking, 8192)
+                curr_mt = existing_role_cfg.get("max_tokens")
+                if isinstance(curr_mt, int) and curr_mt < needed:
+                    existing_role_cfg["max_tokens"] = needed
+        elif requested_thinking is not None:
+            eff_thinking = resolve_effective_thinking(
+                canonical_role,
+                requested_thinking=requested_thinking,
+                existing_role_cfg=existing_role_cfg,
+            )
+            existing_role_cfg["thinking"] = eff_thinking
         task_roles[canonical_role] = existing_role_cfg
         applied[canonical_role] = dict(existing_role_cfg)
 
@@ -228,39 +292,23 @@ async def handle_switch_agent_model(
     await asyncio.to_thread(
         _atomic_writer_mod.AtomicConfigWriter.write, settings_path, base_settings, create_backup=True
     )
-    updated_settings = await asyncio.to_thread(load_settings, str(settings_path))
-
-    if executor is not None:
-        if hasattr(executor, "settings") and isinstance(executor.settings, dict):
-            executor.settings.clear()
-            executor.settings.update(updated_settings)
-        reload_fn = getattr(executor, "reload_llm_settings", None)
-        if callable(reload_fn):
-            reload_fn(copy.deepcopy(updated_settings))
-
-    reloaded = ConfigManagementService.reload_runtime_components(updated_settings)
-    tier_models = _extract_tier_models(updated_settings)
-    await broadcast_live_event(
-        "config_updated",
-        {
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            "reason": reason,
-            "updated_roles": list(applied.keys()),
-            "model_id": raw_model,
-            "tier_models": tier_models,
-            "task_roles": updated_settings.get("llm", {}).get("task_roles", {}),
-            "reloaded": reloaded,
-        },
+    sync_res = await _sync_executor_and_runtime(
+        executor,
+        settings_path,
+        reason=reason,
+        model_id=raw_model,
+        updated_roles=list(applied.keys()),
     )
 
     return {
         "status": "SUCCESS",
         "model_id": raw_model,
+        "slot": slot,
         "updated_roles": list(applied.keys()),
         "role_configs": applied,
-        "tier_models": tier_models,
-        "reloaded": reloaded,
-        "message": f"Model '{raw_model}' berhasil diaktifkan untuk role: {', '.join(applied.keys())}.",
+        "tier_models": sync_res["tier_models"],
+        "reloaded": sync_res["reloaded"],
+        "message": f"Model '{raw_model}' berhasil diaktifkan pada slot '{slot}' untuk role: {', '.join(applied.keys())}.",
     }
 
 

@@ -183,17 +183,33 @@ class SetupWizard:
             if installed_tier == "trial" or "sqlite" in env_updates.get("DATABASE_URL", "")
             else "PostgreSQL 16+ Production"
         )
-        llm_providers = [
-            label
-            for env_key, label in (
-                ("GEMINI_API_KEY", "Google Gemini"),
-                ("OPENROUTER_API_KEY", "OpenRouter"),
-                ("GROQ_API_KEY", "Groq"),
-                ("ANTHROPIC_API_KEY", "Anthropic"),
-                ("OPENAI_API_KEY", "OpenAI"),
-            )
-            if env_updates.get(env_key) or os.environ.get(env_key)
-        ]
+        llm_providers: list[str] = []
+        seen_env_keys: set[str] = set()
+        for env_key, label in (
+            ("GEMINI_API_KEY", "Google Gemini"),
+            ("OPENROUTER_API_KEY", "OpenRouter"),
+            ("GROQ_API_KEY", "Groq"),
+            ("ANTHROPIC_API_KEY", "Anthropic"),
+            ("OPENAI_API_KEY", "OpenAI"),
+        ):
+            seen_env_keys.add(env_key)
+            if env_updates.get(env_key) or os.environ.get(env_key):
+                llm_providers.append(label)
+        try:
+            from monika.core.models.store import ModelCatalogStore
+
+            for pspec in ModelCatalogStore.get_instance().get_snapshot().provider_index.values():
+                if (
+                    pspec.api_key_env
+                    and pspec.api_key_env not in seen_env_keys
+                    and (env_updates.get(pspec.api_key_env) or os.environ.get(pspec.api_key_env))
+                ):
+                    seen_env_keys.add(pspec.api_key_env)
+                    llm_providers.append(pspec.display_name)
+        except (OSError, ValueError, RuntimeError) as exc:
+            import logging as _logging
+
+            _logging.getLogger(__name__).debug("Optional UDMC wizard provider summary skipped: %s", exc)
         llm_display = ", ".join(llm_providers) if llm_providers else "None"
 
         console.print(

@@ -57,6 +57,7 @@ if TYPE_CHECKING:
         _cmd_sessions,
         _cmd_setup,
     )
+    from monika.interfaces.cli.commands.models_ctrl import _cmd_models, _cmd_providers
     from monika.interfaces.cli.commands.parser import MonikaArgumentParser, parse_args
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
@@ -86,6 +87,8 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "_cmd_doctor": ("inspect_ctrl", "_cmd_doctor"),
     "_cmd_setup": ("inspect_ctrl", "_cmd_setup"),
     "_cmd_profile": ("inspect_ctrl", "_cmd_profile"),
+    "_cmd_models": ("models_ctrl", "_cmd_models"),
+    "_cmd_providers": ("models_ctrl", "_cmd_providers"),
     "_cmd_ask": ("analysis_ctrl", "_cmd_ask"),
     "_cmd_analyze": ("analysis_ctrl", "_cmd_analyze"),
     "_cmd_backtest": ("analysis_ctrl", "_cmd_backtest"),
@@ -137,6 +140,8 @@ __all__ = [
     "_cmd_doctor",
     "_cmd_setup",
     "_cmd_profile",
+    "_cmd_models",
+    "_cmd_providers",
     "_cmd_ask",
     "_cmd_analyze",
     "_cmd_backtest",

@@ -22,7 +22,7 @@ from monika.interfaces.cli.wizard import probes, runner, steps_broker_db, steps_
 
 @pytest.fixture(autouse=True)
 def _isolate_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for key in (
+    keys_to_clear = {
         "MT5_ACCOUNT",
         "MT5_PASSWORD",
         "MT5_SERVER",
@@ -32,13 +32,30 @@ def _isolate_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "DATABASE_URL",
         "GEMINI_API_KEY",
         "GEMINI_API_KEYS",
+        "GEMINI_PAID_API_KEY",
         "OPENROUTER_API_KEY",
+        "OPENROUTER_PAID_API_KEY",
         "GROQ_API_KEY",
+        "GROQ_API_KEYS",
         "ANTHROPIC_API_KEY",
         "OPENAI_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "TYPESAFE_API_KEY",
+        "TYPESAFE_API_KEYS",
+        "MISTRAL_API_KEY",
         "TELEGRAM_BOT_TOKEN",
         "TELEGRAM_ADMIN_CHAT_ID",
-    ):
+    }
+    try:
+        from monika.core.models.store import ModelCatalogStore
+
+        for prov in ModelCatalogStore.get_instance().get_snapshot().provider_index.values():
+            if prov.api_key_env:
+                keys_to_clear.add(prov.api_key_env)
+            keys_to_clear.update(k for k in prov.fallback_api_key_envs if k)
+    except OSError, ValueError, RuntimeError:
+        pass
+    for key in keys_to_clear:
         monkeypatch.delenv(key, raising=False)
 
 

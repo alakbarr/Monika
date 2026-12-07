@@ -579,6 +579,12 @@ class ActionExecutionComponent(_ChatAgentBase):
             async with get_session() as session:
                 executor = ToolExecutor(session, settings=self.settings)
                 executor.is_admin = True
+                settings_p = getattr(self, "settings_path", None)
+                if settings_p is not None:
+                    executor.settings_path = settings_p
+                reload_fn = getattr(self, "reload_llm_settings", None)
+                if callable(reload_fn):
+                    executor.reload_llm_settings = reload_fn
                 res = await executor.execute(tool_name, tool_args)
                 return f"[HITL TOOL OUTPUT]\n{res}"
 

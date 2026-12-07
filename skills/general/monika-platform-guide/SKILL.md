@@ -9,6 +9,7 @@ description: Authoritative index and self-diagnosis router for Monika's live run
 
 1. **Live Config, Strategy Profiles & Runtime Health**:
    - Call `inspect_monika_runtime` (`section="all" | "config" | "strategy_profiles" | "providers" | "risk" | "mt5"`) to inspect active effective values, allowed config keys (`validate_config_key`), and provider failover status.
+   - Call `inspect_ai_catalog`, `ground_ai_model`, `sync_provider_models` (plus `web_search` / `read_url` for official provider docs) before proposing HITL-gated catalog updates (`register_ai_model`, `remove_ai_model`, `manage_ai_provider`, `switch_agent_model`). Free billing (`cost_tier='free'`) is strictly server-verified against Tier-1 discovery records and local/private endpoints are SSRF-blocked.
 2. **Operator Surfaces (Telegram, CLI, Web Dashboard & REST API)**:
    - Call `list_operator_commands(surface="all" | "telegram" | "cli" | "dashboard" | "api", query=...)` to inspect verified commands (e.g. `/macro_weekly`, `/calendar`, `monika doctor`), the 30 Web Dashboard tabs across Workspaces I-VII, and `/api/v1/*` resource surfaces filtered by RBAC.
    - Call `monika_api(action="discover", search=...)` to query exact live OpenAPI GET/POST endpoints before invoking or recommending REST calls.

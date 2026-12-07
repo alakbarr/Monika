@@ -386,9 +386,12 @@ class ActionStateComponent(_ChatAgentBase):
             vol = params.get("volume") or params.get("lots")
             description = f"Partial Close & Geser Breakeven:\n• Tiket: #{tck}\n• Volume Ditutup: {vol} lot\n• SL Sisa: Geser ke BE (harga entri)"
         elif action_type == "hitl_tool_execution":
-            t_name = params.get("tool_name", "unknown")
+            t_name = str(params.get("tool_name", "unknown"))
             t_args = params.get("args", {})
-            description = f"Aksi Terproteksi (HITL):\n• Tool: {t_name}\n• Detail: {proposed.get('description') or json.dumps(t_args, default=str)[:200]}"
+            if t_name in {"register_ai_model", "remove_ai_model", "manage_ai_provider", "switch_agent_model"}:
+                description = format_model_catalog_hitl_description(t_name, t_args)
+            else:
+                description = f"Aksi Terproteksi (HITL):\n• Tool: {t_name}\n• Detail: {proposed.get('description') or json.dumps(t_args, default=str)[:200]}"
         elif action_type == "activate_strategy_profile":
             pid = params.get("profile_id", "unknown")
             mode_raw = str(params.get("target_mode") or params.get("mode") or "PAPER").upper()
@@ -436,6 +439,67 @@ class ActionStateComponent(_ChatAgentBase):
             ttl_seconds=ttl_sec,
             max_pending_age_seconds=max_age_sec,
         )
+
+
+def format_model_catalog_hitl_description(tool_name: str, tool_args: Any) -> str:
+    """Build a bounded (<3500 char) Security & Economics Diff block for HITL approval UI/Telegram."""
+    from monika.core.security.log_redactor import redact_sensitive_text
+
+    args = tool_args if isinstance(tool_args, dict) else {}
+    lines: list[str] = [f"Aksi Katalog Model/Provider ({tool_name}):"]
+    if tool_name == "register_ai_model":
+        model_id = str(args.get("model_id") or args.get("id") or "?")
+        provider = str(args.get("provider") or "?")
+        wire = str(args.get("wire_model") or model_id)
+        pricing_raw = args.get("pricing")
+        pricing: dict[str, Any] = pricing_raw if isinstance(pricing_raw, dict) else {}
+        caps_raw = args.get("capabilities")
+        caps: dict[str, Any] = caps_raw if isinstance(caps_raw, dict) else {}
+        cost_tier = str(args.get("cost_tier") or ("free" if pricing.get("is_free") else "balanced"))
+        in_p = pricing.get("input_per_1m", 0.0)
+        out_p = pricing.get("output_per_1m", 0.0)
+        econ_badge = (
+            "Wajib Verifikasi Discovery Tier-1"
+            if (cost_tier == "free" or pricing.get("is_free"))
+            else f"tier={cost_tier}"
+        )
+        lines.extend(
+            [
+                f"• Model / Provider: {model_id} @ {provider} (wire: {wire})",
+                f"• Ekonomi & Billing: {econ_badge} | in=${in_p}/1M, out=${out_p}/1M",
+                f"• Kapabilitas: ctx={caps.get('context_window', 32768)}, max_out={caps.get('max_output_tokens', 4096)}, tools={caps.get('supports_tool_calling', True)}, vision={caps.get('supports_vision', False)}",
+                f"• Endpoint Security: allow_local_endpoint=False | base_url={args.get('base_url') or 'provider default'}",
+            ]
+        )
+        if args.get("assign_roles"):
+            lines.append(f"• Role Target: {args.get('assign_roles')} (slot={args.get('slot') or 'primary'})")
+    elif tool_name == "remove_ai_model":
+        lines.extend(
+            [
+                f"• Hapus Model: {args.get('model_id') or '?'}",
+                f"• Pengganti Role (Atomik): {args.get('replace_with') or 'None (fail-closed jika masih dipakai role)'}",
+            ]
+        )
+    elif tool_name == "manage_ai_provider":
+        lines.extend(
+            [
+                f"• Operasi Provider: {args.get('action') or 'upsert'} -> {args.get('provider_id') or '?'} ({args.get('kind') or 'direct'}/{args.get('protocol') or 'openai_chat'})",
+                f"• Endpoint & Security: allow_local_endpoint=False (SSRF guarded) | url={args.get('base_url') or 'default/CLI'}",
+                f"• Auth / Env: mode={args.get('auth_mode') or 'api_key'} | env={args.get('api_key_env') or 'none'} | cascade={bool(args.get('force_cascade', False))}",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                f"• Switch Model: {args.get('model_id') or '?'} -> role={args.get('target_roles') or args.get('target') or 'chat_medium, chat_deep'}",
+                f"• Slot / Thinking: slot={args.get('slot') or 'primary'} | thinking={args.get('thinking') or 'auto'}",
+            ]
+        )
+    if args.get("grounding_urls"):
+        lines.append(f"• Grounding Refs: {', '.join(str(u) for u in list(args.get('grounding_urls') or [])[:3])}")
+    if args.get("reason"):
+        lines.append(f"• Alasan: {args.get('reason')}")
+    return redact_sensitive_text("\n".join(lines))[:3500]
 
 
 ActionStateMixin = ActionStateComponent

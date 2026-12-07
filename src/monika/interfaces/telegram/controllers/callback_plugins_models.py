@@ -166,7 +166,6 @@ async def handle_model_callback(bot: Any, update: Update, query: Any, data: str)
         role = data.split(":", 2)[2]
         task_roles_cfg = (bot.settings or {}).get("llm", {}).get("task_roles", {})
         role_cfg = task_roles_cfg.get(role, {}) if isinstance(task_roles_cfg, dict) else {}
-        catalog_cfg = (bot.settings or {}).get("model_catalog", {})
         registry = TelegramCommandService.get_runtime_model_registry()
 
         raw_candidates: list[str] = []
@@ -177,46 +176,110 @@ async def handle_model_callback(bot: Any, update: Update, query: Any, data: str)
             slot_val = role_cfg.get(slot) if isinstance(role_cfg, dict) else None
             if isinstance(slot_val, str) and slot_val:
                 raw_candidates.append(slot_val)
-        if isinstance(catalog_cfg, dict) and catalog_cfg:
-            raw_candidates.extend(str(m) for m in catalog_cfg.keys() if m)
-        else:
-            try:
-                from monika.core.models.store import ModelCatalogStore
-
-                snap = ModelCatalogStore.get_instance().get_snapshot()
-                raw_candidates.extend(mid for mid, spec in snap.document.models.items() if spec.status == "active")
-            except (OSError, ValueError, RuntimeError) as exc:
-                logging.getLogger(__name__).debug("Optional UDMC Telegram model menu lookup skipped: %s", exc)
         for other_cfg in task_roles_cfg.values() if isinstance(task_roles_cfg, dict) else ():
             if isinstance(other_cfg, dict):
                 raw_candidates.extend(
                     v for slot in ("primary", "fallback_1") if isinstance((v := other_cfg.get(slot)), str) and v
                 )
+        try:
+            from monika.core.models.store import ModelCatalogStore
 
-        models: list[str] = []
+            snap = ModelCatalogStore.get_instance().get_snapshot()
+            raw_candidates.extend(mid for mid, spec in snap.document.models.items() if spec.status == "active")
+        except (OSError, ValueError, RuntimeError) as exc:
+            logging.getLogger(__name__).debug("Optional UDMC Telegram model menu lookup skipped: %s", exc)
+
+        from monika.interfaces.telegram.controllers.admin_models import get_model_callback_registry
+
+        chat_id = (
+            int(update.effective_chat.id)
+            if update.effective_chat is not None
+            else (int(update.effective_user.id) if update.effective_user is not None else 0)
+        )
+        tok_reg = get_model_callback_registry()
+        models_kb: list[list[InlineKeyboardButton]] = []
         seen_models: set[str] = set()
         for m in raw_candidates:
-            if m in seen_models or len(f"mdl:s:{role}:{m}".encode("utf-8")) > 64:
+            if m in seen_models:
                 continue
             seen_models.add(m)
-            models.append(m)
-            if len(models) >= 12:
+            raw_cb = f"mdl:s:{role}:{m}"
+            if len(raw_cb.encode("utf-8")) <= 64:
+                cb_data = raw_cb
+            else:
+                tok = tok_reg.mint(chat_id, "switch_role_model", {"role": role, "model_id": m})
+                cb_data = f"mdl:t:{tok}"
+            models_kb.append([InlineKeyboardButton(m, callback_data=cb_data)])
+            if len(models_kb) >= 12:
                 break
 
-        kb = [[InlineKeyboardButton(m, callback_data=f"mdl:s:{role}:{m}")] for m in models]
-        kb.append([InlineKeyboardButton("« Cancel", callback_data="mdl:menu")])
+        models_kb.append([InlineKeyboardButton("« Cancel", callback_data="mdl:menu")])
         await query.edit_message_text(
             f"Select a <b>Model</b> for role <code>{html.escape(role)}</code>:",
             parse_mode=ParseMode.HTML,
-            reply_markup=InlineKeyboardMarkup(kb),
+            reply_markup=InlineKeyboardMarkup(models_kb),
         )
         return
+
+    if data.startswith("mdl:t:"):
+        from monika.application.services.model_catalog_service import ModelCatalogService
+        from monika.core.models.store import ModelCatalogStore
+        from monika.interfaces.telegram.controllers.admin_models import get_model_callback_registry
+
+        token = data.split(":", 2)[2]
+        chat_id = (
+            int(update.effective_chat.id)
+            if update.effective_chat is not None
+            else (int(update.effective_user.id) if update.effective_user is not None else 0)
+        )
+        consumed = get_model_callback_registry().consume(chat_id, token)
+        if consumed is None:
+            await query.edit_message_text("This model selection token has expired or belongs to another chat.")
+            return
+        act, payload = consumed
+        if act == "switch_role_model":
+            role = str(payload["role"])
+            model_name = str(payload["model_id"])
+            registry = TelegramCommandService.get_runtime_model_registry()
+            if isinstance(registry, ModelCatalogStore):
+                await ModelCatalogService.assign_role_model(role, model_id=model_name, slot="primary", store=registry)
+            else:
+                registry.set_role_model(role, model_name, slot="primary")
+            await query.edit_message_text(
+                f"<b>● MODEL UPDATED</b>\nRole: <code>{html.escape(role)}</code>\n"
+                f"Primary Model: <code>{html.escape(model_name)}</code>",
+                parse_mode=ParseMode.HTML,
+            )
+            return
+        if act == "replace_delete":
+            res = await ModelCatalogService.delete_model(str(payload["old_id"]), replace_with=str(payload["new_id"]))
+            await query.edit_message_text(
+                f"<b>● REPLACED &amp; DELETED</b>\n<code>{html.escape(str(res.get('deleted') or payload['old_id']))}</code> -> "
+                f"<code>{html.escape(str(res['replaced_with']))}</code>",
+                parse_mode=ParseMode.HTML,
+            )
+            return
+        if act == "force_delete_provider":
+            res = await ModelCatalogService.delete_provider(str(payload["provider_id"]), force_cascade=True)
+            await query.edit_message_text(
+                f"<b>● PROVIDER CASCADE DELETED</b>\n<code>{html.escape(str(res['deleted_provider']))}</code>",
+                parse_mode=ParseMode.HTML,
+            )
+            return
 
     if data.startswith("mdl:s:"):
         parts = data.split(":", 3)
         role = parts[2]
         model_name = parts[3]
-        TelegramCommandService.get_runtime_model_registry().set_role_model(role, model_name, slot="primary")
+        registry = TelegramCommandService.get_runtime_model_registry()
+        from monika.core.models.store import ModelCatalogStore
+
+        if isinstance(registry, ModelCatalogStore):
+            from monika.application.services.model_catalog_service import ModelCatalogService
+
+            await ModelCatalogService.assign_role_model(role, model_id=model_name, slot="primary", store=registry)
+        else:
+            registry.set_role_model(role, model_name, slot="primary")
         await query.edit_message_text(
             f"<b>● MODEL UPDATED</b>\nRole: <code>{html.escape(role)}</code>\n"
             f"Primary Model: <code>{html.escape(model_name)}</code>",

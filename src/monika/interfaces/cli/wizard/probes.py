@@ -97,12 +97,21 @@ def detect_9router_status() -> Dict[str, Any]:
 
 def get_missing_setup_items() -> Dict[str, bool]:
     """Detects missing environment or critical configuration items."""
+    llm_env_keys = {"GEMINI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GROQ_API_KEY"}
+    try:
+        from monika.core.models.store import ModelCatalogStore
+
+        snap = ModelCatalogStore.get_instance().get_snapshot()
+        for prov in snap.provider_index.values():
+            if prov.enabled and prov.api_key_env:
+                llm_env_keys.add(prov.api_key_env)
+    except OSError, ValueError, RuntimeError:
+        logger.debug("Optional UDMC setup key lookup skipped; using core env keys.")
+
     return {
         "mt5": not bool(os.environ.get("MT5_ACCOUNT") and os.environ.get("MT5_PASSWORD")),
         "db": not bool(os.environ.get("DATABASE_URL")),
-        "llm": not any(
-            os.environ.get(k) for k in ("GEMINI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GROQ_API_KEY")
-        ),
+        "llm": not any(os.environ.get(k) for k in llm_env_keys),
     }
 
 
@@ -240,6 +249,28 @@ def test_llm_connection(provider: str, api_key: str) -> bool:
             )
             console.print(f"{stamp_ok('LLM OK')} {norm_provider.title()} API key is valid.\n")
             return True
+        from monika.core.models.store import ModelCatalogStore
+
+        snap = ModelCatalogStore.get_instance().get_snapshot()
+        prov_spec = snap.provider_index.get(norm_provider)
+        if prov_spec is not None and prov_spec.enabled:
+            active_models = [
+                m.wire_model
+                for m in snap.document.models.values()
+                if m.status == "active" and m.provider.split("@", 1)[0].lower() == norm_provider
+            ]
+            probe_model = active_models[0] if active_models else None
+            if probe_model and prov_spec.protocol in ("openai_chat", "openai_responses"):
+                import openai
+
+                client = openai.OpenAI(api_key=api_key, base_url=prov_spec.base_url)
+                client.chat.completions.create(
+                    model=probe_model,
+                    max_tokens=1,
+                    messages=[{"role": "user", "content": "ping"}],
+                )
+                console.print(f"{stamp_ok('LLM OK')} {prov_spec.display_name} API key is valid.\n")
+                return True
         console.print(f"{stamp_err('LLM FAIL')} Unsupported LLM provider '{provider}'. Failing closed.\n")
         return False
     except Exception as e:

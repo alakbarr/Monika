@@ -335,6 +335,8 @@ class ChatToolDispatcher:
                     r"\b(buat(?:kan)?\s+file|tulis\s+file|write_file)\b", q_str, re.IGNORECASE
                 ) and not re.search(r"\.(?:docx|pptx|xlsx)\b", q_str, re.IGNORECASE):
                     general_names = ["write_file", "read_file", *general_names]
+                if r.MODEL_CATALOG_PATTERNS.search(q_str):
+                    general_names = [*r.PACK_MODEL_CATALOG_MANAGEMENT, *general_names]
             selected = r._get_tools_by_names(general_names)
             if selected:
                 return r._finalize_selected(selected, intent_domain="general")
@@ -398,6 +400,17 @@ class ChatToolDispatcher:
             ):
                 logger.info("ChatToolRouter: Selected ZERO-TOOL mode for translation request")
                 return []
+
+        if (
+            r.MODEL_CATALOG_PATTERNS.search(q_clean)
+            and not r.CODING_PATTERNS.search(q_clean)
+            and not re.search(r"^\s*/", q_clean)
+        ):
+            selected = r._get_tools_by_names(
+                [*r.PACK_MODEL_CATALOG_MANAGEMENT, "inspect_monika_runtime", "list_operator_commands", "search_tools"]
+            )
+            if selected:
+                return r._finalize_selected(selected, intent_domain="general")
 
         if re.search(
             r"\b(konfigurasi|setting|settings|parameter\s*risk|config|ubah\s+config|naikin\s+risk|turunin\s+risk|"
@@ -684,6 +697,7 @@ class ChatToolDispatcher:
                 r.CUA_PATTERNS,
                 r.POWER_TOOL_PATTERNS,
                 r.MEMORY_PATTERNS,
+                r.MODEL_CATALOG_PATTERNS,
             )
         )
 

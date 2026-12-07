@@ -2307,6 +2307,7 @@ Monika/
 │       │   │   │   │   ├── logs.py
 │       │   │   │   │   └── terminal_pty.py
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _config_models_ops.py
 │       │   │   │   ├── agents.py
 │       │   │   │   ├── backtest.py
 │       │   │   │   ├── benchmark.py
@@ -2411,6 +2412,7 @@ Monika/
 │   │   ├── dashboard_e2e.spec.ts
 │   │   ├── global_teardown.ts
 │   │   ├── missions_and_profiles.spec.ts
+│   │   ├── model_catalog_studio.spec.ts
 │   │   └── start_e2e_server.py
 │   ├── public/
 │   │   ├── favicon.svg
@@ -2430,6 +2432,7 @@ Monika/
 │   │   │   │   ├── Header.test.tsx
 │   │   │   │   ├── HeaderAndManualOrder.test.tsx
 │   │   │   │   ├── ManualOrderDrawer.test.tsx
+│   │   │   │   ├── ModelCatalogStudio.test.tsx
 │   │   │   │   ├── PositionsTableAndModals.test.tsx
 │   │   │   │   ├── RiskAndSystemPanels.test.tsx
 │   │   │   │   ├── RiskPanel.test.tsx
@@ -2586,6 +2589,12 @@ Monika/
 │   │   │   │   ├── sessions/
 │   │   │   │   │   └── SessionTranscriptPane.tsx
 │   │   │   │   ├── settings/
+│   │   │   │   │   ├── llm/
+│   │   │   │   │   │   ├── DiscoveryBrowserModal.tsx
+│   │   │   │   │   │   ├── ModelCatalogSection.tsx
+│   │   │   │   │   │   ├── ModelEditorModal.tsx
+│   │   │   │   │   │   ├── ProvidersManagerSection.tsx
+│   │   │   │   │   │   └── ReplaceDeleteModal.tsx
 │   │   │   │   │   ├── AppPreferencesTab.tsx
 │   │   │   │   │   ├── BudgetSettingsTab.tsx
 │   │   │   │   │   ├── CredentialVaultTab.tsx
@@ -4154,6 +4163,7 @@ Monika/
 │   │   │   │   ├── test_tui_ergonomics.py
 │   │   │   │   └── test_universal_cron.py
 │   │   │   ├── dashboard/
+│   │   │   │   ├── test_config_models_and_providers_routes.py
 │   │   │   │   ├── test_dashboard_config_and_observability_coverage.py
 │   │   │   │   ├── test_dashboard_core_and_admin_coverage.py
 │   │   │   │   ├── test_dashboard_trading_routes_coverage.py
@@ -4458,4 +4468,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 457 | **Total Tracked Files**: 3970
+**Total Tracked Directories**: 458 | **Total Tracked Files**: 3979

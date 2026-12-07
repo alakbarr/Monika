@@ -337,7 +337,14 @@ DEFAULT_COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec(
         "model",
         "_cmd_model",
-        "[Model] Model routing hot-swap: /model [set <role> <model>|reset]",
+        "[Model] Manajemen model & routing role: /model [list|show|add|edit|remove|sync|test|set|reset]",
+        admin_only=True,
+        command_type=CommandType.ADMIN,
+    ),
+    CommandSpec(
+        "provider",
+        "_cmd_provider",
+        "[Provider] Manajemen provider, router & harness LLM: /provider [list|add|edit|remove|test]",
         admin_only=True,
         command_type=CommandType.ADMIN,
     ),
@@ -477,6 +484,20 @@ CLI_COMMAND_SPECS: tuple[CliCommandSpec, ...] = (
         category="ops",
         admin_only=True,
         subcommands=("list", "status", "steer", "extend", "cancel"),
+    ),
+    CliCommandSpec(
+        "models",
+        "Manage unified AI model catalog (list, show, add, edit, remove, sync, test, assign)",
+        category="config",
+        admin_only=True,
+        subcommands=("list", "show", "add", "edit", "remove", "sync", "test", "assign"),
+    ),
+    CliCommandSpec(
+        "providers",
+        "Manage dynamic AI providers, routers, and harnesses (list, add, edit, remove, test)",
+        category="config",
+        admin_only=True,
+        subcommands=("list", "add", "edit", "remove", "test"),
     ),
 )
 

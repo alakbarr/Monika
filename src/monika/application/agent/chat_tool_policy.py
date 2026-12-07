@@ -163,6 +163,8 @@ class ChatToolPolicy:
 
     PACK_UI_CONTROL_AND_CONFIG = CapabilityPackRegistry.get_tools("ui_control_and_config")
 
+    PACK_MODEL_CATALOG_MANAGEMENT = CapabilityPackRegistry.get_tools("model_catalog_management")
+
     PACK_SKILL_LIFECYCLE = CapabilityPackRegistry.get_tools("skill_lifecycle")
 
     PACK_CHART_VISUAL_REVIEW = CapabilityPackRegistry.get_tools("chart_visual_review")
@@ -187,6 +189,21 @@ class ChatToolPolicy:
         r"(?:simpan|perbarui|ubah|hapus|tampilkan|daftar|cek)\s+(?:di\s+|ke\s+|catatan\s+|pengingat\s+(?:di\s+)?)?memori|"
         r"catatan\s+memori|kode\s+panggilan|preferensi\s+saya|favorit\s+saya|"
         r"remember\s+(?:my|that)|save\s+to\s+memory|update\s+memory|forget\s+memory)\b",
+        re.IGNORECASE,
+    )
+
+    MODEL_CATALOG_PATTERNS = re.compile(
+        r"(?:"
+        r"\b(?:katalog\s*model|model\s*catalog|model_catalog|provider\s*(?:ai|llm)|"
+        r"(?:ai|llm)\s*(?:model|provider|router|harness)|openrouter|9router|ninerouter|opencode|antigravity)\b|"
+        r"\b(?:tambah|tambahkan|daftarkan|register|add|hapus|delete|remove|deprecate|ganti|ubah|switch|"
+        r"sync|sinkron\w*|probe|ground|cek|list|daftar|lihat|inspect)\s+(?:\w+\s+){0,2}"
+        r"(?:model(?:\s+(?:ai|llm|baru|usang|deprecated|gratis|free|chat|agent|agen|primary|fallback|role))?\b|"
+        r"provider\b|router\b|harness\b)|"
+        r"\b(?:inspect_ai_catalog|ground_ai_model|sync_provider_models|register_ai_model|"
+        r"remove_ai_model|manage_ai_provider|switch_agent_model)\b|"
+        r"^\s*/(?:model|provider)\b"
+        r")",
         re.IGNORECASE,
     )
 
@@ -755,6 +772,10 @@ class ChatToolPolicy:
             "restart_service",
             "update_config_parameter",
             "switch_agent_model",
+            "register_ai_model",
+            "remove_ai_model",
+            "manage_ai_provider",
+            "sync_provider_models",
             "update_config",
         }
     )

@@ -44,7 +44,7 @@ logger = logging.getLogger("TradingAgent.CLI.Chat.Commands")
 
 
 def _load_model_aliases() -> Dict[str, str]:
-    """Dynamically loads model tiers and aliases from configured task_roles in settings.yaml."""
+    """Dynamically loads model tiers and aliases from configured task_roles and UDMC catalog."""
     aliases: Dict[str, str] = {"auto": "auto"}
     try:
         from monika.core.config.settings import load_settings
@@ -74,21 +74,6 @@ def _load_model_aliases() -> Dict[str, str]:
                     short_tier = role_name.replace("chat_interactive_", "").lower()
                     aliases[short_tier] = role_cfg["primary"]
 
-        try:
-            from monika.core.models.store import ModelCatalogStore
-
-            snap = ModelCatalogStore.get_instance().get_snapshot()
-            for mid, spec in snap.document.models.items():
-                if spec.status == "active":
-                    aliases[mid.lower()] = mid
-                    for a in spec.aliases:
-                        aliases.setdefault(a.lower(), mid)
-        except (OSError, ValueError, RuntimeError) as exc:
-            logger.debug("Optional UDMC chat model alias lookup skipped: %s", exc)
-
-        for k in settings.get("llm", {}).get("model_catalog", {}).keys():
-            aliases[k.lower()] = k
-
         router_matrix = settings.get("benchmark", {}).get("router_matrix") or settings.get("llm", {}).get(
             "router_matrix", {}
         )
@@ -100,12 +85,30 @@ def _load_model_aliases() -> Dict[str, str]:
     except Exception as e:
         logger.debug(f"Failed loading model aliases from settings: {e}")
 
-    aliases.setdefault("fast", "gemini-3.5-flash-lite")
-    aliases.setdefault("balanced", "gemini-3.7-flash")
-    aliases.setdefault("reasoning", "gemini-3.8-flash")
-    aliases.setdefault("pro", "gemini-3.1-pro-preview")
-    aliases.setdefault("analyze", aliases["reasoning"])
-    aliases.setdefault("research", aliases["pro"])
+    try:
+        from monika.core.models.candidates import get_tier_models
+        from monika.core.models.resolver import build_router_matrix
+        from monika.core.models.store import ModelCatalogStore
+
+        snap = ModelCatalogStore.get_instance().get_snapshot()
+        for mid, spec in snap.document.models.items():
+            if spec.status == "active":
+                aliases.setdefault(mid.lower(), mid)
+                for a in spec.aliases:
+                    aliases.setdefault(a.lower(), mid)
+        for mk, mv in build_router_matrix(snap).items():
+            if mv:
+                aliases.setdefault(mk.lower(), mv[0])
+        for tier_key in ("fast", "medium", "balanced", "deep", "reasoning", "pro"):
+            if tier_key not in aliases:
+                cands = get_tier_models(tier_key)
+                if cands:
+                    aliases[tier_key] = cands[0]
+    except (OSError, ValueError, RuntimeError) as exc:
+        logger.debug("Optional UDMC chat model alias lookup skipped: %s", exc)
+
+    aliases.setdefault("analyze", aliases.get("reasoning", aliases.get("medium", "auto")))
+    aliases.setdefault("research", aliases.get("pro", aliases.get("deep", "auto")))
     return aliases
 
 

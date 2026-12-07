@@ -23,6 +23,7 @@ from monika.application.analysis.tools.handlers import (
     # Phase 5 modular handlers
     market_data_tools,
     mission_tools,
+    model_catalog_tools,
     model_config_tools,
     mt5_trader_toolkit,
     news_tools,
@@ -73,6 +74,7 @@ __all__ = [
     "behavioral_alert_tool",
     "broker_profile_tool",
     "mission_tools",
+    "model_catalog_tools",
     "model_config_tools",
     "mt5_trader_toolkit",
     "runtime_introspection_tools",

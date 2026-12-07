@@ -21,6 +21,7 @@ class ProfileInfo:
     has_settings: bool
     has_env: bool = False
     has_data: bool = False
+    has_models: bool = False
 
 
 class ProfileManager:
@@ -99,6 +100,7 @@ class ProfileManager:
                 has_settings=os.path.exists(os.path.join(repo_root, "config", "settings.yaml")),
                 has_env=os.path.exists(os.path.join(repo_root, ".env")),
                 has_data=os.path.exists(os.path.join(repo_root, "data")),
+                has_models=os.path.exists(os.path.join(repo_root, "config", "models.yaml")),
             )
         ]
 
@@ -109,6 +111,7 @@ class ProfileManager:
                     has_cfg = os.path.exists(os.path.join(p_path, "settings.yaml"))
                     has_env = os.path.exists(os.path.join(p_path, ".env"))
                     has_data = os.path.exists(os.path.join(p_path, "data"))
+                    has_models = os.path.exists(os.path.join(p_path, "models.yaml"))
                     profiles.append(
                         ProfileInfo(
                             name=item,
@@ -117,6 +120,7 @@ class ProfileManager:
                             has_settings=has_cfg,
                             has_env=has_env,
                             has_data=has_data,
+                            has_models=has_models,
                         )
                     )
         return profiles
@@ -136,6 +140,7 @@ class ProfileManager:
 
         repo_root = str(get_repo_root())
         source_cfg = os.path.join(repo_root, "config", "settings.yaml")
+        source_models = os.path.join(repo_root, "config", "models.yaml")
 
         if clone_from and clone_from.strip().lower() != "default":
             clean_clone = self._validate_profile_name(clone_from, allow_default=False)
@@ -143,10 +148,15 @@ class ProfileManager:
             clone_cfg = os.path.join(source_dir, "settings.yaml")
             if os.path.exists(clone_cfg):
                 source_cfg = clone_cfg
+            clone_models = os.path.join(source_dir, "models.yaml")
+            if os.path.exists(clone_models):
+                source_models = clone_models
 
         if os.path.exists(source_cfg):
             target_cfg = os.path.join(p_dir, "settings.yaml")
             shutil.copy2(source_cfg, target_cfg)
+        if os.path.exists(source_models):
+            shutil.copy2(source_models, os.path.join(p_dir, "models.yaml"))
 
         # Copy .env.example as initial placeholder if present
         example_env = os.path.join(repo_root, ".env.example")
@@ -200,6 +210,9 @@ class ProfileManager:
                 default_cfg = os.path.join(repo_root, "config", "settings.yaml")
                 if os.path.exists(default_cfg):
                     zipf.write(default_cfg, "settings.yaml")
+                default_models = os.path.join(repo_root, "config", "models.yaml")
+                if os.path.exists(default_models):
+                    zipf.write(default_models, "models.yaml")
                 default_data = os.path.join(repo_root, "data")
                 if os.path.exists(default_data):
                     for root, _, files in os.walk(default_data):
@@ -260,6 +273,16 @@ class ProfileManager:
         p_cfg = os.path.join(self.root_dir, active, "settings.yaml")
         if os.path.exists(p_cfg):
             return p_cfg
+        return None
+
+    def get_models_catalog_path_for_active(self) -> Optional[str]:
+        """Returns the isolated models.yaml path for active profile (or None for default)."""
+        active = self.get_active_profile_name()
+        if active == "default":
+            return None
+        p_models = os.path.join(self.root_dir, active, "models.yaml")
+        if os.path.exists(p_models):
+            return p_models
         return None
 
     def get_env_path_for_active(self) -> Optional[str]:

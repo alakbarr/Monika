@@ -124,6 +124,11 @@ AUTONOMOUS_CRON_BLOCKED_TOOLS: FrozenSet[str] = frozenset(
         "delete_file",
         "update_config_parameter",
         "switch_agent_model",
+        "register_ai_model",
+        "remove_ai_model",
+        "manage_ai_provider",
+        "sync_provider_models",
+        "ground_ai_model",
         "restart_mt5_service",
         "memory",
         "manage_cron",
@@ -249,6 +254,12 @@ _EXTERNAL_MCP_HARD_DENY_EXACT: FrozenSet[str] = frozenset(
         "manage_chart_drawings",
         "update_config_parameter",
         "switch_agent_model",
+        "inspect_ai_catalog",
+        "ground_ai_model",
+        "sync_provider_models",
+        "register_ai_model",
+        "remove_ai_model",
+        "manage_ai_provider",
         "restart_mt5_service",
         "restart_service",
         "update_config",
@@ -354,6 +365,12 @@ def resolve_tool_capability(
         "schedule_cron_job",
     }:
         return ToolCapability.ADMIN_CONTROL
+
+    if clean in {"ground_ai_model", "sync_provider_models"}:
+        return ToolCapability.EXTERNAL_NET
+
+    if clean == "inspect_ai_catalog":
+        return ToolCapability.READ
 
     if clean in {"create_skill", "skill_manage", "bind_skill_to_agents"}:
         return ToolCapability.ADMIN_CONTROL

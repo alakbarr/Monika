@@ -13,93 +13,12 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatAction, ParseMode
 from telegram.ext import ContextTypes
 
+from monika.interfaces.telegram.controllers.admin_models import cmd_model as cmd_model
 from monika.interfaces.telegram.controllers.common import (
     authorized_admin_only,
 )
 
 logger = logging.getLogger(__name__)
-
-
-@authorized_admin_only
-async def cmd_model(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    """Interactive model routing inspection and hot-swapping (/model)."""
-    if not update.message:
-        return
-    await update.message.chat.send_action(ChatAction.TYPING)
-    try:
-        from monika.application.services.telegram_command_service import TelegramCommandService
-        from monika.core.config.settings import get_settings
-
-        registry = TelegramCommandService.get_runtime_model_registry()
-        args = ctx.args or []
-
-        if not args or args[0].lower() == "list":
-            settings = get_settings()
-            task_roles = settings.get("llm", {}).get("task_roles", {})
-            overrides = registry.get_all_overrides()
-
-            lines = ["<b>● MODEL ROUTING &amp; TASK ROLES</b>\n"]
-            for r in sorted(set(list(task_roles.keys()) + list(overrides.keys()))):
-                cfg_role = task_roles.get(r, {})
-                def_primary = cfg_role.get("primary", "unknown") if isinstance(cfg_role, dict) else str(cfg_role)
-                def_fallback = cfg_role.get("fallback_1", "-") if isinstance(cfg_role, dict) else "-"
-                ovr = overrides.get(r, {})
-                cur_primary = ovr.get("primary", def_primary)
-                cur_fallback = ovr.get("fallback_1", def_fallback)
-                marker = "▸" if ovr else "•"
-                lines.append(
-                    f"{marker} <b>{html.escape(str(r))}</b>:\n"
-                    f"  Primary: <code>{html.escape(str(cur_primary))}</code>\n"
-                    f"  Fallback: <code>{html.escape(str(cur_fallback))}</code>"
-                )
-            lines.append(
-                "\n<b>Usage:</b>\n"
-                "• <code>/model set &lt;role&gt; &lt;model_name&gt; [primary|fallback_1]</code>\n"
-                "• <code>/model reset [role]</code>"
-            )
-            kb = [
-                [
-                    InlineKeyboardButton("Switch Role Model", callback_data="mdl:menu"),
-                    InlineKeyboardButton("Reset Overrides", callback_data="mdl:reset_all"),
-                ]
-            ]
-            await update.message.reply_text(
-                "\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(kb)
-            )
-            return
-
-        subcmd = args[0].lower()
-        if subcmd == "set" and len(args) >= 3:
-            role = args[1].strip()
-            model_name = args[2].strip()
-            slot = args[3].strip().lower() if len(args) > 3 else "primary"
-            if slot not in ("primary", "fallback_1", "fallback_2"):
-                slot = "primary"
-            registry.set_role_model(role, model_name, slot=slot)
-            await update.message.reply_text(
-                f"<b>● MODEL HOT-SWAPPED</b>\nRole: <code>{html.escape(role)}</code>\n"
-                f"Slot: <code>{html.escape(slot)}</code>\nModel: <code>{html.escape(model_name)}</code>",
-                parse_mode=ParseMode.HTML,
-            )
-        elif subcmd == "reset":
-            role = args[1].strip() if len(args) > 1 else None
-            registry.clear_overrides(role)
-            target_desc = f"role '{html.escape(role)}'" if role else "all roles"
-            await update.message.reply_text(
-                f"<b>● MODEL OVERRIDES RESET</b>\nRestored {target_desc} to default settings.yaml configuration.",
-                parse_mode=ParseMode.HTML,
-            )
-        else:
-            await update.message.reply_text(
-                "Invalid format. Usage:\n"
-                "• <code>/model</code> (list all roles)\n"
-                "• <code>/model set &lt;role&gt; &lt;model&gt; [slot]</code>\n"
-                "• <code>/model reset [role]</code>",
-                parse_mode=ParseMode.HTML,
-            )
-    except Exception as exc:
-        logger.error(f"Error handling /model command: {exc}", exc_info=True)
-        await update.message.reply_text(f"Error evaluating /model: {exc}")
 
 
 async def cmd_skills(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:

@@ -72,6 +72,12 @@ async def dispatch_cli_command(args: Any, main_mod: Any) -> None:
         elif cmd == "profile":
             res = await getattr(main_mod, "_cmd_profile")(args)
             exit_code = int(res) if isinstance(res, int) else 0
+        elif cmd == "models":
+            res = await getattr(main_mod, "_cmd_models")(args)
+            exit_code = int(res) if isinstance(res, int) else 0
+        elif cmd == "providers":
+            res = await getattr(main_mod, "_cmd_providers")(args)
+            exit_code = int(res) if isinstance(res, int) else 0
         elif cmd == "completion":
             from monika.interfaces.cli.completion import emit_completion_script
 

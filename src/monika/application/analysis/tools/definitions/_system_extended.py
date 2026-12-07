@@ -10,6 +10,14 @@ quant optimization, and interactive tool definitions.
 from __future__ import annotations
 
 from monika.application.analysis.tools.definitions.base import _tool
+from monika.application.analysis.tools.definitions._model_catalog import (
+    GROUND_AI_MODEL_TOOL,
+    INSPECT_AI_CATALOG_TOOL,
+    MANAGE_AI_PROVIDER_TOOL,
+    REGISTER_AI_MODEL_TOOL,
+    REMOVE_AI_MODEL_TOOL,
+    SYNC_PROVIDER_MODELS_TOOL,
+)
 
 RUN_ANALYTICAL_QUERY = _tool(
     name="run_analytical_query",
@@ -253,6 +261,11 @@ SWITCH_AGENT_MODEL_TOOL = _tool(
                 "Target task role or semantic alias: e.g. 'modelmu'/'chat' (updates chat_medium + chat_deep), "
                 "'agen fundamental' (stage1_fundamental), 'chat_fast', 'chat_medium', 'chat_deep', 'debate_judge'."
             ),
+        },
+        "slot": {
+            "type": "string",
+            "enum": ["primary", "fallback", "fallback_1", "fallback_2", "fallback_3", "fallback_4"],
+            "description": "Role slot to update (defaults to 'primary').",
         },
         "thinking": {
             "type": "string",
@@ -677,11 +690,16 @@ __all__ = [
     "GET_MT5_ORDER_HISTORY_TOOL",
     "GET_MT5_TERMINAL_INFO_TOOL",
     "GET_SERVER_TELEMETRY",
+    "GROUND_AI_MODEL_TOOL",
+    "INSPECT_AI_CATALOG_TOOL",
     "INSPECT_MONIKA_RUNTIME_TOOL",
     "LIST_SAVED_SCRIPTS",
+    "MANAGE_AI_PROVIDER_TOOL",
     "OPTIMIZE_STRATEGY_PARAMETERS_TOOL",
     "QUERY_DATABASE_SQL",
     "READ_SYSTEM_LOGS_TOOL",
+    "REGISTER_AI_MODEL_TOOL",
+    "REMOVE_AI_MODEL_TOOL",
     "RESTART_MT5_SERVICE_TOOL",
     "RUN_ANALYTICAL_QUERY",
     "RUN_MODEL_BENCHMARK_TOOL",
@@ -691,6 +709,7 @@ __all__ = [
     "RUN_WALK_FORWARD_OPTIMIZATION_TOOL",
     "SAVE_SCRIPT",
     "SWITCH_AGENT_MODEL_TOOL",
+    "SYNC_PROVIDER_MODELS_TOOL",
     "TERMINAL_TOOL",
     "TODO_WRITE",
     "UI_BRIDGE_TOOL",

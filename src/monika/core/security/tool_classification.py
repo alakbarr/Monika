@@ -183,6 +183,9 @@ PROTECTED_FINANCIAL_TOOLS: FrozenSet[str] = frozenset(
         "modify_paper_sl_tp",
         "update_config_parameter",
         "switch_agent_model",
+        "register_ai_model",
+        "remove_ai_model",
+        "manage_ai_provider",
         "restart_mt5_service",
     }
 )
@@ -204,6 +207,9 @@ HITL_TOOL_EXECUTION_ALLOWLIST: FrozenSet[str] = frozenset(
         "schedule_cron_job",
         "update_config_parameter",
         "switch_agent_model",
+        "register_ai_model",
+        "remove_ai_model",
+        "manage_ai_provider",
         "restart_mt5_service",
         "skill_manage",
         "run_system_doctor_check",
@@ -244,6 +250,9 @@ def classify_extended_hitl_tool(
         "restart_mt5_service",
         "update_config_parameter",
         "switch_agent_model",
+        "register_ai_model",
+        "remove_ai_model",
+        "manage_ai_provider",
     ):
         return "hitl_tool_execution", f"Protected admin/workspace action '{clean}'"
     if clean == "skill_manage":
@@ -320,6 +329,7 @@ AUDITED_PARALLEL_SAFE_READ_TOOLS: FrozenSet[str] = frozenset(
         "search_academic",
         "web_fetch",
         "search_social_sentiment",
+        "inspect_ai_catalog",
     }
 )
 
@@ -350,6 +360,7 @@ PLAN_MODE_READONLY_TOOLS: FrozenSet[str] = frozenset(
         "read_url",
         "fetch_web_page",
         "web_fetch",
+        "inspect_ai_catalog",
     }
 )
 
@@ -434,6 +445,9 @@ MUTATING_ACTIONS_MAP: Dict[str, str] = {
     "modify_paper_sl_tp": "modify_paper_sl_tp",
     "update_config_parameter": "update_config",
     "switch_agent_model": "switch_agent_model",
+    "register_ai_model": "register_ai_model",
+    "remove_ai_model": "remove_ai_model",
+    "manage_ai_provider": "manage_ai_provider",
     "restart_mt5_service": "restart_service",
 }
 

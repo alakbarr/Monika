@@ -22,6 +22,10 @@ _VERIFIABLE_STATE_TOOLS: frozenset[str] = frozenset(
         "manage_custom_indicator",
         "update_config_parameter",
         "switch_agent_model",
+        "register_ai_model",
+        "remove_ai_model",
+        "manage_ai_provider",
+        "sync_provider_models",
     }
 )
 

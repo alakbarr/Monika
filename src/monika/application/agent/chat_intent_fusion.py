@@ -87,6 +87,17 @@ INTENT_PRIMARY_TOOLS: Dict[str, tuple[str, ...]] = {
         "get_system_health",
         "run_system_doctor_check",
     ),
+    "model_catalog_management": (
+        "inspect_ai_catalog",
+        "ground_ai_model",
+        "web_search",
+        "read_url",
+        "sync_provider_models",
+        "register_ai_model",
+        "remove_ai_model",
+        "manage_ai_provider",
+        "switch_agent_model",
+    ),
     "autonomous_mission": (
         "start_autonomous_mission",
         "get_mission_status",
@@ -181,6 +192,10 @@ TRADING_SEMANTIC_BLOCKLIST: frozenset[str] = frozenset(ChatToolPolicy.DANGEROUS_
         "update_scratchpad",
         "update_config_parameter",
         "switch_agent_model",
+        "register_ai_model",
+        "remove_ai_model",
+        "manage_ai_provider",
+        "sync_provider_models",
         "backup_database",
         "restore_database",
         "reset_paper_trades",
@@ -208,6 +223,48 @@ def strip_internal_routing_wrappers(message: str) -> str:
     cleaned = re.sub(r"<recent_system_outbound[^>]*>[\s\S]*?</recent_system_outbound>\s*", "", cleaned)
     cleaned = re.sub(r"<replied_message_context[^>]*>[\s\S]*?</replied_message_context>\s*", "", cleaned)
     return cleaned.strip()
+
+
+def _build_model_catalog_anchor_list(q_clean: str) -> List[str]:
+    """Order UDMC catalog, discovery, web grounding, and HITL mutation tools by query intent."""
+    anchors = ["inspect_ai_catalog", "ground_ai_model", "web_search", "read_url"]
+    q_low = q_clean.lower()
+    if any(w in q_low for w in ("hapus", "remove", "delete", "deprecate", "usang")):
+        tail = [
+            "remove_ai_model",
+            "switch_agent_model",
+            "register_ai_model",
+            "manage_ai_provider",
+            "sync_provider_models",
+        ]
+    elif any(
+        w in q_low
+        for w in ("provider", "router", "harness", "openrouter", "9router", "ninerouter", "opencode", "antigravity")
+    ):
+        tail = [
+            "manage_ai_provider",
+            "sync_provider_models",
+            "register_ai_model",
+            "switch_agent_model",
+            "remove_ai_model",
+        ]
+    elif any(w in q_low for w in ("ganti", "switch", "ubah", "role", "fallback", "primary")):
+        tail = [
+            "switch_agent_model",
+            "register_ai_model",
+            "sync_provider_models",
+            "manage_ai_provider",
+            "remove_ai_model",
+        ]
+    else:
+        tail = [
+            "register_ai_model",
+            "sync_provider_models",
+            "manage_ai_provider",
+            "switch_agent_model",
+            "remove_ai_model",
+        ]
+    return [*anchors, *tail]
 
 
 def _extract_mission_strategy_mt5_anchors(q_clean: str) -> List[str]:
@@ -292,6 +349,10 @@ def _extract_mission_strategy_mt5_anchors(q_clean: str) -> List[str]:
             )
         ):
             anchors.extend(["run_strategy_backtest", "list_custom_strategies"])
+    if ChatToolPolicy.MODEL_CATALOG_PATTERNS.search(q_clean):
+        for t_cat in _build_model_catalog_anchor_list(q_clean):
+            if t_cat not in anchors:
+                anchors.append(t_cat)
     if re.search(
         r"\b(ganti\s+tema|ubah\s+tema|dark\s*mode|light\s*mode|theme|buka\s+tab|open\s+tab|navigate\s+tab|ganti\s+model|ubah\s+risk|risk\s+per\s+trade|update_config)\b",
         q_clean,
@@ -603,6 +664,9 @@ def extract_interleaved_entity_anchors(q_clean: str) -> List[str]:
     mission_mt5_b = _extract_mission_strategy_mt5_anchors(q_clean)
     if mission_mt5_b:
         buckets.insert(0, mission_mt5_b)
+
+    if ChatToolPolicy.MODEL_CATALOG_PATTERNS.search(q_clean):
+        buckets.insert(0, _build_model_catalog_anchor_list(q_clean))
 
     if ChatToolPolicy.DATABASE_PATTERNS.search(q_clean):
         _push(["query_database_sql", "read_database_records", "inspect_database_schema"])

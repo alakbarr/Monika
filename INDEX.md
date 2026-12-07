@@ -6857,6 +6857,7 @@
     - `async reject_action(action_id: str) -> str` - *Menghapus usulan aksi setelah user menolak.*
 - **Top-Level Functions**:
   - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via AgentChatStorePort.
+  - `format_model_catalog_hitl_description(tool_name: str, tool_args: Any) -> str`: Build a bounded (<3500 char) Security & Economics Diff block for HITL approval UI/Telegram.
 
 #### `base.py` - *Shared logging, constants, and typing infrastructure for ChatAgent mixins.*
 - **Path**: [`src/monika/application/agent/chat/base.py`](src/monika/application/agent/chat/base.py)
@@ -20218,6 +20219,7 @@
     - `export_profile(name: str, export_zip_path: str) -> str` - *Exports profile directory to a zip archive (excluding secrets by default).*
     - `import_profile(zip_path: str, new_name: Optional[str]) -> str` - *Imports profile from a zip archive with Zip Slip path traversal protection.*
     - `get_settings_path_for_active() -> Optional[str]` - *Returns the settings.yaml path for the active profile (or None for default).*
+    - `get_models_catalog_path_for_active() -> Optional[str]` - *Returns the isolated models.yaml path for active profile (or None for default).*
     - `get_env_path_for_active() -> Optional[str]` - *Returns the isolated .env path for the active profile (or None for default).*
     - `get_data_dir_for_active() -> str` - *Returns the isolated data directory path for active profile.*
 
@@ -20867,6 +20869,22 @@
 
 #### `__init__.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/__init__.py`](src/monika/interfaces/dashboard/routes/__init__.py)
+
+#### `_config_models_ops.py`
+- **Path**: [`src/monika/interfaces/dashboard/routes/_config_models_ops.py`](src/monika/interfaces/dashboard/routes/_config_models_ops.py)
+- **Top-Level Functions**:
+  - `read_raw_yaml_sync(settings_path: Path) -> Dict[str, Any]`
+  - `extract_referenced_models(role_cfg: Any) -> set[str]`
+  - `build_model_usage_index(task_roles: Dict[str, Any]) -> Dict[str, List[str]]`
+  - `build_provider_usage_index(models: Mapping[str, ModelSpec], model_usage: Mapping[str, List[str]]) -> Dict[str, List[str]]`
+  - `store_for_settings_path(settings_path: Path) -> ModelCatalogStore`
+  - `model_entry_from_spec(spec: ModelSpec, usage_index: Mapping[str, List[str]]) -> ModelCatalogEntryItem`
+  - `provider_item_from_dict(row: Mapping[str, Any], provider_usage: Mapping[str, List[str]]) -> ProviderSpecItem`
+  - `build_model_spec_from_request(payload: CustomModelCreateRequest | ModelUpdateRequest) -> ModelSpec`
+  - `build_model_spec_from_discovered(entry: DiscoveredModelEntry) -> ModelSpec`
+  - `build_provider_spec_payload(provider_id: str, payload: ProviderUpsertRequest) -> dict[str, Any]`
+  - `build_discovery_response(snap: ModelCatalogSnapshot) -> ModelDiscoveryResponse`
+  - `async execute_task_role_patch() -> Any`: Validate, atomically persist, hot-reload, and broadcast a single task-role patch.
 
 #### `agents.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/agents.py`](src/monika/interfaces/dashboard/routes/agents.py)
@@ -21885,7 +21903,6 @@
 #### `admin_plugins.py` - *Model Routing, Skills, Plugin Management, Memory Vault, Strategies, and Profile Controllers.*
 - **Path**: [`src/monika/interfaces/telegram/controllers/admin_plugins.py`](src/monika/interfaces/telegram/controllers/admin_plugins.py)
 - **Top-Level Functions**:
-  - `async cmd_model(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`: Interactive model routing inspection and hot-swapping (/model).
   - `async cmd_skills(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`
   - `async cmd_plugins(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`
   - `async cmd_plugin_catalog(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`

@@ -131,6 +131,7 @@ def parse_args(args_list: Optional[List[str]] = None) -> argparse.Namespace:
     subparsers = parser.add_subparsers(dest="command", help="Administrative subcommands")
 
     _load_sibling("parser_ops").register_ops_subparsers(subparsers, default_api_url)
+    _load_sibling("parser_models").register_models_subparsers(subparsers, default_api_url)
     _load_sibling("parser_analytics").register_analytics_subparsers(subparsers)
 
     try:

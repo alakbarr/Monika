@@ -515,6 +515,27 @@ CAPABILITY_PACKS: Tuple[CapabilityPack, ...] = (
         ),
     ),
     CapabilityPack(
+        pack_id="model_catalog_management",
+        domain="general",
+        description=(
+            "Inspecting, discovering, web-grounding, registering, updating, removing, and switching AI models "
+            "and providers/routers/harnesses (OpenRouter, 9Router, OpenCode, Antigravity, Gemini, OpenAI, Anthropic, "
+            "DeepSeek, Ollama) with live endpoint probing and HITL approval"
+        ),
+        tools=(
+            "inspect_ai_catalog",
+            "ground_ai_model",
+            "sync_provider_models",
+            "web_search",
+            "read_url",
+            "register_ai_model",
+            "remove_ai_model",
+            "manage_ai_provider",
+            "switch_agent_model",
+        ),
+        admin_only=True,
+    ),
+    CapabilityPack(
         pack_id="ui_control_and_config",
         domain="general",
         description=(

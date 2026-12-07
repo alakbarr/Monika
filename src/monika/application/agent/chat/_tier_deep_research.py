@@ -113,6 +113,9 @@ async def run_tier_deep_research(
             "propose_action",
             "update_config_parameter",
             "switch_agent_model",
+            "register_ai_model",
+            "remove_ai_model",
+            "manage_ai_provider",
             "restart_mt5_service",
             "close_positions_batch",
             "set_trailing_stop",
@@ -145,7 +148,14 @@ async def run_tier_deep_research(
             )
             if n in all_mapped and n not in routed_names
         ]
-        all_tools = sorted(list(domain_routed) + readonly_extras, key=lambda t: str(t.get("name", "")))
+        all_tools = sorted(
+            (
+                t
+                for t in list(domain_routed) + readonly_extras
+                if t.get("name") not in _READONLY_EXCLUDED_SUBAGENT_TOOLS
+            ),
+            key=lambda t: str(t.get("name", "")),
+        )
 
     async def _notify_progress(text: str) -> None:
         if status_callback:
