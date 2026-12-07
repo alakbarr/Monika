@@ -16,7 +16,9 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from monika.core.config.file_lock import config_file_lock
 from monika.core.container import ServiceContainer
+from monika.core.models.store import ModelCatalogStore
 from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
 from monika.interfaces.dashboard.routes.common import (
     _get_settings_path as default_get_settings_path,
@@ -29,7 +31,6 @@ from monika.interfaces.dashboard.routes.common import (
     resolve_dashboard_container,
 )
 from monika.interfaces.dashboard.routes.config_profiles import (
-    _SETTINGS_FILE_LOCK,
     StrategyProfileSelectRequest,
     StrategyToggleRequest,
     _read_text_sync,
@@ -252,7 +253,7 @@ async def update_config_settings(
         "settings": resolve_container_dependency(eff_container, "settings", get_dashboard_dependency),
     }
     try:
-        async with _SETTINGS_FILE_LOCK:
+        async with config_file_lock(Path(settings_path).parent):
             res = await ConfigManagementService.update_settings(
                 settings_path=settings_path,
                 incoming_settings=payload.settings,
@@ -287,6 +288,7 @@ async def update_config_settings(
     )
 
     merged_after = res.get("merged_settings")
+    ModelCatalogStore.get_instance().bump_settings_version()
     if isinstance(merged_after, dict):
         refresh_active_chat_agents_settings(merged_after)
     await broadcast_live_event(

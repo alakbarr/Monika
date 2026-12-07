@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from monika.application.scheduler.macro_brief_scheduler import MacroBriefScheduler
     from monika.application.scheduler.macro_data_scheduler import MacroDataScheduler
     from monika.application.scheduler.market_data_scheduler import MarketDataScheduler
+    from monika.application.scheduler.model_sync_scheduler import ModelSyncScheduler
     from monika.application.scheduler.news_watcher import NewsWatcher
     from monika.application.scheduler.order_reconciler import OrderReconciler
     from monika.application.scheduler.position_exit_reviewer import PositionExitReviewer
@@ -72,6 +73,7 @@ class AgentBuilderComponent:
     position_supervisor: Optional[PositionSupervisor]
     digest_slice_scheduler: Optional[DigestSliceScheduler]
     macro_brief_scheduler: Optional[MacroBriefScheduler]
+    model_sync_scheduler: Optional[ModelSyncScheduler]
     cycle_scheduler: Optional[GraphCycleScheduler]
     turn_lease_manager: Optional[Any]
     news_watcher: Optional[NewsWatcher]
@@ -348,12 +350,14 @@ class AgentBuilderComponent:
 
         from monika.application.scheduler.digest_slice_scheduler import DigestSliceScheduler
         from monika.application.scheduler.macro_brief_scheduler import MacroBriefScheduler
+        from monika.application.scheduler.model_sync_scheduler import ModelSyncScheduler
 
         self.digest_slice_scheduler = DigestSliceScheduler(self.settings)
         self.macro_brief_scheduler = MacroBriefScheduler(
             self.settings,
             fundamental_stage=self.fundamental_stage,
         )
+        self.model_sync_scheduler = ModelSyncScheduler(self.settings)
 
         self.cycle_scheduler = GraphCycleScheduler(
             self.settings,

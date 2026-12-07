@@ -75,6 +75,13 @@ from monika.domain.ports.mission_store_port import (
     MissionWaveRecord,
     compute_goal_hash,
 )
+from monika.domain.ports.model_discovery_port import (
+    DiscoveredModelEntry,
+    DiscoveryStatus,
+    ModelDiscoveryPort,
+    ModelProbeResult,
+    ProviderDiscoveryResult,
+)
 from monika.domain.ports.model_provider_port import (
     ModelCapabilitySpec,
     ModelProviderGatewayPort,
@@ -320,6 +327,8 @@ __all__ = [
     "CustomIndicatorStorePort",
     "DatabaseHealthStatus",
     "DatabaseMaintenancePort",
+    "DiscoveredModelEntry",
+    "DiscoveryStatus",
     "EmbeddingVector",
     "EventStorePort",
     "FeedCircuitSnapshot",
@@ -344,7 +353,10 @@ __all__ = [
     "RECOVERABLE_MISSION_STATUSES",
     "compute_goal_hash",
     "ModelCapabilitySpec",
+    "ModelDiscoveryPort",
+    "ModelProbeResult",
     "ModelProviderGatewayPort",
+    "ProviderDiscoveryResult",
     "MonikaApiGatewayPort",
     "ApiInvocationResult",
     "NeuralForecastSummary",

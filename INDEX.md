@@ -15,6 +15,7 @@
 - [`src/monika/core/errors`](#folder-srcmonikacoreerrors)
 - [`src/monika/core/errors/taxonomy`](#folder-srcmonikacoreerrorstaxonomy)
 - [`src/monika/core/llm`](#folder-srcmonikacorellm)
+- [`src/monika/core/models`](#folder-srcmonikacoremodels)
 - [`src/monika/core/native`](#folder-srcmonikacorenative)
 - [`src/monika/core/primitives`](#folder-srcmonikacoreprimitives)
 - [`src/monika/core/risk`](#folder-srcmonikacorerisk)
@@ -558,6 +559,16 @@
     - `is_configured(env_path: Optional[str]) -> bool` - *Checks if essential runtime credentials are present.*
     - `get_masked_key_statuses(keys: Iterable[str], env_path: Optional[str]) -> Dict[str, Dict[str, Any]]` - *Return safe presence and masked-preview metadata for allowed env keys without exposing secrets.*
 
+#### `file_lock.py` - *Unified re-entrant sync/async/cross-process advisory lock for configuration YAML files.*
+- **Path**: [`src/monika/core/config/file_lock.py`](src/monika/core/config/file_lock.py)
+- **Classes**:
+  - `class ConfigFileLock`: Dual sync/async re-entrant cross-process lock bound to a configuration directory.
+    - `__init__(config_dir: Path | str | None) -> None`
+    - `sync_lock() -> Iterator[None]` - *Acquire exclusive lock synchronously (safe for nested calls and `asyncio.to_thread` handoff).*
+    - `async async_lock() -> AsyncIterator[None]` - *Acquire exclusive lock asynchronously with same-task re-entrancy and child-task isolation.*
+- **Top-Level Functions**:
+  - `config_file_lock(config_dir: Path | str | None) -> ConfigFileLock`: Create a unified re-entrant config file lock for the target config directory.
+
 #### `hot_reload.py`
 - **Path**: [`src/monika/core/config/hot_reload.py`](src/monika/core/config/hot_reload.py)
 - **Classes**:
@@ -851,6 +862,84 @@
   - `get_universal_execution_discipline(domain_profile: str) -> str`: Returns the standardized execution discipline XML block for the requested domain profile.
   - `get_universal_anti_slop_and_effort_rubric() -> str`: Returns the universal effort, completeness, and anti-slop rubric block.
   - `get_model_discipline(model_name: str | None, domain_profile: str) -> str`: Returns targeted operational guidance based on model family traits and active domain profile.
+
+### Folder: `src/monika/core/models` <a id="folder-srcmonikacoremodels"></a>
+
+#### `__init__.py` - *Core Unified Dynamic Model & Provider Catalog (UDMC).*
+- **Path**: [`src/monika/core/models/__init__.py`](src/monika/core/models/__init__.py)
+
+#### `resolver.py` - *Canonical pure-logic resolver over `ModelCatalogSnapshot` for prefixes, aliases, routes,*
+- **Path**: [`src/monika/core/models/resolver.py`](src/monika/core/models/resolver.py)
+- **Classes**:
+  - `class ResolvedModelRoute`: Resolved runtime execution route for a `(model_id, provider)` pair.
+- **Top-Level Functions**:
+  - `split_provider_prefix(model_name: str, snapshot: Optional[ModelCatalogSnapshot]) -> tuple[Optional[str], str]`: Split an explicit provider/profile prefix from a model reference using catalog prefixes.
+  - `resolve_model_entry(model_name: Optional[str], snapshot: Optional[ModelCatalogSnapshot]) -> tuple[str, Optional[ModelSpec]]`: Resolve a raw model identifier or alias against the catalog snapshot.
+  - `infer_opencode_dialect(wire_model: str) -> OpenCodeDialect`: Fallback dialect rule for newly discovered/uncataloged OpenCode wire models.
+  - `resolve_wire_model(provider_id: str, model_id: str, snapshot: Optional[ModelCatalogSnapshot]) -> str`: Resolve provider-specific upstream wire model name cleanly across 39+ overlapping aliases.
+  - `resolve_effective_base_url(provider_spec: Optional[ProviderSpec], model_spec: Optional[ModelSpec]) -> Optional[str]`: Resolve effective base_url respecting safe env override (`base_url_env`), model override, then provider.
+  - `resolve_route(model_name: str, snapshot: Optional[ModelCatalogSnapshot]) -> ResolvedModelRoute`: Resolve full execution route, enforcing provider/model enabled invariants fail-closed.
+  - `is_model_compatible_with_provider(model_name: str, provider_id: str, snapshot: Optional[ModelCatalogSnapshot]) -> bool`: Determine whether `model_name` can legally route through `provider_id` using catalog data.
+  - `get_capabilities(model_name: Optional[str], snapshot: Optional[ModelCatalogSnapshot]) -> CapabilitiesSpec`: Return catalog CapabilitiesSpec or fail-closed conservative `DEFAULT_SAFE_CAPABILITIES`.
+  - `resolve_effective_context_window(model_name: Optional[str], snapshot: Optional[ModelCatalogSnapshot]) -> int`: Resolve context window: proxy limit -> model spec -> provider default -> fail-closed 32768.
+  - `resolve_effective_max_tokens(model_name: Optional[str], snapshot: Optional[ModelCatalogSnapshot]) -> int`: Resolve output token ceiling clamping requested/thinking budget safely against catalog ceiling.
+  - `resolve_pricing(model_name: Optional[str], snapshot: Optional[ModelCatalogSnapshot]) -> PricingSpec`: Return catalog PricingSpec for a model (defaults fail-closed to non-free per-token $0 unknown).
+  - `is_model_paid(model_name: Optional[str], provider: Optional[str], is_direct_free_tier: Optional[bool]) -> bool`: Determine whether invoking `model_name` incurs marginal USD cost.
+  - `resolve_reasoning_config(model_name: Optional[str], snapshot: Optional[ModelCatalogSnapshot]) -> ReasoningSpec`: Return declarative reasoning capability specification.
+  - `resolve_rate_limits(model_name: Optional[str], snapshot: Optional[ModelCatalogSnapshot]) -> RateLimitSpec`: Return model-level rate limits from catalog snapshot.
+  - `resolve_cache_config(model_name: Optional[str], snapshot: Optional[ModelCatalogSnapshot]) -> tuple[bool, str, Optional[int], bool]`: Return `(supports_caching, prompt_cache_strategy, min_cache_tokens, is_zero_roi_free)`.
+  - `query_models_by_tags(tags: set[str] | tuple[str, ...] | list[str], snapshot: Optional[ModelCatalogSnapshot]) -> list[ModelSpec]`: Query active catalog models containing ALL requested tags.
+  - `build_router_matrix(snapshot: Optional[ModelCatalogSnapshot]) -> dict[str, list[str]]`: Build deterministic tier -> active model list matrix purely from catalog tags.
+
+#### `schema.py` - *Strict Pydantic v2 schemas and fail-closed security validators for the*
+- **Path**: [`src/monika/core/models/schema.py`](src/monika/core/models/schema.py)
+- **Classes**:
+  - `class StreamingConfigSpec(BaseModel)`
+  - `class ProviderTransportRateLimits(BaseModel)`
+  - `class DiscoveryConfigSpec(BaseModel)`
+  - `class AntigravityProfileSpec(BaseModel)`
+  - `class ProviderSpec(BaseModel)`
+  - `class CapabilitiesSpec(BaseModel)`
+  - `class ReasoningSpec(BaseModel)`
+  - `class PricingTierSpec(BaseModel)`
+  - `class PricingSpec(BaseModel)`
+  - `class RateLimitSpec(BaseModel)`
+  - `class ModelSpec(BaseModel)`
+  - `class ModelCatalogDocument(BaseModel)`
+  - `class DiscoveredModelEntry(BaseModel)`
+  - `class ProviderDiscoveryRecord(BaseModel)`
+  - `class DiscoveredCatalogDocument(BaseModel)`
+- **Top-Level Functions**:
+  - `validate_llm_api_key_env(value: Optional[str]) -> Optional[str]`: Enforce strict LLM-only environment variable naming to prevent secret exfiltration.
+  - `validate_base_url_env(value: Optional[str]) -> Optional[str]`: Validate optional environment variable name overriding a provider base_url.
+  - `validate_provider_url_syntax(url: str) -> str`: Offline SSRF URL syntax guard supporting dual-mode Admin local endpoints and strict LLM lockdown.
+  - `validate_safe_headers_and_body(headers: dict[str, str], body: dict[str, object]) -> None`: Block header/auth smuggling and `${VAR}` secret template injection.
+  - `normalize_rate_per_1m(value: Union[float, int, str, Decimal]) -> float`: Validate and round a per-1M USD rate cleanly using Decimal (rejecting NaN/Inf/negative).
+  - `validate_provider_for_caller(spec: ProviderSpec) -> ProviderSpec`: Enforce caller privilege boundary (AI tools cannot enable or register local/LAN endpoints).
+  - `validate_model_for_caller(spec: ModelSpec, provider_spec: ProviderSpec) -> ModelSpec`: Enforce caller privilege boundary on model overrides before persisting.
+
+#### `store.py` - *Reactive, versioned in-memory snapshot store for Unified Dynamic Model & Provider Catalog.*
+- **Path**: [`src/monika/core/models/store.py`](src/monika/core/models/store.py)
+- **Classes**:
+  - `class ModelCatalogLoadError(RuntimeError)`: Raised when active model catalog is corrupt on cold boot with no recoverable LKG backup.
+  - `class ModelCatalogSnapshot`: Immutable, indexed view of active providers/models, discovery cache, and versions.
+  - `class ModelCatalogStore`: Thread-safe reactive snapshot store for `models.yaml` and `discovered_catalog.json`.
+    - `__init__() -> None`
+    - `get_instance() -> ModelCatalogStore` - *Return the container-scoped ModelCatalogStore singleton.*
+    - `resolve_active_path() -> Path`
+    - `resolve_seed_path() -> Path`
+    - `resolve_discovery_path() -> Path`
+    - `configure_paths() -> None` - *Override resolved paths (primarily for isolated integration tests) and invalidate snapshot.*
+    - `clear_path_overrides() -> None` - *Clear explicit path overrides and reset cached snapshot.*
+    - `subscribe(topic: CatalogTopic, callback: CatalogListener) -> None` - *Subscribe callback to `'active'`, `'discovery'`, `'settings'`, or `'all'` notifications.*
+    - `unsubscribe(topic: CatalogTopic, callback: CatalogListener) -> None` - *Remove previously registered listener from a topic.*
+    - `get_snapshot() -> ModelCatalogSnapshot` - *Return current immutable catalog snapshot, refreshing automatically if files changed.*
+    - `reload_active() -> ModelCatalogSnapshot` - *Force reload of active `models.yaml` and notify `'active'` subscribers if content changed.*
+    - `reload_discovery() -> ModelCatalogSnapshot` - *Reload `discovered_catalog.json` and notify `'discovery'` subscribers only.*
+    - `bump_settings_version() -> ModelCatalogSnapshot` - *Increment `settings_version` (when task_roles change) and notify `'settings'`/`'all'` subscribers.*
+- **Top-Level Functions**:
+  - `save_models_good_backup(path: Path) -> None`: Atomically write `<models_path>.good` after validated mutations.
+  - `build_catalog_indexes(doc: ModelCatalogDocument) -> tuple[dict[str, ProviderSpec], dict[str, ModelSpec], dict[str, str], dict[tuple[str, str], str], dict[tuple[str, str], str], dict[str, str]]`: Construct provider, model, provider-scoped wire/canonical, and global alias indexes.
 
 ### Folder: `src/monika/core/native` <a id="folder-srcmonikacorenative"></a>
 
@@ -16912,6 +17001,12 @@
 - **Top-Level Functions**:
   - `upgrade() -> None`: Create custom_indicators table and indexes idempotently.
   - `downgrade() -> None`: Drop custom_indicators indexes and table idempotently.
+
+#### `0009_widen_model_provider_columns.py` - *Widen model and provider columns across token_usage_log, backtest_trade, and llm_benchmark_result.*
+- **Path**: [`src/monika/infrastructure/database/migrations/versions/0009_widen_model_provider_columns.py`](src/monika/infrastructure/database/migrations/versions/0009_widen_model_provider_columns.py)
+- **Top-Level Functions**:
+  - `upgrade() -> None`: Widen model and provider columns idempotently for long router/harness IDs.
+  - `downgrade() -> None`: Revert widened model/provider columns back to v0008 widths idempotently.
 
 ### Folder: `src/monika/infrastructure/database/repositories` <a id="folder-srcmonikainfrastructuredatabaserepositories"></a>
 

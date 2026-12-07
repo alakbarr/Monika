@@ -19,6 +19,7 @@ from monika.infrastructure.adapters.broker_gateway_adapter import (
 )
 from monika.infrastructure.adapters.llm_runtime_adapter import InfrastructureLlmRuntimeAdapter
 from monika.infrastructure.adapters.market_data_feed_adapter import InfrastructureMarketDataFeedAdapter
+from monika.infrastructure.adapters.model_discovery_adapter import InfrastructureModelDiscoveryAdapter
 from monika.infrastructure.adapters.model_provider_adapter import InfrastructureModelProviderAdapter
 from monika.infrastructure.adapters.notification_adapter import InfrastructureNotificationAdapter
 from monika.infrastructure.adapters.persistence_adapter import (
@@ -40,6 +41,7 @@ __all__ = [
     "InfrastructureBrokerHealthAdapter",
     "InfrastructureLlmRuntimeAdapter",
     "InfrastructureMarketDataFeedAdapter",
+    "InfrastructureModelDiscoveryAdapter",
     "InfrastructureModelProviderAdapter",
     "InfrastructureNotificationAdapter",
     "InfrastructureOrderFlowAdapter",

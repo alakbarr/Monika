@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from monika.application.scheduler.macro_brief_scheduler import MacroBriefScheduler
     from monika.application.scheduler.macro_data_scheduler import MacroDataScheduler
     from monika.application.scheduler.market_data_scheduler import MarketDataScheduler
+    from monika.application.scheduler.model_sync_scheduler import ModelSyncScheduler
     from monika.application.scheduler.news_watcher import NewsWatcher
     from monika.application.scheduler.order_reconciler import OrderReconciler
     from monika.application.scheduler.position_exit_reviewer import PositionExitReviewer
@@ -59,6 +60,7 @@ class TradingAgent(AgentBuilderComponent, AgentRecoveryComponent, AgentMonitorsC
     ea_watchdog: Optional[Any]
     market_data_scheduler: Optional[MarketDataScheduler]
     macro_data_scheduler: Optional[MacroDataScheduler]
+    model_sync_scheduler: Optional[ModelSyncScheduler]
     edge_strategy_runner: Optional[EdgeStrategyRunner]
     position_exit_reviewer: Optional[PositionExitReviewer]
     position_guardian: Optional[PositionGuardian]
@@ -123,6 +125,7 @@ class TradingAgent(AgentBuilderComponent, AgentRecoveryComponent, AgentMonitorsC
         self.execution_service = None
         self.cycle_scheduler = None
         self.macro_brief_scheduler = None
+        self.model_sync_scheduler = None
         self.news_watcher = None
         self.digest_slice_scheduler = None
         self.trigger_checker = None

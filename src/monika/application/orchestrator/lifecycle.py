@@ -41,6 +41,7 @@ if TYPE_CHECKING:
     from monika.application.scheduler.macro_brief_scheduler import MacroBriefScheduler
     from monika.application.scheduler.macro_data_scheduler import MacroDataScheduler
     from monika.application.scheduler.market_data_scheduler import MarketDataScheduler
+    from monika.application.scheduler.model_sync_scheduler import ModelSyncScheduler
     from monika.application.scheduler.news_watcher import NewsWatcher
     from monika.application.scheduler.order_reconciler import OrderReconciler
     from monika.application.scheduler.position_exit_reviewer import PositionExitReviewer
@@ -90,6 +91,7 @@ class AgentLifecycleComponent:
     position_supervisor: Optional[PositionSupervisor]
     digest_slice_scheduler: Optional[DigestSliceScheduler]
     macro_brief_scheduler: Optional[MacroBriefScheduler]
+    model_sync_scheduler: Optional[ModelSyncScheduler]
     cycle_scheduler: Optional[GraphCycleScheduler]
     turn_lease_manager: Optional[Any]
     news_watcher: Optional[NewsWatcher]
@@ -401,32 +403,27 @@ class AgentLifecycleComponent:
             except Exception as e:
                 logger.warning(f"GuardianSupervisor start note: {e}")
 
-        if self.market_data_scheduler and hasattr(self.market_data_scheduler, "start"):
-            _launch_task("MarketDataScheduler", self.market_data_scheduler.start, "market_data_scheduler")
-        if self.macro_data_scheduler and hasattr(self.macro_data_scheduler, "start"):
-            _launch_task("MacroDataScheduler", self.macro_data_scheduler.start, "macro_data_scheduler")
-        if self.edge_strategy_runner and hasattr(self.edge_strategy_runner, "start"):
-            _launch_task("EdgeStrategyRunner", self.edge_strategy_runner.start, "edge_strategy_runner")
+        for attr_name, label, task_key in (
+            ("market_data_scheduler", "MarketDataScheduler", "market_data_scheduler"),
+            ("macro_data_scheduler", "MacroDataScheduler", "macro_data_scheduler"),
+            ("edge_strategy_runner", "EdgeStrategyRunner", "edge_strategy_runner"),
+            ("cycle_scheduler", "CycleScheduler", "cycle_scheduler"),
+            ("news_watcher", "NewsWatcher", "news_watcher"),
+            ("digest_slice_scheduler", "DigestSliceScheduler", "digest_slice_scheduler"),
+            ("macro_brief_scheduler", "MacroBriefScheduler", "macro_brief_scheduler"),
+            ("model_sync_scheduler", "ModelSyncScheduler", "model_sync_scheduler"),
+            ("active_calendar_poller", "ActiveCalendarPoller", "active_calendar_poller"),
+            ("post_release_analyzer", "PostReleaseAnalyzer", "post_release_analyzer"),
+            ("trigger_checker", "TriggerChecker", "trigger_checker"),
+            ("position_exit_reviewer", "PositionExitReviewer", "position_exit_reviewer"),
+        ):
+            comp = getattr(self, attr_name, None)
+            if comp and hasattr(comp, "start"):
+                _launch_task(label, comp.start, task_key)
         if self.cycle_scheduler:
-            _launch_task("CycleScheduler", self.cycle_scheduler.start, "cycle_scheduler")
             _launch_task(
                 "DailyReportScheduler", self.cycle_scheduler.run_scheduled_reports_loop, "daily_report_scheduler"
             )
-            # SessionTrigger loop disabled: trading sessions are governed by scheduled LangGraph full cycles
-        if self.news_watcher:
-            _launch_task("NewsWatcher", self.news_watcher.start, "news_watcher")
-        if self.digest_slice_scheduler and hasattr(self.digest_slice_scheduler, "start"):
-            _launch_task("DigestSliceScheduler", self.digest_slice_scheduler.start, "digest_slice_scheduler")
-        if self.macro_brief_scheduler and hasattr(self.macro_brief_scheduler, "start"):
-            _launch_task("MacroBriefScheduler", self.macro_brief_scheduler.start, "macro_brief_scheduler")
-        if self.active_calendar_poller:
-            _launch_task("ActiveCalendarPoller", self.active_calendar_poller.start, "active_calendar_poller")
-        if self.post_release_analyzer and hasattr(self.post_release_analyzer, "start"):
-            _launch_task("PostReleaseAnalyzer", self.post_release_analyzer.start, "post_release_analyzer")
-        if self.trigger_checker:
-            _launch_task("TriggerChecker", self.trigger_checker.start, "trigger_checker")
-        if self.position_exit_reviewer:
-            _launch_task("PositionExitReviewer", self.position_exit_reviewer.start, "position_exit_reviewer")
         if self.heartbeat_mgr:
             _launch_task("Heartbeat", self.heartbeat_mgr.run_forever, "heartbeat")
         if self.ea_watchdog:
@@ -595,6 +592,7 @@ class AgentLifecycleComponent:
             (self.news_watcher, "NewsWatcher"),
             (self.digest_slice_scheduler, "DigestSliceScheduler"),
             (getattr(self, "macro_brief_scheduler", None), "MacroBriefScheduler"),
+            (getattr(self, "model_sync_scheduler", None), "ModelSyncScheduler"),
             (self.active_calendar_poller, "ActiveCalendarPoller"),
             (self.trigger_checker, "TriggerChecker"),
             (self.heartbeat_mgr, "HeartbeatManager"),

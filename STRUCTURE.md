@@ -1012,6 +1012,7 @@ Monika/
 │       │   │   ├── config_manager.py
 │       │   │   ├── custom_strategy_profiles.py
 │       │   │   ├── env_file_manager.py
+│       │   │   ├── file_lock.py
 │       │   │   ├── hot_reload.py
 │       │   │   ├── key_validator.py
 │       │   │   ├── migrations.py
@@ -1046,6 +1047,11 @@ Monika/
 │       │   │   ├── data_dedup.py
 │       │   │   ├── json_parsing.py
 │       │   │   └── prompt_disciplines.py
+│       │   ├── models/
+│       │   │   ├── __init__.py
+│       │   │   ├── resolver.py
+│       │   │   ├── schema.py
+│       │   │   └── store.py
 │       │   ├── native/
 │       │   │   ├── monika_core_rs/
 │       │   │   │   ├── .cargo/
@@ -1882,6 +1888,7 @@ Monika/
 │       │   │   │   │   ├── 0006_chart_drawings_and_pending_orders.py
 │       │   │   │   │   ├── 0007_custom_strategies.py
 │       │   │   │   │   ├── 0008_custom_indicators.py
+│       │   │   │   │   ├── 0009_widen_model_provider_columns.py
 │       │   │   │   │   └── __init__.py
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── env.py
@@ -3604,6 +3611,7 @@ Monika/
 │   │   │   │   ├── test_config_settings_full_coverage.py
 │   │   │   │   ├── test_custom_profiles_and_runtime_bridge.py
 │   │   │   │   ├── test_env_file_manager.py
+│   │   │   │   ├── test_file_lock.py
 │   │   │   │   ├── test_hybrid_core_primitives.py
 │   │   │   │   ├── test_key_validator.py
 │   │   │   │   ├── test_migrations.py
@@ -3630,6 +3638,9 @@ Monika/
 │   │   │   │   └── test_mt5_priority_queue.py
 │   │   │   ├── llm/
 │   │   │   │   └── test_llm_full_coverage.py
+│   │   │   ├── models/
+│   │   │   │   ├── test_core_models_schema.py
+│   │   │   │   └── test_core_models_store_and_resolver.py
 │   │   │   ├── native/
 │   │   │   │   └── test_rust_native_bridge.py
 │   │   │   ├── paths/
@@ -3920,6 +3931,7 @@ Monika/
 │   │   │   │   ├── test_main.py
 │   │   │   │   ├── test_memory_and_cleanup.py
 │   │   │   │   ├── test_memory_skills_and_traps.py
+│   │   │   │   ├── test_migration_0009_widen_model_columns.py
 │   │   │   │   ├── test_migration_0010_downgrade.py
 │   │   │   │   ├── test_mission_store_and_data_provisioner.py
 │   │   │   │   ├── test_models.py
@@ -4397,6 +4409,7 @@ Monika/
 │   ├── google_credentials.json.example
 │   ├── historical_macro_milestones.json
 │   ├── MACRO_REALITY.md
+│   ├── models.seed.yaml
 │   ├── plugin_catalog.yaml
 │   ├── settings.example.yaml
 │   ├── strategy_evidence_seed.json
@@ -4428,4 +4441,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 453 | **Total Tracked Files**: 3944
+**Total Tracked Directories**: 455 | **Total Tracked Files**: 3955

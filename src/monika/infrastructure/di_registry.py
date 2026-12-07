@@ -61,6 +61,7 @@ _PORT_FACTORY_SPECS: dict[str, tuple[str, str]] = {
     "market_data_feed_port": ("monika.infrastructure.adapters", "InfrastructureMarketDataFeedAdapter"),
     "notification_port": ("monika.infrastructure.adapters", "InfrastructureNotificationAdapter"),
     "model_provider_port": ("monika.infrastructure.adapters", "InfrastructureModelProviderAdapter"),
+    "model_discovery_port": ("monika.infrastructure.adapters", "InfrastructureModelDiscoveryAdapter"),
     "llm_runtime_port": ("monika.infrastructure.adapters", "InfrastructureLlmRuntimeAdapter"),
     "sandbox_storage_port": ("monika.infrastructure.adapters", "InfrastructureSandboxStorageAdapter"),
     "auth_mcp_port": ("monika.infrastructure.adapters", "InfrastructureAuthMcpAdapter"),

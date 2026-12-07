@@ -19,8 +19,10 @@ import yaml
 
 from monika.application.bootstrap import resolve_port
 from monika.application.services.cookie_vault_service import as_int, as_str_list, resolve_settings_ops
+from monika.application.services.model_catalog_service import ModelCatalogService
 from monika.core.config.atomic_writer import AtomicConfigWriter
 from monika.core.config.env_file_manager import EnvFileManager
+from monika.core.config.file_lock import config_file_lock
 from monika.core.config.schemas import McpServerConfig, TradingAgentConfig
 from monika.core.config.security import (
     MUTABLE_CREDENTIAL_ENV_KEYS,
@@ -28,12 +30,13 @@ from monika.core.config.security import (
     validate_env_mutation,
 )
 from monika.core.config.settings import load_settings
+from monika.core.models.store import ModelCatalogStore
 from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort
 from monika.domain.ports.settings_vault_port import SettingsRuntimeOpsPort
 
 logger = logging.getLogger("Monika.Application.SettingsVaultService")
 
-SETTINGS_VAULT_LOCK = asyncio.Lock()
+SETTINGS_VAULT_LOCK = config_file_lock()
 
 ALLOWED_MCP_EXECUTABLES: frozenset[str] = frozenset(
     {
@@ -161,19 +164,27 @@ class SettingsVaultService:
                 }
 
         provider_limits: Dict[str, Dict[str, Any]] = {}
+        catalog_doc = ModelCatalogStore.get_instance().get_snapshot().document
+        for pid, pspec in sorted(catalog_doc.providers.items()):
+            rl_dump = pspec.rate_limits.model_dump(mode="python", exclude_none=True) if pspec.rate_limits else {}
+            entry: Dict[str, Any] = {"provider": pid, "enabled": pspec.enabled}
+            for field in _PROVIDER_RATE_LIMIT_KEYS:
+                if field in rl_dump and rl_dump[field] is not None:
+                    entry[field] = rl_dump[field]
+            provider_limits[pid] = entry
         for p_name, raw_p in sorted(providers_cfg.items()):
             if not isinstance(raw_p, dict):
                 continue
             raw_rl = raw_p.get("rate_limits")
             rl: Dict[str, Any] = dict(raw_rl) if isinstance(raw_rl, dict) else {}
-            entry: Dict[str, Any] = {
-                "provider": str(p_name),
-                "enabled": bool(raw_p.get("enabled", True)),
-            }
+            pid = str(p_name).strip().lower()
+            entry = dict(provider_limits.get(pid) or {"provider": pid, "enabled": bool(raw_p.get("enabled", True))})
+            if "enabled" in raw_p and raw_p["enabled"] is not None:
+                entry["enabled"] = bool(raw_p["enabled"])
             for field in _PROVIDER_RATE_LIMIT_KEYS:
                 if field in rl and rl[field] is not None:
                     entry[field] = rl[field]
-            provider_limits[str(p_name)] = entry
+            provider_limits[pid] = entry
 
         return {
             "status": "success",
@@ -219,7 +230,7 @@ class SettingsVaultService:
         runtime_ops: Optional[SettingsRuntimeOpsPort] = None,
     ) -> tuple[Dict[str, Any], Dict[str, Any], bool]:
         target_path = Path(str(settings_path))
-        async with SETTINGS_VAULT_LOCK:
+        async with config_file_lock(target_path.parent):
             existing = await asyncio.to_thread(_read_yaml_dict, target_path)
             merged = copy.deepcopy(existing)
             cost_sec = merged.setdefault("cost_tracking", {})
@@ -256,6 +267,9 @@ class SettingsVaultService:
                     cost_sec[b_name] = cur_bucket
 
             if isinstance(patch.get("provider_rate_limits"), dict):
+                await ModelCatalogService.update_provider_rate_limits(
+                    patch["provider_rate_limits"], settings_path=target_path
+                )
                 providers_sec = llm_sec.setdefault("providers", {})
                 for prov_name, prov_patch in patch["provider_rate_limits"].items():
                     if not isinstance(prov_patch, dict):
@@ -272,6 +286,7 @@ class SettingsVaultService:
                     providers_sec[prov_name] = prov_entry
 
             updated = await asyncio.to_thread(_write_and_reload_yaml, target_path, merged)
+            ModelCatalogStore.get_instance().bump_settings_version()
             reloaded = bool(on_reloaded(updated)) if on_reloaded is not None else False
             op_store = resolve_port("service_operator_store", ServiceOperatorStorePort, explicit=operator_store)
             op_store.configure_llm_rate_limiters(updated)
@@ -443,7 +458,7 @@ class SettingsVaultService:
     ) -> tuple[Dict[str, Any], bool]:
         target_path = Path(str(settings_path))
         ops = cls._ops(runtime_ops)
-        async with SETTINGS_VAULT_LOCK:
+        async with config_file_lock(target_path.parent):
             existing = await asyncio.to_thread(_read_yaml_dict, target_path)
             merged = copy.deepcopy(existing)
             mcp_sec = merged.setdefault("mcp", {})
@@ -475,7 +490,7 @@ class SettingsVaultService:
             raise ValueError(f"Invalid MCP server name '{name}'.")
         target_path = Path(str(settings_path))
         ops = cls._ops(runtime_ops)
-        async with SETTINGS_VAULT_LOCK:
+        async with config_file_lock(target_path.parent):
             existing = await asyncio.to_thread(_read_yaml_dict, target_path)
             servers_sec = existing.get("mcp", {}).get("client", {}).get("servers", {})
             if not isinstance(servers_sec, dict) or clean_name not in servers_sec:
@@ -515,19 +530,31 @@ class SettingsVaultService:
     @classmethod
     def get_allowed_credential_keys(cls, settings: Optional[Mapping[str, Any]]) -> Dict[str, str]:
         allowed: Dict[str, str] = {key: _categorize_env_key(key) for key in sorted(MUTABLE_CREDENTIAL_ENV_KEYS)}
-        catalog = (settings or {}).get("llm", {}).get("model_catalog", {})
-        if isinstance(catalog, dict):
-            for entry in catalog.values():
+        candidate_keys: list[str] = []
+        catalog_doc = ModelCatalogStore.get_instance().get_snapshot().document
+        for pspec in catalog_doc.providers.values():
+            if pspec.api_key_env:
+                candidate_keys.append(pspec.api_key_env)
+            candidate_keys.extend(pspec.fallback_api_key_envs)
+        for mspec in catalog_doc.models.values():
+            if mspec.api_key_env:
+                candidate_keys.append(mspec.api_key_env)
+
+        legacy_catalog = (settings or {}).get("llm", {}).get("model_catalog", {})
+        if isinstance(legacy_catalog, dict):
+            for entry in legacy_catalog.values():
                 if not isinstance(entry, dict):
                     continue
                 api_env = str(entry.get("api_key_env") or "").strip()
-                if not api_env or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{1,127}", api_env):
-                    continue
-                try:
-                    validate_env_mutation(api_env)
-                except ValueError:
-                    continue
-                allowed.setdefault(api_env, "llm")
+                if api_env and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{1,127}", api_env):
+                    candidate_keys.append(api_env)
+
+        for api_env in candidate_keys:
+            try:
+                validate_env_mutation(api_env)
+            except ValueError:
+                continue
+            allowed.setdefault(api_env, "llm")
         return allowed
 
     @classmethod
