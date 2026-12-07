@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { EmptyState } from '../../ui/EmptyState';
 import { sounds } from '../../../lib/soundEffects';
-import type { AgentGroupItem, BenchmarkTaskItem } from '../../../types/openapi';
+import type { AgentGroupItem, BenchmarkTaskItem, ProviderSpecItem } from '../../../types/openapi';
 
 function groupCandidateModels(candidates: string[]): Record<string, string[]> {
   const groups: Record<string, string[]> = {};
@@ -13,18 +13,31 @@ function groupCandidateModels(candidates: string[]): Record<string, string[]> {
     else if (low.includes('claude')) group = 'Anthropic';
     else if (low.includes('deepseek')) group = 'DeepSeek';
     else if (low.includes('groq') || low.includes('qwen')) group = 'Groq / Fast';
+    else if (low.startsWith('opencode/') || low.includes('opencode')) group = 'OpenCode Harness';
+    else if (low.includes('/')) group = `Router (${m.split('/')[0]})`;
     if (!groups[group]) groups[group] = [];
     groups[group].push(m);
   }
   return groups;
 }
 
-const PROVIDER_ROUTERS = [
+const DEFAULT_PROVIDER_ROUTERS = [
   { id: 'direct', label: 'Direct Provider', desc: 'Direct native API (Gemini/OpenAI/Anthropic)' },
   { id: 'openrouter', label: 'OpenRouter', desc: 'Proxy router via OpenRouter.ai' },
   { id: '9router', label: '9Router', desc: 'Low-latency proxy gateway' },
   { id: 'groq', label: 'Groq Cloud', desc: 'Ultra-fast LPU inference' },
 ];
+
+function buildDynamicRouterOptions(dynamicProviders: ProviderSpecItem[]) {
+  const merged = [...DEFAULT_PROVIDER_ROUTERS];
+  const seen = new Set(merged.map((p) => p.id));
+  for (const dp of dynamicProviders) {
+    if (!dp.enabled || seen.has(dp.id) || (dp.kind !== 'router' && dp.kind !== 'harness' && dp.kind !== 'local')) continue;
+    seen.add(dp.id);
+    merged.push({ id: dp.id, label: dp.display_name, desc: `${dp.kind} (${dp.protocol})` });
+  }
+  return merged;
+}
 
 const COLLAPSE_FAMILY_THRESHOLD = 12;
 
@@ -55,6 +68,7 @@ interface BenchmarkTaskWizardProps {
   setConcurrency: (v: number) => void;
   isExecuting: boolean;
   onStartBenchmark: () => void;
+  availableProviders?: ProviderSpecItem[];
 }
 
 export const BenchmarkTaskWizard: React.FC<BenchmarkTaskWizardProps> = ({
@@ -84,8 +98,10 @@ export const BenchmarkTaskWizard: React.FC<BenchmarkTaskWizardProps> = ({
   setConcurrency,
   isExecuting,
   onStartBenchmark,
+  availableProviders = [],
 }) => {
   const [modelSearch, setModelSearch] = useState('');
+  const providerRouters = buildDynamicRouterOptions(availableProviders);
   const modelFamilies = groupCandidateModels(candidateList);
   const familyEntries = Object.entries(modelFamilies);
   const normalizedSearch = modelSearch.trim().toLowerCase();
@@ -388,7 +404,7 @@ export const BenchmarkTaskWizard: React.FC<BenchmarkTaskWizardProps> = ({
             <strong style={{ fontSize: '13px', color: 'var(--color-ink)' }}>SELECT PROVIDER / ROUTER</strong>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px' }}>
-            {PROVIDER_ROUTERS.map((p) => {
+            {providerRouters.map((p) => {
               const isSelected = selectedProvider === p.id;
               return (
                 <div

@@ -1,13 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { api } from '../../../lib/api';
+import { Cpu } from 'lucide-react';
+import { ApiError, api } from '../../../lib/api';
+import { formatErrorMessage } from '../../../lib/safeCollection';
 import { useDashboardStore } from '../../../store/dashboardStore';
 import type {
   AgentGroupItem,
   AgentRoleMetaItem,
   ModelCatalogEntryItem,
   ModelTestResponse,
+  ProviderSpecItem,
 } from '../../../types/openapi';
-import { Cpu, Plus, Trash2, Zap } from 'lucide-react';
+import { ProvidersManagerSection } from './llm/ProvidersManagerSection';
+import { ModelCatalogSection } from './llm/ModelCatalogSection';
+import { ModelEditorModal } from './llm/ModelEditorModal';
+import { DiscoveryBrowserModal } from './llm/DiscoveryBrowserModal';
+import { ReplaceDeleteModal } from './llm/ReplaceDeleteModal';
 
 interface LlmSettingsTabProps {
   onConfigReloaded?: () => void;
@@ -27,6 +34,7 @@ export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded
   const isAdmin = useDashboardStore((s) => s.userRole) === 'admin';
   const [models, setModels] = useState<ModelCatalogEntryItem[]>([]);
   const [providers, setProviders] = useState<string[]>([]);
+  const [providerDetails, setProviderDetails] = useState<ProviderSpecItem[]>([]);
   const [groups, setGroups] = useState<AgentGroupItem[]>([]);
   const [roleDrafts, setRoleDrafts] = useState<Record<string, RoleDraft>>({});
   const [loading, setLoading] = useState(true);
@@ -39,6 +47,12 @@ export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded
   const [catalogSearch, setCatalogSearch] = useState('');
   const [catalogProvider, setCatalogProvider] = useState('all');
   const [showAllModels, setShowAllModels] = useState(false);
+
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editorTarget, setEditorTarget] = useState<ModelCatalogEntryItem | null>(null);
+  const [discoveryOpen, setDiscoveryOpen] = useState(false);
+  const [discoveryProvider, setDiscoveryProvider] = useState<string | undefined>(undefined);
+  const [replaceTarget, setReplaceTarget] = useState<ModelCatalogEntryItem | null>(null);
 
   const [newModel, setNewModel] = useState({
     model_id: '',
@@ -53,9 +67,14 @@ export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [catRes, hierRes] = await Promise.all([api.configModels(), api.agentsHierarchy()]);
+      const [catRes, hierRes, provRes] = await Promise.all([
+        api.configModels(),
+        api.agentsHierarchy(),
+        api.configProviders().catch(() => ({ providers: [], count: 0 })),
+      ]);
       setModels(catRes.models || []);
       setProviders(catRes.providers || []);
+      setProviderDetails(provRes.providers || []);
       const gList = hierRes.groups || [];
       setGroups(gList);
       const nextDrafts: Record<string, RoleDraft> = {};
@@ -83,7 +102,12 @@ export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded
   }, []);
 
   useEffect(() => {
-    loadData();
+    void loadData();
+    const onCatalogEvent = () => {
+      void loadData();
+    };
+    window.addEventListener('monika:catalog-updated', onCatalogEvent);
+    return () => window.removeEventListener('monika:catalog-updated', onCatalogEvent);
   }, [loadData]);
 
   const updateDraft = (roleKey: string, patch: Partial<RoleDraft>) => {
@@ -147,14 +171,18 @@ export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded
     }
   };
 
-  const handleDeleteModel = async (modelId: string) => {
+  const handleRequestDeleteModel = async (m: ModelCatalogEntryItem) => {
     setFeedback(null);
     try {
-      await api.deleteCustomModel(modelId);
-      setFeedback({ type: 'ok', msg: `Deleted model '${modelId}'.` });
+      await api.deleteCustomModel(m.model_id);
+      setFeedback({ type: 'ok', msg: `Deleted model '${m.model_id}'.` });
       await loadData();
+      onConfigReloaded?.();
     } catch (err) {
-      setFeedback({ type: 'err', msg: err instanceof Error ? err.message : `Cannot delete '${modelId}'.` });
+      if (err instanceof ApiError && err.status === 409) {
+        setReplaceTarget(m);
+      }
+      setFeedback({ type: 'err', msg: err instanceof Error ? err.message : `Cannot delete '${m.model_id}'.` });
     }
   };
 
@@ -175,6 +203,12 @@ export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded
     } finally {
       setProbingModel(null);
     }
+  };
+
+  const handleRefreshWithFeedback = async (msg: string) => {
+    setFeedback({ type: 'ok', msg });
+    await loadData();
+    onConfigReloaded?.();
   };
 
   const distinctCatalogProviders = useMemo(
@@ -242,6 +276,19 @@ export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded
         >
           PROBE <b>{probeResult.model_id}</b> ({probeResult.provider || 'unknown'}): {probeResult.ok ? `OK (${probeResult.latency_ms}ms) → "${probeResult.preview}"` : `FAIL (${probeResult.latency_ms}ms) → ${probeResult.error}`}
         </div>
+      )}
+
+      {providerDetails.length > 0 && (
+        <ProvidersManagerSection
+          isAdmin={isAdmin}
+          providers={providerDetails}
+          onChanged={loadData}
+          onFeedback={setFeedback}
+          onOpenDiscovery={(pid) => {
+            setDiscoveryProvider(pid);
+            setDiscoveryOpen(true);
+          }}
+        />
       )}
 
       <div className="ws-surface">
@@ -396,141 +443,67 @@ export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded
         </div>
       </div>
 
-      <div className="ws-surface">
-        <div className="ws-section-head">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Plus size={14} color="var(--color-warn)" />
-            <span className="ws-section-title">CUSTOM MODEL CATALOG &amp; LIVE PROBE ({models.length} MODELS)</span>
-          </div>
-          {models.length > 0 && (
-            <div className="ws-toolbar-group">
-              <input
-                type="search"
-                aria-label="Search catalog models"
-                placeholder="Search models..."
-                value={catalogSearch}
-                onChange={(e) => setCatalogSearch(e.target.value)}
-                className="ws-field-control"
-                style={{ width: '180px', fontFamily: 'var(--font-mono)' }}
-              />
-              <select
-                aria-label="Filter catalog provider"
-                value={catalogProvider}
-                onChange={(e) => setCatalogProvider(e.target.value)}
-                className="ws-field-control"
-                style={{ fontFamily: 'var(--font-mono)' }}
-              >
-                <option value="all">All Providers ({distinctCatalogProviders.length})</option>
-                {distinctCatalogProviders.map((p) => (
-                  <option key={p} value={p}>{p}</option>
-                ))}
-              </select>
-            </div>
-          )}
-        </div>
+      <ModelCatalogSection
+        isAdmin={isAdmin}
+        models={models}
+        displayedCatalog={displayedCatalog}
+        filteredCount={filteredCatalog.length}
+        isCatalogFiltered={isCatalogFiltered}
+        showAllModels={showAllModels}
+        setShowAllModels={setShowAllModels}
+        catalogSearch={catalogSearch}
+        setCatalogSearch={setCatalogSearch}
+        catalogProvider={catalogProvider}
+        setCatalogProvider={setCatalogProvider}
+        distinctCatalogProviders={distinctCatalogProviders}
+        providers={providers}
+        newModel={newModel}
+        setNewModel={setNewModel}
+        probingModel={probingModel}
+        onAddModel={handleAddModel}
+        onProbeModel={handleProbeModel}
+        onRequestDeleteModel={handleRequestDeleteModel}
+        onOpenReplaceModel={(m) => setReplaceTarget(m)}
+        onOpenAdvancedCreate={() => {
+          setEditorTarget(null);
+          setEditorOpen(true);
+        }}
+        onOpenEditModel={(m) => {
+          setEditorTarget(m);
+          setEditorOpen(true);
+        }}
+        onOpenDiscovery={() => {
+          setDiscoveryProvider(undefined);
+          setDiscoveryOpen(true);
+        }}
+        initialCap={CATALOG_INITIAL_CAP}
+      />
 
-        <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          {isAdmin && (
-            <form onSubmit={handleAddModel} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))', gap: '8px', alignItems: 'center' }}>
-              <input
-                placeholder="Model ID (e.g. gpt-6-custom)"
-                value={newModel.model_id}
-                onChange={(e) => setNewModel({ ...newModel, model_id: e.target.value })}
-                className="ws-field-control ws-field-control--full"
-                style={{ fontFamily: 'var(--font-mono)' }}
-              />
-              <select
-                aria-label="Custom model provider"
-                value={newModel.provider}
-                onChange={(e) => setNewModel({ ...newModel, provider: e.target.value })}
-                className="ws-field-control ws-field-control--full"
-                style={{ fontFamily: 'var(--font-mono)' }}
-              >
-                {(providers.length ? providers : ['openrouter', 'openai', 'anthropic', 'gemini', 'groq', 'deepseek']).map((p) => (
-                  <option key={p} value={p}>{p}</option>
-                ))}
-              </select>
-              <input
-                placeholder="Wire model_name"
-                value={newModel.model_name}
-                onChange={(e) => setNewModel({ ...newModel, model_name: e.target.value })}
-                className="ws-field-control ws-field-control--full"
-                style={{ fontFamily: 'var(--font-mono)' }}
-              />
-              <input
-                placeholder="Base URL (optional)"
-                value={newModel.base_url}
-                onChange={(e) => setNewModel({ ...newModel, base_url: e.target.value })}
-                className="ws-field-control ws-field-control--full"
-                style={{ fontFamily: 'var(--font-mono)' }}
-              />
-              <input
-                placeholder="API key env (e.g. CUSTOM_KEY)"
-                value={newModel.api_key_env}
-                onChange={(e) => setNewModel({ ...newModel, api_key_env: e.target.value })}
-                className="ws-field-control ws-field-control--full"
-                style={{ fontFamily: 'var(--font-mono)' }}
-              />
-              <button type="submit" className="ws-btn-primary">REGISTER MODEL</button>
-            </form>
-          )}
+      <ModelEditorModal
+        isOpen={editorOpen}
+        providers={providers.length ? providers : ['openrouter', 'openai', 'anthropic', 'gemini', 'groq', 'deepseek', 'opencode', 'antigravity']}
+        initialModel={editorTarget}
+        onClose={() => setEditorOpen(false)}
+        onSaved={handleRefreshWithFeedback}
+        onError={(msg) => setFeedback({ type: 'err', msg: formatErrorMessage(msg) })}
+      />
 
-          {displayedCatalog.length === 0 && models.length > 0 ? (
-            <div style={{ padding: '16px', textAlign: 'center', fontSize: '12px', color: 'var(--color-ink-muted)' }}>
-              No catalog models match the current filter.
-            </div>
-          ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '8px' }}>
-              {displayedCatalog.map((m) => (
-                <div
-                  key={m.model_id}
-                  className="ws-mini-card"
-                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}
-                >
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', fontWeight: 700, color: 'var(--color-ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={m.model_id}>
-                      {m.model_id}
-                    </div>
-                    <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>{m.provider} · roles: {(m.in_use_by || []).length}</div>
-                  </div>
-                  <div style={{ display: 'flex', gap: '6px', flexShrink: 0, alignItems: 'center' }}>
-                    <button
-                      type="button"
-                      className="ws-btn-subtle"
-                      disabled={!isAdmin || probingModel === m.model_id}
-                      onClick={() => handleProbeModel(m.model_id)}
-                    >
-                      <Zap size={11} /> TEST
-                    </button>
-                    {isAdmin && (
-                      <button
-                        type="button"
-                        aria-label={`Delete model ${m.model_id}`}
-                        onClick={() => handleDeleteModel(m.model_id)}
-                        className="ws-icon-btn"
-                        style={{ color: 'var(--color-loss)' }}
-                      >
-                        <Trash2 size={12} />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+      <DiscoveryBrowserModal
+        isOpen={discoveryOpen}
+        isAdmin={isAdmin}
+        initialProvider={discoveryProvider}
+        onClose={() => setDiscoveryOpen(false)}
+        onImported={handleRefreshWithFeedback}
+        onError={(msg) => setFeedback({ type: 'err', msg: formatErrorMessage(msg) })}
+      />
 
-          {!isCatalogFiltered && filteredCatalog.length > CATALOG_INITIAL_CAP && (
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '6px', borderTop: '1px solid var(--color-rule-soft)' }}>
-              <span style={{ fontSize: '11.5px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)' }}>
-                Showing {displayedCatalog.length} of {filteredCatalog.length} models
-              </span>
-              <button type="button" className="ws-btn-subtle" onClick={() => setShowAllModels((v) => !v)}>
-                {showAllModels ? `Show Less (${CATALOG_INITIAL_CAP})` : `Show All (${filteredCatalog.length})`}
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
+      <ReplaceDeleteModal
+        targetModel={replaceTarget}
+        catalogModels={models}
+        onClose={() => setReplaceTarget(null)}
+        onDeleted={handleRefreshWithFeedback}
+        onError={(msg) => setFeedback({ type: 'err', msg: formatErrorMessage(msg) })}
+      />
     </div>
   );
 };

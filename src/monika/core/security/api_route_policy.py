@@ -100,7 +100,7 @@ def _compile_template(template: str) -> re.Pattern[str]:
     # Replace escaped `{param}` placeholders with single-segment non-empty regex
     pattern = re.sub(r"\\\{[a-zA-Z0-9_]+\\\}", r"[^/]+", escaped)
     if clean == "/api/v1/config/models/{model_id}":
-        pattern = r"/api/v1/config/models/.+"
+        pattern = r"/api/v1/config/models/(?!test$|discover$|import$|discovery$|probe$).+"
     return re.compile(rf"^{pattern}$")
 
 
@@ -137,8 +137,11 @@ READ_SAFE_GET_TEMPLATES: tuple[str, ...] = (
     "/api/v1/calendar/upcoming",
     "/api/v1/config/budget-and-limits",
     "/api/v1/config/models",
+    "/api/v1/config/models/discovery",
     "/api/v1/config/plugins/schemas",
     "/api/v1/config/plugins/{plugin_id}/schema",
+    "/api/v1/config/providers",
+    "/api/v1/config/providers/{provider_id}",
     "/api/v1/config/schema",
     "/api/v1/config/settings",
     "/api/v1/config/strategy-profiles",
@@ -243,6 +246,9 @@ MUTATE_HITL_ALLOW_RULES: tuple[tuple[str, str], ...] = (
     ("POST", "/api/v1/benchmark/run"),
     ("POST", "/api/v1/brief/refresh"),
     ("POST", "/api/v1/config/models"),
+    ("POST", "/api/v1/config/models/discover"),
+    ("POST", "/api/v1/config/models/import"),
+    ("PUT", "/api/v1/config/models/{model_id}"),
     ("DELETE", "/api/v1/config/models/{model_id}"),
     ("PUT", "/api/v1/config/settings"),
     ("POST", "/api/v1/config/strategy-profile"),
@@ -301,6 +307,10 @@ HARD_DENIED_RULES: tuple[tuple[str, str], ...] = (
     ("PUT", "/api/v1/config/budget-and-limits"),
     ("POST", "/api/v1/config/budget/clear-pause"),
     ("POST", "/api/v1/config/models/test"),
+    ("POST", "/api/v1/config/providers"),
+    ("PUT", "/api/v1/config/providers/{provider_id}"),
+    ("DELETE", "/api/v1/config/providers/{provider_id}"),
+    ("POST", "/api/v1/config/providers/{provider_id}/test"),
 )
 
 _COMPILED_READ_SAFE: tuple[tuple[str, re.Pattern[str]], ...] = tuple(

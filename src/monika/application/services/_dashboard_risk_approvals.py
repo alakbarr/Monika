@@ -159,6 +159,12 @@ async def get_risk(
         if equity > 0
         else (round(verified_bal + risk.daily_pnl, 2) if verified_bal is not None else None)
     )
+    from monika.core import paths as core_paths
+    from monika.core.security.estop import is_estop_active
+
+    disk_kill_active = is_estop_active() or (core_paths.get_data_dir() / "kill_switch.flag").exists()
+    risk_paused = bool(risk.trading_paused) or disk_kill_active
+    risk_reason = risk.reason or ("Emergency kill switch active" if disk_kill_active else None)
     return {
         "date": (
             risk.date.date() if hasattr(risk.date, "date") and callable(getattr(risk.date, "date")) else risk.date
@@ -170,8 +176,8 @@ async def get_risk(
         "daily_pnl": round(risk.daily_pnl, 2),
         "daily_pnl_pct": round(daily_pnl_pct, 2),
         "current_drawdown": round(risk.current_drawdown, 2),
-        "trading_paused": risk.trading_paused,
-        "reason": risk.reason,
+        "trading_paused": risk_paused,
+        "reason": risk_reason,
         "margin_used": round(margin_used, 2) if has_account_info else None,
         "margin_free": round(margin_free, 2) if has_account_info else None,
         "margin_level_pct": round(margin_level_pct, 2) if has_account_info else None,

@@ -87,6 +87,11 @@ export const SubAgentsWorkspace: React.FC = () => {
 
   useEffect(() => {
     void loadHierarchyAndModels();
+    const onCatalogEvent = () => {
+      void loadHierarchyAndModels();
+    };
+    window.addEventListener('monika:catalog-updated', onCatalogEvent);
+    return () => window.removeEventListener('monika:catalog-updated', onCatalogEvent);
   }, [loadHierarchyAndModels]);
 
   const activeGroup = groups.find((g) => g.group_id === selectedGroupId) ?? groups[0];

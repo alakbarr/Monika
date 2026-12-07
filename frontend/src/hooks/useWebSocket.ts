@@ -132,7 +132,10 @@ export const useWebSocket = () => {
               break;
             case 'risk_override_updated':
             case 'config_updated':
+            case 'model_catalog_updated':
+            case 'model_discovery_synced':
               state.fetchAll();
+              window.dispatchEvent(new CustomEvent('monika:catalog-updated', { detail: event }));
               break;
             case 'safe_mode_changed':
               state.fetchUserRole();

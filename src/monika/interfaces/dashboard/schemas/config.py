@@ -272,16 +272,33 @@ class ModelCatalogEntryItem(BaseSchema):
     model_id: str
     provider: str = "openai"
     model_name: Optional[str] = None
+    wire_model: Optional[str] = None
+    display_name: Optional[str] = None
     context_window: Optional[int] = None
     max_output_tokens: Optional[int] = None
     supports_tool_calling: bool = True
     supports_caching: bool = False
     supports_vision: bool = False
+    supports_structured_output: bool = True
+    supports_json_mode: bool = True
+    supports_streaming: bool = True
     cost_tier: Optional[str] = None
     default_thinking: Optional[str] = None
     deprecated: bool = False
+    status: str = "active"
+    source: str = "seed"
+    tier1_corroborated: bool = False
     base_url: Optional[str] = None
     api_key_env: Optional[str] = None
+    protocol: Optional[str] = None
+    aliases: List[str] = Field(default_factory=list)
+    tags: List[str] = Field(default_factory=list)
+    pricing: Optional[Dict[str, Any]] = None
+    reasoning: Optional[Dict[str, Any]] = None
+    capabilities: Optional[Dict[str, Any]] = None
+    rate_limits: Optional[Dict[str, Any]] = None
+    extra_headers: Dict[str, str] = Field(default_factory=dict)
+    extra_body: Dict[str, Any] = Field(default_factory=dict)
     custom: bool = False
     in_use_by: List[str] = Field(default_factory=list)
 
@@ -297,16 +314,72 @@ class CustomModelCreateRequest(BaseSchema):
     model_id: str = Field(..., min_length=1, max_length=160)
     provider: str = Field(..., min_length=1, max_length=64)
     model_name: Optional[str] = Field(default=None, max_length=256)
+    wire_model: Optional[str] = Field(default=None, max_length=256)
+    display_name: Optional[str] = Field(default=None, max_length=160)
     context_window: Optional[int] = Field(default=128000, ge=1024, le=10_000_000)
-    max_output_tokens: Optional[int] = Field(default=None, ge=256, le=1_000_000)
+    max_output_tokens: Optional[int] = Field(default=None, ge=64, le=2_000_000)
     supports_tool_calling: bool = True
     supports_caching: bool = False
     supports_vision: bool = False
+    supports_structured_output: Optional[bool] = None
+    supports_json_mode: Optional[bool] = None
+    supports_streaming: Optional[bool] = None
     cost_tier: Optional[str] = Field(default="standard", max_length=32)
     default_thinking: Optional[str] = Field(default=None, max_length=32)
+    reasoning_style: Optional[str] = Field(default=None, max_length=32)
+    reasoning_levels: Optional[List[str]] = None
+    wire_dialect: Optional[str] = Field(default=None, max_length=64)
+    input_per_1m: Optional[float] = Field(default=None, ge=0.0)
+    output_per_1m: Optional[float] = Field(default=None, ge=0.0)
+    cached_read_per_1m: Optional[float] = Field(default=None, ge=0.0)
+    is_free: Optional[bool] = None
+    free_tier_eligible: Optional[bool] = None
+    billing_mode: Optional[str] = Field(default=None, max_length=32)
     deprecated: bool = False
+    status: Optional[str] = Field(default=None, max_length=32)
     base_url: Optional[str] = Field(default=None, max_length=512)
     api_key_env: Optional[str] = Field(default=None, max_length=128)
+    protocol: Optional[str] = Field(default=None, max_length=64)
+    aliases: Optional[List[str]] = None
+    tags: Optional[List[str]] = None
+    extra_headers: Optional[Dict[str, str]] = None
+    extra_body: Optional[Dict[str, Any]] = None
+    rate_limits: Optional[Dict[str, Any]] = None
+
+
+class ModelUpdateRequest(BaseSchema):
+    provider: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    model_name: Optional[str] = Field(default=None, max_length=256)
+    wire_model: Optional[str] = Field(default=None, max_length=256)
+    display_name: Optional[str] = Field(default=None, max_length=160)
+    context_window: Optional[int] = Field(default=None, ge=1024, le=10_000_000)
+    max_output_tokens: Optional[int] = Field(default=None, ge=64, le=2_000_000)
+    supports_tool_calling: Optional[bool] = None
+    supports_caching: Optional[bool] = None
+    supports_vision: Optional[bool] = None
+    supports_structured_output: Optional[bool] = None
+    supports_json_mode: Optional[bool] = None
+    supports_streaming: Optional[bool] = None
+    cost_tier: Optional[str] = Field(default=None, max_length=32)
+    default_thinking: Optional[str] = Field(default=None, max_length=32)
+    reasoning_style: Optional[str] = Field(default=None, max_length=32)
+    reasoning_levels: Optional[List[str]] = None
+    wire_dialect: Optional[str] = Field(default=None, max_length=64)
+    input_per_1m: Optional[float] = Field(default=None, ge=0.0)
+    output_per_1m: Optional[float] = Field(default=None, ge=0.0)
+    cached_read_per_1m: Optional[float] = Field(default=None, ge=0.0)
+    is_free: Optional[bool] = None
+    free_tier_eligible: Optional[bool] = None
+    billing_mode: Optional[str] = Field(default=None, max_length=32)
+    deprecated: Optional[bool] = None
+    status: Optional[str] = Field(default=None, max_length=32)
+    base_url: Optional[str] = Field(default=None, max_length=512)
+    api_key_env: Optional[str] = Field(default=None, max_length=128)
+    protocol: Optional[str] = Field(default=None, max_length=64)
+    aliases: Optional[List[str]] = None
+    tags: Optional[List[str]] = None
+    extra_headers: Optional[Dict[str, str]] = None
+    extra_body: Optional[Dict[str, Any]] = None
     rate_limits: Optional[Dict[str, Any]] = None
 
 
@@ -314,6 +387,175 @@ class ModelCatalogMutationResponse(BaseSchema):
     status: str = "success"
     model_id: str
     message: str = ""
+    reloaded: bool = False
+    replaced_with: Optional[str] = None
+    updated_references: List[Dict[str, str]] = Field(default_factory=list)
+
+
+class ModelDiscoveryEntryItem(BaseSchema):
+    id: str
+    provider: str
+    wire_model: str
+    display_name: Optional[str] = None
+    context_window: int = 32768
+    max_output_tokens: int = 4096
+    supports_tool_calling: bool = True
+    supports_vision: bool = False
+    supports_caching: bool = False
+    supports_structured_output: bool = True
+    input_per_1m: float = 0.0
+    output_per_1m: float = 0.0
+    is_free: bool = False
+    free_tier_eligible: bool = False
+    billing_mode: str = "per_token"
+    already_in_catalog: bool = False
+    deprecated: bool = False
+    wire_dialect: Optional[str] = None
+    reasoning_style: Optional[str] = None
+    source_kind: str = "http_probe"
+
+
+class ProviderDiscoveryStatusItem(BaseSchema):
+    provider_id: str
+    status: str = "ok"
+    error: Optional[str] = None
+    fetched_at: Optional[str] = None
+    model_count: int = 0
+    models: List[ModelDiscoveryEntryItem] = Field(default_factory=list)
+
+
+class ModelDiscoveryResponse(BaseSchema):
+    status: str = "success"
+    discovery_version: int = 0
+    total_discovered: int = 0
+    providers: Dict[str, ProviderDiscoveryStatusItem] = Field(default_factory=dict)
+    diff_summary: Dict[str, Any] = Field(default_factory=dict)
+
+
+class ModelDiscoverTriggerRequest(BaseSchema):
+    provider_ids: Optional[List[str]] = None
+    include_cli: bool = True
+    timeout_seconds: float = Field(default=15.0, ge=1.0, le=120.0)
+
+
+class ModelImportRequest(BaseSchema):
+    model_ids: List[str] = Field(default_factory=list)
+    models: List[CustomModelCreateRequest] = Field(default_factory=list)
+    provider_id: Optional[str] = Field(default=None, max_length=64)
+
+
+class ModelImportResponse(BaseSchema):
+    status: str = "success"
+    imported: List[str] = Field(default_factory=list)
+    skipped: List[str] = Field(default_factory=list)
+    errors: List[Dict[str, str]] = Field(default_factory=list)
+    count: int = 0
+    reloaded: bool = False
+
+
+class ProviderSpecItem(BaseSchema):
+    id: str
+    display_name: str
+    kind: str = "direct"
+    protocol: str = "openai_chat"
+    api_style: str = "openai_compatible"
+    enabled: bool = True
+    base_url: Optional[str] = None
+    base_url_env: Optional[str] = None
+    allow_local_endpoint: bool = False
+    auth_mode: str = "api_key"
+    api_key_env: Optional[str] = None
+    fallback_api_key_envs: List[str] = Field(default_factory=list)
+    api_key_rotation: bool = False
+    prefixes: List[str] = Field(default_factory=list)
+    probe_model: Optional[str] = None
+    model_aliases: Dict[str, str] = Field(default_factory=dict)
+    default_headers: Dict[str, str] = Field(default_factory=dict)
+    timeout_seconds: float = 180.0
+    max_retries: int = 0
+    max_concurrent: Optional[int] = None
+    default_context_window: int = 32768
+    default_max_output_tokens: int = 4096
+    streaming: Dict[str, Any] = Field(default_factory=dict)
+    rate_limits: Optional[Dict[str, Any]] = None
+    features: Dict[str, bool] = Field(default_factory=dict)
+    discovery: Dict[str, Any] = Field(default_factory=dict)
+    plan: Optional[str] = None
+    transport: Optional[str] = None
+    cli_path: Optional[str] = None
+    zdr_only: Optional[bool] = None
+    profiles: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
+    model_count: int = 0
+    discovery_status: Optional[str] = None
+    discovered_count: int = 0
+    in_use_by: List[str] = Field(default_factory=list)
+
+
+class ProviderListResponse(BaseSchema):
+    status: str = "success"
+    count: int = 0
+    providers: List[ProviderSpecItem] = Field(default_factory=list)
+
+
+class ProviderDetailResponse(BaseSchema):
+    status: str = "success"
+    provider: ProviderSpecItem
+
+
+class ProviderUpsertRequest(BaseSchema):
+    id: Optional[str] = Field(default=None, min_length=1, max_length=48)
+    display_name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    kind: Optional[str] = Field(default=None, max_length=32)
+    protocol: Optional[str] = Field(default=None, max_length=64)
+    api_style: Optional[str] = Field(default=None, max_length=64)
+    enabled: Optional[bool] = None
+    base_url: Optional[str] = Field(default=None, max_length=512)
+    base_url_env: Optional[str] = Field(default=None, max_length=64)
+    allow_local_endpoint: Optional[bool] = None
+    auth_mode: Optional[str] = Field(default=None, max_length=32)
+    api_key_env: Optional[str] = Field(default=None, max_length=128)
+    fallback_api_key_envs: Optional[List[str]] = None
+    api_key_rotation: Optional[bool] = None
+    prefixes: Optional[List[str]] = None
+    probe_model: Optional[str] = Field(default=None, max_length=160)
+    model_aliases: Optional[Dict[str, str]] = None
+    default_headers: Optional[Dict[str, str]] = None
+    timeout_seconds: Optional[float] = Field(default=None, ge=1.0, le=3600.0)
+    max_retries: Optional[int] = Field(default=None, ge=0, le=10)
+    max_concurrent: Optional[int] = Field(default=None, ge=1, le=256)
+    default_context_window: Optional[int] = Field(default=None, ge=1024, le=10_000_000)
+    default_max_output_tokens: Optional[int] = Field(default=None, ge=64, le=2_000_000)
+    streaming: Optional[Dict[str, Any]] = None
+    rate_limits: Optional[Dict[str, Any]] = None
+    features: Optional[Dict[str, bool]] = None
+    discovery: Optional[Dict[str, Any]] = None
+    plan: Optional[str] = Field(default=None, max_length=32)
+    transport: Optional[str] = Field(default=None, max_length=32)
+    cli_path: Optional[str] = Field(default=None, max_length=512)
+    zdr_only: Optional[bool] = None
+    profiles: Optional[Dict[str, Dict[str, Any]]] = None
+
+
+class ProviderMutationResponse(BaseSchema):
+    status: str = "success"
+    provider_id: str
+    message: str = ""
+    cascade_deleted_models: List[str] = Field(default_factory=list)
+    reloaded: bool = False
+
+
+class ProviderProbeRequest(BaseSchema):
+    timeout_seconds: float = Field(default=15.0, ge=1.0, le=120.0)
+
+
+class ProviderProbeResponse(BaseSchema):
+    status: str = "success"
+    provider_id: str
+    ok: bool = False
+    probe_status: str = "ok"
+    fetched_at: Optional[str] = None
+    discovered_count: int = 0
+    error: Optional[str] = None
     reloaded: bool = False
 
 

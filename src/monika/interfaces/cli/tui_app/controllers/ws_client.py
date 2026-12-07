@@ -166,6 +166,8 @@ class TuiWsClient:
             "cycle_triggered",
             "risk_override_updated",
             "config_updated",
+            "model_catalog_updated",
+            "model_discovery_synced",
         ):
             await self.app.refresh_data()
         elif etype == "trade_approved":

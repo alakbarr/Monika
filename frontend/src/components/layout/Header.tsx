@@ -44,14 +44,16 @@ export const Header: React.FC<HeaderProps> = ({
   const isPaper = !isLiveMode;
   const totalPaperTrades = paperStats?.total_trades ?? 0;
 
-  const isPaused = Boolean(overview?.trading_paused ?? riskState?.trading_paused ?? false);
+  const isHaltedByOverview = Boolean(overview?.kill_switch || overview?.agent_status === 'halted');
+  const isPaused = Boolean(isHaltedByOverview || overview?.trading_paused || riskState?.trading_paused);
   const pauseReason = overview?.pause_reason || riskState?.reason || '';
   const isKilled =
-    isPaused &&
-    (pauseReason.toLowerCase().includes('kill') ||
-      pauseReason.toLowerCase().includes('halt') ||
-      pauseReason.toLowerCase().includes('emergency') ||
-      overview?.agent_status === 'error');
+    isHaltedByOverview ||
+    (isPaused &&
+      (pauseReason.toLowerCase().includes('kill') ||
+        pauseReason.toLowerCase().includes('halt') ||
+        pauseReason.toLowerCase().includes('emergency') ||
+        overview?.agent_status === 'error'));
 
   const openPositions = (positions ?? []).filter((p) => p.status === 'open');
   const openPositionsCount =

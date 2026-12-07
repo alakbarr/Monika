@@ -95,7 +95,12 @@ import type {
   MissionSteerResponse,
   ModelCatalogMutationResponse,
   ModelCatalogResponse,
+  ModelDiscoverTriggerRequest,
+  ModelDiscoveryResponse,
+  ModelImportRequest,
+  ModelImportResponse,
   ModelTestResponse,
+  ModelUpdateRequest,
   NewsFeedResponse,
   NewsFetchFullResponse,
   OrderLogItem,
@@ -111,6 +116,11 @@ import type {
   PluginToggleResponse,
   PluginsResponse,
   PromptCacheMetricsResponse,
+  ProviderDetailResponse,
+  ProviderListResponse,
+  ProviderMutationResponse,
+  ProviderProbeResponse,
+  ProviderUpsertRequest,
   QuantTearsheetResponse,
   RiskScorecardResponse,
   SSVPHealthResponse,
@@ -159,6 +169,10 @@ export {
   setTokenStorageType,
   type TokenStorageType,
 } from './apiClient';
+
+export function encodeModelPath(modelId: string): string {
+  return encodeURIComponent(modelId);
+}
 
 export const api = {
   ...coreAndTradingApi,
@@ -446,12 +460,33 @@ export const api = {
   exportCustomIndicatorMql5: (indicatorId: string) =>
     apiGet<CustomIndicatorExportMql5Response>(`/market/custom-indicators/${encodeURIComponent(indicatorId)}/export-mql5`),
 
-  // Workspace 1: Model Catalog & Live Task-Role Sync
+  // Workspace 1: Model & Provider Catalog, Discovery & Live Task-Role Sync
   configModels: () => apiGet<ModelCatalogResponse>('/config/models'),
+  modelDiscovery: () => apiGet<ModelDiscoveryResponse>('/config/models/discovery'),
+  discoverModels: (payload: ModelDiscoverTriggerRequest = {}) =>
+    apiPost<ModelDiscoveryResponse>('/config/models/discover', payload),
+  importModels: (payload: ModelImportRequest) =>
+    apiPost<ModelImportResponse>('/config/models/import', payload),
   upsertCustomModel: (payload: CustomModelCreateRequest) =>
     apiPost<ModelCatalogMutationResponse>('/config/models', payload),
-  deleteCustomModel: (modelId: string) =>
-    apiDel<ModelCatalogMutationResponse>(`/config/models/${encodeURIComponent(modelId)}`),
+  updateCustomModel: (modelId: string, payload: ModelUpdateRequest) =>
+    apiPut<ModelCatalogMutationResponse>(`/config/models/${encodeModelPath(modelId)}`, payload),
+  deleteCustomModel: (modelId: string, replaceWith?: string) => {
+    const qs = replaceWith ? `?replace_with=${encodeURIComponent(replaceWith)}` : '';
+    return apiDel<ModelCatalogMutationResponse>(`/config/models/${encodeModelPath(modelId)}${qs}`);
+  },
+  configProviders: (includeDisabled = true) =>
+    apiGet<ProviderListResponse>(`/config/providers?include_disabled=${includeDisabled}`),
+  configProviderDetail: (providerId: string) =>
+    apiGet<ProviderDetailResponse>(`/config/providers/${encodeURIComponent(providerId)}`),
+  upsertProvider: (payload: ProviderUpsertRequest) =>
+    apiPost<ProviderMutationResponse>('/config/providers', payload),
+  updateProvider: (providerId: string, payload: ProviderUpsertRequest) =>
+    apiPut<ProviderMutationResponse>(`/config/providers/${encodeURIComponent(providerId)}`, payload),
+  deleteProvider: (providerId: string, forceCascade = false) =>
+    apiDel<ProviderMutationResponse>(`/config/providers/${encodeURIComponent(providerId)}?force_cascade=${forceCascade}`),
+  testProviderConnection: (providerId: string, timeoutSeconds = 15) =>
+    apiPost<ProviderProbeResponse>(`/config/providers/${encodeURIComponent(providerId)}/test`, { timeout_seconds: timeoutSeconds }),
   patchTaskRole: (role: string, payload: TaskRolePatchRequest) =>
     apiPatch<TaskRoleUpdateResponse>(`/config/task-roles/${encodeURIComponent(role)}`, payload),
 

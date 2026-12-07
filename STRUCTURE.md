@@ -1011,6 +1011,7 @@ Monika/
 │       │   │   ├── _section_resolvers.py
 │       │   │   ├── antigravity_spec.py
 │       │   │   ├── atomic_writer.py
+│       │   │   ├── catalog_materializer.py
 │       │   │   ├── config_manager.py
 │       │   │   ├── custom_strategy_profiles.py
 │       │   │   ├── env_file_manager.py
@@ -1051,6 +1052,7 @@ Monika/
 │       │   │   └── prompt_disciplines.py
 │       │   ├── models/
 │       │   │   ├── __init__.py
+│       │   │   ├── candidates.py
 │       │   │   ├── resolver.py
 │       │   │   ├── schema.py
 │       │   │   └── store.py
@@ -1160,6 +1162,7 @@ Monika/
 │       │   ├── security/
 │       │   │   ├── __init__.py
 │       │   │   ├── _tool_safety_predicates.py
+│       │   │   ├── _url_ip_rules.py
 │       │   │   ├── api_route_policy.py
 │       │   │   ├── credential_vault.py
 │       │   │   ├── env_sanitizer.py
@@ -2090,6 +2093,7 @@ Monika/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── call_prep.py
 │       │   │   │   ├── client.py
+│       │   │   │   ├── config_resolver.py
 │       │   │   │   ├── json_parsing.py
 │       │   │   │   ├── mock_models.py
 │       │   │   │   ├── telemetry.py
@@ -3609,6 +3613,7 @@ Monika/
 │   │   │   ├── config/
 │   │   │   │   ├── test_antigravity_spec.py
 │   │   │   │   ├── test_atomic_writer.py
+│   │   │   │   ├── test_catalog_materializer.py
 │   │   │   │   ├── test_config_full_coverage.py
 │   │   │   │   ├── test_config_hardening.py
 │   │   │   │   ├── test_config_manager.py
@@ -3646,6 +3651,7 @@ Monika/
 │   │   │   ├── llm/
 │   │   │   │   └── test_llm_full_coverage.py
 │   │   │   ├── models/
+│   │   │   │   ├── test_core_models_candidates.py
 │   │   │   │   ├── test_core_models_schema.py
 │   │   │   │   └── test_core_models_store_and_resolver.py
 │   │   │   ├── native/
@@ -3978,6 +3984,7 @@ Monika/
 │   │   │   │   ├── test_cache_immutability_and_replay.py
 │   │   │   │   ├── test_cache_miss_detector.py
 │   │   │   │   ├── test_cache_threshold_and_capabilities.py
+│   │   │   │   ├── test_catalog_rate_and_tier_edges.py
 │   │   │   │   ├── test_caveman_compressor.py
 │   │   │   │   ├── test_caveman_compressor_utils.py
 │   │   │   │   ├── test_codex_responses_loopback.py
@@ -4038,6 +4045,7 @@ Monika/
 │   │   │   │   ├── test_capabilities.py
 │   │   │   │   ├── test_capabilities_and_structured.py
 │   │   │   │   ├── test_claude_agent_provider.py
+│   │   │   │   ├── test_config_resolver.py
 │   │   │   │   ├── test_cost_tracker_and_budget_decoupling.py
 │   │   │   │   ├── test_error_classifier.py
 │   │   │   │   ├── test_event_probability_flow.py
@@ -4450,4 +4458,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 457 | **Total Tracked Files**: 3962
+**Total Tracked Directories**: 457 | **Total Tracked Files**: 3970

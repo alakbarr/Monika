@@ -315,8 +315,15 @@ REST_API_SURFACE_SPECS: tuple[RestApiSurfaceSpec, ...] = (
         "/api/v1/config",
         "config",
         "READ_SAFE / HARD_DENIED",
-        "Config schema/settings inspection (mutations gated via admin HITL)",
-        ("/api/v1/config", "/api/v1/config/schema", "/api/v1/config/budget"),
+        "Config schema, dynamic model/provider catalog, and settings inspection (mutations gated via admin HITL)",
+        (
+            "/api/v1/config",
+            "/api/v1/config/schema",
+            "/api/v1/config/budget",
+            "/api/v1/config/models",
+            "/api/v1/config/models/discovery",
+            "/api/v1/config/providers",
+        ),
         admin_only=True,
     ),
     RestApiSurfaceSpec(

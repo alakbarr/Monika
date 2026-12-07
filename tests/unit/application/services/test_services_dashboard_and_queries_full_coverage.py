@@ -2319,6 +2319,10 @@ async def test_dashboard_trading_service_and_risk_approvals_full_coverage(monkey
 
         dt_store.risk_overview["open_positions"] = []
         assert (await DashboardTradingService.get_risk())["total_open_risk_pct"] == 0.0
+        with monkeypatch.context() as mp:
+            mp.setattr("monika.core.security.estop.is_estop_active", lambda: True)
+            rk_estop = await DashboardTradingService.get_risk()
+            assert rk_estop["trading_paused"] is True and "kill" in str(rk_estop["reason"]).lower()
 
         # scorecard, correlation matrix, tactical directive, unsuspend, approve_trade
         fake_gate = SimpleNamespace(

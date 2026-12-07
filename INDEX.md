@@ -517,6 +517,11 @@
     - `write(path: Union[str, Path], data: dict[str, Any]) -> Path` - *Atomically writes full data dict to YAML path using temporary file and atomic replace.*
     - `update_in_place(path: Union[str, Path], update_dict: dict[str, Any]) -> Path` - *Selectively merges update_dict into an existing YAML file while strictly preserving*
 
+#### `catalog_materializer.py` - *Lossless legacy catalog materializer for config upgrades.*
+- **Path**: [`src/monika/core/config/catalog_materializer.py`](src/monika/core/config/catalog_materializer.py)
+- **Top-Level Functions**:
+  - `materialize_models_catalog(settings_path: Path | str) -> bool`: Idempotently migrate legacy `settings.yaml` (`llm.providers` + `llm.model_catalog`) into
+
 #### `config_manager.py` - *File: config/config_manager.py*
 - **Path**: [`src/monika/core/config/config_manager.py`](src/monika/core/config/config_manager.py)
 - **Classes**:
@@ -863,6 +868,14 @@
 
 #### `__init__.py` - *Core Unified Dynamic Model & Provider Catalog (UDMC).*
 - **Path**: [`src/monika/core/models/__init__.py`](src/monika/core/models/__init__.py)
+
+#### `candidates.py` - *UDMC-backed benchmark candidate selection, tier grouping, and router matrix helpers.*
+- **Path**: [`src/monika/core/models/candidates.py`](src/monika/core/models/candidates.py)
+- **Top-Level Functions**:
+  - `get_candidate_models(settings: Optional[Mapping[str, Any]], tier: Optional[str]) -> list[str]`: Return active candidate models from settings overrides or UDMC ModelCatalogStore.
+  - `get_tier_models(tier_name: str, settings: Optional[Mapping[str, Any]]) -> list[str]`: Return candidate models for a specific benchmark tier.
+  - `get_router_matrix(settings: Optional[Mapping[str, Any]]) -> dict[str, list[str]]`: Return cross-provider comparison matrix from settings override or UDMC catalog.
+  - `make_role_config(max_tokens: int, max_tool_turns: int, temperature: float, ...) -> dict[str, Any]`: Generic benchmark role_config accepted by create_client(), dynamically listing active providers.
 
 #### `resolver.py` - *Canonical pure-logic resolver over `ModelCatalogSnapshot` for prefixes, aliases, routes,*
 - **Path**: [`src/monika/core/models/resolver.py`](src/monika/core/models/resolver.py)
@@ -1354,6 +1367,12 @@
   - `is_tool_error_payload(res: Any) -> bool`: Determine if a tool return payload (dict or str) represents an error or block.
   - `resolve_tool_capability(name: str, category: Optional[str], explicit: Optional[ToolCapability]) -> ToolCapability`: Resolve a deterministic fail-closed ToolCapability for any tool lacking explicit metadata.
   - `is_external_mcp_safe(name: str, category: Optional[str], explicit: Optional[ToolCapability]) -> bool`: Fail-closed capability allowlist for tools exposed over external MCP servers/dispatchers.
+
+#### `_url_ip_rules.py` - *Pure stdlib URL scheme, hostname, and private/reserved IP validation helpers (no aiohttp dependency).*
+- **Path**: [`src/monika/core/security/_url_ip_rules.py`](src/monika/core/security/_url_ip_rules.py)
+- **Top-Level Functions**:
+  - `canonicalize_ip_or_host(host_str: str) -> str`: Canonicalizes non-standard IP representations (integer decimal, hex, octal, shorthand)
+  - `is_ip_private_or_reserved(ip_str: str) -> bool`: Checks whether an IP address belongs to private, loopback, link-local, or mapped ranges.
 
 #### `api_route_policy.py` - *Exhaustive 3-Class Default-Deny Security Policy for `monika_api` Gateway.*
 - **Path**: [`src/monika/core/security/api_route_policy.py`](src/monika/core/security/api_route_policy.py)
@@ -19429,6 +19448,17 @@
     - `async run_agent(session, system_prompt: str | tuple[str, str] | Any, user_message: str, ...) -> dict`
     - `async run_agent_from_messages(session, system_prompt: str | tuple[str, str] | Any, messages: list, ...) -> dict`
 
+#### `config_resolver.py` - *Shared runtime provider config, wire-model, API key, and stream config resolution over UDMC.*
+- **Path**: [`src/monika/infrastructure/providers/base/config_resolver.py`](src/monika/infrastructure/providers/base/config_resolver.py)
+- **Top-Level Functions**:
+  - `resolve_provider_runtime_config(settings: Optional[Mapping[str, Any]], provider_id: str) -> dict[str, Any]`: Resolve effective runtime config for a provider from UDMC ProviderSpec + settings overrides.
+  - `resolve_catalog_api_key(provider_id: str) -> Optional[str]`: Resolve a provider API key from explicit arg -> vault/env names -> runtime config.
+  - `resolve_catalog_model_spec(model_name: str) -> Optional[ModelSpec]`: Resolve a live UDMC ModelSpec from ModelCatalogStore using `resolve_model_entry`.
+  - `resolve_catalog_wire_model(provider_id: str, model: str) -> str`: Resolve upstream wire model ID for `provider_id` using the live UDMC snapshot.
+  - `resolve_provider_stream_config(settings: Optional[Mapping[str, Any]], provider_id: str) -> StreamConfig`: Build a StreamConfig using UDMC ProviderSpec streaming defaults plus settings overrides.
+  - `resolve_streaming_enabled(settings: Optional[Mapping[str, Any]], provider_id: str) -> bool`: Resolve whether SSE streaming is enabled for `provider_id`, failing closed to False when unconfigured.
+  - `schedule_async_client_close(client: Any) -> None`: Schedule best-effort async `client.close()` with strong task retention until completion.
+
 #### `json_parsing.py` - *Backward-compatible re-export facade delegating to `monika.core.llm.json_parsing`.*
 - **Path**: [`src/monika/infrastructure/providers/base/json_parsing.py`](src/monika/infrastructure/providers/base/json_parsing.py)
 
@@ -20932,10 +20962,20 @@
 #### `config_models.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/config_models.py`](src/monika/interfaces/dashboard/routes/config_models.py)
 - **Top-Level Functions**:
-  - `async list_model_catalog(request: Request, container: ServiceContainer) -> ModelCatalogResponse`: List all configured LLM models in UDMC catalog with active role usage.
-  - `async upsert_custom_model(payload: CustomModelCreateRequest, request: Request, container: ServiceContainer) -> Any`: Register or update a custom model entry in `models.yaml` with live hot-reload.
-  - `async delete_custom_model(model_id: str, request: Request, container: ServiceContainer) -> Any`: Remove an unused model from `models.yaml` (HTTP 409 if referenced by any active task role).
+  - `async list_model_catalog(request: Request, provider: Optional[str], status: Optional[str], ...) -> ModelCatalogResponse`: List configured LLM models in UDMC catalog with optional filters and active role usage.
+  - `async list_model_discovery(request: Request) -> ModelDiscoveryResponse`: Return latest upstream discovered model snapshot across providers, routers & harnesses.
+  - `async discover_models(request: Request, payload: Optional[ModelDiscoverTriggerRequest]) -> ModelDiscoveryResponse`: Trigger live discovery probes across all or selected providers/routers/harnesses.
+  - `async import_models(payload: ModelImportRequest, request: Request, container: ServiceContainer) -> Any`: Bulk-import discovered or custom models into `models.yaml` with live hot-reload.
   - `async test_model_connection(payload: ModelTestRequest, request: Request, container: ServiceContainer) -> Any`: Run a short live connectivity & latency probe against a configured LLM model.
+  - `async upsert_custom_model(payload: CustomModelCreateRequest, request: Request, container: ServiceContainer) -> Any`: Register or update a model entry in `models.yaml` with live hot-reload.
+  - `async update_custom_model(model_id: str, payload: ModelUpdateRequest, request: Request, ...) -> Any`: Update (or upsert) an existing model entry identified by slash/colon canonical ID.
+  - `async delete_custom_model(model_id: str, request: Request, replace_with: Optional[str], ...) -> Any`: Remove a model (with optional atomic `replace_with` migration; HTTP 409 if in use without replacement).
+  - `async list_providers(request: Request, include_disabled: bool) -> ProviderListResponse`: List all configured providers, routers, and harnesses with model & role usage counts.
+  - `async get_provider_detail(provider_id: str, request: Request) -> Any`: Return full configuration and usage details for a single provider.
+  - `async create_or_upsert_provider(payload: ProviderUpsertRequest, request: Request, container: ServiceContainer) -> Any`: Register or replace a provider/router/harness configuration in `models.yaml`.
+  - `async update_provider(provider_id: str, payload: ProviderUpsertRequest, request: Request, ...) -> Any`: Update (or create) a provider/router/harness entry identified by `provider_id`.
+  - `async delete_provider_route(provider_id: str, request: Request, force_cascade: bool, ...) -> Any`: Delete an unused provider (HTTP 409 if catalog models or task roles still reference it).
+  - `async test_provider_connection(provider_id: str, request: Request, payload: Optional[ProviderProbeRequest]) -> Any`: Run live discovery connectivity test against a single configured provider.
   - `async patch_task_role_config(role: str, payload: TaskRolePatchRequest, request: Request, ...) -> Any`: Update a single canonical LLM task role with headroom validation, hot-reload, and live WS broadcast.
 
 #### `config_profiles.py` - *Async Strategy Profile & Strategy Toggle Implementation Helpers for Config Routes.*
@@ -21376,7 +21416,21 @@
   - `class ModelCatalogEntryItem(BaseSchema)`
   - `class ModelCatalogResponse(BaseSchema)`
   - `class CustomModelCreateRequest(BaseSchema)`
+  - `class ModelUpdateRequest(BaseSchema)`
   - `class ModelCatalogMutationResponse(BaseSchema)`
+  - `class ModelDiscoveryEntryItem(BaseSchema)`
+  - `class ProviderDiscoveryStatusItem(BaseSchema)`
+  - `class ModelDiscoveryResponse(BaseSchema)`
+  - `class ModelDiscoverTriggerRequest(BaseSchema)`
+  - `class ModelImportRequest(BaseSchema)`
+  - `class ModelImportResponse(BaseSchema)`
+  - `class ProviderSpecItem(BaseSchema)`
+  - `class ProviderListResponse(BaseSchema)`
+  - `class ProviderDetailResponse(BaseSchema)`
+  - `class ProviderUpsertRequest(BaseSchema)`
+  - `class ProviderMutationResponse(BaseSchema)`
+  - `class ProviderProbeRequest(BaseSchema)`
+  - `class ProviderProbeResponse(BaseSchema)`
   - `class TaskRolePatchRequest(BaseSchema)`
   - `class TaskRoleUpdateResponse(BaseSchema)`
   - `class SkillCreateRequest(BaseSchema)`

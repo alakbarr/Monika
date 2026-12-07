@@ -156,6 +156,24 @@ describe('Header & ManualOrderDrawer comprehensive coverage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Resume Trading' }));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
+    // overview.kill_switch / agent_status === 'halted' immediately shows HALTED even if DB trading_paused lags
+    act(() => {
+      useDashboardStore.setState({
+        overview: { kill_switch: true, trading_paused: false } as never,
+        riskState: { trading_paused: false } as never,
+      });
+      rerender(<Header />);
+    });
+    expect(screen.getByText('■ HALTED')).toBeInTheDocument();
+    act(() => {
+      useDashboardStore.setState({
+        overview: { kill_switch: false, agent_status: 'halted', trading_paused: false } as never,
+        riskState: { trading_paused: false } as never,
+      });
+      rerender(<Header />);
+    });
+    expect(screen.getByText('■ HALTED')).toBeInTheDocument();
+
     // overview.account_balance + negative floating PnL -> Pause button visible; test cancel, Error, non-Error, success
     act(() => {
       useDashboardStore.setState({

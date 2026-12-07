@@ -40,15 +40,29 @@ export const ObservabilityPanel: React.FC = () => {
   const [lineageData, setLineageData] = useState<CycleLineageResponse | null>(null);
   const [lineageLoading, setLineageLoading] = useState<boolean>(false);
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
+  const [providerOptions, setProviderOptions] = useState<string[]>([
+    'gemini',
+    'anthropic',
+    'openai',
+    'groq',
+    'openrouter',
+    'opencode',
+    'antigravity',
+  ]);
 
   const fetchOverviewData = useCallback(async () => {
     try {
-      const [treeRes, cacheRes, toolsRes, graphRes] = await Promise.all([
+      const [treeRes, cacheRes, toolsRes, graphRes, provRes] = await Promise.all([
         api.playbookTree().catch(() => null),
         api.promptCacheMetrics(10).catch(() => null),
         api.toolLatencies().catch(() => null),
         api.graphState().catch(() => null),
+        api.configProviders?.().catch(() => null),
       ]);
+      if (provRes?.providers?.length) {
+        const merged = Array.from(new Set(['gemini', 'anthropic', 'openai', 'groq', 'openrouter', ...provRes.providers.map((p) => p.id)])).sort();
+        setProviderOptions(merged);
+      }
       if (treeRes) {
         setPlaybookTree({
           name: treeRes.name ?? 'Trading Playbooks',
@@ -294,6 +308,7 @@ export const ObservabilityPanel: React.FC = () => {
           setSelectedTraceId={setSelectedTraceId}
           traceTreeData={traceTreeData}
           onInspectTrace={handleInspectTrace}
+          providerOptions={providerOptions}
         />
       ) : activeTab === 'trajectories' ? (
         <TrajectoriesTab

@@ -1023,20 +1023,40 @@ export interface CustomIndicatorValidateResponse {
 }
 
 export interface CustomModelCreateRequest {
+  aliases?: string[] | null;
   api_key_env?: string | null;
   base_url?: string | null;
+  billing_mode?: string | null;
+  cached_read_per_1m?: number | null;
   context_window?: number | null;
   cost_tier?: string | null;
   default_thinking?: string | null;
   deprecated?: boolean;
+  display_name?: string | null;
+  extra_body?: Record<string, unknown> | null;
+  extra_headers?: Record<string, string> | null;
+  free_tier_eligible?: boolean | null;
+  input_per_1m?: number | null;
+  is_free?: boolean | null;
   max_output_tokens?: number | null;
   model_id: string;
   model_name?: string | null;
+  output_per_1m?: number | null;
+  protocol?: string | null;
   provider: string;
   rate_limits?: Record<string, unknown> | null;
+  reasoning_levels?: string[] | null;
+  reasoning_style?: string | null;
+  status?: string | null;
   supports_caching?: boolean;
+  supports_json_mode?: boolean | null;
+  supports_streaming?: boolean | null;
+  supports_structured_output?: boolean | null;
   supports_tool_calling?: boolean;
   supports_vision?: boolean;
+  tags?: string[] | null;
+  wire_dialect?: string | null;
+  wire_model?: string | null;
 }
 
 export interface CustomStrategiesListResponse {
@@ -1700,34 +1720,105 @@ export interface MissionSteerResponse {
 }
 
 export interface ModelCatalogEntryItem {
+  aliases?: string[];
   api_key_env?: string | null;
   base_url?: string | null;
+  capabilities?: Record<string, unknown> | null;
   context_window?: number | null;
   cost_tier?: string | null;
   custom?: boolean;
   default_thinking?: string | null;
   deprecated?: boolean;
+  display_name?: string | null;
+  extra_body?: Record<string, unknown>;
+  extra_headers?: Record<string, string>;
   in_use_by?: string[];
   max_output_tokens?: number | null;
   model_id: string;
   model_name?: string | null;
+  pricing?: Record<string, unknown> | null;
+  protocol?: string | null;
   provider?: string;
+  rate_limits?: Record<string, unknown> | null;
+  reasoning?: Record<string, unknown> | null;
+  source?: string;
+  status?: string;
   supports_caching?: boolean;
+  supports_json_mode?: boolean;
+  supports_streaming?: boolean;
+  supports_structured_output?: boolean;
   supports_tool_calling?: boolean;
   supports_vision?: boolean;
+  tags?: string[];
+  tier1_corroborated?: boolean;
+  wire_model?: string | null;
 }
 
 export interface ModelCatalogMutationResponse {
   message?: string;
   model_id: string;
   reloaded?: boolean;
+  replaced_with?: string | null;
   status?: string;
+  updated_references?: Record<string, string>[];
 }
 
 export interface ModelCatalogResponse {
   count?: number;
   models?: ModelCatalogEntryItem[];
   providers?: string[];
+  status?: string;
+}
+
+export interface ModelDiscoverTriggerRequest {
+  include_cli?: boolean;
+  provider_ids?: string[] | null;
+  timeout_seconds?: number;
+}
+
+export interface ModelDiscoveryEntryItem {
+  already_in_catalog?: boolean;
+  billing_mode?: string;
+  context_window?: number;
+  deprecated?: boolean;
+  display_name?: string | null;
+  free_tier_eligible?: boolean;
+  id: string;
+  input_per_1m?: number;
+  is_free?: boolean;
+  max_output_tokens?: number;
+  output_per_1m?: number;
+  provider: string;
+  reasoning_style?: string | null;
+  source_kind?: string;
+  supports_caching?: boolean;
+  supports_structured_output?: boolean;
+  supports_tool_calling?: boolean;
+  supports_vision?: boolean;
+  wire_dialect?: string | null;
+  wire_model: string;
+}
+
+export interface ModelDiscoveryResponse {
+  diff_summary?: Record<string, unknown>;
+  discovery_version?: number;
+  providers?: Record<string, ProviderDiscoveryStatusItem>;
+  status?: string;
+  total_discovered?: number;
+}
+
+export interface ModelImportRequest {
+  model_ids?: string[];
+  models?: CustomModelCreateRequest[];
+  provider_id?: string | null;
+}
+
+export interface ModelImportResponse {
+  count?: number;
+  errors?: Record<string, string>[];
+  imported?: string[];
+  reloaded?: boolean;
+  skipped?: string[];
   status?: string;
 }
 
@@ -1744,6 +1835,42 @@ export interface ModelTestResponse {
   preview?: string | null;
   provider?: string;
   status?: string;
+}
+
+export interface ModelUpdateRequest {
+  aliases?: string[] | null;
+  api_key_env?: string | null;
+  base_url?: string | null;
+  billing_mode?: string | null;
+  cached_read_per_1m?: number | null;
+  context_window?: number | null;
+  cost_tier?: string | null;
+  default_thinking?: string | null;
+  deprecated?: boolean | null;
+  display_name?: string | null;
+  extra_body?: Record<string, unknown> | null;
+  extra_headers?: Record<string, string> | null;
+  free_tier_eligible?: boolean | null;
+  input_per_1m?: number | null;
+  is_free?: boolean | null;
+  max_output_tokens?: number | null;
+  model_name?: string | null;
+  output_per_1m?: number | null;
+  protocol?: string | null;
+  provider?: string | null;
+  rate_limits?: Record<string, unknown> | null;
+  reasoning_levels?: string[] | null;
+  reasoning_style?: string | null;
+  status?: string | null;
+  supports_caching?: boolean | null;
+  supports_json_mode?: boolean | null;
+  supports_streaming?: boolean | null;
+  supports_structured_output?: boolean | null;
+  supports_tool_calling?: boolean | null;
+  supports_vision?: boolean | null;
+  tags?: string[] | null;
+  wire_dialect?: string | null;
+  wire_model?: string | null;
 }
 
 export interface ModifyPositionRequest {
@@ -2099,6 +2226,49 @@ export interface PromptCacheMetricsResponse {
   total_input_tokens?: number;
 }
 
+export interface ProviderDetailResponse {
+  provider: ProviderSpecItem;
+  status?: string;
+}
+
+export interface ProviderDiscoveryStatusItem {
+  error?: string | null;
+  fetched_at?: string | null;
+  model_count?: number;
+  models?: ModelDiscoveryEntryItem[];
+  provider_id: string;
+  status?: string;
+}
+
+export interface ProviderListResponse {
+  count?: number;
+  providers?: ProviderSpecItem[];
+  status?: string;
+}
+
+export interface ProviderMutationResponse {
+  cascade_deleted_models?: string[];
+  message?: string;
+  provider_id: string;
+  reloaded?: boolean;
+  status?: string;
+}
+
+export interface ProviderProbeRequest {
+  timeout_seconds?: number;
+}
+
+export interface ProviderProbeResponse {
+  discovered_count?: number;
+  error?: string | null;
+  fetched_at?: string | null;
+  ok?: boolean;
+  probe_status?: string;
+  provider_id: string;
+  reloaded?: boolean;
+  status?: string;
+}
+
 export interface ProviderRateLimitItem {
   enabled?: boolean;
   hot_path_max_wait_seconds?: number | null;
@@ -2109,6 +2279,78 @@ export interface ProviderRateLimitItem {
   rpd_alert_threshold_pct?: number | null;
   tpm_safety_factor?: number | null;
   window_seconds?: number | null;
+}
+
+export interface ProviderSpecItem {
+  allow_local_endpoint?: boolean;
+  api_key_env?: string | null;
+  api_key_rotation?: boolean;
+  api_style?: string;
+  auth_mode?: string;
+  base_url?: string | null;
+  base_url_env?: string | null;
+  cli_path?: string | null;
+  default_context_window?: number;
+  default_headers?: Record<string, string>;
+  default_max_output_tokens?: number;
+  discovered_count?: number;
+  discovery?: Record<string, unknown>;
+  discovery_status?: string | null;
+  display_name: string;
+  enabled?: boolean;
+  fallback_api_key_envs?: string[];
+  features?: Record<string, boolean>;
+  id: string;
+  in_use_by?: string[];
+  kind?: string;
+  max_concurrent?: number | null;
+  max_retries?: number;
+  model_aliases?: Record<string, string>;
+  model_count?: number;
+  plan?: string | null;
+  prefixes?: string[];
+  probe_model?: string | null;
+  profiles?: Record<string, Record<string, unknown>>;
+  protocol?: string;
+  rate_limits?: Record<string, unknown> | null;
+  streaming?: Record<string, unknown>;
+  timeout_seconds?: number;
+  transport?: string | null;
+  zdr_only?: boolean | null;
+}
+
+export interface ProviderUpsertRequest {
+  allow_local_endpoint?: boolean | null;
+  api_key_env?: string | null;
+  api_key_rotation?: boolean | null;
+  api_style?: string | null;
+  auth_mode?: string | null;
+  base_url?: string | null;
+  base_url_env?: string | null;
+  cli_path?: string | null;
+  default_context_window?: number | null;
+  default_headers?: Record<string, string> | null;
+  default_max_output_tokens?: number | null;
+  discovery?: Record<string, unknown> | null;
+  display_name?: string | null;
+  enabled?: boolean | null;
+  fallback_api_key_envs?: string[] | null;
+  features?: Record<string, boolean> | null;
+  id?: string | null;
+  kind?: string | null;
+  max_concurrent?: number | null;
+  max_retries?: number | null;
+  model_aliases?: Record<string, string> | null;
+  plan?: string | null;
+  prefixes?: string[] | null;
+  probe_model?: string | null;
+  profiles?: Record<string, Record<string, unknown>> | null;
+  protocol?: string | null;
+  rate_limits?: Record<string, unknown> | null;
+  streaming?: Record<string, unknown> | null;
+  timeout_seconds?: number | null;
+  transport?: string | null;
+  zdr_only?: boolean | null;
 }
 
 export interface QuantTearsheetResponse {
@@ -3145,11 +3387,28 @@ export interface ApiOperations {
     response: ActionStatusResponse;
   };
   'GET /api/v1/config/models': {
+    query?: {
+      provider?: string | null;
+      q?: string | null;
+      status?: string | null;
+      tag?: string | null;
+    };
     response: ModelCatalogResponse;
   };
   'POST /api/v1/config/models': {
     request: CustomModelCreateRequest;
     response: ModelCatalogMutationResponse;
+  };
+  'POST /api/v1/config/models/discover': {
+    request: ModelDiscoverTriggerRequest | null;
+    response: ModelDiscoveryResponse;
+  };
+  'GET /api/v1/config/models/discovery': {
+    response: ModelDiscoveryResponse;
+  };
+  'POST /api/v1/config/models/import': {
+    request: ModelImportRequest;
+    response: ModelImportResponse;
   };
   'POST /api/v1/config/models/test': {
     request: ModelTestRequest;
@@ -3159,6 +3418,16 @@ export interface ApiOperations {
     params: {
       model_id: string;
     };
+    query?: {
+      replace_with?: string | null;
+    };
+    response: ModelCatalogMutationResponse;
+  };
+  'PUT /api/v1/config/models/{model_id}': {
+    params: {
+      model_id: string;
+    };
+    request: ModelUpdateRequest;
     response: ModelCatalogMutationResponse;
   };
   'GET /api/v1/config/plugins/schemas': {
@@ -3169,6 +3438,45 @@ export interface ApiOperations {
       plugin_id: string;
     };
     response: Record<string, unknown>;
+  };
+  'GET /api/v1/config/providers': {
+    query?: {
+      include_disabled?: boolean;
+    };
+    response: ProviderListResponse;
+  };
+  'POST /api/v1/config/providers': {
+    request: ProviderUpsertRequest;
+    response: ProviderMutationResponse;
+  };
+  'DELETE /api/v1/config/providers/{provider_id}': {
+    params: {
+      provider_id: string;
+    };
+    query?: {
+      force_cascade?: boolean;
+    };
+    response: ProviderMutationResponse;
+  };
+  'GET /api/v1/config/providers/{provider_id}': {
+    params: {
+      provider_id: string;
+    };
+    response: ProviderDetailResponse;
+  };
+  'PUT /api/v1/config/providers/{provider_id}': {
+    params: {
+      provider_id: string;
+    };
+    request: ProviderUpsertRequest;
+    response: ProviderMutationResponse;
+  };
+  'POST /api/v1/config/providers/{provider_id}/test': {
+    params: {
+      provider_id: string;
+    };
+    request: ProviderProbeRequest | null;
+    response: ProviderProbeResponse;
   };
   'GET /api/v1/config/schema': {
     response: Record<string, unknown>;
@@ -4355,12 +4663,28 @@ export interface ApiEndpoints {
     summary: 'Upsert Custom Model';
     response: ModelCatalogMutationResponse;
   };
+  'POST /api/v1/config/models/discover': {
+    summary: 'Discover Models';
+    response: ModelDiscoveryResponse;
+  };
+  'GET /api/v1/config/models/discovery': {
+    summary: 'List Model Discovery';
+    response: ModelDiscoveryResponse;
+  };
+  'POST /api/v1/config/models/import': {
+    summary: 'Import Models';
+    response: ModelImportResponse;
+  };
   'POST /api/v1/config/models/test': {
     summary: 'Test Model Connection';
     response: ModelTestResponse;
   };
   'DELETE /api/v1/config/models/{model_id}': {
     summary: 'Delete Custom Model';
+    response: ModelCatalogMutationResponse;
+  };
+  'PUT /api/v1/config/models/{model_id}': {
+    summary: 'Update Custom Model';
     response: ModelCatalogMutationResponse;
   };
   'GET /api/v1/config/plugins/schemas': {
@@ -4370,6 +4694,30 @@ export interface ApiEndpoints {
   'GET /api/v1/config/plugins/{plugin_id}/schema': {
     summary: 'Get Plugin Config Schema';
     response: Record<string, unknown>;
+  };
+  'GET /api/v1/config/providers': {
+    summary: 'List Providers';
+    response: ProviderListResponse;
+  };
+  'POST /api/v1/config/providers': {
+    summary: 'Create Or Upsert Provider';
+    response: ProviderMutationResponse;
+  };
+  'DELETE /api/v1/config/providers/{provider_id}': {
+    summary: 'Delete Provider Route';
+    response: ProviderMutationResponse;
+  };
+  'GET /api/v1/config/providers/{provider_id}': {
+    summary: 'Get Provider Detail';
+    response: ProviderDetailResponse;
+  };
+  'PUT /api/v1/config/providers/{provider_id}': {
+    summary: 'Update Provider';
+    response: ProviderMutationResponse;
+  };
+  'POST /api/v1/config/providers/{provider_id}/test': {
+    summary: 'Test Provider Connection';
+    response: ProviderProbeResponse;
   };
   'GET /api/v1/config/schema': {
     summary: 'Get Config Schema';

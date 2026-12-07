@@ -8,6 +8,7 @@ import type {
   BenchmarkRunDetailResponse,
   BenchmarkRunItem,
   BenchmarkTaskItem,
+  ProviderSpecItem,
 } from '../../types/openapi';
 import { sounds } from '../../lib/soundEffects';
 import { StatusIndicator } from '../ui/StatusIndicator';
@@ -51,6 +52,7 @@ export const BenchmarkPanel: React.FC = () => {
   const [selectedGroup, setSelectedGroup] = useState<string>('all');
   const [quadrantData, setQuadrantData] = useState<BenchmarkQuadrantResponse | null>(null);
   const [applyingModel, setApplyingModel] = useState<string | null>(null);
+  const [availableProviders, setAvailableProviders] = useState<ProviderSpecItem[]>([]);
 
   const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -72,6 +74,7 @@ export const BenchmarkPanel: React.FC = () => {
 
   useEffect(() => {
     api.agentsHierarchy?.().then((res) => setAgentGroups(res?.groups || [])).catch(() => null);
+    api.configProviders?.().then((res) => setAvailableProviders(res?.providers || [])).catch(() => null);
   }, []);
 
   useEffect(() => {
@@ -289,6 +292,7 @@ export const BenchmarkPanel: React.FC = () => {
             setConcurrency={setConcurrency}
             isExecuting={isExecuting}
             onStartBenchmark={handleStartBenchmark}
+            availableProviders={availableProviders}
           />
 
           {liveProgress && (

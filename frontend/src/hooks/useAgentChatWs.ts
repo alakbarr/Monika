@@ -186,7 +186,8 @@ export function useAgentChatWs() {
             }
             break;
 
-          case 'config_updated': {
+          case 'config_updated':
+          case 'model_catalog_updated': {
             const payload =
               data.tier_models && typeof data.tier_models === 'object'
                 ? data.tier_models

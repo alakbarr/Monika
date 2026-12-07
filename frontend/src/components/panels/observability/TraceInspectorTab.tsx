@@ -25,7 +25,10 @@ interface TraceInspectorTabProps {
   setSelectedTraceId: (v: string | null) => void;
   traceTreeData: unknown;
   onInspectTrace: (traceId: string) => void;
+  providerOptions?: string[];
 }
+
+const DEFAULT_TRACE_PROVIDERS = ['gemini', 'anthropic', 'openai', 'groq', 'openrouter', 'opencode', 'antigravity'];
 
 export const TraceInspectorTab: React.FC<TraceInspectorTabProps> = ({
   traces,
@@ -46,6 +49,7 @@ export const TraceInspectorTab: React.FC<TraceInspectorTabProps> = ({
   setSelectedTraceId,
   traceTreeData,
   onInspectTrace,
+  providerOptions = DEFAULT_TRACE_PROVIDERS,
 }) => (
   <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
     <section className="ws-surface">
@@ -102,11 +106,11 @@ export const TraceInspectorTab: React.FC<TraceInspectorTabProps> = ({
               onChange={(e) => setFilterProvider(e.target.value)}
             >
               <option value="">All Providers</option>
-              <option value="gemini">Gemini</option>
-              <option value="anthropic">Anthropic</option>
-              <option value="openai">OpenAI</option>
-              <option value="groq">Groq</option>
-              <option value="openrouter">OpenRouter</option>
+              {providerOptions.map((prov) => (
+                <option key={prov} value={prov}>
+                  {prov}
+                </option>
+              ))}
             </select>
           </div>
 
