@@ -264,7 +264,14 @@ class InfrastructureAgentRuntimeOpsAdapter(AgentRuntimeOpsPort):
         from monika.infrastructure.brokers.mt5 import client as mt5_client_mod
 
         cfg = settings if isinstance(settings, dict) else dict(settings)
-        return mt5_client_mod.MT5Client(cfg)
+        mt5_cls = mt5_client_mod.MT5Client
+        if not isinstance(mt5_cls, type):
+            return mt5_cls(cfg)
+        existing = mt5_cls._instance
+        if existing is not None and not getattr(existing, "settings", None) and cfg:
+            mt5_cls.reset()
+            existing = None
+        return existing if existing is not None else mt5_cls.get_instance(cfg)
 
     def prune_browser_profile_caches(self) -> None:
         import asyncio

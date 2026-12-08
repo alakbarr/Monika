@@ -3639,6 +3639,7 @@ Monika/
 │   │   │   ├── test_bulkhead_isolation.py
 │   │   │   ├── test_data_integrity_app_remediation.py
 │   │   │   ├── test_hitl_mt5_pnl_integrity_regressions.py
+│   │   │   ├── test_macro_brief_incident_regressions.py
 │   │   │   ├── test_macro_council_brief_hardening.py
 │   │   │   ├── test_phase4_security_turnstop_compaction_missions_scorer.py
 │   │   │   ├── test_root_wiring_full_coverage.py
@@ -4510,4 +4511,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 459 | **Total Tracked Files**: 4020
+**Total Tracked Directories**: 459 | **Total Tracked Files**: 4021

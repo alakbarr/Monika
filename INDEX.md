@@ -4082,7 +4082,7 @@
     - `latest_timestamp() -> Optional[int]` - *Returns the UTC epoch second timestamp of the latest recorded bar, or None if empty.*
     - `clear() -> None`
     - `append_or_update(timestamp: Union[int, float, datetime, str], open_: float, high: float, ...) -> None` - *Appends a new candle or updates the latest candle in-place if timestamps match.*
-    - `append_bulk(rows: Sequence[Any]) -> int` - *Bulk appends chronological OHLCV rows.*
+    - `append_bulk(rows: Sequence[Any], allow_deeper_reseed: bool) -> int` - *Bulk appends chronological OHLCV rows.*
     - `get_latest(count: int) -> np.ndarray` - *Retrieves the latest `count` candles ordered chronologically (oldest to newest).*
     - `get_latest_dicts(count: int) -> list[dict[str, Any]]` - *Retrieves the latest candles as a list of dicts compatible with CandleDict.*
     - `to_dataframe(count: Optional[int]) -> pd.DataFrame` - *Converts latest candles to a pandas DataFrame with UTC DatetimeIndex.*
@@ -15975,6 +15975,7 @@
     - `async get_spread(symbol: str) -> dict[str, Any]`
     - `async get_symbol_info(symbol: str) -> Optional[dict[str, Any]]`
     - `async get_account_info() -> Optional[dict[str, Any]]`
+    - `async get_terminal_info() -> Optional[Any]`
     - `async get_rates(symbol: str, timeframe: str, count: int) -> pd.DataFrame`
     - `async copy_rates_range(symbol: str, timeframe: str, date_from: Any, ...) -> Optional[pd.DataFrame]`
 
@@ -15985,6 +15986,7 @@
     - `reset_cache() -> None` - *Reset process-wide cached broker offset state.*
     - `get_cached_offset_if_fresh(settings: Optional[dict]) -> Optional[int]` - *Return cached broker UTC offset in seconds if valid, fresh, and config-consistent.*
     - `get_configured_offset_hours(settings: Optional[dict]) -> float` - *Retrieve configured broker UTC offset hours from settings. Fails closed.*
+    - `resolve_offset_from_ticks(ticks: list[tuple[str, float]], settings: Optional[dict], force_refresh: bool) -> int` - *Validate and cache broker UTC offset against supplied live tick timestamps.*
     - `resolve_offset_seconds(settings: Optional[dict], force_refresh: bool) -> int` - *Resolve the broker UTC offset in seconds.*
     - `to_canonical_bar_timestamp(ts: Any, timeframe: str, offset_seconds: Optional[int], ...) -> datetime` - *Floor and normalize a bar timestamp to its exact canonical UTC instant.*
 - **Top-Level Functions**:
@@ -16047,6 +16049,7 @@
 - **Classes**:
   - `class MT5MarketDataComponent(MT5ClientBase)`: Mixin providing market quotes, rates caching, DOM book depth, and tick poller.
     - `async get_account_info() -> Optional[dict[str, Any]]` - *Ambil info akun sebagai dict, atau None jika tidak terkoneksi.*
+    - `async get_terminal_info() -> Optional[Any]` - *Ambil info status terminal MT5 secara terisolasi.*
     - `async get_symbol_info(symbol: str) -> Optional[dict[str, Any]]` - *Ambil metadata simbol sebagai dict, atau None jika simbol tidak ditemukan.*
     - `async get_spread(symbol: str) -> dict[str, Any]` - *Ambil snapshot spread terkini untuk simbol yang diberikan.*
     - `async get_latest_tick(symbol: str) -> Any` - *Ambil tick terbaru (bid, ask, last, spread, time) untuk simbol tertentu.*

@@ -17,10 +17,11 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+import functools
 import logging
 import math
 import time
-from typing import Callable, Optional, Protocol, Tuple, runtime_checkable
+from typing import Any, Callable, Optional, Protocol, Tuple, runtime_checkable
 
 logger = logging.getLogger("TradingAgent.VIX.MT5")
 
@@ -31,9 +32,12 @@ _NEGATIVE_PROBE_TTL_SECONDS = 6 * 3600
 class _NoVixSymbolType:
     """Sentinel distinguishing 'broker exposes no VIX symbol' from transient tick absence."""
 
+    def __str__(self) -> str:
+        return "__NO_VIX_SYMBOL__"
+
 
 _NO_VIX_SYMBOL = _NoVixSymbolType()
-_ProbeResult = Optional[Tuple[float, datetime]] | _NoVixSymbolType
+_ProbeResult = Optional[Tuple[float, datetime]] | _NoVixSymbolType | str
 
 
 @runtime_checkable
@@ -63,7 +67,7 @@ def _is_valid_vix(value: float) -> bool:
     return math.isfinite(value) and value > 0.0
 
 
-def _probe_vix_sync() -> _ProbeResult:
+def _probe_vix_sync(offset_seconds: Optional[int] = None) -> _ProbeResult:
     """Synchronously probe MT5 for live VIX price, returning (val, ts), _NO_VIX_SYMBOL, or None."""
     import MetaTrader5 as mt5
 
@@ -71,9 +75,10 @@ def _probe_vix_sync() -> _ProbeResult:
     if not terminal_info or not getattr(terminal_info, "connected", False):
         return None
 
-    from monika.infrastructure.brokers.mt5.broker_time import BrokerTimeResolver
+    if offset_seconds is None:
+        from monika.infrastructure.brokers.mt5.broker_time import BrokerTimeResolver
 
-    offset_seconds = BrokerTimeResolver.resolve_offset_seconds()
+        offset_seconds = BrokerTimeResolver.resolve_offset_seconds()
     any_symbol_found = False
 
     for sym in CANDIDATE_VIX_SYMBOLS:
@@ -108,7 +113,7 @@ def _probe_vix_sync() -> _ProbeResult:
 def _fetch_vix_sync() -> Optional[Tuple[float, datetime]]:
     """Synchronously probe MT5 for live VIX price & normalized UTC timestamp."""
     res = _probe_vix_sync()
-    return None if isinstance(res, _NoVixSymbolType) else res
+    return None if isinstance(res, (_NoVixSymbolType, str)) else res
 
 
 class MT5VIXFetcher:
@@ -137,16 +142,33 @@ class MT5VIXFetcher:
                 now_mono = time.monotonic()
                 if cls._negative_probe_until.get(client_key, 0.0) > now_mono:
                     return None
+                probe_fn: Any = _probe_vix_sync
+                uses_iso = getattr(mt5_client, "_uses_process_isolation", None)
+                if callable(uses_iso) and uses_iso():
+                    from monika.infrastructure.brokers.mt5.broker_time import BrokerTimeResolver
+
+                    cli_cfg = getattr(mt5_client, "settings", None)
+                    cached_off = getattr(mt5_client, "_broker_utc_offset_seconds", None)
+                    if isinstance(cached_off, int) and not isinstance(cached_off, bool):
+                        off_sec = cached_off
+                    else:
+                        fresh_off = BrokerTimeResolver.get_cached_offset_if_fresh(cli_cfg)
+                        off_sec = (
+                            fresh_off
+                            if fresh_off is not None
+                            else int(BrokerTimeResolver.get_configured_offset_hours(cli_cfg) * 3600)
+                        )
+                    probe_fn = functools.partial(_probe_vix_sync, off_sec)
                 raw_res = await mt5_client._run_in_executor(
-                    _probe_vix_sync,
+                    probe_fn,
                     priority=PRIORITY_BACKGROUND,
                     timeout=_MT5_VIX_TIMEOUT_SECONDS,
                 )
-                if isinstance(raw_res, _NoVixSymbolType):
+                if isinstance(raw_res, _NoVixSymbolType) or raw_res == "__NO_VIX_SYMBOL__":
                     cls._negative_probe_until[client_key] = now_mono + _NEGATIVE_PROBE_TTL_SECONDS
                     logger.info("[MT5VIX] Broker does not expose VIX CFD symbols; caching negative probe for 6h.")
                     return None
-                return raw_res
+                return None if isinstance(raw_res, str) else raw_res
 
             async with asyncio.timeout(_MT5_VIX_TIMEOUT_SECONDS):
                 return await asyncio.to_thread(_fetch_vix_sync)

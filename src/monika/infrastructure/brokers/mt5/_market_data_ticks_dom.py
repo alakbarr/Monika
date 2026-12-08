@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+import functools
 import inspect
 import logging
 import threading
@@ -92,6 +93,7 @@ async def fetch_and_save_all(
     symbols: list[str],
     timeframes: list[str],
     count: int = 500,
+    counts_by_pair: Optional[dict[tuple[str, str], int]] = None,
 ) -> dict[str, int]:
     """Utilitas: Ambil dan simpan OHLCV untuk semua kombinasi simbol+timeframe."""
     from monika.infrastructure.brokers.mt5 import market_data as _md
@@ -100,8 +102,9 @@ async def fetch_and_save_all(
     for symbol in symbols:
         for tf in timeframes:
             key = f"{symbol}/{tf}"
+            pair_count = counts_by_pair.get((symbol, tf), count) if counts_by_pair else count
             try:
-                df = await client.get_ohlcv(symbol, tf, count)
+                df = await client.get_ohlcv(symbol, tf, pair_count)
                 if df is not None:
                     n = await client.save_ohlcv(session, symbol, tf, df)
                     results[key] = n
@@ -165,34 +168,13 @@ async def calc_margin(
         try:
             from .constants import _resolve_broker_symbol
 
-            broker_sym = _resolve_broker_symbol(clean_sym)
+            use_isolated = bool(getattr(client, "_uses_process_isolation", lambda: False)())
+            broker_sym = None if use_isolated else _resolve_broker_symbol(clean_sym)
 
-            def _calc_sync() -> tuple[Optional[float], Optional[float]]:
-                import MetaTrader5 as mt5
-
-                action_type = mt5.ORDER_TYPE_BUY if action.lower() == "buy" else mt5.ORDER_TYPE_SELL
-                px = price
-                if not px or px <= 0:
-                    tk = mt5.symbol_info_tick(broker_sym)
-                    if tk:
-                        px = float(tk.ask if action.lower() == "buy" else tk.bid) or float(tk.last or 0.0)
-                if not px or px <= 0:
-                    si = mt5.symbol_info(broker_sym)
-                    if si:
-                        px = float(
-                            getattr(si, "ask", 0.0) or getattr(si, "bid", 0.0) or getattr(si, "last", 0.0) or 0.0
-                        )
-                if not px or px <= 0:
-                    d1 = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_D1, 0, 1)
-                    if d1 is not None and len(d1) > 0:
-                        px = float(d1[-1]["close"])
-                if px and px > 0:
-                    val = mt5.order_calc_margin(action_type, broker_sym, float(lot), float(px))
-                    if val is not None and float(val) >= 0.0:
-                        return float(val), float(px)
-                return None, px
-
-            margin, calc_px = await client._run(_calc_sync, priority=_md.PRIORITY_STANDARD)
+            margin, calc_px = await client._run(
+                functools.partial(_md._calc_margin_sync, clean_sym, action, float(lot), price, broker_sym),
+                priority=_md.PRIORITY_STANDARD,
+            )
             if calc_px and (price is None or price <= 0):
                 price = calc_px
         except Exception as e:

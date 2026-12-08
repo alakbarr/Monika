@@ -142,10 +142,15 @@ class AgentBuilderComponent:
             self.event_bus = container.get("event_bus")
 
         if not container.has("mt5_client"):
-            self.mt5_client = broker_gateway.create_terminal_client(self.settings)
+            if container.has("singleton:mt5_client"):
+                self.mt5_client = container.get("singleton:mt5_client")
+            else:
+                self.mt5_client = broker_gateway.create_terminal_client(self.settings)
             container.register_instance("mt5_client", self.mt5_client)
         else:
             self.mt5_client = container.get("mt5_client")
+        if not container.has("singleton:mt5_client"):
+            container.register_instance("singleton:mt5_client", self.mt5_client)
         from monika.application.execution.health_check import FlakeTolerantHealthChecker
 
         self.mt5_health_checker = FlakeTolerantHealthChecker(self.mt5_client, ttl_seconds=30.0, grace_seconds=60.0)

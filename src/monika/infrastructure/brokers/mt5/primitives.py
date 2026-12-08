@@ -131,6 +131,72 @@ def _get_account_info() -> Any:
     return mt5.account_info()
 
 
+def _get_terminal_info() -> Any:
+    import MetaTrader5 as _mt5
+
+    mt5: Any = _mt5
+    return mt5.terminal_info()
+
+
+def _probe_broker_ticks() -> list[tuple[str, float]]:
+    import MetaTrader5 as _mt5
+
+    mt5: Any = _mt5
+    results: list[tuple[str, float]] = []
+    for sym in ("BTCUSD", "ETHUSD", "EURUSD", "GBPUSD", "USDJPY", "XAUUSD"):
+        tick = mt5.symbol_info_tick(sym)
+        tick_time = getattr(tick, "time", 0) if tick is not None else 0
+        if isinstance(tick_time, (int, float)) and not isinstance(tick_time, bool) and tick_time > 0:
+            results.append((sym, float(tick_time)))
+    return results
+
+
+def _fetch_ticks_sync_worker(symbols: list[str]) -> list[tuple[str, Any]]:
+    results: list[tuple[str, Any]] = []
+    for symbol in symbols:
+        try:
+            tick = _get_last_tick(symbol)
+            if tick is not None:
+                results.append((symbol, tick))
+        except Exception as sym_err:
+            logger.debug(f"[MT5TickPoller] Error sampling {symbol}: {sym_err}")
+    return results
+
+
+def _calc_margin_sync(
+    symbol: str,
+    action: str,
+    lot: float,
+    price: Optional[float] = None,
+    broker_sym: Optional[str] = None,
+) -> tuple[Optional[float], Optional[float]]:
+    import MetaTrader5 as _mt5
+
+    from .constants import _resolve_broker_symbol
+
+    mt5: Any = _mt5
+    eff_sym = broker_sym or _resolve_broker_symbol(symbol)
+    action_type = mt5.ORDER_TYPE_BUY if action.lower() == "buy" else mt5.ORDER_TYPE_SELL
+    px = price
+    if not px or px <= 0:
+        tk = mt5.symbol_info_tick(eff_sym)
+        if tk:
+            px = float(tk.ask if action.lower() == "buy" else tk.bid) or float(tk.last or 0.0)
+    if not px or px <= 0:
+        si = mt5.symbol_info(eff_sym)
+        if si:
+            px = float(getattr(si, "ask", 0.0) or getattr(si, "bid", 0.0) or getattr(si, "last", 0.0) or 0.0)
+    if not px or px <= 0:
+        d1 = mt5.copy_rates_from_pos(eff_sym, mt5.TIMEFRAME_D1, 0, 1)
+        if d1 is not None and len(d1) > 0:
+            px = float(d1[-1]["close"])
+    if px and px > 0:
+        val = mt5.order_calc_margin(action_type, eff_sym, float(lot), float(px))
+        if val is not None and float(val) >= 0.0:
+            return float(val), float(px)
+    return None, px
+
+
 def _resolve_and_select(mt5: Any, symbol: str) -> str:
     from .constants import _resolve_broker_symbol
 
@@ -188,13 +254,15 @@ def _copy_rates_from_pos(symbol: str, tf: int, start: int, count: int) -> Any:
 
     mt5: Any = _mt5
     resolved = _resolve_and_select(mt5, symbol)
+    t0 = _time.monotonic()
     rates = mt5.copy_rates_from_pos(resolved, tf, start, count)
+    first_elapsed = _time.monotonic() - t0
     if start == 0:
         tick = mt5.symbol_info_tick(resolved) if hasattr(mt5, "symbol_info_tick") else None
         needs_retry = (rates is None or len(rates) == 0) or _rates_lag_behind_tick(
             rates, tick, _tf_period_seconds(mt5, tf)
         )
-        if needs_retry:
+        if needs_retry and first_elapsed < 5.0:
             _time.sleep(0.5)
             refreshed = mt5.copy_rates_from_pos(resolved, tf, start, count)
             if refreshed is not None and len(refreshed) > 0:

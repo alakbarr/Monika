@@ -40,6 +40,7 @@ class InfrastructureToolMarketRuntimeAdapter(ToolMarketRuntimePort):
         require_bridge_available: bool = True,
     ) -> Optional[object]:
         from monika.infrastructure.brokers import mt5_compat as compat_mod
+        from monika.infrastructure.brokers.mt5 import client as mt5_client_mod
 
         bridge = compat_mod.ensure_mt5_module()
         if not bridge:
@@ -48,6 +49,12 @@ class InfrastructureToolMarketRuntimeAdapter(ToolMarketRuntimePort):
             compat_mod.is_native_mt5_available() or compat_mod.is_mt5linux_available()
         ):
             return None
+        core = getattr(bridge, "_core", None)
+        core_file = getattr(core, "__file__", None)
+        if isinstance(core_file, str) and core_file.lower().endswith(".pyd"):
+            cli = getattr(mt5_client_mod.MT5Client, "_instance", None)
+            if cli is not None and getattr(cli, "_uses_process_isolation", lambda: False)():
+                return getattr(cli, "_cached_terminal_info", None)
         return bridge.terminal_info()
 
     def validate_ohlcv_freshness(

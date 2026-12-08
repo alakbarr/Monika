@@ -263,7 +263,14 @@ class InfrastructureBrokerGatewayAdapter(BrokerGatewayPort):
     def create_terminal_client(self, settings: Mapping[str, object]) -> object:
         from monika.infrastructure.brokers.mt5.client import MT5Client
 
-        return MT5Client(settings=dict(settings))
+        cfg = dict(settings)
+        if not isinstance(MT5Client, type):
+            return MT5Client(settings=cfg)
+        existing = MT5Client._instance
+        if existing is not None and not getattr(existing, "settings", None) and cfg:
+            MT5Client.reset()
+            existing = None
+        return existing if existing is not None else MT5Client.get_instance(settings=cfg)
 
     def create_heartbeat_manager(self, common_path: str = "", expected_magic: Optional[int] = None) -> object:
         from monika.infrastructure.brokers.ea_bridge.heartbeat_writer import HeartbeatManager

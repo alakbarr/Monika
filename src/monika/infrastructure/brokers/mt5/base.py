@@ -34,6 +34,11 @@ class MT5ClientBase:
     _priority_queue: Optional[asyncio.PriorityQueue[Any]]
     _worker_task: Optional[asyncio.Task[None]]
     _queue_counter: int
+    _process_worker: Optional[Any]
+    _process_isolation_enabled: bool
+    _force_process_isolation: bool
+    _critical_preempt_grace: float
+    _cached_terminal_info: Optional[Any]
     _tick_poller_thread: Optional[Any]
     _tick_poller_stop_event: Optional[Any]
     _last_ticks: dict[str, tuple[float, float]]
@@ -98,6 +103,8 @@ class MT5ClientBase:
     async def get_symbol_info(self, symbol: str) -> Optional[dict[str, Any]]: ...
 
     async def get_account_info(self) -> Optional[dict[str, Any]]: ...
+
+    async def get_terminal_info(self) -> Optional[Any]: ...
 
     async def get_rates(
         self,

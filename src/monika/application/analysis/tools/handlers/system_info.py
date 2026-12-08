@@ -34,6 +34,18 @@ def _runtime_port() -> ToolMarketRuntimePort:
     return resolve_port("tool_market_runtime_port", ToolMarketRuntimePort)
 
 
+async def _fetch_live_terminal_info(runtime: Any, *, require_bridge_available: bool) -> Any:
+    get_cli = getattr(runtime, "get_broker_client", None)
+    client: Any = get_cli() if callable(get_cli) else None
+    if (
+        client is not None
+        and getattr(client, "_uses_process_isolation", lambda: False)()
+        and hasattr(client, "get_terminal_info")
+    ):
+        return await client.get_terminal_info()
+    return await asyncio.to_thread(runtime.get_broker_terminal_info, require_bridge_available=require_bridge_available)
+
+
 def _get_session_and_settings(args: dict, ctx: dict) -> tuple[Optional[Any], dict]:
     executor = ctx.get("executor")
     session = ctx.get("session") or getattr(executor, "session", None)
@@ -83,7 +95,7 @@ async def handle_get_system_health(
     mt5_terminal_connected = False
     try:
         runtime = _runtime_port()
-        t_info: Any = await asyncio.to_thread(runtime.get_broker_terminal_info, require_bridge_available=True)
+        t_info: Any = await _fetch_live_terminal_info(runtime, require_bridge_available=True)
         if t_info:
             mt5_terminal_connected = bool(getattr(t_info, "connected", False))
             raw_ping = getattr(t_info, "ping_last", None)
@@ -656,7 +668,7 @@ async def handle_get_latency_breakdown(
         mt5_ping = None
         try:
             runtime = _runtime_port()
-            t_info: Any = await asyncio.to_thread(runtime.get_broker_terminal_info, require_bridge_available=False)
+            t_info: Any = await _fetch_live_terminal_info(runtime, require_bridge_available=False)
             if t_info and hasattr(t_info, "ping_last"):
                 raw_ping = float(t_info.ping_last)
                 mt5_ping = round(raw_ping / 1000.0, 2) if raw_ping > 1000 else raw_ping

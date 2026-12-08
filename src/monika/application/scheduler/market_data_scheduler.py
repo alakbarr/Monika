@@ -15,8 +15,10 @@ Fungsi:
 """
 
 import asyncio
-import logging
 from datetime import datetime, timezone
+import inspect
+import logging
+import math
 from typing import Any, AsyncContextManager, Optional
 
 from monika.application.validation.data_validator import is_crypto_symbol, is_forex_market_closed
@@ -30,6 +32,18 @@ from monika.domain.ports.scheduler_ingestion_port import SchedulerIngestionPort
 from monika.domain.ports.scheduler_market_store_port import SchedulerMarketStorePort
 
 logger = logging.getLogger("TradingAgent.MarketDataScheduler")
+
+_TF_SECONDS: dict[str, int] = {
+    "M1": 60,
+    "M5": 300,
+    "M15": 900,
+    "M30": 1800,
+    "H1": 3600,
+    "H4": 14400,
+    "D1": 86400,
+    "W1": 604800,
+    "MN1": 2592000,
+}
 
 
 def _market_store() -> SchedulerMarketStorePort:
@@ -73,8 +87,51 @@ class MarketDataScheduler:
         self.timeframes: list[str] = mt5_cfg.get("timeframes", ["M15", "H1", "H4", "D1"])
         self._last_sync_time: Optional[datetime] = None
         self._last_quant_d1_sync_slot: Optional[tuple[str, str]] = None
+        self._warmed_pairs: set[tuple[str, str]] = set()
         self._structure_candle_cache: dict[tuple[str, str], tuple[Any, float, float, float]] = {}
         self._structure_counts_cache: dict[tuple[str, str], dict[str, int]] = {}
+
+    def _compute_adaptive_counts(
+        self, symbols: list[str], now_utc: datetime
+    ) -> tuple[int, Optional[dict[tuple[str, str], int]]]:
+        """Compute per-(symbol, timeframe) bar fetch counts: cold warmup once, incremental steady state + gap healing."""
+        mt5_cfg = self.settings.get("trading", {}).get("mt5", {}) if isinstance(self.settings, dict) else {}
+        mt5_cfg_dict = mt5_cfg if isinstance(mt5_cfg, dict) else {}
+        if not bool(mt5_cfg_dict.get("incremental_ohlcv_sync", True)):
+            return 300, None
+
+        from monika.domain.market.candle_ring_buffer import RingBufferHub
+
+        hub = RingBufferHub.get_instance()
+        w1_cold = max(20, min(300, int(mt5_cfg_dict.get("w1_cold_start_bars", 150))))
+        min_inc = max(2, min(50, int(mt5_cfg_dict.get("incremental_min_bars", 5))))
+        overlap = max(1, min(20, int(mt5_cfg_dict.get("incremental_overlap_bars", 4))))
+
+        counts: dict[tuple[str, str], int] = {}
+        for sym in symbols:
+            for tf in self.timeframes:
+                tf_up = str(tf).upper()
+                target_full = w1_cold if tf_up == "W1" else 300
+                pair_key = (sym.upper(), tf_up)
+                latest_ts = hub.get_buffer(sym, tf).latest_timestamp
+                if pair_key not in self._warmed_pairs or latest_ts is None:
+                    counts[(sym, tf)] = target_full
+                else:
+                    tf_sec = _TF_SECONDS.get(tf_up, 900)
+                    elapsed = max(0.0, now_utc.timestamp() - float(latest_ts))
+                    bars_elapsed = int(math.ceil(elapsed / float(tf_sec)))
+                    counts[(sym, tf)] = max(min_inc, min(target_full, bars_elapsed + overlap))
+        default_count = max(counts.values()) if counts else 300
+        return default_count, counts
+
+    def _mark_chunk_warmed(self, sym_chunk: list[str], chunk_res: dict[str, Any]) -> None:
+        from monika.domain.market.candle_ring_buffer import RingBufferHub
+
+        hub = RingBufferHub.get_instance()
+        for sym in sym_chunk:
+            for tf in self.timeframes:
+                if f"{sym}/{tf}" in chunk_res and hub.get_buffer(sym, tf).latest_timestamp is not None:
+                    self._warmed_pairs.add((sym.upper(), str(tf).upper()))
 
     def _get_tier2_quant_symbols(self) -> list[str]:
         """Return pure Tier-2 quant symbols (D1-only equities) not already in Tier-1 asset_universe."""
@@ -152,21 +209,35 @@ class MarketDataScheduler:
                 if not self._mt5:
                     return
                 if target_symbols:
-                    # 1. Fetch & Save OHLCV (M15, H1, H4, D1) for Tier-1 universe (chunked <=5 for IPC headroom)
+                    # 1. Fetch & Save OHLCV (M15, H1, H4, D1, W1) for Tier-1 universe (chunked <=5 for IPC headroom)
                     price_results: dict[str, Any] = {}
                     chunk_size = 5
+                    fetch_fn = self._mt5.fetch_and_save_all
+                    supports_counts_map = False
+                    try:
+                        sig = inspect.signature(fetch_fn)
+                        supports_counts_map = "counts_by_pair" in sig.parameters or any(
+                            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                        )
+                    except ValueError, TypeError:
+                        supports_counts_map = False
+
                     for idx in range(0, len(target_symbols), chunk_size):
                         sym_chunk = target_symbols[idx : idx + chunk_size]
+                        chunk_count, counts_by_pair = self._compute_adaptive_counts(sym_chunk, now_utc)
+                        fetch_kwargs: dict[str, Any] = {
+                            "symbols": sym_chunk,
+                            "timeframes": self.timeframes,
+                            "count": chunk_count,
+                        }
+                        if supports_counts_map and counts_by_pair is not None:
+                            fetch_kwargs["counts_by_pair"] = counts_by_pair
                         try:
                             async with asyncio.timeout(60.0):
-                                chunk_res = await self._mt5.fetch_and_save_all(
-                                    sess,
-                                    symbols=sym_chunk,
-                                    timeframes=self.timeframes,
-                                    count=300,
-                                )
+                                chunk_res = await fetch_fn(sess, **fetch_kwargs)
                             if isinstance(chunk_res, dict):
                                 price_results.update(chunk_res)
+                                self._mark_chunk_warmed(sym_chunk, chunk_res)
                         except Exception as mt5_to_err:
                             err_desc = (
                                 f"{type(mt5_to_err).__name__}: {mt5_to_err}"
@@ -176,6 +247,15 @@ class MarketDataScheduler:
                             logger.warning(
                                 f"[MarketDataSync] OHLCV fetch timed out / failed for {sym_chunk}: {err_desc}"
                             )
+                            try:
+                                rb_fn = getattr(sess, "rollback", None)
+                                if callable(rb_fn):
+                                    rb_res = rb_fn()
+                                    if inspect.isawaitable(rb_res):
+                                        await rb_res
+                                await _market_store().safe_expunge_tx(sess)
+                            except Exception as rb_err:
+                                logger.debug(f"[MarketDataSync] Post-timeout chunk cleanup skipped: {rb_err}")
                     summary["price_fetch"].update(price_results)
 
                     # Publish live TickPriceEvent for each synced symbol to EventBus

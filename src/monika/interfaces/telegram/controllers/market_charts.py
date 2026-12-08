@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta, timezone
 import html
+import inspect
 import logging
 from typing import Any, cast
 
@@ -45,7 +46,15 @@ async def cmd_chart(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) ->
 
         if not rows and bot.execution_service and hasattr(bot.execution_service, "mt5_client"):
             client = bot.execution_service.mt5_client
-            if hasattr(client, "copy_rates_from_pos"):
+            if not hasattr(client, "copy_rates_from_pos") and inspect.iscoroutinefunction(
+                getattr(client, "get_ohlcv", None)
+            ):
+                ohlcv_df = await client.get_ohlcv(sym, tf, count=80)
+                if ohlcv_df is not None and not ohlcv_df.empty:
+                    raw_rates = list(ohlcv_df.itertuples(index=True))
+                    rows = raw_rates
+                    warmup_rows = raw_rates
+            elif hasattr(client, "copy_rates_from_pos"):
                 raw_rates = await asyncio.to_thread(client.copy_rates_from_pos, sym, tf, 0, 80)
                 if raw_rates:
                     rows = raw_rates
@@ -60,7 +69,7 @@ async def cmd_chart(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) ->
 
         def _row_to_dict(r: Any) -> dict[str, Any]:
             return {
-                "timestamp": getattr(r, "timestamp", getattr(r, "time", None)),
+                "timestamp": getattr(r, "timestamp", getattr(r, "time", getattr(r, "Index", None))),
                 "open": float(getattr(r, "open", 0.0)),
                 "high": float(getattr(r, "high", 0.0)),
                 "low": float(getattr(r, "low", 0.0)),

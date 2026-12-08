@@ -300,6 +300,12 @@ trading:
       - H4
       - D1
       - W1
+    process_isolation: true
+    critical_preempt_grace_seconds: 0.5
+    incremental_ohlcv_sync: true
+    w1_cold_start_bars: 150
+    incremental_min_bars: 5
+    incremental_overlap_bars: 4
   indicators:
     ma_periods:
       - 20

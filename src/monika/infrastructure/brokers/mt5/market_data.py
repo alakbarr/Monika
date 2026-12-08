@@ -43,15 +43,19 @@ from .constants import (
 )
 from .primitives import (
     _calculate_dom_vwap,
+    _calc_margin_sync,
     _copy_rates_from_pos,
     _copy_rates_range,
     _copy_ticks_range,
+    _fetch_ticks_sync_worker,
     _get_account_info,
     _get_last_tick,
     _get_symbol_info,
+    _get_terminal_info,
     _market_book_add,
     _market_book_get,
     _market_book_release,
+    _probe_broker_ticks,
 )
 
 _EXPORTED_SEAMS = (
@@ -60,10 +64,14 @@ _EXPORTED_SEAMS = (
     PRIORITY_NORMAL,
     _build_timeframe_map,
     _calculate_dom_vwap,
+    _calc_margin_sync,
     _copy_rates_range,
+    _fetch_ticks_sync_worker,
+    _get_terminal_info,
     _market_book_add,
     _market_book_get,
     _market_book_release,
+    _probe_broker_ticks,
 )
 
 
@@ -106,6 +114,15 @@ class MT5MarketDataComponent(MT5ClientBase):
             "normalized_balance": float(info.balance) / norm_factor,
             "normalized_equity": float(info.equity) / norm_factor,
         }
+
+    async def get_terminal_info(self) -> Optional[Any]:
+        """Ambil info status terminal MT5 secara terisolasi."""
+        if not await self.ensure_connected():
+            return None
+        info = await self._run(_get_terminal_info, priority=PRIORITY_STANDARD, timeout=3.0)
+        if info is not None:
+            self._cached_terminal_info = info
+        return info
 
     async def get_symbol_info(self, symbol: str) -> Optional[dict[str, Any]]:
         """Ambil metadata simbol sebagai dict, atau None jika simbol tidak ditemukan."""
@@ -221,13 +238,21 @@ class MT5MarketDataComponent(MT5ClientBase):
             self._broker_utc_offset_seconds = fresh_cached
             return fresh_cached
 
-        if hasattr(self, "_run") and getattr(self, "_worker_task", None) is not None:
+        if (
+            getattr(self, "_process_worker", None) is not None
+            and getattr(self, "_uses_process_isolation", lambda: False)()
+        ):
+            raw_ticks = await self._run(_probe_broker_ticks, priority=PRIORITY_STANDARD, timeout=5.0)
+            ticks_list = raw_ticks if isinstance(raw_ticks, list) else []
+            offset = int(BrokerTimeResolver.resolve_offset_from_ticks(ticks_list, self.settings))
+        elif hasattr(self, "_run") and getattr(self, "_worker_task", None) is not None:
             raw_offset = await self._run(
                 BrokerTimeResolver.resolve_offset_seconds, self.settings, priority=PRIORITY_STANDARD
             )
+            offset = int(raw_offset)
         else:
             raw_offset = await asyncio.to_thread(BrokerTimeResolver.resolve_offset_seconds, self.settings)
-        offset = int(raw_offset)
+            offset = int(raw_offset)
         self._broker_utc_offset_seconds = offset
         return offset
 
@@ -464,7 +489,8 @@ class MT5MarketDataComponent(MT5ClientBase):
                         "volume": r[6],
                     }
                     for r in parsed_rows
-                ]
+                ],
+                allow_deeper_reseed=True,
             )
         except Exception as ring_err:
             logger.debug(f"RingBufferHub update error: {ring_err}")
@@ -504,9 +530,12 @@ class MT5MarketDataComponent(MT5ClientBase):
         symbols: list[str],
         timeframes: list[str],
         count: int = 500,
+        counts_by_pair: Optional[dict[tuple[str, str], int]] = None,
     ) -> dict[str, int]:
         """Utilitas: Ambil dan simpan OHLCV untuk semua kombinasi simbol+timeframe."""
-        return await _fetch_and_save_all_helper(self, session, symbols, timeframes, count=count)
+        return await _fetch_and_save_all_helper(
+            self, session, symbols, timeframes, count=count, counts_by_pair=counts_by_pair
+        )
 
     async def get_current_price(self, symbol: str) -> Optional[dict[str, Any]]:
         """Ambil harga bid/ask terkini untuk suatu simbol."""

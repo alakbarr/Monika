@@ -333,7 +333,17 @@ async def handle_get_mt5_terminal_info(
     """Retrieve MetaTrader 5 terminal status, trade permissions (Green/Red button), and broker connection."""
     _ = (args, session, executor, kwargs)
     try:
-        term_info: Any = resolve_port("tool_runtime_port", ToolRuntimePort).get_terminal_info()
+        port = resolve_port("tool_runtime_port", ToolRuntimePort)
+        get_cli = getattr(port, "get_broker_client", None)
+        client: Any = get_cli() if callable(get_cli) else None
+        if (
+            client is not None
+            and getattr(client, "_uses_process_isolation", lambda: False)()
+            and hasattr(client, "get_terminal_info")
+        ):
+            term_info: Any = await client.get_terminal_info()
+        else:
+            term_info = await asyncio.to_thread(port.get_terminal_info)
         if term_info is None:
             return {
                 "status": "offline",

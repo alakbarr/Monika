@@ -599,6 +599,12 @@ class TimesFMConfig(SubscriptableConfig):
 class MT5Config(SubscriptableConfig):
     broker_utc_offset_hours: int = Field(default=3, ge=-12, le=14)
     timeframes: list[str] = Field(default_factory=lambda: ["M15", "H1", "H4", "D1", "W1"])
+    process_isolation: bool = True
+    critical_preempt_grace_seconds: float = Field(default=0.5, ge=0.05, le=5.0)
+    incremental_ohlcv_sync: bool = True
+    w1_cold_start_bars: int = Field(default=150, ge=20, le=500)
+    incremental_min_bars: int = Field(default=5, ge=2, le=50)
+    incremental_overlap_bars: int = Field(default=4, ge=1, le=20)
 
 
 class TradingConfig(SubscriptableConfig):

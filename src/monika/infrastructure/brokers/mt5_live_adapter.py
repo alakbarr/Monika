@@ -50,7 +50,11 @@ class MT5LiveAdapter(BrokerAdapter):
         if self._mt5 is None:
             from monika.infrastructure.brokers.mt5.client import MT5Client
 
-            self._mt5 = MT5Client(settings=self.settings)
+            self._mt5 = (
+                MT5Client._instance
+                if MT5Client._instance is not None
+                else MT5Client.get_instance(settings=self.settings)
+            )
         return self._mt5
 
     @mt5.setter

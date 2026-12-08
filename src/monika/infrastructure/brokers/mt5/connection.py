@@ -13,6 +13,8 @@ from typing import Any, Optional
 
 from dotenv import load_dotenv
 
+from ._ipc_protocol import is_native_mt5_c_extension
+from ._process_worker import ALLOWLISTED_WORKER_OPS, MT5ProcessWorker
 from .base import MT5ClientBase
 from .constants import (
     BrokerConnectionError,
@@ -115,6 +117,44 @@ class MT5ConnectionComponent(MT5ClientBase):
         self._last_connected_ok_mono: float = 0.0
         self._is_connected_ttl_seconds: float = 2.0
         self._trade_mode: Optional[int] = None
+        mt5_cfg = self.settings.get("trading", {}).get("mt5", {}) if isinstance(self.settings, dict) else {}
+        mt5_cfg_dict = mt5_cfg if isinstance(mt5_cfg, dict) else {}
+        env_iso = os.getenv("MONIKA_MT5_PROCESS_ISOLATION", "").strip().lower()
+        if env_iso in ("0", "false", "no", "off"):
+            self._process_isolation_enabled = False
+        elif env_iso in ("1", "true", "yes", "on"):
+            self._process_isolation_enabled = True
+        else:
+            self._process_isolation_enabled = bool(mt5_cfg_dict.get("process_isolation", True))
+        self._force_process_isolation: bool = bool(mt5_cfg_dict.get("_force_process_isolation", False))
+        self._critical_preempt_grace: float = float(mt5_cfg_dict.get("critical_preempt_grace_seconds", 0.5))
+        self._process_worker: Optional[MT5ProcessWorker] = None
+        self._cached_terminal_info: Optional[Any] = None
+
+    def _uses_process_isolation(self) -> bool:
+        if not getattr(self, "_process_isolation_enabled", False):
+            return False
+        if getattr(self, "_force_process_isolation", False):
+            return True
+        return is_native_mt5_c_extension()
+
+    def _get_process_worker(self) -> MT5ProcessWorker:
+        if self._process_worker is None:
+            self._process_worker = MT5ProcessWorker(critical_preempt_grace=self._critical_preempt_grace)
+        return self._process_worker
+
+    @staticmethod
+    def _resolve_process_op(fn: Any) -> Optional[str]:
+        base_fn = getattr(fn, "__func__", fn)
+        op_name = getattr(base_fn, "__name__", "")
+        mod_name = getattr(base_fn, "__module__", "")
+        if (
+            op_name in ALLOWLISTED_WORKER_OPS
+            and isinstance(mod_name, str)
+            and mod_name.startswith("monika.infrastructure.")
+        ):
+            return op_name
+        return None
 
     def get_current_gateway_params(self) -> tuple[str, int, str, str]:
         """Mengembalikan parameter koneksi untuk gateway yang sedang aktif."""
@@ -147,7 +187,11 @@ class MT5ConnectionComponent(MT5ClientBase):
             if success:
                 from . import primitives as _primitives_mod
 
-                last_mode = getattr(_primitives_mod, "_LAST_CONNECTED_TRADE_MODE", None)
+                pw = getattr(self, "_process_worker", None)
+                proc_mode = pw.last_trade_mode if pw is not None else None
+                last_mode = (
+                    proc_mode if proc_mode is not None else getattr(_primitives_mod, "_LAST_CONNECTED_TRADE_MODE", None)
+                )
                 if last_mode is not None:
                     self._trade_mode = last_mode
                 try:
@@ -279,7 +323,8 @@ class MT5ConnectionComponent(MT5ClientBase):
         """Tutup koneksi MT5."""
         self.stop_tick_poller()
         try:
-            await self._run(_disconnect, priority=PRIORITY_CRITICAL, timeout=3.0)
+            if getattr(self, "_process_worker", None) is None or not self._uses_process_isolation():
+                await self._run(_disconnect, priority=PRIORITY_CRITICAL, timeout=3.0)
         except Exception:
             import logging as _logging
 
@@ -289,6 +334,16 @@ class MT5ConnectionComponent(MT5ClientBase):
             self._last_connected_ok_mono = 0.0
             self._trade_mode = None
             self._broker_utc_offset_seconds = None
+            self._cached_terminal_info = None
+            pw = getattr(self, "_process_worker", None)
+            self._process_worker = None
+            if pw is not None:
+                try:
+                    await pw.close()
+                except Exception:
+                    import logging as _logging
+
+                    _logging.getLogger("monika.suppressed").debug("suppressed")
             queue = self._priority_queue
             self._priority_queue = None
             if self._worker_task and not self._worker_task.done():
@@ -528,20 +583,55 @@ class MT5ConnectionComponent(MT5ClientBase):
         timeout: Optional[float] = None,
         **kwargs: Any,
     ) -> Any:
-        """Jalankan fungsi sinkron MT5 via asyncio PriorityQueue di atas dedicated single-thread executor."""
+        """Jalankan fungsi sinkron MT5 via subprocess terisolasi atau PriorityQueue executor."""
+        if isinstance(fn, functools.partial):
+            op_fn = fn.func
+            op_args = (*fn.args, *args)
+            op_kwargs = {**fn.keywords, **kwargs}
+        else:
+            op_fn = fn
+            op_args = args
+            op_kwargs = kwargs
+
+        eff_priority = self._resolve_priority(op_fn, priority)
+        effective_timeout = timeout if timeout is not None else getattr(self, "_default_ipc_timeout", 30.0)
+
+        if self._uses_process_isolation():
+            op_name = self._resolve_process_op(op_fn)
+            if op_name is not None:
+                pw = self._get_process_worker()
+                try:
+                    result = await pw.call(
+                        op_name,
+                        *op_args,
+                        priority=eff_priority,
+                        timeout=effective_timeout,
+                        **op_kwargs,
+                    )
+                    self._consecutive_timeouts = 0
+                    self._worker_generation = pw.generation
+                    if op_name == "_get_terminal_info" and result is not None:
+                        self._cached_terminal_info = result
+                    return result
+                except TimeoutError:
+                    self._last_connected_ok_mono = 0.0
+                    self._consecutive_timeouts = pw.consecutive_timeouts
+                    self._worker_generation = pw.generation
+                    if pw.circuit_open:
+                        self._connected = False
+                    raise
+
         loop = asyncio.get_running_loop()
         queue = self._ensure_worker()
         self._queue_counter += 1
-        eff_priority = self._resolve_priority(fn, priority)
         future = loop.create_future()
-        work_item = (eff_priority, self._queue_counter, fn, args, kwargs, future)
+        work_item = (eff_priority, self._queue_counter, op_fn, op_args, op_kwargs, future)
 
         try:
             queue.put_nowait(work_item)
         except asyncio.QueueFull:
             raise BrokerConnectionError("MT5 worker queue full (256 items) — terminal IPC may be stalled")
 
-        effective_timeout = timeout if timeout is not None else getattr(self, "_default_ipc_timeout", 30.0)
         gen = self._worker_generation
         try:
             result = await asyncio.wait_for(asyncio.shield(future), timeout=effective_timeout)
@@ -553,7 +643,7 @@ class MT5ConnectionComponent(MT5ClientBase):
         except asyncio.TimeoutError:
             future.cancel()
             self._last_connected_ok_mono = 0.0
-            fn_name = getattr(fn, "__name__", str(fn))
+            fn_name = getattr(op_fn, "__name__", str(op_fn))
             if self._worker_generation == gen:
                 self._consecutive_timeouts += 1
                 logger.warning(

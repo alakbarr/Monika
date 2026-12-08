@@ -144,11 +144,13 @@ class CandleRingBuffer:
             if self._size < self.capacity:
                 self._size += 1
 
-    def append_bulk(self, rows: Sequence[Any]) -> int:
+    def append_bulk(self, rows: Sequence[Any], allow_deeper_reseed: bool = False) -> int:
         """
         Bulk appends chronological OHLCV rows.
         Normalizes and chronologically orders rows ascending by timestamp,
         skipping bars older than latest_timestamp for idempotent re-seeding.
+        When allow_deeper_reseed=True and rows provide deeper historical coverage
+        than a partial pre-seed, atomically rebuilds the buffer under self._lock.
         """
         parsed_rows = []
         for r in rows:
@@ -176,6 +178,13 @@ class CandleRingBuffer:
 
         count = 0
         with self._lock:
+            if allow_deeper_reseed and parsed_rows and 0 < self._size < len(parsed_rows):
+                oldest_idx = (self._write_idx - self._size) % self.capacity
+                oldest_buf_ts = int(self._buffer["timestamp"][oldest_idx])
+                latest_buf_ts = self.latest_timestamp
+                if parsed_rows[0][0] < oldest_buf_ts and (latest_buf_ts is None or parsed_rows[-1][0] >= latest_buf_ts):
+                    self._size = 0
+                    self._write_idx = 0
             for ts_sec, o, h, l, c, v in parsed_rows:
                 last_ts = self.latest_timestamp
                 if last_ts is not None and ts_sec < last_ts:

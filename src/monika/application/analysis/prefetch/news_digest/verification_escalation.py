@@ -228,7 +228,10 @@ class _NewsClassificationEscalationComponent(_NewsDigestBase):
                     task_role="news_classification_escalation",
                 )
         except Exception as e:
-            logger.warning(f"[NewsClassification] Escalation re-verify failed (non-fatal, keeping original): {e}")
+            err_desc = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+            logger.warning(
+                f"[NewsClassification] Escalation re-verify failed (non-fatal, keeping original): {err_desc}"
+            )
             return {}
         if not result:
             return {}

@@ -138,6 +138,13 @@ export const INTERNAL_EXCLUDED_PATHS: ReadonlySet<string> = new Set([
   'benchmark.candidates',
   'strategies',
   'trading.edge_strategy.strategies',
+  // Internal MT5 subprocess isolation & incremental OHLCV sync invariants
+  'trading.mt5.process_isolation',
+  'trading.mt5.critical_preempt_grace_seconds',
+  'trading.mt5.incremental_ohlcv_sync',
+  'trading.mt5.w1_cold_start_bars',
+  'trading.mt5.incremental_min_bars',
+  'trading.mt5.incremental_overlap_bars',
 ]);
 
 export function findFieldDefById(id: string): SettingsFieldDef | undefined {
