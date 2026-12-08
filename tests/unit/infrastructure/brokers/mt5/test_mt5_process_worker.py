@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
+import psutil
 import pytest
 
 from monika.core.exceptions import BrokerConnectionError
@@ -187,8 +188,8 @@ def test_job_object_helpers_and_exceptions(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 @pytest.mark.asyncio
-async def test_process_worker_real_subprocess_chaos_and_recovery(tmp_path: Path) -> None:
-    """Verify real GIL stall isolation, Kill-Switch responsiveness, critical preemption, crash recovery, and circuit breaker."""
+async def test_process_worker_real_subprocess_preemption_and_orders(tmp_path: Path) -> None:
+    """Verify real GIL stall isolation, critical preemption, non-retry order mutations, and queue expiry."""
     loop = asyncio.get_running_loop()
     unhandled: list[dict[str, Any]] = []
     prev_handler = loop.get_exception_handler()
@@ -260,20 +261,79 @@ async def test_process_worker_real_subprocess_chaos_and_recovery(tmp_path: Path)
             await expired_order
         next_ord = await worker.call("_place_order", "GBPUSD", priority=PRIORITY_CRITICAL, timeout=5.0)
         assert next_ord["order_count"] == 1  # fresh process order_count == 1 -> expired order never dispatched
+        assert unhandled == []
+    finally:
+        await worker.close()
+        loop.set_exception_handler(prev_handler)
 
-        # 5. Child crash (os._exit(137)) raises ConnectionError immediately and next call auto-relogs in
+
+@pytest.mark.asyncio
+async def test_process_worker_real_subprocess_crash_cancel_and_cmdline(tmp_path: Path) -> None:
+    """Verify child crash recovery, outer cancellation, zero-secret cmdline, and reset_pipeline."""
+    loop = asyncio.get_running_loop()
+    unhandled: list[dict[str, Any]] = []
+    prev_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _l, ctx: unhandled.append(ctx))
+
+    worker_script = _write_chaos_worker_script(tmp_path)
+    worker = pw_mod.MT5ProcessWorker(
+        critical_preempt_grace=0.2, max_consecutive_timeouts=3, worker_script=worker_script
+    )
+    try:
+        assert (
+            await worker.call(
+                "_connect", "C:/MT5/terminal64.exe", 12345, "secret_pw_xyz", "FBS-Demo", None, timeout=5.0
+            )
+            is True
+        )
+
+        # Password must NEVER appear on child CommandLine (Win32)
+        if worker._proc is not None:
+            cmd_out = " ".join(psutil.Process(worker._proc.pid).cmdline())
+            assert "secret_pw_xyz" not in cmd_out
+
+        # Child crash (os._exit(137)) raises ConnectionError immediately and next call auto-relogs in
         with pytest.raises(ConnectionError, match="IPC died"):
             await worker.call("_get_account_info", timeout=5.0)
         assert await worker.call("_is_connected", timeout=5.0) is True
 
-        # 6. Outer cancellation cancels hung idempotent read cleanly
+        # Outer cancellation cancels hung idempotent read cleanly
         with pytest.raises(TimeoutError):
             async with asyncio.timeout(0.2):
                 await worker.call(
                     "_copy_rates_from_pos", "STALL", 15, 0, 4000, priority=PRIORITY_BACKGROUND, timeout=10.0
                 )
 
-        # 7. Circuit breaker trips after 3 consecutive timeouts -> blocks PRIORITY_BACKGROUND, lets PRIORITY_CRITICAL bypass
+        # reset_pipeline() + close()
+        await worker.reset_pipeline()
+        assert await worker.call("__ping__", timeout=5.0) == "pong"
+        await worker.close()
+        await asyncio.sleep(0.05)
+        assert unhandled == []
+    finally:
+        await worker.close()
+        loop.set_exception_handler(prev_handler)
+
+
+@pytest.mark.asyncio
+async def test_process_worker_real_subprocess_circuit_breaker_bypass(tmp_path: Path) -> None:
+    """Verify 3 consecutive timeouts trip circuit breaker for background calls while PRIORITY_CRITICAL bypasses."""
+    loop = asyncio.get_running_loop()
+    unhandled: list[dict[str, Any]] = []
+    prev_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _l, ctx: unhandled.append(ctx))
+
+    worker_script = _write_chaos_worker_script(tmp_path)
+    worker = pw_mod.MT5ProcessWorker(
+        critical_preempt_grace=0.2, max_consecutive_timeouts=3, worker_script=worker_script
+    )
+    try:
+        assert (
+            await worker.call(
+                "_connect", "C:/MT5/terminal64.exe", 12345, "secret_pw_xyz", "FBS-Demo", None, timeout=5.0
+            )
+            is True
+        )
         for _ in range(3):
             with pytest.raises(TimeoutError):
                 await worker.call(
@@ -284,25 +344,6 @@ async def test_process_worker_real_subprocess_chaos_and_recovery(tmp_path: Path)
             await worker.call("_copy_rates_from_pos", "EURUSD", 15, 0, 10, priority=PRIORITY_BACKGROUND, timeout=5.0)
         ok_crit = await worker.call("_place_order", "XAUUSD", priority=PRIORITY_CRITICAL, timeout=5.0)
         assert ok_crit["success"] is True and worker.circuit_open is False
-
-        # 8. Password must NEVER appear on child CommandLine (Win32)
-        if sys.platform == "win32" and worker._proc is not None:
-            cmd_out = subprocess.check_output(
-                [
-                    "powershell",
-                    "-NoProfile",
-                    "-Command",
-                    f"(Get-CimInstance Win32_Process -Filter 'ProcessId={worker._proc.pid}').CommandLine",
-                ],
-                text=True,
-            )
-            assert "secret_pw_xyz" not in cmd_out
-
-        # 9. reset_pipeline() + close()
-        await worker.reset_pipeline()
-        assert await worker.call("__ping__", timeout=5.0) == "pong"
-        await worker.close()
-        await asyncio.sleep(0.05)
         assert unhandled == []
     finally:
         await worker.close()
