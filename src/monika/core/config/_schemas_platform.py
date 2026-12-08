@@ -334,6 +334,24 @@ class AgenticAnalysisConfig(SubscriptableConfig):
     max_turns: int = Field(default=30, ge=1)
 
 
+class DebateEvidenceAuditorConfig(SubscriptableConfig):
+    enabled: bool = True
+    use_ensemble: bool = True
+    reject_threshold: float = Field(default=0.72, ge=0.5, le=1.0)
+    low_thinking_threshold: float = Field(default=0.30, ge=0.0, le=0.5)
+    jsd_threshold: float = Field(default=0.15, ge=0.0, le=1.0)
+    conflict_low_thinking_cap: float = Field(default=0.55, ge=0.0, le=1.0)
+
+
+class ZomaVisualAuditorConfig(SubscriptableConfig):
+    enabled: bool = True
+    batch_size: int = Field(default=4, ge=1, le=4)
+    flag_threshold: float = Field(default=0.65, ge=0.5, le=1.0)
+    advisory_mode: str = "veto"
+    down_weight_multiplier: float = Field(default=0.50, ge=0.1, le=1.0)
+    single_chart_qps_seconds: float = Field(default=1.5, ge=0.0, le=10.0)
+
+
 class AnalysisConfig(SubscriptableConfig):
     stage2_max_bundle_chars: int = Field(default=14000, ge=1000)
     stage2_recovery_max_tool_turns: int = Field(default=8, ge=1)
@@ -346,6 +364,8 @@ class AnalysisConfig(SubscriptableConfig):
     enable_fallback_brief: bool = True
     enable_preflight_gate: bool = True
     agentic: AgenticAnalysisConfig | None = None
+    debate_evidence_auditor: DebateEvidenceAuditorConfig | None = None
+    zoma_visual_auditor: ZomaVisualAuditorConfig | None = None
 
 
 class AgentArchitectureConfig(SubscriptableConfig):

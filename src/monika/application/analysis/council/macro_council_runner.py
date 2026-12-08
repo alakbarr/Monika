@@ -15,6 +15,8 @@ import logging
 from typing import Any, Optional
 
 from monika.application.analysis.calculators.macro_regime_grounding import build_grounding_packet
+from monika.application.analysis.validators.chart_visual_auditor import audit_charts_batch
+from monika.application.analysis.validators.debate_evidence_auditor import audit_debate_evidence
 from monika.application.analysis.prompt.macro_council_schemas import (
     ADJUDICATOR_SCHEMA,
     DEBATE_ADVOCATE_SCHEMA,
@@ -81,9 +83,11 @@ def _build_audit_trace(
     bull: Optional[Mapping[str, Any]] = None,
     bear: Optional[Mapping[str, Any]] = None,
     judge: Optional[Mapping[str, Any]] = None,
+    zoma_audit: Optional[Mapping[str, Any]] = None,
+    debate_audit: Optional[Mapping[str, Any]] = None,
 ) -> dict[str, Any]:
     """Assemble structured 8-agent Macro-Regime Council audit trace."""
-    return {
+    trace: dict[str, Any] = {
         "grounding": _compact_grounding_snapshot(grounding),
         "stage1_council_brief": dict(stage1) if isinstance(stage1, Mapping) else None,
         "specialists": {k: dict(v) for k, v in spec_results.items()} if isinstance(spec_results, Mapping) else {},
@@ -94,6 +98,11 @@ def _build_audit_trace(
             "judge": dict(judge) if isinstance(judge, Mapping) else None,
         },
     }
+    if isinstance(zoma_audit, Mapping):
+        trace["zoma_audit"] = dict(zoma_audit)
+    if isinstance(debate_audit, Mapping):
+        trace["debate_audit"] = dict(debate_audit)
+    return trace
 
 
 def _rejected_outcome(
@@ -107,6 +116,8 @@ def _rejected_outcome(
     bull: Optional[Mapping[str, Any]] = None,
     bear: Optional[Mapping[str, Any]] = None,
     judge: Optional[Mapping[str, Any]] = None,
+    zoma_audit: Optional[Mapping[str, Any]] = None,
+    debate_audit: Optional[Mapping[str, Any]] = None,
 ) -> dict[str, Any]:
     return {
         "symbol": sym,
@@ -129,6 +140,8 @@ def _rejected_outcome(
             bull=bull,
             bear=bear,
             judge=judge,
+            zoma_audit=zoma_audit,
+            debate_audit=debate_audit,
         ),
     }
 
@@ -257,8 +270,12 @@ class MacroCouncilRunner:
     ) -> dict[str, Any]:
         """Run the full 8-agent council for one grounded candidate; fail closed on any anomaly."""
         sym = str(grounding["symbol"])
+        raw_zoma = grounding.get("_zoma_audit")
+        zoma_audit = dict(raw_zoma) if isinstance(raw_zoma, Mapping) else None
         if grounding.get("hard_veto"):
-            return _rejected_outcome(sym, grounding, reason="hard_veto_macro_news")
+            return _rejected_outcome(sym, grounding, reason="hard_veto_macro_news", zoma_audit=zoma_audit)
+        if zoma_audit is not None and zoma_audit.get("advisory_action") == "veto":
+            return _rejected_outcome(sym, grounding, reason="zoma_visual_defect_veto", zoma_audit=zoma_audit)
 
         stage1 = await self._get_or_compute_stage1(grounding, decision_time_utc)
         if stage1 is None:
@@ -301,6 +318,30 @@ class MacroCouncilRunner:
                 stage1=stage1,
                 spec_results=spec_results,
                 adjudicator=adjudicator,
+                zoma_audit=zoma_audit,
+            )
+
+        debate_audit = await audit_debate_evidence(
+            {
+                **dict(grounding),
+                "stage1": stage1,
+                "specialists": spec_results,
+                "adjudicator": adjudicator,
+            },
+            settings=self.settings,
+            model_gateway=self.model_gateway,
+        )
+        if debate_audit.get("cascade_tier") == "FAST_REJECT":
+            veto_tag = ",".join(debate_audit.get("veto_reasons") or ["semantic_defect"])
+            return _rejected_outcome(
+                sym,
+                grounding,
+                reason=f"debate_auditor_fast_reject:{veto_tag}",
+                stage1=stage1,
+                spec_results=spec_results,
+                adjudicator=adjudicator,
+                zoma_audit=zoma_audit,
+                debate_audit=debate_audit,
             )
 
         bull_sys, bull_usr = build_debate_prompt("BULL", grounding, adjudicator)
@@ -330,6 +371,8 @@ class MacroCouncilRunner:
             )
 
         jdg_sys, jdg_usr = build_judge_prompt(grounding, adjudicator, bull, bear)
+        if debate_audit.get("cascade_tier") == "LOW_THINKING":
+            jdg_usr = f"{jdg_usr}\n\n[TELEMETRY CASCADE: LOW_THINKING — pre-judge audit verified low ambiguity; concise synthesis suffices.]"
         judge = await self._invoke_role_json("debate_judge", jdg_sys, jdg_usr, JUDGE_SCHEMA)
         jdg_ok, h_cnt, s_drift, jdg_r = validate_zero_hallucination_payload(
             grounding, judge, check_symbol_fields=True, check_scores=True
@@ -344,6 +387,8 @@ class MacroCouncilRunner:
                 adjudicator=adjudicator,
                 bull=bull,
                 bear=bear,
+                zoma_audit=zoma_audit,
+                debate_audit=debate_audit,
             )
 
         decision = str(judge.get("judge_decision") or "REJECT").upper()
@@ -360,7 +405,13 @@ class MacroCouncilRunner:
                 bull=bull,
                 bear=bear,
                 judge=judge,
+                zoma_audit=zoma_audit,
+                debate_audit=debate_audit,
             )
+        if zoma_audit is not None and zoma_audit.get("advisory_action") == "down_weight":
+            raw_z_mult = zoma_audit.get("recommended_risk_multiplier", tier_mult)
+            if isinstance(raw_z_mult, int | float) and not isinstance(raw_z_mult, bool):
+                tier_mult = round(max(0.1, min(float(tier_mult), float(raw_z_mult))), 4)
 
         scorecard = build_macro_council_scorecard(
             asset_class=str(grounding["asset_class"]),
@@ -410,6 +461,8 @@ class MacroCouncilRunner:
                 bull=bull,
                 bear=bear,
                 judge=judge,
+                zoma_audit=zoma_audit,
+                debate_audit=debate_audit,
             ),
         }
 
@@ -462,6 +515,36 @@ class MacroCouncilRunner:
             ),
             reverse=True,
         )
+        zoma_outcomes: dict[str, dict[str, Any]] = {}
+        zoma_batch_inputs: list[dict[str, Any]] = []
+        for pkt in grounded:
+            if pkt.get("hard_veto"):
+                continue
+            if len(zoma_batch_inputs) >= _MAX_TOP_K_PER_CYCLE:
+                break
+            psym = str(pkt["symbol"])
+            try:
+                h1_bars = await self.analysis_data.get_ohlcv_bars(psym, "H1", limit=80, as_of=decision_time_utc)
+            except Exception:
+                h1_bars = []
+            if isinstance(h1_bars, list) and len(h1_bars) >= 2:
+                zoma_batch_inputs.append(
+                    {
+                        "symbol": psym,
+                        "direction": pkt.get("direction"),
+                        "entry_price": pkt.get("entry_price"),
+                        "stop_loss": pkt.get("stop_loss"),
+                        "take_profit": pkt.get("take_profit"),
+                        "bars": h1_bars,
+                    }
+                )
+        if zoma_batch_inputs:
+            zoma_outcomes = await audit_charts_batch(
+                zoma_batch_inputs,
+                settings=self.settings,
+                model_gateway=self.model_gateway,
+            )
+
         approved: list[dict[str, Any]] = []
         rejected: list[dict[str, Any]] = []
         deliberated = 0
@@ -478,7 +561,9 @@ class MacroCouncilRunner:
                 )
                 continue
             deliberated += 1
-            outcome = await self.evaluate_candidate(pkt, decision_time_utc=decision_time_utc)
+            zoma_hit = zoma_outcomes.get(str(pkt["symbol"]))
+            pkt_eval = {**pkt, "_zoma_audit": zoma_hit} if zoma_hit is not None else pkt
+            outcome = await self.evaluate_candidate(pkt_eval, decision_time_utc=decision_time_utc)
             if outcome["approved"]:
                 approved.append(outcome)
                 if sym_cluster:

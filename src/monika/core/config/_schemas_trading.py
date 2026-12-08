@@ -408,6 +408,7 @@ class PositionReviewConfig(SubscriptableConfig):
     auto_close_on_invalidation: bool = True
     auto_close_min_holding_hours: float = Field(default=2.0, ge=0.0)
     auto_close_max_loss_pct: float = Field(default=0.5, ge=0.0, le=100.0)
+    decision_prescreen_enabled: bool = True
 
 
 class PositionGuardianConfig(SubscriptableConfig):

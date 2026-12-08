@@ -422,6 +422,7 @@ async def validate_trigger_with_decision_model(
     """Evaluates whether a pending trade trigger remains valid using a Decision Model."""
     try:
         from monika.application.bootstrap import resolve_port
+        from monika.application.scheduler._decision_context_builders import build_trigger_derived_metrics
         from monika.core.primitives.decision_primitives import Noul, Score
 
         client: Any = resolve_port("model_provider_port", ModelProviderGatewayPort).resolve_client_for_role(
@@ -439,18 +440,17 @@ async def validate_trigger_with_decision_model(
             or getattr(trigger, "symbol", "UNKNOWN")
         )
 
-        state = {
-            "symbol": resolved_symbol,
-            "trigger_type": trigger.trigger_type,
-            "trigger_condition": trigger.condition_json,
-            "current_price": current_price,
-            "age_hours": round(age_hours, 1),
-            "macro_context": (macro_context or "")[:500],
-        }
+        state = build_trigger_derived_metrics(
+            trigger,
+            current_price=current_price,
+            age_hours=age_hours,
+            symbol=resolved_symbol,
+            macro_context=macro_context,
+        )
 
         questions = {
             "is_still_valid": Noul(
-                instructions="Is this trade trigger still structurally valid and actionable given current price action and elapsed time?"
+                instructions="Is this trade trigger still structurally valid and actionable given current price distance, staleness, and elapsed time?"
             ),
             "invalidation_risk": Score(
                 instructions="Rate the risk that this trigger has been invalidated by market regime change",

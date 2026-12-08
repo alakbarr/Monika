@@ -5,6 +5,7 @@ from typing import Any, Dict, Optional
 
 from monika.application.analysis.debate.judge_harness import execute_two_phase_judge
 from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
+from monika.application.analysis.validators.debate_evidence_auditor import audit_debate_evidence
 from typing import Any
 
 from monika.domain.ports.runtime_ports import (
@@ -207,6 +208,35 @@ async def evaluate_debate(
     effective_fact_sheet = fact_sheet if fact_sheet is not None else original_context.get("fact_sheet", {})
     regime_weights = resolve_regime_weights(original_context, fact_sheet=effective_fact_sheet)
     detected_regime = regime_weights["detected_regime"]
+
+    debate_audit = await audit_debate_evidence(
+        {
+            "symbol": symbol,
+            **original_context,
+            "fact_sheet": effective_fact_sheet,
+            "bull_claim": bull_claim,
+            "bear_dissent": bear_dissent,
+            "bull_rebuttal": bull_rebuttal,
+        },
+        settings=safe_client_settings,
+    )
+    if debate_audit.get("cascade_tier") == "FAST_REJECT":
+        veto_reasons = ", ".join(debate_audit.get("veto_reasons") or ["semantic_defect"])
+        logger.warning(f"[{symbol}] DebateEvidenceAuditor FAST_REJECT triggered ({veto_reasons}).")
+        return {
+            "final_decision": "avoid",
+            "decision": "wait",
+            "risk_multiplier": 0.0,
+            "reason": f"[DebateEvidenceAuditor FAST_REJECT] {veto_reasons}",
+            "fail_closed_triggered": True,
+            "rebuttal_verified_by_facts": False,
+            "adjusted_entry": None,
+            "adjusted_sl": None,
+            "adjusted_tp": None,
+            "cascade_tier": "FAST_REJECT",
+            "debate_audit": debate_audit,
+            "regime_weights_used": regime_weights,
+        }
 
     bull_brier = _resolve_brier_score(original_context, "bull_brier_score", "bull_brier")
     bear_brier = _resolve_brier_score(original_context, "bear_brier_score", "bear_brier")
@@ -431,6 +461,9 @@ Proceed with evaluation based strictly on the data above. Respond in valid JSON 
             or (original_context.get("settings") if isinstance(original_context.get("settings"), dict) else None)
             or {}
         )
+        cascade_tier = str(debate_audit.get("cascade_tier") or "HIGH_THINKING")
+        if cascade_tier == "LOW_THINKING":
+            user_prompt = f"{user_prompt}\n\n[TELEMETRY CASCADE: LOW_THINKING — pre-judge audit verified low ambiguity; concise synthesis suffices.]"
         is_agentic = bool(cfg.get("analysis", {}).get("agentic", {}).get("enabled", True))
         judge_tools = []
         agentic_prompt = user_prompt
@@ -568,6 +601,8 @@ Proceed with evaluation based strictly on the data above. Respond in valid JSON 
 
         parsed["regime_weights_used"] = regime_weights
         parsed["same_model_groupthink_warning"] = bool(original_context.get("same_model_groupthink_warning", False))
+        parsed["cascade_tier"] = cascade_tier
+        parsed["debate_audit"] = debate_audit
         parsed["brier_calibration"] = {
             "bull_brier": bull_brier,
             "bear_brier": bear_brier,

@@ -84,6 +84,17 @@ class RichDecisionResponse(DecisionResponse, frozen=True, kw_only=True):
     boxes: dict[str, BoxAnswer] = msgspec.field(default_factory=dict)
 
 
+def safe_finite_float(value: Any) -> float | None:
+    """Return finite float for numeric/string scalars while rejecting bool/NaN/Inf."""
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        parsed = float(value)
+    except TypeError, ValueError:
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
 def parse_noul_bool(val: Any, default: bool = False) -> bool:
     """Safely parse boolean/Noul values without treating string 'NO' as truthy."""
     if isinstance(val, bool):
@@ -778,6 +789,7 @@ __all__ = [
     "parse_decision_response_to_dict",
     "parse_decisions_json_response",
     "parse_noul_bool",
+    "safe_finite_float",
     "schema_to_decision_questions",
     "score_distribution_stats",
     "shannon_entropy",

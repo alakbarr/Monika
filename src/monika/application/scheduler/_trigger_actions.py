@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from monika.core.config.strategy_profiles import is_classic_stage2_disabled
+from monika.core.primitives.decision_primitives import parse_noul_bool
 from monika.domain.ports.notification_port import NotificationPort
 
 logger = logging.getLogger("TradingAgent.TriggerChecker")
@@ -61,8 +62,8 @@ async def validate_non_exit_trigger_with_decision_model(checker: Any, trigger: A
         )
         if (
             decision_val
-            and decision_val.get("is_still_valid") is False
-            and decision_val.get("invalidation_risk", 0) >= 3
+            and not parse_noul_bool(decision_val.get("is_still_valid"), default=True)
+            and (decision_val.get("invalidation_risk") or 0) >= 3
         ):
             logger.info(
                 f"Trigger {trigger.id} price condition met, but invalidated by Decision Model check (risk={decision_val.get('invalidation_risk')})"

@@ -286,22 +286,39 @@ def build_exit_review_prescreen(
     """
     Pre-screen questions for PositionExitReviewer to avoid full Stage 2 runs if thesis remains intact.
     """
+    del symbol, direction
+    thesis_note = f" Original thesis: {thesis}." if thesis else ""
     return {
         "thesis_still_valid": Noul(
-            instructions="Is the original trading thesis for the open position still valid given current market conditions?",
+            instructions=(
+                f"Is the original trading thesis for the open position still clearly intact given current derived metrics and market context?{thesis_note} "
+                "Normal minor pullback noise (-0.15R to -0.35R, <40% of SL consumed) with intact regime, normal spread (<1.5x), low VPIN (<0.5), "
+                "and no adverse catalyst IS STILL VALID. Answer false on adverse CB/macro shocks, structural invalidation/CHoCH against trade, "
+                "price past SL, overdue duration, imminent tier-1 risk, or toxic microstructure."
+            ),
             criteria={
-                "true": "Key levels holding, no major contrary catalyst, original rationale intact",
-                "false": "Key invalidation level breached, major contrary catalyst occurred, or thesis premise no longer holds",
+                "true": "Key levels holding, thesis and regime intact, normal spread/VPIN, no contrary catalyst",
+                "false": "Invalidation level breached, major contrary catalyst occurred, overdue, toxic VPIN/spread, or thesis no longer holds",
+            },
+        ),
+        "adverse_catalyst_or_toxicity": Noul(
+            instructions=(
+                "Is there an active adverse breaking news catalyst, structural breakdown against direction, "
+                "central bank/intervention warning, imminent FOMC/CPI uncertainty, or toxic microstructure (VPIN > 0.75 or spread > 2x)?"
+            ),
+            criteria={
+                "true": "Active contrary catalyst, intervention alert, structural breakdown, or toxic liquidity",
+                "false": "No contrary catalyst and normal trading liquidity",
             },
         ),
         "exit_urgency": Score(
-            instructions="How urgently should we consider exiting the open position on the target symbol?",
+            instructions="Urgency to run full Stage 2 exit review (0=clearly intact, 4=critical immediate invalidation).",
             criteria=[
-                "No urgency — thesis intact, position performing well",
-                "Low urgency — minor concerns but thesis holds",
-                "Moderate — thesis weakening, consider partial exit or tighter stop",
-                "High — thesis materially damaged, active exit planning needed",
-                "Critical — immediate exit recommended to preserve capital",
+                "0: Clearly intact winning or healthy trend trade",
+                "1: Normal minor noise dip (-0.1R to -0.35R), thesis & regime fully intact — safe to hold",
+                "2: Ambiguous / conflicting catalysts or approaching high-impact event — warrants full Stage 2 review",
+                "3: Material threat — regime breakdown, H4 CHoCH against trade, or strong counter-macro shift",
+                "4: Critical emergency — breaking CB shock, intervention, past SL, or extreme VPIN/spread toxicity",
             ],
         ),
     }

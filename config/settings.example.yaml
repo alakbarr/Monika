@@ -25,6 +25,7 @@ trading:
     auto_close_on_invalidation: true
     auto_close_min_holding_hours: 2.0
     auto_close_max_loss_pct: 0.5
+    decision_prescreen_enabled: true
   min_reanalysis_minutes: 30
   min_paper_trades_before_live: 50
   min_paper_win_rate_pct: 55.0
@@ -686,6 +687,20 @@ analysis:
   fundamental_retry_base_delay: 5
   stage2_max_tool_turns: 25
   stage2_max_tool_turns_fallback: 30
+  debate_evidence_auditor:
+    enabled: true
+    use_ensemble: true
+    reject_threshold: 0.72
+    low_thinking_threshold: 0.30
+    jsd_threshold: 0.15
+    conflict_low_thinking_cap: 0.55
+  zoma_visual_auditor:
+    enabled: true
+    batch_size: 4
+    flag_threshold: 0.65
+    advisory_mode: veto
+    down_weight_multiplier: 0.50
+    single_chart_qps_seconds: 1.5
 agent_architecture:
   specialist_decomposition: true
   enable_debate: true

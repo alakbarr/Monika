@@ -19,7 +19,7 @@ from monika.core.primitives.decision_primitives import (
     normalize_decisions_questions,
     parse_noul_bool,
 )
-from monika.domain.ports.runtime_ports import create_llm_client
+from monika.domain.ports.runtime_ports import create_llm_client, get_llm_client_for_task
 
 
 def _is_calibration_enabled(settings: Mapping[str, Any] | None) -> bool:
@@ -218,10 +218,51 @@ async def invoke_validator_with_optional_ensemble(
     return chosen, verdict
 
 
+def resolve_native_decision_client(
+    *,
+    settings: Mapping[str, Any] | None,
+    model_gateway: Any = None,
+    primary_client: Any = None,
+    gateway_role: str = "decision_validator",
+    task_role: str = "decision_validator",
+    require_vision: bool = False,
+) -> Any:
+    """Resolve explicit/gateway/configured native Decision client failing closed on mock gateways."""
+
+    def _is_eligible(candidate: Any) -> bool:
+        if getattr(candidate, "supports_native_decisions", False) is not True:
+            return False
+        if require_vision and getattr(candidate, "supports_vision", True) is False:
+            return False
+        return callable(getattr(candidate, "classify_json", None))
+
+    if primary_client is not None and callable(getattr(primary_client, "classify_json", None)):
+        return primary_client
+    if model_gateway is not None:
+        for method_name in ("resolve_client_for_role", "resolve_client_with_fallback"):
+            resolver = getattr(model_gateway, method_name, None)
+            if callable(resolver):
+                try:
+                    candidate = resolver(gateway_role, settings=settings)
+                    if _is_eligible(candidate):
+                        return candidate
+                except Exception:
+                    continue
+    if isinstance(settings, Mapping) and isinstance(settings.get("llm"), Mapping):
+        try:
+            candidate = get_llm_client_for_task(task_role, dict(settings))
+            if _is_eligible(candidate):
+                return candidate
+        except Exception:
+            return None
+    return None
+
+
 __all__ = [
     "eval_noul_flag",
     "extract_binary_prob",
     "has_indeterminate_field",
     "invoke_validator_with_optional_ensemble",
     "prepare_decision_questions_for_client",
+    "resolve_native_decision_client",
 ]

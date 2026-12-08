@@ -41,6 +41,8 @@ from monika.core.config._schemas_platform import (
     WalkForwardConfig as WalkForwardConfig,
     BacktestConfig as BacktestConfig,
     AgenticAnalysisConfig as AgenticAnalysisConfig,
+    DebateEvidenceAuditorConfig as DebateEvidenceAuditorConfig,
+    ZomaVisualAuditorConfig as ZomaVisualAuditorConfig,
     AnalysisConfig as AnalysisConfig,
     AgentArchitectureConfig as AgentArchitectureConfig,
     SearchConfig as SearchConfig,

@@ -285,7 +285,8 @@ async def evaluate_position_threat_with_decision_model(
 
     try:
         from monika.application.bootstrap import resolve_port
-        from monika.core.primitives.decision_primitives import build_position_guard_questions
+        from monika.application.scheduler._decision_context_builders import build_position_derived_metrics
+        from monika.core.primitives.decision_primitives import build_position_guard_questions, parse_noul_bool
 
         client: Any = resolve_port("model_provider_port", _pg.ModelProviderGatewayPort).resolve_client_for_role(
             "decision_position_guard", guardian.settings
@@ -295,18 +296,18 @@ async def evaluate_position_threat_with_decision_model(
 
         direction = (getattr(position, "direction", "") or "").lower()
         symbol = getattr(position, "symbol", "UNKNOWN")
-        state = {
-            "symbol": symbol,
-            "direction": direction,
-            "entry_price": getattr(position, "entry_price", None),
-            "current_price": current_price,
-            "sl": getattr(position, "sl", None),
-            "tp": getattr(position, "tp", None),
-            "volume": getattr(position, "volume", None),
-        }
+        state = build_position_derived_metrics(position, current_price=current_price)
+        state["volume"] = getattr(position, "volume", None)
         questions = build_position_guard_questions(symbol, direction)
         res = await client.classify_json(prompt="", state=state, decision_questions=questions)
-        return res or {}
+        if not isinstance(res, dict) or not res:
+            return {}
+        normalized = dict(res)
+        if "adverse_momentum" in normalized:
+            normalized["adverse_momentum"] = parse_noul_bool(normalized["adverse_momentum"], default=True)
+        if "should_tighten_stop" in normalized:
+            normalized["should_tighten_stop"] = parse_noul_bool(normalized["should_tighten_stop"], default=False)
+        return normalized
     except Exception as e:
         _pg.logger.debug(f"[PositionGuardian] Decision Model position threat assessment bypassed: {e}")
         return {}

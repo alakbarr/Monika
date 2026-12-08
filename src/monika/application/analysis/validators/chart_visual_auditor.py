@@ -1,0 +1,516 @@
+"""ZOMA (Zero-Output-Token Multimodal Visual Auditor): TradingView overlay renderer + 4-Chart packed auditor."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+from collections.abc import Mapping, Sequence
+import io
+from typing import Any, Optional
+
+import matplotlib.patches as patches
+import matplotlib.pyplot as plt
+import mplfinance as mpf
+import pandas as pd
+
+from monika.application.analysis.validators._decision_validator_helpers import (
+    extract_binary_prob,
+    resolve_native_decision_client,
+)
+from monika.application.analytics._institutional_chart_renderer import (
+    TV_DARK_STYLE,
+    _normalize_ohlcv_df,
+)
+from monika.core.primitives.decision_primitives import (
+    Noul,
+    normalize_decisions_questions,
+    safe_finite_float as _finite_float,
+)
+
+
+def compute_zoma_structural_telemetry(
+    df: pd.DataFrame,
+    *,
+    direction: str,
+    entry_price: float,
+    stop_loss: float,
+    take_profit: float,
+    blocking_sr_level: Optional[float] = None,
+) -> tuple[dict[str, Any], list[int]]:
+    """Compute exact OHLCV structural ratios cleanly so the visual model never estimates geometry."""
+    n_bars = len(df)
+    recent_start = max(0, n_bars - 22)
+    dir_up = direction.strip().upper()
+    closes = df["Close"]
+    lows = df["Low"].tolist()
+    highs = df["High"].tolist()
+
+    ema20 = closes.ewm(span=20, adjust=False).mean()
+    ema50 = closes.ewm(span=50, adjust=False).mean()
+
+    if dir_up == "BUY":
+        sl_pierce_bars = [i for i in range(recent_start, n_bars) if float(lows[i]) <= stop_loss]
+        dist_ratio = (
+            round((blocking_sr_level - entry_price) / max(1e-6, take_profit - entry_price), 3)
+            if blocking_sr_level is not None
+            else 1.0
+        )
+        ema_aligned = bool(float(ema20.iloc[-1]) > float(ema50.iloc[-1]))
+    else:
+        sl_pierce_bars = [i for i in range(recent_start, n_bars) if float(highs[i]) >= stop_loss]
+        dist_ratio = (
+            round((entry_price - blocking_sr_level) / max(1e-6, entry_price - take_profit), 3)
+            if blocking_sr_level is not None
+            else 1.0
+        )
+        ema_aligned = bool(float(ema20.iloc[-1]) < float(ema50.iloc[-1]))
+
+    telemetry = {
+        "recent_22bar_wick_pierces_beyond_sl": len(sl_pierce_bars),
+        "ema20_vs_ema50_aligned": ema_aligned,
+        "dist_to_blocking_sr_fraction_of_tp": dist_ratio,
+        "n_bars": n_bars,
+    }
+    return telemetry, sl_pierce_bars
+
+
+def render_zoma_chart_png(
+    ohlcv_rows: list[dict[str, Any]] | pd.DataFrame,
+    *,
+    symbol: str,
+    direction: str,
+    entry_price: Any,
+    stop_loss: Any,
+    take_profit: Any,
+    blocking_sr_level: Any = None,
+    timeframe: str = "H1",
+    max_bars: int = 80,
+) -> tuple[Optional[str], dict[str, Any]]:
+    """Render headless TradingView-dark full-bleed 9x5 PNG with TP/SL boxes and magenta SL-pierce X markers."""
+    dir_up = direction.strip().upper()
+    entry = _finite_float(entry_price)
+    sl = _finite_float(stop_loss)
+    tp = _finite_float(take_profit)
+    sr_wall = _finite_float(blocking_sr_level)
+
+    if entry is None or sl is None or tp is None or entry <= 0 or sl <= 0 or tp <= 0 or dir_up not in ("BUY", "SELL"):
+        return None, {"symbol": symbol, "direction": dir_up, "error": "invalid_trade_geometry"}
+
+    try:
+        df = _normalize_ohlcv_df(ohlcv_rows)
+    except ValueError, TypeError, KeyError:
+        return None, {"symbol": symbol, "direction": dir_up, "error": "invalid_ohlcv_schema"}
+
+    if len(df) < 2:
+        return None, {"symbol": symbol, "direction": dir_up, "error": "insufficient_ohlcv_bars"}
+    if len(df) > max_bars:
+        df = df.iloc[-max_bars:]
+
+    telemetry, sl_pierce_bars = compute_zoma_structural_telemetry(
+        df,
+        direction=dir_up,
+        entry_price=entry,
+        stop_loss=sl,
+        take_profit=tp,
+        blocking_sr_level=sr_wall,
+    )
+    ema20 = df["Close"].ewm(span=20, adjust=False).mean()
+    ema50 = df["Close"].ewm(span=50, adjust=False).mean()
+    n_bars = len(df)
+    recent_start = max(0, n_bars - 22)
+
+    addplots = [
+        mpf.make_addplot(ema20, color="#2962ff", width=1.6),
+        mpf.make_addplot(ema50, color="#ff9800", width=1.6),
+    ]
+    fig, axes = mpf.plot(
+        df,
+        type="candle",
+        style=TV_DARK_STYLE,
+        addplot=addplots,
+        volume=False,
+        figsize=(9.0, 5.0),
+        returnfig=True,
+    )
+    try:
+        ax = axes[0]
+        x_start = n_bars - 1
+        x_box_w = 10
+        y_vals = [float(x) for x in df["Low"].tolist()] + [float(x) for x in df["High"].tolist()] + [sl, tp, entry]
+        if sr_wall is not None:
+            y_vals.append(sr_wall)
+        y_span = max(1e-6, max(y_vals) - min(y_vals))
+        pad = y_span * 0.08
+        ax.set_xlim(-1, n_bars + x_box_w + 3)
+        ax.set_ylim(min(y_vals) - pad, max(y_vals) + pad)
+
+        ax.add_patch(
+            patches.Rectangle(
+                (x_start, min(entry, tp)),
+                x_box_w,
+                abs(tp - entry),
+                facecolor="#00e676",
+                alpha=0.22,
+                edgecolor="#00e676",
+                linewidth=1.6,
+                zorder=3,
+            )
+        )
+        ax.add_patch(
+            patches.Rectangle(
+                (x_start, min(entry, sl)),
+                x_box_w,
+                abs(sl - entry),
+                facecolor="#ff1744",
+                alpha=0.25,
+                edgecolor="#ff1744",
+                linewidth=1.6,
+                zorder=3,
+            )
+        )
+        line_start = max(0, n_bars - 6)
+        ax.hlines(entry, line_start, x_start + x_box_w, colors="#ffffff", linestyles="-", linewidth=1.8, zorder=4)
+        ax.hlines(sl, recent_start, x_start + x_box_w, colors="#ff1744", linestyles="--", linewidth=1.6, zorder=4)
+        ax.hlines(tp, line_start, x_start + x_box_w, colors="#00e676", linestyles="--", linewidth=1.6, zorder=4)
+
+        if sl_pierce_bars:
+            lows = df["Low"].tolist()
+            highs = df["High"].tolist()
+            ys = [float(lows[i]) if dir_up == "BUY" else float(highs[i]) for i in sl_pierce_bars]
+            ax.scatter(
+                sl_pierce_bars,
+                ys,
+                marker="X",
+                s=85,
+                color="#ff40ff",
+                edgecolor="#ffffff",
+                linewidth=0.7,
+                zorder=6,
+            )
+
+        if sr_wall is not None:
+            ax.axhline(sr_wall, color="#ffea00", linestyle=":", linewidth=2.2, zorder=4)
+            ax.text(2, sr_wall, f" S/R WALL ({sr_wall:.4g})", color="#ffea00", fontsize=8.5, fontweight="bold")
+
+        entry_marker = "^" if dir_up == "BUY" else "v"
+        entry_color = "#00e676" if dir_up == "BUY" else "#ff5252"
+        ax.scatter([x_start], [entry], marker=entry_marker, s=110, color=entry_color, edgecolor="#ffffff", zorder=5)
+        ax.text(
+            x_start + x_box_w + 0.4,
+            entry,
+            f"ENTRY\n{entry:.4g}",
+            color="#ffffff",
+            fontsize=8,
+            va="center",
+            fontweight="bold",
+        )
+        ax.text(
+            x_start + x_box_w + 0.4, sl, f"SL\n{sl:.4g}", color="#ff5252", fontsize=8, va="center", fontweight="bold"
+        )
+        ax.text(
+            x_start + x_box_w + 0.4, tp, f"TP\n{tp:.4g}", color="#00e676", fontsize=8, va="center", fontweight="bold"
+        )
+        ax.set_title(
+            f"{symbol} {timeframe} — {dir_up} (Green=TP Box, Red=SL Box, Magenta X=SL Pierce)",
+            color="#e0e6f0",
+            fontsize=9.5,
+            pad=8,
+        )
+
+        buf = io.BytesIO()
+        fig.savefig(buf, format="png", dpi=100, bbox_inches="tight", pad_inches=0.05, facecolor="#131722")
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    finally:
+        plt.close(fig)
+
+    telemetry["symbol"] = symbol
+    telemetry["direction"] = dir_up
+    telemetry["timeframe"] = timeframe
+    return b64, telemetry
+
+
+def _build_zoma_item_questions(prefix: str, symbol: str, direction: str, *, prefix_scope: str) -> dict[str, Noul]:
+    return {
+        f"{prefix}sr_wall": Noul(
+            instructions=(
+                f"{prefix_scope} ({symbol} {direction}): Is white ENTRY slamming directly into a yellow "
+                "MAJOR RESISTANCE/SUPPORT wall blocking the Green TP box?"
+            )
+        ),
+        f"{prefix}sl_wick": Noul(
+            instructions=(
+                f"{prefix_scope} ({symbol} {direction}): Are multiple recent wicks (magenta X markers) "
+                "piercing across the red dashed SL line?"
+            )
+        ),
+        f"{prefix}chop": Noul(
+            instructions=(
+                f"{prefix_scope} ({symbol} {direction}): Is price severe sideways alternating choppy whipsaw "
+                "with flat intertwined EMAs (not a clean trend pullback)?"
+            )
+        ),
+    }
+
+
+def _resolve_zoma_config(settings: Optional[Mapping[str, Any]]) -> dict[str, Any]:
+    analysis_cfg = settings.get("analysis") if isinstance(settings, Mapping) else None
+    raw = analysis_cfg.get("zoma_visual_auditor") if isinstance(analysis_cfg, Mapping) else None
+    cfg = raw if isinstance(raw, Mapping) else {}
+    return {
+        "enabled": bool(cfg.get("enabled", True)),
+        "batch_size": max(1, min(4, int(cfg.get("batch_size", 4)))),
+        "flag_threshold": float(cfg.get("flag_threshold", 0.65)),
+        "advisory_mode": str(cfg.get("advisory_mode", "veto")).strip().lower() or "veto",
+        "down_weight_multiplier": float(cfg.get("down_weight_multiplier", 0.50)),
+        "single_chart_qps_seconds": max(0.0, float(cfg.get("single_chart_qps_seconds", 1.5))),
+    }
+
+
+def _resolve_zoma_client(
+    *,
+    settings: Optional[Mapping[str, Any]],
+    model_gateway: Any = None,
+    vision_client: Any = None,
+) -> Any:
+    return resolve_native_decision_client(
+        settings=settings,
+        model_gateway=model_gateway,
+        primary_client=vision_client,
+        gateway_role="decision_validator",
+        task_role="decision_validator",
+        require_vision=True,
+    )
+
+
+def _score_chart_answers(
+    raw: Optional[Mapping[str, Any]],
+    *,
+    prefix: str,
+    threshold: float,
+    advisory_mode: str,
+    down_weight_mult: float,
+    telemetry: Mapping[str, Any],
+) -> dict[str, Any]:
+    if not isinstance(raw, Mapping):
+        return {
+            "status": "no_response",
+            "visual_defect_flagged": False,
+            "advisory_action": "pass",
+            "recommended_risk_multiplier": 1.0,
+            "p_max": 0.0,
+            "scores": {},
+            "telemetry": dict(telemetry),
+        }
+
+    p_sr = extract_binary_prob(raw, f"{prefix}sr_wall") or 0.0
+    p_sl = extract_binary_prob(raw, f"{prefix}sl_wick") or 0.0
+    p_chop = extract_binary_prob(raw, f"{prefix}chop") or 0.0
+    p_max = max(p_sr, p_sl, p_chop)
+    flagged = p_max >= threshold
+
+    if flagged:
+        advisory_action = "veto" if advisory_mode == "veto" else "down_weight"
+        rec_mult = 0.0 if advisory_action == "veto" else min(1.0, max(0.0, down_weight_mult))
+    else:
+        advisory_action = "pass"
+        rec_mult = 1.0
+
+    return {
+        "status": "audited",
+        "visual_defect_flagged": flagged,
+        "advisory_action": advisory_action,
+        "recommended_risk_multiplier": rec_mult,
+        "p_max": round(p_max, 4),
+        "scores": {
+            "sr_wall": round(p_sr, 4),
+            "sl_wick": round(p_sl, 4),
+            "chop": round(p_chop, 4),
+        },
+        "telemetry": dict(telemetry),
+    }
+
+
+async def audit_charts_batch(
+    candidates: Sequence[Mapping[str, Any]],
+    *,
+    settings: Optional[Mapping[str, Any]] = None,
+    model_gateway: Any = None,
+    vision_client: Any = None,
+) -> dict[str, dict[str, Any]]:
+    """Render up to 4 charts per packed multimodal forward pass with QPS-paced single fallback."""
+    cfg = _resolve_zoma_config(settings)
+    if not cfg["enabled"] or not candidates:
+        return {}
+
+    rendered: list[tuple[dict[str, Any], str, dict[str, Any]]] = []
+    outcomes: dict[str, dict[str, Any]] = {}
+
+    for item in candidates:
+        sym = str(item.get("symbol") or "UNKNOWN")
+        raw_bars = item.get("bars")
+        bars_input: list[dict[str, Any]] | pd.DataFrame = raw_bars if isinstance(raw_bars, (list, pd.DataFrame)) else []
+        b64, meta = render_zoma_chart_png(
+            bars_input,
+            symbol=sym,
+            direction=str(item.get("direction") or ""),
+            entry_price=item.get("entry_price"),
+            stop_loss=item.get("stop_loss"),
+            take_profit=item.get("take_profit"),
+            blocking_sr_level=item.get("blocking_sr_level"),
+            timeframe=str(item.get("timeframe") or "H1"),
+        )
+        if b64 is None:
+            outcomes[sym] = {
+                "status": f"skipped_{meta.get('error', 'render_failed')}",
+                "visual_defect_flagged": False,
+                "advisory_action": "pass",
+                "recommended_risk_multiplier": 1.0,
+                "telemetry": meta,
+            }
+            continue
+        rendered.append((dict(item), b64, meta))
+
+    if not rendered:
+        return outcomes
+
+    client = _resolve_zoma_client(
+        settings=settings,
+        model_gateway=model_gateway,
+        vision_client=vision_client,
+    )
+    if client is None:
+        for item, _b64, meta in rendered:
+            sym = str(item["symbol"])
+            outcomes[sym] = {
+                "status": "skipped_no_vision_client",
+                "visual_defect_flagged": False,
+                "advisory_action": "pass",
+                "recommended_risk_multiplier": 1.0,
+                "telemetry": meta,
+            }
+        return outcomes
+
+    batch_size = cfg["batch_size"]
+    for idx_start in range(0, len(rendered), batch_size):
+        batch = rendered[idx_start : idx_start + batch_size]
+        blocks: list[dict[str, Any]] = []
+        questions: dict[str, Any] = {}
+        for k, (item, b64, meta) in enumerate(batch, 1):
+            sym = str(item["symbol"])
+            direction = str(meta.get("direction") or "")
+            blocks.append(
+                {
+                    "type": "text",
+                    "text": (
+                        f"[CHART_{k}: {sym} {direction}] Green Box=TP, Red Box=SL, "
+                        f"Yellow dotted=S/R wall, Magenta X=SL pierce wick. "
+                        f"recent_22bar_wick_pierces_beyond_sl={meta['recent_22bar_wick_pierces_beyond_sl']}, "
+                        f"ema_aligned={meta['ema20_vs_ema50_aligned']}, "
+                        f"dist_to_blocking_sr_fraction_of_tp={meta['dist_to_blocking_sr_fraction_of_tp']}."
+                    ),
+                }
+            )
+            blocks.append({"type": "image", "data": b64, "mime_type": "image/png"})
+            questions.update(
+                _build_zoma_item_questions(
+                    f"c{k}_",
+                    sym,
+                    direction,
+                    prefix_scope=f"For [CHART_{k}] ONLY",
+                )
+            )
+
+        norm_q = (
+            normalize_decisions_questions(questions, allow_indeterminate=True)
+            if getattr(client, "supports_native_decisions", False) is True
+            else questions
+        )
+        batch_res: Optional[dict[str, Any]] = None
+        try:
+            raw_res = await client.classify_json(
+                prompt="",
+                state=blocks,
+                decision_questions=norm_q,
+                task_role="decision_validator",
+            )
+            if isinstance(raw_res, dict) and raw_res:
+                batch_res = raw_res
+        except Exception:
+            batch_res = None
+
+        if batch_res is not None:
+            for k, (item, _b64, meta) in enumerate(batch, 1):
+                sym = str(item["symbol"])
+                outcomes[sym] = _score_chart_answers(
+                    batch_res,
+                    prefix=f"c{k}_",
+                    threshold=cfg["flag_threshold"],
+                    advisory_mode=cfg["advisory_mode"],
+                    down_weight_mult=cfg["down_weight_multiplier"],
+                    telemetry=meta,
+                )
+                outcomes[sym]["mode"] = "packed_batch" if len(batch) > 1 else "single"
+            continue
+
+        # Packed pass failed on multi-chart batch -> fall back to QPS-paced symbol-anchored single-chart calls
+        for single_idx, (item, b64, meta) in enumerate(batch):
+            sym = str(item["symbol"])
+            direction = str(meta.get("direction") or "")
+            if single_idx > 0 and cfg["single_chart_qps_seconds"] > 0:
+                await asyncio.sleep(cfg["single_chart_qps_seconds"])
+            suffix = f"{sym}_{idx_start + single_idx}_"
+            s_blocks = [
+                {
+                    "type": "text",
+                    "text": (
+                        f"Cycle Visual Audit #{idx_start + single_idx + 1} for {sym} {direction}: "
+                        f"recent_22bar_wick_pierces_beyond_sl={meta['recent_22bar_wick_pierces_beyond_sl']}, "
+                        f"ema_aligned={meta['ema20_vs_ema50_aligned']}, "
+                        f"dist_to_blocking_sr_fraction_of_tp={meta['dist_to_blocking_sr_fraction_of_tp']}."
+                    ),
+                },
+                {"type": "image", "data": b64, "mime_type": "image/png"},
+            ]
+            s_q = _build_zoma_item_questions(
+                f"s_{suffix}",
+                sym,
+                direction,
+                prefix_scope="On this chart",
+            )
+            norm_sq = (
+                normalize_decisions_questions(s_q, allow_indeterminate=True)
+                if getattr(client, "supports_native_decisions", False) is True
+                else s_q
+            )
+            s_res: Optional[dict[str, Any]] = None
+            try:
+                raw_single = await client.classify_json(
+                    prompt="",
+                    state=s_blocks,
+                    decision_questions=norm_sq,
+                    task_role="decision_validator",
+                )
+                if isinstance(raw_single, dict) and raw_single:
+                    s_res = raw_single
+            except Exception:
+                s_res = None
+
+            scored = _score_chart_answers(
+                s_res,
+                prefix=f"s_{suffix}",
+                threshold=cfg["flag_threshold"],
+                advisory_mode=cfg["advisory_mode"],
+                down_weight_mult=cfg["down_weight_multiplier"],
+                telemetry=meta,
+            )
+            scored["mode"] = "single_paced_fallback"
+            outcomes[sym] = scored
+
+    return outcomes
+
+
+__all__ = [
+    "audit_charts_batch",
+    "compute_zoma_structural_telemetry",
+    "render_zoma_chart_png",
+]

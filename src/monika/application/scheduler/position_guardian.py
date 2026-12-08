@@ -23,6 +23,7 @@ from monika.application.scheduler._guardian_threat_friday import (
     on_tick as _on_tick_helper,
 )
 import monika.core.primitives.clock as clock
+from monika.core.primitives.decision_primitives import parse_noul_bool
 from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
 from monika.domain.ports.notification_port import NotificationPort
 from monika.domain.ports.scheduler_trade_store_port import SchedulerTradeStorePort
@@ -265,7 +266,10 @@ class PositionGuardian:
                             logging.getLogger("monika.suppressed").debug("suppressed")
 
                     threat = await self.evaluate_position_threat_with_decision_model(pos, current_price=cur_px)
-                    if threat and (threat.get("sl_threat_level", 0) >= 3 or threat.get("adverse_momentum") is True):
+                    if threat and (
+                        (threat.get("sl_threat_level") or 0) >= 3
+                        or parse_noul_bool(threat.get("adverse_momentum"), default=False)
+                    ):
                         logger.warning(
                             f"[PositionGuardian] Decision Model flagged elevated adverse threat on {pos.symbol} "
                             f"(ticket={pos.mt5_ticket}, threat_level={threat.get('sl_threat_level')})"
