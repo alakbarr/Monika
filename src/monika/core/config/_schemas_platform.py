@@ -173,6 +173,8 @@ class MemorySupervisorConfig(SubscriptableConfig):
     hard_limit_mb: float | None = Field(default=3400.0, ge=200.0)
     cooldown_seconds: float | None = Field(default=300.0, ge=10.0)
     system_low_ram_mb: float | None = Field(default=512.0, ge=64.0)
+    decision_reranker_enabled: bool | None = True
+    chronicle_decision_pretriage_enabled: bool | None = True
 
 
 class OtlpConfig(SubscriptableConfig):
@@ -258,6 +260,7 @@ class ScrapingConfig(SubscriptableConfig):
     browser_tier_mode: Literal["auto", "chrome", "chromium"] = "auto"
     twitter_quarantine_ttl_hours: int = Field(default=6, ge=1)
     tradingview_watchlist_id: str | None = None
+    cb_decision_scorer_enabled: bool = True
     sources: dict[str, ScrapingSourceConfig] | None = None
 
 
@@ -363,6 +366,8 @@ class AnalysisConfig(SubscriptableConfig):
     stage2_max_tool_turns_fallback: int = Field(default=30, ge=1)
     enable_fallback_brief: bool = True
     enable_preflight_gate: bool = True
+    decision_failure_taxonomy_enabled: bool = True
+    portfolio_crowding_pretriage_enabled: bool = True
     agentic: AgenticAnalysisConfig | None = None
     debate_evidence_auditor: DebateEvidenceAuditorConfig | None = None
     zoma_visual_auditor: ZomaVisualAuditorConfig | None = None
@@ -468,7 +473,9 @@ class NewsClassificationConfig(SubscriptableConfig):
     decision_max_concurrency: int = Field(default=4, ge=1, le=10)
     decision_pacing_seconds: float = Field(default=0.75, ge=0.0, le=10.0)
     decision_multi_item_batch: bool = Field(default=True)
-    decision_multi_item_chunk_size: int = Field(default=5, ge=1, le=10)
+    decision_multi_item_chunk_size: int = Field(default=12, ge=1, le=20)
+    urgent_tail_threshold: float = Field(default=0.20, ge=0.05, le=0.50)
+    digest_decision_gate_enabled: bool = Field(default=True)
 
 
 class CronConfig(SubscriptableConfig):

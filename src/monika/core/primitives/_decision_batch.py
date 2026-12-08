@@ -80,14 +80,15 @@ def _evaluate_impact_confidence(
     min_confidence: float,
     *,
     allow_urgent_tail_veto: bool = True,
+    urgent_tail_threshold: float = 0.20,
 ) -> tuple[bool, float, str]:
     """Evaluate Decision Model impact confidence with asymmetric fail-closed safety.
 
     BREAKING/HIGH always require raw confidence >= min_confidence, and any
-    non-urgent prediction carrying >=0.25 combined HIGH+BREAKING probability mass
-    fails closed for Generation Model escalation (unless explicitly capped by a
-    LOW calendar prior). Clear LOW/NONE tails with P(LOW)+P(NONE) >= 0.80 and
-    P(HIGH)+P(BREAKING) < 0.10 are accepted directly.
+    non-urgent prediction carrying >= urgent_tail_threshold (default 0.20)
+    combined HIGH+BREAKING probability mass fails closed for Generation Model
+    escalation (unless explicitly capped by a LOW calendar prior). Clear LOW/NONE
+    tails with P(LOW)+P(NONE) >= 0.80 and P(HIGH)+P(BREAKING) < 0.10 are accepted directly.
     """
     probs_upper: dict[str, float] = {}
     if isinstance(probabilities, dict):
@@ -97,8 +98,9 @@ def _evaluate_impact_confidence(
             except TypeError, ValueError:
                 continue
 
+    eff_urgent_thresh = max(0.05, min(0.50, float(urgent_tail_threshold)))
     p_urgent = probs_upper.get("HIGH", 0.0) + probs_upper.get("BREAKING", 0.0)
-    if allow_urgent_tail_veto and impact_val not in ("BREAKING", "HIGH") and p_urgent >= 0.25:
+    if allow_urgent_tail_veto and impact_val not in ("BREAKING", "HIGH") and p_urgent >= eff_urgent_thresh:
         return (False, impact_conf, f"{impact_val}@{impact_conf:.2f}(urgent_tail={p_urgent:.2f})")
 
     if impact_conf >= min_confidence:
@@ -198,6 +200,7 @@ def _score_item_answers(
     t_sys: int | None,
     prior: str | None,
     min_confidence: float,
+    urgent_tail_threshold: float = 0.20,
 ) -> tuple[str, dict[str, Any] | None, str]:
     """Validate and normalize DecisionResponse answers for a single news item (fail-closed)."""
     impact_ans = answers.get(f"{prefix}impact")
@@ -236,6 +239,7 @@ def _score_item_answers(
         impact_probs,
         min_confidence,
         allow_urgent_tail_veto=not prior_low_capped,
+        urgent_tail_threshold=urgent_tail_threshold,
     )
     if not passed_conf:
         return ("low_conf", None, conf_note)
@@ -372,6 +376,18 @@ def _resolve_raw_decision_client(client: Any) -> Any | None:
     return raw_decision_client
 
 
+def _effective_news_chunk_size(raw_decision_client: Any, requested_chunk_size: int) -> int:
+    """Resolve optimal news batch chunk size: 12 on Gemini D1, auto-capped <= 3 on Jev/TypeSafe."""
+    req = max(1, min(int(requested_chunk_size or 12), 20))
+    model_str = str(
+        getattr(raw_decision_client, "resolved_model", None) or getattr(raw_decision_client, "model", None) or ""
+    ).lower()
+    prov_str = str(getattr(raw_decision_client, "provider_name", None) or "").lower()
+    if any(tok in model_str for tok in ("jev", "opencode", "typesafe")) or prov_str in ("typesafe", "opencode"):
+        return min(req, 3)
+    return req
+
+
 async def _run_multi_item_chunks(
     *,
     raw_decision_client: Any,
@@ -383,10 +399,11 @@ async def _run_multi_item_chunks(
     per_item_timeout: float,
     eff_pacing: float,
     chunk_size: int,
+    urgent_tail_threshold: float = 0.20,
 ) -> list[tuple[str, dict[str, Any] | None, str]]:
     """Classify news items in grouped multi-item decision payloads to prevent QPS_BURST."""
     all_results: list[tuple[str, dict[str, Any] | None, str]] = []
-    eff_chunk = max(1, min(int(chunk_size or 5), 10))
+    eff_chunk = _effective_news_chunk_size(raw_decision_client, chunk_size)
     call_timeout = max(per_item_timeout, 25.0)
 
     for chunk_start in range(0, len(batch), eff_chunk):
@@ -459,6 +476,7 @@ async def _run_multi_item_chunks(
                     t_sys=t_sys,
                     prior=prior,
                     min_confidence=min_confidence,
+                    urgent_tail_threshold=urgent_tail_threshold,
                 )
             )
 
@@ -478,7 +496,8 @@ async def classify_news_batch_with_decision_model(
     pacing_seconds: float = 0.0,
     *,
     multi_item_batch: bool = False,
-    multi_item_chunk_size: int = 5,
+    multi_item_chunk_size: int = 12,
+    urgent_tail_threshold: float = 0.20,
 ) -> list[dict[str, Any]] | None:
     """
     Classifies a batch of NewsItem instances using a Decision Model in parallel.
@@ -509,6 +528,7 @@ async def classify_news_batch_with_decision_model(
                 per_item_timeout=per_item_timeout,
                 eff_pacing=eff_pacing,
                 chunk_size=multi_item_chunk_size,
+                urgent_tail_threshold=urgent_tail_threshold,
             )
 
         abort_event = asyncio.Event()
@@ -544,6 +564,7 @@ async def classify_news_batch_with_decision_model(
                     t_sys=t_sys,
                     prior=prior,
                     min_confidence=min_confidence,
+                    urgent_tail_threshold=urgent_tail_threshold,
                 )
             except Exception as e:
                 err_msg = f"{type(e).__name__}: {str(e)[:120]}"

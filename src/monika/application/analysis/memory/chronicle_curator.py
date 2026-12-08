@@ -28,8 +28,18 @@ from typing import Any, Dict, List, Optional, Sequence
 from pydantic import BaseModel, Field
 
 import monika.core.primitives.clock as clock
+from monika.core.primitives.decision_primitives import (
+    Choice,
+    Noul,
+    normalize_decisions_questions,
+    parse_noul_bool,
+    safe_finite_float,
+)
 from monika.domain.ports.memory_store_port import get_memory_store_port
-from monika.domain.ports.runtime_ports import get_llm_client_for_task as get_client_for_task
+from monika.domain.ports.runtime_ports import (
+    get_llm_client_for_task as get_client_for_task,
+    resolve_native_decision_client,
+)
 
 logger = logging.getLogger("TradingAgent.ChronicleCurator")
 
@@ -125,8 +135,15 @@ class ChronicleCurator:
             f"{len(permanent_regimes)} permanent ground truth regimes. Initiating consolidation..."
         )
 
-        # 3. Call LLM for cognitive consolidation
-        decision = await self._run_llm_synthesis(permanent_regimes, tactical_events)
+        # 2b. Optional 1-Pass Decision Pre-Triage
+        pretriage_map = await self.pretriage_tactical_events_with_decision_model(permanent_regimes, tactical_events)
+        decision: Optional[WeeklyConsolidationOutput] = self._build_decision_from_pretriage(
+            pretriage_map, permanent_regimes, tactical_events
+        )
+
+        # 3. Call LLM for cognitive consolidation when pretriage leaves unresolved ambiguity or extra items
+        if decision is None:
+            decision = await self._run_llm_synthesis(permanent_regimes, tactical_events, pretriage_hints=pretriage_map)
 
         # 4. Fallback if LLM is unavailable or unparseable
         if not decision:
@@ -137,8 +154,111 @@ class ChronicleCurator:
         applied_stats = await self._apply_consolidation_decisions(session, decision, tactical_events)
         return {"status": "success", "stats": applied_stats}
 
+    async def pretriage_tactical_events_with_decision_model(
+        self,
+        permanent_regimes: Sequence[Any],
+        tactical_events: Sequence[Any],
+        *,
+        client: Any = None,
+    ) -> Optional[dict[int, dict[str, Any]]]:
+        """Classify matured tactical events across MERGE/CREATE_NEW/RETIRE/INDETERMINATE in 1 pass."""
+        ms_cfg = self.settings.get("memory_supervisor") if isinstance(self.settings, dict) else None
+        enabled = (
+            bool(ms_cfg.get("chronicle_decision_pretriage_enabled", True))
+            if isinstance(ms_cfg, dict) and ms_cfg.get("chronicle_decision_pretriage_enabled") is not None
+            else True
+        )
+        if not enabled or not tactical_events:
+            return None
+
+        dec_client = resolve_native_decision_client(
+            settings=self.settings,
+            primary_client=client,
+            gateway_role="decision_validator",
+            task_role="decision_validator",
+        )
+        if dec_client is None:
+            return None
+
+        perm_lines = [
+            f"- ID [{r.id}] ({getattr(r, 'category', 'macro')}): {str(getattr(r, 'headline', ''))[:140]}"
+            for r in permanent_regimes[:12]
+        ]
+        batch = list(tactical_events[:8])
+        questions: dict[str, Any] = {}
+        tact_payload: list[dict[str, Any]] = []
+        for idx, ev in enumerate(batch, start=1):
+            ev_id = int(getattr(ev, "id", idx))
+            tact_payload.append(
+                {
+                    "idx": idx,
+                    "id": ev_id,
+                    "category": getattr(ev, "category", ""),
+                    "severity": getattr(ev, "severity", ""),
+                    "headline": str(getattr(ev, "headline", ""))[:180],
+                }
+            )
+            questions[f"ev{idx}_action"] = Choice(
+                instructions=f"For tactical event idx={idx} (ID={ev_id}): choose consolidation action against permanent regimes:",
+                criteria={
+                    "merge": "Ongoing extension or nuance of an existing permanent regime",
+                    "create_new": "Novel independent macroeconomic paradigm shift or structural milestone",
+                    "retire": "Transitory daily chatter/noise leaving no structural imprint",
+                },
+            )
+            questions[f"ev{idx}_is_structural"] = Noul(
+                instructions=f"Does tactical event idx={idx} carry lasting structural macroeconomic significance?"
+            )
+
+        norm_q = normalize_decisions_questions(questions, allow_indeterminate=True)
+        try:
+            res = await dec_client.classify_json(
+                prompt="",
+                state={"permanent_regimes": perm_lines, "matured_tactical_events": tact_payload},
+                decision_questions=norm_q,
+                task_role="decision_validator",
+            )
+            if not isinstance(res, dict) or not res:
+                return None
+
+            out: dict[int, dict[str, Any]] = {}
+            confs = res.get("_confidences") or {}
+            for idx, ev in enumerate(batch, start=1):
+                ev_id = int(getattr(ev, "id", idx))
+                act = str(res.get(f"ev{idx}_action") or "indeterminate").strip().lower()
+                conf = safe_finite_float(confs.get(f"ev{idx}_action")) or 0.0
+                is_struct = parse_noul_bool(res.get(f"ev{idx}_is_structural"), default=False)
+                out[ev_id] = {"action": act, "confidence": conf, "is_structural": is_struct}
+            return out
+        except Exception as exc:
+            logger.debug(f"[ChronicleCurator] Decision pretriage bypassed: {exc}")
+            return None
+
+    @staticmethod
+    def _build_decision_from_pretriage(
+        pretriage_map: Optional[dict[int, dict[str, Any]]],
+        permanent_regimes: Sequence[Any],
+        tactical_events: Sequence[Any],
+    ) -> Optional[WeeklyConsolidationOutput]:
+        """Short-circuit System-2 LLM when all tactical items are retired unambiguously in 1 pass."""
+        if not pretriage_map or len(pretriage_map) < len(tactical_events):
+            return None
+        for ev in tactical_events:
+            info = pretriage_map.get(int(ev.id))
+            if not info or info["action"] != "retire" or info["confidence"] < 0.85 or info["is_structural"]:
+                return None
+        return WeeklyConsolidationOutput(
+            proposals=[],
+            processed_tactical_ids=[int(t.id) for t in tactical_events],
+            synthesis_summary=f"Decision Pre-Triage retired {len(tactical_events)} transitory tactical noise items.",
+        )
+
     async def _run_llm_synthesis(
-        self, permanent_regimes: Sequence[Any], tactical_events: Sequence[Any]
+        self,
+        permanent_regimes: Sequence[Any],
+        tactical_events: Sequence[Any],
+        *,
+        pretriage_hints: Optional[dict[int, dict[str, Any]]] = None,
     ) -> Optional[WeeklyConsolidationOutput]:
         """Calls macro_chronicle_curator task role with structured prompt."""
         if not self._client:
@@ -160,13 +280,18 @@ class ChronicleCurator:
                 f"  Context: {(t.narrative or t.headline)[:200]}"
             )
         tactical_context = "\n".join(tactical_lines)
+        hint_block = (
+            f"\n[DECISION MODEL PRE-TRIAGE HINTS]:\n{json.dumps(pretriage_hints, sort_keys=True)}\n"
+            if pretriage_hints
+            else ""
+        )
 
         user_prompt = f"""[PERMANENT GROUND TRUTH REGIMES & MILESTONES (Current Database)]:
 {permanent_context}
 
 [MATURED TACTICAL EVENTS TO CONSOLIDATE (> 30 DAYS OLD)]:
 {tactical_context}
-
+{hint_block}
 TASK:
 Analyze the matured tactical events against the permanent regimes.
 Synthesize and produce a structured consolidation decision adhering to the Decision Directives:

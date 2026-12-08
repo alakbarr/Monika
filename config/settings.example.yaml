@@ -443,6 +443,7 @@ scraping:
   min_browser_free_ram_mb: 350
   browser_tier_mode: "auto"
   twitter_quarantine_ttl_hours: 6
+  cb_decision_scorer_enabled: true
   sources:
     rss_boj:
       enabled: true
@@ -687,6 +688,8 @@ analysis:
   fundamental_retry_base_delay: 5
   stage2_max_tool_turns: 25
   stage2_max_tool_turns_fallback: 30
+  decision_failure_taxonomy_enabled: true
+  portfolio_crowding_pretriage_enabled: true
   debate_evidence_auditor:
     enabled: true
     use_ensemble: true
@@ -1595,7 +1598,9 @@ news_classification:
   decision_max_concurrency: 2
   decision_pacing_seconds: 0.75
   decision_multi_item_batch: true
-  decision_multi_item_chunk_size: 5
+  decision_multi_item_chunk_size: 12
+  urgent_tail_threshold: 0.20
+  digest_decision_gate_enabled: true
   slice_schedule:
     interval_minutes: 120
 
@@ -1961,6 +1966,8 @@ memory_supervisor:
   hard_limit_mb: 3400.0
   cooldown_seconds: 300.0
   system_low_ram_mb: 512.0
+  decision_reranker_enabled: true
+  chronicle_decision_pretriage_enabled: true
 
 observability:
   otlp:

@@ -1,8 +1,12 @@
-import logging
-import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
+import logging
+import re
 from typing import Any, Dict, List, Optional
+
+from monika.core.primitives.decision_primitives import Choice, normalize_decisions_questions, safe_finite_float
+from monika.domain.ports.runtime_ports import resolve_native_decision_client
 
 logger = logging.getLogger("TradingAgent.FailureTaxonomy")
 
@@ -196,6 +200,91 @@ class FailureClassifier:
             return FailureCategory.COUNTER_TREND_BLINDNESS
 
         return FailureCategory.UNKNOWN_FAILURE
+
+
+_FAILURE_CRITERIA: dict[str, str] = {
+    FailureCategory.REGIME_MISCLASSIFICATION.value: "Misclassified trend/chop regime or applied breakout in sideways market",
+    FailureCategory.FALSE_BREAKOUT.value: "Entered liquidity sweep / fakeout beyond swing boundary that reversed",
+    FailureCategory.TIMING_EARLY.value: "Premature entry before pullback completed or confirmation",
+    FailureCategory.TIMING_LATE.value: "Chased extended move far beyond EMA20/50 mean (>1.5-2.2 ATR)",
+    FailureCategory.SL_TOO_TIGHT.value: "Stop loss set inside noise floor (<0.8-1.2x ATR) and stopped prematurely",
+    FailureCategory.SL_TOO_WIDE.value: "Oversized SL distance degrading R:R asymmetry",
+    FailureCategory.CORRELATION_SHOCK.value: "Cross-asset basket or DXY correlation shock hit stacked exposure",
+    FailureCategory.NEWS_SPIKE.value: "Entered into or hit by tier-1 macro release / central bank shock",
+    FailureCategory.EXECUTION_SLIPPAGE.value: "Spread widening, thin liquidity fill, or slippage toxicity",
+    FailureCategory.RISK_MISSIZING.value: "Excessive lot sizing or over-leveraging despite headwinds/warnings",
+    FailureCategory.COUNTER_TREND_BLINDNESS.value: "Fought higher-timeframe H4/D1 trend without confirmed reversal",
+    FailureCategory.VOLATILITY_UNDERESTIMATION.value: "Ignored expanding ATR/VIX volatility regime shift",
+    FailureCategory.UNGROUNDED_CONFLUENCE.value: "Weak/qualitative or unverified setup thesis lacking hard levels",
+    FailureCategory.UNKNOWN_FAILURE.value: "None of the specific categories clearly fit",
+}
+
+
+async def classify_failure_with_decision_model(
+    text: str,
+    *,
+    metrics: Optional[Mapping[str, Any]] = None,
+    settings: Optional[Mapping[str, Any]] = None,
+    client: Any = None,
+) -> tuple[FailureCategory, float, dict[str, Any]]:
+    """Classify post-trade failure mode semantically via Decision Model with deterministic fallback."""
+    det_cat = FailureCategory.UNKNOWN_FAILURE
+    if isinstance(metrics, Mapping):
+        det_cat = FailureClassifier.classify_from_metrics(dict(metrics))
+    if det_cat == FailureCategory.UNKNOWN_FAILURE:
+        det_cat = FailureClassifier.classify_from_text(text)
+
+    analysis_cfg = settings.get("analysis") if isinstance(settings, Mapping) else None
+    enabled = (
+        bool(analysis_cfg.get("decision_failure_taxonomy_enabled", True)) if isinstance(analysis_cfg, Mapping) else True
+    )
+    if not enabled or not str(text or "").strip():
+        return det_cat, 0.5, {"source": "deterministic_fallback"}
+
+    dec_client = resolve_native_decision_client(
+        settings=settings,
+        primary_client=client,
+        gateway_role="decision_validator",
+        task_role="decision_validator",
+    )
+    if dec_client is None:
+        return det_cat, 0.5, {"source": "deterministic_fallback"}
+
+    questions = normalize_decisions_questions(
+        {
+            "failure_category": Choice(
+                instructions=(
+                    "Classify the primary root-cause failure category for this losing/flawed trade reflection:"
+                ),
+                criteria=_FAILURE_CRITERIA,
+            )
+        },
+        allow_indeterminate=True,
+    )
+    state: dict[str, Any] = {"reflection_text": str(text)[:4000]}
+    if isinstance(metrics, Mapping) and metrics:
+        state["metrics"] = dict(metrics)
+
+    try:
+        res = await dec_client.classify_json(
+            prompt="",
+            state=state,
+            decision_questions=questions,
+            task_role="decision_validator",
+        )
+        if isinstance(res, dict) and res:
+            raw_choice = str(res.get("failure_category") or "").strip().lower()
+            if raw_choice and raw_choice != "indeterminate":
+                try:
+                    chosen_cat = FailureCategory(raw_choice)
+                except ValueError:
+                    chosen_cat = det_cat
+                conf = safe_finite_float((res.get("_confidences") or {}).get("failure_category")) or 0.75
+                return chosen_cat, round(conf, 4), {"source": "decision_model", "raw_choice": raw_choice}
+    except Exception as exc:
+        logger.debug(f"[FailureTaxonomy] Decision classifier bypassed: {exc}")
+
+    return det_cat, 0.5, {"source": "deterministic_fallback"}
 
 
 def generate_negative_constraints(

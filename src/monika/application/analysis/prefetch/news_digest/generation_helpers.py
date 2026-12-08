@@ -254,36 +254,49 @@ class _NewsDigestGenerationHelpersComponent(_NewsDigestBase):
         try:
             # Decision Model fast gating: check if digest is clean in sub-100ms
             try:
-                from monika.core.primitives.decision_primitives import build_digest_consistency_questions
+                from monika.core.primitives.decision_primitives import (
+                    build_digest_consistency_questions,
+                    parse_noul_bool,
+                )
 
+                nc_cfg = self.settings.get("news_classification") if isinstance(self.settings, dict) else None
+                digest_gate_enabled = (
+                    bool(nc_cfg.get("digest_decision_gate_enabled", True)) if isinstance(nc_cfg, dict) else True
+                )
                 decision_client = None
-                if (
-                    getattr(self._verifier, "supports_native_decisions", False) is True
-                    or getattr(self._verifier, "provider_name", None) == "typesafe"
-                ):
-                    decision_client = self._verifier
-                elif isinstance(self.settings, dict) and self.settings.get("typesafe", {}).get("enabled"):
-                    cand = get_client_for_task("news_classification_verifier", self.settings)
+                if digest_gate_enabled:
                     if (
-                        getattr(cand, "supports_native_decisions", False) is True
-                        or getattr(cand, "provider_name", None) == "typesafe"
+                        getattr(self._verifier, "supports_native_decisions", False) is True
+                        or getattr(self._verifier, "provider_name", None) == "typesafe"
                     ):
-                        decision_client = cand
+                        decision_client = self._verifier
+                    elif isinstance(self.settings, dict) and (
+                        self.settings.get("typesafe", {}).get("enabled") or self.settings.get("llm")
+                    ):
+                        cand = get_client_for_task("news_classification_verifier", self.settings)
+                        if (
+                            getattr(cand, "supports_native_decisions", False) is True
+                            or getattr(cand, "provider_name", None) == "typesafe"
+                        ):
+                            decision_client = cand
 
                 if decision_client and hasattr(decision_client, "classify_json"):
                     gating_q = build_digest_consistency_questions()
                     gate_res = await decision_client.classify_json(
                         prompt="", state=digest_text[:3000], decision_questions=gating_q
                     )
-                    if (
-                        isinstance(gate_res, dict)
-                        and gate_res.get("has_contradictions") is False
-                        and gate_res.get("contradiction_severity") in ("none", "low", None)
-                    ):
-                        logger.info(
-                            "[NewsDigest] Decision Model verified digest consistency (no contradictions) — skipping Generation Model verifier"
-                        )
-                        return {"has_contradictions": False, "contradictions": []}
+                    if isinstance(gate_res, dict) and gate_res:
+                        noul_probs = gate_res.get("_noul_probs")
+                        if isinstance(noul_probs, dict) and "has_contradictions" in noul_probs:
+                            has_contra = float(noul_probs["has_contradictions"]) >= 0.40
+                        else:
+                            has_contra = parse_noul_bool(gate_res.get("has_contradictions"), default=True)
+                        sev = gate_res.get("contradiction_severity")
+                        if not has_contra and sev in ("none", "low", 0, 1, None):
+                            logger.info(
+                                "[NewsDigest] Decision Model verified digest consistency (no contradictions) — skipping Generation Model verifier"
+                            )
+                            return {"has_contradictions": False, "contradictions": []}
             except Exception as decision_gate_err:
                 logger.debug(f"Digest Decision Model gating check bypassed: {decision_gate_err}")
 

@@ -24,6 +24,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
+from monika.application.analysis.memory.progressive_loader import (
+    _is_reranker_enabled,
+    rerank_candidates_with_decision_model,
+)
 from monika.application.analysis.memory.session_search import SessionSearchEngine
 from monika.domain.ports.analysis_repository import get_analysis_data_port
 from monika.domain.ports.macro_data_port import get_macro_data_port
@@ -184,6 +188,22 @@ class LayeredMemoryManager:
                 fallback_p = await fallback_res if inspect.isawaitable(fallback_res) else fallback_res
                 if isinstance(fallback_p, list):
                     precedents = fallback_p
+
+            if len(precedents) >= 1 and _is_reranker_enabled(getattr(self, "settings", None)):
+                precedents = await rerank_candidates_with_decision_model(
+                    [
+                        {
+                            "label": f"{symbol}_{i}",
+                            "text": f"{p.get('decision', '')} regime={p.get('regime', '')} {p.get('content', '')}",
+                            "payload": p,
+                        }
+                        for i, p in enumerate(precedents)
+                    ],
+                    query=f"symbol={symbol}, current_regime={regime or 'unknown'}",
+                    settings=getattr(self, "settings", None),
+                    top_k=2,
+                )
+                precedents = [entry["payload"] for entry in precedents if isinstance(entry.get("payload"), dict)]
 
             if precedents:
                 parts.append("PRECEDENTS:")
@@ -366,6 +386,8 @@ class LayeredMemoryManager:
                 )
                 return ""
 
+            import inspect as _inspect
+
             loader = ProgressiveMemoryLoader()
             eff_session = session_label
             if eff_session is None:
@@ -374,7 +396,15 @@ class LayeredMemoryManager:
                 sess_info = get_current_market_session()
                 active_sess = sess_info.get("active_sessions") or []
                 eff_session = " ".join(str(s) for s in active_sess)
-            playbook = loader.get_level1_playbook(symbol, regime=regime, session_label=eff_session)
+            if _inspect.iscoroutinefunction(getattr(type(loader), "get_level1_playbook_reranked", None)):
+                playbook = await loader.get_level1_playbook_reranked(
+                    symbol,
+                    regime=regime,
+                    session_label=eff_session,
+                    settings=getattr(self, "settings", None),
+                )
+            else:
+                playbook = loader.get_level1_playbook(symbol, regime=regime, session_label=eff_session)
             if playbook:
                 wrapped = f"<untrusted_learned_heuristic>\n{playbook}\n</untrusted_learned_heuristic>"
                 return _wrap_market_memory(wrapped, 600)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from enum import Enum
 import inspect
 from typing import Any, Callable, Dict, List, Optional
@@ -621,6 +622,46 @@ get_client_for_task = get_llm_client_for_task
 get_cache_breakpoint_manager_cls = get_cache_breakpoint_manager
 get_trading_event_store_cls = get_trading_event_store
 get_adaptive_thinking_allocator_cls = get_adaptive_thinking_allocator
+
+
+def resolve_native_decision_client(
+    *,
+    settings: Mapping[str, Any] | None,
+    model_gateway: Any = None,
+    primary_client: Any = None,
+    gateway_role: str = "decision_validator",
+    task_role: str = "decision_validator",
+    require_vision: bool = False,
+) -> Any:
+    """Resolve explicit/gateway/configured native Decision client failing closed on mock gateways."""
+
+    def _is_eligible(candidate: Any) -> bool:
+        if getattr(candidate, "supports_native_decisions", False) is not True:
+            return False
+        if require_vision and getattr(candidate, "supports_vision", True) is False:
+            return False
+        return callable(getattr(candidate, "classify_json", None))
+
+    if primary_client is not None and callable(getattr(primary_client, "classify_json", None)):
+        return primary_client
+    if model_gateway is not None:
+        for method_name in ("resolve_client_for_role", "resolve_client_with_fallback"):
+            resolver = getattr(model_gateway, method_name, None)
+            if callable(resolver):
+                try:
+                    candidate = resolver(gateway_role, settings=settings)
+                    if _is_eligible(candidate):
+                        return candidate
+                except Exception:
+                    continue
+    if isinstance(settings, Mapping) and isinstance(settings.get("llm"), Mapping):
+        try:
+            candidate = get_llm_client_for_task(task_role, dict(settings))
+            if _is_eligible(candidate):
+                return candidate
+        except Exception:
+            return None
+    return None
 
 
 def get_prompt_compressor_factory() -> Any:

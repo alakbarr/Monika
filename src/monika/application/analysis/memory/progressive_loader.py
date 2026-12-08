@@ -1,25 +1,17 @@
-from pathlib import Path
-
-from monika.core.paths import get_skills_dir
-
-# ==============================================================================
-# File: analysis/memory/progressive_loader.py
-# Description: Progressive Disclosure Skill & Playbook Loading Engine (Level 0 - Level 2)
-# ==============================================================================
-
-"""
-Implements 3-tier Progressive Disclosure for trading playbooks and institutional skills:
-- Level 0: Lightweight strategy index (~100 tokens). Injected in system prompt without token bloat.
-- Level 1: Target symbol & regime playbook. Loaded only during Stage 2 per-asset analysis.
-- Level 2: On-demand tactical reference documents (e.g. Asian session liquidity sweeps, FOMC reaction playbooks).
-  Loaded dynamically via tool query when specific market conditions emerge.
-"""
-
+from collections.abc import Mapping, Sequence
 import logging
 import os
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+from monika.core.paths import get_skills_dir
+from monika.core.primitives.decision_primitives import (
+    Noul,
+    extract_binary_prob,
+    normalize_decisions_questions,
+)
+from monika.domain.ports.runtime_ports import resolve_native_decision_client
 
 logger = logging.getLogger("TradingAgent.Memory.ProgressiveLoader")
 
@@ -126,17 +118,14 @@ class ProgressivePlaybookLoader:
         entries = "\n".join(selected)
         return f"[AVAILABLE_PLAYBOOKS_INDEX (Level 0)]:\n<available_skills>\n{entries}\n</available_skills>"
 
-    def get_level1_playbook(
+    def _collect_symbol_playbooks(
         self,
         symbol: str,
         *,
         regime: Optional[str] = None,
         session_label: Optional[str] = None,
-    ) -> Optional[str]:
-        """
-        Level 1: Load symbol-specific or asset-class playbook (prioritizing active crystallized skills
-        and regime/session-scored symbol playbooks before generic SMC fallback).
-        """
+    ) -> tuple[Optional[str], list[tuple[int, int, str, str]]]:
+        """Collect active canonical playbook match or delimiter-bounded scored candidates."""
         from monika.application.skills.loader import parse_skill_frontmatter
 
         clean_sym = symbol.strip().upper()
@@ -173,7 +162,6 @@ class ProgressivePlaybookLoader:
                     score += 3
             return score
 
-        # 1. Exact canonical candidates (exact symbol files & crystallized skill directories)
         exact_candidates = [
             self.crystallized_dir / sym_lower / "SKILL.md",
             self.crystallized_dir / f"{sym_lower}.md",
@@ -186,12 +174,10 @@ class ProgressivePlaybookLoader:
         for c in exact_candidates:
             res = _read_active_with_meta(c)
             if res is not None:
-                return res[0]
+                return res[0], []
 
-        # 2. Delimiter-bounded scored match across crystallized skills and symbol-prefixed playbooks
         scored_matches: list[tuple[int, int, str, str]] = []
-        search_dirs = [self.crystallized_dir, self.playbooks_dir]
-        for dir_prio, sdir in enumerate(search_dirs):
+        for dir_prio, sdir in enumerate((self.crystallized_dir, self.playbooks_dir)):
             if not sdir.exists():
                 continue
             candidates_in_dir: list[tuple[str, Path]] = [
@@ -207,11 +193,10 @@ class ProgressivePlaybookLoader:
                         sc = _score_candidate(cand_path, meta, content)
                         scored_matches.append((-sc, dir_prio, str(cand_path), content))
 
+        scored_matches.sort(key=lambda item: (item[0], item[1], item[2]))
         if scored_matches:
-            scored_matches.sort(key=lambda item: (item[0], item[1], item[2]))
-            return scored_matches[0][3]
+            return None, scored_matches
 
-        # 3. Fallback to general SMC playbook if specific one does not exist
         for gen_smc in (
             self.base_dir / "smc-ict-playbook" / "SKILL.md",
             self.base_dir / "smc_ict_playbook" / "SKILL.md",
@@ -219,7 +204,60 @@ class ProgressivePlaybookLoader:
         ):
             res = _read_active_with_meta(gen_smc)
             if res is not None:
-                return res[0]
+                return res[0], []
+        return None, []
+
+    def get_level1_playbook(
+        self,
+        symbol: str,
+        *,
+        regime: Optional[str] = None,
+        session_label: Optional[str] = None,
+    ) -> Optional[str]:
+        """Level 1: Retrieve symbol & regime specific playbook markdown without bloat."""
+        exact_or_fallback, scored_matches = self._collect_symbol_playbooks(
+            symbol, regime=regime, session_label=session_label
+        )
+        if exact_or_fallback is not None:
+            return exact_or_fallback
+        if scored_matches:
+            return scored_matches[0][3]
+        return None
+
+    async def get_level1_playbook_reranked(
+        self,
+        symbol: str,
+        *,
+        regime: Optional[str] = None,
+        session_label: Optional[str] = None,
+        settings: Optional[Mapping[str, Any]] = None,
+        client: Any = None,
+    ) -> Optional[str]:
+        """Load Level 1 playbook and filter contradictory regimes via 1-Pass Decision cross-encoder."""
+        if type(self).get_level1_playbook is not _CANONICAL_GET_LEVEL1_PLAYBOOK:
+            return self.get_level1_playbook(symbol, regime=regime, session_label=session_label)
+
+        exact_or_fallback, scored_matches = self._collect_symbol_playbooks(
+            symbol, regime=regime, session_label=session_label
+        )
+        if exact_or_fallback is not None:
+            return exact_or_fallback
+        if len(scored_matches) <= 1 or not _is_reranker_enabled(settings):
+            return scored_matches[0][3] if scored_matches else None
+
+        reranked = await rerank_candidates_with_decision_model(
+            [
+                {"id": idx, "label": Path(path).stem, "text": content[:800], "payload": content}
+                for idx, (_, _, path, content) in enumerate(scored_matches[:6])
+            ],
+            query=f"Target setup context: symbol={symbol.strip().upper()}, regime={regime or 'unknown'}, session={session_label or 'unknown'}",
+            settings=settings,
+            client=client,
+            top_k=1,
+            drop_contradictory_threshold=0.55,
+        )
+        if reranked:
+            return str(reranked[0]["payload"])
         return None
 
     def get_level2_reference(self, topic: str) -> Optional[str]:
@@ -242,4 +280,84 @@ class ProgressivePlaybookLoader:
 
 
 # Alias for backward compatibility
+def _is_reranker_enabled(settings: Optional[Mapping[str, Any]]) -> bool:
+    ms_cfg = settings.get("memory_supervisor") if isinstance(settings, Mapping) else None
+    if isinstance(ms_cfg, Mapping) and ms_cfg.get("decision_reranker_enabled") is not None:
+        return bool(ms_cfg["decision_reranker_enabled"])
+    return True
+
+
+async def rerank_candidates_with_decision_model(
+    items: Sequence[Mapping[str, Any]],
+    *,
+    query: str,
+    settings: Optional[Mapping[str, Any]] = None,
+    client: Any = None,
+    top_k: int = 3,
+    drop_contradictory_threshold: float = 0.55,
+) -> list[dict[str, Any]]:
+    """1-Pass Cross-Encoder Decision reranker stripping opposite-regime/contradictory memories."""
+    item_list = [dict(it) for it in items]
+    if not item_list or not _is_reranker_enabled(settings):
+        return item_list[: max(1, top_k)]
+
+    dec_client = resolve_native_decision_client(
+        settings=settings,
+        primary_client=client,
+        gateway_role="decision_validator",
+        task_role="decision_validator",
+    )
+    if dec_client is None:
+        return item_list[: max(1, top_k)]
+
+    bounded = item_list[:6]
+    questions: dict[str, Any] = {}
+    state_items: list[dict[str, Any]] = []
+    for idx, it in enumerate(bounded, start=1):
+        label = str(it.get("label") or f"cand_{idx}")
+        snippet = str(it.get("text") or "")[:600]
+        state_items.append({"idx": idx, "label": label, "snippet": snippet})
+        questions[f"c{idx}_relevant"] = Noul(
+            instructions=f"Is candidate [idx={idx} '{label}'] structurally relevant to '{query}'?"
+        )
+        questions[f"c{idx}_contradictory_regime"] = Noul(
+            instructions=(
+                f"Does candidate [idx={idx} '{label}'] prescribe the OPPOSITE market regime, stale direction, "
+                f"or contradictory rule against '{query}'?"
+            )
+        )
+
+    norm_q = (
+        normalize_decisions_questions(questions, allow_indeterminate=True)
+        if getattr(dec_client, "supports_native_decisions", False) is True
+        else questions
+    )
+    try:
+        res = await dec_client.classify_json(
+            prompt="",
+            state={"query": query, "candidates": state_items},
+            decision_questions=norm_q,
+            task_role="decision_validator",
+        )
+        if not isinstance(res, dict) or not res:
+            return item_list[: max(1, top_k)]
+
+        scored: list[tuple[float, dict[str, Any]]] = []
+        for idx, it in enumerate(bounded, start=1):
+            p_rel = extract_binary_prob(res, f"c{idx}_relevant")
+            p_contra = extract_binary_prob(res, f"c{idx}_contradictory_regime")
+            if p_contra is not None and p_contra >= drop_contradictory_threshold:
+                continue
+            rel_val = 0.5 if p_rel is None else p_rel
+            contra_val = 0.0 if p_contra is None else p_contra
+            score = rel_val * (1.0 - contra_val)
+            scored.append((score, it))
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        return [pair[1] for pair in scored[: max(1, top_k)]]
+    except Exception as exc:
+        logger.debug(f"[DecisionReranker] 1-pass cross-encoder bypassed: {exc}")
+        return item_list[: max(1, top_k)]
+
+
+_CANONICAL_GET_LEVEL1_PLAYBOOK = ProgressivePlaybookLoader.get_level1_playbook
 ProgressiveMemoryLoader = ProgressivePlaybookLoader

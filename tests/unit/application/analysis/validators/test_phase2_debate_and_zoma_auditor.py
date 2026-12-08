@@ -185,7 +185,7 @@ async def test_audit_debate_evidence_ensemble_and_gateway_paths() -> None:
     ] == "LOW_THINKING"
     non_native = SimpleNamespace(supports_native_decisions=False, classify_json=AsyncMock())
     with patch(
-        "monika.application.analysis.validators._decision_validator_helpers.get_llm_client_for_task",
+        "monika.domain.ports.runtime_ports.get_llm_client_for_task",
         return_value=non_native,
     ):
         assert (await audit_debate_evidence({"symbol": "EURUSD"}, settings={"llm": {"default_model": "x"}}))[
@@ -235,14 +235,14 @@ async def test_audit_debate_evidence_ensemble_and_gateway_paths() -> None:
     assert res_gw["cascade_tier"] == "LOW_THINKING"
 
     with patch(
-        "monika.application.analysis.validators._decision_validator_helpers.get_llm_client_for_task",
+        "monika.domain.ports.runtime_ports.get_llm_client_for_task",
         return_value=pri,
     ):
         res_task = await audit_debate_evidence({"symbol": "EURUSD"}, settings={"llm": {"default_model": "x"}})
         assert res_task["cascade_tier"] == "LOW_THINKING"
 
     with patch(
-        "monika.application.analysis.validators._decision_validator_helpers.get_llm_client_for_task",
+        "monika.domain.ports.runtime_ports.get_llm_client_for_task",
         side_effect=RuntimeError("no role"),
     ):
         assert (await audit_debate_evidence({"symbol": "EURUSD"}, settings={"llm": {"default_model": "x"}}))[
@@ -424,21 +424,21 @@ async def test_audit_charts_batch_packed_and_single_qps_fallback() -> None:
     gw_non_call = SimpleNamespace(resolve_client_with_fallback=lambda *_a, **_k: packed_client)
     assert (await audit_charts_batch(items[:1], model_gateway=gw_non_call))["EURUSD"]["status"] == "audited"
     with patch(
-        "monika.application.analysis.validators._decision_validator_helpers.get_llm_client_for_task",
+        "monika.domain.ports.runtime_ports.get_llm_client_for_task",
         return_value=packed_client,
     ):
         assert (await audit_charts_batch(items[:1], settings={"llm": {"default_model": "x"}}))["EURUSD"][
             "status"
         ] == "audited"
     with patch(
-        "monika.application.analysis.validators._decision_validator_helpers.get_llm_client_for_task",
+        "monika.domain.ports.runtime_ports.get_llm_client_for_task",
         return_value=SimpleNamespace(supports_native_decisions=False),
     ):
         assert (await audit_charts_batch(items[:1], settings={"llm": {"default_model": "x"}}))["EURUSD"][
             "status"
         ] == "skipped_no_vision_client"
     with patch(
-        "monika.application.analysis.validators._decision_validator_helpers.get_llm_client_for_task",
+        "monika.domain.ports.runtime_ports.get_llm_client_for_task",
         side_effect=RuntimeError("none"),
     ):
         assert (await audit_charts_batch(items[:1], settings={"llm": {"default_model": "x"}}))["EURUSD"][

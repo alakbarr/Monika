@@ -67,7 +67,7 @@ def test_news_classification_config_qps_fields_and_bounds() -> None:
     assert cfg.decision_max_concurrency == 4
     assert cfg.decision_pacing_seconds == pytest.approx(0.75)
     assert cfg.decision_multi_item_batch is True
-    assert cfg.decision_multi_item_chunk_size == 5
+    assert cfg.decision_multi_item_chunk_size == 12
 
     custom = NewsClassificationConfig.model_validate(
         {

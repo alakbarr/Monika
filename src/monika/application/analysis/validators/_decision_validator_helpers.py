@@ -16,10 +16,14 @@ from monika.core.primitives.decision_ensemble import (
     run_decision_ensemble,
 )
 from monika.core.primitives.decision_primitives import (
+    extract_binary_prob,
     normalize_decisions_questions,
     parse_noul_bool,
 )
-from monika.domain.ports.runtime_ports import create_llm_client, get_llm_client_for_task
+from monika.domain.ports.runtime_ports import (
+    create_llm_client,
+    resolve_native_decision_client,
+)
 
 
 def _is_calibration_enabled(settings: Mapping[str, Any] | None) -> bool:
@@ -70,31 +74,6 @@ def eval_noul_flag(
 def has_indeterminate_field(result: Mapping[str, Any], keys: tuple[str, ...]) -> bool:
     """Return True if any listed field in a Decision result is `indeterminate`."""
     return any(isinstance(result.get(k), str) and str(result.get(k)).strip().lower() == "indeterminate" for k in keys)
-
-
-def extract_binary_prob(
-    result: Mapping[str, Any] | None,
-    key: str,
-    *,
-    default_if_true: float = 0.85,
-    default_if_false: float = 0.15,
-) -> float | None:
-    """Extract scalar probability for `key` from `_noul_probs` or fall back to boolean encoding."""
-    if not isinstance(result, Mapping):
-        return None
-    noul_probs = result.get("_noul_probs")
-    if isinstance(noul_probs, Mapping) and key in noul_probs:
-        rp = noul_probs[key]
-        if not isinstance(rp, bool) and isinstance(rp, (int, float)) and math.isfinite(float(rp)):
-            return max(0.0, min(1.0, float(rp)))
-    if key not in result or result.get(key) is None:
-        return None
-    val = result.get(key)
-    if isinstance(val, str) and val.strip().lower() == "indeterminate":
-        return 0.5
-    if not isinstance(val, bool) and isinstance(val, (int, float)) and math.isfinite(float(val)):
-        return max(0.0, min(1.0, float(val)))
-    return default_if_true if parse_noul_bool(val, default=False) else default_if_false
 
 
 def _resolve_model_name(client: Any, fallback: str = "") -> str:
@@ -216,46 +195,6 @@ async def invoke_validator_with_optional_ensemble(
         "secondary_available": verdict.secondary_available,
     }
     return chosen, verdict
-
-
-def resolve_native_decision_client(
-    *,
-    settings: Mapping[str, Any] | None,
-    model_gateway: Any = None,
-    primary_client: Any = None,
-    gateway_role: str = "decision_validator",
-    task_role: str = "decision_validator",
-    require_vision: bool = False,
-) -> Any:
-    """Resolve explicit/gateway/configured native Decision client failing closed on mock gateways."""
-
-    def _is_eligible(candidate: Any) -> bool:
-        if getattr(candidate, "supports_native_decisions", False) is not True:
-            return False
-        if require_vision and getattr(candidate, "supports_vision", True) is False:
-            return False
-        return callable(getattr(candidate, "classify_json", None))
-
-    if primary_client is not None and callable(getattr(primary_client, "classify_json", None)):
-        return primary_client
-    if model_gateway is not None:
-        for method_name in ("resolve_client_for_role", "resolve_client_with_fallback"):
-            resolver = getattr(model_gateway, method_name, None)
-            if callable(resolver):
-                try:
-                    candidate = resolver(gateway_role, settings=settings)
-                    if _is_eligible(candidate):
-                        return candidate
-                except Exception:
-                    continue
-    if isinstance(settings, Mapping) and isinstance(settings.get("llm"), Mapping):
-        try:
-            candidate = get_llm_client_for_task(task_role, dict(settings))
-            if _is_eligible(candidate):
-                return candidate
-        except Exception:
-            return None
-    return None
 
 
 __all__ = [

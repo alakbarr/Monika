@@ -12,10 +12,18 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any, AsyncContextManager, Dict, List, Mapping, Optional, Tuple
+from typing import Any, AsyncContextManager, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from monika.application.graph.nodes.risk.rejection_auditor import audit_trade_rejection
 from monika.core.llm.cache_breakpoint_manager import CacheBreakpointManager
+from monika.core.primitives.decision_primitives import (
+    Choice,
+    Noul,
+    Score,
+    extract_binary_prob,
+    normalize_decisions_questions,
+)
+from monika.domain.ports.runtime_ports import resolve_native_decision_client
 from monika.domain.ports.graph_runtime_port import GraphRuntimePort
 from monika.domain.ports.graph_store_port import GraphStorePort
 
@@ -59,6 +67,104 @@ PORTFOLIO_SYNTHESIS_SYSTEM_PROMPT = CacheBreakpointManager.pad_system_prompt_to_
     task_role="portfolio_synthesis",
     force=True,
 )
+
+
+_CROWDING_SCALE_TIERS: tuple[float, float, float, float] = (1.0, 0.80, 0.65, 0.50)
+
+
+async def pretriage_portfolio_crowding_with_decision_model(
+    proposed_trades: Sequence[Mapping[str, Any]],
+    *,
+    corr_context: Sequence[str],
+    market_regime: str = "normal",
+    settings: Optional[Mapping[str, Any]] = None,
+    client: Any = None,
+) -> Optional[Dict[str, Any]]:
+    """1-Pass Decision pre-triage for hidden single-factor thematic crowding before CRO LLM."""
+    analysis_cfg = settings.get("analysis") if isinstance(settings, Mapping) else None
+    enabled = (
+        bool(analysis_cfg.get("portfolio_crowding_pretriage_enabled", True))
+        if isinstance(analysis_cfg, Mapping)
+        else True
+    )
+    if not enabled or len(proposed_trades) < 2:
+        return None
+
+    dec_client = resolve_native_decision_client(
+        settings=settings,
+        primary_client=client,
+        gateway_role="decision_validator",
+        task_role="decision_validator",
+    )
+    if dec_client is None:
+        return None
+
+    questions = normalize_decisions_questions(
+        {
+            "has_hidden_thematic_crowding": Noul(
+                instructions=(
+                    "Do these proposed positions share hidden single-factor thematic exposure (e.g. stacked long USD, "
+                    "short real yields, energy shock, or high-beta risk-on) amplifying portfolio tail correlation?"
+                )
+            ),
+            "dominant_crowded_factor": Choice(
+                instructions="Identify the dominant shared macro factor if thematic crowding exists:",
+                criteria={
+                    "usd_beta": "Concentrated USD directional exposure across pairs/metals",
+                    "gold_real_yields": "Stacked safe-haven / real-yield / stagflation duration exposure",
+                    "energy_supply": "Concentrated crude / energy supply shock beta",
+                    "risk_equity_beta": "Stacked high-beta risk-on indices/crypto exposure",
+                    "independent_diverse": "Genuinely orthogonal or hedging exposures",
+                },
+            ),
+            "crowding_scale_tier": Score(
+                instructions="Recommended conservative size cap tier for hidden crowding (0=1.0x uncrowded, 3=0.50x severe):",
+                criteria=[
+                    "0: Diverse / orthogonal portfolio (1.0x)",
+                    "1: Mild factor overlap (0.80x)",
+                    "2: Material single-factor concentration (0.65x)",
+                    "3: Severe single-factor thematic crowding (0.50x)",
+                ],
+            ),
+        },
+        allow_indeterminate=True,
+    )
+    try:
+        res = await dec_client.classify_json(
+            prompt="",
+            state={
+                "market_regime": market_regime,
+                "proposed_trades": list(proposed_trades),
+                "pairwise_correlations": list(corr_context),
+            },
+            decision_questions=questions,
+            task_role="decision_validator",
+        )
+        if not isinstance(res, dict) or not res:
+            return None
+        p_crowd = extract_binary_prob(res, "has_hidden_thematic_crowding") or 0.0
+        raw_tier = res.get("crowding_scale_tier", 0)
+        tier_idx = max(0, min(3, int(round(float(raw_tier))))) if isinstance(raw_tier, (int, float)) else 0
+        cap_mult = _CROWDING_SCALE_TIERS[tier_idx]
+        return {
+            "has_hidden_thematic_crowding": p_crowd >= 0.58,
+            "crowding_probability": round(p_crowd, 4),
+            "dominant_crowded_factor": str(res.get("dominant_crowded_factor") or "independent_diverse"),
+            "recommended_scale_cap": cap_mult if p_crowd >= 0.58 else 1.0,
+        }
+    except Exception as exc:
+        logger.debug("Portfolio crowding pretriage bypassed: %s", exc)
+        return None
+
+
+def _build_hidden_crowding_note(crowding_triage: Optional[Mapping[str, Any]]) -> str:
+    if not isinstance(crowding_triage, Mapping):
+        return ""
+    return (
+        f"\nHidden Thematic Crowding Pre-Triage: crowded={crowding_triage.get('has_hidden_thematic_crowding')}, "
+        f"factor={crowding_triage.get('dominant_crowded_factor')}, "
+        f"cap={crowding_triage.get('recommended_scale_cap')}x\n"
+    )
 
 
 async def ai_portfolio_synthesis(
@@ -144,6 +250,14 @@ async def ai_portfolio_synthesis(
     brief: Any = await store.get_latest_fundamental_brief(as_of=as_of, tx=session)
     vix_close = await store.get_latest_vix_close(as_of=as_of, tx=session)
 
+    crowding_triage = await pretriage_portfolio_crowding_with_decision_model(
+        proposed_trades,
+        corr_context=corr_context,
+        market_regime=market_regime,
+        settings=settings,
+    )
+    crowding_note = _build_hidden_crowding_note(crowding_triage)
+
     prompt = f"""Portfolio Review: {len(actionable)} trades proposed simultaneously.
 
 Proposed Trades:
@@ -160,7 +274,7 @@ Operator Market Intelligence & Directives:
 
 Pairwise Correlation Assessment:
 {chr(10).join(corr_context) if corr_context else "- (No relevant pairs found or only 1 trade)"}
-
+{crowding_note}
 Question: Should we execute ALL these trades simultaneously, or REDUCE the portfolio?
 
 Consider:
@@ -213,10 +327,25 @@ Respond in JSON:
         task_role="portfolio_synthesis",
     )
     if result:
+        if isinstance(result, Mapping):
+            result = dict(result)
         if advisory_weights and isinstance(result, dict):
             result.setdefault("advisory_erc_weights", advisory_weights)
         if advisory_hrp_weights and isinstance(result, dict):
             result.setdefault("advisory_hrp_weights", advisory_hrp_weights)
+        if isinstance(crowding_triage, Mapping) and isinstance(result, dict):
+            result.setdefault("hidden_crowding_triage", dict(crowding_triage))
+            cap_mult = float(crowding_triage.get("recommended_scale_cap", 1.0))
+            if crowding_triage.get("has_hidden_thematic_crowding") and cap_mult < 1.0:
+                existing_adj = result.get("size_adjustments")
+                adj_map = dict(existing_adj) if isinstance(existing_adj, Mapping) else {}
+                for pt in proposed_trades:
+                    psym = str(pt["symbol"])
+                    cur_v = adj_map.get(psym, 1.0)
+                    cur_f = float(cur_v) if isinstance(cur_v, (int, float)) else 1.0
+                    adj_map[psym] = min(cur_f, cap_mult)
+                result["size_adjustments"] = adj_map
+                result["recommendation"] = "reduce"
         return result
 
     # Fail-closed institutional fallback: under LLM synthesis outage, damp portfolio risk.

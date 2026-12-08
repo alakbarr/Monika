@@ -95,6 +95,31 @@ def safe_finite_float(value: Any) -> float | None:
     return parsed if math.isfinite(parsed) else None
 
 
+def extract_binary_prob(
+    result: Mapping[str, Any] | None,
+    key: str,
+    *,
+    default_if_true: float = 0.85,
+    default_if_false: float = 0.15,
+) -> float | None:
+    """Extract scalar probability for `key` from `_noul_probs` or fall back to boolean encoding."""
+    if not isinstance(result, Mapping):
+        return None
+    noul_probs = result.get("_noul_probs")
+    if isinstance(noul_probs, Mapping) and key in noul_probs:
+        rp = noul_probs[key]
+        if not isinstance(rp, bool) and isinstance(rp, (int, float)) and math.isfinite(float(rp)):
+            return max(0.0, min(1.0, float(rp)))
+    if key not in result or result.get(key) is None:
+        return None
+    val = result.get(key)
+    if isinstance(val, str) and val.strip().lower() == "indeterminate":
+        return 0.5
+    if not isinstance(val, bool) and isinstance(val, (int, float)) and math.isfinite(float(val)):
+        return max(0.0, min(1.0, float(val)))
+    return default_if_true if parse_noul_bool(val, default=False) else default_if_false
+
+
 def parse_noul_bool(val: Any, default: bool = False) -> bool:
     """Safely parse boolean/Noul values without treating string 'NO' as truthy."""
     if isinstance(val, bool):
@@ -783,6 +808,7 @@ __all__ = [
     "build_trigger_validator_questions",
     "classify_news_batch_with_decision_model",
     "decision_questions_to_schema",
+    "extract_binary_prob",
     "is_high_confidence",
     "list_to_decision_questions",
     "normalize_decisions_questions",
