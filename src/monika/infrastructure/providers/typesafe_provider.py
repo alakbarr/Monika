@@ -28,7 +28,10 @@ from monika.core.security.credential_vault import vault
 from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError, RateLimitError
 from monika.infrastructure.network.http_client_factory import HttpClientFactory
 from monika.infrastructure.providers.base_provider import BaseLLMClient
-from monika.infrastructure.providers.capabilities import normalize_decision_model_alias
+from monika.infrastructure.providers.capabilities import (
+    is_openrouter_native_decision_model,
+    normalize_decision_model_alias,
+)
 from monika.infrastructure.providers.openai_provider import validate_provider_base_url
 
 logger = logging.getLogger("TradingAgent.TypeSafeProvider")
@@ -69,10 +72,13 @@ class TypeSafeProvider(BaseLLMClient):
         self.provider_name = "typesafe"
 
         # Base URL resolution
+        raw_model_lower = (model or "").strip().lower()
         if base_url:
             raw_base = base_url
-        elif "openrouter" in (model or "").lower() or any(
-            k in (model or "").lower() for k in ("kev", "liquid", "luna", "mercury")
+        elif (
+            "openrouter" in raw_model_lower
+            or raw_model_lower.startswith(("typesafe/", "google/"))
+            or any(k in raw_model_lower for k in ("kev", "liquid", "luna", "mercury"))
         ):
             raw_base = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api")
         else:
@@ -81,7 +87,8 @@ class TypeSafeProvider(BaseLLMClient):
 
         self.is_openrouter = (
             "openrouter.ai" in (self.base_url or "")
-            or "openrouter" in (model or "").lower()
+            or "openrouter" in raw_model_lower
+            or raw_model_lower.startswith(("typesafe/", "google/"))
             or bool(kwargs.get("use_openrouter", False))
         )
 
@@ -106,8 +113,8 @@ class TypeSafeProvider(BaseLLMClient):
 
     @property
     def supports_native_decisions(self) -> bool:
-        """Return True when this instance uses a native Decision Model endpoint (direct TypeSafe or luna-decision)."""
-        return (not self.is_openrouter) or self.model == "openai/gpt-6-luna-decisions"
+        """Return True when this instance uses a native Decision Model endpoint."""
+        return (not self.is_openrouter) or is_openrouter_native_decision_model(self.model)
 
     def _get_openrouter_client(self) -> "OpenRouterProvider":
         """Lazy initialization of OpenRouterProvider for OpenRouter-routed models."""
@@ -130,7 +137,7 @@ class TypeSafeProvider(BaseLLMClient):
         return self._or_client
 
     async def _call_openrouter_decisions(self, state: Any, questions: dict, timeout: float = 15.0) -> Any:
-        """Invokes OpenRouter's native alpha decisions endpoint for gpt-6-luna-decisions."""
+        """Invokes OpenRouter's native alpha decisions endpoint (/api/alpha/decisions)."""
         if not self.api_key:
             raise APIStatusError(
                 status=401,
@@ -138,10 +145,21 @@ class TypeSafeProvider(BaseLLMClient):
                 status_name="Unauthorized",
             )
 
-        normalized_q = normalize_decisions_questions(questions, fold_noul_criteria=False)
+        wire_model = (
+            normalize_decision_model_alias(
+                self.model or "openai/gpt-6-luna-decisions",
+                strip_openrouter_prefix=True,
+                route_typesafe_to_openrouter=True,
+            )
+            or "openai/gpt-6-luna-decisions"
+        )
+        normalized_q = normalize_decisions_questions(
+            questions,
+            fold_noul_criteria=("gemini-decision" in wire_model.lower()),
+        )
 
         payload = {
-            "model": self.model or "openai/gpt-6-luna-decisions",
+            "model": wire_model,
             "state": str(state) if not isinstance(state, (str, dict, list)) else state,
             "questions": normalized_q,
         }
@@ -194,7 +212,7 @@ class TypeSafeProvider(BaseLLMClient):
 
     async def decide(self, state: Any, questions: dict, timeout: float = 15.0, **kwargs: Any) -> Any:
         """Execute a native closed-set Decision Model evaluation via TypeSafe SDK or OpenRouter Decisions."""
-        if self.model == "openai/gpt-6-luna-decisions":
+        if self.is_openrouter and self.supports_native_decisions:
             return await self._call_openrouter_decisions(state=state, questions=questions, timeout=timeout)
         if self.is_openrouter:
             raise NotImplementedError(
@@ -220,7 +238,7 @@ class TypeSafeProvider(BaseLLMClient):
         Executes Decision Model evaluation using typed decision questions or OpenRouter completion.
         Accepts explicit `decision_questions` in kwargs or automatically translates JSON Schema.
         """
-        if self.model == "openai/gpt-6-luna-decisions":
+        if self.is_openrouter and self.supports_native_decisions:
             t0 = time.perf_counter()
             decision_questions = kwargs.get("decision_questions")
             if isinstance(decision_questions, list):
@@ -268,7 +286,12 @@ class TypeSafeProvider(BaseLLMClient):
                     execution_time_ms=latency_ms,
                     session=kwargs.get("session"),
                 )
-                return parse_decision_response_to_dict(response, schema=schema)
+                return parse_decision_response_to_dict(
+                    response,
+                    schema=schema,
+                    default_confidence_threshold=self.confidence_threshold,
+                    primary_keys=kwargs.get("primary_keys"),
+                )
             except RateLimitError, APIStatusError:
                 raise
             except Exception as e:
@@ -369,7 +392,10 @@ class TypeSafeProvider(BaseLLMClient):
 
             # 5. Transform DecisionResponse to standard dict
             result = parse_decision_response_to_dict(
-                response, schema=schema, default_confidence_threshold=self.confidence_threshold
+                response,
+                schema=schema,
+                default_confidence_threshold=self.confidence_threshold,
+                primary_keys=kwargs.get("primary_keys"),
             )
 
             # Check confidence gating if requested

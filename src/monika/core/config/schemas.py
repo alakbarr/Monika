@@ -75,6 +75,7 @@ from monika.core.config._schemas_trading import (
     SmallRolesAnchorConfig as SmallRolesAnchorConfig,
     CacheWarmingConfig as CacheWarmingConfig,
     CycleBudgetConfig as CycleBudgetConfig,
+    DecisionEnsembleConfig as DecisionEnsembleConfig,
     CostBucketConfig as CostBucketConfig,
     CostTrackingConfig as CostTrackingConfig,
     LLMConfig as LLMConfig,

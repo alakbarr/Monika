@@ -155,7 +155,10 @@ def resolve_slot_provider_if_usable(
         is_gemini_decision_model,
         is_gemini_interactions_agent_model,
     )
-    from monika.infrastructure.providers.capabilities import get_model_capabilities
+    from monika.infrastructure.providers.capabilities import (
+        get_model_capabilities,
+        is_openrouter_native_decision_model,
+    )
 
     slot_caps = get_model_capabilities(model)
     is_decision_only_adapter = (
@@ -171,7 +174,7 @@ def resolve_slot_provider_if_usable(
         lowered_model = str(model or "").lower()
         is_native_decide_model = is_gemini_decision_model(model) or (
             slot_caps.supports_native_decisions
-            and (not lowered_model.startswith("openrouter/") or "gpt-6-luna-decisions" in lowered_model)
+            and (not lowered_model.startswith("openrouter/") or is_openrouter_native_decision_model(lowered_model))
         )
         if method_name == "decide" and not is_native_decide_model:
             skip_err = f"Model '{model}' ({slot_name}) does not support native decide()"

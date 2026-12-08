@@ -572,6 +572,7 @@ class OpenCodeProvider(BaseLLMClient):
             decision_resp,
             schema=schema,
             default_confidence_threshold=self.confidence_threshold,
+            primary_keys=kwargs.get("primary_keys"),
         )
         min_conf = kwargs.get("min_confidence", self.confidence_threshold)
         if (

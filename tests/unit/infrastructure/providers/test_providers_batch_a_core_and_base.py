@@ -162,8 +162,9 @@ def test_lookup_aliases_and_family_heuristics() -> None:
     assert get_model_capabilities(None) is DEFAULT_CAPABILITIES
     assert normalize_decision_model_alias("openrouter/kev") == "jaredpalmer/kev-4b"
     assert normalize_decision_model_alias("typesafe/jev-latest", route_typesafe_to_openrouter=True) == (
-        "typesafe/jev-router"
+        "typesafe/jev-1.14"
     )
+    assert normalize_decision_model_alias("jev-router", route_typesafe_to_openrouter=True) == ("typesafe/jev-router")
     assert normalize_decision_model_alias("custom-unknown-model") == "custom-unknown-model"
 
     assert get_model_capabilities("9r/openrouter/free").max_output_tokens >= 4096

@@ -156,6 +156,10 @@ def is_model_compatible_with_provider(
         return prov in ("9router", "ninerouter", "nine_router")
 
     if name.startswith("openrouter/") or name.endswith("-openrouter"):
+        from monika.infrastructure.providers.capabilities import is_openrouter_native_decision_model
+
+        if is_openrouter_native_decision_model(name):
+            return prov in ("openrouter", "typesafe")
         return prov == "openrouter"
 
     if cat.get("provider") == "typesafe" or any(
@@ -309,6 +313,12 @@ def resolve_provider(
     if catalog_provider == "typesafe":
         return "typesafe"
 
+    if catalog_provider == "openrouter":
+        from monika.infrastructure.providers.capabilities import is_openrouter_native_decision_model
+
+        if is_openrouter_native_decision_model(model_name):
+            return "typesafe"
+
     if is_gemini_decision_model(clean_name) or is_gemini_interactions_agent_model(clean_name):
         return "gemini"
 
@@ -369,6 +379,7 @@ def resolve_provider(
             "luna/decision",
             "gpt-6-luna-decisions",
             "mercury",
+            "google/gemini-decision-1",
         )
     ):
         return "typesafe"

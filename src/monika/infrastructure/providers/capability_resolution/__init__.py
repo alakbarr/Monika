@@ -25,9 +25,11 @@ from monika.infrastructure.providers.capability_resolution.headroom import (
 from monika.infrastructure.providers.capability_resolution.lookup import (
     DECISION_MODEL_OPENROUTER_ALIASES,
     DEFAULT_CAPABILITIES,
+    OPENROUTER_NATIVE_DECISION_MODELS,
     ModelCapabilities,
     get_capabilities,
     get_model_capabilities,
+    is_openrouter_native_decision_model,
     normalize_decision_model_alias,
 )
 
@@ -36,6 +38,7 @@ __all__ = [
     "DEFAULT_CAPABILITIES",
     "EFFORT_TO_BUDGET",
     "EFFORT_TO_MAX_TOKENS_FLOOR",
+    "OPENROUTER_NATIVE_DECISION_MODELS",
     "EffectiveRoleParams",
     "ModelCapabilities",
     "budget_to_thinking_level",
@@ -45,6 +48,7 @@ __all__ = [
     "get_model_capabilities",
     "headroom_already_resolved",
     "is_max_tokens_headroom_resolved",
+    "is_openrouter_native_decision_model",
     "map_effort_for_model",
     "normalize_decision_model_alias",
     "resolve_effective_context_window",

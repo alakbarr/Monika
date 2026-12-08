@@ -52,6 +52,11 @@ DECISION_MODEL_OPENROUTER_ALIASES: dict[str, str] = {
     "kev": "jaredpalmer/kev-4b",
     "kev-4b": "jaredpalmer/kev-4b",
     "jaredpalmer/kev-4b": "jaredpalmer/kev-4b",
+    "jev-1.14": "typesafe/jev-1.14",
+    "typesafe/jev-1.14": "typesafe/jev-1.14",
+    "jev-1.13": "typesafe/jev-1.13",
+    "typesafe/jev-1.13": "typesafe/jev-1.13",
+    "google/gemini-decision-1": "google/gemini-decision-1",
     "liquid-d1": "liquid/lfm-2.5-2.6b:free",
     "lfm-7b-d1": "liquid/lfm-2.5-2.6b:free",
     "liquid/lfm-7b-d1": "liquid/lfm-2.5-2.6b:free",
@@ -65,6 +70,27 @@ DECISION_MODEL_OPENROUTER_ALIASES: dict[str, str] = {
     "mercury/decide": "inception/mercury-2.5",
     "inception/mercury-2.5": "inception/mercury-2.5",
 }
+
+OPENROUTER_NATIVE_DECISION_MODELS: frozenset[str] = frozenset(
+    {
+        "typesafe/jev-1.14",
+        "typesafe/jev-1.13",
+        "typesafe/jev-latest",
+        "jev-latest",
+        "jev-1.14",
+        "jev-1.13",
+        "google/gemini-decision-1",
+        "openai/gpt-6-luna-decisions",
+    }
+)
+
+
+def is_openrouter_native_decision_model(model_name: Optional[str]) -> bool:
+    """Return True when model_name targets an OpenRouter /api/alpha/decisions engine."""
+    clean = (model_name or "").strip().lower()
+    if clean.startswith("openrouter/"):
+        clean = clean[len("openrouter/") :]
+    return clean in OPENROUTER_NATIVE_DECISION_MODELS
 
 
 def _capabilities_from_spec(spec: ModelSpec) -> ModelCapabilities:
@@ -102,17 +128,15 @@ def normalize_decision_model_alias(
     lowered = clean.lower()
     if lowered in DECISION_MODEL_OPENROUTER_ALIASES:
         return DECISION_MODEL_OPENROUTER_ALIASES[lowered]
-    if route_typesafe_to_openrouter and lowered in (
-        "jev-latest",
-        "jev-router",
-        "typesafe/jev-latest",
-        "typesafe/jev-router",
-    ):
-        return "typesafe/jev-router"
-    snap = ModelCatalogStore.get_instance().get_snapshot()
-    _, spec = resolve_model_entry(clean, snap, provider_hint="openrouter")
-    if spec is not None and spec.capabilities.model_class == "decision":
-        return spec.provider_wire_models.get("openrouter") or spec.wire_model or clean
+    if route_typesafe_to_openrouter:
+        if lowered in ("jev-latest", "typesafe/jev-latest"):
+            return "typesafe/jev-1.14"
+        if lowered in ("jev-router", "typesafe/jev-router"):
+            return "typesafe/jev-router"
+        snap = ModelCatalogStore.get_instance().get_snapshot()
+        _, spec = resolve_model_entry(clean, snap, provider_hint="openrouter")
+        if spec is not None and spec.capabilities.model_class == "decision":
+            return spec.provider_wire_models.get("openrouter") or spec.wire_model or clean
     return clean
 
 
@@ -143,6 +167,20 @@ def _heuristic_fallback_capabilities(clean_name: str, raw_clean: str, after_vend
             context_window=200000,
             prompt_cache_strategy="anthropic_system_and_3",
             supports_native_thinking=True,
+        )
+    if "gemini-decision" in clean_name:
+        return ModelCapabilities(
+            supports_tool_choice=False,
+            supports_json_mode=True,
+            supports_structured_output=True,
+            supports_streaming=False,
+            max_output_tokens=4096,
+            context_window=262144,
+            supports_caching=False,
+            supports_native_thinking=False,
+            supports_native_decisions=True,
+            supports_vision=True,
+            model_class="decision",
         )
     if any(k in clean_name for k in ("gemini", "argon")):
         if "transcribe" in clean_name:
@@ -335,8 +373,10 @@ get_capabilities = get_model_capabilities
 __all__ = [
     "DECISION_MODEL_OPENROUTER_ALIASES",
     "DEFAULT_CAPABILITIES",
+    "OPENROUTER_NATIVE_DECISION_MODELS",
     "ModelCapabilities",
     "get_capabilities",
     "get_model_capabilities",
+    "is_openrouter_native_decision_model",
     "normalize_decision_model_alias",
 ]

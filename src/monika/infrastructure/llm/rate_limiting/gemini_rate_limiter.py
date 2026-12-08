@@ -105,6 +105,8 @@ class GeminiRateLimiter:
     _cooldown_reasons: ClassVar[dict[Any, str]] = {}
     _model_qps_until: ClassVar[dict[str, float]] = {}
     _model_last_dispatch: ClassVar[dict[str, float]] = {}
+    _payload_qps_until: ClassVar[dict[tuple[str, str], float]] = {}
+    _payload_last_dispatch: ClassVar[dict[tuple[str, str], float]] = {}
     QPS_INLINE_WAIT_CAP_SECONDS: ClassVar[float] = 5.0
     _waiters: ClassVar[dict[str, list[_QueueWaiter]]] = defaultdict(list)
     _waiter_seq: ClassVar[int] = 0
@@ -271,6 +273,8 @@ class GeminiRateLimiter:
         max_wait_seconds: Optional[float] = None,
         timeout_seconds: Optional[float] = None,
         allow_cooling_sole_key: bool = False,
+        payload_fingerprint: Optional[str] = None,
+        payload_pacing_seconds: Optional[float] = None,
     ) -> GeminiKeyLease:
         """Acquire an atomic per-(model, key) lease from the priority queue."""
         self._ensure_disk_loaded()
@@ -318,33 +322,48 @@ class GeminiRateLimiter:
                     if qps_wait <= 0.0 and canon in self._model_qps_until:
                         self._model_qps_until.pop(canon, None)
 
+                    fp_key = (canon, payload_fingerprint) if payload_fingerprint else None
+                    fp_qps_wait = 0.0
+                    fp_pace_wait = 0.0
+                    if fp_key is not None:
+                        fp_until = self._payload_qps_until.get(fp_key, 0.0)
+                        fp_qps_wait = fp_until - now_mono
+                        if fp_qps_wait <= 0.0 and fp_key in self._payload_qps_until:
+                            self._payload_qps_until.pop(fp_key, None)
+                        eff_fp_pace = max(0.0, float(payload_pacing_seconds or 0.0))
+                        if eff_fp_pace > 0.0:
+                            last_fp = self._payload_last_dispatch.get(fp_key, -1e9)
+                            fp_pace_wait = max(0.0, eff_fp_pace - (now_mono - last_fp))
+
                     min_interval = float(getattr(base_quota, "min_dispatch_interval_seconds", 0.0) or 0.0)
                     last_dispatch = self._model_last_dispatch.get(canon, -1e9)
                     pace_wait = max(0.0, min_interval - (now_mono - last_dispatch)) if min_interval > 0.0 else 0.0
+                    eff_qps_wait = max(qps_wait, fp_qps_wait)
+                    eff_pace_wait = max(pace_wait, fp_pace_wait)
 
-                    if qps_wait > 0.0:
+                    if eff_qps_wait > 0.0:
                         inline_cap = min(max(0.0, remaining_budget), self.QPS_INLINE_WAIT_CAP_SECONDS)
-                        if qps_wait - inline_cap > 0.01:
+                        if eff_qps_wait - inline_cap > 0.01:
                             raise GeminiQuotaExhaustedError(
-                                f"Gemini {canon} in upstream QPS burst cooldown ({qps_wait:.1f}s remaining)",
+                                f"Gemini {canon} in upstream QPS burst cooldown ({eff_qps_wait:.1f}s remaining)",
                                 model=canon,
                                 all_keys_exhausted=True,
-                                earliest_ready_in=qps_wait,
+                                earliest_ready_in=eff_qps_wait,
                                 reason="qps_burst",
-                                retry_after=qps_wait,
+                                retry_after=eff_qps_wait,
                             )
-                        sleep_cap = min(max(0.01, remaining_budget), max(0.01, qps_wait + 0.01))
-                    elif pace_wait > 0.0:
-                        if pace_wait - remaining_budget > 0.01:
+                        sleep_cap = min(max(0.01, remaining_budget), max(0.01, eff_qps_wait + 0.01))
+                    elif eff_pace_wait > 0.0:
+                        if eff_pace_wait - remaining_budget > 0.01:
                             raise GeminiQuotaExhaustedError(
-                                f"Gemini {canon} dispatch pacing wait ({pace_wait:.2f}s) exceeds wait budget",
+                                f"Gemini {canon} dispatch pacing wait ({eff_pace_wait:.2f}s) exceeds wait budget",
                                 model=canon,
                                 all_keys_exhausted=True,
-                                earliest_ready_in=pace_wait,
+                                earliest_ready_in=eff_pace_wait,
                                 reason="qps_pacing",
-                                retry_after=pace_wait,
+                                retry_after=eff_pace_wait,
                             )
-                        sleep_cap = min(max(0.01, remaining_budget), max(0.01, pace_wait + 0.005))
+                        sleep_cap = min(max(0.01, remaining_budget), max(0.01, eff_pace_wait + 0.005))
                     else:
                         (
                             ready_candidates,
@@ -403,6 +422,8 @@ class GeminiRateLimiter:
                                 self._tpm_leases[kt_c][lease_id] = (now_mono, estimated_tokens)
                             self._daily_counts[kt_c] = {"date": today_pt, "count": chosen["rpd_used"] + 1}
                             self._model_last_dispatch[canon] = now_mono
+                            if fp_key is not None:
+                                self._payload_last_dispatch[fp_key] = now_mono
 
                             if waiter is not None:
                                 waiter.cancelled = True
@@ -429,6 +450,7 @@ class GeminiRateLimiter:
                                 is_paid=(tier == "paid"),
                                 prior_daily_count=chosen["rpd_used"],
                                 prior_rpm_count=chosen["rpm_used"],
+                                payload_fingerprint=payload_fingerprint,
                             )
 
                         all_rpd = (rpd_blocked_count + forbidden_count) == len(pool) and rpd_blocked_count > 0
@@ -601,6 +623,12 @@ class GeminiRateLimiter:
                     cls._model_qps_until.get(lease.canon_model, 0.0),
                     now_mono + qps_cd,
                 )
+                if lease.payload_fingerprint:
+                    fp_k = (lease.canon_model, lease.payload_fingerprint)
+                    cls._payload_qps_until[fp_k] = max(
+                        cls._payload_qps_until.get(fp_k, 0.0),
+                        now_mono + max(qps_cd, 1.5),
+                    )
             elif kind_val in ("tpm_exhausted", "rpm_exhausted", "server_overload", "stream_timeout", "network_error"):
                 cls._cooldowns_mono[kt] = max(cls._cooldowns_mono.get(kt, 0.0), now_mono + parsed.cooldown_seconds)
                 cls._cooldown_reasons[kt] = kind_val
@@ -645,6 +673,8 @@ class GeminiRateLimiter:
             cls._cooldown_reasons.clear()
             cls._model_qps_until.clear()
             cls._model_last_dispatch.clear()
+            cls._payload_qps_until.clear()
+            cls._payload_last_dispatch.clear()
             cls._recent_zero_429s.clear()
             cls._recent_error_mono.clear()
             cls._rr_cursors.clear()
@@ -662,6 +692,8 @@ class GeminiRateLimiter:
                 cls._cooldown_reasons,
                 cls._model_qps_until,
                 cls._model_last_dispatch,
+                cls._payload_qps_until,
+                cls._payload_last_dispatch,
                 cls._waiters,
                 cls._rr_cursors,
                 cls._recent_error_mono,

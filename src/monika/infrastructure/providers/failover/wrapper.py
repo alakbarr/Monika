@@ -119,14 +119,17 @@ class FallbackClientWrapper(BaseLLMClient):
     def supports_native_decisions(self) -> bool:
         """Return True when the configured primary slot is a native Decision Model engine."""
         from monika.core.analytics.gemini_model_families import is_gemini_decision_model
-        from monika.infrastructure.providers.capabilities import get_model_capabilities
+        from monika.infrastructure.providers.capabilities import (
+            get_model_capabilities,
+            is_openrouter_native_decision_model,
+        )
 
         target_model = self.primary or self.model
         if is_gemini_decision_model(target_model):
             return True
         lowered = str(target_model or "").lower()
         if lowered.startswith("openrouter/"):
-            return "gpt-6-luna-decisions" in lowered
+            return is_openrouter_native_decision_model(lowered)
         return bool(get_model_capabilities(target_model).supports_native_decisions)
 
     @property

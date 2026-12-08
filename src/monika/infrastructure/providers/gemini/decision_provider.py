@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 import asyncio
+import hashlib
 import json
 import time
 from typing import Any, Optional
@@ -116,6 +117,14 @@ class GeminiDecisionProvider(GeminiProvider):
             "input": normalized_input,
             "questions": normalized_q,
         }
+        schema_fp = hashlib.sha256(
+            json.dumps(normalized_q, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+        ).hexdigest()[:16]
+        ens_cfg = (
+            (self.settings.get("llm") or {}).get("decision_ensemble", {}) if isinstance(self.settings, dict) else {}
+        )
+        raw_pacing = ens_cfg.get("payload_qps_pacing_seconds", 1.5) if isinstance(ens_cfg, dict) else 1.5
+        payload_pacing = max(0.0, float(raw_pacing if raw_pacing is not None else 1.5))
 
         task_name = str(kwargs.get("task_name") or getattr(self, "role", None) or "decision")
         resolved_role = kwargs.get("task_role") or getattr(self, "role", None)
@@ -210,6 +219,8 @@ class GeminiDecisionProvider(GeminiProvider):
             rate_limiter_cls=rl_cls,
             preferred_key=preferred_key,
             timeout_seconds=eff_timeout,
+            payload_fingerprint=schema_fp,
+            payload_pacing_seconds=payload_pacing,
         )
         return parsed
 
@@ -259,6 +270,7 @@ class GeminiDecisionProvider(GeminiProvider):
             response,
             schema=schema,
             default_confidence_threshold=self.confidence_threshold,
+            primary_keys=kwargs.get("primary_keys"),
         )
         min_conf = kwargs.get("min_confidence", self.confidence_threshold)
         if min_conf and float(result.get("_confidence", 1.0)) < float(min_conf):

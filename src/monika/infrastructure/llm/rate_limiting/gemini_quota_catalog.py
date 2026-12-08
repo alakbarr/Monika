@@ -87,6 +87,7 @@ class GeminiKeyLease:
     prior_rpm_count: int = 0
     synthetic: bool = False
     released: bool = False
+    payload_fingerprint: Optional[str] = None
 
 
 def get_today_pt() -> str:
@@ -398,6 +399,16 @@ def estimate_gemini_payload_tokens(payload: Any) -> int:
                 _walk(item)
             return
         if isinstance(obj, dict):
+            block_type = str(obj.get("type") or "").strip().lower()
+            if block_type in ("image", "audio", "video", "document", "file") and (
+                "data" in obj or isinstance(obj.get("source"), dict)
+            ):
+                if block_type == "audio":
+                    raw_b64 = str(obj.get("data") or (obj.get("source") or {}).get("data") or "")
+                    media_tokens += max(256, len(raw_b64) // 256)
+                else:
+                    media_tokens += 1100
+                return
             if "inlineData" in obj and isinstance(obj["inlineData"], dict):
                 inline = obj["inlineData"]
                 mime = str(inline.get("mimeType") or "").lower()

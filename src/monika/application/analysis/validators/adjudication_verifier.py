@@ -1,8 +1,14 @@
 import json
 import logging
-from typing import Optional
+from typing import Any, Optional
 
 from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
+from monika.application.analysis.validators._decision_validator_helpers import (
+    eval_noul_flag,
+    has_indeterminate_field,
+    invoke_validator_with_optional_ensemble,
+    prepare_decision_questions_for_client,
+)
 from monika.domain.ports.runtime_ports import get_llm_client_for_task as get_client_for_task
 
 logger = logging.getLogger("TradingAgent.AdjudicationVerifier")
@@ -182,7 +188,10 @@ Rationale: {rationale[:1500]}"""
     try:
         from monika.core.primitives.decision_primitives import build_adjudication_questions
 
-        adjudication_decision_q = build_adjudication_questions()
+        adjudication_decision_q = prepare_decision_questions_for_client(
+            client,
+            build_adjudication_questions(),
+        )
         padded_system_prompt = PromptCompiler.compile_role_system_prompt(
             ADJUDICATION_SYSTEM_PROMPT,
             task_role="adjudication_verifier",
@@ -191,16 +200,31 @@ Rationale: {rationale[:1500]}"""
             domain_profile="trading",
             force_anchor_for_capable=True,
         )
-        result = await client.classify_json(
+
+        async def _primary_adjudicate() -> dict | None:
+            return await client.classify_json(
+                prompt=user_prompt,
+                system_prompt=padded_system_prompt,
+                schema=ADJUDICATION_VERIFY_SCHEMA,
+                decision_questions=adjudication_decision_q,
+                temperature=0.0,
+                task_role="adjudication_verifier",
+                subsystem="stage2",
+                symbol=symbol,
+                task_name=f"verify_adjudication_{symbol}",
+            )
+
+        result, ensemble_verdict = await invoke_validator_with_optional_ensemble(
+            primary_client=client,
+            primary_call=_primary_adjudicate,
+            settings=settings,
+            task_role="adjudication_verifier",
             prompt=user_prompt,
             system_prompt=padded_system_prompt,
             schema=ADJUDICATION_VERIFY_SCHEMA,
             decision_questions=adjudication_decision_q,
+            prob_key="adjudication_rule_correctly_applied",
             temperature=0.0,
-            task_role="adjudication_verifier",
-            subsystem="stage2",
-            symbol=symbol,
-            task_name=f"verify_adjudication_{symbol}",
         )
         if not result or not isinstance(result, dict):
             det = _deterministic_adjudication_audit(
@@ -240,13 +264,44 @@ Rationale: {rationale[:1500]}"""
             else:
                 mismatch_expl = ""
 
-        return {
-            "verdict": str(result.get("verdict", "CONFIRM")),
-            "adjudication_rule_correctly_applied": bool(result.get("adjudication_rule_correctly_applied", True)),
-            "is_conditional_wait": bool(result.get("is_conditional_wait", False)),
-            "expected_outcome_per_rules": str(result.get("expected_outcome_per_rules", final_decision)),
+        adj_applied = eval_noul_flag(
+            result,
+            "adjudication_rule_correctly_applied",
+            threshold=0.5,
+            default=True,
+            indeterminate_default=False,
+        )
+        cond_wait = eval_noul_flag(
+            result,
+            "is_conditional_wait",
+            threshold=0.5,
+            default=False,
+            indeterminate_default=False,
+        )
+        raw_verdict = str(result.get("verdict", "CONFIRM") or "CONFIRM")
+        if raw_verdict.lower() == "indeterminate" or (
+            raw_verdict == "CONFIRM"
+            and (
+                has_indeterminate_field(result, ("adjudication_rule_correctly_applied", "expected_outcome_per_rules"))
+                or (ensemble_verdict is not None and ensemble_verdict.escalate_to_system2)
+            )
+        ):
+            raw_verdict = "FLAG_FOR_REVIEW"
+
+        expected_outcome = str(result.get("expected_outcome_per_rules", final_decision) or final_decision)
+        if expected_outcome.lower() == "indeterminate":
+            expected_outcome = "ambiguous"
+
+        out: dict[str, Any] = {
+            "verdict": raw_verdict,
+            "adjudication_rule_correctly_applied": adj_applied,
+            "is_conditional_wait": cond_wait,
+            "expected_outcome_per_rules": expected_outcome,
             "mismatch_explanation": mismatch_expl,
         }
+        if "_ensemble" in result:
+            out["ensemble"] = result["_ensemble"]
+        return out
     except Exception as e:
         logger.warning(f"[AdjudicationVerifier] failed (non-fatal, checking deterministic fallback): {e}")
         det = _deterministic_adjudication_audit(

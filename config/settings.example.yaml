@@ -377,6 +377,8 @@ adversarial_check:
 confidence_calibration:
   check_interval_cycles: 10
   min_trades_for_calibration: 20
+  decision_model_calibration_enabled: true
+  decision_min_samples: 20
 data_quality:
   max_brief_age_execution_hours: 12.0
   max_brief_age_analysis_hours: 12.0
@@ -713,6 +715,15 @@ llm:
     enforce: true
     max_cycle_cost_usd: 1.5
     max_cycle_tokens: 500000
+  decision_ensemble:
+    enabled: true
+    secondary_model: opencode/jev-1.13-free
+    primary_weight: 0.72
+    secondary_weight: 0.28
+    smoothing_alpha: 0.05
+    secondary_timeout_seconds: 1.2
+    jsd_escalation_threshold: 0.15
+    payload_qps_pacing_seconds: 1.5
   credential_pool:
     enabled: true
     exponential_backoff: true
@@ -740,9 +751,9 @@ llm:
       max_tokens: 2048
       max_tool_turns: 1
       temperature: 0.0
-      fallback_1: jev-latest
-      fallback_2: luna-decision
-      fallback_3: mercury-decide
+      fallback_1: opencode/jev-1.13-free
+      fallback_2: openrouter/typesafe/jev-1.14
+      fallback_3: openrouter/google/gemini-decision-1
       fallback_4: gemini-3.5-flash-lite
       fallback_5: openrouter/free
     stage1_fundamental:
@@ -863,7 +874,7 @@ llm:
       fallback_3: gemini-2.5-flash
       fallback_4: openrouter/free
     adversarial_check:
-      primary: jev-latest
+      primary: gemini-decision-1
       thinking:
         anthropic: low
         gemini: low
@@ -875,9 +886,9 @@ llm:
         openai_compatible: low
       max_tokens: 4096
       temperature: 0.0
-      fallback_1: liquid-d1
-      fallback_2: luna-decision
-      fallback_3: mercury-decide
+      fallback_1: opencode/jev-1.13-free
+      fallback_2: openrouter/typesafe/jev-1.14
+      fallback_3: openrouter/google/gemini-decision-1
       fallback_4: openrouter/free
     news_classification:
       primary: gemini-decision-1
@@ -895,9 +906,9 @@ llm:
         openai_compatible: none
       max_tokens: 4096
       temperature: 0.0
-      fallback_1: jev-latest
-      fallback_2: luna-decision
-      fallback_3: mercury-decide
+      fallback_1: opencode/jev-1.13-free
+      fallback_2: openrouter/typesafe/jev-1.14
+      fallback_3: openrouter/google/gemini-decision-1
       fallback_4: glm-5.3-flash
       fallback_5: deepseek-v4.1-flash
       fallback_6: gemini-3.5-flash-lite
@@ -907,9 +918,9 @@ llm:
       max_wall_clock_seconds: 30.0
       max_tokens: 1024
       temperature: 0.0
-      fallback_1: jev-latest
-      fallback_2: luna-decision
-      fallback_3: mercury-decide
+      fallback_1: opencode/jev-1.13-free
+      fallback_2: openrouter/typesafe/jev-1.14
+      fallback_3: openrouter/google/gemini-decision-1
       fallback_4: gemini-3.5-flash-lite
       fallback_5: gemini-3.1-flash-lite
       fallback_6: openrouter/free
@@ -919,9 +930,9 @@ llm:
       max_wall_clock_seconds: 30.0
       max_tokens: 1024
       temperature: 0.0
-      fallback_1: jev-latest
-      fallback_2: luna-decision
-      fallback_3: mercury-decide
+      fallback_1: opencode/jev-1.13-free
+      fallback_2: openrouter/typesafe/jev-1.14
+      fallback_3: openrouter/google/gemini-decision-1
       fallback_4: gemini-3.5-flash-lite
       fallback_5: gemini-3.1-flash-lite
       fallback_6: openrouter/free
@@ -931,9 +942,9 @@ llm:
       max_wall_clock_seconds: 30.0
       max_tokens: 1024
       temperature: 0.0
-      fallback_1: jev-latest
-      fallback_2: luna-decision
-      fallback_3: mercury-decide
+      fallback_1: opencode/jev-1.13-free
+      fallback_2: openrouter/typesafe/jev-1.14
+      fallback_3: openrouter/google/gemini-decision-1
       fallback_4: gemini-3.5-flash-lite
       fallback_5: gemini-3.1-flash-lite
       fallback_6: openrouter/free
@@ -943,9 +954,9 @@ llm:
       max_wall_clock_seconds: 30.0
       max_tokens: 512
       temperature: 0.0
-      fallback_1: jev-latest
-      fallback_2: luna-decision
-      fallback_3: mercury-decide
+      fallback_1: opencode/jev-1.13-free
+      fallback_2: openrouter/typesafe/jev-1.14
+      fallback_3: openrouter/google/gemini-decision-1
       fallback_4: gemini-3.5-flash-lite
       fallback_5: gemini-3.1-flash-lite
       fallback_6: openrouter/free
@@ -955,9 +966,9 @@ llm:
       max_wall_clock_seconds: 30.0
       max_tokens: 1024
       temperature: 0.0
-      fallback_1: jev-latest
-      fallback_2: luna-decision
-      fallback_3: mercury-decide
+      fallback_1: opencode/jev-1.13-free
+      fallback_2: openrouter/typesafe/jev-1.14
+      fallback_3: openrouter/google/gemini-decision-1
       fallback_4: gemini-3.5-flash-lite
       fallback_5: gemini-3.1-flash-lite
       fallback_6: openrouter/free
@@ -995,9 +1006,9 @@ llm:
         openai_compatible: none
       max_tokens: 2048
       temperature: 0.0
-      fallback_1: jev-latest
-      fallback_2: luna-decision
-      fallback_3: mercury-decide
+      fallback_1: opencode/jev-1.13-free
+      fallback_2: openrouter/typesafe/jev-1.14
+      fallback_3: openrouter/google/gemini-decision-1
       fallback_4: glm-5.3-flash
       fallback_5: deepseek-v4.1-flash
       fallback_6: gemini-3.5-flash-lite
@@ -1082,15 +1093,15 @@ llm:
         openai_compatible: minimal
       max_tokens: 4096
       temperature: 0.0
-      fallback_1: jev-latest
-      fallback_2: luna-decision
-      fallback_3: mercury-decide
+      fallback_1: opencode/jev-1.13-free
+      fallback_2: openrouter/typesafe/jev-1.14
+      fallback_3: openrouter/google/gemini-decision-1
       fallback_4: glm-5.3-flash
       fallback_5: deepseek-v4.1-flash
       fallback_6: gemini-3.5-flash-lite
       fallback_7: openrouter/free
     adjudication_verifier:
-      primary: jev-latest
+      primary: gemini-decision-1
       thinking:
         primary: minimal
         fallback_4: minimal
@@ -1105,9 +1116,9 @@ llm:
         openai_compatible: minimal
       max_tokens: 4096
       temperature: 0.0
-      fallback_1: liquid-d1
-      fallback_2: luna-decision
-      fallback_3: mercury-decide
+      fallback_1: opencode/jev-1.13-free
+      fallback_2: openrouter/typesafe/jev-1.14
+      fallback_3: openrouter/google/gemini-decision-1
       fallback_4: glm-5.3-flash
       fallback_5: deepseek-v4.1-flash
       fallback_6: openrouter/free
@@ -1364,9 +1375,9 @@ llm:
         openai_compatible: none
       max_tokens: 2048
       temperature: 0.0
-      fallback_1: jev-latest
-      fallback_2: luna-decision
-      fallback_3: mercury-decide
+      fallback_1: opencode/jev-1.13-free
+      fallback_2: openrouter/typesafe/jev-1.14
+      fallback_3: openrouter/google/gemini-decision-1
       fallback_4: glm-5.3-flash
       fallback_5: deepseek-v4.1-flash
       fallback_6: gemini-2.5-flash-lite
@@ -1788,9 +1799,10 @@ benchmark:
         - "stage1_shadow_check"
       models:
         - "gemini:gemini-decision-1"
-        - "typesafe:jev-latest"
+        - "opencode/jev-1.13-free"
+        - "openrouter:typesafe/jev-1.14"
+        - "openrouter:google/gemini-decision-1"
         - "typesafe:jaredpalmer/kev-4b"
-        - "openrouter:typesafe/jev-latest"
         - "gemini:gemini-3.5-flash-lite"
         - "openrouter:google/gemma-4-26b-a4b-it:free"
         - "gemini:gemma-4-26b-a4b-it"

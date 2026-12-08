@@ -42,6 +42,7 @@ from monika.core.config.role_profiles import (
     get_role_capability_profile,
     resolve_canonical_task_role,
 )
+from monika.core.llm.cache_breakpoint_manager import CacheBreakpointManager
 from monika.domain.ports.runtime_ports import (
     PromptCapacityTier,
     compile_system_prompt_for_capacity,
@@ -458,6 +459,15 @@ class PromptCompiler:
         """
         safe_settings = settings if isinstance(settings, dict) else None
         model_name, provider_name = cls._safe_client_model_provider(client)
+        if getattr(client, "supports_native_decisions", False) is True or (
+            CacheBreakpointManager.is_non_caching_decision_target(
+                model_name=model_name or None,
+                provider_name=provider_name or None,
+                task_role=task_role,
+            )
+        ):
+            return strip_cache_anchor_padding(base_prompt)
+
         low_mod = model_name.lower()
         low_prov = provider_name.lower()
         resolved_tier = resolve_prompt_capacity_tier(

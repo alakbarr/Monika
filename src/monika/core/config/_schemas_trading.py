@@ -265,6 +265,22 @@ class CycleBudgetConfig(SubscriptableConfig):
     max_cycle_tokens: int | None = Field(default=None, ge=0)
 
 
+class DecisionEnsembleConfig(SubscriptableConfig):
+    """Configuration for Asymmetric Brier-Weighted Decision Ensemble v2."""
+
+    enabled: bool = True
+    secondary_model: str = "opencode/jev-1.13-free"
+    primary_weight: float = Field(default=0.72, ge=0.0, le=1.0)
+    secondary_weight: float = Field(default=0.28, ge=0.0, le=1.0)
+    smoothing_alpha: float = Field(default=0.05, ge=0.0, le=0.5)
+    secondary_timeout_seconds: float = Field(default=1.2, ge=0.1, le=30.0)
+    jsd_escalation_threshold: float = Field(default=0.15, ge=0.0, le=1.0)
+    payload_qps_pacing_seconds: float = Field(default=1.5, ge=0.0, le=30.0)
+    primary_positive_threshold: float = Field(default=0.58, ge=0.0, le=1.0)
+    secondary_positive_threshold: float = Field(default=0.65, ge=0.0, le=1.0)
+    fused_positive_threshold: float = Field(default=0.55, ge=0.0, le=1.0)
+
+
 class CostBucketConfig(SubscriptableConfig):
     enforce: bool = Field(default=True, description="Enable budget circuit breaker for this bucket")
     daily_budget_usd: float | None = Field(default=3.0, ge=0.0)
@@ -321,6 +337,7 @@ class LLMConfig(SubscriptableConfig):
     small_roles_anchor: SmallRolesAnchorConfig | None = Field(default_factory=SmallRolesAnchorConfig)
     cache_warming: CacheWarmingConfig | None = Field(default_factory=CacheWarmingConfig)
     cycle_budget: CycleBudgetConfig | None = Field(default_factory=CycleBudgetConfig)
+    decision_ensemble: DecisionEnsembleConfig | None = Field(default_factory=DecisionEnsembleConfig)
 
     @model_validator(mode="after")
     def _validate_antigravity_profiles_and_policies(self) -> LLMConfig:

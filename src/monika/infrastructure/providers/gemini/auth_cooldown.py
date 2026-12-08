@@ -386,6 +386,8 @@ async def execute_with_gemini_lease(
     allow_cooling_sole_key: bool = False,
     on_stream_timeout: Optional[Callable[[], Awaitable[Optional[Any]]]] = None,
     legacy_max_attempts: Optional[int] = None,
+    payload_fingerprint: Optional[str] = None,
+    payload_pacing_seconds: Optional[float] = None,
 ) -> tuple[Any, str]:
     """Execute a Gemini API call under an atomic per-model, per-key lease with automatic rotation."""
     limiter = rate_limiter_cls(None)
@@ -507,17 +509,24 @@ async def execute_with_gemini_lease(
             if loop_deadline is not None and timeout_seconds is not None
             else timeout_seconds
         )
+        acquire_kwargs: dict[str, Any] = {
+            "estimated_tokens": estimated_tokens,
+            "task_role": effective_lease_role,
+            "exclude_keys": tried_keys or None,
+            "preferred_key": preferred_key,
+            "prefer_sticky_cache": prefer_sticky_cache,
+            "tier": tier,
+            "timeout_seconds": eff_lease_timeout,
+            "allow_cooling_sole_key": allow_cooling_sole_key,
+        }
+        if payload_fingerprint is not None:
+            acquire_kwargs["payload_fingerprint"] = payload_fingerprint
+            if payload_pacing_seconds is not None:
+                acquire_kwargs["payload_pacing_seconds"] = payload_pacing_seconds
         lease = await limiter.acquire_lease(
             model,
             candidate_keys,
-            estimated_tokens=estimated_tokens,
-            task_role=effective_lease_role,
-            exclude_keys=tried_keys or None,
-            preferred_key=preferred_key,
-            prefer_sticky_cache=prefer_sticky_cache,
-            tier=tier,
-            timeout_seconds=eff_lease_timeout,
-            allow_cooling_sole_key=allow_cooling_sole_key,
+            **acquire_kwargs,
         )
         try:
             res, inp, outp, cached, think = await attempt_fn(lease.api_key, lease)

@@ -28,6 +28,28 @@ class CacheBreakpointManager:
     MIN_CACHEABLE_CHARS = 4200  # ~1,050 tokens (Anthropic/OpenAI 1,024 token threshold guarantee)
     GEMINI_3_MIN_CACHEABLE_CHARS = 21000  # ~4,660 tokens (target >= 4,096 * 1.15 tokens under ~4.5 chars/tok)
     GEMINI_25_MIN_CACHEABLE_CHARS = 10500  # ~2,330 tokens (target >= 2,048 * 1.15 tokens under ~4.5 chars/tok)
+    _DECISION_EXEMPT_ROLES = frozenset(
+        {
+            "stage1_shadow_check",
+            "pattern_context_verifier",
+            "decision_news_realtime",
+            "decision_trigger_validator",
+            "decision_position_guard",
+            "decision_exit_prescreen",
+            "decision_chat_intent",
+        }
+    )
+    _DECISION_MODEL_TOKENS = (
+        "jev-",
+        "/jev-",
+        "typesafe/",
+        "kev-",
+        "/kev-",
+        "luna-decision",
+        "gpt-6-luna",
+        "liquid-d1",
+        "mercury-decide",
+    )
 
     CANONICAL_TIER0_ANCHOR = f"""
 === CANONICAL SYSTEM GOVERNANCE: UNIFIED TIER-0 SYSTEM ANCHOR & INSTITUTIONAL EXECUTION INVARIANTS ===
@@ -313,6 +335,42 @@ This constitution establishes immutable operating standards for all participants
         return bool(is_zero_roi)
 
     @classmethod
+    def is_non_caching_decision_target(
+        cls,
+        *,
+        model_name: Optional[str] = None,
+        provider_name: Optional[str] = None,
+        task_role: Optional[str] = None,
+    ) -> bool:
+        """Return True when target role/provider/model routes to a non-caching Decision Model."""
+        role = str(task_role or "").strip().lower()
+        if role in cls._DECISION_EXEMPT_ROLES or role.startswith("decision_"):
+            return True
+
+        prov = provider_name.strip().lower() if isinstance(provider_name, str) else ""
+        if "typesafe" in prov:
+            return True
+
+        mod = model_name.strip().lower() if isinstance(model_name, str) else ""
+        if not mod:
+            return False
+
+        from monika.core.analytics.gemini_model_families import is_gemini_decision_model
+
+        if is_gemini_decision_model(mod) or any(tok in mod for tok in cls._DECISION_MODEL_TOKENS):
+            return True
+
+        from monika.core.models.resolver import resolve_model_entry
+
+        _, spec = resolve_model_entry(mod, provider_hint=provider_name)
+        if spec is not None and (
+            spec.capabilities.model_class == "decision"
+            or (spec.capabilities.supports_native_decisions and not spec.capabilities.supports_caching)
+        ):
+            return True
+        return False
+
+    @classmethod
     def should_inject_anchor(
         cls,
         model_name: Optional[str] = None,
@@ -325,12 +383,20 @@ This constitution establishes immutable operating standards for all participants
         """
         Determines whether CANONICAL_TIER0_ANCHOR should be injected.
         Eliminates 4,125 token padding waste when:
-        1. Target provider does not support prompt caching (Groq, Ollama, etc.).
+        1. Target provider does not support prompt caching (Groq, Ollama, etc.) or is a Decision Model.
         2. small_roles_anchor is disabled or task_role opted out.
         3. Prompt naturally exceeds the provider's minimum cache threshold.
         """
         prov = provider_name.lower() if isinstance(provider_name, str) else ""
         mod = model_name.lower() if isinstance(model_name, str) else ""
+
+        # Non-caching Decision Models & reflex decision roles: never inject 4k-token padding anchor even if force=True
+        if cls.is_non_caching_decision_target(
+            model_name=model_name,
+            provider_name=provider_name,
+            task_role=task_role,
+        ):
+            return False
 
         # Non-caching providers or local inference: never inject padding anchor
         if any(p in prov for p in ("ollama", "groq", "vllm", "local")):
@@ -368,7 +434,14 @@ This constitution establishes immutable operating standards for all participants
         """Pads system prompts with canonical invariant rules or shared model anchor for small roles."""
         raw = (system_prompt or "").strip()
 
-        # 1. Non-caching providers or local inference: never inject padding anchor
+        # 1. Non-caching Decision Models, non-caching providers, or local inference: never inject padding anchor
+        if cls.is_non_caching_decision_target(
+            model_name=model_name,
+            provider_name=provider_name,
+            task_role=task_role,
+        ):
+            return raw
+
         prov = provider_name.lower() if isinstance(provider_name, str) else ""
         mod = model_name.lower() if isinstance(model_name, str) else ""
         if any(p in prov for p in ("ollama", "groq", "vllm", "local")):

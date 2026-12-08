@@ -338,13 +338,18 @@ def _register_builtins():
         m_lower = model_name.lower()
         is_openrouter = (
             model_name.startswith("openrouter/")
+            or m_lower.startswith(("typesafe/", "google/"))
             or any(k in m_lower for k in ("kev", "liquid", "lfm-", "luna", "mercury"))
-            or (model_name.startswith("typesafe/") and "openrouter" in m_lower)
             or provider_config.get("use_openrouter", False)
         )
         if is_openrouter:
             default_base = "https://openrouter.ai/api"
-            default_key = vault.get_secret("OPENROUTER_API_KEY") or os.getenv("OPENROUTER_API_KEY")
+            default_key = (
+                vault.get_secret("OPENROUTER_API_KEY")
+                or vault.get_secret("OPENROUTER_PAID_API_KEY")
+                or os.getenv("OPENROUTER_API_KEY")
+                or os.getenv("OPENROUTER_PAID_API_KEY")
+            )
             clean_model = normalize_decision_model_alias(model_name, strip_openrouter_prefix=True)
             base_url = kwargs.get("base_url") or default_base
             resolved_key = kwargs.get("api_key") or default_key

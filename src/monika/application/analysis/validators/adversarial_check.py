@@ -6,6 +6,11 @@ from typing import Any
 
 _ADVERSARIAL_BG_TASKS: set[asyncio.Task[Any]] = set()
 
+from monika.application.analysis.validators._decision_validator_helpers import (
+    eval_noul_flag,
+    invoke_validator_with_optional_ensemble,
+    prepare_decision_questions_for_client,
+)
 from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
 from monika.core.llm.cache_breakpoint_manager import CacheBreakpointManager
 from monika.core.primitives import clock
@@ -60,6 +65,32 @@ ADVERSARIAL_SCHEMA = {
 def _normalize_adversarial_result(result: dict, default_result: dict) -> dict:
     """Normalize Decision Model categories, quality aliases, and block reasons on parsed adversarial verdict."""
     normalized = dict(result)
+    normalized["hard_block"] = eval_noul_flag(
+        normalized,
+        "hard_block",
+        threshold=0.5,
+        default=bool(default_result.get("hard_block", False)),
+        indeterminate_default=False,
+    )
+    normalized["recommend_block"] = eval_noul_flag(
+        normalized,
+        "recommend_block",
+        threshold=0.5,
+        default=bool(default_result.get("recommend_block", False)),
+        indeterminate_default=True,
+    )
+    normalized["approve"] = eval_noul_flag(
+        normalized,
+        "approve",
+        threshold=0.5,
+        default=bool(default_result.get("approve", True)),
+        indeterminate_default=False,
+    )
+    ens_meta = normalized.get("_ensemble")
+    if isinstance(ens_meta, dict) and ens_meta.get("escalate_to_system2"):
+        normalized["recommend_block"] = True
+        normalized["approve"] = False
+
     primary_risk = normalized.get("primary_risk_category")
     if primary_risk and primary_risk != "none":
         if not normalized.get("strongest_counter_argument") or normalized.get("strongest_counter_argument") in (
@@ -100,23 +131,47 @@ async def _invoke_adversarial_llm(
     prompt: str,
     padded_sys: str,
     adv_decision_q: Any,
+    settings: dict | None = None,
 ) -> dict:
     """Invoke adversarial reviewer LLM via unified repair harness and raise fail-closed on empty/unparseable output."""
     prefer_gc = callable(getattr(client, "generate_content", None))
-    parsed = await invoke_validated_json_with_repair(
-        client=client,
+
+    async def _primary_adv() -> dict | None:
+        parsed = await invoke_validated_json_with_repair(
+            client=client,
+            prompt=prompt,
+            system_prompt=padded_sys,
+            schema=ADVERSARIAL_SCHEMA,
+            task_role="adversarial_check",
+            temperature=0.0,
+            prefer_generate_content=prefer_gc,
+            validate_schema_required=False,
+            extra_kwargs={"decision_questions": adv_decision_q},
+        )
+        if not isinstance(parsed, dict) or not parsed or ("error" in parsed and "approve" not in parsed):
+            raise RuntimeError(str(parsed.get("error") or "Unparseable response received from adversarial check LLM"))
+        return parsed
+
+    if getattr(client, "supports_native_decisions", False) is not True:
+        res = await _primary_adv()
+        assert res is not None
+        return res
+
+    res, _ = await invoke_validator_with_optional_ensemble(
+        primary_client=client,
+        primary_call=_primary_adv,
+        settings=settings,
+        task_role="adversarial_check",
         prompt=prompt,
         system_prompt=padded_sys,
         schema=ADVERSARIAL_SCHEMA,
-        task_role="adversarial_check",
+        decision_questions=adv_decision_q,
+        prob_key="approve",
         temperature=0.0,
-        prefer_generate_content=prefer_gc,
-        validate_schema_required=False,
-        extra_kwargs={"decision_questions": adv_decision_q},
     )
-    if not isinstance(parsed, dict) or not parsed or ("error" in parsed and "approve" not in parsed):
-        raise RuntimeError(str(parsed.get("error") or "Unparseable response received from adversarial check LLM"))
-    return parsed
+    if not isinstance(res, dict) or not res:
+        raise RuntimeError("Unparseable response received from adversarial check Decision Ensemble")
+    return res
 
 
 async def run_adversarial_check(session: Any, analysis: Any, settings: dict) -> dict:
@@ -267,7 +322,10 @@ RAW FACT SHEET (ground truth from database — use to verify rationale claims):
         from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
         from monika.core.primitives.decision_primitives import build_adversarial_check_questions
 
-        adv_decision_q = build_adversarial_check_questions(analysis.symbol)
+        adv_decision_q = prepare_decision_questions_for_client(
+            client,
+            build_adversarial_check_questions(analysis.symbol),
+        )
 
         padded_sys = PromptCompiler.compile_role_system_prompt(
             ADVERSARIAL_BASE_SYSTEM_PROMPT,
@@ -283,6 +341,7 @@ RAW FACT SHEET (ground truth from database — use to verify rationale claims):
             prompt=prompt,
             padded_sys=padded_sys,
             adv_decision_q=adv_decision_q,
+            settings=settings,
         )
         merged = _normalize_adversarial_result(result, default_result)
 
@@ -318,7 +377,10 @@ RAW FACT SHEET (ground truth from database — use to verify rationale claims):
             from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
             from monika.core.primitives.decision_primitives import build_adversarial_check_questions
 
-            retry_decision_q = build_adversarial_check_questions(analysis.symbol)
+            retry_decision_q = prepare_decision_questions_for_client(
+                client,
+                build_adversarial_check_questions(analysis.symbol),
+            )
             padded_sys = PromptCompiler.compile_role_system_prompt(
                 ADVERSARIAL_BASE_SYSTEM_PROMPT,
                 task_role="adversarial_check",
@@ -333,6 +395,7 @@ RAW FACT SHEET (ground truth from database — use to verify rationale claims):
                 prompt=retry_prompt,
                 padded_sys=padded_sys,
                 adv_decision_q=retry_decision_q,
+                settings=settings,
             )
             return _normalize_adversarial_result(result, default_result)
         except Exception as retry_err:

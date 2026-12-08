@@ -485,8 +485,10 @@ providers:
       lfm-2.5-2.6b:free: liquid/lfm-2.5-2.6b:free
       openrouter-free: openrouter/free
       jev-router: typesafe/jev-router
-      jev-latest: typesafe/jev-router
-      typesafe/jev-latest: typesafe/jev-router
+      jev-latest: typesafe/jev-1.14
+      typesafe/jev-latest: typesafe/jev-1.14
+      jev-1.14: typesafe/jev-1.14
+      jev-1.13: typesafe/jev-1.13
       kev: jaredpalmer/kev-4b
       kev-4b: jaredpalmer/kev-4b
       liquid-d1: liquid/lfm-2.5-2.6b:free
@@ -2816,7 +2818,7 @@ models:
     provider: typesafe
     wire_model: jev-latest
     provider_wire_models:
-      openrouter: typesafe/jev-router
+      openrouter: typesafe/jev-1.14
     aliases: []
     extra_headers: {}
     extra_body: {}
@@ -3030,29 +3032,29 @@ models:
   openrouter/typesafe/jev-latest:
     id: openrouter/typesafe/jev-latest
     provider: openrouter
-    wire_model: openrouter/typesafe/jev-latest
+    wire_model: typesafe/jev-1.14
     provider_wire_models: {}
     aliases: []
     extra_headers: {}
     extra_body: {}
     cost_tier: free
     capabilities:
-      model_class: generation
+      model_class: decision
       context_window: 64000
-      max_output_tokens: 16384
-      supports_tool_calling: true
+      max_output_tokens: 2048
+      supports_tool_calling: false
       supported_tool_choices:
       - auto
       supports_structured_output: true
       supports_json_mode: true
-      supports_streaming: true
+      supports_streaming: false
       supports_vision: false
       supports_audio: false
       supports_caching: false
       prompt_cache_strategy: none
       supports_temperature: true
       supports_top_p: true
-      supports_native_decisions: false
+      supports_native_decisions: true
       normalize_content: false
       prompt_tier: compact
       zdr: false
@@ -3074,11 +3076,171 @@ models:
       note: ''
     rate_limits:
       rpm: 600
+    status: deprecated
+    source: seed
+    tier1_corroborated: false
+    tags:
+    - decision
+    - deprecated
+    grounding_urls: []
+  openrouter/typesafe/jev-1.14:
+    id: openrouter/typesafe/jev-1.14
+    provider: openrouter
+    wire_model: typesafe/jev-1.14
+    provider_wire_models: {}
+    aliases: []
+    extra_headers: {}
+    extra_body: {}
+    cost_tier: cheap
+    capabilities:
+      model_class: decision
+      context_window: 64000
+      max_output_tokens: 2048
+      supports_tool_calling: false
+      supported_tool_choices:
+      - auto
+      supports_structured_output: true
+      supports_json_mode: true
+      supports_streaming: false
+      supports_vision: false
+      supports_audio: false
+      supports_caching: false
+      prompt_cache_strategy: none
+      supports_temperature: true
+      supports_top_p: true
+      supports_native_decisions: true
+      normalize_content: false
+      prompt_tier: compact
+      zdr: false
+    reasoning:
+      supported: false
+      style: none
+      supported_efforts: []
+      default_effort: none
+      reasoning_field: ''
+      requires_roundtrip: false
+      requires_split: false
+    pricing:
+      is_free: false
+      free_tier_eligible: false
+      billing_mode: per_token
+      input_per_1m: 0.042
+      output_per_1m: 0.0
+      cached_read_per_1m: 0.042
+      note: TypeSafe Jev 1.14 via OpenRouter - output free
+    rate_limits:
+      rpm: 600
     status: active
     source: seed
     tier1_corroborated: false
     tags:
-    - free
+    - decision
+    grounding_urls: []
+  openrouter/typesafe/jev-1.13:
+    id: openrouter/typesafe/jev-1.13
+    provider: openrouter
+    wire_model: typesafe/jev-1.13
+    provider_wire_models: {}
+    aliases: []
+    extra_headers: {}
+    extra_body: {}
+    cost_tier: cheap
+    capabilities:
+      model_class: decision
+      context_window: 64000
+      max_output_tokens: 2048
+      supports_tool_calling: false
+      supported_tool_choices:
+      - auto
+      supports_structured_output: true
+      supports_json_mode: true
+      supports_streaming: false
+      supports_vision: false
+      supports_audio: false
+      supports_caching: false
+      prompt_cache_strategy: none
+      supports_temperature: true
+      supports_top_p: true
+      supports_native_decisions: true
+      normalize_content: false
+      prompt_tier: compact
+      zdr: false
+    reasoning:
+      supported: false
+      style: none
+      supported_efforts: []
+      default_effort: none
+      reasoning_field: ''
+      requires_roundtrip: false
+      requires_split: false
+    pricing:
+      is_free: false
+      free_tier_eligible: false
+      billing_mode: per_token
+      input_per_1m: 0.042
+      output_per_1m: 0.0
+      cached_read_per_1m: 0.042
+      note: TypeSafe Jev 1.13 via OpenRouter - output free
+    rate_limits:
+      rpm: 600
+    status: active
+    source: seed
+    tier1_corroborated: false
+    tags:
+    - decision
+    grounding_urls: []
+  openrouter/google/gemini-decision-1:
+    id: openrouter/google/gemini-decision-1
+    provider: openrouter
+    wire_model: google/gemini-decision-1
+    provider_wire_models: {}
+    aliases: []
+    extra_headers: {}
+    extra_body: {}
+    cost_tier: cheap
+    capabilities:
+      model_class: decision
+      context_window: 262144
+      max_output_tokens: 4096
+      supports_tool_calling: false
+      supported_tool_choices:
+      - auto
+      supports_structured_output: true
+      supports_json_mode: true
+      supports_streaming: false
+      supports_vision: true
+      supports_audio: false
+      supports_caching: false
+      prompt_cache_strategy: none
+      supports_temperature: true
+      supports_top_p: true
+      supports_native_decisions: true
+      normalize_content: false
+      prompt_tier: compact
+      zdr: false
+    reasoning:
+      supported: false
+      style: none
+      supported_efforts: []
+      default_effort: none
+      reasoning_field: ''
+      requires_roundtrip: false
+      requires_split: false
+    pricing:
+      is_free: false
+      free_tier_eligible: false
+      billing_mode: per_token
+      input_per_1m: 0.1
+      output_per_1m: 0.0
+      cached_read_per_1m: 0.01
+      note: Google Gemini Decision 1 via OpenRouter - output free
+    rate_limits:
+      rpm: 600
+    status: active
+    source: seed
+    tier1_corroborated: false
+    tags:
+    - decision
     grounding_urls: []
   liquid-d1:
     id: liquid-d1
@@ -11791,7 +11953,7 @@ models:
       supports_structured_output: true
       supports_json_mode: true
       supports_streaming: false
-      supports_vision: false
+      supports_vision: true
       supports_audio: false
       supports_caching: false
       prompt_cache_strategy: none
