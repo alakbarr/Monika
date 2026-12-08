@@ -120,13 +120,14 @@ async def test_cb_decision_scorer_and_news_12_item_chunk_and_digest_gate() -> No
     pri_err = SimpleNamespace(supports_native_decisions=True, classify_json=AsyncMock(side_effect=RuntimeError("boom")))
     pri_empty = SimpleNamespace(supports_native_decisions=True, classify_json=AsyncMock(return_value={}))
     s_llm = CentralBankDocScraper(MagicMock(), settings={"llm": {"default_model": "gemini"}})
+    assert s_llm._is_cb_decision_scorer_enabled() is True
     with (
         patch(
             "monika.domain.ports.runtime_ports.get_llm_client_for_task",
             side_effect=RuntimeError("no task"),
         ),
         patch(
-            "monika.infrastructure.data_ingestion.scrapers.macro.central_bank_doc_scraper.create_llm_client",
+            "monika.domain.ports.runtime_ports.create_llm_client",
             return_value=SimpleNamespace(supports_native_decisions=False),
         ),
     ):
@@ -142,7 +143,7 @@ async def test_cb_decision_scorer_and_news_12_item_chunk_and_digest_gate() -> No
             return_value=pri_cb,
         ),
         patch(
-            "monika.infrastructure.data_ingestion.scrapers.macro.central_bank_doc_scraper.create_llm_client",
+            "monika.domain.ports.runtime_ports.create_llm_client",
             side_effect=[sec_cb, RuntimeError("no sec")],
         ),
     ):
@@ -247,6 +248,8 @@ async def test_cb_decision_scorer_and_news_12_item_chunk_and_digest_gate() -> No
         get_unclassified_news_items=AsyncMock(return_value=[brk_item]),
         count_news_items_by_impact=AsyncMock(return_value=0),
         get_recent_classified_news=AsyncMock(return_value=[]),
+        get_recent_classified_news_titles=AsyncMock(return_value=[]),
+        get_news_items_window=AsyncMock(return_value=[]),
         get_economic_calendar=AsyncMock(return_value=[]),
     )
     fake_ana_port = SimpleNamespace(
@@ -292,9 +295,10 @@ async def test_cb_decision_scorer_and_news_12_item_chunk_and_digest_gate() -> No
             "monika.application.analysis.prefetch.news_digest.verification.get_analysis_data_port",
             return_value=fake_ana_port,
         ),
-        patch.object(proc, "_get_recent_classified_titles", AsyncMock(return_value=[])),
-        patch.object(proc, "_build_5day_macro_context", AsyncMock(return_value="")),
-        patch.object(proc, "_get_calendar_impact_priors", AsyncMock(return_value={1: "high"})),
+        patch(
+            "monika.application.analysis.prefetch.news_digest.macro_context.get_macro_data_port",
+            return_value=fake_macro_port,
+        ),
     ):
         processed_n = await proc.classify_unscored_news(brk_session)
     assert processed_n == 1 and brk_item.impact == "BREAKING"
@@ -634,7 +638,7 @@ async def test_phase3_failure_taxonomy_reranker_chronicle_and_portfolio_crowding
     fake_store.get_latest_fundamental_brief = AsyncMock(return_value=None)
     fake_store.get_latest_vix_close = AsyncMock(return_value=18.0)
     with (
-        patch("monika.application.graph.nodes.risk.portfolio_synthesis._graph_store", return_value=fake_store),
+        patch("monika.application.bootstrap.resolve_port", return_value=fake_store),
         patch(
             "monika.domain.market.dynamic_correlation.get_rolling_correlation", AsyncMock(return_value=(0.8, "test"))
         ),
@@ -661,7 +665,7 @@ async def test_phase3_failure_taxonomy_reranker_chronicle_and_portfolio_crowding
         ),
     )
     with (
-        patch("monika.application.graph.nodes.risk.portfolio_synthesis._graph_store", return_value=fake_store),
+        patch("monika.application.bootstrap.resolve_port", return_value=fake_store),
         patch(
             "monika.domain.market.dynamic_correlation.get_rolling_correlation", AsyncMock(return_value=(0.1, "test"))
         ),

@@ -1562,6 +1562,7 @@ context_compaction:
   enabled: true
   spill_threshold_tokens: 4000
   tool_condense_threshold_tokens: 2000
+  salience_scorer_enabled: true
 gepa_evolution:
   enabled: true
   schedule_interval_days: 14
@@ -1885,6 +1886,7 @@ cron:
 security:
   quarantine_days: 30
   prompt_injection_threshold: 0.85
+  semantic_injection_tier2_enabled: true
   ssrf_allowed_ports:
     - 80
     - 443
@@ -1908,6 +1910,8 @@ harness:
   preserve_tool_prefix: true                # Appends dynamically loaded tools after baseline tools to prevent shifting indices at token 0
   per_turn_timeout_seconds: 480.0
   unified_loop_enabled: true
+  turnstop_faithfulness_enabled: true
+  mission_wave_auditor_enabled: true
   domain_budgets:
     trading:
       max_turn_cost_usd: 1.50

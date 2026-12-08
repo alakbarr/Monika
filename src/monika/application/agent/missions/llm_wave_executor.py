@@ -16,12 +16,22 @@ from monika.application.analysis.tools.executor import ToolExecutor
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 from monika.core.config.settings import load_all_config
 from monika.core.container import get_container
+from monika.core.primitives.decision_primitives import (
+    Choice,
+    Noul,
+    extract_binary_prob,
+    normalize_decisions_questions,
+)
 from monika.domain.ports.mission_store_port import (
     MissionApprovalRecord,
     MissionArchetype,
     MissionRecord,
 )
-from monika.domain.ports.runtime_ports import create_llm_client, resolve_task_client_or_fallback
+from monika.domain.ports.runtime_ports import (
+    create_llm_client,
+    resolve_native_decision_client,
+    resolve_task_client_or_fallback,
+)
 
 logger = logging.getLogger("Monika.Application.Agent.Missions.LlmWaveExecutor")
 
@@ -193,6 +203,83 @@ def _select_tools_for_archetype(archetype: MissionArchetype) -> list[dict[str, A
     return [dict(schema) for schema in all_schemas if str(schema.get("name") or "") in allowed]
 
 
+async def audit_mission_wave_with_decision_model(
+    mission: MissionRecord,
+    outcome: WaveExecutionOutcome,
+    *,
+    settings: Mapping[str, Any] | None = None,
+    client: Any = None,
+    timeout_seconds: float = 8.0,
+) -> dict[str, Any] | None:
+    """1-pass Decision Model auditor catching mission stall, overfitting, 2x friction collapse, or lookahead."""
+    harness_cfg = settings.get("harness") if isinstance(settings, Mapping) else None
+    enabled = bool(harness_cfg.get("mission_wave_auditor_enabled", True)) if isinstance(harness_cfg, Mapping) else True
+    if not enabled or outcome.transient_rate_limited or outcome.failed or not (outcome.summary or "").strip():
+        return None
+
+    dec_client = resolve_native_decision_client(
+        settings=settings,
+        primary_client=client,
+        gateway_role="decision_trigger_validator",
+        task_role="decision_trigger_validator",
+    )
+    if dec_client is None:
+        return None
+
+    questions = normalize_decisions_questions(
+        {
+            "has_stall_overfit_or_fragility": Noul(
+                instructions=(
+                    "Does this strategy discovery wave exhibit severe overfitting (high IS vs collapsing OOS PF / high PBO), "
+                    "parameter-tweaking stall with no novelty, 2x friction collapse, or lookahead leakage?"
+                )
+            ),
+            "wave_verdict": Choice(
+                instructions="Mission governor recommendation:",
+                criteria={
+                    "continue_promising": "Genuine OOS improvement, low PBO, robust under 2x friction",
+                    "pivot_hypothesis": "Stalled repeating parameter tweaks or fragile/overfitted — force structural pivot",
+                    "halt_or_reject": "Severe lookahead violation or irredeemable overfitting collapse",
+                },
+            ),
+        },
+        allow_indeterminate=False,
+    )
+    state = {
+        "mission_id": mission.mission_id,
+        "archetype": mission.archetype.value,
+        "current_wave": mission.current_wave,
+        "previous_best_score": mission.best_score,
+        "reported_best_score": outcome.best_score,
+        "trials_added": outcome.trials_added,
+        "completed_claimed": outcome.completed,
+        "wave_summary": outcome.summary[:3000],
+    }
+    try:
+        async with asyncio.timeout(timeout_seconds):
+            res = await dec_client.classify_json(
+                prompt="",
+                state=state,
+                decision_questions=questions,
+                task_role="decision_trigger_validator",
+            )
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.debug("Mission wave Decision audit skipped: %s", exc)
+        return None
+
+    if not isinstance(res, Mapping) or not res:
+        return None
+    risk_prob = extract_binary_prob(res, "has_stall_overfit_or_fragility")
+    verdict = str(res.get("wave_verdict") or "").strip().lower()
+    if verdict not in {"continue_promising", "pivot_hypothesis", "halt_or_reject"}:
+        verdict = "pivot_hypothesis" if (risk_prob is not None and risk_prob >= 0.55) else "continue_promising"
+    if risk_prob is None:
+        risk_prob = 0.85 if verdict in {"pivot_hypothesis", "halt_or_reject"} else 0.15
+    return {"risk_prob": round(risk_prob, 4), "wave_verdict": verdict}
+
+
 class LlmMissionWaveExecutor:
     """Bounded LLM wave executor wired into UnifiedAgentLoop + read/eval Mission tools."""
 
@@ -202,10 +289,12 @@ class LlmMissionWaveExecutor:
         settings: Mapping[str, Any] | None = None,
         client_resolver: ClientResolverFn | None = None,
         max_turns_per_wave: int = 8,
+        auditor_client: Any = None,
     ) -> None:
         self._explicit_settings = dict(settings) if settings is not None else None
         self._client_resolver = client_resolver
         self._max_turns_per_wave = max(1, min(20, int(max_turns_per_wave)))
+        self._auditor_client = auditor_client
 
     def _load_settings(self) -> dict[str, Any]:
         if self._explicit_settings is not None:
@@ -332,38 +421,66 @@ class LlmMissionWaveExecutor:
         envelope = _extract_json_envelope(final_text)
         if envelope is None:
             summary_txt = final_text.strip() or f"Gelombang {mission.current_wave + 1} selesai."
-            return WaveExecutionOutcome(
+            raw_outcome = WaveExecutionOutcome(
                 summary=summary_txt[:2000],
                 best_score=mission.best_score,
                 paid_cost_usd=paid_cost,
                 free_tier_tokens=free_tokens,
                 completed=False,
             )
+        else:
+            raw_profile = envelope.get("winning_profile_id")
+            win_profile = str(raw_profile).strip() if raw_profile else None
+            raw_delivs = envelope.get("deliverable_paths")
+            deliv_paths = (
+                [str(p).strip() for p in raw_delivs if str(p).strip()]
+                if isinstance(raw_delivs, Sequence) and not isinstance(raw_delivs, (str, bytes))
+                else []
+            )
+            approval_rec = _parse_approval_record(envelope.get("approval_record"), mission, win_profile)
+            completed_flag = bool(envelope.get("completed", False))
+            failed_flag = bool(envelope.get("failed", False))
+            summary_str = str(envelope.get("summary") or final_text or f"Gelombang {mission.current_wave + 1} selesai.")
+            raw_outcome = WaveExecutionOutcome(
+                summary=summary_str.strip()[:2000],
+                best_score=_safe_nonneg_float(envelope.get("best_score"), mission.best_score),
+                trials_added=_safe_nonneg_int(envelope.get("trials_added"), 0),
+                paid_cost_usd=paid_cost,
+                free_tier_tokens=free_tokens,
+                completed=completed_flag and not failed_flag,
+                failed=failed_flag,
+                winning_profile_id=win_profile,
+                deliverable_paths=deliv_paths,
+                approval_record=approval_rec,
+            )
 
-        raw_profile = envelope.get("winning_profile_id")
-        win_profile = str(raw_profile).strip() if raw_profile else None
-        raw_delivs = envelope.get("deliverable_paths")
-        deliv_paths = (
-            [str(p).strip() for p in raw_delivs if str(p).strip()]
-            if isinstance(raw_delivs, Sequence) and not isinstance(raw_delivs, (str, bytes))
-            else []
+        audit_res = await audit_mission_wave_with_decision_model(
+            mission,
+            raw_outcome,
+            settings=settings,
+            client=self._auditor_client,
         )
-        approval_rec = _parse_approval_record(envelope.get("approval_record"), mission, win_profile)
-        completed_flag = bool(envelope.get("completed", False))
-        failed_flag = bool(envelope.get("failed", False))
-        summary_str = str(envelope.get("summary") or final_text or f"Gelombang {mission.current_wave + 1} selesai.")
-        return WaveExecutionOutcome(
-            summary=summary_str.strip()[:2000],
-            best_score=_safe_nonneg_float(envelope.get("best_score"), mission.best_score),
-            trials_added=_safe_nonneg_int(envelope.get("trials_added"), 0),
-            paid_cost_usd=paid_cost,
-            free_tier_tokens=free_tokens,
-            completed=completed_flag and not failed_flag,
-            failed=failed_flag,
-            winning_profile_id=win_profile,
-            deliverable_paths=deliv_paths,
-            approval_record=approval_rec,
-        )
+        if audit_res is None:
+            return raw_outcome
+        verdict = audit_res["wave_verdict"]
+        risk_prob = float(audit_res["risk_prob"])
+        if verdict == "halt_or_reject" or (verdict == "pivot_hypothesis" and risk_prob >= 0.55):
+            note = f" [MISSION WAVE AUDITOR: {verdict}, risk={risk_prob:.2f}]"
+            fail_wave = raw_outcome.failed or (verdict == "halt_or_reject" and risk_prob >= 0.75)
+            return WaveExecutionOutcome(
+                summary=(raw_outcome.summary[: 2000 - len(note)] + note)[:2000],
+                best_score=raw_outcome.best_score,
+                trials_added=raw_outcome.trials_added,
+                paid_cost_usd=raw_outcome.paid_cost_usd,
+                free_tier_tokens=raw_outcome.free_tier_tokens,
+                completed=False,
+                winning_profile_id=raw_outcome.winning_profile_id,
+                deliverable_paths=raw_outcome.deliverable_paths,
+                approval_record=raw_outcome.approval_record,
+                transient_rate_limited=raw_outcome.transient_rate_limited,
+                failed=fail_wave,
+            )
+        return raw_outcome
 
 
-__all__ = ["ClientResolverFn", "LlmMissionWaveExecutor"]
+__all__ = ["ClientResolverFn", "LlmMissionWaveExecutor", "audit_mission_wave_with_decision_model"]

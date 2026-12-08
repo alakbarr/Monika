@@ -409,6 +409,8 @@
   - `class WalkForwardConfig(SubscriptableConfig)`
   - `class BacktestConfig(SubscriptableConfig)`
   - `class AgenticAnalysisConfig(SubscriptableConfig)`
+  - `class DebateEvidenceAuditorConfig(SubscriptableConfig)`
+  - `class ZomaVisualAuditorConfig(SubscriptableConfig)`
   - `class AnalysisConfig(SubscriptableConfig)`
   - `class AgentArchitectureConfig(SubscriptableConfig)`
   - `class SearchConfig(SubscriptableConfig)`
@@ -450,6 +452,7 @@
   - `class SmallRolesAnchorConfig(SubscriptableConfig)`
   - `class CacheWarmingConfig(SubscriptableConfig)`
   - `class CycleBudgetConfig(SubscriptableConfig)`
+  - `class DecisionEnsembleConfig(SubscriptableConfig)`: Configuration for Asymmetric Brier-Weighted Decision Ensemble v2.
   - `class CostBucketConfig(SubscriptableConfig)`
   - `class CostTrackingConfig(SubscriptableConfig)`
   - `class DiscoverySettingsConfig(SubscriptableConfig)`: Settings v5 runtime control knobs for UDMC catalog discovery scheduler.
@@ -535,6 +538,9 @@
     - `async start_watcher(interval_seconds: float) -> None` - *Starts background watcher loop for real-time config reloads.*
     - `stop_watcher() -> None` - *Stops background file watcher.*
     - `stop() -> None` - *Standard lifecycle stop alias.*
+
+#### `credential_catalog.py` - *File: core/config/credential_catalog.py*
+- **Path**: [`src/monika/core/config/credential_catalog.py`](src/monika/core/config/credential_catalog.py)
 
 #### `custom_strategy_profiles.py` - *Dynamic Custom Strategy Profiles Registry, Hard Safety Bounds, and HMAC-SHA256 Certification.*
 - **Path**: [`src/monika/core/config/custom_strategy_profiles.py`](src/monika/core/config/custom_strategy_profiles.py)
@@ -628,6 +634,11 @@
     - `detect_available_providers(env_dict: dict[str, str] | None, credential_probe: Callable[[dict[str, str]], dict[str, bool]] | None) -> dict[str, bool]` - *Detect enabled UDMC providers (direct, routers, harnesses, custom) with configured credentials/endpoints.*
     - `build_task_roles_config(profile_key: str, available_providers: dict[str, bool] | None) -> dict[str, Any]` - *Build complete canonical task_roles dictionary dynamically from active UDMC models & providers.*
     - `apply_profile_to_settings(settings_path: str, profile_key: str, available_providers: dict[str, bool] | None) -> bool` - *Atomically applies profile to settings.yaml, fully replacing task_roles across all canonical roles.*
+
+#### `protected_env_catalog.py` - *File: core/config/protected_env_catalog.py*
+- **Path**: [`src/monika/core/config/protected_env_catalog.py`](src/monika/core/config/protected_env_catalog.py)
+- **Classes**:
+  - `class CredentialEnvSpec`
 
 #### `protocols.py` - *Configuration Protocols and Decoupled Extensibility Hooks.*
 - **Path**: [`src/monika/core/config/protocols.py`](src/monika/core/config/protocols.py)
@@ -833,6 +844,7 @@
     - `compute_disjoint_cache_metrics(uncached_input_tokens: int, cache_read_tokens: int, cache_write_tokens: int, ...) -> Dict[str, float | int]` - *Computes accurate disjoint KV prompt cache metrics:*
     - `get_min_cacheable_chars(model_name: Optional[str]) -> int` - *Returns required minimum characters for Anthropic / Gemini / provider prompt caching.*
     - `is_small_roles_anchor_enabled(settings: Optional[Dict[str, Any]], task_role: Optional[str]) -> bool` - *Check whether small_roles_anchor padding is enabled for task_role under settings.*
+    - `is_non_caching_decision_target() -> bool` - *Return True when target role/provider/model routes to a non-caching Decision Model.*
     - `should_inject_anchor(model_name: Optional[str], provider_name: Optional[str], current_prompt_chars: int, ...) -> bool` - *Determines whether CANONICAL_TIER0_ANCHOR should be injected.*
     - `pad_system_prompt_to_threshold(system_prompt: str, model_name: Optional[str], provider_name: Optional[str], ...) -> str` - *Pads system prompts with canonical invariant rules or shared model anchor for small roles.*
     - `wrap_system_tiers(tier1_immutable: str, tier2_session_stable: str, tier3_cycle_stable: str, ...) -> List[Dict[str, Any]]` - *Wraps system prompt tiers into structured Anthropic content blocks with cache_control.*
@@ -1190,13 +1202,36 @@
 - **Top-Level Functions**:
   - `extract_currency_tags(text: str) -> str | None`: Extract comma-separated currency/asset tags from text using compiled word-boundary patterns.
 
+#### `decision_ensemble.py` - *Asymmetric Brier-Weighted Decision Ensemble with Temperature Smoothing & JSD Escalation.*
+- **Path**: [`src/monika/core/primitives/decision_ensemble.py`](src/monika/core/primitives/decision_ensemble.py)
+- **Classes**:
+  - `class DecisionEnsembleConfig`: Configuration governing Asymmetric Brier-Weighted Decision Model fusion.
+  - `class BinaryEnsembleVerdict`: Calibrated outcome of Asymmetric Brier-Weighted binary decision fusion.
+  - `class RollingBrierTracker`: Thread-safe bounded rolling Brier tracker keyed by (model_name, task_role).
+    - `__init__(max_samples: int) -> None`
+    - `record(model_name: str, task_role: str, prob: float, ...) -> None` - *Record one observed probability and binary outcome (0 or 1).*
+    - `get_brier(model_name: str, task_role: str) -> float | None` - *Return rolling Brier score if at least `min_samples` observations exist.*
+    - `clear() -> None` - *Clear all recorded rolling observations.*
+- **Top-Level Functions**:
+  - `resolve_ensemble_config(settings: Mapping[str, Any] | None) -> DecisionEnsembleConfig`: Resolve `DecisionEnsembleConfig` safely from settings mapping.
+  - `temperature_smooth_probs(probs: Mapping[str, float], alpha: float) -> dict[str, float]`: Smooth quantized 0/1 probabilities (e.g., Jev Choice/Noul) toward uniform by alpha.
+  - `js_divergence(p_dist: Mapping[str, float], q_dist: Mapping[str, float], eps: float) -> float`: Epsilon-smoothed base-2 Jensen-Shannon divergence bounded in [0.0, 1.0].
+  - `compute_dynamic_brier_weights(primary_brier: float | None, secondary_brier: float | None) -> tuple[float, float]`: Compute bounded asymmetric inverse-Brier fusion weights when rolling telemetry exists.
+  - `get_rolling_brier_tracker() -> RollingBrierTracker`: Return process-wide RollingBrierTracker singleton.
+  - `fuse_binary_probabilities(p_primary: float | None, p_secondary: float | None) -> BinaryEnsembleVerdict`: Fuse primary and secondary binary probabilities with smoothing and JSD disagreement escalation.
+  - `async run_decision_ensemble() -> BinaryEnsembleVerdict`: Execute primary and secondary Decision calls via TaskGroup with tail cap & Brier weighting.
+
 #### `decision_primitives.py` - *Decision Model Primitives & Question Builders for Quantitative Trading Agent.*
 - **Path**: [`src/monika/core/primitives/decision_primitives.py`](src/monika/core/primitives/decision_primitives.py)
+- **Classes**:
+  - `class BoxAnswer(msgspec.Struct)`: Spatial/interval bounding-box answer emitted by Jev 1.14 `box` primitive.
+  - `class RichNoulAnswer(NoulAnswer)`: NoulAnswer extension preserving provider-native confidence when emitted.
+  - `class RichDecisionResponse(DecisionResponse)`: SystemOneResponse extension retaining parsed `box` primitive answers.
 - **Top-Level Functions**:
   - `schema_to_decision_questions(schema: dict, base_prompt: str) -> dict[str, Union[Choice, Score, Noul]]`: Dynamically converts a JSON Schema (commonly passed to classify_json)
   - `decision_questions_to_schema(questions: Mapping[str, Any]) -> dict`: Reverse schema synthesis: transforms a dictionary of Decision Model Questions (Choice, Score, Noul)
   - `list_to_decision_questions(questions_list: list) -> dict[str, Union[Choice, Score, Noul]]`: Convert a list of question specifications into a dictionary of Decision Model Questions.
-  - `parse_decision_response_to_dict(response: DecisionResponse, schema: dict | None, default_confidence_threshold: float) -> dict[str, Any]`: Transforms a DecisionResponse into the standard dict expected by classify_json callers.
+  - `parse_decision_response_to_dict(response: DecisionResponse, schema: dict | None, default_confidence_threshold: float, ...) -> dict[str, Any]`: Transforms a DecisionResponse into the standard dict expected by classify_json callers.
   - `normalize_decisions_questions(questions: Mapping[str, Any]) -> dict[str, dict[str, Any]]`: Normalize TypeSafe SDK objects or dicts into wire-ready Decisions API question maps.
   - `parse_decisions_json_response(data: Mapping[str, Any]) -> DecisionResponse`: Parse Google / OpenRouter Decisions API JSON into a canonical DecisionResponse.
   - `is_high_confidence(result: dict[str, Any], min_confidence: float) -> bool`: Helper to check if a Decision Model result satisfies a confidence threshold.
@@ -1500,6 +1535,9 @@
     - `assert_safe(text: str, threshold: float | None) -> str` - *Helper that raises PromptInjectionThreatDetected if unsafe, or returns sanitized text.*
     - `sanitize_or_block(text: str, source: str, threshold: float | None) -> str` - *Evaluates content for threats. If unsafe, blocks content and returns a safety warning.*
     - `is_clean(text: str, threshold: float) -> bool` - *Returns True if input text contains zero detected threat patterns.*
+    - `semantic_tier2_enabled(settings: Mapping[str, Any] | None) -> bool` - *Resolve `security.semantic_injection_tier2_enabled` (default True).*
+    - `async ascan_semantic(text: str) -> InjectionScanResult` - *Tier-1 deterministic scan followed by optional Tier-2 semantic Decision Model audit (EN+ID).*
+    - `async asanitize_or_block(text: str, source: str) -> str` - *Async Tier-1 + Tier-2 counterpart of `sanitize_or_block` returning a block notice on rejection.*
 
 #### `ssrf_guard.py` - *SSRF Protection Firewall & DNS Resolver Guard.*
 - **Path**: [`src/monika/core/security/ssrf_guard.py`](src/monika/core/security/ssrf_guard.py)
@@ -5376,6 +5414,8 @@
   - `register_stage_extra_ports() -> None`
   - `clamp_thinking_budget_to_answer_room(target_budget: int) -> int`
   - `get_claude_rate_limiter_cls() -> Any`
+  - `resolve_native_decision_client() -> Any`: Resolve explicit/gateway/configured native Decision client failing closed on mock gateways.
+  - `resolve_secondary_decision_client() -> Any | None`: Resolve explicit secondary native Decision client, failing closed to None on same-model/error.
   - `get_prompt_compressor_factory() -> Any`
 
 #### `sandbox_port.py` - *Domain Port Protocols for Sandboxed Container & Runtime Execution.*
@@ -7714,6 +7754,8 @@
 - **Classes**:
   - `class LlmMissionWaveExecutor`: Bounded LLM wave executor wired into UnifiedAgentLoop + read/eval Mission tools.
     - `__init__() -> None`
+- **Top-Level Functions**:
+  - `async audit_mission_wave_with_decision_model(mission: MissionRecord, outcome: WaveExecutionOutcome) -> dict[str, Any] | None`: 1-pass Decision Model auditor catching mission stall, overfitting, 2x friction collapse, or lookahead.
 
 #### `mission_acceptance_verifier.py` - *Deterministic 8-Point Statistical Proof Gate and multi-archetype mission verifiers.*
 - **Path**: [`src/monika/application/agent/missions/mission_acceptance_verifier.py`](src/monika/application/agent/missions/mission_acceptance_verifier.py)
@@ -8377,6 +8419,7 @@
   - `class ChronicleCurator`: Agentic Curator for weekly macro memory consolidation.
     - `__init__(settings: Optional[Dict[str, Any]])`
     - `async consolidate_matured_tactical_events(session: Any, force: bool) -> Dict[str, Any]` - *Executes weekly cognitive consolidation on Monday mornings:*
+    - `async pretriage_tactical_events_with_decision_model(permanent_regimes: Sequence[Any], tactical_events: Sequence[Any]) -> Optional[dict[int, dict[str, Any]]]` - *Classify matured tactical events across MERGE/CREATE_NEW/RETIRE/INDETERMINATE in 1 pass.*
 
 #### `chronicle_writer.py`
 - **Path**: [`src/monika/application/analysis/memory/chronicle_writer.py`](src/monika/application/analysis/memory/chronicle_writer.py)
@@ -8422,6 +8465,7 @@
     - `classify_from_text(text: str) -> FailureCategory` - *Classify failure mode from post-trade reflection text or lesson tags.*
     - `classify_from_metrics(metrics: Dict[str, Any]) -> FailureCategory` - *Heuristic rule-based classification from objective trade telemetry.*
 - **Top-Level Functions**:
+  - `async classify_failure_with_decision_model(text: str) -> tuple[FailureCategory, float, dict[str, Any]]`: Classify post-trade failure mode semantically via Decision Model with deterministic fallback.
   - `generate_negative_constraints(failures: List[Any], symbol: Optional[str], current_regime: Optional[str], ...) -> List[str]`: Generate bulleted negative constraints for LLM prompt context based on historical failures.
   - `get_negative_constraints_for_regime(symbol: str, regime: str, max_rules: int) -> List[str]`: Retrieves relevant preventative rules based on market regime and symbol.
 
@@ -8585,8 +8629,11 @@
   - `class ProgressivePlaybookLoader`: Manages progressive 3-tier loading of trading playbooks.
     - `__init__(base_dir: Optional[str])`
     - `get_level0_index() -> str` - *Level 0: Return compact progressive disclosure index of available strategies and active regimes*
-    - `get_level1_playbook(symbol: str) -> Optional[str]` - *Level 1: Load symbol-specific or asset-class playbook (prioritizing active crystallized skills*
+    - `get_level1_playbook(symbol: str) -> Optional[str]` - *Level 1: Retrieve symbol & regime specific playbook markdown without bloat.*
+    - `async get_level1_playbook_reranked(symbol: str) -> Optional[str]` - *Load Level 1 playbook and filter contradictory regimes via 1-Pass Decision cross-encoder.*
     - `get_level2_reference(topic: str) -> Optional[str]` - *Level 2: Load granular tactical micro-reference on-demand.*
+- **Top-Level Functions**:
+  - `async rerank_candidates_with_decision_model(items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]`: 1-Pass Cross-Encoder Decision reranker stripping opposite-regime/contradictory memories.
 
 #### `reflector.py`
 - **Path**: [`src/monika/application/analysis/memory/reflector.py`](src/monika/application/analysis/memory/reflector.py)
@@ -11599,6 +11646,14 @@
 
 ### Folder: `src/monika/application/analysis/validators` <a id="folder-srcmonikaapplicationanalysisvalidators"></a>
 
+#### `_decision_validator_helpers.py` - *Shared Decision Model evaluation, Noul boolean parsing, calibration, and optional*
+- **Path**: [`src/monika/application/analysis/validators/_decision_validator_helpers.py`](src/monika/application/analysis/validators/_decision_validator_helpers.py)
+- **Top-Level Functions**:
+  - `eval_noul_flag(result: Mapping[str, Any], key: str) -> bool`: Safely evaluate a boolean/Noul/numeric field using `_noul_probs` when available.
+  - `has_indeterminate_field(result: Mapping[str, Any], keys: tuple[str, ...]) -> bool`: Return True if any listed field in a Decision result is `indeterminate`.
+  - `prepare_decision_questions_for_client(client: Any, questions: dict[str, Any]) -> dict[str, Any]`: Attach `indeterminate` Choice criterion only when dispatching to native Decision Models.
+  - `async invoke_validator_with_optional_ensemble() -> tuple[dict[str, Any] | None, BinaryEnsembleVerdict | None]`: Execute validator natively and fuse with Asymmetric Ensemble v2 when configured.
+
 #### `adjudication_verifier.py`
 - **Path**: [`src/monika/application/analysis/validators/adjudication_verifier.py`](src/monika/application/analysis/validators/adjudication_verifier.py)
 - **Top-Level Functions**:
@@ -11608,6 +11663,13 @@
 - **Path**: [`src/monika/application/analysis/validators/adversarial_check.py`](src/monika/application/analysis/validators/adversarial_check.py)
 - **Top-Level Functions**:
   - `async run_adversarial_check(session: Any, analysis: Any, settings: dict) -> dict`
+
+#### `chart_visual_auditor.py` - *ZOMA (Zero-Output-Token Multimodal Visual Auditor): TradingView overlay renderer + 4-Chart packed auditor.*
+- **Path**: [`src/monika/application/analysis/validators/chart_visual_auditor.py`](src/monika/application/analysis/validators/chart_visual_auditor.py)
+- **Top-Level Functions**:
+  - `compute_zoma_structural_telemetry(df: pd.DataFrame) -> tuple[dict[str, Any], list[int]]`: Compute exact OHLCV structural ratios cleanly so the visual model never estimates geometry.
+  - `render_zoma_chart_png(ohlcv_rows: list[dict[str, Any]] | pd.DataFrame) -> tuple[Optional[str], dict[str, Any]]`: Render headless TradingView-dark full-bleed 9x5 PNG with TP/SL boxes and magenta SL-pierce X markers.
+  - `async audit_charts_batch(candidates: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]`: Render up to 4 charts per packed multimodal forward pass with QPS-paced single fallback.
 
 #### `confluence_verifier.py` - *Confluence Verifier — Deterministik layer untuk memvalidasi AI confluence score.*
 - **Path**: [`src/monika/application/analysis/validators/confluence_verifier.py`](src/monika/application/analysis/validators/confluence_verifier.py)
@@ -11626,6 +11688,14 @@
 - **Classes**:
   - `class CrossTimeframeConfirmationGate`: Validates that intraday entry decisions (BUY / SELL) are confirmed by higher timeframes (H4 and H1).
     - `verify_htf_alignment(decision: str, data_bundle: Dict[str, Any], symbol: str, ...) -> Tuple[bool, str, Dict[str, Any]]` - *Verify if decision ('buy' or 'sell') aligns with H4 and H1 structures.*
+
+#### `debate_evidence_auditor.py` - *Deterministic numeric precheck + pure-semantic Asymmetric Ensemble v2 Debate Evidence Auditor & Telemetry Cascade.*
+- **Path**: [`src/monika/application/analysis/validators/debate_evidence_auditor.py`](src/monika/application/analysis/validators/debate_evidence_auditor.py)
+- **Top-Level Functions**:
+  - `run_deterministic_debate_precheck(evidence: Mapping[str, Any]) -> tuple[bool, list[str]]`: 0ms numeric/structural precheck protecting Decision Models from crowding/lexical traps.
+  - `build_debate_evidence_audit_questions() -> dict[str, Noul]`: Pure semantic Decision Model audit questions free of thresholded numbers.
+  - `classify_telemetry_cascade() -> str`: Route verified debate payloads across FAST_REJECT / LOW_THINKING / HIGH_THINKING tiers.
+  - `async audit_debate_evidence(evidence: Mapping[str, Any]) -> dict[str, Any]`: Run 0ms deterministic precheck + optional Asymmetric Ensemble v2 semantic audit.
 
 #### `fundamental_verifier.py`
 - **Path**: [`src/monika/application/analysis/validators/fundamental_verifier.py`](src/monika/application/analysis/validators/fundamental_verifier.py)
@@ -12350,6 +12420,27 @@
   - `async get_calibrated_confidence(session: Any, raw_conf: float, regime: str | None) -> float`: Read saved calibration parameters from SystemConfig and fail closed on invalid/unvalidated inputs.
   - `async apply_calibration_correction(session: Any, settings: dict) -> None`
 
+#### `decision_calibrator.py` - *Model-Specific Out-of-Fold Decision Probability Calibrator.*
+- **Path**: [`src/monika/application/calibration/decision_calibrator.py`](src/monika/application/calibration/decision_calibrator.py)
+- **Classes**:
+  - `class DecisionCalibratorEntry`: Persisted calibration profile for a `(model_name, task_role, question_key)` triple.
+    - `to_dict() -> dict[str, Any]` - *Serialize entry into JSON-safe dict.*
+    - `from_dict(data: dict[str, Any]) -> DecisionCalibratorEntry` - *Hydrate entry from serialized dict.*
+  - `class DecisionModelCalibrator`: Registry of OOS-validated probability calibrators per `(model_name, task_role, question_key)`.
+    - `__init__() -> None`
+    - `fit(model_name: str, task_role: str, question_key: str, ...) -> DecisionCalibratorEntry` - *Fit Platt Scaling & Isotonic PAV and select winner via chronological OOS Brier gate.*
+    - `get_entry(model_name: str, task_role: str, question_key: str) -> DecisionCalibratorEntry | None` - *Retrieve fitted calibrator entry (exact match, falling back to wildcard `*` question key).*
+    - `calibrate(model_name: str, task_role: str, question_key: str, ...) -> float` - *Calibrate raw Decision probability; fails closed to 0.0 on invalid/non-finite inputs.*
+    - `snapshot() -> dict[str, dict[str, Any]]` - *Serialize all registered calibrators to JSON-friendly dict keyed by `model|role|question`.*
+    - `load_snapshot(payload: dict[str, Any]) -> int` - *Load calibrator entries from serialized snapshot dict; returns count loaded.*
+    - `async save_to_store(session: Any) -> None` - *Persist calibrated model params into SystemConfig via CalibrationValidationStorePort.*
+    - `async load_from_store(session: Any) -> int` - *Load persisted calibrator params from SystemConfig via CalibrationValidationStorePort.*
+    - `clear() -> None` - *Clear all cached calibrator entries.*
+- **Top-Level Functions**:
+  - `compute_calibration_metrics(probs: Sequence[float], outcomes: Sequence[int], n_bins: int) -> dict[str, float]`: Compute Brier score, Expected Calibration Error (ECE), and Brier Skill Score.
+  - `get_decision_calibrator() -> DecisionModelCalibrator`: Return process-wide DecisionModelCalibrator singleton.
+  - `reset_decision_calibrator() -> None`: Reset process-wide DecisionModelCalibrator singleton (primarily for tests).
+
 #### `prescreen_calibrator.py`
 - **Path**: [`src/monika/application/calibration/prescreen_calibrator.py`](src/monika/application/calibration/prescreen_calibrator.py)
 - **Top-Level Functions**:
@@ -13056,6 +13147,7 @@
 - **Top-Level Functions**:
   - `get_session() -> AsyncContextManager[Any]`
   - `get_client_for_task(task_role: str, settings: Optional[Dict[str, Any]]) -> Any`
+  - `async pretriage_portfolio_crowding_with_decision_model(proposed_trades: Sequence[Mapping[str, Any]]) -> Optional[Dict[str, Any]]`: 1-Pass Decision pre-triage for hidden single-factor thematic crowding before CRO LLM.
   - `async ai_portfolio_synthesis(actionable: List[Tuple[str, Dict[str, Any]]], session: Any, settings: Dict[str, Any], ...) -> Dict[str, Any]`: Executes AI portfolio-level synthesis when multiple trades are proposed simultaneously.
   - `async apply_portfolio_synthesis_reduction(actionable: List[Tuple[str, Dict[str, Any]]], scheduler: Any, state: Mapping[str, Any]) -> Tuple[List[Tuple[str, Dict[str, Any]]], List[Dict[str, Any]]]`: Invokes AI portfolio synthesis when >= 3 trades are proposed, applies size adjustments,
 
@@ -13466,6 +13558,14 @@
   - `async run_daily_calibrations(scheduler: Any) -> None`
   - `async send_weekly_edge_assessment(scheduler: Any) -> None`
   - `async send_daily_report(scheduler: Any) -> None`
+
+#### `_decision_context_builders.py` - *Shared derived-metric builders and fail-closed Decision evaluators for scheduler guards.*
+- **Path**: [`src/monika/application/scheduler/_decision_context_builders.py`](src/monika/application/scheduler/_decision_context_builders.py)
+- **Top-Level Functions**:
+  - `build_position_derived_metrics(position: Any) -> dict[str, Any]`: Compute quantitative trade state metrics so small Decision Models never guess mental math.
+  - `has_deterministic_exit_force(metrics: Mapping[str, Any]) -> tuple[bool, str]`: Fail-closed deterministic bailout checks that always require full Stage 2 review.
+  - `should_skip_exit_review_prescreen(prescreen_res: Optional[Mapping[str, Any]], metrics: Mapping[str, Any]) -> tuple[bool, str]`: Evaluate S2-Hard fail-closed guard deciding if full Stage 2 exit review can be skipped.
+  - `build_trigger_derived_metrics(trigger: Any) -> dict[str, Any]`: Compute normalized distance and staleness metrics for pending trigger validation.
 
 #### `_edge_strategy_evaluators.py` - *Ensemble conviction arbitration, level optimization, and reactive graph routing for EdgeStrategyRunner.*
 - **Path**: [`src/monika/application/scheduler/_edge_strategy_evaluators.py`](src/monika/application/scheduler/_edge_strategy_evaluators.py)
@@ -16167,9 +16267,10 @@
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/macro/central_bank_doc_scraper.py`](src/monika/infrastructure/data_ingestion/scrapers/macro/central_bank_doc_scraper.py)
 - **Classes**:
   - `class CentralBankDocScraper`: Ingestion engine for full-text central bank documents.
-    - `__init__(session: AsyncSession)`
+    - `__init__(session: AsyncSession, settings: Optional[Dict[str, Any]])`
     - `async fetch_and_store_document(bank: str, doc_type: str, meeting_date: Optional[datetime], ...) -> Dict[str, Any]` - *Ingests, parses, splits into paragraphs, scores tone, and stores the document.*
     - `async fetch_live_document(bank: str, doc_type: str) -> Optional[Dict[str, Any]]` - *Attempts to scrape live central bank documents from official portals:*
+    - `async score_central_bank_document_with_decision_model(paragraphs: Sequence[str]) -> tuple[float, List[str], Dict[str, Any]]` - *Score CB statement polarity with negation awareness via Decision Model + deterministic fallback.*
     - `async purge_synthetic_benchmark_documents(session: AsyncSession) -> int` - *Safely purges duplicate fake benchmark records that were historically generated*
 
 #### `cme_fedwatch.py`
@@ -18696,6 +18797,8 @@
   - `run_mask_aged_observations(messages: List[Dict[str, Any]], keep_recent_turns: int, turns_to_keep: Optional[int]) -> List[Dict[str, Any]]`: Replace older verbose tool outputs with state-preserving structured receipts.
   - `run_emergency_guard(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]`: Layer 3 hard deterministic truncation preserving system prompt, first turn, and recent turns.
   - `run_emergency_compact(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]`: Emergency compaction for context overflow recovery.
+  - `async score_turns_salience_with_decision_model(turns_to_score: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]`: Score compaction candidate turns in 1 pass (0..3) so SL/TP/risk rules are never dropped.
+  - `extract_salience_pinned_facts(scored_turns: Sequence[Mapping[str, Any]]) -> List[str]`: Return compact pinned constraint/state bullets exceeding salience `min_score`.
   - `async run_compact_with_summary_model(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]`: Layer 2 synthesis using lightweight model with warm-prefix replay.
 
 ### Folder: `src/monika/infrastructure/llm/rate_limiting` <a id="folder-srcmonikainfrastructurellmratelimiting"></a>
@@ -19397,7 +19500,7 @@
 - **Classes**:
   - `class TypeSafeProvider(BaseLLMClient)`: BaseLLMClient adapter for TypeSafe Decision Model variants.
     - `__init__(model: str, max_tokens: int, max_tool_turns: int, ...)`
-    - `supports_native_decisions() -> bool` - *Return True when this instance uses a native Decision Model endpoint (direct TypeSafe or luna-decision).*
+    - `supports_native_decisions() -> bool` - *Return True when this instance uses a native Decision Model endpoint.*
     - `async decide(state: Any, questions: dict, timeout: float) -> Any` - *Execute a native closed-set Decision Model evaluation via TypeSafe SDK or OpenRouter Decisions.*
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]` - *Executes Decision Model evaluation using typed decision questions or OpenRouter completion.*
     - `async generate(prompt: str, system: str, temperature: Optional[float], ...) -> Optional[str]` - *TypeSafe is a Decision Model adapter and does not generate free text.*
@@ -19554,6 +19657,7 @@
     - `supports_tool_calling() -> bool` - *Backward/catalog alias for supports_tool_choice.*
     - `supports_structured_outputs() -> bool` - *Plural alias matching startup_checks / catalog naming.*
 - **Top-Level Functions**:
+  - `is_openrouter_native_decision_model(model_name: Optional[str]) -> bool`: Return True when model_name targets an OpenRouter /api/alpha/decisions engine.
   - `normalize_decision_model_alias(model_name: str) -> str`: Normalize Decision Model aliases via UDMC catalog + OpenRouter slug fallback.
   - `get_model_capabilities(model_name: Optional[str]) -> ModelCapabilities`: Look up capabilities from UDMC catalog snapshot (`ModelCatalogStore`) with prefix/suffix
 

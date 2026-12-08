@@ -509,39 +509,33 @@ async def test_macro_council_and_investment_judge_phase2_wiring() -> None:
     assert z_veto["approved"] is False and z_veto["reason"] == "zoma_visual_defect_veto"
 
     # Debate FAST_REJECT after adjudicator approve
-    with (
-        patch.object(runner, "_get_or_compute_stage1", AsyncMock(return_value={"regime": "RISK_ON"})),
-        patch.object(
-            runner,
-            "_invoke_role_json",
-            AsyncMock(side_effect=[{"ok": 1}, {"ok": 2}, {"ok": 3}, {"proceed_to_debate": True}]),
-        ),
-        patch(
-            "monika.application.analysis.council.macro_council_runner.validate_zero_hallucination_payload",
-            return_value=(True, 0, 0, "ok"),
-        ),
+    runner.model_gateway.resolve_client_with_fallback.return_value = SimpleNamespace(
+        generate_json=AsyncMock(
+            side_effect=[{"regime": "RISK_ON"}, {"ok": 1}, {"ok": 2}, {"ok": 3}, {"proceed_to_debate": True}]
+        )
+    )
+    with patch(
+        "monika.application.analysis.council.macro_council_runner.validate_zero_hallucination_payload",
+        return_value=(True, 0, 0, "ok"),
     ):
         rej_fast = await runner.evaluate_candidate({**base_g, "vpin": 0.92}, decision_time_utc=now)
     assert rej_fast["approved"] is False and "debate_auditor_fast_reject:vpin_toxicity_ge_0_80" == rej_fast["reason"]
 
-    # ZOMA down_weight + LOW_THINKING approval path
+    # ZOMA down_weight + LOW_THINKING approval path (cached stage1 reused within same hour, or fresh hour per test)
+    role_seq = [
+        {"regime": "RISK_ON"},
+        {"ok": 1},
+        {"ok": 2},
+        {"ok": 3},
+        {"proceed_to_debate": True},
+        {"side": "BULL"},
+        {"side": "BEAR"},
+        {"judge_decision": "APPROVE", "judge_tier": "HIGH", "key_evidence": ["A", "B"], "rationale": "Go"},
+    ]
+    runner.model_gateway.resolve_client_with_fallback.return_value = SimpleNamespace(
+        generate_json=AsyncMock(side_effect=list(role_seq))
+    )
     with (
-        patch.object(runner, "_get_or_compute_stage1", AsyncMock(return_value={"regime": "RISK_ON"})),
-        patch.object(
-            runner,
-            "_invoke_role_json",
-            AsyncMock(
-                side_effect=[
-                    {"ok": 1},
-                    {"ok": 2},
-                    {"ok": 3},
-                    {"proceed_to_debate": True},
-                    {"side": "BULL"},
-                    {"side": "BEAR"},
-                    {"judge_decision": "APPROVE", "judge_tier": "HIGH", "key_evidence": ["A", "B"], "rationale": "Go"},
-                ]
-            ),
-        ),
         patch(
             "monika.application.analysis.council.macro_council_runner.validate_zero_hallucination_payload",
             return_value=(True, 0, 0, "ok"),
@@ -553,27 +547,14 @@ async def test_macro_council_and_investment_judge_phase2_wiring() -> None:
     ):
         dw_ok = await runner.evaluate_candidate(
             {**base_g, "_zoma_audit": {"advisory_action": "down_weight", "recommended_risk_multiplier": 0.4}},
-            decision_time_utc=now,
+            decision_time_utc=now + timedelta(days=1),
         )
     assert dw_ok["approved"] is True and dw_ok["judge_tier_mult"] == 0.4
 
+    runner.model_gateway.resolve_client_with_fallback.return_value = SimpleNamespace(
+        generate_json=AsyncMock(side_effect=list(role_seq))
+    )
     with (
-        patch.object(runner, "_get_or_compute_stage1", AsyncMock(return_value={"regime": "RISK_ON"})),
-        patch.object(
-            runner,
-            "_invoke_role_json",
-            AsyncMock(
-                side_effect=[
-                    {"ok": 1},
-                    {"ok": 2},
-                    {"ok": 3},
-                    {"proceed_to_debate": True},
-                    {"side": "BULL"},
-                    {"side": "BEAR"},
-                    {"judge_decision": "APPROVE", "judge_tier": "HIGH", "key_evidence": ["A", "B"], "rationale": "Go"},
-                ]
-            ),
-        ),
         patch(
             "monika.application.analysis.council.macro_council_runner.validate_zero_hallucination_payload",
             return_value=(True, 0, 0, "ok"),
@@ -585,7 +566,7 @@ async def test_macro_council_and_investment_judge_phase2_wiring() -> None:
     ):
         dw_invalid = await runner.evaluate_candidate(
             {**base_g, "_zoma_audit": {"advisory_action": "down_weight", "recommended_risk_multiplier": None}},
-            decision_time_utc=now,
+            decision_time_utc=now + timedelta(days=2),
         )
     assert dw_invalid["approved"] is True and dw_invalid["judge_tier_mult"] == 1.0
 

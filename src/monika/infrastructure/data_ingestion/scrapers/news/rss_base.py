@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable, Iterable, Sequence, Set as Abst
 from datetime import datetime, timezone
 import logging
 import re
-from typing import List, Optional
+from typing import Any, List, Optional
 import urllib.request
 
 from dateutil import parser as dateutil_parser
@@ -173,6 +173,8 @@ class RssBaseScraper:
         fallback_urls: Sequence[str] = (),
         extra_feed_urls: Sequence[str] = (),
         stale_threshold_days: int = 14,
+        settings: Optional[dict[str, Any]] = None,
+        decision_client: Any = None,
     ):
         self.source_name = source_name
         self.feed_url = feed_url
@@ -184,6 +186,53 @@ class RssBaseScraper:
         self.fallback_ua = _DEFAULT_UA if self.primary_ua == _FALLBACK_UA else _FALLBACK_UA
         self.last_newest_item_at: Optional[datetime] = None
         self.is_stale_feed: bool = False
+        self.settings = settings
+        self.decision_client = decision_client
+
+    async def _apply_semantic_tier2_items(self, items: List[ScrapedNews]) -> List[ScrapedNews]:
+        """Run optional Tier-2 semantic injection scan across async RSS items."""
+        if not items:
+            return items
+        if self.decision_client is None and not (isinstance(self.settings, dict) and self.settings.get("llm")):
+            return items
+        if not PromptInjectionScanner.semantic_tier2_enabled(self.settings):
+            return items
+        from monika.domain.ports.runtime_ports import resolve_native_decision_client
+
+        dec_client = resolve_native_decision_client(
+            settings=self.settings,
+            primary_client=self.decision_client,
+            gateway_role="decision_news_realtime",
+            task_role="decision_news_realtime",
+        )
+        if dec_client is None:
+            return items
+        source_tag = f"rss:{self.source_name}"
+        scanned: List[ScrapedNews] = []
+        for item in items:
+            combined = f"{item.title}\n{item.summary}".strip()
+            res = await PromptInjectionScanner.ascan_semantic(
+                combined, client=dec_client, settings=self.settings, source=source_tag
+            )
+            if not res.is_safe:
+                names = ", ".join(res.detected_patterns)
+                blocked = (
+                    f"[BLOCKED: Data from '{source_tag}' contained potential injection/manipulation "
+                    f"patterns ({names}). Content not loaded to protect execution safety.]"
+                )
+                scanned.append(
+                    ScrapedNews(
+                        title=blocked,
+                        url=item.url,
+                        source=item.source,
+                        timestamp=item.timestamp,
+                        summary=blocked,
+                        full_content=blocked,
+                    )
+                )
+            else:
+                scanned.append(item)
+        return scanned
 
     def _record_feed_freshness(self, raw_timestamps: Iterable[str]) -> None:
         newest = self.last_newest_item_at
@@ -343,7 +392,8 @@ class RssBaseScraper:
 
         self._record_feed_freshness(c[2] for c in candidates if c[2])
         skip_urls = await url_dedup_fn([c[0] for c in candidates]) if url_dedup_fn is not None else None
-        return await asyncio.to_thread(self.build_news_items, candidates, skip_urls=skip_urls)
+        items = await asyncio.to_thread(self.build_news_items, candidates, skip_urls=skip_urls)
+        return await self._apply_semantic_tier2_items(items)
 
     async def afetch_news(
         self,

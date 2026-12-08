@@ -629,8 +629,8 @@ def resolve_native_decision_client(
     settings: Mapping[str, Any] | None,
     model_gateway: Any = None,
     primary_client: Any = None,
-    gateway_role: str = "decision_validator",
-    task_role: str = "decision_validator",
+    gateway_role: str = "decision_trigger_validator",
+    task_role: str = "decision_trigger_validator",
     require_vision: bool = False,
 ) -> Any:
     """Resolve explicit/gateway/configured native Decision client failing closed on mock gateways."""
@@ -662,6 +662,28 @@ def resolve_native_decision_client(
         except Exception:
             return None
     return None
+
+
+def resolve_secondary_decision_client(
+    *,
+    settings: Mapping[str, Any] | None,
+    primary_client: Any,
+    task_role: str,
+    secondary_model: str,
+) -> Any | None:
+    """Resolve explicit secondary native Decision client, failing closed to None on same-model/error."""
+    if not isinstance(settings, Mapping) or not isinstance(settings.get("llm"), Mapping):
+        return None
+    primary_mod = (
+        str(getattr(primary_client, "model", None) or getattr(primary_client, "model_name", None) or "").strip().lower()
+    )
+    sec_mod = secondary_model.strip()
+    if not sec_mod or primary_mod == sec_mod.lower():
+        return None
+    try:
+        return create_llm_client(sec_mod, dict(settings), {"task_role": task_role})
+    except Exception:
+        return None
 
 
 def get_prompt_compressor_factory() -> Any:

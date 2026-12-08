@@ -304,8 +304,8 @@ async def rerank_candidates_with_decision_model(
     dec_client = resolve_native_decision_client(
         settings=settings,
         primary_client=client,
-        gateway_role="decision_validator",
-        task_role="decision_validator",
+        gateway_role="decision_trigger_validator",
+        task_role="decision_trigger_validator",
     )
     if dec_client is None:
         return item_list[: max(1, top_k)]
@@ -337,7 +337,7 @@ async def rerank_candidates_with_decision_model(
             prompt="",
             state={"query": query, "candidates": state_items},
             decision_questions=norm_q,
-            task_role="decision_validator",
+            task_role="decision_trigger_validator",
         )
         if not isinstance(res, dict) or not res:
             return item_list[: max(1, top_k)]

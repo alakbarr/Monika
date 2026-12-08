@@ -61,6 +61,13 @@ from monika.infrastructure.llm.rate_limiting.gemini_quota_catalog import (
     seconds_until_midnight_pt,
     try_acquire_locked,
 )
+from monika.infrastructure.llm.rate_limiting._payload_pacing import (
+    compute_payload_qps_and_pace_wait,
+    mirror_provider_cooldown,
+    provider_cooldown_remaining,
+    prune_key_windows_locked,
+    record_payload_qps_cooldown,
+)
 
 logger = logging.getLogger("TradingAgent.GeminiRateLimiter")
 
@@ -207,30 +214,18 @@ class GeminiRateLimiter:
 
     @classmethod
     def _prune_key_windows_locked(
-        cls,
-        kt: tuple[str, str],
-        window_seconds: float,
-        now_mono: float,
-        now_wall: float,
-        today_pt: str,
+        cls, kt: tuple[str, str], window_seconds: float, now_mono: float, now_wall: float, today_pt: str
     ) -> None:
-        rpm_win = cls._rpm_windows[kt]
-        while rpm_win:
-            head = rpm_win[0]
-            ts = head[0] if isinstance(head, tuple) else float(head)
-            ref_now = now_wall if (not isinstance(head, tuple) and ts > 1e9) else now_mono
-            if ref_now - ts > window_seconds:
-                rpm_win.popleft()
-            else:
-                break
-
-        tpm_map = cls._tpm_leases[kt]
-        expired_lids = [lid for lid, (ts, _tok) in tpm_map.items() if now_mono - ts > window_seconds]
-        for lid in expired_lids:
-            del tpm_map[lid]
-
-        if cls._daily_counts.get(kt, {}).get("date") != today_pt:
-            cls._daily_counts[kt] = {"date": today_pt, "count": 0}
+        prune_key_windows_locked(
+            cls._rpm_windows[kt],
+            cls._tpm_leases[kt],
+            cls._daily_counts,
+            kt,
+            window_seconds,
+            now_mono,
+            now_wall,
+            today_pt,
+        )
 
     @classmethod
     def _check_shared_project_collision_locked(cls, lease: GeminiKeyLease, kind: str, now_mono: float) -> None:
@@ -240,24 +235,11 @@ class GeminiRateLimiter:
     def _mirror_provider_cooldown(
         cls, api_key: str, canon_model: str, until_wall: float, *, is_forbidden: bool = False
     ) -> None:
-        from monika.infrastructure.providers.gemini.client import GeminiProvider
-
-        if is_forbidden:
-            GeminiProvider._key_cooldowns[("FORBIDDEN", api_key)] = until_wall
-            GeminiProvider._key_cooldowns[("ALL", api_key)] = until_wall
-        else:
-            GeminiProvider._key_cooldowns[(canon_model, api_key)] = until_wall
+        mirror_provider_cooldown(api_key, canon_model, until_wall, is_forbidden=is_forbidden)
 
     @classmethod
     def _provider_cooldown_remaining(cls, api_key: str, canon_model: str, now_wall: float) -> tuple[bool, float]:
-        from monika.infrastructure.providers.gemini.client import GeminiProvider
-
-        f_exp = GeminiProvider._key_cooldowns.get(("FORBIDDEN", api_key), 0.0)
-        if f_exp > now_wall:
-            return (True, f_exp - now_wall)
-        all_exp = GeminiProvider._key_cooldowns.get(("ALL", api_key), 0.0)
-        mod_exp = GeminiProvider._key_cooldowns.get((canon_model, api_key), 0.0)
-        return (False, max(0.0, all_exp - now_wall, mod_exp - now_wall))
+        return provider_cooldown_remaining(api_key, canon_model, now_wall)
 
     async def acquire_lease(
         self,
@@ -322,18 +304,14 @@ class GeminiRateLimiter:
                     if qps_wait <= 0.0 and canon in self._model_qps_until:
                         self._model_qps_until.pop(canon, None)
 
-                    fp_key = (canon, payload_fingerprint) if payload_fingerprint else None
-                    fp_qps_wait = 0.0
-                    fp_pace_wait = 0.0
-                    if fp_key is not None:
-                        fp_until = self._payload_qps_until.get(fp_key, 0.0)
-                        fp_qps_wait = fp_until - now_mono
-                        if fp_qps_wait <= 0.0 and fp_key in self._payload_qps_until:
-                            self._payload_qps_until.pop(fp_key, None)
-                        eff_fp_pace = max(0.0, float(payload_pacing_seconds or 0.0))
-                        if eff_fp_pace > 0.0:
-                            last_fp = self._payload_last_dispatch.get(fp_key, -1e9)
-                            fp_pace_wait = max(0.0, eff_fp_pace - (now_mono - last_fp))
+                    fp_qps_wait, fp_pace_wait = compute_payload_qps_and_pace_wait(
+                        payload_qps_until=self._payload_qps_until,
+                        payload_last_dispatch=self._payload_last_dispatch,
+                        canon=canon,
+                        payload_fingerprint=payload_fingerprint,
+                        payload_pacing_seconds=payload_pacing_seconds,
+                        now_mono=now_mono,
+                    )
 
                     min_interval = float(getattr(base_quota, "min_dispatch_interval_seconds", 0.0) or 0.0)
                     last_dispatch = self._model_last_dispatch.get(canon, -1e9)
@@ -422,6 +400,7 @@ class GeminiRateLimiter:
                                 self._tpm_leases[kt_c][lease_id] = (now_mono, estimated_tokens)
                             self._daily_counts[kt_c] = {"date": today_pt, "count": chosen["rpd_used"] + 1}
                             self._model_last_dispatch[canon] = now_mono
+                            fp_key = (canon, payload_fingerprint) if payload_fingerprint else None
                             if fp_key is not None:
                                 self._payload_last_dispatch[fp_key] = now_mono
 
@@ -623,12 +602,13 @@ class GeminiRateLimiter:
                     cls._model_qps_until.get(lease.canon_model, 0.0),
                     now_mono + qps_cd,
                 )
-                if lease.payload_fingerprint:
-                    fp_k = (lease.canon_model, lease.payload_fingerprint)
-                    cls._payload_qps_until[fp_k] = max(
-                        cls._payload_qps_until.get(fp_k, 0.0),
-                        now_mono + max(qps_cd, 1.5),
-                    )
+                record_payload_qps_cooldown(
+                    payload_qps_until=cls._payload_qps_until,
+                    canon_model=lease.canon_model,
+                    payload_fingerprint=lease.payload_fingerprint,
+                    now_mono=now_mono,
+                    qps_cd=qps_cd,
+                )
             elif kind_val in ("tpm_exhausted", "rpm_exhausted", "server_overload", "stream_timeout", "network_error"):
                 cls._cooldowns_mono[kt] = max(cls._cooldowns_mono.get(kt, 0.0), now_mono + parsed.cooldown_seconds)
                 cls._cooldown_reasons[kt] = kind_val

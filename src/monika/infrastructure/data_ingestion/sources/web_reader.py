@@ -11,6 +11,7 @@ Useful for deep research, earnings calls, economic reports, and news verificatio
 """
 
 import asyncio
+from collections.abc import Mapping
 import logging
 import re
 from typing import Any, Dict, Optional
@@ -124,6 +125,8 @@ class WebReader:
         browser_fallback: bool = True,
         browser_timeout_seconds: float = 20.0,
         allow_wayback_fallback: bool = False,
+        settings: Optional[Mapping[str, Any]] = None,
+        decision_client: Any = None,
     ):
         self.max_chars = max_chars
         self.timeout = aiohttp.ClientTimeout(total=timeout_seconds)
@@ -132,6 +135,44 @@ class WebReader:
         self.browser_fallback = browser_fallback
         self.browser_timeout_seconds = browser_timeout_seconds
         self.allow_wayback_fallback = allow_wayback_fallback
+        self.settings = settings
+        self.decision_client = decision_client
+
+    async def _apply_semantic_tier2(self, result: Dict[str, Any], source: str) -> Dict[str, Any]:
+        """Run optional Tier-2 semantic injection verification on successful async web fetch."""
+        raw_content = str(result.get("content") or "")
+        if not result.get("success") or not raw_content.strip():
+            return result
+        if self.decision_client is None and not (isinstance(self.settings, Mapping) and self.settings.get("llm")):
+            return result
+        from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
+        from monika.domain.ports.runtime_ports import resolve_native_decision_client
+
+        if not PromptInjectionScanner.semantic_tier2_enabled(self.settings):
+            return result
+        dec_client = resolve_native_decision_client(
+            settings=self.settings,
+            primary_client=self.decision_client,
+            gateway_role="decision_news_realtime",
+            task_role="decision_news_realtime",
+        )
+        if dec_client is None:
+            return result
+        scan_res = await PromptInjectionScanner.ascan_semantic(
+            raw_content, client=dec_client, settings=self.settings, source=source
+        )
+        if scan_res.is_safe:
+            return result
+        names = ", ".join(scan_res.detected_patterns)
+        blocked_msg = (
+            f"[BLOCKED: Data from '{source}' contained potential injection/manipulation "
+            f"patterns ({names}). Content not loaded to protect execution safety.]"
+        )
+        updated = dict(result)
+        updated["content"] = blocked_msg
+        updated["length"] = len(blocked_msg)
+        updated["semantic_blocked"] = True
+        return updated
 
     @staticmethod
     def _has_challenge_phrase(content: str = "", html: str = "") -> bool:
@@ -481,11 +522,11 @@ class WebReader:
                             )
                             browser_res = await self._read_url_with_browser(current_url)
                             if browser_res and browser_res.get("success") and browser_res.get("content"):
-                                return browser_res
+                                return await self._apply_semantic_tier2(browser_res, current_url)
                         if self.allow_wayback_fallback and (self.browser_fallback or has_explicit_challenge):
                             archive_res = await self._read_archive_fallback(clean_url)
                             if archive_res and archive_res.get("success"):
-                                return archive_res
+                                return await self._apply_semantic_tier2(archive_res, clean_url)
                         if browser_res and browser_res.get("blocked_by_antibot"):
                             return browser_res
                         if has_explicit_challenge:
@@ -499,7 +540,7 @@ class WebReader:
                                 "blocked_reason": "antibot_or_paywall",
                                 "engine": "http",
                             }
-                    return content_res
+                    return await self._apply_semantic_tier2(content_res, clean_url)
 
             return {
                 "success": False,

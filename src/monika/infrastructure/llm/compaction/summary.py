@@ -1,10 +1,18 @@
 """Layer-2 summary model offload, observation masking, and Layer-3 emergency compaction."""
 
+import asyncio
+from collections.abc import Mapping, Sequence
 import json
 import logging
 import re
 from typing import Any, Callable, Dict, List, Optional
 
+from monika.core.primitives.decision_primitives import (
+    Score,
+    normalize_decisions_questions,
+    safe_finite_float,
+)
+from monika.domain.ports.runtime_ports import resolve_native_decision_client
 from monika.infrastructure.llm.compaction.spill import (
     CODING_RESEARCH_COMPACTION_SYSTEM_PROMPT,
     COMPACTION_SYSTEM_PROMPT,
@@ -255,6 +263,115 @@ def run_emergency_compact(
     return result
 
 
+async def score_turns_salience_with_decision_model(
+    turns_to_score: Sequence[Mapping[str, Any]],
+    *,
+    settings: Optional[Mapping[str, Any]] = None,
+    client: Optional[Any] = None,
+    max_turns: int = 12,
+    timeout_seconds: float = 8.0,
+) -> List[Dict[str, Any]]:
+    """Score compaction candidate turns in 1 pass (0..3) so SL/TP/risk rules are never dropped."""
+    if not turns_to_score:
+        return []
+    cc_cfg = settings.get("context_compaction") if isinstance(settings, Mapping) else None
+    enabled = bool(cc_cfg.get("salience_scorer_enabled", True)) if isinstance(cc_cfg, Mapping) else True
+    if not enabled:
+        return []
+    if client is None and not (isinstance(settings, Mapping) and settings.get("llm")):
+        return []
+
+    dec_client = resolve_native_decision_client(
+        settings=settings,
+        primary_client=client,
+        gateway_role="context_compaction",
+        task_role="context_compaction",
+    )
+    if dec_client is None:
+        return []
+
+    window = list(turns_to_score[: max(1, int(max_turns))])
+    state_lines: List[str] = []
+    q_specs: Dict[str, Any] = {}
+    turn_entries: List[tuple[int, str]] = []
+    for idx, turn in enumerate(window, start=1):
+        role = str(turn.get("role", "user")).upper()
+        content = str(turn.get("content", "") or "").strip().replace("\n", " ")[:350]
+        if not content:
+            continue
+        tid = f"t{idx}"
+        state_lines.append(f"[{tid}] {role}: {content}")
+        turn_entries.append((idx - 1, f"{role}: {content}"))
+        q_specs[f"keep__{tid}"] = Score(
+            instructions=(
+                f"Retention priority for turn [{tid}] during context compaction "
+                "(0=disposable greeting/trivial tool log, 3=critical risk constraint, operator rule, or active trade decision that MUST NOT be dropped):"
+            ),
+            criteria=[
+                "0: Disposable greeting/ack",
+                "1: Minor transient telemetry",
+                "2: Useful context",
+                "3: Critical operator risk rule, preference, or active trade state (MUST PIN)",
+            ],
+        )
+
+    if not q_specs:
+        return []
+    questions = normalize_decisions_questions(q_specs, allow_indeterminate=False)
+    state_text = "CONVERSATION HISTORY BEFORE CONTEXT COMPACTION:\n" + "\n".join(state_lines)
+    try:
+        async with asyncio.timeout(timeout_seconds):
+            res = await dec_client.classify_json(
+                prompt="",
+                state=state_text,
+                decision_questions=questions,
+                task_role="context_compaction",
+            )
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.debug("Compaction salience scorer skipped cleanly: %s", exc)
+        return []
+
+    if not isinstance(res, Mapping) or not res:
+        return []
+
+    scored: List[Dict[str, Any]] = []
+    for idx_in_entries, (orig_idx, preview) in enumerate(turn_entries, start=1):
+        q_key = f"keep__t{idx_in_entries}"
+        score_val = safe_finite_float(res.get(q_key))
+        eff_score = max(0.0, min(3.0, score_val)) if score_val is not None else 1.0
+        scored.append(
+            {
+                "index": orig_idx,
+                "score": round(eff_score, 3),
+                "preserve_critical_state": eff_score >= 2.0,
+                "preview": preview,
+            }
+        )
+    scored.sort(key=lambda item: (-float(item["score"]), int(item["index"])))
+    return scored
+
+
+def extract_salience_pinned_facts(
+    scored_turns: Sequence[Mapping[str, Any]],
+    *,
+    min_score: float = 2.0,
+    max_facts: int = 8,
+) -> List[str]:
+    """Return compact pinned constraint/state bullets exceeding salience `min_score`."""
+    pinned: List[str] = []
+    for item in scored_turns:
+        sc = safe_finite_float(item.get("score"))
+        if sc is not None and sc >= min_score:
+            preview = str(item.get("preview") or "").strip()
+            if preview:
+                pinned.append(f"[S={sc:.1f}] {preview[:220]}")
+        if len(pinned) >= max_facts:
+            break
+    return pinned
+
+
 async def run_compact_with_summary_model(
     messages: List[Dict[str, Any]],
     *,
@@ -263,6 +380,7 @@ async def run_compact_with_summary_model(
     system_prompt: Optional[Any],
     tools: Optional[List[Dict[str, Any]]],
     active_client: Optional[Any],
+    salience_client: Optional[Any] = None,
 ) -> List[Dict[str, Any]]:
     """Layer 2 synthesis using lightweight model with warm-prefix replay."""
     try:
@@ -304,9 +422,21 @@ async def run_compact_with_summary_model(
                     for m in turns_to_compact
                     if m.get("content")
                 )
+                scored_salience = await score_turns_salience_with_decision_model(
+                    turns_to_compact,
+                    settings=cfg if isinstance(cfg, Mapping) else None,
+                    client=salience_client,
+                )
+                pinned_facts = extract_salience_pinned_facts(scored_salience)
+                pinned_section = (
+                    "\n\nPINNED CRITICAL STATE & RISK CONSTRAINTS (MUST PRESERVE VERBATIM):\n"
+                    + "\n".join(f"- {fact}" for fact in pinned_facts)
+                    if pinned_facts
+                    else ""
+                )
                 compaction_user_msg = (
                     "Condense the following intermediate analysis and tool observations into dense, structured XML sections:\n\n"
-                    f"{turns_text}\n\n"
+                    f"{turns_text}{pinned_section}\n\n"
                     "Output ONLY structured content enclosed in <compacted-summary>...</compacted-summary>."
                 )
                 compaction_messages = [{"role": "user", "content": compaction_user_msg}]
@@ -352,6 +482,18 @@ async def run_compact_with_summary_model(
 
                 if summary and len(summary.strip()) > 10:
                     clean_summary = summary.strip()
+                    if pinned_facts and "<pinned-constraints>" not in clean_summary:
+                        pin_block = (
+                            "<pinned-constraints>\n"
+                            + "\n".join(f"- {f}" for f in pinned_facts)
+                            + "\n</pinned-constraints>"
+                        )
+                        if "</compacted-summary>" in clean_summary:
+                            clean_summary = clean_summary.replace(
+                                "</compacted-summary>", f"\n{pin_block}\n</compacted-summary>"
+                            )
+                        else:
+                            clean_summary = f"{clean_summary}\n{pin_block}"
                     if "<compacted-summary>" not in clean_summary:
                         clean_summary = f"<compacted-summary>\n{clean_summary}\n</compacted-summary>"
                     summary_msg = {"role": "user", "content": clean_summary}
@@ -363,8 +505,10 @@ async def run_compact_with_summary_model(
 
 
 __all__ = [
+    "extract_salience_pinned_facts",
     "run_compact_with_summary_model",
     "run_emergency_compact",
     "run_emergency_guard",
     "run_mask_aged_observations",
+    "score_turns_salience_with_decision_model",
 ]

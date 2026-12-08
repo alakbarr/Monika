@@ -174,8 +174,8 @@ class ChronicleCurator:
         dec_client = resolve_native_decision_client(
             settings=self.settings,
             primary_client=client,
-            gateway_role="decision_validator",
-            task_role="decision_validator",
+            gateway_role="macro_chronicle_curator",
+            task_role="macro_chronicle_curator",
         )
         if dec_client is None:
             return None
@@ -216,7 +216,7 @@ class ChronicleCurator:
                 prompt="",
                 state={"permanent_regimes": perm_lines, "matured_tactical_events": tact_payload},
                 decision_questions=norm_q,
-                task_role="decision_validator",
+                task_role="macro_chronicle_curator",
             )
             if not isinstance(res, dict) or not res:
                 return None

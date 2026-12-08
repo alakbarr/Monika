@@ -415,6 +415,7 @@ export const TRADE_RISK_SECTIONS: SettingsSectionDef[] = [
           { id: 'trading.position_review.auto_close_on_invalidation', path: ['trading', 'position_review', 'auto_close_on_invalidation'], label: 'Auto-Close on Invalidation', description: 'Close an open ticket when its macro/technical thesis is invalidated.', kind: 'boolean', defaultVal: true },
           { id: 'trading.position_review.auto_close_min_holding_hours', path: ['trading', 'position_review', 'auto_close_min_holding_hours'], label: 'Min Hold Before Auto-Close', description: 'Minimum holding time before thesis-invalidation close is permitted.', kind: 'number', defaultVal: 2.0, min: 0, max: 72, step: 0.5, unit: 'HRS' },
           { id: 'trading.position_review.auto_close_max_loss_pct', path: ['trading', 'position_review', 'auto_close_max_loss_pct'], label: 'Auto-Close Max Loss %', description: 'Loss threshold guiding invalidation close decisions.', kind: 'number', defaultVal: 0.5, min: 0, max: 100, step: 0.1, unit: '%' },
+          { id: 'trading.position_review.decision_prescreen_enabled', path: ['trading', 'position_review', 'decision_prescreen_enabled'], label: 'Decision Model Exit Pre-Screen', description: 'Run fast S2-Hard semantic thesis invalidation pre-screen before heavyweight exit analysis.', kind: 'boolean', defaultVal: true },
         ],
       },
       {

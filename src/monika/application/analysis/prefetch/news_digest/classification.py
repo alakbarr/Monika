@@ -27,6 +27,7 @@ from monika.application.analysis.prefetch.news_digest.base import (
 from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 from monika.application.analysis.prefetch.news_digest.constants import (
     NEWS_CLASSIFICATION_SCHEMA,
+    NEWS_CLASSIFICATION_VERIFIER_SYSTEM_PROMPT,
     SENTIMENT_TAXONOMY,
 )
 from monika.application.analysis.prefetch.news_digest.helpers import (
@@ -40,12 +41,6 @@ from monika.application.analysis.prefetch.news_digest.helpers import (
 
 
 _CLASSIFICATION_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
-
-NEWS_CLASSIFICATION_VERIFIER_SYSTEM_PROMPT = """=== MONIKA NEWS CLASSIFICATION VERIFIER ===
-You are a skeptical financial editor responsible for second-pass verification of news items initially flagged as BREAKING.
-Your mandate is strict: look for concrete reasons to DOWNGRADE false positives rather than preserve unearned BREAKING status.
-BREAKING is exclusively reserved for genuine, fresh market catalysts, unexpected data surprises, or emergency central bank/geopolitical actions.
-Evaluate objectively against economic calendar priors, narrative exhaustion, and consensus expectations."""
 
 
 def get_news_classification_lock() -> asyncio.Lock:

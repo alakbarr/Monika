@@ -79,6 +79,8 @@ class HarnessConfig(SubscriptableConfig):
     preserve_tool_prefix_order: bool | None = True
     per_turn_timeout_seconds: float | None = Field(default=360.0, ge=5.0, le=900.0)
     unified_loop_enabled: bool | None = True
+    turnstop_faithfulness_enabled: bool | None = True
+    mission_wave_auditor_enabled: bool | None = True
     domain_budgets: dict[str, DomainBudgetConfig] = Field(default_factory=_default_domain_budgets)
 
 
@@ -120,6 +122,7 @@ class BenchmarkConfig(SubscriptableConfig):
 class SecurityConfig(SubscriptableConfig):
     quarantine_days: int | None = Field(default=30, ge=0, le=365)
     prompt_injection_threshold: float | None = Field(default=0.85, ge=0.0, le=1.0)
+    semantic_injection_tier2_enabled: bool | None = True
     ssrf_allowed_ports: list[int] | None = Field(default_factory=lambda: [80, 443])
     denial_breaker_threshold: int | None = Field(default=5, ge=1, le=50)
     audit_logging: bool | None = True
@@ -416,6 +419,7 @@ class ContextCompactionConfig(SubscriptableConfig):
     enabled: bool = True
     spill_threshold_tokens: int = Field(default=4000, ge=256)
     tool_condense_threshold_tokens: int = Field(default=2000, ge=256)
+    salience_scorer_enabled: bool = True
 
 
 class GepaEvolutionConfig(SubscriptableConfig):

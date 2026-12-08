@@ -158,7 +158,7 @@ def _resolve_auditor_client(
         settings=settings,
         model_gateway=model_gateway,
         primary_client=primary_client,
-        gateway_role="decision_validator",
+        gateway_role="adjudication_verifier",
         task_role="adjudication_verifier",
         require_vision=False,
     )
@@ -182,7 +182,7 @@ def _calibrate_defect(
     *,
     calibrator: Any,
     model_name: str,
-    task_role: str = "decision_validator",
+    task_role: str = "adjudication_verifier",
 ) -> float:
     if calibrator is None:
         return prob
@@ -260,14 +260,14 @@ async def audit_debate_evidence(
             prompt="",
             state=payload_str,
             decision_questions=norm_q,
-            task_role="decision_validator",
+            task_role="adjudication_verifier",
         )
         return res if isinstance(res, dict) else None
 
     ens_cfg = resolve_ensemble_config(settings)
     sec = secondary_client
     if sec is None and cfg["use_ensemble"] and ens_cfg.enabled:
-        sec = _create_secondary_client(settings, client, "decision_validator", ens_cfg.secondary_model)
+        sec = _create_secondary_client(settings, client, "adjudication_verifier", ens_cfg.secondary_model)
 
     calibrator = get_decision_calibrator() if _is_calibration_enabled(settings) else None
     primary_model = _resolve_model_name(client, "gemini-decision-1")
@@ -284,7 +284,7 @@ async def audit_debate_evidence(
                 prompt="",
                 state=payload_str,
                 decision_questions=sec_q,
-                task_role="decision_validator",
+                task_role="adjudication_verifier",
             )
             return res if isinstance(res, dict) else None
 

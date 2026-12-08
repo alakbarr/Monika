@@ -93,8 +93,8 @@ async def pretriage_portfolio_crowding_with_decision_model(
     dec_client = resolve_native_decision_client(
         settings=settings,
         primary_client=client,
-        gateway_role="decision_validator",
-        task_role="decision_validator",
+        gateway_role="portfolio_synthesis",
+        task_role="portfolio_synthesis",
     )
     if dec_client is None:
         return None
@@ -138,7 +138,7 @@ async def pretriage_portfolio_crowding_with_decision_model(
                 "pairwise_correlations": list(corr_context),
             },
             decision_questions=questions,
-            task_role="decision_validator",
+            task_role="portfolio_synthesis",
         )
         if not isinstance(res, dict) or not res:
             return None

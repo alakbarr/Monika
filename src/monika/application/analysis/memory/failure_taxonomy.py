@@ -244,8 +244,8 @@ async def classify_failure_with_decision_model(
     dec_client = resolve_native_decision_client(
         settings=settings,
         primary_client=client,
-        gateway_role="decision_validator",
-        task_role="decision_validator",
+        gateway_role="trade_reflection",
+        task_role="trade_reflection",
     )
     if dec_client is None:
         return det_cat, 0.5, {"source": "deterministic_fallback"}
@@ -270,7 +270,7 @@ async def classify_failure_with_decision_model(
             prompt="",
             state=state,
             decision_questions=questions,
-            task_role="decision_validator",
+            task_role="trade_reflection",
         )
         if isinstance(res, dict) and res:
             raw_choice = str(res.get("failure_category") or "").strip().lower()

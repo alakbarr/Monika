@@ -534,11 +534,14 @@ Monika/
 │       │   │   │   └── unified_registry.py
 │       │   │   ├── validators/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _decision_validator_helpers.py
 │       │   │   │   ├── adjudication_verifier.py
 │       │   │   │   ├── adversarial_check.py
+│       │   │   │   ├── chart_visual_auditor.py
 │       │   │   │   ├── confluence_verifier.py
 │       │   │   │   ├── core_data_validator.py
 │       │   │   │   ├── cross_timeframe_gate.py
+│       │   │   │   ├── debate_evidence_auditor.py
 │       │   │   │   ├── fundamental_verifier.py
 │       │   │   │   ├── in_harness_grounding.py
 │       │   │   │   ├── market_snapshot.py
@@ -704,6 +707,7 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   ├── cds_threshold_calibrator.py
 │       │   │   ├── confidence_calibrator.py
+│       │   │   ├── decision_calibrator.py
 │       │   │   └── prescreen_calibrator.py
 │       │   ├── diagnostics/
 │       │   │   ├── __init__.py
@@ -866,6 +870,7 @@ Monika/
 │       │   │   ├── _condition_event_rules.py
 │       │   │   ├── _cycle_maintenance.py
 │       │   │   ├── _cycle_reporting.py
+│       │   │   ├── _decision_context_builders.py
 │       │   │   ├── _edge_strategy_evaluators.py
 │       │   │   ├── _graph_cycle_helpers.py
 │       │   │   ├── _graph_cycle_maintenance.py
@@ -1015,6 +1020,7 @@ Monika/
 │       │   │   ├── atomic_writer.py
 │       │   │   ├── catalog_materializer.py
 │       │   │   ├── config_manager.py
+│       │   │   ├── credential_catalog.py
 │       │   │   ├── custom_strategy_profiles.py
 │       │   │   ├── env_file_manager.py
 │       │   │   ├── file_lock.py
@@ -1024,6 +1030,7 @@ Monika/
 │       │   │   ├── model_role_compatibility.py
 │       │   │   ├── operator_commands.py
 │       │   │   ├── profile_applicator.py
+│       │   │   ├── protected_env_catalog.py
 │       │   │   ├── protocols.py
 │       │   │   ├── risk_defaults.py
 │       │   │   ├── role_profiles.py
@@ -1146,6 +1153,7 @@ Monika/
 │       │   │   ├── constants.py
 │       │   │   ├── content_distiller.py
 │       │   │   ├── currency_tags.py
+│       │   │   ├── decision_ensemble.py
 │       │   │   ├── decision_primitives.py
 │       │   │   ├── event_bus.py
 │       │   │   ├── fedwatch_calendar.py
@@ -2539,9 +2547,22 @@ Monika/
 │   │   │   │   ├── cockpit/
 │   │   │   │   │   └── useCockpitEquity.ts
 │   │   │   │   ├── config/
+│   │   │   │   │   ├── __tests__/
+│   │   │   │   │   │   └── SchemaConfigEngine.test.tsx
 │   │   │   │   │   ├── ConfigDiffModal.tsx
 │   │   │   │   │   ├── ConfigEditorMasthead.tsx
-│   │   │   │   │   └── StrategyProfileGovernanceCard.tsx
+│   │   │   │   │   ├── engineDataCatalog.ts
+│   │   │   │   │   ├── FieldControlRenderer.tsx
+│   │   │   │   │   ├── PaperConfigSection.tsx
+│   │   │   │   │   ├── settingsCatalogTypes.ts
+│   │   │   │   │   ├── SettingsConfigContext.tsx
+│   │   │   │   │   ├── settingsConfigHook.ts
+│   │   │   │   │   ├── settingsFieldCatalog.ts
+│   │   │   │   │   ├── SettingsSectionRenderer.tsx
+│   │   │   │   │   ├── StickySaveBar.tsx
+│   │   │   │   │   ├── StrategyProfileGovernanceCard.tsx
+│   │   │   │   │   ├── SymbolsConfigSection.tsx
+│   │   │   │   │   └── tradeRiskCatalog.ts
 │   │   │   │   ├── debates/
 │   │   │   │   │   └── DebateOutcomeCard.tsx
 │   │   │   │   ├── dossier/
@@ -2580,7 +2601,8 @@ Monika/
 │   │   │   │   │   └── QuantTearsheetCard.tsx
 │   │   │   │   ├── plugins/
 │   │   │   │   │   ├── InstalledPluginsView.tsx
-│   │   │   │   │   └── MarketplaceAndPipViews.tsx
+│   │   │   │   │   ├── MarketplaceAndPipViews.tsx
+│   │   │   │   │   └── PluginConfigDrawer.tsx
 │   │   │   │   ├── positions/
 │   │   │   │   │   ├── PositionModals.tsx
 │   │   │   │   │   └── PositionRow.tsx
@@ -2599,6 +2621,8 @@ Monika/
 │   │   │   │   │   ├── AppPreferencesTab.tsx
 │   │   │   │   │   ├── BudgetSettingsTab.tsx
 │   │   │   │   │   ├── CredentialVaultTab.tsx
+│   │   │   │   │   ├── EngineDataSettingsTab.tsx
+│   │   │   │   │   ├── GlobalSettingsSearch.tsx
 │   │   │   │   │   ├── LlmSettingsTab.tsx
 │   │   │   │   │   ├── PluginsMcpSettingsTab.tsx
 │   │   │   │   │   └── TradeRiskSettingsTab.tsx
@@ -3377,6 +3401,8 @@ Monika/
 │   │   │   │   │   ├── test_market_snapshot.py
 │   │   │   │   │   ├── test_market_snapshot_and_telemetry.py
 │   │   │   │   │   ├── test_output_verifier.py
+│   │   │   │   │   ├── test_phase1_bugfixes_and_routing.py
+│   │   │   │   │   ├── test_phase2_debate_and_zoma_auditor.py
 │   │   │   │   │   ├── test_precommit_gate.py
 │   │   │   │   │   ├── test_prompt_cache_invariance_all_roles.py
 │   │   │   │   │   └── test_validators_full_coverage.py
@@ -3389,6 +3415,7 @@ Monika/
 │   │   │   │   ├── test_forked_subagent_cache.py
 │   │   │   │   ├── test_lsp_tool.py
 │   │   │   │   ├── test_macro_council_application.py
+│   │   │   │   ├── test_phase3_macro_news_memory_portfolio.py
 │   │   │   │   ├── test_pipeline_audit_commit2_fixes.py
 │   │   │   │   ├── test_plan_mode_guard.py
 │   │   │   │   ├── test_prompt_section_registry.py
@@ -3546,6 +3573,7 @@ Monika/
 │   │   │   │   ├── test_mt5_quarantine_triggers_and_cron.py
 │   │   │   │   ├── test_news_watcher.py
 │   │   │   │   ├── test_p6_condition_event_rules_and_surfaces.py
+│   │   │   │   ├── test_phase2_position_and_trigger_guards.py
 │   │   │   │   ├── test_playbook_curator.py
 │   │   │   │   ├── test_position_exit_reviewer.py
 │   │   │   │   ├── test_post_release_analyzer.py
@@ -3678,6 +3706,7 @@ Monika/
 │   │   │   ├── primitives/
 │   │   │   │   ├── test_2_remediation.py
 │   │   │   │   ├── test_async_session_lock.py
+│   │   │   │   ├── test_decision_ensemble_and_calibrator.py
 │   │   │   │   ├── test_decision_schema_invariance.py
 │   │   │   │   ├── test_decision_verifiers_and_builders.py
 │   │   │   │   ├── test_event_bus.py
@@ -4176,6 +4205,7 @@ Monika/
 │   │   │   │   ├── test_fase6_settings_vault_and_safe_mode.py
 │   │   │   │   ├── test_missions_and_custom_profiles_api.py
 │   │   │   │   ├── test_p2d_ui_bridge_and_preferences.py
+│   │   │   │   ├── test_settings_ux_overhaul.py
 │   │   │   │   └── test_websocket_stream_scrubber.py
 │   │   │   ├── gateway/
 │   │   │   │   ├── test_interfaces_gateway_remediation.py
@@ -4369,6 +4399,7 @@ Monika/
 │   │   ├── runtime_storage_separation.md
 │   │   ├── rust_acceleration_roadmap_v2.md
 │   │   ├── scraper_engine_ultra_lightweight_architecture.md
+│   │   ├── settings_ux_overhaul.md
 │   │   ├── SITEMAP.md
 │   │   ├── subscription_providers_overhaul.md
 │   │   ├── ui_ux_overhaul_v6.md
@@ -4473,4 +4504,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 458 | **Total Tracked Files**: 3984
+**Total Tracked Directories**: 459 | **Total Tracked Files**: 4014

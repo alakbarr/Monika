@@ -21,8 +21,8 @@ from monika.core.primitives.decision_primitives import (
     parse_noul_bool,
 )
 from monika.domain.ports.runtime_ports import (
-    create_llm_client,
     resolve_native_decision_client,
+    resolve_secondary_decision_client,
 )
 
 
@@ -87,16 +87,12 @@ def _create_secondary_client(
     task_role: str,
     secondary_model: str,
 ) -> Any | None:
-    if not isinstance(settings, Mapping) or not isinstance(settings.get("llm"), Mapping):
-        return None
-    primary_mod = _resolve_model_name(primary_client).lower()
-    sec_mod = secondary_model.strip()
-    if not sec_mod or primary_mod == sec_mod.lower():
-        return None
-    try:
-        return create_llm_client(sec_mod, dict(settings), {"task_role": task_role})
-    except Exception:
-        return None
+    return resolve_secondary_decision_client(
+        settings=settings,
+        primary_client=primary_client,
+        task_role=task_role,
+        secondary_model=secondary_model,
+    )
 
 
 def prepare_decision_questions_for_client(

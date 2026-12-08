@@ -20,6 +20,15 @@ import re
 from dataclasses import dataclass
 from typing import Any, List, Optional, Set, Tuple
 
+from monika.application.agent.harness._turn_stop_faithfulness import (
+    EXEC_VERIFICATION_TOOL_NAMES,
+    UNVERIFIED_EXEC_CLAIM_RE,
+    UNVERIFIED_EXTERNAL_CLAIM_RE,
+    evaluate_compact_verification_guard,
+    evaluate_multilingual_faithfulness_async,
+    turnstop_faithfulness_enabled,
+)
+
 from monika.application.agent.harness.anti_slop_gate import AntiSlopQualityGate
 from monika.application.agent.harness.trade_stop_gates import TradeStopGate
 from monika.application.agent.harness.turn_budget import resolve_domain_quality_policy
@@ -44,28 +53,9 @@ class StopAuditVerdict:
 class TurnStopAuditor:
     """Audits completion claims when LLM provides text without tool calls."""
 
-    _UNVERIFIED_EXEC_CLAIM_RE = re.compile(
-        r"\b(?:all\s+tests\s+pass(?:ed)?|pytest\s+passed|tests?\s+passed|exit\s+code\s+0|"
-        r"verified\s+with\s+(?:pytest|ruff|pyright|cargo)|(?:ruff|pyright|lint)\s+passed)\b",
-        re.IGNORECASE,
-    )
-    _UNVERIFIED_EXTERNAL_CLAIM_RE = re.compile(
-        r"(?:\b(?:fetched\s+(?:from|live)|queried\s+(?:the\s+)?live|according\s+to\s+(?:web_search|live\s+feed))\b|https?://)",
-        re.IGNORECASE,
-    )
-    _EXEC_VERIFICATION_TOOL_NAMES = frozenset(
-        {
-            "run_verification_gate",
-            "verify_syntax",
-            "execute_code",
-            "execute_analysis_code",
-            "terminal",
-            "run_terminal_command",
-            "run_pytest",
-            "run_tests",
-            "pytest",
-        }
-    )
+    _UNVERIFIED_EXEC_CLAIM_RE = UNVERIFIED_EXEC_CLAIM_RE
+    _UNVERIFIED_EXTERNAL_CLAIM_RE = UNVERIFIED_EXTERNAL_CLAIM_RE
+    _EXEC_VERIFICATION_TOOL_NAMES = EXEC_VERIFICATION_TOOL_NAMES
 
     @classmethod
     def _evaluate_compact_verification_guard(
@@ -77,65 +67,9 @@ class TurnStopAuditor:
         tool_calls_made: int,
         stop_gate_context: Any,
     ) -> Optional[str]:
-        """Enforce empirical grounding on COMPACT models when claiming test/tool outcomes."""
-        if not final_text or getattr(harness, "_compact_verify_retried", False):
-            return None
-
-        llm_client = getattr(harness, "llm_client", None)
-        raw_model = getattr(llm_client, "model", None) or getattr(llm_client, "model_name", None)
-        raw_prov = getattr(llm_client, "provider", None) or getattr(llm_client, "provider_name", None)
-        model_name = raw_model if isinstance(raw_model, str) else ""
-        provider_name = raw_prov if isinstance(raw_prov, str) else ""
-        if not model_name and not provider_name:
-            return None
-
-        from monika.application.bootstrap import resolve_port
-        from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
-        from monika.domain.ports.runtime_ports import PromptCapacityTier
-
-        harness_settings = getattr(harness, "settings", None)
-        tier = resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort).resolve_prompt_capacity_tier(
-            model_name=model_name,
-            provider_name=provider_name,
-            settings=harness_settings if isinstance(harness_settings, dict) else None,
+        return evaluate_compact_verification_guard(
+            harness, final_text, current_messages, called_tools, tool_calls_made, stop_gate_context
         )
-        if tier != PromptCapacityTier.COMPACT:
-            return None
-
-        verif_cmds = list(getattr(stop_gate_context, "verification_commands_run", []) or [])
-        ledger = getattr(harness, "verification_ledger", None)
-        has_ledger_evidence = bool(
-            ledger is not None and callable(getattr(ledger, "has_evidence", None)) and ledger.has_evidence()
-        )
-        ran_exec_tool = bool(verif_cmds or has_ledger_evidence or (called_tools & cls._EXEC_VERIFICATION_TOOL_NAMES))
-
-        if cls._UNVERIFIED_EXEC_CLAIM_RE.search(final_text) and not ran_exec_tool:
-            return (
-                "[COMPACT SELF-VERIFICATION GUARD]: You claimed tests or checks passed, "
-                "but no verification command or execution tool was run in this turn. "
-                "Run an actual verification tool now or state explicitly what was NOT verified."
-            )
-
-        domain_profile = str(getattr(harness, "domain_profile", "") or "").lower()
-        active_tools = getattr(harness, "_active_tools_ref", None)
-        if (
-            tool_calls_made == 0
-            and isinstance(active_tools, list)
-            and active_tools
-            and domain_profile in ("trading", "research")
-            and cls._UNVERIFIED_EXTERNAL_CLAIM_RE.search(final_text)
-        ):
-            user_text_blob = "\n".join(
-                str(m.get("content", "")) for m in current_messages if isinstance(m, dict) and m.get("role") == "user"
-            )
-            url_match = re.search(r"https?://\S+", final_text)
-            if url_match is None or url_match.group(0).rstrip(".,);") not in user_text_blob:
-                return (
-                    "[COMPACT SELF-VERIFICATION GUARD]: You cited live/external sources or URLs "
-                    "without calling any search or data tool. Call an actual tool to verify live facts "
-                    "or remove unverified external claims."
-                )
-        return None
 
     @classmethod
     def _evaluate_interactive_grounding_guard(
@@ -661,6 +595,24 @@ class TurnStopAuditor:
         )
 
     @staticmethod
+    def _turnstop_faithfulness_enabled(settings: Any) -> bool:
+        return turnstop_faithfulness_enabled(settings)
+
+    @classmethod
+    async def _evaluate_multilingual_faithfulness_async(
+        cls,
+        harness: Any,
+        final_text: str,
+        current_messages: List[dict],
+        called_tools: Set[str],
+        tool_calls_made: int,
+        timeout_seconds: float = 8.0,
+    ) -> Optional[str]:
+        return await evaluate_multilingual_faithfulness_async(
+            harness, final_text, current_messages, called_tools, tool_calls_made, timeout_seconds=timeout_seconds
+        )
+
+    @staticmethod
     def audit_completion(
         harness: Any,
         current_messages: List[dict],
@@ -772,7 +724,7 @@ class TurnStopAuditor:
                 touched_files=turn_state.stop_gate_context.mutated_files,
                 ledger=harness.verification_ledger,
             )
-        return TurnStopAuditor._audit_post_deliverable(
+        post_verdict = TurnStopAuditor._audit_post_deliverable(
             harness=harness,
             current_messages=current_messages,
             final_text=upd_text,
@@ -790,3 +742,23 @@ class TurnStopAuditor:
             slop_retry_done=slop_retry_done,
             stop_gate_context=turn_state.stop_gate_context,
         )
+        if post_verdict.can_break and turns < effective_max_turns + post_verdict.emergency_recovery_turns_added:
+            faith_msg = await TurnStopAuditor._evaluate_multilingual_faithfulness_async(
+                harness=harness,
+                final_text=post_verdict.final_text,
+                current_messages=current_messages,
+                called_tools=called_tools,
+                tool_calls_made=tool_calls_made,
+            )
+            if faith_msg:
+                harness._faithfulness_verify_retried = True
+                logger.info(f"[{stage_name}][AgentHarness] {faith_msg}")
+                current_messages.append({"role": "user", "content": faith_msg})
+                return StopAuditVerdict(
+                    can_break=False,
+                    final_text=post_verdict.final_text,
+                    unverified_stop_gate_error=faith_msg,
+                    emergency_recovery_turns_added=post_verdict.emergency_recovery_turns_added,
+                    slop_retried=post_verdict.slop_retried,
+                )
+        return post_verdict

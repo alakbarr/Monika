@@ -275,3 +275,9 @@ Example 8 — LOW Speculative Altcoin / Minor Token Noise (Not Bitcoin/Macro):
   -> impact=LOW, currencies=["NON"], sentiments=["NEUTRAL"].
  Reason: Minor speculative meme token has zero structural impact on institutional BTC liquidity or global macro markets.
 """
+
+NEWS_CLASSIFICATION_VERIFIER_SYSTEM_PROMPT = """=== MONIKA NEWS CLASSIFICATION VERIFIER ===
+You are a skeptical financial editor responsible for second-pass verification of news items initially flagged as BREAKING.
+Your mandate is strict: look for concrete reasons to DOWNGRADE false positives rather than preserve unearned BREAKING status.
+BREAKING is exclusively reserved for genuine, fresh market catalysts, unexpected data surprises, or emergency central bank/geopolitical actions.
+Evaluate objectively against economic calendar priors, narrative exhaustion, and consensus expectations."""

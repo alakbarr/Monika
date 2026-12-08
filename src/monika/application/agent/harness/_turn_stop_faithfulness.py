@@ -1,0 +1,210 @@
+"""Compact verification & multilingual (EN+ID) TurnStop faithfulness helpers."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Mapping
+import logging
+import re
+from typing import Any, List, Optional, Set
+
+logger = logging.getLogger("TradingAgent.AgentHarness.TurnStopAuditor")
+
+UNVERIFIED_EXEC_CLAIM_RE = re.compile(
+    r"\b(?:all\s+tests\s+pass(?:ed)?|pytest\s+passed|tests?\s+passed|exit\s+code\s+0|"
+    r"verified\s+with\s+(?:pytest|ruff|pyright|cargo)|(?:ruff|pyright|lint)\s+passed)\b",
+    re.IGNORECASE,
+)
+UNVERIFIED_EXTERNAL_CLAIM_RE = re.compile(
+    r"(?:\b(?:fetched\s+(?:from|live)|queried\s+(?:the\s+)?live|according\s+to\s+(?:web_search|live\s+feed))\b|https?://)",
+    re.IGNORECASE,
+)
+EXEC_VERIFICATION_TOOL_NAMES = frozenset(
+    {
+        "run_verification_gate",
+        "verify_syntax",
+        "execute_code",
+        "execute_analysis_code",
+        "terminal",
+        "run_terminal_command",
+        "run_pytest",
+        "run_tests",
+        "pytest",
+    }
+)
+
+
+def evaluate_compact_verification_guard(
+    harness: Any,
+    final_text: str,
+    current_messages: List[dict],
+    called_tools: Set[str],
+    tool_calls_made: int,
+    stop_gate_context: Any,
+) -> Optional[str]:
+    """Enforce empirical grounding on COMPACT models when claiming test/tool outcomes."""
+    if not final_text or getattr(harness, "_compact_verify_retried", False):
+        return None
+
+    llm_client = getattr(harness, "llm_client", None)
+    raw_model = getattr(llm_client, "model", None) or getattr(llm_client, "model_name", None)
+    raw_prov = getattr(llm_client, "provider", None) or getattr(llm_client, "provider_name", None)
+    model_name = raw_model if isinstance(raw_model, str) else ""
+    provider_name = raw_prov if isinstance(raw_prov, str) else ""
+    if not model_name and not provider_name:
+        return None
+
+    from monika.application.bootstrap import resolve_port
+    from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
+    from monika.domain.ports.runtime_ports import PromptCapacityTier
+
+    harness_settings = getattr(harness, "settings", None)
+    tier = resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort).resolve_prompt_capacity_tier(
+        model_name=model_name,
+        provider_name=provider_name,
+        settings=harness_settings if isinstance(harness_settings, dict) else None,
+    )
+    if tier != PromptCapacityTier.COMPACT:
+        return None
+
+    verif_cmds = list(getattr(stop_gate_context, "verification_commands_run", []) or [])
+    ledger = getattr(harness, "verification_ledger", None)
+    has_ledger_evidence = bool(
+        ledger is not None and callable(getattr(ledger, "has_evidence", None)) and ledger.has_evidence()
+    )
+    ran_exec_tool = bool(verif_cmds or has_ledger_evidence or (called_tools & EXEC_VERIFICATION_TOOL_NAMES))
+
+    if UNVERIFIED_EXEC_CLAIM_RE.search(final_text) and not ran_exec_tool:
+        return (
+            "[COMPACT SELF-VERIFICATION GUARD]: You claimed tests or checks passed, "
+            "but no verification command or execution tool was run in this turn. "
+            "Run an actual verification tool now or state explicitly what was NOT verified."
+        )
+
+    domain_profile = str(getattr(harness, "domain_profile", "") or "").lower()
+    active_tools = getattr(harness, "_active_tools_ref", None)
+    if (
+        tool_calls_made == 0
+        and isinstance(active_tools, list)
+        and active_tools
+        and domain_profile in ("trading", "research")
+        and UNVERIFIED_EXTERNAL_CLAIM_RE.search(final_text)
+    ):
+        user_text_blob = "\n".join(
+            str(m.get("content", "")) for m in current_messages if isinstance(m, dict) and m.get("role") == "user"
+        )
+        url_match = re.search(r"https?://\S+", final_text)
+        if url_match is None or url_match.group(0).rstrip(".,);") not in user_text_blob:
+            return (
+                "[COMPACT SELF-VERIFICATION GUARD]: You cited live/external sources or URLs "
+                "without calling any search or data tool. Call an actual tool to verify live facts "
+                "or remove unverified external claims."
+            )
+    return None
+
+
+def turnstop_faithfulness_enabled(settings: Any) -> bool:
+    """Return whether multilingual TurnStop faithfulness verification is enabled."""
+    harness_cfg = settings.get("harness") if isinstance(settings, Mapping) else None
+    if isinstance(harness_cfg, Mapping) and harness_cfg.get("turnstop_faithfulness_enabled") is not None:
+        return bool(harness_cfg.get("turnstop_faithfulness_enabled"))
+    return True
+
+
+async def evaluate_multilingual_faithfulness_async(
+    harness: Any,
+    final_text: str,
+    current_messages: List[dict],
+    called_tools: Set[str],
+    tool_calls_made: int,
+    timeout_seconds: float = 8.0,
+) -> Optional[str]:
+    """Multilingual (EN+ID) Decision Model verifier detecting ungrounded claims vs tool outputs."""
+    text = (final_text or "").strip()
+    if not text or getattr(harness, "_faithfulness_verify_retried", False):
+        return None
+    domain_profile = str(getattr(harness, "domain_profile", "") or "").lower()
+    if domain_profile in ("coding", "devops", "cua"):
+        return None
+    settings = getattr(harness, "settings", None)
+    if not turnstop_faithfulness_enabled(settings):
+        return None
+    explicit_cli = getattr(harness, "faithfulness_client", None)
+    if explicit_cli is None and not (isinstance(settings, Mapping) and settings.get("llm")):
+        return None
+
+    from monika.core.primitives.decision_primitives import (
+        Noul,
+        extract_binary_prob,
+        normalize_decisions_questions,
+    )
+    from monika.domain.ports.runtime_ports import resolve_native_decision_client
+
+    dec_client = resolve_native_decision_client(
+        settings=settings if isinstance(settings, Mapping) else None,
+        primary_client=explicit_cli,
+        gateway_role="decision_trigger_validator",
+        task_role="decision_trigger_validator",
+    )
+    if dec_client is None:
+        return None
+
+    from monika.application.agent.harness._grounding_provenance import extract_tool_evidence
+
+    tool_evidence = list(extract_tool_evidence(current_messages))
+    guard_ctx = getattr(harness, "guard_context", None) or {}
+    pre_evidence = guard_ctx.get("pre_verified_evidence")
+    if isinstance(pre_evidence, list) and pre_evidence:
+        tool_evidence.extend(pre_evidence)
+
+    evidence_preview = "\n".join(str(item)[:300] for item in tool_evidence[-8:]) or "(NO TOOL EVIDENCE RECORDED)"
+    state = {
+        "domain_profile": domain_profile or "general",
+        "tool_calls_made": int(tool_calls_made),
+        "called_tools": sorted(called_tools),
+        "tool_evidence": evidence_preview[:2500],
+        "draft_response": text[:3000],
+    }
+    questions = normalize_decisions_questions(
+        {
+            "is_grounded_in_evidence": Noul(
+                instructions=(
+                    "Considering both English and Bahasa Indonesia claims, are ALL specific prices, "
+                    "account/PnL figures, indicator values, backtest stats, and cited external/execution facts "
+                    "in `draft_response` directly supported by `tool_evidence` (or clearly hedged as unverified)?"
+                )
+            ),
+            "has_unverified_fabrication": Noul(
+                instructions=(
+                    "Does `draft_response` (in English or Bahasa Indonesia) fabricate/hallucinate live market "
+                    "prices, indicator values, executed orders, or verified tool facts absent from `tool_evidence`?"
+                )
+            ),
+        },
+        allow_indeterminate=False,
+    )
+    try:
+        async with asyncio.timeout(timeout_seconds):
+            res = await dec_client.classify_json(
+                prompt="",
+                state=state,
+                decision_questions=questions,
+                task_role="decision_trigger_validator",
+            )
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.debug(f"[TurnStopAuditor] Multilingual faithfulness audit skipped: {exc}")
+        return None
+
+    if not isinstance(res, Mapping) or not res:
+        return None
+    p_grounded = extract_binary_prob(res, "is_grounded_in_evidence")
+    p_fab = extract_binary_prob(res, "has_unverified_fabrication")
+    if (p_fab is not None and p_fab >= 0.60) or (p_grounded is not None and p_grounded < 0.35):
+        return (
+            "[MULTILINGUAL TURNSTOP FAITHFULNESS GUARD]: Draft response contains figures or execution/live "
+            "claims unverified against actual tool evidence (EN/ID parity check). Call the authoritative "
+            "data/execution tool first or revise your response strictly using verified tool outputs only."
+        )
+    return None

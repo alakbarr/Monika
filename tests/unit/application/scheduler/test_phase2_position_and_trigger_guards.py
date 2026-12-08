@@ -355,13 +355,14 @@ async def test_phase2_scheduler_remaining_edge_branches() -> None:
     pg_store.list_upcoming_calendar_events = AsyncMock(
         return_value=[SimpleNamespace(currency="EUR", event_name="ECB", event_time=naive_now + timedelta(minutes=15))]
     )
+    pg_store.list_kill_switch_values = AsyncMock(return_value=[])
     pg = PositionGuardian(settings={"trading": {"position_guardian": {"enabled": True}}})
     pg.evaluate_position_threat_with_decision_model = AsyncMock(return_value={})
     pg._protect_position = AsyncMock(return_value={"action": "none"})
     with (
         patch("monika.application.scheduler.position_guardian.get_session", return_value=fake_ctx),
-        patch("monika.application.scheduler.position_guardian._trade_store", return_value=pg_store),
-        patch.object(pg, "_check_kill_switch_active", AsyncMock(return_value=(False, False))),
+        patch("monika.application.bootstrap.resolve_port", return_value=pg_store),
+        patch("pathlib.Path.exists", return_value=False),
         patch("monika.application.scheduler.position_guardian.clock") as pg_clk,
     ):
         pg_clk.now.return_value = naive_now.replace(tzinfo=timezone.utc)
@@ -373,11 +374,7 @@ async def test_phase2_scheduler_remaining_edge_branches() -> None:
     trig_base = SimpleNamespace(id=1, trigger_type="event_rule", condition_json="{}", created_at=naive_now)
     with patch("monika.application.scheduler.trigger_checker.clock") as tc_clk:
         tc_clk.now.return_value = naive_now
-        with patch(
-            "monika.application.scheduler._condition_event_rules.evaluate_event_rule_condition",
-            return_value="expired",
-        ):
-            assert await _trigger_evaluators.evaluate_trigger(MagicMock(), trig_base) == "expired"
+        assert await _trigger_evaluators.evaluate_trigger(MagicMock(), trig_base) == "expired"
 
         # check_pre_news_shield numeric timestamp + naive ISO + invalid date + naive clock
         assert _trigger_evaluators.check_pre_news_shield(
@@ -389,16 +386,15 @@ async def test_phase2_scheduler_remaining_edge_branches() -> None:
         assert _trigger_evaluators.check_pre_news_shield(trig_base, {"event_time": "not-a-date"}) == "invalid"
 
     # check_indicator custom op with naive now & store lacking update_trigger_condition
-    ind_store = SimpleNamespace(get_latest_analysis_symbol=AsyncMock(return_value="EURUSD"))
+    ind_store = SimpleNamespace(
+        get_latest_analysis_symbol=AsyncMock(return_value="EURUSD"),
+        get_latest_indicator_row=AsyncMock(return_value=SimpleNamespace(timestamp=naive_now, value_json="45.0")),
+    )
     ind_trig = SimpleNamespace(id=2, asset_analysis_id=None, symbol="EURUSD", condition_json="{}")
     with (
         patch("monika.application.scheduler.trigger_checker.get_session", return_value=fake_ctx),
-        patch("monika.application.scheduler.trigger_checker._trigger_store", return_value=ind_store),
+        patch("monika.application.bootstrap.resolve_port", return_value=ind_store),
         patch("monika.application.scheduler.trigger_checker.clock") as tc_clk,
-        patch(
-            "monika.application.scheduler._condition_event_rules.evaluate_indicator_condition",
-            AsyncMock(return_value=(False, {"indicator": "rsi", "changed": True})),
-        ),
     ):
         tc_clk.now.return_value = naive_now
         assert (
@@ -466,7 +462,7 @@ async def test_phase2_scheduler_remaining_edge_branches() -> None:
     fc_store.get_latest_price_bar = AsyncMock(return_value=None)
     with (
         patch("monika.application.scheduler.trigger_checker.get_session", return_value=fake_ctx),
-        patch("monika.application.scheduler.trigger_checker._trigger_store", return_value=fc_store),
+        patch("monika.application.bootstrap.resolve_port", return_value=fc_store),
         patch("monika.application.scheduler.trigger_checker.safe_commit", AsyncMock()),
         patch("monika.application.scheduler.trigger_checker.clock") as tc_clk,
     ):
@@ -498,7 +494,7 @@ async def test_phase2_scheduler_remaining_edge_branches() -> None:
     fc_store.get_latest_price_bar = AsyncMock(return_value=SimpleNamespace(close=1.12))
     with (
         patch("monika.application.scheduler.trigger_checker.get_session", return_value=fake_ctx),
-        patch("monika.application.scheduler.trigger_checker._trigger_store", return_value=fc_store),
+        patch("monika.application.bootstrap.resolve_port", return_value=fc_store),
         patch("monika.application.scheduler.trigger_checker.safe_commit", AsyncMock()),
         patch("monika.application.scheduler.trigger_checker.clock") as tc_clk,
     ):

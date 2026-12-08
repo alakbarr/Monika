@@ -276,8 +276,8 @@ def _resolve_zoma_client(
         settings=settings,
         model_gateway=model_gateway,
         primary_client=vision_client,
-        gateway_role="decision_validator",
-        task_role="decision_validator",
+        gateway_role="pattern_context_verifier",
+        task_role="pattern_context_verifier",
         require_vision=True,
     )
 
@@ -431,7 +431,7 @@ async def audit_charts_batch(
                 prompt="",
                 state=blocks,
                 decision_questions=norm_q,
-                task_role="decision_validator",
+                task_role="pattern_context_verifier",
             )
             if isinstance(raw_res, dict) and raw_res:
                 batch_res = raw_res
@@ -488,7 +488,7 @@ async def audit_charts_batch(
                     prompt="",
                     state=s_blocks,
                     decision_questions=norm_sq,
-                    task_role="decision_validator",
+                    task_role="pattern_context_verifier",
                 )
                 if isinstance(raw_single, dict) and raw_single:
                     s_res = raw_single

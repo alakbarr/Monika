@@ -51,6 +51,8 @@ def test_bug1_eval_noul_flag_and_extract_prob_edges() -> None:
     assert eval_noul_flag({"k": True, "_noul_probs": {"k": float("inf")}}, "k") is True
     assert eval_noul_flag({"k": float("nan")}, "k", default=True) is True
     assert eval_noul_flag({"k": ["unexpected"]}, "k", default=False) is False
+    assert eval_noul_flag({"k": 0.8}, "k") is True
+    assert eval_noul_flag({"k": 0.2}, "k") is False
 
     assert has_indeterminate_field({"a": "indeterminate"}, ("a", "b")) is True
     assert has_indeterminate_field({"a": "YES"}, ("a",)) is False
@@ -136,7 +138,7 @@ async def test_bug1_verifiers_noul_string_yes_no_and_ensemble(db_session) -> Non
             return_value=native_client,
         ),
         patch(
-            "monika.application.analysis.validators._decision_validator_helpers.create_llm_client",
+            "monika.domain.ports.runtime_ports.create_llm_client",
             return_value=sec_client,
         ),
     ):
@@ -179,7 +181,7 @@ async def test_bug1_verifiers_noul_string_yes_no_and_ensemble(db_session) -> Non
             ),
         ),
         patch(
-            "monika.application.analysis.validators._decision_validator_helpers.create_llm_client",
+            "monika.domain.ports.runtime_ports.create_llm_client",
             side_effect=RuntimeError("no sec"),
         ),
     ):
@@ -213,7 +215,7 @@ async def test_bug1_verifiers_noul_string_yes_no_and_ensemble(db_session) -> Non
             return_value=adj_client,
         ),
         patch(
-            "monika.application.analysis.validators._decision_validator_helpers.create_llm_client",
+            "monika.domain.ports.runtime_ports.create_llm_client",
             return_value=sec_client,
         ),
     ):
@@ -248,7 +250,7 @@ async def test_bug1_verifiers_noul_string_yes_no_and_ensemble(db_session) -> Non
     assert same_v is None and same_res is not None
 
     with patch(
-        "monika.application.analysis.validators._decision_validator_helpers.create_llm_client",
+        "monika.domain.ports.runtime_ports.create_llm_client",
         return_value=sec_client,
     ):
         uncal_res, uncal_v = await invoke_validator_with_optional_ensemble(
@@ -280,7 +282,7 @@ async def test_bug1_verifiers_noul_string_yes_no_and_ensemble(db_session) -> Non
         assert same_v_none is None and same_res_none is not None
 
     with patch(
-        "monika.application.analysis.validators._decision_validator_helpers.create_llm_client",
+        "monika.domain.ports.runtime_ports.create_llm_client",
         return_value=sec_client,
     ):
         sec_wins_res, sec_wins_v = await invoke_validator_with_optional_ensemble(
@@ -309,7 +311,7 @@ async def test_bug1_verifiers_noul_string_yes_no_and_ensemble(db_session) -> Non
         )
         # Wait: let's test explicit both-None using failing secondary mock:
     with patch(
-        "monika.application.analysis.validators._decision_validator_helpers.create_llm_client",
+        "monika.domain.ports.runtime_ports.create_llm_client",
         return_value=SimpleNamespace(model="opencode/jev-1.13-free", classify_json=AsyncMock(return_value=None)),
     ):
         both_none_res, both_none_v = await invoke_validator_with_optional_ensemble(
@@ -326,7 +328,7 @@ async def test_bug1_verifiers_noul_string_yes_no_and_ensemble(db_session) -> Non
         assert both_none_res is None and both_none_v is not None
 
     with patch(
-        "monika.application.analysis.validators._decision_validator_helpers.create_llm_client",
+        "monika.domain.ports.runtime_ports.create_llm_client",
         return_value=None,
     ):
         no_prob_res, no_prob_v = await invoke_validator_with_optional_ensemble(
@@ -411,7 +413,7 @@ async def test_bug1_adversarial_check_native_and_ensemble(db_session) -> None:
             ),
         ),
         patch(
-            "monika.application.analysis.validators._decision_validator_helpers.create_llm_client",
+            "monika.domain.ports.runtime_ports.create_llm_client",
             return_value=SimpleNamespace(
                 model="opencode/jev-1.13-free",
                 supports_native_decisions=True,
@@ -434,7 +436,7 @@ async def test_bug1_adversarial_check_native_and_ensemble(db_session) -> None:
             new=AsyncMock(side_effect=RuntimeError("adv primary fail")),
         ),
         patch(
-            "monika.application.analysis.validators._decision_validator_helpers.create_llm_client",
+            "monika.domain.ports.runtime_ports.create_llm_client",
             return_value=SimpleNamespace(
                 model="opencode/jev-1.13-free",
                 supports_native_decisions=True,
@@ -623,14 +625,16 @@ async def test_bug4_and_decision_provider_payload_fp(monkeypatch) -> None:
         RiskConfig(group_position_limits={"majors": True})
 
     # lookup.py line 335: split_provider_prefix returns provider + clean_name resolving in snap
+    from monika.infrastructure.providers.capability_resolution.lookup import (
+        ModelCatalogStore,
+        resolve_model_entry,
+    )
+
+    _, real_dec_spec = resolve_model_entry("gemini-decision-1", ModelCatalogStore.get_instance().get_snapshot())
     with (
         patch(
             "monika.infrastructure.providers.capability_resolution.lookup.resolve_model_entry",
-            side_effect=[("m", None), ("m", get_model_capabilities("gemini-decision-1"))],
-        ),
-        patch(
-            "monika.infrastructure.providers.capability_resolution.lookup._capabilities_from_spec",
-            return_value=caps,
+            side_effect=[("m", None), ("m", real_dec_spec)],
         ),
         patch(
             "monika.infrastructure.providers.capability_resolution.lookup.split_provider_prefix",
