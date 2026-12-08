@@ -1891,7 +1891,7 @@ async def test_fundamental_stage_agentic_injects_anchors_and_caps_turns_by_role(
 
     res = await stage.run(db_session)
     assert res == {"success": True, "brief_id": 464}
-    assert captured["max_tool_turns"] == 7
+    assert captured["max_tool_turns"] == 5
     user_msg = str(captured["user_message"])
     assert "[PRE-FETCHED DATA]" not in user_msg
     assert "[VERIFIED EMPIRICAL ANCHORS" in user_msg
