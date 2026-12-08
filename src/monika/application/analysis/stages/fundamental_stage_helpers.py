@@ -15,9 +15,10 @@ import json
 import logging
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Mapping, Optional
 
 import monika.core.primitives.clock as clock
+from monika.core.primitives.async_session_lock import session_lock_scope
 from monika.application.analysis.prefetch.stage1_prefetcher import (
     CORE_STAGE1_PREFETCH_TOOLS,
     Stage1DataBundler,
@@ -113,6 +114,110 @@ async def _classify_stage1_with_prompt(
         if state is not None:
             fallback_kwargs["state"] = state
         return await client.classify_json(**fallback_kwargs)
+
+
+def resolve_stage1_max_turns(
+    settings: Mapping[str, Any],
+    task_role: str,
+    *,
+    is_agentic: bool,
+    is_prefetch_healthy: bool,
+) -> int:
+    """Resolve Stage 1 max tool turns from llm.task_roles.<role>.max_tool_turns (SSOT)."""
+    llm_cfg = settings.get("llm") if isinstance(settings, Mapping) else None
+    task_roles = llm_cfg.get("task_roles") if isinstance(llm_cfg, Mapping) else None
+    role_cfg = task_roles.get(task_role) if isinstance(task_roles, Mapping) else None
+    raw_role_turns = role_cfg.get("max_tool_turns") if isinstance(role_cfg, Mapping) else None
+    role_turns = (
+        int(raw_role_turns)
+        if isinstance(raw_role_turns, int) and not isinstance(raw_role_turns, bool) and raw_role_turns > 0
+        else None
+    )
+    if is_agentic:
+        analysis_cfg = settings.get("analysis") if isinstance(settings, Mapping) else None
+        agentic_cfg = analysis_cfg.get("agentic") if isinstance(analysis_cfg, Mapping) else None
+        raw_agentic = agentic_cfg.get("max_turns", 30) if isinstance(agentic_cfg, Mapping) else 30
+        agentic_ceiling = (
+            int(raw_agentic)
+            if isinstance(raw_agentic, int) and not isinstance(raw_agentic, bool) and raw_agentic > 0
+            else 30
+        )
+        return min(agentic_ceiling, role_turns) if role_turns is not None else agentic_ceiling
+    if role_turns is not None:
+        return role_turns
+    return 8 if is_prefetch_healthy else 12
+
+
+def resolve_escalation_display_model(settings: Mapping[str, Any], analysis_cfg: Mapping[str, Any]) -> str:
+    """Return the actual escalation primary model configured on stage1_escalation role."""
+    llm_cfg = settings.get("llm") if isinstance(settings, Mapping) else None
+    task_roles = llm_cfg.get("task_roles") if isinstance(llm_cfg, Mapping) else None
+    esc_cfg = task_roles.get("stage1_escalation") if isinstance(task_roles, Mapping) else None
+    primary = esc_cfg.get("primary") if isinstance(esc_cfg, Mapping) else None
+    if isinstance(primary, str) and primary.strip():
+        return primary.strip()
+    fallback = analysis_cfg.get("fundamental_model_escalation", "") if isinstance(analysis_cfg, Mapping) else ""
+    return str(fallback or "")
+
+
+async def ensure_brief_attached_and_loaded(
+    session: Any,
+    brief: Any,
+    *,
+    data_port: Any = None,
+    brief_id: Optional[int] = None,
+) -> Any:
+    """Ensure an ORM FundamentalBrief is attached and non-expired before synchronous attribute reads."""
+    if brief is None:
+        return None
+    sa_state = getattr(brief, "_sa_instance_state", None)
+    if sa_state is None:
+        return brief
+
+    pk_val = brief_id
+    if pk_val is None:
+        identity = getattr(sa_state, "identity", None)
+        if isinstance(identity, tuple) and identity:
+            pk_val = identity[0]
+        else:
+            state_dict = getattr(sa_state, "dict", None)
+            if isinstance(state_dict, dict) and "id" in state_dict:
+                pk_val = state_dict["id"]
+
+    core_attrs = {"id", "structured_json", "confidence", "content_markdown"}
+    is_detached = bool(getattr(sa_state, "detached", False))
+    is_expired = bool(getattr(sa_state, "expired", False))
+    expired_attrs = set(getattr(sa_state, "expired_attributes", ()) or ())
+    unloaded_attrs = set(getattr(sa_state, "unloaded", ()) or ())
+    if not (is_detached or is_expired or bool(core_attrs & (expired_attrs | unloaded_attrs))):
+        return brief
+
+    if session is not None and not is_detached and callable(getattr(session, "refresh", None)):
+        try:
+            async with session_lock_scope(session):
+                await session.refresh(brief)
+            return brief
+        except Exception as ref_err:
+            logger.debug(f"Brief refresh skipped (falling back to re-fetch): {ref_err}")
+
+    if pk_val is not None and session is not None and callable(getattr(session, "get", None)):
+        try:
+            async with session_lock_scope(session):
+                reloaded = await session.get(type(brief), pk_val)
+            if reloaded is not None:
+                return reloaded
+        except Exception as get_err:
+            logger.debug(f"Brief session.get fallback skipped: {get_err}")
+
+    if data_port is not None and callable(getattr(data_port, "get_latest_fundamental_brief_entity", None)):
+        try:
+            latest = await data_port.get_latest_fundamental_brief_entity()
+            if latest is not None and (pk_val is None or getattr(latest, "id", None) == pk_val):
+                return latest
+        except Exception as port_err:
+            logger.debug(f"Brief data_port fallback skipped: {port_err}")
+
+    return brief
 
 
 # Muat system prompt melalui UnifiedSkillsRuntime, fallback jika gagal

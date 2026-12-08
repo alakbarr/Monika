@@ -72,8 +72,14 @@ class PostgresSpillSubsystem:
         if tokens <= self.spill_threshold:
             return output
 
-        # Protected decision tools are never spilled
-        if tool_name in ("submit_asset_analysis", "submit_fundamental_brief"):
+        # Protected decision and spill-reader tools are never spilled
+        if tool_name in (
+            "submit_asset_analysis",
+            "submit_fundamental_brief",
+            "retrieve_spilled_context",
+            "read_spilled_blob",
+            "get_spilled_context",
+        ):
             return output
 
         blob_id = f"spill_{uuid.uuid4().hex[:12]}"

@@ -85,7 +85,11 @@ _OPENCODE_MODEL_UNAVAILABLE_PATTERNS = re.compile(
     r"provider\.invalid-request.*model\s+is\s+unavailable",
     re.IGNORECASE,
 )
-_NOT_FOUND_PATTERNS = re.compile(r"\b404\b|model.?not.?found|does.?not.?exist|not_found_error", re.IGNORECASE)
+_NOT_FOUND_PATTERNS = re.compile(
+    r"\b404\b|model.?not.?found|does.?not.?exist|not_found_error|"
+    r"unknown\s+model(?:\s+id)?|invalid\s+model(?:\s+id)?|unsupported\s+model(?:\s+id)?",
+    re.IGNORECASE,
+)
 _OVERLOAD_PATTERNS = re.compile(
     r"overloaded|server_is_overloaded|\b503\b|\b529\b|service.?unavailable|capacity|"
     r"selected model is at capacity|model_at_capacity|high.?demand|spikes.?in.?demand|"

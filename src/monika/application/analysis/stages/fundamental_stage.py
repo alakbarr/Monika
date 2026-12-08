@@ -70,6 +70,7 @@ from monika.application.analysis.stages.fundamental_stage_helpers import (
     _compose,
     build_verified_empirical_anchors,
     logger,
+    resolve_stage1_max_turns,
 )
 
 
@@ -330,14 +331,11 @@ class FundamentalStage:
                 "- `get_crypto_context`: fetch crypto derivatives and funding rates.\n"
                 "You can execute these bundle tools in Turn 1, then immediately synthesize and call `submit_fundamental_brief`."
             )
-            agentic_max_turns = int(self.settings.get("analysis", {}).get("agentic", {}).get("max_turns", 30))
-            role_max_turns = (
-                self.settings.get("llm", {}).get("task_roles", {}).get("stage1_fundamental", {}).get("max_tool_turns")
-            )
-            stage1_max_turns = (
-                min(agentic_max_turns, max(5, role_max_turns + 2))
-                if isinstance(role_max_turns, int) and role_max_turns > 0
-                else agentic_max_turns
+            stage1_max_turns = resolve_stage1_max_turns(
+                self.settings,
+                "stage1_fundamental",
+                is_agentic=True,
+                is_prefetch_healthy=is_prefetch_healthy,
             )
         else:
             # Health-Aware Conditional Tool Pruning:
@@ -346,8 +344,12 @@ class FundamentalStage:
             pruned_tools = prune_stage1_tools(base_tools, prefetch_satisfied_tools)
             tools_to_use = minify_tool_definitions(pruned_tools)
 
-            # Turn budget: 8 turns when prefetch is complete (synthesis + validation handling), 12 turns if fallback tools required.
-            stage1_max_turns = 8 if is_prefetch_healthy else 12
+            stage1_max_turns = resolve_stage1_max_turns(
+                self.settings,
+                "stage1_fundamental",
+                is_agentic=False,
+                is_prefetch_healthy=is_prefetch_healthy,
+            )
 
         for attempt in range(max_retries):
             try:

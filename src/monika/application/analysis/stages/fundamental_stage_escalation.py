@@ -50,7 +50,10 @@ logger = logging.getLogger("TradingAgent.FundamentalStage")
 from monika.application.analysis.stages.fundamental_stage_helpers import (
     _classify_stage1_with_prompt,
     _compile_stage1_subrole_prompt,
+    ensure_brief_attached_and_loaded,
     logger,
+    resolve_escalation_display_model,
+    resolve_stage1_max_turns,
 )
 
 
@@ -87,6 +90,7 @@ async def _fundamental_stage_escalation__maybe_escalate_brief(
 ) -> tuple[Any, Dict[str, Any], bool]:
     # Logika Eskalasi: Panggil model lebih pintar jika confidence rendah
     escalation_model = analysis_cfg.get("fundamental_model_escalation", "")
+    escalation_display_model = resolve_escalation_display_model(self.settings, analysis_cfg)
     escalation_threshold = float(analysis_cfg.get("fundamental_escalation_threshold", 0.0))
 
     # Eskalasi aktif jika model dikonfigurasi
@@ -232,7 +236,7 @@ async def _fundamental_stage_escalation__maybe_escalate_brief(
             force_bypass_budget = bool(b_data_parsed.get("_data_quality_degraded"))
             if escalation_count >= escalation_limit and not force_bypass_budget:
                 logger.info(
-                    f"Escalation to {escalation_model} skipped: already escalated {escalation_count} times today. "
+                    f"Escalation to {escalation_display_model} skipped: already escalated {escalation_count} times today. "
                     f"Cost control limit is {escalation_limit}."
                 )
             else:
@@ -240,8 +244,9 @@ async def _fundamental_stage_escalation__maybe_escalate_brief(
                     logger.warning("Escalation budget exhausted TAPI brief degraded â€” bypass budget, tetap eskalasi.")
                 logger.warning(
                     f"Escalation Triggered! Reason: {escalation_trigger_reason}. "
-                    f"Escalating to {escalation_model} (checking budget first)."
+                    f"Escalating to {escalation_display_model} (checking budget first)."
                 )
+                pre_escalation_brief_id = getattr(brief, "id", None)
                 # Periksa sisa budget sebelum eskalasi
                 try:
                     is_paused = False
@@ -274,6 +279,22 @@ INSTRUCTIONS:
                     esc_system_prompt = _compile_stage1_subrole_prompt(
                         system_prompt, "stage1_escalation", escalation_client, self.settings
                     )
+                    stage1_esc_cfg = self.settings.get("llm", {}).get("task_roles", {}).get("stage1_escalation", {})
+                    raw_esc_turns = stage1_esc_cfg.get("max_tool_turns") if isinstance(stage1_esc_cfg, dict) else None
+                    has_esc_turns = (
+                        isinstance(raw_esc_turns, int) and not isinstance(raw_esc_turns, bool) and raw_esc_turns > 0
+                    )
+                    is_agentic_esc = bool(analysis_cfg.get("agentic", {}).get("enabled", False))
+                    escalation_max_turns = (
+                        resolve_stage1_max_turns(
+                            self.settings,
+                            "stage1_escalation",
+                            is_agentic=is_agentic_esc,
+                            is_prefetch_healthy=True,
+                        )
+                        if has_esc_turns
+                        else stage1_max_turns
+                    )
                     esc_result = await escalation_client.run_agent(
                         session=session,
                         system_prompt=esc_system_prompt,
@@ -281,6 +302,7 @@ INSTRUCTIONS:
                         tools=tools_to_use,
                         stage_name="fundamental",
                         prefetch_satisfied_tools=prefetch_satisfied_tools,
+                        max_tool_turns=escalation_max_turns,
                         task_role="stage1_escalation",
                         domain_profile="trading",
                     )
@@ -290,15 +312,15 @@ INSTRUCTIONS:
                             await data_port.get_latest_fundamental_brief_entity() if data_port is not None else None
                         )
 
-                        if esc_brief and esc_brief.id != brief.id:
+                        if esc_brief and getattr(esc_brief, "id", None) != pre_escalation_brief_id:
                             old_brief = brief
                             brief = esc_brief
                             result = esc_result
                             try:
-                                if data_port is not None and getattr(old_brief, "id", None) is not None:
-                                    await data_port.delete_fundamental_brief_by_id(old_brief.id)
+                                if data_port is not None and pre_escalation_brief_id is not None:
+                                    await data_port.delete_fundamental_brief_by_id(pre_escalation_brief_id)
                                 logger.info(
-                                    f"Cleaned up pre-escalation draft brief (id={old_brief.id}) in favor of authoritative escalated brief (id={brief.id})"
+                                    f"Cleaned up pre-escalation draft brief (id={pre_escalation_brief_id}) in favor of authoritative escalated brief (id={getattr(brief, 'id', None)})"
                                 )
                             except Exception as del_err:
                                 logger.debug(f"Pre-escalation draft brief cleanup error (non-fatal): {del_err}")
@@ -313,7 +335,9 @@ INSTRUCTIONS:
                                     or stage1_esc.get("fallback")
                                     or stage1_esc.get("primary")
                                 )
-                                esc_model_str = escalation_model if isinstance(escalation_model, str) else ""
+                                esc_model_str = (
+                                    escalation_display_model if isinstance(escalation_display_model, str) else ""
+                                )
                                 if cross_check_model and cross_check_model != esc_model_str:
                                     cross_client = create_client(cross_check_model, self.settings)
                                 else:
@@ -372,7 +396,7 @@ INSTRUCTIONS:
                                     ]
                                     if len(disagreements) >= 2:
                                         logger.warning(
-                                            f"[Stage1 Escalation] Cross-provider disagreement pada {disagreements} antara {escalation_model} dan {cross_check_model}. Confidence dibatasi."
+                                            f"[Stage1 Escalation] Cross-provider disagreement pada {disagreements} antara {escalation_display_model} dan {cross_check_model}. Confidence dibatasi."
                                         )
                                         brief.confidence = min(brief.confidence or 0.7, 0.65)
                                         b_data = json.loads(brief.structured_json) if brief.structured_json else {}
@@ -395,4 +419,7 @@ INSTRUCTIONS:
                 except Exception as e:
                     logger.warning(f"Escalation execution failed: {e}")
                     elapsed = (clock.now() - start_time).total_seconds()
+                brief = await ensure_brief_attached_and_loaded(
+                    session, brief, data_port=data_port, brief_id=pre_escalation_brief_id
+                )
     return brief, result, escalated

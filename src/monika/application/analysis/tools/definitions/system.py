@@ -158,14 +158,15 @@ EXECUTE_ANALYSIS_CODE = _tool(
 RETRIEVE_SPILLED_CONTEXT = _tool(
     name="retrieve_spilled_context",
     description=(
-        "Retrieve spilled tool observations or large context blobs from PostgreSQL or disk caches by blob_id or file_path. "
-        "Supports pagination via offset/max_chars, line pagination via line_offset/line_limit (or limit), "
-        "or search via grep_pattern."
+        "Retrieve spilled tool observations or large context blobs from PostgreSQL or disk caches. "
+        "Pass `blob_id` (from `_spill_ref`, e.g. 'spill_1234abcd' or 'db://spill/spill_1234abcd') or `file_path` "
+        "to paginate via offset/max_chars or line_offset/line_limit, or pass `grep_pattern` (with or without `blob_id` "
+        "to search across active session spilled blobs)."
     ),
     properties={
         "blob_id": {
             "type": "string",
-            "description": "The blob pointer, identifier, or file path (e.g. 'spill_1234abcd', 'db://spill/spill_1234abcd', or 'data/tool_spill/foo.json').",
+            "description": "The blob pointer, identifier, or file path (from `_spill_ref`, e.g. 'spill_1234abcd', 'db://spill/spill_1234abcd', or 'data/tool_spill/foo.json'). Optional if `grep_pattern` is provided.",
         },
         "file_path": {
             "type": "string",
@@ -193,7 +194,7 @@ RETRIEVE_SPILLED_CONTEXT = _tool(
         },
         "grep_pattern": {
             "type": "string",
-            "description": "Optional regex or substring pattern to search lines within the spilled content with surrounding context.",
+            "description": "Optional regex or substring pattern to search lines within the spilled content (searches across active session blobs if blob_id is omitted).",
         },
         "line_offset": {
             "type": "integer",

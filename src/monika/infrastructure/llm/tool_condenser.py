@@ -30,6 +30,11 @@ from monika.infrastructure.llm.spill_subsystem import PostgresSpillSubsystem
 logger = logging.getLogger("TradingAgent.ToolCondenser")
 
 
+def _format_spill_retrieval_hint(spill_pointer: str) -> str:
+    clean_id = spill_pointer.replace("db://spill/", "").strip()
+    return f"Call retrieve_spilled_context(blob_id='{clean_id}', grep_pattern='...') to inspect full payload."
+
+
 class ToolObservationCondenser:
     """
     Condenses bulky tool execution outputs while maintaining 100% financial fidelity.
@@ -39,6 +44,9 @@ class ToolObservationCondenser:
     IMMUTABLE_TOOLS = {
         "submit_asset_analysis",
         "submit_fundamental_brief",
+        "retrieve_spilled_context",
+        "read_spilled_blob",
+        "get_spilled_context",
         "calculate_position_size",
         "propose_action",
         "get_central_bank_expectations",
@@ -172,10 +180,11 @@ class ToolObservationCondenser:
                 data = json.loads(res_str)
                 if isinstance(data, dict):
                     data["_spill_ref"] = spill_pointer
+                    data["_spill_retrieval_hint"] = _format_spill_retrieval_hint(spill_pointer)
                     return json.dumps(data)
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
-            res_str += f"\n[Full payload preserved at {spill_pointer}]"
+            res_str += f"\n[Full payload preserved at {spill_pointer}. {_format_spill_retrieval_hint(spill_pointer)}]"
         return res_str
 
     def _condense_ohlcv(self, data: Any, symbol: Optional[str] = None, spill_pointer: str = "") -> str:
@@ -221,6 +230,7 @@ class ToolObservationCondenser:
             }
             if spill_pointer:
                 condensed["_spill_ref"] = spill_pointer
+                condensed["_spill_retrieval_hint"] = _format_spill_retrieval_hint(spill_pointer)
             return json.dumps(condensed)
         elif isinstance(data, dict):
             condensed = dict(data)
@@ -237,6 +247,7 @@ class ToolObservationCondenser:
                     condensed[f"{z_key}_mitigated_count"] = mit_count
             if spill_pointer:
                 condensed["_spill_ref"] = spill_pointer
+                condensed["_spill_retrieval_hint"] = _format_spill_retrieval_hint(spill_pointer)
             return json.dumps(condensed)
         return json.dumps(data)
 
@@ -276,6 +287,7 @@ class ToolObservationCondenser:
                     payload["_condensed_note"] = f"Trimmed {list_key} to top 6 items (200 chars each)."
                     if spill_pointer:
                         payload["_spill_ref"] = spill_pointer
+                        payload["_spill_retrieval_hint"] = _format_spill_retrieval_hint(spill_pointer)
                     out_items_json = json.dumps(payload, default=str)
                     if len(out_items_json) < raw_json_len:
                         return out_items_json
@@ -294,6 +306,7 @@ class ToolObservationCondenser:
                 payload["_condensed_note"] = f"Condensed '{text_key}' narrative to ~{budget_tokens} tokens."
                 if spill_pointer:
                     payload["_spill_ref"] = spill_pointer
+                    payload["_spill_retrieval_hint"] = _format_spill_retrieval_hint(spill_pointer)
                 return json.dumps(payload, default=str)
 
         raw_str = json.dumps(data, default=str)
@@ -302,5 +315,5 @@ class ToolObservationCondenser:
         if len(trimmed) > char_cap:
             trimmed = f"{trimmed[:char_cap]}... [condensed]"
         if spill_pointer:
-            return f"{trimmed}\n[_spill_ref: {spill_pointer}]"
+            return f"{trimmed}\n[_spill_ref: {spill_pointer}]\n[{_format_spill_retrieval_hint(spill_pointer)}]"
         return trimmed

@@ -286,8 +286,16 @@ def resolve_wrapup_turn_overrides(
     step_timeout: float,
     touched_snapshots: dict[int, tuple[Any, dict[str, Any]]],
 ) -> tuple[Optional[list[dict[str, Any]]], float]:
-    """Tighten tools, step timeout, and extreme thinking effort once wall-clock wrap-up is active."""
-    if wall_clock_mgr is None or not wall_clock_mgr._wrapup_injected or stage_name in ("offline", "test"):
+    """Tighten tools, step timeout, and extreme thinking effort on wrap-up or final mandatory turn."""
+    if stage_name in ("offline", "test"):
+        return None, step_timeout
+    wall_clock_wrapup = bool(wall_clock_mgr is not None and wall_clock_mgr._wrapup_injected)
+    eff_max = getattr(ctx, "effective_max_turns", 0)
+    cur_turns = getattr(ctx, "turns", 0)
+    final_turn_wrapup = bool(
+        isinstance(eff_max, int) and eff_max >= 2 and isinstance(cur_turns, int) and cur_turns >= eff_max
+    )
+    if not wall_clock_wrapup and not final_turn_wrapup:
         return None, step_timeout
 
     mandatory_tool = harness.get_mandatory_tool_for_stage(stage_name)
@@ -300,8 +308,13 @@ def resolve_wrapup_turn_overrides(
         return None, step_timeout
 
     wrapup_tools = [t for t in ctx.active_tools if harness._schema_tool_name(t) == mandatory_tool]
-    remaining = max(0.0, wall_clock_mgr.remaining_seconds)
-    capped_timeout = min(step_timeout, min(180.0, max(60.0, remaining + 30.0)))
+    if wall_clock_wrapup and wall_clock_mgr is not None:
+        remaining = max(0.0, wall_clock_mgr.remaining_seconds)
+        capped_timeout = min(step_timeout, min(180.0, max(60.0, remaining + 30.0)))
+    else:
+        capped_timeout = step_timeout
+    if final_turn_wrapup and wrapup_tools and getattr(harness, "_next_turn_tool_choice", None) is None:
+        harness._next_turn_tool_choice = {"type": "function", "function": {"name": str(mandatory_tool)}}
 
     client = harness.llm_client
     current_lvl = getattr(client, "thinking_level", None) if client is not None else None
@@ -323,3 +336,84 @@ def resolve_wrapup_turn_overrides(
             client.resolved_thinking_level = "medium"
 
     return (wrapup_tools or None), capped_timeout
+
+
+def is_transient_llm_error(exc: Optional[Exception]) -> bool:
+    """Determine if an LLM or network error is transient and eligible for in-step retry."""
+    if exc is None:
+        return False
+    if getattr(exc, "all_keys_exhausted", False):
+        return False
+    msg = str(exc).lower()
+    permanent_signals = (
+        "unknown model",
+        "model not found",
+        "model_not_found",
+        "invalid model",
+        "unsupported model",
+        "does not exist",
+        "not entitled",
+        "permission denied",
+    )
+    if any(sig in msg for sig in permanent_signals):
+        return False
+    status_code = getattr(exc, "status_code", None)
+    if status_code in (429, 500, 502, 503, 504, 529):
+        return True
+    transient_signals = (
+        "rate limit",
+        "429",
+        "too many requests",
+        "overloaded",
+        "500",
+        "502",
+        "503",
+        "504",
+        "529",
+        "bad gateway",
+        "gateway timeout",
+        "service unavailable",
+        "connection reset",
+        "connection error",
+        "timeout",
+        "timed out",
+        "temporary failure",
+    )
+    return any(sig in msg for sig in transient_signals)
+
+
+def is_billing_llm_error(exc: Optional[Exception]) -> bool:
+    """Determine if an error is a non-retryable billing/quota failure."""
+    if exc is None:
+        return False
+    if getattr(exc, "all_keys_exhausted", False) or getattr(exc, "status_code", None) == 429:
+        return False
+    if getattr(exc, "status_code", None) == 402:
+        return True
+    msg = str(exc).lower()
+    return any(
+        k in msg
+        for k in (
+            "402",
+            "billing",
+            "insufficient credits",
+            "credit balance",
+            "insufficient_quota",
+            "quota exceeded",
+        )
+    )
+
+
+def resolve_turn_stall_timeout(
+    settings: Optional[dict[str, Any]],
+    *,
+    base_thinking_level: str,
+    is_free_tier: bool,
+) -> float:
+    """Compute liveness stall timeout factoring in extreme thinking and free-tier TTFT."""
+    configured_stall = float((settings or {}).get("turn_stall_timeout_seconds", 60.0))
+    if base_thinking_level in ("high", "xhigh", "max", "extended"):
+        return max(configured_stall, 300.0)
+    if is_free_tier:
+        return max(configured_stall, 120.0)
+    return configured_stall

@@ -7,6 +7,8 @@ from PostgreSQL context_spill_blobs or disk spill cache on demand.
 import asyncio
 import logging
 import os
+import re
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -57,7 +59,7 @@ class RetrieveSpilledContextInput(BaseModel):
     max_chars: int = Field(4000, ge=100, le=15000, description="Maximum number of characters to retrieve in one call.")
     grep_pattern: Optional[str] = Field(
         default=None,
-        description="Optional regex or substring pattern to search lines within the spilled content.",
+        description="Optional regex or substring pattern to search lines within the spilled content (or across active session blobs when blob_id is omitted).",
     )
     line_offset: Optional[int] = Field(
         default=None,
@@ -88,8 +90,9 @@ class RetrieveSpilledContextInput(BaseModel):
                 or data.get("storage_key")
                 or data.get("full_output_file")
             )
-            if not raw_id:
-                raise ValueError("Either 'blob_id', 'storage_key', or 'file_path' must be provided.")
+            raw_grep = str(data.get("grep_pattern") or "").strip()
+            if not raw_id and not raw_grep:
+                raise ValueError("Either 'blob_id', 'storage_key', 'file_path', or 'grep_pattern' must be provided.")
             if "limit" in data and data.get("limit") is not None:
                 try:
                     lim = int(data["limit"])
@@ -102,45 +105,30 @@ class RetrieveSpilledContextInput(BaseModel):
         return data
 
 
-async def handle_retrieve_spilled_context(
-    args: Dict[str, Any], session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs: Any
-) -> Dict[str, Any]:
-    """
-    Retrieves spilled content from PostgreSQL or disk spill caches.
-    """
-    raw_blob_id = str(
-        args.get("blob_id")
-        or args.get("file_path")
-        or args.get("filepath")
-        or args.get("path")
-        or args.get("storage_key")
-        or args.get("full_output_file")
-        or ""
-    ).strip()
-    if not raw_blob_id:
-        return {"error": "Missing required argument 'blob_id'"}
+def _spill_search_dirs() -> List[Path]:
+    from monika.core.paths import DATA_DIR
 
-    clean_id = raw_blob_id.replace("db://spill/", "").strip()
-    offset = max(0, int(args.get("offset", 0) or 0))
-    max_chars = min(15000, max(100, int(args.get("max_chars", 4000) or 4000)))
-    grep_pattern = args.get("grep_pattern")
-    line_offset = args.get("line_offset")
-    line_limit = args.get("line_limit")
-    if line_limit is None and "limit" in args and args.get("limit") is not None:
-        try:
-            lim = int(args["limit"])
-            if lim <= 500:
-                line_limit = lim
-            else:
-                max_chars = min(15000, max(100, lim))
-        except ValueError, TypeError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+    return [
+        DATA_DIR / "spill",
+        DATA_DIR / "cache" / "spillover",
+        DATA_DIR / "tool_spill",
+        DATA_DIR / "tool_results",
+        Path("data/spill"),
+        Path("data/cache/spillover"),
+        Path("data/tool_spill"),
+        Path("data/tool_results"),
+    ]
 
+
+async def _load_spilled_content(
+    clean_id: str,
+    *,
+    effective_session: Optional[Any],
+) -> tuple[Optional[str], str]:
+    """Load spilled content by ID or path from PostgreSQL first, then disk spill caches."""
     content: Optional[str] = None
     source = "unknown"
 
-    # 1. Check PostgreSQL context_spill_blobs
-    effective_session = session or getattr(executor, "session", None)
     if effective_session is not None:
         try:
             content = await _store().get_spilled_blob_payload(tx=effective_session, blob_id=clean_id)
@@ -149,21 +137,7 @@ async def handle_retrieve_spilled_context(
         except Exception as db_err:
             logger.debug(f"[SpillReader] PostgreSQL lookup failed for {clean_id}: {db_err}")
 
-    # 2. If not found in DB, check disk cache
     if content is None:
-        from monika.core.paths import DATA_DIR
-
-        possible_dirs = [
-            DATA_DIR / "spill",
-            DATA_DIR / "cache" / "spillover",
-            DATA_DIR / "tool_spill",
-            DATA_DIR / "tool_results",
-            Path("data/spill"),
-            Path("data/cache/spillover"),
-            Path("data/tool_spill"),
-            Path("data/tool_results"),
-        ]
-
         name_id = os.path.basename(clean_id)
         stem_id = os.path.splitext(name_id)[0]
         p_obj = Path(clean_id)
@@ -176,11 +150,12 @@ async def handle_retrieve_spilled_context(
                 logger.debug(f"[SpillReader] Direct disk read failed for {p_obj}: {disk_err}")
 
         if content is None:
-            for pdir in possible_dirs:
+            for pdir in _spill_search_dirs():
                 if not pdir.exists():
                     continue
-                # Try exact match or file containing blob_id / stem
                 for f in pdir.iterdir():
+                    if not f.is_file():
+                        continue
                     if (
                         clean_id in f.name
                         or name_id in f.name
@@ -198,6 +173,188 @@ async def handle_retrieve_spilled_context(
                 if content is not None:
                     break
 
+    return content, source
+
+
+def _compile_grep_regex(pattern_str: str) -> re.Pattern[str]:
+    try:
+        return re.compile(pattern_str, re.IGNORECASE)
+    except re.error:
+        return re.compile(re.escape(pattern_str), re.IGNORECASE)
+
+
+def _grep_content_lines(content: str, regex: re.Pattern[str]) -> tuple[str, int, int]:
+    all_lines = content.splitlines()
+    matching_line_indices = [i for i, line in enumerate(all_lines) if regex.search(line)]
+    if not matching_line_indices:
+        return "", 0, len(all_lines)
+
+    included_lines: Dict[int, str] = {}
+    for idx in matching_line_indices:
+        start_i = max(0, idx - 2)
+        end_i = min(len(all_lines), idx + 3)
+        for ci in range(start_i, end_i):
+            included_lines[ci] = all_lines[ci]
+
+    formatted_blocks: List[str] = []
+    for line_idx in sorted(included_lines.keys()):
+        marker = ">" if line_idx in matching_line_indices else " "
+        formatted_blocks.append(f"{marker} {line_idx + 1:5d} | {included_lines[line_idx]}")
+
+    return "\n".join(formatted_blocks), len(matching_line_indices), len(all_lines)
+
+
+def _collect_session_spill_candidates(executor: Optional[Any], *, max_candidates: int = 5) -> List[Dict[str, str]]:
+    """Collect known spilled blobs from the active executor, falling back to recent disk spill files."""
+    list_fn = getattr(executor, "list_spilled_blobs", None) if executor is not None else None
+    if callable(list_fn):
+        recorded = list_fn()
+        if isinstance(recorded, list) and recorded:
+            return [dict(item) for item in recorded[:max_candidates] if isinstance(item, dict) and item.get("blob_id")]
+
+    recent_files: List[tuple[float, str]] = []
+    cutoff = time.time() - 900.0
+    from monika.core.paths import DATA_DIR
+
+    for pdir in (DATA_DIR / "tool_spill", DATA_DIR / "cache" / "spillover", DATA_DIR / "spill"):
+        if not pdir.exists():
+            continue
+        for f in pdir.iterdir():
+            if not f.is_file():
+                continue
+            try:
+                mtime = f.stat().st_mtime
+                if mtime >= cutoff:
+                    recent_files.append((mtime, str(f)))
+            except OSError:
+                continue
+    recent_files.sort(key=lambda item: item[0], reverse=True)
+    return [{"blob_id": path_str, "tool_name": ""} for _, path_str in recent_files[:max_candidates]]
+
+
+async def _grep_across_session_blobs(
+    *,
+    pattern_str: str,
+    max_chars: int,
+    effective_session: Optional[Any],
+    executor: Optional[Any],
+) -> Dict[str, Any]:
+    candidates = _collect_session_spill_candidates(executor)
+    if not candidates:
+        return {
+            "success": False,
+            "grep_pattern": pattern_str,
+            "searched_blobs": [],
+            "available_blob_ids": [],
+            "error": (
+                "No spilled blobs are available in the current session to search. "
+                "Call the specific macro/market tool directly if you need a metric."
+            ),
+        }
+
+    regex = _compile_grep_regex(pattern_str)
+    searched_blobs: List[str] = []
+    matched_blobs: List[str] = []
+    total_matches = 0
+    sections: List[str] = []
+    used_chars = 0
+
+    for cand in candidates:
+        cand_id = str(cand.get("blob_id") or "").replace("db://spill/", "").strip()
+        if not cand_id:
+            continue
+        tool_label = str(cand.get("tool_name") or "").strip()
+        content, _ = await _load_spilled_content(cand_id, effective_session=effective_session)
+        if content is None:
+            continue
+        searched_blobs.append(cand_id)
+        matched_text, match_count, _ = _grep_content_lines(content, regex)
+        if match_count > 0:
+            matched_blobs.append(cand_id)
+            total_matches += match_count
+            header = f"=== [{cand_id}{f' | {tool_label}' if tool_label else ''}] ({match_count} matches) ==="
+            block = f"{header}\n{matched_text}"
+            if used_chars < max_chars:
+                remaining = max_chars - used_chars
+                sections.append(block[:remaining])
+                used_chars += len(block[:remaining]) + 2
+
+    if not searched_blobs:
+        return {
+            "success": False,
+            "grep_pattern": pattern_str,
+            "searched_blobs": [],
+            "available_blob_ids": candidates,
+            "error": "No readable spilled blobs were found in database or disk caches for this session.",
+        }
+
+    res: Dict[str, Any] = {
+        "success": True,
+        "grep_pattern": pattern_str,
+        "searched_blobs": searched_blobs,
+        "matched_blobs": matched_blobs,
+        "match_count": total_matches,
+        "content": "\n\n".join(sections),
+    }
+    if total_matches == 0:
+        res["note"] = (
+            f"Pattern '{pattern_str}' was not found in {len(searched_blobs)} spilled blob(s). "
+            "Use dedicated metric tools (e.g. get_macro_rates, get_treasury_yields) or pass a specific blob_id."
+        )
+    return res
+
+
+async def handle_retrieve_spilled_context(
+    args: Dict[str, Any], session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs: Any
+) -> Dict[str, Any]:
+    """
+    Retrieves spilled content from PostgreSQL or disk spill caches.
+    """
+    raw_blob_id = str(
+        args.get("blob_id")
+        or args.get("file_path")
+        or args.get("filepath")
+        or args.get("path")
+        or args.get("storage_key")
+        or args.get("full_output_file")
+        or ""
+    ).strip()
+    grep_pattern = args.get("grep_pattern")
+    max_chars = min(15000, max(100, int(args.get("max_chars", 4000) or 4000)))
+    effective_session = session or getattr(executor, "session", None)
+
+    if not raw_blob_id:
+        if grep_pattern and str(grep_pattern).strip():
+            return await _grep_across_session_blobs(
+                pattern_str=str(grep_pattern).strip(),
+                max_chars=max_chars,
+                effective_session=effective_session,
+                executor=executor,
+            )
+        list_fn = getattr(executor, "list_spilled_blobs", None) if executor is not None else None
+        avail = list_fn() if callable(list_fn) else []
+        return {
+            "success": False,
+            "error": "Missing required argument 'blob_id' (or provide 'grep_pattern' to search active spilled blobs).",
+            "available_blob_ids": avail,
+        }
+
+    clean_id = raw_blob_id.replace("db://spill/", "").strip()
+    offset = max(0, int(args.get("offset", 0) or 0))
+    line_offset = args.get("line_offset")
+    line_limit = args.get("line_limit")
+    if line_limit is None and "limit" in args and args.get("limit") is not None:
+        try:
+            lim = int(args["limit"])
+            if lim <= 500:
+                line_limit = lim
+            else:
+                max_chars = min(15000, max(100, lim))
+        except ValueError, TypeError:
+            logging.getLogger("monika.suppressed").debug("suppressed")
+
+    content, source = await _load_spilled_content(clean_id, effective_session=effective_session)
+
     if content is None:
         return {
             "success": False,
@@ -205,43 +362,20 @@ async def handle_retrieve_spilled_context(
             "error": f"Spilled context '{clean_id}' not found in database or disk caches.",
         }
 
-    # Grep filtering
     if grep_pattern:
-        import re
-
         pattern_str = str(grep_pattern)
-        try:
-            regex = re.compile(pattern_str, re.IGNORECASE)
-        except re.error:
-            regex = re.compile(re.escape(pattern_str), re.IGNORECASE)
-
-        all_lines = content.splitlines()
-        matching_line_indices = [i for i, line in enumerate(all_lines) if regex.search(line)]
-
-        included_lines: Dict[int, str] = {}
-        for idx in matching_line_indices:
-            start_i = max(0, idx - 2)
-            end_i = min(len(all_lines), idx + 3)
-            for ci in range(start_i, end_i):
-                included_lines[ci] = all_lines[ci]
-
-        formatted_blocks: List[str] = []
-        for line_idx in sorted(included_lines.keys()):
-            marker = ">" if line_idx in matching_line_indices else " "
-            formatted_blocks.append(f"{marker} {line_idx + 1:5d} | {included_lines[line_idx]}")
-
-        res_text = "\n".join(formatted_blocks)
+        regex = _compile_grep_regex(pattern_str)
+        res_text, match_count, total_lines = _grep_content_lines(content, regex)
         return {
             "success": True,
             "blob_id": clean_id,
             "source": source,
             "grep_pattern": pattern_str,
-            "match_count": len(matching_line_indices),
-            "total_lines": len(all_lines),
+            "match_count": match_count,
+            "total_lines": total_lines,
             "content": res_text,
         }
 
-    # Line pagination
     if line_offset is not None or line_limit is not None:
         l_offset = max(0, int(line_offset or 0))
         l_limit = min(500, max(1, int(line_limit or 100)))
@@ -265,7 +399,6 @@ async def handle_retrieve_spilled_context(
             "content": res_text,
         }
 
-    # Default character slicing
     total_len = len(content)
     slice_data = content[offset : offset + max_chars]
     has_more = (offset + len(slice_data)) < total_len

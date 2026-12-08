@@ -698,6 +698,7 @@ class ScraperRunner:
                 except Exception as e:
                     self._consecutive_failures[rss_name] = self._consecutive_failures.get(rss_name, 0) + 1
                     count = self._consecutive_failures[rss_name]
+                    is_antibot = bool(getattr(e, "is_antibot_challenge", False))
                     is_rate_limited = (
                         bool(getattr(e, "is_rate_limited", False)) or type(e).__name__ == "ScraperRateLimitError"
                     )
@@ -706,14 +707,24 @@ class ScraperRunner:
                         is_rate_limited=is_rate_limited,
                         alert_threshold=self.failure_alert_threshold,
                     )
+                    if is_antibot:
+                        cd_hours = max(cd_hours, 12.0)
                     cooldown_note = ""
                     if cd_hours > 0.0:
                         self._rss_cooldown_until[rss_name] = datetime.now(timezone.utc) + _dt.timedelta(hours=cd_hours)
-                        cooldown_note = f" [cooldown {cd_hours:.0f}h]"
+                        cooldown_note = (
+                            f" [anti-bot checkpoint; cooldown {cd_hours:.0f}h]"
+                            if is_antibot
+                            else f" [cooldown {cd_hours:.0f}h]"
+                        )
                     err_msg = str(e) if str(e) else type(e).__name__
-                    log_fn = logger.error if count >= self.failure_alert_threshold else logger.warning
+                    log_fn = (
+                        logger.warning
+                        if is_antibot
+                        else (logger.error if count >= self.failure_alert_threshold else logger.warning)
+                    )
                     log_fn(f"RSS {name} failed (consecutive: {count}){cooldown_note}: {err_msg}")
-                    if count == self.failure_alert_threshold:
+                    if count == self.failure_alert_threshold and not is_antibot:
                         await self._send_rss_warning(
                             f"[PERINGATAN] <b>RSS Scraper Alert</b>\n"
                             f"RSS <code>{name}</code> failed {count} times consecutively.\n"

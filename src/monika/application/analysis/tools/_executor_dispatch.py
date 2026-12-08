@@ -12,8 +12,10 @@ import asyncio
 import inspect
 import json
 import logging
+import re
 from typing import TYPE_CHECKING, Any, Optional
 
+from monika.application.analysis.tools._registry_schema_views import ToolArgumentValidationError
 from monika.core.primitives.async_session_lock import get_session_lock, safe_locked_rollback, session_lock_scope
 
 if TYPE_CHECKING:
@@ -448,6 +450,40 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
         "unknown protocol state",
     )
 
+    def _is_db_or_session_exception(exc: BaseException) -> bool:
+        if executor.session is not None and getattr(executor.session, "is_active", True) is False:
+            return True
+        mod = (type(exc).__module__ or "").lower()
+        if mod.startswith(("sqlalchemy", "asyncpg", "psycopg", "sqlite3", "aiosqlite")):
+            return True
+        err_lower = str(exc).lower()
+        return any(term in err_lower for term in _DB_ERROR_TERMS) or any(
+            term in err_lower for term in _CONCURRENCY_ERROR_TERMS
+        )
+
+    def _record_spill_from_payload(payload: Any) -> None:
+        record_fn = getattr(executor, "record_spilled_blob", None)
+        if not callable(record_fn) or payload is None:
+            return
+        found_id = ""
+        if isinstance(payload, dict):
+            for key in ("blob_id", "full_output_file", "file_path", "_spill_ref"):
+                val = payload.get(key)
+                if isinstance(val, str) and val.strip():
+                    found_id = val.strip()
+                    break
+        if not found_id:
+            text_repr = payload if isinstance(payload, str) else json.dumps(payload, default=str)
+            m_db = re.search(r"db://spill/([a-zA-Z0-9_]+)", text_repr)
+            if m_db:
+                found_id = m_db.group(1)
+            else:
+                m_ref = re.search(r"_spill_ref:\s*([^\s\]]+)", text_repr)
+                if m_ref:
+                    found_id = m_ref.group(1)
+        if found_id:
+            record_fn(found_id, tool_name=normalized_name)
+
     async def _safe_session_rollback() -> None:
         await safe_locked_rollback(executor.session, fallback_lock=session_lock, log=logger)
 
@@ -479,12 +515,28 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
             if not is_standalone_non_db or force_session_lock:
                 await _safe_session_rollback()
             raise
+        except ToolArgumentValidationError as val_err:
+            logger.warning(f"Tool {normalized_name} validation error: {val_err}")
+            val_err_payload: dict[str, Any] = {
+                "success": False,
+                "error": str(val_err),
+                "tool": normalized_name,
+                "error_type": "ValidationError",
+                "validation_error": True,
+            }
+            if normalized_name == "retrieve_spilled_context":
+                list_fn = getattr(executor, "list_spilled_blobs", None)
+                if callable(list_fn):
+                    val_err_payload["available_blob_ids"] = list_fn()
+            return val_err_payload, False
         except Exception as e:
             err_text = str(e).lower()
             is_concurrency_error = any(term in err_text for term in _CONCURRENCY_ERROR_TERMS) or any(
                 term in err_text for term in _ABORTED_TX_TERMS
             )
-            if not is_standalone_non_db or force_session_lock or is_concurrency_error:
+            if (not is_standalone_non_db or force_session_lock or is_concurrency_error) and _is_db_or_session_exception(
+                e
+            ):
                 await _safe_session_rollback()
             if is_concurrency_error and db_attempt < max_db_attempts - 1:
                 logger.warning(
@@ -534,6 +586,22 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
             except Exception as ce:
                 logger.debug(f"Tool cache save non-fatal exception: {ce}")
 
+        if executor.deduplicator and result is not None and not is_force_refresh:
+            try:
+                res_text = json.dumps(result, default=str) if isinstance(result, (dict, list)) else str(result)
+                dedup_notice = executor.deduplicator.check_and_record(
+                    normalized_name, tool_input if isinstance(tool_input, dict) else {}, res_text
+                )
+                if dedup_notice:
+                    logger.info(
+                        f"[{executor.symbol or 'global'}][ToolExecutor] Tool '{normalized_name}' returned duplicate data — deduplicating response."
+                    )
+                    return {"status": "success", "tool": normalized_name, "message": dedup_notice}
+            except Exception as d_err:
+                logger.debug(f"Data deduplicator check non-fatal error: {d_err}")
+
+        _record_spill_from_payload(result)
+
         if normalized_name not in ("submit_asset_analysis", "submit_fundamental_brief") and isinstance(
             result, (dict, list)
         ):
@@ -553,22 +621,9 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
                         result = condensed_str
                 else:
                     result = condensed_str
+                _record_spill_from_payload(result)
             except Exception as cond_err:
                 logger.debug(f"Tool observation condenser non-fatal error: {cond_err}")
-
-        if executor.deduplicator and result is not None and not is_force_refresh:
-            try:
-                res_text = json.dumps(result, default=str) if isinstance(result, (dict, list)) else str(result)
-                dedup_notice = executor.deduplicator.check_and_record(
-                    normalized_name, tool_input if isinstance(tool_input, dict) else {}, res_text
-                )
-                if dedup_notice:
-                    logger.info(
-                        f"[{executor.symbol or 'global'}][ToolExecutor] Tool '{normalized_name}' returned duplicate data — deduplicating response."
-                    )
-                    return {"status": "success", "tool": normalized_name, "message": dedup_notice}
-            except Exception as d_err:
-                logger.debug(f"Data deduplicator check non-fatal error: {d_err}")
 
         logger.debug(f"Tool {normalized_name} executed successfully")
         return result

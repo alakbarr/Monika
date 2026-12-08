@@ -148,6 +148,19 @@ def resolve_model_with_effort(model: str, body: dict[str, Any] | None = None) ->
             break
 
     clean = re.sub(r"^(claude-(?:opus|sonnet)-5)\.5\b", r"\1-5", clean, flags=re.IGNORECASE)
+    try:
+        from monika.core.models.resolver import resolve_wire_model
+        from monika.core.models.store import ModelCatalogStore
+
+        snap = ModelCatalogStore.get_instance().get_snapshot()
+        wired = resolve_wire_model("antigravity", clean, snap)
+        if wired:
+            clean = wired
+    except Exception:
+        logging.getLogger("monika.suppressed").debug("suppressed")
+
+    if clean.lower().endswith("-antigravity"):
+        clean = clean[: -len("-antigravity")]
     lower = clean.lower()
 
     if lower in ("gemini-pro-orchestrator-g1-pro", "gemini-pro-orchestrator-neon"):
@@ -162,6 +175,8 @@ def resolve_model_with_effort(model: str, body: dict[str, Any] | None = None) ->
             embedded_effort = suffix[1:]
             base_name = lower[: -len(suffix)]
             break
+    if base_name.endswith("-antigravity"):
+        base_name = base_name[: -len("-antigravity")]
 
     requested_effort = payload.get("reasoning_effort") or payload.get("effort")
     if not requested_effort and isinstance(payload.get("thinking"), dict):
@@ -489,6 +504,17 @@ def map_acp_rpc_error(err_obj: Any, model_id: str | None = None) -> tuple[Bridge
             BridgeUpstreamError(
                 504,
                 "504 gateway timeout: Antigravity ACP execution deadline exceeded",
+                model_family=family,
+                rpc_code=rpc_code,
+            ),
+            False,
+            False,
+        )
+    if any(tok in lower for tok in ("unknown model", "model not found", "invalid model", "unsupported model")):
+        return (
+            BridgeUpstreamError(
+                404,
+                f"404 model not found: Antigravity ACP upstream error: {msg}",
                 model_family=family,
                 rpc_code=rpc_code,
             ),

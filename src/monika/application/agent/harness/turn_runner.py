@@ -30,6 +30,9 @@ from monika.application.agent.harness.tool_dispatch_coordinator import ToolDispa
 from monika.application.agent.harness.turn_budget import (
     WallClockBudgetManager,
     apply_sandbox_tool_block_retry_guidance,
+    is_billing_llm_error,
+    is_transient_llm_error,
+    resolve_turn_stall_timeout,
     resolve_wrapup_turn_overrides,
 )
 from monika.application.agent.harness.turn_liveness import TurnLivenessWatchdog
@@ -48,56 +51,12 @@ class TurnRunner:
     @staticmethod
     def is_transient_error(exc: Exception) -> bool:
         """Determine if an LLM or network error is transient and eligible for in-step retry."""
-        if exc is None:
-            return False
-        if getattr(exc, "all_keys_exhausted", False):
-            return False
-        status_code = getattr(exc, "status_code", None)
-        if status_code in (429, 500, 502, 503, 504, 529):
-            return True
-        msg = str(exc).lower()
-        transient_signals = (
-            "rate limit",
-            "429",
-            "too many requests",
-            "overloaded",
-            "500",
-            "502",
-            "503",
-            "504",
-            "529",
-            "bad gateway",
-            "gateway timeout",
-            "service unavailable",
-            "connection reset",
-            "connection error",
-            "timeout",
-            "timed out",
-            "temporary failure",
-        )
-        return any(sig in msg for sig in transient_signals)
+        return is_transient_llm_error(exc)
 
     @staticmethod
     def is_billing_error(exc: Optional[Exception]) -> bool:
         """Determine if an error is a non-retryable billing/quota failure."""
-        if exc is None:
-            return False
-        if getattr(exc, "all_keys_exhausted", False) or getattr(exc, "status_code", None) == 429:
-            return False
-        if getattr(exc, "status_code", None) == 402:
-            return True
-        msg = str(exc).lower()
-        return any(
-            k in msg
-            for k in (
-                "402",
-                "billing",
-                "insufficient credits",
-                "credit balance",
-                "insufficient_quota",
-                "quota exceeded",
-            )
-        )
+        return is_billing_llm_error(exc)
 
     @staticmethod
     async def execute_llm_turn_with_retries(
@@ -302,6 +261,31 @@ class TurnRunner:
         )
 
     @staticmethod
+    def _try_grant_mandatory_grace_turn(
+        harness: Any,
+        ctx: LoopRunState,
+        stage_name: str,
+        deadline: float,
+        grace_submission_used: bool,
+    ) -> bool:
+        if (
+            grace_submission_used
+            or stage_name in ("offline", "test")
+            or ctx.effective_max_turns < 2
+            or ctx.tool_calls_made <= 0
+            or ctx.turns < ctx.effective_max_turns
+            or ctx.total_steps >= ctx.max_total_steps
+        ):
+            return False
+        plan = ContextBudgetManager.prepare_mandatory_grace_turn(
+            harness, ctx, stage_name, deadline, time.monotonic(), reason="turn_budget"
+        )
+        if plan is None:
+            return False
+        ctx.effective_max_turns += 1
+        return True
+
+    @staticmethod
     def _cleanup_loop_exit(
         harness: Any,
         ctx: LoopRunState,
@@ -311,6 +295,9 @@ class TurnRunner:
         state: Optional[Any],
     ) -> bool:
         liveness_watchdog.stop()
+        set_wd_fn = StreamRelay.get_real_client_method(harness.llm_client, "set_active_watchdog")
+        if set_wd_fn is not None:
+            set_wd_fn(None)
         streamed_already = bool(getattr(harness, "_active_streamed_deltas", False))
         harness._active_tools_ref = None
         harness._active_response_schema = None
@@ -444,11 +431,10 @@ class TurnRunner:
         if state is not None and hasattr(state, "mark_running"):
             state.mark_running()
 
-        configured_stall = float((harness.settings or {}).get("turn_stall_timeout_seconds", 60.0))
-        eff_stall = (
-            max(configured_stall, 300.0)
-            if base_thinking_level in ("high", "xhigh", "max", "extended")
-            else configured_stall
+        eff_stall = resolve_turn_stall_timeout(
+            harness.settings,
+            base_thinking_level=base_thinking_level,
+            is_free_tier=is_currently_free_tier,
         )
         liveness_watchdog = TurnLivenessWatchdog(
             turn_id=ctx.raw_sess_id,
@@ -459,6 +445,9 @@ class TurnRunner:
             abort_on_hang=False,
         )
         liveness_watchdog.start()
+        set_wd_fn = StreamRelay.get_real_client_method(harness.llm_client, "set_active_watchdog")
+        if set_wd_fn is not None:
+            set_wd_fn(liveness_watchdog)
 
         try:
             while ctx.turns < ctx.effective_max_turns and ctx.total_steps < ctx.max_total_steps:
@@ -696,6 +685,13 @@ class TurnRunner:
                         emergency_recovery_turns_used=emergency_recovery_turns_used,
                     )
                     if audit_err is not None:
+                        if cls._try_grant_mandatory_grace_turn(
+                            harness, ctx, stage_name, deadline, grace_submission_used
+                        ):
+                            grace_submission_used = True
+                            error_msg = None
+                            termination_reason = "completed"
+                            continue
                         error_msg = audit_err
                         termination_reason = "stop_gate_failed"
                     if action == "continue":
@@ -734,6 +730,8 @@ class TurnRunner:
                     loop_completed_cleanly = batch_res.loop_completed_cleanly
                     break
                 TurnResponseGuards.maybe_inject_final_turn_wrapup(harness, ctx)
+                if cls._try_grant_mandatory_grace_turn(harness, ctx, stage_name, deadline, grace_submission_used):
+                    grace_submission_used = True
                 if batch_res.action == "continue":
                     continue
 

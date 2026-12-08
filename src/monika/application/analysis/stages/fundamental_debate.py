@@ -133,6 +133,9 @@ async def run_macro_debate(stage_instance, session: Any, brief, prefetched_data:
             }
         )
 
+        from monika.application.analysis.stages.fundamental_stage_helpers import ensure_brief_attached_and_loaded
+
+        brief = await ensure_brief_attached_and_loaded(session, brief)
         if brief.structured_json:
             b_data = json.loads(brief.structured_json)
             b_data["debate_winner"] = brief.debate_winner

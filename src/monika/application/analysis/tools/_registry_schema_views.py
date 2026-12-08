@@ -28,6 +28,15 @@ logger = logging.getLogger("TradingAgent.Tools.UnifiedRegistry")
 _CANONICAL_DEF_INDEX: Optional[Dict[str, Dict[str, Any]]] = None
 
 
+class ToolArgumentValidationError(ValueError):
+    """Raised when tool input arguments fail Pydantic schema validation before handler execution."""
+
+    def __init__(self, message: str, *, tool_name: str = "", validation_error: Any = None) -> None:
+        super().__init__(message)
+        self.tool_name = tool_name
+        self.validation_error = validation_error
+
+
 def _get_canonical_definition_index() -> Dict[str, Dict[str, Any]]:
     """Build a circular-import-safe index of tool schemas from pure definition submodules."""
     global _CANONICAL_DEF_INDEX
@@ -562,7 +571,11 @@ async def execute_registry_tool(
             args_payload = entry.input_model.model_validate(arguments or {})
         except Exception as val_err:
             logger.warning(f"Validation failed for {name} with {arguments}: {val_err}")
-            raise ValueError(f"Invalid arguments for tool '{name}': {val_err}")
+            raise ToolArgumentValidationError(
+                f"Invalid arguments for tool '{name}': {val_err}",
+                tool_name=name,
+                validation_error=val_err,
+            ) from val_err
 
     sig = inspect.signature(entry.handler)
     has_var_keyword = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())

@@ -495,10 +495,33 @@ class TurnResponseGuards:
 
     @staticmethod
     def maybe_inject_final_turn_wrapup(harness: Any, ctx: LoopRunState) -> bool:
-        """Inject a final-turn synthesis reminder on penultimate turn for interactive non-mandatory chats."""
+        """Inject a final-turn wrap-up or mandatory-submission reminder on the penultimate turn."""
+        if ctx.turns != ctx.effective_max_turns - 1:
+            return False
         is_interactive = ctx.merged_guard_ctx.get("interactive_chat") is True
-        has_mandatory = harness.get_mandatory_tool_for_stage(ctx.stage_name) is not None
-        if not is_interactive or has_mandatory or ctx.turns != ctx.effective_max_turns - 1:
+        mandatory_tool = harness.get_mandatory_tool_for_stage(ctx.stage_name)
+        if not is_interactive and mandatory_tool is not None and mandatory_tool in ctx.active_tool_name_set:
+            is_unpersisted = (
+                mandatory_tool not in ctx.called_tools or mandatory_tool in ctx.unpersisted_validation_failures
+            )
+            if not is_unpersisted:
+                return False
+            ctx.active_surface.append_event(
+                event_type="user/message",
+                message={
+                    "role": "user",
+                    "content": (
+                        '<system-reminder type="mandatory-submission-final">'
+                        f"Turn berikutnya adalah turn TERAKHIR sebelum batas max_turns ({ctx.effective_max_turns}). "
+                        f"Semua read tool akan dinonaktifkan pada turn berikutnya. Anda WAJIB langsung memanggil "
+                        f"`{mandatory_tool}` sekarang menggunakan seluruh data terverifikasi yang sudah terkumpul."
+                        "</system-reminder>"
+                    ),
+                },
+                surface_op="append",
+            )
+            return True
+        if not is_interactive or mandatory_tool is not None:
             return False
         ctx.active_surface.append_event(
             event_type="user/message",

@@ -369,7 +369,8 @@ class RssBaseScraper:
         except ScraperFetchError:
             raise
         except Exception as exc:
-            raise ScraperFetchError(f"RSS {self.source_name} fetch failed: {exc}") from exc
+            exc_detail = f"{type(exc).__name__}: {exc}" if str(exc).strip() else type(exc).__name__
+            raise ScraperFetchError(f"RSS {self.source_name} fetch failed: {exc_detail}") from exc
 
         if status == 304:
             logger.debug(f"RSS {self.source_name}: 304 Not Modified (in-memory conditional cache hit)")

@@ -120,6 +120,7 @@ class ToolExecutor(
         self._submitted_brief_id: Optional[int] = None
         self._pending_charts: dict[str, Any] = {}
         self._pending_files: list[dict] = []
+        self._spilled_blobs: list[dict[str, str]] = []
         self.verification_ledger: Optional[Any] = None
         self.is_admin: bool = False
         self.settings_path: Optional[Any] = None
@@ -227,6 +228,21 @@ class ToolExecutor(
                 result.append((fn, buf))
         self._pending_files.clear()
         return result
+
+    def record_spilled_blob(self, blob_id: str, tool_name: str = "") -> None:
+        """Record a spilled context pointer produced during this executor session (newest first)."""
+        clean_id = str(blob_id or "").replace("db://spill/", "").strip()
+        if not clean_id:
+            return
+        entry = {"blob_id": clean_id, "tool_name": str(tool_name or "")}
+        self._spilled_blobs = [item for item in self._spilled_blobs if item.get("blob_id") != clean_id]
+        self._spilled_blobs.insert(0, entry)
+        if len(self._spilled_blobs) > 32:
+            self._spilled_blobs = self._spilled_blobs[:32]
+
+    def list_spilled_blobs(self) -> list[dict[str, str]]:
+        """Return recorded spilled blob pointers in reverse-chronological order."""
+        return list(self._spilled_blobs)
 
     @property
     def effective_called_tools(self) -> set:

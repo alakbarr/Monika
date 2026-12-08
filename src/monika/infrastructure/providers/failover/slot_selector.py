@@ -318,11 +318,12 @@ async def create_and_configure_slot_client(wrapper: Any, slot_name: str, model: 
 
     client.role = wrapper.task_role
     client.task_role = wrapper.task_role
-    if getattr(wrapper, "_active_watchdog", None) is not None:
+    if hasattr(wrapper, "_active_watchdog"):
+        active_wd = getattr(wrapper, "_active_watchdog", None)
         if hasattr(client, "set_active_watchdog"):
-            client.set_active_watchdog(wrapper._active_watchdog)
+            client.set_active_watchdog(active_wd)
         else:
-            setattr(client, "_active_watchdog", wrapper._active_watchdog)
+            setattr(client, "_active_watchdog", active_wd)
 
     from monika.core.config.role_profiles import resolve_canonical_task_role
     from monika.infrastructure.llm.adaptive_thinking import PerSymbolAdaptiveThinkingAllocator

@@ -23,7 +23,10 @@ import weakref
 from monika.core.config.antigravity_spec import validate_profile_id
 from monika.infrastructure.auth import antigravity_bridge as _antigravity_bridge
 from monika.infrastructure.auth.antigravity_bridge import DEFAULT_ANTIGRAVITY_PROXY_URL
-from monika.infrastructure.providers.base_provider import resolve_provider_runtime_config
+from monika.infrastructure.providers.base_provider import (
+    resolve_catalog_wire_model,
+    resolve_provider_runtime_config,
+)
 from monika.infrastructure.providers.circuit_breaker import HOT_PATH_ROLES
 from monika.infrastructure.providers.openai_provider import OpenAIProvider
 
@@ -82,14 +85,19 @@ class AntigravityProvider(OpenAIProvider):
         existing_headers["X-Monika-Antigravity-Profile"] = self.profile_id
         init_kwargs["default_headers"] = existing_headers
 
+        self.raw_model_name = model
+        resolved_model = resolve_catalog_wire_model("antigravity", model, default_model=model)
+        if resolved_model.lower().endswith("-antigravity"):
+            resolved_model = resolved_model[: -len("-antigravity")]
+
         super().__init__(
-            model=model,
+            model=resolved_model,
             max_tokens=max_tokens,
             api_key=resolved_token,
-            settings=settings,
-            temperature=temperature,
             max_tool_turns=max_tool_turns,
             thinking_level=thinking_level,
+            settings=settings,
+            temperature=temperature,
             **init_kwargs,
         )
         self.provider_name = "antigravity"

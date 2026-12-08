@@ -701,8 +701,10 @@ class ContextBudgetManager:
         stage_name: str,
         deadline: float,
         now: float,
+        *,
+        reason: str = "wall_clock",
     ) -> Optional[Tuple[List[Dict[str, Any]], float, str]]:
-        """Prepare and announce a single mandatory-tool-only grace submission turn when wall-clock expires."""
+        """Prepare and announce a single mandatory-tool-only grace submission turn."""
         mandatory_tool = harness.get_mandatory_tool_for_stage(stage_name)
         is_unpersisted = bool(
             mandatory_tool
@@ -718,12 +720,13 @@ class ContextBudgetManager:
         grace_timeout = min(180.0, max(30.0, remaining - 15.0))
         grace_tool_name = str(mandatory_tool)
         harness._next_turn_tool_choice = {"type": "function", "function": {"name": grace_tool_name}}
+        reason_text = "Maximum tool turn budget reached" if reason == "turn_budget" else "Wall-clock budget expired"
         ctx.active_surface.append_event(
             event_type="user/message",
             message={
                 "role": "user",
                 "content": (
-                    "[SYSTEM GRACE SUBMISSION TURN]: Wall-clock budget expired. All read tools are disabled. "
+                    f"[SYSTEM GRACE SUBMISSION TURN]: {reason_text}. All read tools are disabled. "
                     f"Immediately call `{grace_tool_name}` now using your gathered findings."
                 ),
             },

@@ -185,6 +185,15 @@ class FallbackClientWrapper(BaseLLMClient):
 
     def set_active_watchdog(self, watchdog: Any) -> None:
         self._active_watchdog = watchdog
+        for entry in list(getattr(self, "_slot_clients", {}).values()):
+            slot_client: Any = entry[1] if isinstance(entry, tuple) and len(entry) > 1 else entry
+            if slot_client is None:
+                continue
+            set_wd_fn = getattr(slot_client, "set_active_watchdog", None)
+            if callable(set_wd_fn):
+                set_wd_fn(watchdog)
+            else:
+                setattr(slot_client, "_active_watchdog", watchdog)
 
     @staticmethod
     def _is_budget_paused_now(bypass_budget: bool, bucket: str = "trading") -> bool:

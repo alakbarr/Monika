@@ -52,6 +52,7 @@ logger = logging.getLogger("TradingAgent.FundamentalStage")
 from monika.application.analysis.stages.fundamental_stage_helpers import (
     _classify_stage1_with_prompt,
     _compile_stage1_subrole_prompt,
+    ensure_brief_attached_and_loaded,
     logger,
 )
 
@@ -74,6 +75,7 @@ async def _fundamental_stage_finalize__finalize_stage1_brief(
     escalated: bool,
 ) -> Dict[str, Any]:
     elapsed = (clock.now() - start_time).total_seconds()
+    brief = await ensure_brief_attached_and_loaded(session, brief, data_port=data_port)
     _quality_flag = False
     if brief and brief.structured_json:
         try:
@@ -284,6 +286,7 @@ async def _fundamental_stage_finalize__finalize_stage1_brief(
         and (escalated or not _debate_outcome or not _debate_outcome.get("ran"))
     ):
         _debate_outcome = await self._run_macro_debate(session, brief, prefetched_data=prefetched_json)
+        brief = await ensure_brief_attached_and_loaded(session, brief, data_port=data_port, brief_id=brief_id)
         MINIMUM_USABLE_CONFIDENCE = 0.50
         if brief.confidence is not None and brief.confidence < MINIMUM_USABLE_CONFIDENCE and not _quality_flag:
             logger.info(

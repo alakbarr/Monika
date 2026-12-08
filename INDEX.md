@@ -1132,6 +1132,15 @@
   - `build_trigger_validator_questions(symbol: str, trigger_type: str) -> dict[str, Union[Noul, Score]]`: Decision Model validation questions for trade triggers before execution.
   - `build_thinking_tier_questions(symbol: str) -> dict[str, Union[Choice, Score]]`: Evaluates required reasoning complexity ceiling (low, medium, high)
 
+#### `_decision_parsing.py` - *Scalar/boolean parsing and uncertainty statistics for Decision Model primitives.*
+- **Path**: [`src/monika/core/primitives/_decision_parsing.py`](src/monika/core/primitives/_decision_parsing.py)
+- **Top-Level Functions**:
+  - `safe_finite_float(value: Any) -> float | None`: Return finite float for numeric/string scalars while rejecting bool/NaN/Inf.
+  - `extract_binary_prob(result: Mapping[str, Any] | None, key: str) -> float | None`: Extract scalar probability for `key` from `_noul_probs` or fall back to boolean encoding.
+  - `parse_noul_bool(val: Any, default: bool) -> bool`: Safely parse boolean/Noul values without treating string 'NO' as truthy.
+  - `shannon_entropy(probs: Sequence[float] | Mapping[Any, float]) -> float`: Compute base-2 Shannon entropy (bits) over a probability distribution.
+  - `score_distribution_stats(probs_map: Mapping[Any, float] | None) -> tuple[float, float, bool]`: Compute (expected_score, std_dev, is_bimodal) from a Score probabilities map.
+
 #### `async_session_lock.py` - *Task-reentrant async lock, rollback, and TransactionalContext guards for shared DB sessions.*
 - **Path**: [`src/monika/core/primitives/async_session_lock.py`](src/monika/core/primitives/async_session_lock.py)
 - **Top-Level Functions**:
@@ -7017,6 +7026,13 @@
   - `record_turn_outcome_effect(turn_state: Any, tool_name: str, outcome_content: str, ...) -> None`: Track unresolved state-mutation failures across turns inside StopGateContext.
   - `verify_turn_completion_effects(turn_state: Any, final_text: str) -> Optional[str]`: Block premature completion claims when state-mutating tools failed without verified recovery.
 
+#### `_turn_stop_faithfulness.py` - *Compact verification & multilingual (EN+ID) TurnStop faithfulness helpers.*
+- **Path**: [`src/monika/application/agent/harness/_turn_stop_faithfulness.py`](src/monika/application/agent/harness/_turn_stop_faithfulness.py)
+- **Top-Level Functions**:
+  - `evaluate_compact_verification_guard(harness: Any, final_text: str, current_messages: List[dict], ...) -> Optional[str]`: Enforce empirical grounding on COMPACT models when claiming test/tool outcomes.
+  - `turnstop_faithfulness_enabled(settings: Any) -> bool`: Return whether multilingual TurnStop faithfulness verification is enabled.
+  - `async evaluate_multilingual_faithfulness_async(harness: Any, final_text: str, current_messages: List[dict], ...) -> Optional[str]`: Multilingual (EN+ID) Decision Model verifier detecting ungrounded claims vs tool outputs.
+
 #### `action_reviewer.py` - *Safety action reviewer prompt builder with prompt-injection-resistant history filtering.*
 - **Path**: [`src/monika/application/agent/harness/action_reviewer.py`](src/monika/application/agent/harness/action_reviewer.py)
 - **Top-Level Functions**:
@@ -7059,7 +7075,7 @@
     - `clamp_step_timeout(effective_timeout: float, deadline: Optional[float]) -> float` - *Clamp an individual LLM step timeout to the remaining loop deadline.*
     - `compute_loop_deadline_budget(effective_timeout: float, effective_wall_clock_limit: Optional[float], effective_max_turns: int) -> float` - *Compute outer loop safety deadline budget without truncating wall-clock multi-turn runs.*
     - `maybe_inject_wall_clock_wrapup(harness: Any, ctx: Any, wall_clock_mgr: Any, ...) -> bool` - *Inject a one-time 80% wall-clock wrap-up notice (mandatory-tool-aware when applicable).*
-    - `prepare_mandatory_grace_turn(harness: Any, ctx: Any, stage_name: str, ...) -> Optional[Tuple[List[Dict[str, Any]], float, str]]` - *Prepare and announce a single mandatory-tool-only grace submission turn when wall-clock expires.*
+    - `prepare_mandatory_grace_turn(harness: Any, ctx: Any, stage_name: str, ...) -> Optional[Tuple[List[Dict[str, Any]], float, str]]` - *Prepare and announce a single mandatory-tool-only grace submission turn.*
     - `check_turn_budget_limits() -> Optional[Tuple[str, Optional[str]]]` - *Evaluate turn timeout, USD cost governor, and wall-clock governor limits.*
 
 #### `context_compressor.py` - *Multi-Phase Hierarchical Context Compressor (HIGH-4) Coordinator Facade.*
@@ -7555,7 +7571,10 @@
   - `resolve_domain_turn_budgets(settings: Optional[Dict[str, Any]], domain_profile: str, task_role: Optional[str]) -> tuple[Optional[float], Optional[float]]`: Resolve (max_turn_cost_usd, max_wall_clock_seconds) from harness.domain_budgets and TaskRoleConfig.
   - `resolve_domain_quality_policy(settings: Optional[Dict[str, Any]], domain_profile: str) -> Dict[str, Any]`: Resolve grounding, deliverable, and data-age policies from `harness.domain_budgets`.
   - `apply_sandbox_tool_block_retry_guidance(msgs_for_step: list[dict[str, Any]], exc: BaseException, in_step_retries: int) -> Optional[bool]`: Handle stateless ACP native tool-call 502 blocks with a single corrective retry.
-  - `resolve_wrapup_turn_overrides(harness: Any, ctx: Any, wall_clock_mgr: Optional[WallClockBudgetManager], ...) -> tuple[Optional[list[dict[str, Any]]], float]`: Tighten tools, step timeout, and extreme thinking effort once wall-clock wrap-up is active.
+  - `resolve_wrapup_turn_overrides(harness: Any, ctx: Any, wall_clock_mgr: Optional[WallClockBudgetManager], ...) -> tuple[Optional[list[dict[str, Any]]], float]`: Tighten tools, step timeout, and extreme thinking effort on wrap-up or final mandatory turn.
+  - `is_transient_llm_error(exc: Optional[Exception]) -> bool`: Determine if an LLM or network error is transient and eligible for in-step retry.
+  - `is_billing_llm_error(exc: Optional[Exception]) -> bool`: Determine if an error is a non-retryable billing/quota failure.
+  - `resolve_turn_stall_timeout(settings: Optional[dict[str, Any]]) -> float`: Compute liveness stall timeout factoring in extreme thinking and free-tier TTFT.
 
 #### `turn_deliverables.py` - *Turn Deliverables & Git Working Tree Diff Tracker.*
 - **Path**: [`src/monika/application/agent/harness/turn_deliverables.py`](src/monika/application/agent/harness/turn_deliverables.py)
@@ -7631,7 +7650,7 @@
     - `evaluate_anti_slop_retry(harness: Any, active_surface: SessionSurface, final_text: str, ...) -> Tuple[bool, str, bool]` - *Run AntiSlopQualityGate once and either request a retry or sanitize the final text.*
     - `async handle_no_tool_calls_turn(harness: Any, active_surface: SessionSurface, active_tools: List[Dict[str, Any]], ...) -> Tuple[str, str, Optional[str], int, bool, int]` - *Audit completion via TurnStopAuditor, follow-up queue, and AntiSlopQualityGate.*
     - `finalize_unfinished_reason(harness: Any, ctx: LoopRunState, loop_completed_cleanly: bool, ...) -> Tuple[str, Optional[str]]`
-    - `maybe_inject_final_turn_wrapup(harness: Any, ctx: LoopRunState) -> bool` - *Inject a final-turn synthesis reminder on penultimate turn for interactive non-mandatory chats.*
+    - `maybe_inject_final_turn_wrapup(harness: Any, ctx: LoopRunState) -> bool` - *Inject a final-turn wrap-up or mandatory-submission reminder on the penultimate turn.*
     - `async try_interactive_final_synthesis(harness: Any, ctx: LoopRunState, system_prompt: Any, ...) -> Tuple[bool, str, int, int, int, int]` - *Run one tool-less synthesis turn when an interactive loop hits max turns or yields for HITL approval.*
     - `async finalize_post_loop_response() -> Tuple[str, Optional[str], int, int, int, int]` - *Recover preserved substantive drafts, attempt final synthesis, and classify termination.*
     - `async emit_and_build_turn_result() -> Any` - *Persist token usage, relay final text delta, extract evidence, and construct result.*
@@ -9204,6 +9223,9 @@
 #### `fundamental_stage_helpers.py` - *Tahap Analisis Fundamental (Tahap 1).*
 - **Path**: [`src/monika/application/analysis/stages/fundamental_stage_helpers.py`](src/monika/application/analysis/stages/fundamental_stage_helpers.py)
 - **Top-Level Functions**:
+  - `resolve_stage1_max_turns(settings: Mapping[str, Any], task_role: str) -> int`: Resolve Stage 1 max tool turns from llm.task_roles.<role>.max_tool_turns (SSOT).
+  - `resolve_escalation_display_model(settings: Mapping[str, Any], analysis_cfg: Mapping[str, Any]) -> str`: Return the actual escalation primary model configured on stage1_escalation role.
+  - `async ensure_brief_attached_and_loaded(session: Any, brief: Any) -> Any`: Ensure an ORM FundamentalBrief is attached and non-expired before synchronous attribute reads.
   - `build_verified_empirical_anchors(bundled_raw_data: Optional[Dict[str, Any]]) -> str`: Build a compact verified live-data anchor block for ``key_data_points_used`` grounding.
 
 #### `fundamental_stage_setup.py`
@@ -9783,6 +9805,9 @@
 
 #### `_registry_schema_views.py` - *Internal registry resolution, schema view projection, security interceptor pipeline,*
 - **Path**: [`src/monika/application/analysis/tools/_registry_schema_views.py`](src/monika/application/analysis/tools/_registry_schema_views.py)
+- **Classes**:
+  - `class ToolArgumentValidationError(ValueError)`: Raised when tool input arguments fail Pydantic schema validation before handler execution.
+    - `__init__(message: str) -> None`
 - **Top-Level Functions**:
   - `run_security_interceptors_impl(name: str, arguments: Dict[str, Any]) -> None`: Centralized Security Interceptor Pipeline:
   - `resolve_registry_name(registry: UnifiedToolRegistry, name: str) -> str`: Resolve an alias or legacy tool name to its canonical registered name.
@@ -9826,6 +9851,8 @@
     - `__init__(session: Any, settings: Optional[dict], model_name: Optional[str], ...)`
     - `add_pending_file(file_path: str, filename: Optional[str], data: Optional[Any], ...) -> None` - *Queue a file (document/excel/pdf) to be delivered to the user interface.*
     - `pop_pending_files() -> list[tuple[str, Any]]` - *Menguras dan mengembalikan antrean file dokumen sebagai tuple (filename, BytesIO) untuk Telegram delivery.*
+    - `record_spilled_blob(blob_id: str, tool_name: str) -> None` - *Record a spilled context pointer produced during this executor session (newest first).*
+    - `list_spilled_blobs() -> list[dict[str, str]]` - *Return recorded spilled blob pointers in reverse-chronological order.*
     - `effective_called_tools() -> set` - *Union of tools genuinely called this turn AND tools satisfied via prefetch bundle.*
     - `get_tool_schema(tool_name: str) -> Optional[dict]` - *Return tool definition schema from UnifiedToolRegistry, ALL_TOOLS, or default registry.*
     - `async execute(tool_name: str, tool_input: dict) -> Any` - *Mendelegasikan nama tool ke fungsi handler spesifik dan mengembalikan dictionary JSON.*
@@ -16255,6 +16282,13 @@
 #### `__init__.py` - *Macro and central bank scrapers subpackage.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/macro/__init__.py`](src/monika/infrastructure/data_ingestion/scrapers/macro/__init__.py)
 
+#### `_cb_decision_scorer.py` - *Central bank statement negation-safe Decision Model scorer helper.*
+- **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/macro/_cb_decision_scorer.py`](src/monika/infrastructure/data_ingestion/scrapers/macro/_cb_decision_scorer.py)
+- **Top-Level Functions**:
+  - `is_cb_decision_scorer_enabled(settings: Mapping[str, Any] | None) -> bool`: Return whether Central Bank Decision Model tone scoring is enabled.
+  - `resolve_cb_decision_client(settings: Mapping[str, Any] | None) -> tuple[Any, Any]`: Resolve primary (`gemini-decision-1`) and secondary (`opencode/jev-1.13-free`) CB clients.
+  - `async score_central_bank_paragraphs_with_decision_model(paragraphs: Sequence[str]) -> tuple[float, List[str], Dict[str, Any]]`: Score CB statement polarity with negation awareness via Decision Model + deterministic fallback.
+
 #### `bank_indonesia.py` - *Bank Indonesia (BI) Scraper & Emerging Markets Macro Fetcher.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/macro/bank_indonesia.py`](src/monika/infrastructure/data_ingestion/scrapers/macro/bank_indonesia.py)
 - **Classes**:
@@ -18805,6 +18839,15 @@
 
 #### `__init__.py` - *Rate limiting, quota tracking, HTTP retry, and SSE streaming utilities for LLM providers.*
 - **Path**: [`src/monika/infrastructure/llm/rate_limiting/__init__.py`](src/monika/infrastructure/llm/rate_limiting/__init__.py)
+
+#### `_payload_pacing.py` - *Payload-fingerprint QPS pacing and provider cooldown mirror helpers for GeminiRateLimiter.*
+- **Path**: [`src/monika/infrastructure/llm/rate_limiting/_payload_pacing.py`](src/monika/infrastructure/llm/rate_limiting/_payload_pacing.py)
+- **Top-Level Functions**:
+  - `prune_key_windows_locked(rpm_win: deque[Any], tpm_map: dict[str, tuple[float, int]], daily_counts: dict[Any, dict[str, Any]], ...) -> None`: Prune expired RPM timestamps, TPM leases, and roll over PT-day counts.
+  - `compute_payload_qps_and_pace_wait() -> tuple[float, float]`: Return `(fp_qps_wait, fp_pace_wait)` for the given model and payload fingerprint.
+  - `record_payload_qps_cooldown() -> None`: Record per-payload QPS burst cooldown floor.
+  - `mirror_provider_cooldown(api_key: str, canon_model: str, until_wall: float) -> None`: Mirror key cooldown timestamps onto GeminiProvider shared dict.
+  - `provider_cooldown_remaining(api_key: str, canon_model: str, now_wall: float) -> tuple[bool, float]`: Return `(is_forbidden, remaining_seconds)` from GeminiProvider cooldown map.
 
 #### `claude_rate_limiter.py`
 - **Path**: [`src/monika/infrastructure/llm/rate_limiting/claude_rate_limiter.py`](src/monika/infrastructure/llm/rate_limiting/claude_rate_limiter.py)

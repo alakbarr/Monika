@@ -29,6 +29,7 @@ Monika/
 │       │   │   │   ├── _grounding_provenance.py
 │       │   │   │   ├── _remediation_playbook.py
 │       │   │   │   ├── _task_completion_verifier.py
+│       │   │   │   ├── _turn_stop_faithfulness.py
 │       │   │   │   ├── action_reviewer.py
 │       │   │   │   ├── anti_slop_gate.py
 │       │   │   │   ├── context_budget_manager.py
@@ -1146,6 +1147,7 @@ Monika/
 │       │   │   ├── _decision_batch.py
 │       │   │   ├── _decision_builders_core.py
 │       │   │   ├── _decision_builders_risk.py
+│       │   │   ├── _decision_parsing.py
 │       │   │   ├── async_session_lock.py
 │       │   │   ├── bounded_lru_cache.py
 │       │   │   ├── clock.py
@@ -1804,6 +1806,7 @@ Monika/
 │       │   │   │   │   └── calendar_investing.py
 │       │   │   │   ├── macro/
 │       │   │   │   │   ├── __init__.py
+│       │   │   │   │   ├── _cb_decision_scorer.py
 │       │   │   │   │   ├── bank_indonesia.py
 │       │   │   │   │   ├── central_bank_doc_scraper.py
 │       │   │   │   │   ├── cme_fedwatch.py
@@ -2021,6 +2024,7 @@ Monika/
 │       │   │   │   └── summary.py
 │       │   │   ├── rate_limiting/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _payload_pacing.py
 │       │   │   │   ├── claude_rate_limiter.py
 │       │   │   │   ├── credit_balance_tracker.py
 │       │   │   │   ├── gemini_lease_scheduler.py
@@ -3636,6 +3640,7 @@ Monika/
 │   │   │   ├── test_data_integrity_app_remediation.py
 │   │   │   ├── test_hitl_mt5_pnl_integrity_regressions.py
 │   │   │   ├── test_macro_council_brief_hardening.py
+│   │   │   ├── test_phase4_security_turnstop_compaction_missions_scorer.py
 │   │   │   ├── test_root_wiring_full_coverage.py
 │   │   │   ├── test_wave0_cold_start_and_caching.py
 │   │   │   ├── test_wave1_optimizations.py
@@ -4368,6 +4373,7 @@ Monika/
 │   │   ├── comprehensive_harness_enhancement_spec.md
 │   │   ├── database_architecture_modernization.md
 │   │   ├── decision_intent_routing_and_pg_savepoint.md
+│   │   ├── decision_model_holistic_optimization.md
 │   │   ├── edge_optimization_and_fortress_parity.md
 │   │   ├── gemini_decision_and_cloud_antigravity.md
 │   │   ├── gemini_decision_qps_burst_hardening.md
@@ -4504,4 +4510,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 459 | **Total Tracked Files**: 4014
+**Total Tracked Directories**: 459 | **Total Tracked Files**: 4020
