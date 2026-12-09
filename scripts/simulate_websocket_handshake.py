@@ -39,8 +39,7 @@ def run_full_simulation() -> None:
 
     client = TestClient(app)
     env = {
-        "DASHBOARD_API_KEYS": "admin:adm_secret_key_123,operator:ops_secret_key_456,viewer:view_secret_key_789",
-        "DASHBOARD_API_KEY": "",
+        "DASHBOARD_API_KEY": "owner_secret_key_123",
     }
 
     with patch.dict(os.environ, env):
@@ -48,13 +47,13 @@ def run_full_simulation() -> None:
         # TEST 1: Ephemeral Ticket Upfront Acquisition (The Primary Solution)
         # ----------------------------------------------------------------------
         print("\n[STEP 1] Testing Upfront Ephemeral Ticket Handshake on /ws/live-feed...")
-        ticket_res = client.post("/api/v1/ws/ticket", headers={"X-API-Key": "adm_secret_key_123"})
+        ticket_res = client.post("/api/v1/ws/ticket", headers={"X-API-Key": "owner_secret_key_123"})
         assert ticket_res.status_code == 200, f"Ticket acquisition failed: {ticket_res.text}"
         ticket_data = ticket_res.json()
         assert ticket_data["status"] == "success"
-        assert ticket_data["role"] == "admin"
+        assert "role" not in ticket_data
         ticket_live = ticket_data["ticket"]
-        print(f"  --> Ticket acquired: {ticket_live[:12]}... (Role: {ticket_data['role']})")
+        print(f"  --> Ticket acquired: {ticket_live[:12]}... (owner single-use ticket)")
 
         with client.websocket_connect(f"/ws/live-feed?ticket={ticket_live}") as ws:
             init_msg = ws.receive_json()
@@ -63,18 +62,19 @@ def run_full_simulation() -> None:
             print("  [PASS] /ws/live-feed connected & authenticated immediately during HTTP upgrade.")
 
         # ----------------------------------------------------------------------
-        # TEST 2: Agent Chat Ticket Authentication with Role Propagation
+        # TEST 2: Agent Chat Ticket Authentication (Single-Owner Session)
         # ----------------------------------------------------------------------
         print("\n[STEP 2] Testing Upfront Ephemeral Ticket Handshake on /ws/agent-chat...")
-        ticket_res2 = client.post("/api/v1/ws/ticket", headers={"X-API-Key": "adm_secret_key_123"})
+        ticket_res2 = client.post("/api/v1/ws/ticket", headers={"X-API-Key": "owner_secret_key_123"})
         assert ticket_res2.status_code == 200
         ticket_chat = ticket_res2.json()["ticket"]
 
         with client.websocket_connect(f"/ws/agent-chat?ticket={ticket_chat}") as ws:
             init_msg2 = ws.receive_json()
             assert init_msg2["type"] == "connection_established"
-            assert init_msg2["role"] == "admin"
-            print(f"  [PASS] /ws/agent-chat connected with role '{init_msg2['role']}' immediately.")
+            assert init_msg2["authenticated"] is True
+            assert "role" not in init_msg2
+            print("  [PASS] /ws/agent-chat connected as authenticated owner immediately.")
 
         # ----------------------------------------------------------------------
         # TEST 3: Single-Use Ticket Enforcement (Anti-Replay Security Check)
@@ -89,21 +89,21 @@ def run_full_simulation() -> None:
             print("  [PASS] Replayed ticket was rejected with 1008 as required by Security Architecture.")
 
         # ----------------------------------------------------------------------
-        # TEST 4: Fallback In-Band Handshake with Immediate Token
+        # TEST 4: Fallback In-Band Handshake with Immediate Owner Token
         # ----------------------------------------------------------------------
         print("\n[STEP 4] Testing Fallback In-Band Authentication (No Query Param)...")
         with client.websocket_connect("/ws/live-feed") as ws:
-            ws.send_json({"type": "authenticate", "token": "ops_secret_key_456"})
+            ws.send_json({"type": "authenticate", "token": "owner_secret_key_123"})
             init_msg = ws.receive_json()
             assert init_msg["type"] == "connection_established"
             print("  [PASS] In-band token auth on /ws/live-feed succeeded without waiting on slow HTTP.")
 
         with client.websocket_connect("/ws/agent-chat") as ws:
-            ws.send_json({"type": "authenticate", "token": "ops_secret_key_456"})
+            ws.send_json({"type": "authenticate", "token": "owner_secret_key_123"})
             init_msg = ws.receive_json()
             assert init_msg["type"] == "connection_established"
-            assert init_msg["role"] == "operator"
-            print(f"  [PASS] In-band token auth on /ws/agent-chat succeeded with role '{init_msg['role']}'.")
+            assert init_msg["authenticated"] is True
+            print("  [PASS] In-band token auth on /ws/agent-chat succeeded as authenticated owner.")
 
         # ----------------------------------------------------------------------
         # TEST 5: Handshake Timeout Error Formatting Verification

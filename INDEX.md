@@ -21135,6 +21135,11 @@
     - `get_openapi_spec() -> dict[str, Any]`
     - `async invoke() -> ApiInvocationResult`
 
+#### `auth.py` - *Binary single-owner FastAPI route authentication dependency.*
+- **Path**: [`src/monika/interfaces/dashboard/auth.py`](src/monika/interfaces/dashboard/auth.py)
+- **Top-Level Functions**:
+  - `require_owner_dep(request: Request) -> None`: Reject unauthenticated requests with HTTP 401 (fail-closed).
+
 #### `middleware.py` - *Dashboard API Authentication Middleware & Static Frontend Mount Helpers.*
 - **Path**: [`src/monika/interfaces/dashboard/middleware.py`](src/monika/interfaces/dashboard/middleware.py)
 - **Top-Level Functions**:

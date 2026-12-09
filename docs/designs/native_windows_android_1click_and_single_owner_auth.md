@@ -2,7 +2,7 @@
 
 > **Feature**: `native_windows_android_1click_and_single_owner_auth`
 > **Version**: 4.1 (Multi-Session Zero-Guesswork Engineering Spec — Empirically Validated Across 10 Live Iterations, 49 Verified Gaps, $0/Month Infrastructure)
-> **Status**: `Draft` *(Menunggu Persetujuan Pemilik untuk Memulai Eksekusi Sesi `S0-A`)*
+> **Status**: `In Progress` *(Fase 0 `S0-A` & `S0-B` selesai di commit `ad655994`; mengeksekusi `S0-C`)*
 > **Target Subsystems**: `core/{paths,config,security,native}`, `domain/ports`, `application/{agent,analysis,diagnostics,execution,orchestrator,scheduler,services}`, `infrastructure/{brokers,database,network}`, `interfaces/{dashboard,cli,gateway,telegram}`, `frontend`, `apps/monika-native`, `installer`, `deploy`, `.github/workflows`
 > **Author**: Antigravity Core Architecture Team
 > **Date**: 2026-12-09
@@ -49,8 +49,8 @@ flowchart LR
 
 | Sesi | Fase | Judul & Deliverable Utama | Prasyarat | Status | Commit Hash |
 |---|---|---|---|---|---|
-| **S0-A** | Fase 0 | Backend: Cabut 3-Role RBAC & `SafeModeManager` → Binary Single-Owner Auth (`auth.py`, `http_auth.py`, `middleware.py`, 31 routes, 5 WS, `gateway`, `pairing_service`, schemas, backend tests) | Sign-off §5.1 | `[ ]` | — |
-| **S0-B** | Fase 0 | Frontend: Regenerasi OpenAPI + bersihkan 39 file non-test, 20 unit test, `AppPreferencesTab.tsx`, & 2 Playwright E2E spec + `start_e2e_server.py` | `S0-A` | `[ ]` | — |
+| **S0-A** | Fase 0 | Backend: Cabut 3-Role RBAC & `SafeModeManager` → Binary Single-Owner Auth (`auth.py`, `http_auth.py`, `middleware.py`, 31 routes, 5 WS, `gateway`, `pairing_service`, schemas, backend tests) | Sign-off §5.1 | `[x]` | `ad655994` |
+| **S0-B** | Fase 0 | Frontend: Regenerasi OpenAPI + bersihkan 39 file non-test, 20 unit test, `AppPreferencesTab.tsx`, & 2 Playwright E2E spec + `start_e2e_server.py` | `S0-A` | `[x]` | `ad655994` |
 | **S0-C** | Fase 0 | Docs & Parity: Update `PRD.md`, `scripts/simulate_websocket_handshake.py`, regenerasi `INDEX.md`/`STRUCTURE.md`, verifikasi Gate 7 | `S0-B` | `[ ]` | — |
 | **S1-A** | Fase 1 | Core Portability & Non-Blocking Boot: Fix 16 file path `MONIKA_HOME`/`PACKAGE_ROOT`, fix `_dashboard_lifespan` non-blocking (`G41`), programmatic Alembic (`G44`), Onboarding Standby Mode + Watchdog disarm (`G17`/`G34`), `PID_FILE` cmdline guard (`G40`), Dual-Socket Uvicorn (`G49`) | `S0-C` | `[ ]` | — |
 | **S1-B** | Fase 1 | DB Migration `0010` + Device Auth & Anti-Double-Order: 4 tabel (`paired_devices` tanpa role, `pairing_challenges`, `account_execution_leases`, `onboarding_state`), 2 Domain Ports, Device Token `mkd_*` + 4-channel WS revoke (`G24`), `X-Monika-Target-Node-Id` 409 (`G36`), MT5 `N:<4-hex>\|` Reconciler (`G37`/`G46`), `telegram.polling_enabled` 3-sisi (`G23`/`G48`) | `S1-A` | `[ ]` | — |
