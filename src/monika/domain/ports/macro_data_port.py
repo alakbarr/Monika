@@ -146,6 +146,10 @@ class MacroDataPort(Protocol):
 
     async def count_new_surprise_events_since(self, last_time: datetime, end_time: datetime) -> int: ...
 
+    async def get_latest_cot_fingerprint(self, as_of: Any) -> Dict[str, List[Any]]: ...
+
+    async def get_surprise_fingerprint(self, as_of: datetime) -> List[Any]: ...
+
     async def get_macro_metrics_by_type(
         self,
         metric_types: Sequence[str],

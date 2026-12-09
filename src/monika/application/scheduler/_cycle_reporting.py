@@ -5,6 +5,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import monika.core.primitives.clock as clock
 from monika.core.streaming.sanitizer import (
     format_grouped_universe,
     format_human_utc,
@@ -144,6 +145,23 @@ async def run_daily_calibrations(scheduler: Any) -> None:
                             await store.upsert_system_config(key=key, value=now_iso, tx=session)
             except Exception as e:
                 logger.error(f"Lesson consolidation failed: {e}")
+
+            # IMP-8: Regenerate Stage 1 Fundamental Performance Notes when trigger criteria met
+            try:
+                from monika.application.analytics.performance_reviewer import (
+                    generate_fundamental_performance_review,
+                    should_regenerate_fundamental_notes,
+                )
+
+                should_regen_fund, fund_reason = await should_regenerate_fundamental_notes(session)
+                if should_regen_fund:
+                    fund_content = await generate_fundamental_performance_review(session)
+                    if fund_content:
+                        now_iso = clock.now().isoformat()
+                        await store.upsert_system_config(key="fundamental_notes_last_gen", value=now_iso, tx=session)
+                        logger.info(f"Fundamental performance notes regenerated in daily cycle (Reason: {fund_reason})")
+            except Exception as e:
+                logger.error(f"Fundamental performance review failed: {e}")
 
     except Exception as e:
         logger.error(f"Failed to run daily calibrations: {e}")

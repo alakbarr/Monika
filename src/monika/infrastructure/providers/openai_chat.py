@@ -16,6 +16,7 @@ import re
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Optional
 
+from monika.core.llm.upstream_banner_guard import detect_client_upstream_banner
 from monika.infrastructure.providers.base_provider import (
     BaseLLMClient,
     _flatten_system_prompt,
@@ -601,7 +602,17 @@ class OpenAIChatComponent(BaseLLMClient):
             )
 
         response = await self._create_chat_completion(call_kwargs)
-        return self._attach_pseudo_tool_calls_if_needed(response, capacity_tools)
+        adapted = self._attach_pseudo_tool_calls_if_needed(response, capacity_tools)
+        choices = getattr(adapted, "choices", None) or []
+        if choices:
+            msg = getattr(choices[0], "message", None)
+            tcs = getattr(msg, "tool_calls", None)
+            content = getattr(msg, "content", None)
+            if not tcs and isinstance(content, str) and content:
+                banner_err = detect_client_upstream_banner(content, provider_name=provider_name)
+                if banner_err is not None:
+                    raise banner_err
+        return adapted
 
 
 OpenAIChatMixin = OpenAIChatComponent

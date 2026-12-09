@@ -178,7 +178,7 @@ class AnthropicProvider(BaseLLMClient):
         """Consume Anthropic async message stream with idle-timeout liveness tracking."""
         if config is None:
             config = self._build_stream_config()
-        return await consume_anthropic_stream(self.client, self.model, create_kwargs, config)
+        return await consume_anthropic_stream(self.client, self.model, create_kwargs, config, provider_obj=self)
 
     def _is_thinking_capable(self) -> bool:
         snap = ModelCatalogStore.get_instance().get_snapshot()

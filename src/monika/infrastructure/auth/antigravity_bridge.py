@@ -36,7 +36,7 @@ from monika.infrastructure.auth.oauth_store import cross_process_auth_lock
 
 logger = logging.getLogger(__name__)
 
-BRIDGE_PROTOCOL_VERSION = "3.0.0"
+BRIDGE_PROTOCOL_VERSION = "3.1.0"
 DEFAULT_ANTIGRAVITY_PROXY_URL = os.environ.get("ANTIGRAVITY_PROXY_URL", "http://127.0.0.1:8877/v1")
 DEFAULT_ACP_CLIENT_NAME = os.environ.get("ANTIGRAVITY_ACP_CLIENT_NAME", "agy-acp").strip() or "agy-acp"
 DEFAULT_ACP_CLIENT_VERSION = os.environ.get("ANTIGRAVITY_ACP_CLIENT_VERSION", "1.0.0").strip() or "1.0.0"
@@ -331,6 +331,7 @@ def check_antigravity_bridge_health(proxy_url: str | None = None, timeout: float
                 "profiles": data.get("profiles") if isinstance(data.get("profiles"), dict) else {},
                 "cooldown_remaining": float(data.get("cooldown_remaining", 0.0) or 0.0),
                 "auth_halted": auth_halted,
+                "auth_halt_reason": str(data.get("auth_halt_reason") or ""),
                 "status_code": getattr(resp, "status", 200),
                 "proxy_url": target_base,
                 "message": str(data.get("message") or ("OK" if healthy else "Degraded or unauthenticated bridge")),

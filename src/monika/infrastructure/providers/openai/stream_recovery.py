@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import ipaddress
+import json
 import logging
 import re
 import time
@@ -13,6 +14,8 @@ from typing import Any, Optional
 
 import httpx
 
+from monika.core.llm.upstream_banner_guard import UpstreamBannerError
+from monika.core.primitives.liveness_context import advance_active_turn_generation
 from monika.infrastructure.llm.rate_limiting.streaming import (
     StreamConfig,
     StreamSafetyTimeoutError,
@@ -137,9 +140,33 @@ async def consume_openai_stream(
             chunks_received += 1
             is_first_chunk = False
 
-            wd = getattr(provider_obj, "_active_watchdog", None)
-            if wd is not None and hasattr(wd, "advance_generation"):
-                wd.advance_generation(1)
+            advance_active_turn_generation(provider_obj, 1)
+
+            raw_err = getattr(chunk, "error", None)
+            if raw_err is None:
+                c_extra = getattr(chunk, "model_extra", None)
+                if isinstance(c_extra, dict):
+                    raw_err = c_extra.get("error")
+            if raw_err is not None:
+                if isinstance(raw_err, dict):
+                    err_msg = str(raw_err.get("message") or raw_err)
+                    raw_code = raw_err.get("code")
+                    err_code = int(raw_code) if isinstance(raw_code, int) and 100 <= raw_code < 600 else 502
+                    raw_ra = raw_err.get("retry_after")
+                    err_ra = int(raw_ra) if isinstance(raw_ra, (int, float)) and raw_ra > 0 else None
+                    err_body = json.dumps(raw_err)
+                else:
+                    err_msg = str(raw_err)
+                    err_code = 502
+                    err_ra = None
+                    err_body = err_msg
+                raise UpstreamBannerError(
+                    err_msg,
+                    status_code=err_code,
+                    retry_after=err_ra,
+                    banner_kind="sse_stream_error",
+                    body=err_body,
+                )
 
             if hasattr(chunk, "usage") and chunk.usage:
                 usage = chunk.usage
@@ -281,6 +308,16 @@ async def call_chat_completions_with_recovery(
                     f"[{provider_obj.model}] tool_choice parameter not supported by endpoint; auto-recovering without tool_choice."
                 )
                 current_kwargs.pop("tool_choice", None)
+                continue
+
+            extra_body = current_kwargs.get("extra_body")
+            if "reasoning" in err_str and isinstance(extra_body, dict) and "reasoning" in extra_body:
+                logger.warning(
+                    f"[{provider_obj.model}] extra_body.reasoning rejected by endpoint; stripping reasoning parameter and retrying."
+                )
+                cleaned_extra = dict(extra_body)
+                cleaned_extra.pop("reasoning", None)
+                current_kwargs["extra_body"] = cleaned_extra
                 continue
 
             raise

@@ -144,31 +144,23 @@ async def handle_get_economic_surprise(args: dict, **ctx) -> dict:
 
 
 async def handle_get_surprise_summary(args: dict, **ctx) -> dict:
-    import json
-
     session, _, settings = _get_macro_context(args, ctx)
-    surprise_data = {}
+    surprise_data: dict = {}
     if session:
         try:
-            cfg_val = await _market_store().get_first_system_config_value(
-                keys=("llm_preprocessed_latest", "gemini_preprocessed_latest"),
-                tx=session,
+            from monika.application.analysis.prefetch.macro_preprocessor import get_fresh_precomputed_macro
+
+            payload = await get_fresh_precomputed_macro(
+                session,
+                settings=settings,
+                market_store=_market_store(),
+                sections=("surprise_summary",),
             )
-            if cfg_val:
-                parsed = json.loads(cfg_val)
-                if isinstance(parsed, dict) and "surprise_summary" in parsed:
-                    surprise_data = parsed["surprise_summary"]
+            raw_surp = payload.get("surprise_summary", {})
+            if isinstance(raw_surp, dict):
+                surprise_data = raw_surp
         except Exception as e:
-            logger.debug(f"Failed fetching precomputed surprise summary from SystemConfig: {e}")
-
-        if not surprise_data:
-            try:
-                from monika.application.analysis.prefetch.macro_preprocessor import MacroPreprocessor
-
-                preprocessor = MacroPreprocessor(settings=settings)
-                surprise_data = await preprocessor.compute_surprise_summary(session)
-            except Exception as e:
-                logger.warning(f"On-the-fly compute_surprise_summary failed: {e}")
+            logger.warning(f"Failed fetching fresh precomputed surprise summary: {e}")
 
     return {
         "status": "success" if surprise_data else "empty",

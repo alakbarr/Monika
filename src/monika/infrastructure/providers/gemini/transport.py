@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
+import functools
+import inspect
 import sys
 import time
 from typing import Any, Optional
 
+from monika.core.primitives.liveness_context import advance_active_turn_generation
 from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import (
     GeminiRateLimiter,
     estimate_gemini_payload_tokens,
@@ -36,6 +40,37 @@ def _facade_attr(name: str, default: Any) -> Any:
     """Resolve attribute from gemini_provider facade so test @patch bindings remain active."""
     facade = sys.modules.get("monika.infrastructure.providers.gemini_provider")
     return getattr(facade, name, default) if facade is not None else default
+
+
+async def invoke_gemini_stream_request(
+    stream_req_fn: Any,
+    provider_obj: Any,
+    url: str,
+    *,
+    payload: dict[str, Any],
+    headers: dict[str, str],
+    stream_config: Any,
+    parser: Any,
+) -> Any:
+    """Invoke streaming_request, passing touch_callback only when supported by fn or its mock side_effect."""
+    target = getattr(stream_req_fn, "side_effect", None)
+    sig_fn = target if callable(target) else stream_req_fn
+    accepts_touch = True
+    with suppress(TypeError, ValueError):
+        params = inspect.signature(sig_fn).parameters
+        accepts_touch = "touch_callback" in params or any(
+            p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+        )
+    kwargs: dict[str, Any] = {
+        "payload": payload,
+        "headers": headers,
+        "config": stream_config,
+        "parser": parser,
+        "model_name": provider_obj.model,
+    }
+    if accepts_touch:
+        kwargs["touch_callback"] = functools.partial(advance_active_turn_generation, provider_obj, 1)
+    return await stream_req_fn(url, **kwargs)
 
 
 async def _record_gemini_usage(
@@ -171,13 +206,14 @@ async def execute_generate_loop(
     async def _attempt_primary(api_key: str, _lease: Any) -> tuple[tuple[Any, bool], int, int, int, int]:
         if use_streaming:
             headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
-            stream_res = await stream_req_fn(
+            stream_res = await invoke_gemini_stream_request(
+                stream_req_fn,
+                provider_obj,
                 url,
                 payload=payload,
                 headers=headers,
-                config=stream_config,
+                stream_config=stream_config,
                 parser=stream_parser_fn,
-                model_name=provider_obj.model,
             )
             usage = stream_res.usage or {}
             outp, thoughts = await _record_gemini_usage(

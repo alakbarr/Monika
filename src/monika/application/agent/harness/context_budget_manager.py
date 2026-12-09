@@ -550,9 +550,15 @@ class ContextBudgetManager:
             return False
 
         from monika.application.agent.harness.message_repair import transform_messages_for_target_model
+        from monika.application.agent.harness.turn_liveness import get_active_turn_watchdog
 
         harness._fallback_used = True
+        active_wd = get_active_turn_watchdog(harness.llm_client)
         harness.llm_client = target_client
+        if active_wd is not None:
+            set_wd_fn = StreamRelay.get_real_client_method(target_client, "set_active_watchdog")
+            if set_wd_fn is not None:
+                set_wd_fn(active_wd)
         tgt_prov = StreamRelay.get_client_str_attr(harness.llm_client, "provider", "provider_name", default="")
         tgt_model = StreamRelay.get_client_str_attr(harness.llm_client, "model", "model_name", default="")
         if harness._active_surface is not None:

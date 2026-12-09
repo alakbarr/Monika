@@ -52,19 +52,21 @@ def _format_smc_data(self, zones_data: dict, current_price: Optional[float] = No
 
 
 async def _get_precomputed_data(self, key: str) -> dict:
-    cfg_val = await _get_tool_submission_store().get_first_system_config_value(
-        ("llm_preprocessed_latest", "gemini_preprocessed_latest"),
-        tx=self.session,
-    )
-    if not cfg_val:
-        return {"error": "No pre-computed data available"}
-    import json
+    from monika.application.analysis.prefetch.macro_preprocessor import get_fresh_precomputed_macro
 
-    try:
-        data = json.loads(cfg_val)
-        return data.get(key, {})
-    except Exception as e:
-        return {"error": f"Failed to parse pre-computed data: {e}"}
+    data = await get_fresh_precomputed_macro(
+        self.session,
+        settings=getattr(self, "settings", None),
+        market_store=_get_tool_submission_store(),
+        sections=("cot_signals", "surprise_summary"),
+        allow_empty_cache_recompute=False,
+    )
+    if not data:
+        return {"error": "No pre-computed data available"}
+    if "_parse_error" in data:
+        return {"error": f"Failed to parse pre-computed data: {data['_parse_error']}"}
+    result = data.get(key, {})
+    return result if isinstance(result, dict) else {}
 
 
 async def _validate_smc_entry_proximity(

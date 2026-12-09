@@ -10,7 +10,6 @@ Hardened Local OpenAI-Compatible HTTP -> Official Antigravity ACP Bridge.
 from __future__ import annotations
 
 import atexit
-import collections
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -21,6 +20,16 @@ import subprocess
 import time
 from typing import Any
 import uuid
+
+from monika.infrastructure.auth._acp_http_helpers import (
+    apply_model_cooldown,
+    build_error_json_body,
+    build_models_list_payload,
+    handle_buffered_tool_chunk,
+    parse_json_request_body,
+    reserve_execution_window_or_error,
+    should_defer_sse_banner_prefix,
+)
 
 from monika.infrastructure.auth.acp_pool import ProfileWorkerPool
 from monika.infrastructure.auth.acp_protocol import (
@@ -58,6 +67,7 @@ from monika.infrastructure.auth.acp_protocol import (
     find_agy_binary,
     get_antigravity_gemini_dir,
     get_antigravity_sandbox_dir,
+    is_potential_banner_prefix,
     resolve_model_with_effort,
     write_bridge_token,
 )
@@ -78,15 +88,7 @@ _WORKER = _POOL.default_runtime().worker
 
 
 def _apply_model_cooldown(model_family: str | None, retry_after: int | None, state: BridgeState | None = None) -> int:
-    target_state = state or _STATE
-    duration = max(15, min(int(retry_after or 120), 1800))
-    until = time.monotonic() + duration
-    with target_state.state_lock:
-        if model_family:
-            target_state.model_cooldowns[model_family] = max(target_state.model_cooldowns.get(model_family, 0.0), until)
-        else:
-            target_state.global_cooldown_until = max(target_state.global_cooldown_until, until)
-    return duration
+    return apply_model_cooldown(state or _STATE, model_family, retry_after)
 
 
 class AntigravityBridgeHandler(BaseHTTPRequestHandler):
@@ -127,24 +129,8 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
         code: str = "antigravity_bridge_error",
         retry_after: int | None = None,
     ) -> None:
-        headers: dict[str, str] = {}
-        if retry_after is not None:
-            headers["Retry-After"] = str(max(1, int(retry_after)))
-        self._send_json(
-            status_code,
-            {
-                "error": {
-                    "message": message,
-                    "type": "api_error"
-                    if status_code >= 500
-                    else "rate_limit_error"
-                    if status_code == 429
-                    else "invalid_request_error",
-                    "code": code,
-                }
-            },
-            extra_headers=headers or None,
-        )
+        headers = {"Retry-After": str(max(1, int(retry_after)))} if retry_after is not None else None
+        self._send_json(status_code, build_error_json_body(status_code, message, code), extra_headers=headers)
 
     def _drain_request_body(self) -> None:
         try:
@@ -181,28 +167,9 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
         return True
 
     def _read_json_body(self) -> dict[str, Any] | None:
-        raw_len = self.headers.get("Content-Length")
-        if raw_len is None:
-            self._send_error_json(411, "400 bad request: Content-Length header required", code="missing_content_length")
-            return None
-        try:
-            length = int(raw_len)
-        except ValueError:
-            self._send_error_json(400, "400 bad request: Invalid Content-Length header", code="invalid_content_length")
-            return None
-        if length <= 0 or length > MAX_BODY_BYTES:
-            code = 413 if length > MAX_BODY_BYTES else 400
-            self._send_error_json(code, f"Request body length out of bounds: {length}", code="invalid_body_length")
-            return None
-
-        raw_bytes = self.rfile.read(length)
-        try:
-            parsed = json.loads(raw_bytes.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            self._send_error_json(400, f"400 bad request: Invalid JSON payload: {exc}", code="invalid_json")
-            return None
-        if not isinstance(parsed, dict):
-            self._send_error_json(400, "400 bad request: JSON body must be an object", code="invalid_json")
+        parsed, err = parse_json_request_body(self.headers, self.rfile, MAX_BODY_BYTES)
+        if err is not None:
+            self._send_error_json(err[0], err[1], code=err[2])
             return None
         return parsed
 
@@ -256,21 +223,7 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
                 return
             with target_state.state_lock:
                 model_ids = list(target_state.available_models)
-            self._send_json(
-                200,
-                {
-                    "object": "list",
-                    "data": [
-                        {
-                            "id": mid,
-                            "object": "model",
-                            "created": 1735689600,
-                            "owned_by": "google-antigravity",
-                        }
-                        for mid in model_ids
-                    ],
-                },
-            )
+            self._send_json(200, build_models_list_payload(model_ids))
             return
         self._send_error_json(404, f"Unknown GET endpoint: {self.path}", code="not_found")
 
@@ -417,63 +370,19 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
         return False
 
     def _reserve_execution_window(self, model_family: str, state: BridgeState | None = None) -> float | None:
-        import random
-
-        target_state = state or _STATE
-        now = time.monotonic()
-        with target_state.state_lock:
-            if target_state.auth_halted:
-                self._send_error_json(
-                    403,
-                    "403 permission denied: Antigravity model_entitlement halted",
-                    code="antigravity_auth_halted",
-                )
-                return None
-
-            model_cd = target_state.model_cooldowns.get(model_family, 0.0)
-            if now < model_cd:
-                rem = max(1, int(model_cd - now))
-                self._send_error_json(
-                    429,
-                    "429 rate limit: Antigravity model cooldown active",
-                    code="antigravity_model_cooldown",
-                    retry_after=rem,
-                )
-                return None
-
-            if now < target_state.global_cooldown_until:
-                rem = max(1, int(target_state.global_cooldown_until - now))
-                self._send_error_json(
-                    429,
-                    "429 model rate limit: Antigravity bridge global cooldown active",
-                    code="antigravity_global_cooldown",
-                    retry_after=rem,
-                )
-                return None
-
-            if MAX_REQUESTS_PER_HOUR > 0:
-                fam_q = target_state.family_hourly_timestamps.setdefault(model_family, collections.deque())
-                cutoff = now - 3600.0
-                while fam_q and fam_q[0] <= cutoff:
-                    fam_q.popleft()
-                if len(fam_q) >= MAX_REQUESTS_PER_HOUR:
-                    rem = max(1, int(3600.0 - (now - fam_q[0])))
-                    self._send_error_json(
-                        429,
-                        f"429 model rate limit: Antigravity hourly soft-quota budget reached for {model_family}",
-                        code="antigravity_soft_budget_exceeded",
-                        retry_after=rem,
-                    )
-                    return None
-                fam_q.append(now)
-
-            wait_for = 0.0
-            if MIN_SPACING_SEC > 0:
-                jitter = random.uniform(0.0, SPACING_JITTER_SEC) if SPACING_JITTER_SEC > 0 else 0.0
-                target_start = max(now, target_state.next_start_mono)
-                wait_for = target_start - now
-                target_state.next_start_mono = target_start + MIN_SPACING_SEC + jitter
-            return wait_for
+        wait_for, err = reserve_execution_window_or_error(
+            state or _STATE,
+            model_family,
+            max_requests_per_hour=MAX_REQUESTS_PER_HOUR,
+            min_spacing_sec=MIN_SPACING_SEC,
+            spacing_jitter_sec=SPACING_JITTER_SEC,
+            mono_fn=time.monotonic,
+        )
+        if err is not None:
+            status_code, message, code, retry_after = err
+            self._send_error_json(status_code, message, code=code, retry_after=retry_after)
+            return None
+        return wait_for
 
     def _write_sse_event(self, payload: dict[str, Any] | str) -> None:
         line = (
@@ -491,6 +400,81 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.send_header(BRIDGE_VERSION_HEADER, BRIDGE_PROTOCOL_VERSION)
         self.end_headers()
+
+    def _handle_upstream_turn_error(
+        self,
+        exc: BridgeUpstreamError,
+        *,
+        model_family: str,
+        target_state: BridgeState,
+        headers_sent: bool,
+    ) -> None:
+        if exc.http_status == 429 and "antigravity_bridge_busy" not in exc.message:
+            _apply_model_cooldown(exc.model_family or model_family, exc.retry_after, state=target_state)
+        if not headers_sent:
+            if exc.http_status != 499:
+                self._send_error_json(exc.http_status, exc.message, retry_after=exc.retry_after)
+            return
+        err_payload: dict[str, Any] = {"message": exc.message, "code": exc.http_status}
+        if exc.retry_after is not None:
+            err_payload["retry_after"] = int(exc.retry_after)
+        try:
+            self._write_sse_event({"error": err_payload})
+            self._write_sse_event("[DONE]")
+        except OSError:
+            logging.getLogger("monika.suppressed").debug("suppressed")
+
+    def _emit_sse_delta(
+        self,
+        *,
+        chunk_id: str,
+        created: int,
+        resolved_model: str,
+        delta: dict[str, Any],
+        headers_sent: bool,
+        sent_role: bool,
+    ) -> tuple[bool, bool]:
+        if not headers_sent:
+            self._begin_sse_headers()
+            headers_sent = True
+        payload_delta = dict(delta)
+        if not sent_role:
+            payload_delta = {"role": "assistant", **payload_delta}
+            sent_role = True
+        self._write_sse_event(
+            {
+                "id": chunk_id,
+                "object": "chat.completion.chunk",
+                "created": created,
+                "model": resolved_model,
+                "choices": [{"index": 0, "delta": payload_delta, "finish_reason": None}],
+            }
+        )
+        return headers_sent, sent_role
+
+    def _emit_sse_finish(
+        self,
+        *,
+        chunk_id: str,
+        created: int,
+        resolved_model: str,
+        finish_reason: str,
+        usage: dict[str, Any],
+    ) -> None:
+        try:
+            self._write_sse_event(
+                {
+                    "id": chunk_id,
+                    "object": "chat.completion.chunk",
+                    "created": created,
+                    "model": resolved_model,
+                    "choices": [{"index": 0, "delta": {}, "finish_reason": finish_reason}],
+                    "usage": usage,
+                }
+            )
+            self._write_sse_event("[DONE]")
+        except BrokenPipeError, ConnectionResetError, OSError:
+            logging.getLogger("monika.suppressed").debug("suppressed")
 
     def _execute_streaming_turn(
         self,
@@ -511,46 +495,26 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
 
         def flush_chunk(kind: str, txt: str) -> None:
             nonlocal headers_sent, sent_role
-            if not headers_sent:
-                self._begin_sse_headers()
-                headers_sent = True
-            delta: dict[str, Any] = {}
-            if not sent_role:
-                delta["role"] = "assistant"
-                sent_role = True
-            if kind == "reasoning":
-                delta["reasoning_content"] = txt
-            else:
-                delta["content"] = txt
-            self._write_sse_event(
-                {
-                    "id": chunk_id,
-                    "object": "chat.completion.chunk",
-                    "created": created,
-                    "model": resolved_model,
-                    "choices": [{"index": 0, "delta": delta, "finish_reason": None}],
-                }
+            key = "reasoning_content" if kind == "reasoning" else "content"
+            headers_sent, sent_role = self._emit_sse_delta(
+                chunk_id=chunk_id,
+                created=created,
+                resolved_model=resolved_model,
+                delta={key: txt},
+                headers_sent=headers_sent,
+                sent_role=sent_role,
             )
 
         def on_chunk(kind: str, txt: str) -> None:
             nonlocal pending_prefix_chunks
             if not headers_sent:
                 pending_prefix_chunks.append((kind, txt))
-                combined = "".join(t for k, t in pending_prefix_chunks if k == "content")
-                lower = combined.strip().lower()
-                if "⚠" in combined or (
-                    lower
-                    and len(lower) < 32
-                    and (lower.startswith("individual") or "individual quota".startswith(lower))
-                ):
+                if should_defer_sse_banner_prefix(pending_prefix_chunks, kind, txt):
                     return
-                if (kind == "content" and len(combined) > 0 and not combined.lstrip().startswith("⚠")) or (
-                    kind == "reasoning" and len(txt.strip()) > 0
-                ):
-                    buffered = pending_prefix_chunks
-                    pending_prefix_chunks = []
-                    for bk, bt in buffered:
-                        flush_chunk(bk, bt)
+                buffered = pending_prefix_chunks
+                pending_prefix_chunks = []
+                for bk, bt in buffered:
+                    flush_chunk(bk, bt)
             else:
                 flush_chunk(kind, txt)
 
@@ -563,17 +527,9 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
                 on_chunk=on_chunk,
             )
         except BridgeUpstreamError as exc:
-            if exc.http_status == 429 and "antigravity_bridge_busy" not in exc.message:
-                _apply_model_cooldown(exc.model_family or model_family, exc.retry_after, state=target_state)
-            if not headers_sent:
-                if exc.http_status != 499:
-                    self._send_error_json(exc.http_status, exc.message, retry_after=exc.retry_after)
-                return
-            try:
-                self._write_sse_event({"error": {"message": exc.message, "code": exc.http_status}})
-                self._write_sse_event("[DONE]")
-            except OSError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            self._handle_upstream_turn_error(
+                exc, model_family=model_family, target_state=target_state, headers_sent=headers_sent
+            )
             return
 
         if not headers_sent:
@@ -584,20 +540,13 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
             if not headers_sent:
                 flush_chunk("content", turn.text)
 
-        try:
-            self._write_sse_event(
-                {
-                    "id": chunk_id,
-                    "object": "chat.completion.chunk",
-                    "created": created,
-                    "model": resolved_model,
-                    "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-                    "usage": turn.usage,
-                }
-            )
-            self._write_sse_event("[DONE]")
-        except BrokenPipeError, ConnectionResetError, OSError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        self._emit_sse_finish(
+            chunk_id=chunk_id,
+            created=created,
+            resolved_model=resolved_model,
+            finish_reason="stop",
+            usage=turn.usage,
+        )
 
     def _execute_buffered_turn(
         self,
@@ -612,18 +561,50 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
     ) -> None:
         target_state = state or _STATE
         target_worker = worker or _WORKER
+        chunk_id = f"chatcmpl-{uuid.uuid4().hex[:20]}"
+        created = int(time.time())
+        headers_sent = False
+        sent_role = False
+        streamed_reasoning = False
+        buffered_content_parts: list[str] = []
+        last_hb_mono = 0.0
+
+        def emit_tool_delta(delta_obj: dict[str, Any]) -> tuple[bool, bool]:
+            return self._emit_sse_delta(
+                chunk_id=chunk_id,
+                created=created,
+                resolved_model=resolved_model,
+                delta=delta_obj,
+                headers_sent=headers_sent,
+                sent_role=sent_role,
+            )
+
+        def on_tool_stream_chunk(kind: str, txt: str) -> None:
+            nonlocal headers_sent, sent_role, streamed_reasoning, last_hb_mono
+            headers_sent, sent_role, streamed_reasoning, last_hb_mono = handle_buffered_tool_chunk(
+                kind=kind,
+                txt=txt,
+                buffered_content_parts=buffered_content_parts,
+                headers_sent=headers_sent,
+                sent_role=sent_role,
+                streamed_reasoning=streamed_reasoning,
+                last_hb_mono=last_hb_mono,
+                emit_delta=emit_tool_delta,
+                mono_fn=time.monotonic,
+            )
+
         try:
             turn = target_worker.run_turn(
                 model_id=resolved_model,
                 prompt_blocks=prompt_blocks,
                 timeout_sec=float(DEFAULT_TIMEOUT_SEC),
                 disconnect_check=self._is_client_disconnected,
+                on_chunk=(on_tool_stream_chunk if (stream and tools_active) else None),
             )
         except BridgeUpstreamError as exc:
-            if exc.http_status == 429 and "antigravity_bridge_busy" not in exc.message:
-                _apply_model_cooldown(exc.model_family or model_family, exc.retry_after, state=target_state)
-            if exc.http_status != 499:
-                self._send_error_json(exc.http_status, exc.message, retry_after=exc.retry_after)
+            self._handle_upstream_turn_error(
+                exc, model_family=model_family, target_state=target_state, headers_sent=headers_sent
+            )
             return
 
         tool_calls: list[dict[str, Any]] = []
@@ -632,39 +613,32 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
             tool_calls, clean_text = _extract_tool_calls(turn.text)
 
         finish_reason = "tool_calls" if tool_calls else "stop"
-        chunk_id = f"chatcmpl-{uuid.uuid4().hex[:20]}"
-        created = int(time.time())
 
         if stream:
             try:
-                self._begin_sse_headers()
-                delta: dict[str, Any] = {"role": "assistant"}
-                if turn.reasoning:
+                delta: dict[str, Any] = {}
+                if turn.reasoning and not streamed_reasoning:
                     delta["reasoning_content"] = turn.reasoning
                 if clean_text:
                     delta["content"] = clean_text
                 if tool_calls:
                     delta["tool_calls"] = [{"index": idx, **tc} for idx, tc in enumerate(tool_calls)]
-                self._write_sse_event(
-                    {
-                        "id": chunk_id,
-                        "object": "chat.completion.chunk",
-                        "created": created,
-                        "model": resolved_model,
-                        "choices": [{"index": 0, "delta": delta, "finish_reason": None}],
-                    }
+                if delta or not headers_sent:
+                    headers_sent, sent_role = self._emit_sse_delta(
+                        chunk_id=chunk_id,
+                        created=created,
+                        resolved_model=resolved_model,
+                        delta=delta,
+                        headers_sent=headers_sent,
+                        sent_role=sent_role,
+                    )
+                self._emit_sse_finish(
+                    chunk_id=chunk_id,
+                    created=created,
+                    resolved_model=resolved_model,
+                    finish_reason=finish_reason,
+                    usage=turn.usage,
                 )
-                self._write_sse_event(
-                    {
-                        "id": chunk_id,
-                        "object": "chat.completion.chunk",
-                        "created": created,
-                        "model": resolved_model,
-                        "choices": [{"index": 0, "delta": {}, "finish_reason": finish_reason}],
-                        "usage": turn.usage,
-                    }
-                )
-                self._write_sse_event("[DONE]")
             except BrokenPipeError, ConnectionResetError, OSError:
                 logging.getLogger("monika.suppressed").debug("suppressed")
             return

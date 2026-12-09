@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
-from sqlalchemy import desc, select, update
+from sqlalchemy import desc, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.infrastructure.database.models import (
@@ -22,6 +22,20 @@ from monika.infrastructure.database.models import (
     TreasuryYield,
     VIXData,
 )
+
+
+def _normalize_as_of_utc(as_of: Any) -> datetime:
+    """Normalize date/datetime cutoffs so SQLite DateTime comparisons stay inclusive."""
+    if isinstance(as_of, datetime):
+        if as_of.tzinfo is None:
+            return as_of.replace(tzinfo=timezone.utc)
+        return as_of.astimezone(timezone.utc)
+    if isinstance(as_of, date):
+        return datetime(as_of.year, as_of.month, as_of.day, 23, 59, 59, 999999, tzinfo=timezone.utc)
+    parsed = datetime.fromisoformat(str(as_of))
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
 
 
 class SqlAlchemyMacroDataRepository:
@@ -220,7 +234,9 @@ class SqlAlchemyMacroDataRepository:
 
     async def update_economic_surprise_score(self, event_id: int, surprise_score: float) -> None:
         await self._session.execute(
-            update(EconomicCalendar).where(EconomicCalendar.id == event_id).values(surprise_score=surprise_score)
+            update(EconomicCalendar)
+            .where(EconomicCalendar.id == event_id)
+            .values(surprise_score=surprise_score, fetched_at=datetime.now(timezone.utc))
         )
         await self._session.flush()
 
@@ -451,17 +467,13 @@ class SqlAlchemyMacroDataRepository:
         return int(cnt)
 
     async def get_all_cot_reports_until(self, as_of: Any) -> List[Dict[str, Any]]:
-        rows = (
-            (
-                await self._session.execute(
-                    select(COTReport)
-                    .where(COTReport.report_date <= as_of)
-                    .order_by(COTReport.market_code, desc(COTReport.report_date))
-                )
-            )
-            .scalars()
-            .all()
+        cutoff = _normalize_as_of_utc(as_of)
+        stmt = (
+            select(COTReport)
+            .where(COTReport.report_date <= cutoff)
+            .order_by(COTReport.market_code, desc(COTReport.report_date))
         )
+        rows = (await self._session.execute(stmt)).scalars().all()
         return [
             {
                 "market_code": getattr(r, "market_code", None),
@@ -479,22 +491,58 @@ class SqlAlchemyMacroDataRepository:
         ]
 
     async def get_max_cot_report_date(self, as_of: Any) -> Optional[Any]:
-        from sqlalchemy import func
+        cutoff = _normalize_as_of_utc(as_of)
+        stmt = select(func.max(COTReport.report_date)).where(COTReport.report_date <= cutoff)
+        return (await self._session.execute(stmt)).scalar_one_or_none()
 
-        res = await self._session.execute(select(func.max(COTReport.report_date)).where(COTReport.report_date <= as_of))
-        return res.scalar_one_or_none()
+    async def get_latest_cot_fingerprint(self, as_of: Any) -> Dict[str, List[Any]]:
+        cutoff = _normalize_as_of_utc(as_of)
+        stmt = (
+            select(
+                COTReport.market_code,
+                COTReport.report_date,
+                COTReport.leveraged_long,
+                COTReport.leveraged_short,
+            )
+            .where(COTReport.report_date <= cutoff)
+            .order_by(COTReport.market_code, desc(COTReport.report_date), desc(COTReport.id))
+        )
+        rows = (await self._session.execute(stmt)).all()
+        fingerprint: Dict[str, List[Any]] = {}
+        for m_code, rep_dt, lev_long, lev_short in rows:
+            if not m_code or m_code in fingerprint:
+                continue
+            rep_iso = rep_dt.date().isoformat() if isinstance(rep_dt, datetime) else str(rep_dt)
+            fingerprint[str(m_code)] = [rep_iso, int(lev_long or 0), int(lev_short or 0)]
+        return fingerprint
+
+    async def get_surprise_fingerprint(self, as_of: datetime) -> List[Any]:
+        cutoff = _normalize_as_of_utc(as_of)
+        window_start = cutoff - timedelta(days=14)
+        stmt = (
+            select(
+                func.count(EconomicCalendar.id),
+                func.max(EconomicCalendar.event_time),
+                func.coalesce(func.sum(EconomicCalendar.surprise_score), 0.0),
+            )
+            .where(EconomicCalendar.event_time >= window_start)
+            .where(EconomicCalendar.event_time <= cutoff)
+            .where(EconomicCalendar.surprise_score.is_not(None))
+        )
+        cnt, max_ev, score_sum = (await self._session.execute(stmt)).one()
+        max_ev_str = (
+            max_ev.isoformat() if isinstance(max_ev, datetime) else (str(max_ev) if max_ev is not None else None)
+        )
+        return [int(cnt or 0), max_ev_str, round(float(score_sum or 0.0), 4)]
 
     async def count_new_surprise_events_since(self, last_time: datetime, end_time: datetime) -> int:
-        from sqlalchemy import func
-
-        cnt = (
-            await self._session.execute(
-                select(func.count(EconomicCalendar.id))
-                .where(EconomicCalendar.fetched_at > last_time)
-                .where(EconomicCalendar.event_time <= end_time)
-                .where(EconomicCalendar.surprise_score.is_not(None))
-            )
-        ).scalar_one_or_none() or 0
+        stmt = (
+            select(func.count(EconomicCalendar.id))
+            .where(EconomicCalendar.fetched_at > last_time)
+            .where(EconomicCalendar.event_time <= end_time)
+            .where(EconomicCalendar.surprise_score.is_not(None))
+        )
+        cnt = (await self._session.execute(stmt)).scalar_one_or_none() or 0
         return int(cnt)
 
     async def get_unclassified_news_items(self, since: datetime, end_time: datetime, limit: int = 400) -> List[Any]:
@@ -658,11 +706,8 @@ class SqlAlchemyMacroDataRepository:
             stmt = select(MacroLiquidityCreditMetric).where(MacroLiquidityCreditMetric.metric_type == mtype)
             if as_of is not None:
                 stmt = stmt.where(MacroLiquidityCreditMetric.record_date <= as_of)
-            rows = (
-                (await self._session.execute(stmt.order_by(desc(MacroLiquidityCreditMetric.record_date)).limit(lim)))
-                .scalars()
-                .all()
-            )
+            stmt = stmt.order_by(desc(MacroLiquidityCreditMetric.record_date)).limit(lim)
+            rows = (await self._session.execute(stmt)).scalars().all()
             grouped[mtype] = [
                 {
                     "metric_type": r.metric_type,
@@ -685,9 +730,8 @@ class SqlAlchemyMacroDataRepository:
         stmt = select(VIXData)
         if as_of is not None:
             stmt = stmt.where(VIXData.date <= as_of)
-        rows = (
-            (await self._session.execute(stmt.order_by(desc(VIXData.date)).limit(max(1, int(limit))))).scalars().all()
-        )
+        stmt = stmt.order_by(desc(VIXData.date)).limit(max(1, int(limit)))
+        rows = (await self._session.execute(stmt)).scalars().all()
         return [{"date": getattr(r, "date", None), "close": float(getattr(r, "close", 0.0) or 0.0)} for r in rows]
 
     async def get_fear_greed_series(
@@ -699,15 +743,8 @@ class SqlAlchemyMacroDataRepository:
         stmt = select(MacroLiquidityCreditMetric).where(MacroLiquidityCreditMetric.metric_type == "CRYPTO_FEAR_GREED")
         if as_of is not None:
             stmt = stmt.where(MacroLiquidityCreditMetric.record_date <= as_of)
-        rows = (
-            (
-                await self._session.execute(
-                    stmt.order_by(desc(MacroLiquidityCreditMetric.record_date)).limit(max(1, int(limit)))
-                )
-            )
-            .scalars()
-            .all()
-        )
+        stmt = stmt.order_by(desc(MacroLiquidityCreditMetric.record_date)).limit(max(1, int(limit)))
+        rows = (await self._session.execute(stmt)).scalars().all()
         return [
             {
                 "record_date": getattr(r, "record_date", None),
@@ -724,10 +761,6 @@ class SqlAlchemyMacroDataRepository:
         horizon_hours: float = 4.0,
     ) -> bool:
         """Case-insensitive high-impact calendar check within ``[now_utc, now_utc + horizon_hours]``."""
-        from datetime import timedelta
-
-        from sqlalchemy import func
-
         clean_curs = [str(c).strip().upper() for c in currencies if str(c).strip()]
         if not clean_curs or horizon_hours <= 0.0:
             return False

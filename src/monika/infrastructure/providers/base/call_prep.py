@@ -181,6 +181,19 @@ def extract_retry_after(error_or_headers: Any) -> Optional[float]:
             return max(1.0, float(resets_at) - time.time())
 
     raw_body = getattr(error_or_headers, "body", None)
+    if isinstance(raw_body, dict):
+        body_candidates = [raw_body]
+        nested_err = raw_body.get("error")
+        if isinstance(nested_err, dict):
+            body_candidates.append(nested_err)
+        for body_dict in body_candidates:
+            for key in ("retry_after", "retryAfter", "resets_in_seconds"):
+                val = body_dict.get(key)
+                if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val) and val > 0:
+                    return float(val)
+            ra_at = body_dict.get("resets_at")
+            if isinstance(ra_at, (int, float)) and not isinstance(ra_at, bool) and math.isfinite(ra_at) and ra_at > 0:
+                return max(1.0, float(ra_at) - time.time())
     body_str = str(raw_body) if raw_body is not None else ""
     combined = f"{error_or_headers} {body_str}" if body_str else str(error_or_headers)
 

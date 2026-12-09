@@ -215,20 +215,17 @@ async def _context_data_fetch__fetch_precomputed_data(
     """Memuat kesimpulan pra-komputasi makro/COT untuk diinjeksi sebagai referensi konteks."""
     import json
 
-    data_port = get_analysis_data_port(session)
+    from monika.application.analysis.prefetch.macro_preprocessor import get_fresh_precomputed_macro
+
     lines = []
     try:
-        cfg_val = None
-        if data_port is not None:
-            for k in ("llm_preprocessed_latest", "gemini_preprocessed_latest"):
-                cfg_val = await data_port.get_system_config(k)
-                if cfg_val:
-                    break
-
-        if not cfg_val:
+        data = await get_fresh_precomputed_macro(
+            session,
+            settings=getattr(self, "settings", None),
+            allow_empty_cache_recompute=False,
+        )
+        if not data or "_parse_error" in data:
             return ""
-
-        data = json.loads(cfg_val)
         computed_at = data.get("computed_at", "unknown")
 
         # Extract COT narrative

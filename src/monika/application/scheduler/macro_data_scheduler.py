@@ -430,6 +430,20 @@ class MacroDataScheduler:
                 logger.warning(f"MacroDataScheduler: Stablecoin liquidity fetch failed: {err_msg}")
                 results["stablecoin_liquidity"] = {"error": err_msg}
 
+            # 18. Refresh precomputed macro cache (COT signals + economic surprise summary)
+            try:
+                from monika.application.analysis.prefetch.macro_preprocessor import MacroPreprocessor
+
+                async with asyncio.timeout(self.fetch_timeout_secs):
+                    async with get_session() as session:
+                        await MacroPreprocessor(settings=self.settings).run_all_and_save(session)
+                results["macro_precompute"] = {"status": "ok"}
+                logger.info("MacroDataScheduler: Macro pre-computations refreshed.")
+            except Exception as e:
+                err_msg = self._fmt_err(e)
+                logger.warning(f"MacroDataScheduler: Macro precompute refresh failed: {err_msg}")
+                results["macro_precompute"] = {"error": err_msg}
+
             self._last_refresh_time = datetime.now(timezone.utc)
             self._last_results = results
             logger.info("MacroDataScheduler: Ingestion cycle completed for all sources.")

@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone, UTC
 from pathlib import Path
 from typing import Optional
 
+import monika.core.primitives.clock as clock
 from monika.core.container import get_container
 from monika.core.primitives.constants import MARKET_OUTCOME_EXIT_REASONS
 from monika.domain.ports.analytics_store_port import AnalyticsQueryStorePort, ClosedTradeWithAnalysis
@@ -66,7 +67,7 @@ async def generate_fundamental_performance_review(session: object) -> str | None
         "tags: [performance, fundamental, stage1, accuracy, brier_score, currency_bias]",
         "---",
         "",
-        f"# Fundamental Stage Performance Notes — Auto-Generated {datetime.now(UTC).strftime('%Y-%m-%d')}",
+        f"# Fundamental Stage Performance Notes — Auto-Generated {clock.now().strftime('%Y-%m-%d')}",
         "",
         f"## Overall Macro Bias Accuracy (Last 30 Days)",
         f"- **Accuracy**: {stage1.get('overall', 0)}% (over {stage1.get('total_checked', 0)} briefs)",
@@ -528,9 +529,8 @@ async def should_regenerate_fundamental_notes(
     if cfg_val:
         try:
             last_time = datetime.fromisoformat(cfg_val)
-            if last_time.tzinfo is None:
-                last_time = last_time.replace(tzinfo=UTC)
-            hours_since = (datetime.now(UTC) - last_time).total_seconds() / 3600
+            last_time = last_time.replace(tzinfo=UTC) if last_time.tzinfo is None else last_time.astimezone(UTC)
+            hours_since = (clock.now() - last_time).total_seconds() / 3600
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
     if accuracy < 45 and hours_since >= 12:

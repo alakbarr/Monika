@@ -315,7 +315,8 @@ class SubmissionFactorValidator:
         if "cot_aligned" in factors and decision in ("buy", "sell"):
             cot_code = _SYMBOL_TO_COT_LOCAL.get(symbol)
             if cot_code:
-                cot_row = await store.get_latest_cot_report(market_code=cot_code, tx=ctx.session)
+                as_of = clock.now() if clock.is_simulated() else None
+                cot_row = await store.get_latest_cot_report(market_code=cot_code, tx=ctx.session, as_of=as_of)
                 if not cot_row or cot_row.report_date is None:
                     errors.append(
                         "COT_ALIGNED_NO_DATA: Factor 'cot_aligned' claimed (+1) but no COT data exists for this symbol. Remove this factor."

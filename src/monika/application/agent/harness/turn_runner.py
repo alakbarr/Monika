@@ -29,13 +29,18 @@ from monika.application.agent.harness.stream_relay import StreamRelay
 from monika.application.agent.harness.tool_dispatch_coordinator import ToolDispatchCoordinator
 from monika.application.agent.harness.turn_budget import (
     WallClockBudgetManager,
+    apply_mandatory_grace_turn,
     apply_sandbox_tool_block_retry_guidance,
     is_billing_llm_error,
     is_transient_llm_error,
-    resolve_turn_stall_timeout,
     resolve_wrapup_turn_overrides,
 )
-from monika.application.agent.harness.turn_liveness import TurnLivenessWatchdog
+from monika.application.agent.harness.turn_liveness import (
+    TurnLivenessWatchdog,
+    cleanup_turn_loop_exit,
+    refresh_turn_watchdog_stall,
+    start_turn_liveness_watchdog,
+)
 from monika.application.agent.harness.turn_response_guards import TurnResponseGuards
 from monika.application.analysis.tools.session_scope import bind_tool_session_id, reset_tool_session_id
 from monika.application.plugins.engine.hooks import PluginHook, get_plugin_manager
@@ -268,22 +273,9 @@ class TurnRunner:
         deadline: float,
         grace_submission_used: bool,
     ) -> bool:
-        if (
-            grace_submission_used
-            or stage_name in ("offline", "test")
-            or ctx.effective_max_turns < 2
-            or ctx.tool_calls_made <= 0
-            or ctx.turns < ctx.effective_max_turns
-            or ctx.total_steps >= ctx.max_total_steps
-        ):
-            return False
-        plan = ContextBudgetManager.prepare_mandatory_grace_turn(
-            harness, ctx, stage_name, deadline, time.monotonic(), reason="turn_budget"
+        return apply_mandatory_grace_turn(
+            harness, ctx, stage_name, deadline, grace_submission_used, ContextBudgetManager.prepare_mandatory_grace_turn
         )
-        if plan is None:
-            return False
-        ctx.effective_max_turns += 1
-        return True
 
     @staticmethod
     def _cleanup_loop_exit(
@@ -293,24 +285,16 @@ class TurnRunner:
         touched_thinking_snapshots: Dict[int, Tuple[Any, Dict[str, Any]]],
         tool_session_token: Any,
         state: Optional[Any],
+        wd_token: Optional[Any] = None,
     ) -> bool:
-        liveness_watchdog.stop()
-        set_wd_fn = StreamRelay.get_real_client_method(harness.llm_client, "set_active_watchdog")
-        if set_wd_fn is not None:
-            set_wd_fn(None)
-        streamed_already = bool(getattr(harness, "_active_streamed_deltas", False))
-        harness._active_tools_ref = None
-        harness._active_response_schema = None
-        harness._active_temperature = None
-        harness._active_max_tokens = None
-        harness._active_on_text_delta = None
-        harness._active_streamed_deltas = False
-        for cl_obj, snap in touched_thinking_snapshots.values():
-            harness._restore_client_thinking_state(cl_obj, snap)
-        reset_tool_session_id(tool_session_token)
-        if state is not None and hasattr(state, "mark_idle"):
-            state.mark_idle()
-        return streamed_already
+        return cleanup_turn_loop_exit(
+            harness,
+            liveness_watchdog,
+            touched_thinking_snapshots,
+            tool_session_token,
+            state,
+            wd_token,
+        )
 
     @classmethod
     async def run_loop(
@@ -431,23 +415,15 @@ class TurnRunner:
         if state is not None and hasattr(state, "mark_running"):
             state.mark_running()
 
-        eff_stall = resolve_turn_stall_timeout(
-            harness.settings,
+        liveness_watchdog, wd_token = start_turn_liveness_watchdog(
+            harness,
+            turn_id=ctx.raw_sess_id,
+            effective_timeout=effective_timeout,
             base_thinking_level=base_thinking_level,
             is_free_tier=is_currently_free_tier,
+            provider_name=entry_prov_name,
+            cancel_event=cancel_event,
         )
-        liveness_watchdog = TurnLivenessWatchdog(
-            turn_id=ctx.raw_sess_id,
-            timeout_seconds=max(effective_timeout + 60.0, 540.0),
-            stall_timeout_seconds=eff_stall,
-            check_interval_seconds=float((harness.settings or {}).get("turn_liveness_check_interval", 5.0)),
-            cancel_event=cancel_event if isinstance(cancel_event, asyncio.Event) else None,
-            abort_on_hang=False,
-        )
-        liveness_watchdog.start()
-        set_wd_fn = StreamRelay.get_real_client_method(harness.llm_client, "set_active_watchdog")
-        if set_wd_fn is not None:
-            set_wd_fn(liveness_watchdog)
 
         try:
             while ctx.turns < ctx.effective_max_turns and ctx.total_steps < ctx.max_total_steps:
@@ -502,6 +478,13 @@ class TurnRunner:
                     base_thinking_level=base_thinking_level,
                     escalation_steps=ctx.escalation_steps,
                     touched_snapshots=touched_thinking_snapshots,
+                )
+                refresh_turn_watchdog_stall(
+                    harness,
+                    liveness_watchdog,
+                    entry_prov_name=entry_prov_name,
+                    base_thinking_level=base_thinking_level,
+                    effective_timeout=effective_timeout,
                 )
                 if grace_turn_tools is None:
                     grace_turn_tools, step_timeout_for_turn = resolve_wrapup_turn_overrides(
@@ -763,7 +746,13 @@ class TurnRunner:
             raise
         finally:
             streamed_already = cls._cleanup_loop_exit(
-                harness, ctx, liveness_watchdog, touched_thinking_snapshots, tool_session_token, state
+                harness,
+                ctx,
+                liveness_watchdog,
+                touched_thinking_snapshots,
+                tool_session_token,
+                state,
+                wd_token=wd_token,
             )
             if ctx.interrupted_tools and harness.order_reconciler is not None:
                 try:

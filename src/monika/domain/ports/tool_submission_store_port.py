@@ -408,8 +408,9 @@ class ToolSubmissionStorePort(Protocol):
         *,
         market_code: str,
         tx: object,
+        as_of: Optional[datetime] = None,
     ) -> Optional[ToolCotReport]:
-        """Return the latest COT report row for `market_code`."""
+        """Return the latest COT report row for `market_code` (bounded by `as_of` if set)."""
         ...
 
     async def get_latest_vix_close(self, *, tx: object) -> Optional[float]:

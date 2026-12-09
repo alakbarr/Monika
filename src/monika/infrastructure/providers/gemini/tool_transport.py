@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import functools
 import time
 import uuid
 from typing import Any, Optional
@@ -32,7 +31,10 @@ from monika.infrastructure.providers.gemini.auth_cooldown import (
     logger,
     resolve_candidate_keys,
 )
-from monika.infrastructure.providers.gemini.transport import _facade_attr
+from monika.infrastructure.providers.gemini.transport import (
+    _facade_attr,
+    invoke_gemini_stream_request,
+)
 from monika.infrastructure.providers.gemini_protocol import _check_gemini_block, _gemini_stream_parser
 
 
@@ -197,17 +199,14 @@ async def execute_tool_agent_loop(provider_obj: Any, payload: dict[str, Any], ef
     async def _attempt_primary(api_key: str, _lease: Any) -> tuple[tuple[Any, bool], int, int, int, int]:
         if use_streaming:
             headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
-            active_wd = getattr(provider_obj, "_active_watchdog", None)
-            adv_fn = getattr(active_wd, "advance_generation", None)
-            touch_cb = functools.partial(adv_fn, 1) if callable(adv_fn) else None
-            stream_res = await stream_req_fn(
+            stream_res = await invoke_gemini_stream_request(
+                stream_req_fn,
+                provider_obj,
                 url,
                 payload=payload,
                 headers=headers,
-                config=stream_config,
+                stream_config=stream_config,
                 parser=stream_parser_fn,
-                model_name=provider_obj.model,
-                touch_callback=touch_cb,
             )
             usage = stream_res.usage or {}
             return (

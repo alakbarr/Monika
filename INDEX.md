@@ -4884,6 +4884,8 @@
     - `async get_all_cot_reports_until(as_of: Any) -> List[Dict[str, Any]]`
     - `async get_max_cot_report_date(as_of: Any) -> Optional[Any]`
     - `async count_new_surprise_events_since(last_time: datetime, end_time: datetime) -> int`
+    - `async get_latest_cot_fingerprint(as_of: Any) -> Dict[str, List[Any]]`
+    - `async get_surprise_fingerprint(as_of: datetime) -> List[Any]`
     - `async get_macro_metrics_by_type(metric_types: Sequence[str], per_type_limit: int, as_of: Optional[datetime]) -> Dict[str, List[Dict[str, Any]]]`
     - `async get_vix_series(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
     - `async get_fear_greed_series(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
@@ -5994,7 +5996,7 @@
     - `async list_recent_fundamental_briefs() -> list[ToolFundamentalBrief]` - *Return up to `limit` most recent FundamentalBrief snapshots.*
     - `async create_fundamental_brief() -> ToolCreatedBrief` - *Persist, commit, and refresh a new FundamentalBrief.*
     - `async get_previous_fundamental_brief_record() -> Optional[object]` - *Return the latest FundamentalBrief record excluding `exclude_brief_id`.*
-    - `async get_latest_cot_report() -> Optional[ToolCotReport]` - *Return the latest COT report row for `market_code`.*
+    - `async get_latest_cot_report() -> Optional[ToolCotReport]` - *Return the latest COT report row for `market_code` (bounded by `as_of` if set).*
     - `async get_latest_vix_close() -> Optional[float]` - *Return the latest VIX close value.*
     - `async list_high_impact_events() -> list[ToolEconomicEvent]` - *Return high-impact economic events within `[start_time, end_time]`.*
     - `async count_recent_breaking_news_and_high_events() -> int` - *Count breaking/urgent news items and past high-impact economic events in `[since, until]`.*
@@ -7574,7 +7576,8 @@
   - `resolve_wrapup_turn_overrides(harness: Any, ctx: Any, wall_clock_mgr: Optional[WallClockBudgetManager], ...) -> tuple[Optional[list[dict[str, Any]]], float]`: Tighten tools, step timeout, and extreme thinking effort on wrap-up or final mandatory turn.
   - `is_transient_llm_error(exc: Optional[Exception]) -> bool`: Determine if an LLM or network error is transient and eligible for in-step retry.
   - `is_billing_llm_error(exc: Optional[Exception]) -> bool`: Determine if an error is a non-retryable billing/quota failure.
-  - `resolve_turn_stall_timeout(settings: Optional[dict[str, Any]]) -> float`: Compute liveness stall timeout factoring in extreme thinking and free-tier TTFT.
+  - `resolve_turn_stall_timeout(settings: Optional[dict[str, Any]]) -> float`: Compute liveness stall timeout factoring in extreme thinking, free-tier, and provider TTFT.
+  - `apply_mandatory_grace_turn(harness: Any, ctx: Any, stage_name: str, ...) -> bool`: Grant one final wrap-up turn when a run hits turn budget after prior tool calls.
 
 #### `turn_deliverables.py` - *Turn Deliverables & Git Working Tree Diff Tracker.*
 - **Path**: [`src/monika/application/agent/harness/turn_deliverables.py`](src/monika/application/agent/harness/turn_deliverables.py)
@@ -7636,10 +7639,15 @@
     - `__init__(turn_id: str, timeout_seconds: float, stall_timeout_seconds: float, ...)`
     - `set_task_to_cancel(task: asyncio.Task[Any]) -> None` - *Attach or update the task to be aborted on deadlock.*
     - `generation() -> int` - *Current generation progress counter.*
+    - `update_stall_timeout(stall_timeout_seconds: float) -> None` - *Dynamically adjust the streaming generation stall threshold during an active turn.*
     - `advance_generation(count: int) -> int` - *Advance the generation counter when tokens or chunks arrive.*
     - `record_activity(step_name: str, chunk_len: int) -> None` - *Updates activity timestamp and generation counter to postpone hang triggers.*
     - `start() -> None` - *Starts background liveness inspection.*
     - `stop() -> None` - *Stops the liveness monitor.*
+- **Top-Level Functions**:
+  - `start_turn_liveness_watchdog(harness: Any) -> tuple[TurnLivenessWatchdog, Any]`: Instantiate, start, and bind a task-local TurnLivenessWatchdog for a loop run.
+  - `refresh_turn_watchdog_stall(harness: Any, watchdog: TurnLivenessWatchdog) -> None`: Recompute and apply per-turn stall timeout dynamically as active provider changes.
+  - `cleanup_turn_loop_exit(harness: Any, liveness_watchdog: TurnLivenessWatchdog, touched_thinking_snapshots: dict[int, tuple[Any, dict[str, Any]]], ...) -> bool`: Stop watchdog, restore task-local/fallback bindings, and clean up harness turn state.
 
 #### `turn_response_guards.py` - *Post-Response Recovery Guards for TurnRunner.*
 - **Path**: [`src/monika/application/agent/harness/turn_response_guards.py`](src/monika/application/agent/harness/turn_response_guards.py)
@@ -15543,6 +15551,8 @@
   - `write_bridge_token(target_dir: Path) -> str`: Generate and persist a per-boot random bearer token in the bridge runtime directory.
   - `format_blocked_tool_error(update: dict[str, Any]) -> str`: Build a concise fail-closed 502 error message identifying any attempted native ACP tool.
   - `map_acp_rpc_error(err_obj: Any, model_id: str | None) -> tuple[BridgeUpstreamError, bool, bool]`: Classify an ACP JSON-RPC error object into `(error, mark_unauthenticated, trip_auth_halt)`.
+  - `map_and_record_rpc_error(state: BridgeState, err_obj: Any, model_id: str | None) -> BridgeUpstreamError`: Map an ACP JSON-RPC error object and latch auth/halt flags on BridgeState.
+  - `raise_for_upstream_turn_outcome() -> None`: Detect upstream banners, quota messages, or SQLite 403 halts and raise BridgeUpstreamError.
 
 #### `acp_server.py` - *Hardened Local OpenAI-Compatible HTTP -> Official Antigravity ACP Bridge.*
 - **Path**: [`src/monika/infrastructure/auth/acp_server.py`](src/monika/infrastructure/auth/acp_server.py)
@@ -16057,6 +16067,8 @@
 - **Path**: [`src/monika/infrastructure/brokers/mt5/constants.py`](src/monika/infrastructure/brokers/mt5/constants.py)
 - **Classes**:
   - `class MT5ProfileMismatchError(BrokerConnectionError)`: Raised when the connected MT5 terminal login or trade mode does not match configured expectations.
+  - `class MT5PreemptedError(TimeoutError)`: Raised when a lower-priority MT5 operation is preempted by a pending critical trade/kill operation.
+  - `class MT5QueueExpiredError(TimeoutError)`: Raised when a queued MT5 operation expires before being dispatched to the worker process.
 
 #### `execution.py` - *Order placement, trade modification, position synchronization, and emergency actions for MT5Client.*
 - **Path**: [`src/monika/infrastructure/brokers/mt5/execution.py`](src/monika/infrastructure/brokers/mt5/execution.py)
@@ -17823,6 +17835,8 @@
     - `async count_high_impact_news_since(since: datetime, end_time: datetime, currency: str) -> int`
     - `async get_all_cot_reports_until(as_of: Any) -> List[Dict[str, Any]]`
     - `async get_max_cot_report_date(as_of: Any) -> Optional[Any]`
+    - `async get_latest_cot_fingerprint(as_of: Any) -> Dict[str, List[Any]]`
+    - `async get_surprise_fingerprint(as_of: datetime) -> List[Any]`
     - `async count_new_surprise_events_since(last_time: datetime, end_time: datetime) -> int`
     - `async get_unclassified_news_items(since: datetime, end_time: datetime, limit: int) -> List[Any]`
     - `async count_news_items_by_impact(since: Optional[datetime], end_time: Optional[datetime], impact: Optional[str], ...) -> int`
@@ -18913,6 +18927,9 @@
   - `scan_ready_candidates_locked(limiter: Any, pool: list[str], canon: str, ...) -> tuple[list[dict[str, Any]], Optional[float], int, int, int, int, bool]`: Scan all pool keys under `_STATE_LOCK` and classify ready vs cooling candidates.
   - `waiter_can_use_ready(waiter: Any, ready_candidates: list[dict[str, Any]]) -> bool`: Return True when a queued waiter has at least one matching ready key with TPM headroom.
   - `select_ready_candidate_locked(limiter: Any, canon: str, pool: list[str], ...) -> dict[str, Any]`: Choose the best ready candidate honoring sticky cache preference and fair 1% RPD round-robin.
+  - `effective_adaptive_min_interval_locked(limiter: Any, canon: str, base_interval: float, ...) -> float`: Return effective dispatch spacing including any active bare-429 adaptive pacing.
+  - `record_adaptive_clean_commit_locked(limiter_cls: Any, canon_model: str) -> None`: Decay adaptive pacing back to zero after 3 consecutive clean commits.
+  - `apply_transient_error_cooldown_locked(limiter_cls: Any, lease: Any, kt: tuple[str, str], ...) -> Any`: Apply transient 429/5xx cooldowns, bare-429 adaptive pacing, and cross-wrapper burst shield.
 
 #### `gemini_quota_alerts.py` - *Deduplicated PT-day Gemini quota & key-health alerting helpers.*
 - **Path**: [`src/monika/infrastructure/llm/rate_limiting/gemini_quota_alerts.py`](src/monika/infrastructure/llm/rate_limiting/gemini_quota_alerts.py)
@@ -19497,6 +19514,7 @@
 #### `openai_protocol.py` - *OpenAI Protocol, Schema Canonicalization, and Text Extraction Helpers.*
 - **Path**: [`src/monika/infrastructure/providers/openai_protocol.py`](src/monika/infrastructure/providers/openai_protocol.py)
 - **Top-Level Functions**:
+  - `inspect_choice_text(choice: Any) -> tuple[str, bool, int, int]`: Extract visible text and detect token exhaustion inside reasoning/CoT blocks.
   - `sanitize_tool_parameters_schema(schema_dict: Any) -> Any`: Sanitize JSON Schema for OpenAI / OpenRouter function calling parameters.
   - `make_openai_strict_schema(schema_dict: dict) -> dict`: Transforms standard Pydantic JSON schema into OpenAI strict: true compliant schema.
 
@@ -19563,6 +19581,7 @@
     - `feed_chunk(chunk: str) -> Tuple[str, str]` - *Feeds an incoming stream chunk.*
     - `finalize() -> Tuple[str, str]` - *Flushes any remaining buffered text when stream ends.*
     - `flush() -> str` - *Flushes remaining buffered content. Alias for finalize()[0].*
+    - `scrub_text_with_meta(text: str) -> Tuple[str, str, bool]` - *Scrub reasoning tags from text and return (clean_content, thinking_text, had_unclosed_think).*
     - `scrub_text(text: str) -> Tuple[str, str]` - *One-shot utility to scrub reasoning tags from a complete text payload.*
     - `total_content() -> str`
     - `total_thinking() -> str`
@@ -19915,6 +19934,7 @@
 #### `transport.py` - *Gemini generate / generateContent HTTP/SSE transport loop with MAX_TOKENS auto-recovery.*
 - **Path**: [`src/monika/infrastructure/providers/gemini/transport.py`](src/monika/infrastructure/providers/gemini/transport.py)
 - **Top-Level Functions**:
+  - `async invoke_gemini_stream_request(stream_req_fn: Any, provider_obj: Any, url: str) -> Any`: Invoke streaming_request, passing touch_callback only when supported by fn or its mock side_effect.
   - `async execute_generate_loop(provider_obj: Any, payload: dict[str, Any], eff_max_tokens: int, ...) -> Optional[str]`: Execute Gemini generate/generateContent HTTP call with leased key rotation and MAX_TOKENS recovery.
 
 ### Folder: `src/monika/infrastructure/providers/openai` <a id="folder-srcmonikainfrastructureprovidersopenai"></a>
@@ -19941,6 +19961,7 @@
   - `async create_chat_completion(provider_obj: Any, kwargs: dict[str, Any]) -> Any`: Attach session affinity headers and prompt cache keys, then dispatch completion.
   - `prepare_generation_inputs(provider_obj: Any, user_message: str, system_prompt: Any, ...) -> tuple[str, list[dict[str, Any]], float, int, dict[str, Any]]`: Build formatted messages, effective temperature/max_tokens, and usage context.
   - `async try_credit_clamp_retry(provider_obj: Any, exc: Exception, call_kwargs: dict[str, Any], ...) -> tuple[bool, Optional[str]]`: Handle OpenRouter 402 insufficient-credit / can-only-afford recovery retries.
+  - `async extract_choice_text_with_recovery(provider_obj: Any, choice: Any, call_kwargs: dict[str, Any], ...) -> str`: Extract choice text and perform a bounded 1-shot recovery when reasoning consumes all tokens.
 
 #### `reasoning.py` - *OpenAI reasoning budget quantization, effort injection, and prompt caching formatting helpers.*
 - **Path**: [`src/monika/infrastructure/providers/openai/reasoning.py`](src/monika/infrastructure/providers/openai/reasoning.py)

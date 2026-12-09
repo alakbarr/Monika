@@ -6,6 +6,7 @@ import asyncio
 import json
 from typing import Any, Optional
 
+from monika.core.llm.upstream_banner_guard import UpstreamBannerError
 from monika.infrastructure.llm.rate_limiting.streaming import (
     StreamConfig,
     StreamSafetyTimeoutError,
@@ -13,6 +14,7 @@ from monika.infrastructure.llm.rate_limiting.streaming import (
 )
 from monika.infrastructure.providers.openai.completion_flow import (
     create_chat_completion,
+    extract_choice_text_with_recovery,
     init_openai_provider_state,
     prepare_generation_inputs,
     resolve_direct_model_name,
@@ -39,7 +41,6 @@ from monika.infrastructure.providers.openai.structured import (
     validate_parsed_json_against_schema,
 )
 from monika.infrastructure.providers.openai_chat import OpenAIChatComponent
-from monika.infrastructure.providers.openai_protocol import _extract_message_text
 
 _OPENAI_VALID_PARAMS: frozenset[str] = frozenset(
     {
@@ -259,13 +260,9 @@ class OpenAIProvider(OpenAIChatComponent):
             if not response.choices:
                 return ""
             choice = response.choices[0]
-            if getattr(choice, "finish_reason", None) == "length":
-                logger.warning(
-                    f"[{self.model}] generate: response truncated by token limit (finish_reason='length', max_tokens={call_kwargs.get('max_tokens') or call_kwargs.get('max_completion_tokens')})"
-                )
-            return _extract_message_text(choice)
-        except (StreamTimeoutError, StreamSafetyTimeoutError) as exc:
-            logger.warning(f"[{self.model}] generate streaming timeout: {exc}")
+            return await extract_choice_text_with_recovery(self, choice, call_kwargs, "generate", usage_ctx)
+        except (StreamTimeoutError, StreamSafetyTimeoutError, UpstreamBannerError) as exc:
+            logger.warning(f"[{self.model}] generate terminal transport/banner error: {exc}")
             raise
         except Exception as exc:
             handled, clamp_text = await try_credit_clamp_retry(
@@ -313,18 +310,17 @@ class OpenAIProvider(OpenAIChatComponent):
             if not response.choices:
                 return None
             choice = response.choices[0]
-            if getattr(choice, "finish_reason", None) == "length":
-                logger.warning(
-                    f"[{self.model}] generate_content: response truncated by token limit (finish_reason='length', max_tokens={req_kwargs.get('max_tokens') or req_kwargs.get('max_completion_tokens')})"
-                )
+            extracted = await extract_choice_text_with_recovery(self, choice, req_kwargs, "generate_content", usage_ctx)
+            if not extracted or not extracted.strip():
+                return None
             return await self._validate_or_repair_structured_content(
-                content=_extract_message_text(choice),
+                content=extracted,
                 response_schema=response_schema,
                 base_kwargs=req_kwargs,
                 is_array_schema=is_array_schema,
             )
-        except (StreamTimeoutError, StreamSafetyTimeoutError) as exc:
-            logger.warning(f"[{self.model}] generate_content streaming timeout: {exc}")
+        except (StreamTimeoutError, StreamSafetyTimeoutError, UpstreamBannerError) as exc:
+            logger.warning(f"[{self.model}] generate_content terminal transport/banner error: {exc}")
             raise
         except Exception as exc:
             err_str = str(exc).lower()
@@ -335,7 +331,10 @@ class OpenAIProvider(OpenAIChatComponent):
                 return clamp_text
             if "402" in err_str or "fewer max_tokens" in err_str or "can only afford" in err_str:
                 raise
-            if any(tok in err_str for tok in ("json_schema", "response_format", "400", "schema", "unsupported")):
+            err_status = getattr(exc, "status_code", None)
+            if err_status not in (401, 403, 429, 500, 502, 503, 504) and any(
+                tok in err_str for tok in ("json_schema", "response_format", "400", "schema", "unsupported")
+            ):
                 logger.warning(
                     f"Structured response_format rejected by {self.model} ({exc}), falling back to prompt-only JSON instruction."
                 )
@@ -352,8 +351,13 @@ class OpenAIProvider(OpenAIChatComponent):
                 await record_response_usage(self, response, "generate_content", **usage_ctx)
                 if not response.choices:
                     return None
+                extracted_fb = await extract_choice_text_with_recovery(
+                    self, response.choices[0], req_kwargs, "generate_content", usage_ctx
+                )
+                if not extracted_fb or not extracted_fb.strip():
+                    return None
                 return await self._validate_or_repair_structured_content(
-                    content=_extract_message_text(response.choices[0]),
+                    content=extracted_fb,
                     response_schema=response_schema,
                     base_kwargs=req_kwargs,
                     is_array_schema=is_array_schema,

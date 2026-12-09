@@ -6,6 +6,7 @@ import asyncio
 import json
 from typing import Any, Optional
 
+from monika.core.llm.upstream_banner_guard import UpstreamBannerError, detect_client_upstream_banner
 from monika.infrastructure.providers.openai.stream_recovery import logger, record_response_usage
 from monika.infrastructure.providers.openai_protocol import _extract_message_text, make_openai_strict_schema
 
@@ -154,6 +155,10 @@ async def validate_or_repair_structured_content(
     from monika.infrastructure.providers.base_provider import extract_and_parse_json
 
     raw_text = (content or "").strip()
+    provider_name = provider_obj._get_provider_name() if hasattr(provider_obj, "_get_provider_name") else ""
+    banner_err = detect_client_upstream_banner(raw_text, provider_name=provider_name)
+    if banner_err is not None:
+        raise banner_err
     if raw_text:
         parsed = extract_and_parse_json(raw_text)
         validation_err = provider_obj._validate_parsed_json_against_schema(
@@ -187,6 +192,9 @@ async def validate_or_repair_structured_content(
             await record_response_usage(provider_obj, repair_resp, "generate_content_repair")
         if repair_resp and getattr(repair_resp, "choices", None):
             repaired_text = _extract_message_text(repair_resp.choices[0]).strip()
+            repair_banner_err = detect_client_upstream_banner(repaired_text, provider_name=provider_name)
+            if repair_banner_err is not None:
+                raise repair_banner_err
             repaired_parsed = extract_and_parse_json(repaired_text)
             repair_err = provider_obj._validate_parsed_json_against_schema(
                 repaired_parsed, response_schema, is_array_schema=is_array_schema
@@ -196,6 +204,8 @@ async def validate_or_repair_structured_content(
             logger.warning(
                 f"[{provider_obj.model}] generate_content 1-shot micro-repair still invalid ({repair_err}): {repaired_text[:100]}"
             )
+    except UpstreamBannerError:
+        raise
     except Exception as repair_exc:
         logger.warning(f"[{provider_obj.model}] generate_content micro-repair failed ({repair_exc})")
     return None

@@ -280,21 +280,11 @@ async def fetch_data_node(state: TradingState, config: Optional[RunnableConfig] 
             )
 
             should_regen_fund, fund_reason = await should_regenerate_fundamental_notes(session)
-            if should_regen_fund and not should_regen:
-                fund_content = await generate_fundamental_performance_review(session)
-                if fund_content:
-                    now_iso = clock.now().isoformat()
-                    await store.upsert_system_config("fundamental_notes_last_gen", now_iso, tx=session, commit=False)
-                    logger.info(f"Fundamental performance notes regenerated independently (Reason: {fund_reason})")
-
             if should_regen:
                 logger.info(f"Regenerating performance notes (Reason: {reason})")
                 from monika.application.analytics.performance_reviewer import generate_weekly_review
 
                 review_content = await generate_weekly_review(session, scheduler.settings)
-
-                # Regenerate fundamental performance notes as well
-                await generate_fundamental_performance_review(session)
 
                 if review_content:
                     last_gen_key = "performance_notes_last_gen"
@@ -311,6 +301,15 @@ async def fetch_data_node(state: TradingState, config: Optional[RunnableConfig] 
                 summary["performance_notes"] = {"regenerated": True, "reason": reason}
             else:
                 summary["performance_notes"] = {"regenerated": False, "reason": reason}
+
+            if should_regen_fund or should_regen:
+                fund_content = await generate_fundamental_performance_review(session)
+                if fund_content:
+                    now_iso = clock.now().isoformat()
+                    await store.upsert_system_config("fundamental_notes_last_gen", now_iso, tx=session, commit=False)
+                    logger.info(
+                        f"Fundamental performance notes regenerated ({'weekly' if should_regen else fund_reason})"
+                    )
         except Exception as e:
             logger.error(f"Performance notes check failed: {e}")
             summary["performance_notes"] = {"error": str(e)}

@@ -9,7 +9,7 @@ SqlAlchemyToolSubmissionRepository (PR R3.4 Slice B).
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Optional, Sequence
 
 from sqlalchemy import func, or_, select
@@ -106,16 +106,14 @@ class _ToolSubmissionMacroTradeQueryComponent:
         *,
         market_code: str,
         tx: object,
+        as_of: Optional[datetime] = None,
     ) -> Optional[ToolCotReport]:
         session: Any = tx
-        row = (
-            await session.execute(
-                select(COTReport)
-                .where(COTReport.market_code == market_code)
-                .order_by(COTReport.report_date.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
+        stmt = select(COTReport).where(COTReport.market_code == market_code)
+        if as_of is not None:
+            cutoff = as_of.replace(tzinfo=timezone.utc) if as_of.tzinfo is None else as_of.astimezone(timezone.utc)
+            stmt = stmt.where(COTReport.report_date <= cutoff)
+        row = (await session.execute(stmt.order_by(COTReport.report_date.desc()).limit(1))).scalar_one_or_none()
         if row is None:
             return None
         return ToolCotReport(

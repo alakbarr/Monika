@@ -342,7 +342,7 @@ def inspect_session_db_error(app_data_dir: Path, session_id: str) -> tuple[int, 
     finally:
         conn.close()
 
-    if "VALIDATION_REQUIRED" in text:
+    if re.search(r"validation_required|verification\s+required", text, re.IGNORECASE):
         return 403, "403 unauthorized: Antigravity account VALIDATION_REQUIRED", None
     if "PERMISSION_DENIED" in text or "403" in text:
         return 403, "403 permission denied: Antigravity model_entitlement halted", None

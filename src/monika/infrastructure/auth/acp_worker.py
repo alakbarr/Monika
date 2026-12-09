@@ -35,6 +35,7 @@ from monika.infrastructure.auth.acp_protocol import (
     _parse_reset_seconds,
     _select_deny_option,
     build_clean_agy_env,
+    classify_acp_system_banner,
     cleanup_ephemeral_session_artifacts,
     ensure_isolated_gemini_dir,
     ensure_isolated_sandbox_dir,
@@ -43,6 +44,8 @@ from monika.infrastructure.auth.acp_protocol import (
     get_antigravity_gemini_dir,
     get_antigravity_sandbox_dir,
     map_acp_rpc_error,
+    map_and_record_rpc_error,
+    raise_for_upstream_turn_outcome,
     resolve_model_family_and_effort,
 )
 from monika.infrastructure.auth.antigravity_profiles import (
@@ -364,17 +367,7 @@ class AntigravityACPWorker:
         return result if isinstance(result, dict) else {}
 
     def _map_rpc_error(self, err_obj: Any, model_id: str | None = None) -> BridgeUpstreamError:
-        err, mark_unauth, trip_halt = map_acp_rpc_error(err_obj, model_id=model_id)
-        if mark_unauth or trip_halt:
-            with self._state.state_lock:
-                if mark_unauth:
-                    self._state.authenticated = False
-                if trip_halt:
-                    self._state.auth_halted = True
-                    self._state.auth_halt_reason = str(
-                        err_obj.get("message") or err_obj if isinstance(err_obj, dict) else err_obj
-                    )
-        return err
+        return map_and_record_rpc_error(self._state, err_obj, model_id=model_id, mapper=map_acp_rpc_error)
 
     def _initialize_process(self, proc: subprocess.Popen[str]) -> dict[str, Any]:
         init_params_base = {
@@ -642,26 +635,14 @@ class AntigravityACPWorker:
             full_thought = "".join(prompt_resp["_thought_parts"])
             raw_usage = res_obj.get("usage")
             stop_reason = str(res_obj.get("stopReason") or "end_turn")
-            is_quota_banner, retry_sec = _is_quota_banner_text(full_text, raw_usage)
-            if stop_reason == "refusal" or not full_text.strip() or is_quota_banner:
-                db_err = inspect_session_db_error(app_data_dir, sid)
-                if db_err is not None:
-                    db_status, db_msg, db_retry = db_err
-                    if db_status == 403:
-                        with self._state.state_lock:
-                            self._state.auth_halted = True
-                            self._state.auth_halt_reason = db_msg
-                            self._state.authenticated = False
-                    raise BridgeUpstreamError(
-                        db_status, db_msg, retry_after=db_retry, model_family=_extract_model_family(model_id)
-                    )
-            if is_quota_banner:
-                raise BridgeUpstreamError(
-                    429,
-                    "429 rate limit: Antigravity upstream model cooldown active",
-                    retry_after=retry_sec,
-                    model_family=_extract_model_family(model_id),
-                )
+            raise_for_upstream_turn_outcome(
+                state=self._state,
+                model_id=model_id,
+                full_text=full_text,
+                raw_usage=raw_usage,
+                stop_reason=stop_reason,
+                inspect_db_error=lambda: inspect_session_db_error(app_data_dir, sid),
+            )
 
             with self._lifecycle_lock:
                 self._requests_served += 1

@@ -3374,6 +3374,7 @@ Monika/
 │   │   │   │   │   ├── test_tool_executor_timesfm.py
 │   │   │   │   │   ├── test_tool_guardrails.py
 │   │   │   │   │   ├── test_tool_registry.py
+│   │   │   │   │   ├── test_tool_registry_and_mcp_e2e.py
 │   │   │   │   │   ├── test_tooling_and_sandbox.py
 │   │   │   │   │   ├── test_tools_compression_and_subagents.py
 │   │   │   │   │   ├── test_tools_definitions.py
@@ -4520,4 +4521,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 459 | **Total Tracked Files**: 4030
+**Total Tracked Directories**: 459 | **Total Tracked Files**: 4031

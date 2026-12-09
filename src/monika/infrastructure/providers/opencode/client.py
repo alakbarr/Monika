@@ -14,6 +14,7 @@ from monika.core.primitives.decision_primitives import (
     parse_decision_response_to_dict,
     schema_to_decision_questions,
 )
+from monika.core.primitives.liveness_context import advance_active_turn_generation
 from monika.core.security.credential_vault import vault
 from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError
 from monika.infrastructure.llm.rate_limiting.streaming import StreamConfig
@@ -342,12 +343,7 @@ class OpenCodeProvider(BaseLLMClient):
         return compute_cost_telemetry(self.model, self.plan, self.model_spec.is_free, usage_obj)
 
     def _touch_watchdog(self) -> None:
-        watchdog = getattr(self, "_active_watchdog", None)
-        if watchdog is not None and hasattr(watchdog, "advance_generation"):
-            try:
-                watchdog.advance_generation(1)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+        advance_active_turn_generation(self, 1)
 
     def _effective_max_tokens(self, max_tokens: Optional[int]) -> int:
         if isinstance(max_tokens, int) and not isinstance(max_tokens, bool) and max_tokens > 0:

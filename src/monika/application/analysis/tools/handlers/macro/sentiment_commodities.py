@@ -30,28 +30,22 @@ def _runtime_port() -> ToolMarketRuntimePort:
 
 async def handle_get_precomputed_cot_signals(args: dict, **ctx) -> dict:
     session, _, settings = _get_macro_context(args, ctx)
-    cot_data = {}
+    cot_data: dict = {}
     if session:
         try:
-            cfg_val = await _market_store().get_first_system_config_value(
-                keys=("llm_preprocessed_latest", "gemini_preprocessed_latest"),
-                tx=session,
+            from monika.application.analysis.prefetch.macro_preprocessor import get_fresh_precomputed_macro
+
+            payload = await get_fresh_precomputed_macro(
+                session,
+                settings=settings,
+                market_store=_market_store(),
+                sections=("cot_signals",),
             )
-            if cfg_val:
-                parsed = json.loads(cfg_val)
-                if isinstance(parsed, dict) and "cot_signals" in parsed:
-                    cot_data = parsed["cot_signals"]
+            raw_cot = payload.get("cot_signals", {})
+            if isinstance(raw_cot, dict):
+                cot_data = raw_cot
         except Exception as e:
-            logger.debug(f"Failed fetching precomputed COT from SystemConfig: {e}")
-
-        if not cot_data:
-            try:
-                from monika.application.analysis.prefetch.macro_preprocessor import MacroPreprocessor
-
-                preprocessor = MacroPreprocessor(settings=settings)
-                cot_data = await preprocessor.compute_cot_signals(session)
-            except Exception as e:
-                logger.warning(f"On-the-fly compute_cot_signals failed: {e}")
+            logger.warning(f"Failed fetching fresh precomputed COT signals: {e}")
 
     return {
         "status": "success" if cot_data else "empty",
@@ -139,6 +133,8 @@ async def handle_get_cot_report(args: dict, **ctx) -> dict:
         if cnt < weeks_back:
             seen_counts[r.market_code] = cnt + 1
             lev_net = r.leveraged_long - r.leveraged_short
+            lev_tot = (r.leveraged_long or 0) + (r.leveraged_short or 0)
+            lev_long_pct = round(((r.leveraged_long or 0) / lev_tot) * 100.0, 1) if lev_tot > 0 else 50.0
             am_net = r.asset_mgr_long - r.asset_mgr_short
 
             report_date_tz = r.report_date
@@ -190,6 +186,7 @@ async def handle_get_cot_report(args: dict, **ctx) -> dict:
                         "long": r.leveraged_long,
                         "short": r.leveraged_short,
                         "net": lev_net,
+                        "leveraged_long_pct": lev_long_pct,
                         "bias": "net_long" if lev_net > 0 else "net_short",
                     },
                     "asset_managers": {

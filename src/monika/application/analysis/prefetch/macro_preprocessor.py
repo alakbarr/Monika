@@ -49,7 +49,22 @@ SYMBOL_USD_DIRECTION = {
 }
 
 
-import hashlib
+from monika.application.analysis.prefetch.macro_precompute_cache import (
+    _COT_DATE_CONFIG_KEYS,
+    _PRECOMPUTED_CONFIG_KEYS,
+    _SURPRISE_DECAY_TTL_SECONDS,
+    _as_utc,
+    _extract_latest_cot_date_str,
+    _is_cot_cache_stale,
+    _is_not_future_timestamp,
+    _is_surprise_cache_stale,
+    _is_timestamp_older_than,
+    _parse_preprocessed_json,
+    _read_preprocessed_raw,
+    _resolve_cot_fingerprint,
+    _resolve_surprise_fingerprint,
+    get_fresh_precomputed_macro,
+)
 
 
 def _check_cache(prompt: str) -> Optional[Any]:
@@ -251,8 +266,8 @@ class MacroPreprocessor:
         macro_port = get_macro_data_port(session)
         if macro_port is None:
             return {}
-        now_date = clock.now().date()
-        reports = await macro_port.get_all_cot_reports_until(now_date)
+        now_dt = clock.now()
+        reports = await macro_port.get_all_cot_reports_until(now_dt)
 
         if not reports:
             return {}
@@ -331,6 +346,8 @@ class MacroPreprocessor:
             elif lev_long_pct < 40.0 or (pctile is not None and pctile <= 25.0):
                 signal = "bearish"
 
+            rep_dt = latest.get("report_date")
+            rep_iso = str(rep_dt.date() if isinstance(rep_dt, datetime) else rep_dt) if rep_dt else None
             cot_entry = {
                 "asset_mgr_net": asset_mgr_net,
                 "leveraged_net": leveraged_net,
@@ -343,6 +360,7 @@ class MacroPreprocessor:
                 "trend_strength": int(trend_strength),
                 "market_code": m_code,
                 "symbol": symbol,
+                "report_date": rep_iso,
             }
             if symbol in ("USDJPY", "USDCAD", "USDCHF"):
                 cot_entry["pair_signal"] = (
@@ -425,10 +443,12 @@ class MacroPreprocessor:
     ):
         """Menjalankan seluruh rutin pre-komputasi dan menyimpannya di DB (SystemConfig)."""
         logger.info("Running Macro pre-computations...")
+        now_dt = clock.now()
         data_port = get_analysis_data_port(session)
 
         # Periksa apakah data COT berubah sejak pra-komputasi terakhir
         should_recompute_cot = await self._should_recompute_cot(session)
+        cot_compute_ok = False
 
         if should_recompute_cot:
             try:
@@ -437,49 +457,38 @@ class MacroPreprocessor:
                     if cot:
                         cot = await self._validate_cot_signals_against_price(session, cot)
                         logger.info("COT signals validated against price action")
+                cot_compute_ok = True
                 logger.info("COT signals recomputed (data changed)")
             except Exception as e:
                 logger.error(f"Macro pre-computation (COT) failed: {e}")
                 cot = {}
         else:
-            # Gunakan ulang sinyal COT dari komputasi sebelumnya
-            existing_val = None
-            if data_port is not None:
-                for cfg_key in ("llm_preprocessed_latest", "gemini_preprocessed_latest"):
-                    existing_val = await data_port.get_system_config(cfg_key)
-                    if existing_val:
-                        break
-            existing_data = {}
+            existing_val = await _read_preprocessed_raw(data_port=data_port)
+            existing_data: dict[str, Any] = {}
             if existing_val:
                 try:
-                    existing_data = json.loads(existing_val)
+                    existing_data = _parse_preprocessed_json(existing_val) or {}
                 except Exception:
                     logging.getLogger("monika.suppressed").debug("suppressed")
             cot = existing_data.get("cot_signals", {})
             logger.info("COT signals reused (no COT data change since last precompute)")
 
-        # Update summary ekonomi hanya jika ada event baru yang terskor
+        # Update summary ekonomi hanya jika ada event baru yang terskor atau decay TTL terlewati
         should_recompute_surprise = await self._should_recompute_surprise(session)
         if should_recompute_surprise:
             try:
                 surprises = await self.compute_surprise_summary(session)
-                now_str = datetime.now(timezone.utc).isoformat()
-                await self._mark_surprise_recomputed(session, now_str)
+                await self._mark_surprise_recomputed(session, now_dt.isoformat())
                 logger.info("Surprise summary recomputed")
             except Exception as e:
                 logger.error(f"Macro pre-computation (Surprise) failed: {e}")
                 surprises = {}
         else:
-            existing_val = None
-            if data_port is not None:
-                for cfg_key in ("llm_preprocessed_latest", "gemini_preprocessed_latest"):
-                    existing_val = await data_port.get_system_config(cfg_key)
-                    if existing_val:
-                        break
+            existing_val = await _read_preprocessed_raw(data_port=data_port)
             existing_data = {}
             if existing_val:
                 try:
-                    existing_data = json.loads(existing_val)
+                    existing_data = _parse_preprocessed_json(existing_val) or {}
                 except Exception:
                     logging.getLogger("monika.suppressed").debug("suppressed")
             surprises = existing_data.get("surprise_summary", {})
@@ -499,27 +508,44 @@ class MacroPreprocessor:
                     cot[market_code]["_quality"] = "corrected"
 
         cot_narrative = await self._synthesize_cot_narrative(cot) if cot else ""
-        combined = {
+        macro_port = get_macro_data_port(session)
+        cot_fp = await _resolve_cot_fingerprint(macro_port, now_dt)
+        surp_fp = await _resolve_surprise_fingerprint(macro_port, now_dt)
+
+        combined: dict[str, Any] = {
             "cot_signals": cot,
             "surprise_summary": surprises,
             "cot_narrative": cot_narrative,
-            "computed_at": clock.now().isoformat(),
+            "computed_at": now_dt.isoformat(),
         }
+        if cot_fp is not None:
+            combined["cot_fingerprint"] = cot_fp
+        if surp_fp is not None:
+            combined["surprise_fingerprint"] = surp_fp
 
         if clock.is_simulated():
             return
         payload_str = json.dumps(combined)
         if data_port is not None:
-            for key in ("llm_preprocessed_latest", "gemini_preprocessed_latest"):
+            for key in _PRECOMPUTED_CONFIG_KEYS:
                 await data_port.set_system_config(key, payload_str)
+            if should_recompute_cot and cot_compute_ok:
+                latest_date_str = _extract_latest_cot_date_str(cot)
+                if not latest_date_str and macro_port is not None:
+                    latest_cot_dt = await macro_port.get_max_cot_report_date(now_dt)
+                    if latest_cot_dt:
+                        latest_date_str = str(latest_cot_dt.date() if hasattr(latest_cot_dt, "date") else latest_cot_dt)
+                if latest_date_str:
+                    for last_precompute_key in _COT_DATE_CONFIG_KEYS:
+                        await data_port.set_system_config(last_precompute_key, latest_date_str)
         logger.info("Macro pre-computations saved.")
 
     async def _should_recompute_cot(self, session: Any) -> bool:
-        """Cek apakah data COT ter-update sejak pre-komputasi terakhir."""
+        """Cek apakah data COT ter-update sejak pre-komputasi terakhir (tanpa commit prematur)."""
         macro_port = get_macro_data_port(session)
         data_port = get_analysis_data_port(session)
-        now_date = clock.now().date()
-        latest_cot_date = await macro_port.get_max_cot_report_date(now_date) if macro_port is not None else None
+        now_dt = clock.now()
+        latest_cot_date = await macro_port.get_max_cot_report_date(now_dt) if macro_port is not None else None
 
         if not latest_cot_date:
             return True
@@ -527,36 +553,53 @@ class MacroPreprocessor:
         latest_date_str = str(latest_cot_date.date() if hasattr(latest_cot_date, "date") else latest_cot_date)
         should_recompute = False
 
-        for last_precompute_key in ("cot_last_report_date", "gemini_cot_last_report_date"):
+        for last_precompute_key in _COT_DATE_CONFIG_KEYS:
             last_val = await data_port.get_system_config(last_precompute_key) if data_port is not None else None
-
             if not last_val or last_val != latest_date_str:
                 should_recompute = True
-                if data_port is not None and not clock.is_simulated():
-                    await data_port.set_system_config(last_precompute_key, latest_date_str)
+                break
+
+        live_fp = await _resolve_cot_fingerprint(macro_port, now_dt)
+        if not should_recompute and live_fp is not None:
+            raw_existing = await _read_preprocessed_raw(data_port=data_port)
+            try:
+                existing_data = _parse_preprocessed_json(raw_existing) or {}
+                should_recompute = _is_cot_cache_stale(existing_data, live_fp)
+            except Exception:
+                should_recompute = True
 
         return bool(should_recompute and not clock.is_simulated())
 
     async def _should_recompute_surprise(self, session: Any) -> bool:
-        """Cek apakah terdapat data surprise ekonomi baru sejak pre-komputasi terakhir (tanpa commit prematur)."""
+        """Cek apakah terdapat data surprise ekonomi baru atau decay TTL terlewati."""
         data_port = get_analysis_data_port(session)
         macro_port = get_macro_data_port(session)
-        primary_key = "surprise_last_recompute"
-        last_val = await data_port.get_system_config(primary_key) if data_port is not None else None
+        last_val = await data_port.get_system_config("surprise_last_recompute") if data_port is not None else None
 
         if not last_val:
             return True
 
-        last_time = datetime.fromisoformat(last_val)
-        if last_time.tzinfo is None:
-            last_time = last_time.replace(tzinfo=timezone.utc)
-
+        last_time = _as_utc(datetime.fromisoformat(last_val))
         now_dt = clock.now()
+        if (now_dt - last_time).total_seconds() >= _SURPRISE_DECAY_TTL_SECONDS:
+            return True
+
         new_surprises = (
             await macro_port.count_new_surprise_events_since(last_time, now_dt) if macro_port is not None else 0
         )
+        if new_surprises > 0:
+            return True
 
-        return new_surprises > 0
+        live_fp = await _resolve_surprise_fingerprint(macro_port, now_dt)
+        if live_fp is not None:
+            raw_existing = await _read_preprocessed_raw(data_port=data_port)
+            try:
+                existing_data = _parse_preprocessed_json(raw_existing) or {}
+                return _is_surprise_cache_stale(existing_data, live_fp, now_dt)
+            except Exception:
+                return True
+
+        return False
 
     async def _mark_surprise_recomputed(self, session: Any, now_str: str) -> None:
         """Memperbarui penanda waktu setelah komputasi surprise sukses."""

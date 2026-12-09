@@ -17,6 +17,7 @@ import time
 import uuid
 from typing import Any, Optional
 
+from monika.core.primitives.liveness_context import advance_active_turn_generation
 from monika.infrastructure.auth.codex_device_flow import (
     DEFAULT_CODEX_BASE_URL,
     CodexCredentials,
@@ -157,12 +158,7 @@ class CodexProvider(BaseLLMClient):
         }
 
     def _touch_watchdog(self) -> None:
-        watchdog = getattr(self, "_active_watchdog", None)
-        if watchdog is not None and hasattr(watchdog, "advance_generation"):
-            try:
-                watchdog.advance_generation(1)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+        advance_active_turn_generation(self, 1)
 
     async def _dispatch_responses(
         self,

@@ -221,6 +221,15 @@ def classify_error(error: Exception) -> Tuple[FailoverReason, str]:
     if _MARGIN_PATTERNS.search(msg):
         return FailoverReason.BROKER_MARGIN_CALL, "Broker margin call or insufficient margin"
 
+    # 3b. Upstream account verification challenge (check BEFORE generic _AUTH_PATTERNS)
+    full_lower = full_text.lower()
+    if (
+        "validation_required" in full_lower
+        or "verification required" in full_lower
+        or "account verification" in full_lower
+    ):
+        return FailoverReason.AUTH_PERMANENT, "Account verification required (403 VALIDATION_REQUIRED)"
+
     # 4. Auth (status 401 or pattern)
     if status_code == 401 or _AUTH_PATTERNS.search(msg):
         if re.search(r"expired|refresh|rotate", msg, re.IGNORECASE):
@@ -228,7 +237,6 @@ def classify_error(error: Exception) -> Tuple[FailoverReason, str]:
         return FailoverReason.AUTH_PERMANENT, "API key permanently invalid"
 
     # 5. Subscription / Hard Quota / Billing
-    full_lower = full_text.lower()
     is_gemini_rate_limit = status_code == 429 or any(
         tok in full_lower
         for tok in (
@@ -260,9 +268,7 @@ def classify_error(error: Exception) -> Tuple[FailoverReason, str]:
             return FailoverReason.RATE_LIMIT_MODEL, "Model-level rate limit"
         return FailoverReason.RATE_LIMIT_API, "API gateway rate limit"
 
-    # 7. Entitlement / Verification / 403 WAF
-    if "validation_required" in full_lower or "403 unauthorized" in full_lower:
-        return FailoverReason.AUTH_PERMANENT, "Account verification required (403 VALIDATION_REQUIRED)"
+    # 7. Entitlement / 403 WAF
     if _ENTITLEMENT_PATTERNS.search(full_text):
         return FailoverReason.MODEL_ENTITLEMENT, "Account lacks access, region, or opt-in entitlement for model"
     if status_code == 403 or _WAF_PATTERNS.search(msg):

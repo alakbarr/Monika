@@ -20,9 +20,14 @@ import secrets
 import sys
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 import uuid
 
+from monika.core.llm.upstream_banner_guard import (
+    classify_acp_system_banner,
+    is_potential_banner_prefix,
+    parse_reset_seconds as _parse_reset_seconds,
+)
 from monika.core.security.env_sanitizer import SAFE_SYSTEM_KEYS as _SHARED_SAFE_KEYS
 from monika.infrastructure.auth.antigravity_bridge import (
     BRIDGE_PROTOCOL_VERSION,
@@ -122,7 +127,6 @@ _EXTRA_SAFE_AGY_ENV_KEYS: frozenset[str] = frozenset(
 
 _DATA_IMAGE_URL_RE = re.compile(r"^data:(image/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$", re.IGNORECASE)
 _FENCE_RE = re.compile(r"```(?:tool_call|json)?\s*([\s\S]*?)\s*```", re.IGNORECASE)
-_RESET_IN_RE = re.compile(r"resets\s+in\s+(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?", re.IGNORECASE)
 
 
 def _extract_model_family(model_id: str) -> str:
@@ -247,17 +251,6 @@ def _write_pid_file(target_dir: Path) -> Path:
 
 def _kill_process_tree(pid: int | None) -> None:
     terminate_pid_tree(pid, kill_process_group=True)
-
-
-def _parse_reset_seconds(text: str, default_sec: int = 120) -> int:
-    match = _RESET_IN_RE.search(text or "")
-    if not match:
-        return default_sec
-    hours = int(match.group(1) or 0)
-    minutes = int(match.group(2) or 0)
-    seconds = int(match.group(3) or 0)
-    total = hours * 3600 + minutes * 60 + seconds
-    return max(30, min(total, 1800))
 
 
 def _is_quota_banner_text(text: str, usage: dict[str, Any] | None) -> tuple[bool, int]:
@@ -462,6 +455,17 @@ def map_acp_rpc_error(err_obj: Any, model_id: str | None = None) -> tuple[Bridge
     lower = msg.lower()
     family = _extract_model_family(model_id) if model_id else None
 
+    if any(tok in lower for tok in ("validation_required", "verification required", "account verification")):
+        return (
+            BridgeUpstreamError(
+                403,
+                "403 unauthorized: Antigravity account VALIDATION_REQUIRED — complete verification in Antigravity CLI/browser",
+                model_family=family,
+                rpc_code=rpc_code,
+            ),
+            True,
+            True,
+        )
     if any(tok in lower for tok in ("unauthenticated", "not logged in", "auth required", "401")) or (
         rpc_code == -32000 and "terminated unexpectedly" not in lower
     ):
@@ -526,6 +530,74 @@ def map_acp_rpc_error(err_obj: Any, model_id: str | None = None) -> tuple[Bridge
         False,
         False,
     )
+
+
+def map_and_record_rpc_error(
+    state: BridgeState,
+    err_obj: Any,
+    model_id: str | None = None,
+    *,
+    mapper: Callable[..., tuple[BridgeUpstreamError, bool, bool]] | None = None,
+) -> BridgeUpstreamError:
+    """Map an ACP JSON-RPC error object and latch auth/halt flags on BridgeState."""
+    err, mark_unauth, trip_halt = (mapper or map_acp_rpc_error)(err_obj, model_id=model_id)
+    if mark_unauth or trip_halt:
+        with state.state_lock:
+            if mark_unauth:
+                state.authenticated = False
+            if trip_halt:
+                state.auth_halted = True
+                state.auth_halt_reason = str(
+                    err_obj.get("message") or err_obj if isinstance(err_obj, dict) else err_obj
+                )
+    return err
+
+
+def raise_for_upstream_turn_outcome(
+    *,
+    state: BridgeState,
+    model_id: str,
+    full_text: str,
+    raw_usage: Any,
+    stop_reason: str,
+    inspect_db_error: Callable[[], tuple[int, str, int | None] | None],
+) -> None:
+    """Detect upstream banners, quota messages, or SQLite 403 halts and raise BridgeUpstreamError."""
+    family = _extract_model_family(model_id)
+    is_quota_banner, retry_sec = _is_quota_banner_text(full_text, raw_usage)
+    system_banner = classify_acp_system_banner(full_text, raw_usage)
+    if (
+        stop_reason == "refusal"
+        or not full_text.strip()
+        or full_text.lstrip().startswith("\u26a0")
+        or is_quota_banner
+        or system_banner is not None
+    ):
+        db_err = inspect_db_error()
+        if db_err is not None:
+            db_status, db_msg, db_retry = db_err
+            if db_status == 403:
+                with state.state_lock:
+                    state.authenticated = False
+                    state.auth_halted = True
+                    state.auth_halt_reason = db_msg
+            raise BridgeUpstreamError(db_status, db_msg, retry_after=db_retry, model_family=family)
+    if system_banner is not None:
+        b_status, b_msg, b_retry, b_unauth, b_halt = system_banner
+        if b_unauth:
+            with state.state_lock:
+                state.authenticated = False
+                if b_halt:
+                    state.auth_halted = True
+                    state.auth_halt_reason = b_msg
+        raise BridgeUpstreamError(b_status, b_msg, retry_after=b_retry, model_family=family)
+    if is_quota_banner:
+        raise BridgeUpstreamError(
+            429,
+            "429 rate limit: Antigravity upstream model cooldown active",
+            retry_after=retry_sec,
+            model_family=family,
+        )
 
 
 @dataclass
@@ -595,6 +667,7 @@ __all__ = [
     "_select_deny_option",
     "_write_pid_file",
     "build_clean_agy_env",
+    "classify_acp_system_banner",
     "cleanup_ephemeral_session_artifacts",
     "ensure_isolated_gemini_dir",
     "ensure_isolated_sandbox_dir",
@@ -603,7 +676,10 @@ __all__ = [
     "get_antigravity_gemini_dir",
     "get_antigravity_sandbox_dir",
     "get_available_acp_models",
+    "is_potential_banner_prefix",
     "map_acp_rpc_error",
+    "map_and_record_rpc_error",
+    "raise_for_upstream_turn_outcome",
     "resolve_model_family_and_effort",
     "resolve_model_with_effort",
     "write_bridge_token",

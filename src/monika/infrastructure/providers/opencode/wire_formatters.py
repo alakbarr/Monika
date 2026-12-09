@@ -312,7 +312,12 @@ async def generate_structured_opencode(
             **kwargs,
         )
 
+    from monika.core.llm.upstream_banner_guard import detect_client_upstream_banner
+
     text = provider_obj._extract_text_from_response(resp)
+    banner_err = detect_client_upstream_banner(text, provider_name="opencode")
+    if banner_err is not None:
+        raise banner_err
     parsed = extract_and_parse_json(text)
     if isinstance(parsed, dict) and parsed:
         return parsed, resp.usage
@@ -332,6 +337,9 @@ async def generate_structured_opencode(
         **kwargs,
     )
     repaired_text = provider_obj._extract_text_from_response(repair_resp)
+    repair_banner_err = detect_client_upstream_banner(repaired_text, provider_name="opencode")
+    if repair_banner_err is not None:
+        raise repair_banner_err
     repaired = extract_and_parse_json(repaired_text) or {}
     return (repaired if isinstance(repaired, dict) else {}), repair_resp.usage
 

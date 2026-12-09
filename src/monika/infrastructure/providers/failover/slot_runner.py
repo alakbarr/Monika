@@ -31,6 +31,23 @@ from monika.infrastructure.providers.failover.slot_selector import (
 
 _MODEL_404_ALERT_LAST_TS: dict[tuple[str, str], float] = {}
 _MODEL_404_DEBOUNCE_SECONDS: float = 3600.0
+_VERIFICATION_ALERT_LAST_TS: dict[tuple[str, str], float] = {}
+_VERIFICATION_ALERT_DEBOUNCE_SECONDS: float = 1800.0
+
+
+def _schedule_debounced_live_event(wrapper: Any, event_name: str, payload: dict[str, Any]) -> None:
+    """Schedule a live broadcast task safely without leaking unawaited coroutines."""
+    try:
+        from monika.core.streaming.live_event_hub import broadcast_live_event
+
+        loop = asyncio.get_running_loop()
+        task = loop.create_task(broadcast_live_event(event_name, payload))
+        bg = getattr(wrapper, "_background_tasks", None)
+        if isinstance(bg, set):
+            bg.add(task)
+            task.add_done_callback(bg.discard)
+    except Exception:
+        logger.debug("Debounced live event scheduling skipped (%s)", event_name)
 
 
 def _schedule_debounced_404_alert(wrapper: Any, provider: str, model: str, detail: str) -> None:
@@ -48,21 +65,34 @@ def _schedule_debounced_404_alert(wrapper: Any, provider: str, model: str, detai
         model,
         detail,
     )
-    try:
-        from monika.core.streaming.live_event_hub import broadcast_live_event
+    _schedule_debounced_live_event(
+        wrapper,
+        "model_runtime_404",
+        {"provider": provider, "model": model, "detail": detail[:240], "task_role": wrapper.task_role},
+    )
 
-        task = asyncio.create_task(
-            broadcast_live_event(
-                "model_runtime_404",
-                {"provider": provider, "model": model, "detail": detail[:240], "task_role": wrapper.task_role},
-            )
-        )
-        bg = getattr(wrapper, "_background_tasks", None)
-        if isinstance(bg, set):
-            bg.add(task)
-            task.add_done_callback(bg.discard)
-    except Exception:
-        logger.debug("Debounced 404 event scheduling skipped")
+
+def _schedule_debounced_verification_alert(wrapper: Any, provider: str, model: str, detail: str) -> None:
+    """Emit a rate-limited live alert when an upstream provider requires manual account verification."""
+    key = (str(provider or "").lower(), str(getattr(wrapper, "_profile_id", "") or "default"))
+    now_mono = time.monotonic()
+    last_ts = _VERIFICATION_ALERT_LAST_TS.get(key)
+    if last_ts is not None and (now_mono - last_ts) < _VERIFICATION_ALERT_DEBOUNCE_SECONDS:
+        return
+    _VERIFICATION_ALERT_LAST_TS[key] = now_mono
+    logger.warning(
+        "[ProviderVerificationRequired] Provider '%s' halted due to upstream verification challenge "
+        "(model='%s', detail=%s). Complete manual account verification and run 'monika auth verify antigravity' "
+        "(failing over to healthy fallback slots in the meantime).",
+        provider,
+        model,
+        detail,
+    )
+    _schedule_debounced_live_event(
+        wrapper,
+        "provider_verification_required",
+        {"provider": provider, "model": model, "detail": detail[:240], "task_role": wrapper.task_role},
+    )
 
 
 async def handle_timeout_failure(
@@ -311,6 +341,10 @@ async def handle_slot_exception(
         ProviderCircuitBreaker.blacklist_model(provider, model, reason=reason.value, duration=cd_time)
         if reason == FailoverReason.MODEL_NOT_FOUND:
             _schedule_debounced_404_alert(wrapper, provider, model, detail)
+        elif reason == FailoverReason.AUTH_PERMANENT and (
+            "validation_required" in detail.lower() or "verification" in detail.lower()
+        ):
+            _schedule_debounced_verification_alert(wrapper, provider, model, detail)
 
     if reason == FailoverReason.NETWORK_CONNECTION or "connection refused" in err_msg:
         EndpointBlackhole.blackhole_endpoint(model, ttl_seconds=30.0)
@@ -523,7 +557,7 @@ async def execute_with_fallback(wrapper: Any, method_name: str, *args: Any, **kw
                     logger.warning(f"Model {model} ({slot_name}) returned empty/None in {method_name}")
                     last_error = f"Model {model} ({slot_name}) returned empty/None response"
                     _append_prior_error(prior_errors, str(last_error))
-                    apply_slot_cooldown_backoff(wrapper, slot_name)
+                    apply_slot_cooldown_backoff(wrapper, slot_name, model=model)
                     break
 
                 if isinstance(result, dict):

@@ -344,6 +344,9 @@ def is_transient_llm_error(exc: Optional[Exception]) -> bool:
         return False
     if getattr(exc, "all_keys_exhausted", False):
         return False
+    status_code = getattr(exc, "status_code", None)
+    if status_code in (400, 401, 402, 403, 404, 422):
+        return False
     msg = str(exc).lower()
     permanent_signals = (
         "unknown model",
@@ -354,10 +357,15 @@ def is_transient_llm_error(exc: Optional[Exception]) -> bool:
         "does not exist",
         "not entitled",
         "permission denied",
+        "validation_required",
+        "verification required",
+        "account verification",
+        "auth_halted",
+        "401 unauthorized",
+        "403 unauthorized",
     )
     if any(sig in msg for sig in permanent_signals):
         return False
-    status_code = getattr(exc, "status_code", None)
     if status_code in (429, 500, 502, 503, 504, 529):
         return True
     transient_signals = (
@@ -404,16 +412,76 @@ def is_billing_llm_error(exc: Optional[Exception]) -> bool:
     )
 
 
+_SLOW_TTFT_PROVIDERS: frozenset[str] = frozenset({"antigravity", "agy", "codex", "claude_agent", "ollama"})
+
+
 def resolve_turn_stall_timeout(
     settings: Optional[dict[str, Any]],
     *,
     base_thinking_level: str,
     is_free_tier: bool,
+    provider_name: str = "",
+    effective_timeout: Optional[float] = None,
 ) -> float:
-    """Compute liveness stall timeout factoring in extreme thinking and free-tier TTFT."""
+    """Compute liveness stall timeout factoring in extreme thinking, free-tier, and provider TTFT."""
     configured_stall = float((settings or {}).get("turn_stall_timeout_seconds", 60.0))
-    if base_thinking_level in ("high", "xhigh", "max", "extended"):
-        return max(configured_stall, 300.0)
+    stall = configured_stall
+    tl = (base_thinking_level or "none").strip().lower()
+    if tl in ("high", "xhigh", "max", "extended"):
+        stall = max(stall, 300.0)
+    elif tl == "medium":
+        stall = max(stall, 150.0)
     if is_free_tier:
-        return max(configured_stall, 120.0)
-    return configured_stall
+        stall = max(stall, 120.0)
+
+    clean_prov = provider_name.strip().lower().split("@", 1)[0] if provider_name else ""
+    if clean_prov == "agy":
+        clean_prov = "antigravity"
+    if clean_prov and (tl in ("high", "xhigh", "max", "extended") or clean_prov in _SLOW_TTFT_PROVIDERS):
+        explicit_first: Optional[float] = None
+        if isinstance(settings, dict):
+            raw_p = (settings.get("llm", {}).get("providers", {}) or {}).get(clean_prov)
+            if isinstance(raw_p, dict) and isinstance(raw_p.get("streaming"), dict):
+                raw_val = raw_p["streaming"].get("first_chunk_timeout_seconds")
+                if isinstance(raw_val, (int, float)) and raw_val > 0:
+                    explicit_first = float(raw_val)
+        if explicit_first is None:
+            try:
+                from monika.core.models.store import ModelCatalogStore
+
+                pspec = ModelCatalogStore.get_instance().get_snapshot().provider_index.get(clean_prov)
+                if pspec is not None and pspec.streaming.first_chunk_timeout_seconds:
+                    explicit_first = float(pspec.streaming.first_chunk_timeout_seconds)
+            except Exception:
+                logger.debug("Catalog streaming config lookup skipped during stall timeout resolution")
+        if explicit_first is not None and explicit_first > stall:
+            stall = explicit_first
+
+    if effective_timeout is not None and effective_timeout > 0:
+        stall = min(stall, float(effective_timeout))
+    return stall
+
+
+def apply_mandatory_grace_turn(
+    harness: Any,
+    ctx: Any,
+    stage_name: str,
+    deadline: float,
+    grace_submission_used: bool,
+    prepare_fn: Callable[..., Any],
+) -> bool:
+    """Grant one final wrap-up turn when a run hits turn budget after prior tool calls."""
+    if (
+        grace_submission_used
+        or stage_name in ("offline", "test")
+        or ctx.effective_max_turns < 2
+        or ctx.tool_calls_made <= 0
+        or ctx.turns < ctx.effective_max_turns
+        or ctx.total_steps >= ctx.max_total_steps
+    ):
+        return False
+    plan = prepare_fn(harness, ctx, stage_name, deadline, time.monotonic(), reason="turn_budget")
+    if plan is None:
+        return False
+    ctx.effective_max_turns += 1
+    return True

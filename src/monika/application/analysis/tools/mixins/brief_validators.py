@@ -548,7 +548,12 @@ async def validate_key_data_points(
             if not target_code:
                 target_code = "099741"
 
-            latest_cot = await store_getter().get_latest_cot_report(market_code=str(target_code), tx=executor.session)
+            as_of = clock.now() if clock.is_simulated() else None
+            latest_cot = await store_getter().get_latest_cot_report(
+                market_code=str(target_code),
+                tx=executor.session,
+                as_of=as_of,
+            )
             if latest_cot:
                 tot = latest_cot.leveraged_long + latest_cot.leveraged_short
                 if tot > 0:
@@ -601,8 +606,9 @@ async def cross_check_all_currencies_priced_in(
     CURRENCY_PROXY_SYMBOL = {"EUR": "EURUSD", "GBP": "GBPUSD", "JPY": "USDJPY", "AUD": "AUDUSD", "XAU": "XAUUSD"}
 
     store = store_getter()
+    as_of = clock.now() if clock.is_simulated() else None
     for ccy, cot_code in CURRENCY_COT_MAP.items():
-        cot_row = await store.get_latest_cot_report(market_code=cot_code, tx=executor.session)
+        cot_row = await store.get_latest_cot_report(market_code=cot_code, tx=executor.session, as_of=as_of)
         if not cot_row or (cot_row.leveraged_long + cot_row.leveraged_short) <= 0:
             continue
         total = cot_row.leveraged_long + cot_row.leveraged_short

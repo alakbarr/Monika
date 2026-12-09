@@ -8,6 +8,7 @@ import re
 from typing import Any, Optional
 
 from monika.core.config.antigravity_spec import base_provider_name
+from monika.core.llm.upstream_banner_guard import UpstreamBannerError, detect_client_upstream_banner
 from monika.infrastructure.providers.base_provider import (
     _flatten_system_prompt,
     resolve_catalog_wire_model,
@@ -20,7 +21,7 @@ from monika.infrastructure.providers.openai.stream_recovery import (
     record_response_usage,
     validate_provider_base_url,
 )
-from monika.infrastructure.providers.openai_protocol import _extract_message_text
+from monika.infrastructure.providers.openai_protocol import _extract_message_text, inspect_choice_text
 
 
 def init_openai_provider_state(
@@ -247,8 +248,75 @@ async def try_credit_clamp_retry(
     return False, None
 
 
+async def extract_choice_text_with_recovery(
+    provider_obj: Any,
+    choice: Any,
+    call_kwargs: dict[str, Any],
+    method_label: str,
+    usage_ctx: dict[str, Any],
+) -> str:
+    """Extract choice text and perform a bounded 1-shot recovery when reasoning consumes all tokens."""
+    text, reasoning_exhausted, content_chars, reasoning_chars = inspect_choice_text(choice)
+    provider_name = provider_obj._get_provider_name()
+    banner_err = detect_client_upstream_banner(text, provider_name=provider_name)
+    if banner_err is not None:
+        raise banner_err
+    if getattr(choice, "finish_reason", None) == "length":
+        served = getattr(provider_obj, "last_served_model", None) or provider_obj.model
+        max_lim = call_kwargs.get("max_tokens") or call_kwargs.get("max_completion_tokens")
+        logger.warning(
+            f"[{provider_obj.model}] {method_label}: response truncated by token limit "
+            f"(finish_reason='length', max_tokens={max_lim}, served_model={served}, "
+            f"content_chars={content_chars}, reasoning_chars={reasoning_chars})"
+        )
+    if not (reasoning_exhausted and reasoning_chars > 0):
+        return text
+
+    retry_kwargs = dict(call_kwargs)
+    extra_raw = retry_kwargs.get("extra_body")
+    extra_body = dict(extra_raw) if isinstance(extra_raw, dict) else {}
+    if provider_name in ("openrouter", "9router") and extra_body.get("reasoning") != {"enabled": False}:
+        extra_body["reasoning"] = {"enabled": False}
+        retry_kwargs["extra_body"] = extra_body
+        reason_tag = "reasoning_disabled"
+    else:
+        tok_key = "max_completion_tokens" if "max_completion_tokens" in retry_kwargs else "max_tokens"
+        cur_tok = int(retry_kwargs.get(tok_key) or 4096)
+        new_tok = min(max(cur_tok * 2, 8192), 16384)
+        retry_kwargs[tok_key] = new_tok
+        reason_tag = f"max_tokens={new_tok}"
+
+    logger.warning(
+        f"[{provider_obj.model}] {method_label}: reasoning consumed token budget ({reasoning_chars} chars, 0 content); "
+        f"retrying 1-shot ({reason_tag})."
+    )
+    try:
+        retry_resp = await provider_obj._create_chat_completion(retry_kwargs)
+        if retry_resp:
+            if getattr(retry_resp, "model", None):
+                provider_obj.last_served_model = retry_resp.model
+            await record_response_usage(provider_obj, retry_resp, method_label, **usage_ctx)
+            if getattr(retry_resp, "choices", None):
+                r_text, r_exhausted, _, _ = inspect_choice_text(retry_resp.choices[0])
+                retry_banner_err = detect_client_upstream_banner(r_text, provider_name=provider_name)
+                if retry_banner_err is not None:
+                    raise retry_banner_err
+                if not r_exhausted and r_text.strip():
+                    return r_text
+    except UpstreamBannerError:
+        raise
+    except Exception as retry_exc:
+        logger.warning(f"[{provider_obj.model}] {method_label} reasoning-exhaustion 1-shot retry failed: {retry_exc}")
+
+    logger.warning(
+        f"[{provider_obj.model}] {method_label}: reasoning still exhausted after 1-shot recovery; failing closed with empty text."
+    )
+    return ""
+
+
 __all__ = [
     "create_chat_completion",
+    "extract_choice_text_with_recovery",
     "init_openai_provider_state",
     "prepare_generation_inputs",
     "resolve_direct_model_name",

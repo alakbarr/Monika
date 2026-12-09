@@ -18,6 +18,7 @@ from anthropic import (
     RateLimitError as AnthropicRateLimitError,
 )
 
+from monika.core.primitives.liveness_context import advance_active_turn_generation
 from monika.infrastructure.llm.rate_limiting.streaming import (
     StreamConfig,
     StreamSafetyTimeoutError,
@@ -36,6 +37,8 @@ async def consume_anthropic_stream(
     model: str,
     create_kwargs: dict,
     config: StreamConfig,
+    *,
+    provider_obj: Any = None,
 ) -> Any:
     """Consume Anthropic async message stream with idle and safety timeout enforcement."""
     if not client:
@@ -75,6 +78,7 @@ async def consume_anthropic_stream(
             last_event_time = now
             chunks_received += 1
             is_first_chunk = False
+            advance_active_turn_generation(provider_obj, 1)
 
         return await stream.get_final_message()
 
