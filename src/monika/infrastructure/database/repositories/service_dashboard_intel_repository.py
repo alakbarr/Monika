@@ -19,7 +19,7 @@ from monika.core.primitives.fedwatch_calendar import (
     deduplicate_and_sort_fedwatch_rows,
     deduplicate_cb_expectation_rows,
 )
-from monika.core.serialization import fast_json
+from monika.core.serialization import fast_json, safe_json_loads
 from monika.infrastructure.database import db as _db
 from monika.infrastructure.database.models import (
     AssetAnalysis,
@@ -80,11 +80,11 @@ class SqlAlchemyServiceDashboardIntelRepository:
             for a in analyses:
                 reeval = None
                 if a.reevaluation_trigger:
-                    try:
-                        rt = json.loads(a.reevaluation_trigger)
+                    rt = safe_json_loads(a.reevaluation_trigger, None, fallback_raw_on_error=True)
+                    if isinstance(rt, dict):
                         reeval = rt.get("detail") or str(rt)
-                    except Exception:
-                        reeval = str(a.reevaluation_trigger)[:100]
+                    elif rt is not None:
+                        reeval = str(rt)[:100]
                 results.append(
                     {
                         "id": a.id,

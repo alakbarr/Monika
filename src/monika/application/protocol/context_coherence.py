@@ -13,6 +13,7 @@ import logging
 from typing import Any, Optional
 
 from monika.application.bootstrap import resolve_port
+from monika.core.serialization import coerce_str_dict
 from monika.domain.market.bias_utils import normalize_bias
 from monika.domain.ports.protocol_store_port import ProtocolStorePort
 
@@ -185,9 +186,9 @@ def compute_bundle_coherence_issues(data: dict[str, Any]) -> list[str]:
                     f"Reconcile before deciding."
                 )
 
-    if brief_data and dxy_data and not brief_data.get("error") and not dxy_data.get("error"):
+    if isinstance(brief_data, dict) and dxy_data and not brief_data.get("error") and not dxy_data.get("error"):
         dxy_trend = dxy_data.get("trend_5d", "unknown")
-        currency_bias = brief_data.get("currency_bias", {})
+        currency_bias = coerce_str_dict(brief_data.get("currency_bias"))
         usd_bias = normalize_bias(currency_bias.get("USD", "neutral"))
         eur_bias = normalize_bias(currency_bias.get("EUR", "neutral"))
 
@@ -210,9 +211,9 @@ def compute_bundle_coherence_issues(data: dict[str, Any]) -> list[str]:
                 f"Verify USD bullish thesis against DXY data."
             )
 
-    if brief_data and not brief_data.get("error"):
-        currency_bias = brief_data.get("currency_bias", {})
-        risk_sentiment = brief_data.get("risk_sentiment", "mixed")
+    if isinstance(brief_data, dict) and not brief_data.get("error"):
+        currency_bias = coerce_str_dict(brief_data.get("currency_bias"))
+        risk_sentiment = brief_data.get("risk_sentiment") or "mixed"
         jpy_bias = normalize_bias(currency_bias.get("JPY", "neutral"))
         xau_bias = normalize_bias(currency_bias.get("XAU", "neutral"))
 

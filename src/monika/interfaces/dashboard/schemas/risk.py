@@ -9,10 +9,10 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import Field
 
-from monika.interfaces.dashboard.schemas.system import BaseSchema
+from monika.interfaces.dashboard.schemas.system import ResponseSchema
 
 
-class RiskStateResponse(BaseSchema):
+class RiskStateResponse(ResponseSchema):
     date: Optional[str] = None
     account_balance: Optional[float] = None
     account_equity: Optional[float] = None
@@ -38,7 +38,7 @@ class RiskStateResponse(BaseSchema):
     is_weekend: bool = False
 
 
-class RiskScorecardResponse(BaseSchema):
+class RiskScorecardResponse(ResponseSchema):
     symbol: str = "EURUSD"
     account_equity: Optional[float] = None
     total_checks: int = 0
@@ -51,7 +51,7 @@ class RiskScorecardResponse(BaseSchema):
     timestamp: Optional[str] = None
 
 
-class CorrelationMatrixResponse(BaseSchema):
+class CorrelationMatrixResponse(ResponseSchema):
     symbols: List[str] = Field(default_factory=list)
     matrix: Dict[str, Dict[str, float]] = Field(default_factory=dict)
     portfolio_heat: float = 0.0
@@ -60,7 +60,7 @@ class CorrelationMatrixResponse(BaseSchema):
     timestamp: str
 
 
-class RiskOverrideResponse(BaseSchema):
+class RiskOverrideResponse(ResponseSchema):
     status: str = "success"
     message: str = ""
     updated: Dict[str, Any] = Field(default_factory=dict)

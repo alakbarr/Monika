@@ -7,12 +7,13 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Literal, Optional, Union
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
-from monika.interfaces.dashboard.schemas.system import BaseSchema
+from monika.core.serialization import coerce_str_list
+from monika.interfaces.dashboard.schemas.system import BaseSchema, ResponseSchema
 
 
-class ConfigSettingsResponse(BaseSchema):
+class ConfigSettingsResponse(ResponseSchema):
     status: str = "success"
     settings: Dict[str, Any] = Field(default_factory=dict)
     raw_yaml: Optional[str] = None
@@ -21,7 +22,7 @@ class ConfigSettingsResponse(BaseSchema):
     updated_at: Optional[str] = None
 
 
-class ConfigUpdateResponse(BaseSchema):
+class ConfigUpdateResponse(ResponseSchema):
     status: str = "success"
     message: str = "Configuration updated successfully"
     updated_keys: List[str] = Field(default_factory=list)
@@ -32,7 +33,7 @@ class ConfigUpdateResponse(BaseSchema):
     warnings: List[str] = Field(default_factory=list)
 
 
-class StrategyProfileSpec(BaseSchema):
+class StrategyProfileSpec(ResponseSchema):
     profile_id: str
     label: str
     short_name: str
@@ -53,7 +54,7 @@ class StrategyProfileSpec(BaseSchema):
     statistical_certification: Optional[Dict[str, Any]] = None
 
 
-class StrategyProfilesResponse(BaseSchema):
+class StrategyProfilesResponse(ResponseSchema):
     status: str = "success"
     active_profile: str
     previous_strategy_profile: Optional[str] = None
@@ -68,7 +69,7 @@ class StrategyProfilesResponse(BaseSchema):
     profiles: List[StrategyProfileSpec] = Field(default_factory=list)
 
 
-class StrategyProfileSelectResponse(BaseSchema):
+class StrategyProfileSelectResponse(ResponseSchema):
     status: str = "success"
     strategy_profile: str
     decision_mode: str
@@ -78,7 +79,7 @@ class StrategyProfileSelectResponse(BaseSchema):
     message: str = ""
 
 
-class StrategyProfileRollbackResponse(BaseSchema):
+class StrategyProfileRollbackResponse(ResponseSchema):
     status: str = "success"
     rolled_back_to: str
     previous_profile: Optional[str] = None
@@ -87,7 +88,7 @@ class StrategyProfileRollbackResponse(BaseSchema):
     message: str = ""
 
 
-class StrategyToggleResponse(BaseSchema):
+class StrategyToggleResponse(ResponseSchema):
     status: str = "success"
     strategy_id: str
     enabled: bool
@@ -95,7 +96,7 @@ class StrategyToggleResponse(BaseSchema):
     message: str = ""
 
 
-class PluginItem(BaseSchema):
+class PluginItem(ResponseSchema):
     id: str
     name: str
     category: str
@@ -110,14 +111,14 @@ class PluginItem(BaseSchema):
     can_toggle: bool = True
 
 
-class PluginsResponse(BaseSchema):
+class PluginsResponse(ResponseSchema):
     status: str = "ok"
     count: int = 0
     total: int = 0
     plugins: List[PluginItem] = Field(default_factory=list)
 
 
-class PluginCatalogItem(BaseSchema):
+class PluginCatalogItem(ResponseSchema):
     id: str
     name: str
     package: str
@@ -128,13 +129,13 @@ class PluginCatalogItem(BaseSchema):
     default_enabled: bool = False
 
 
-class PluginCatalogResponse(BaseSchema):
+class PluginCatalogResponse(ResponseSchema):
     status: str = "ok"
     count: int = 0
     catalog: List[PluginCatalogItem] = Field(default_factory=list)
 
 
-class PluginToggleResponse(BaseSchema):
+class PluginToggleResponse(ResponseSchema):
     status: str
     message: str = ""
     plugin_id: Optional[str] = None
@@ -142,14 +143,14 @@ class PluginToggleResponse(BaseSchema):
     plugins: List[PluginItem] = Field(default_factory=list)
 
 
-class PluginInstallResponse(BaseSchema):
+class PluginInstallResponse(ResponseSchema):
     status: str
     package_name: str
     output: str = ""
     plugins: List[PluginItem] = Field(default_factory=list)
 
 
-class SkillCatalogItem(BaseSchema):
+class SkillCatalogItem(ResponseSchema):
     name: str
     description: str = ""
     category: str = "trading"
@@ -162,13 +163,18 @@ class SkillCatalogItem(BaseSchema):
     is_runtime: bool = False
     consumers: List[str] = Field(default_factory=list)
 
+    @field_validator("tags", "markets", "requires_tools", "fallback_for_tools", "consumers", mode="before")
+    @classmethod
+    def _coerce_str_lists(cls, value: Any) -> List[str]:
+        return coerce_str_list(value)
 
-class SkillsCatalogResponse(BaseSchema):
+
+class SkillsCatalogResponse(ResponseSchema):
     skills: List[SkillCatalogItem] = Field(default_factory=list)
     total: int = 0
 
 
-class CrystallizedSkillItem(BaseSchema):
+class CrystallizedSkillItem(ResponseSchema):
     name: str
     file: str
     symbol: str
@@ -185,12 +191,12 @@ class CrystallizedSkillItem(BaseSchema):
     last_crystallized_at: Optional[str] = None
 
 
-class CrystallizedSkillsResponse(BaseSchema):
+class CrystallizedSkillsResponse(ResponseSchema):
     skills: List[CrystallizedSkillItem] = Field(default_factory=list)
     total: int = 0
 
 
-class SkillStatsResponse(BaseSchema):
+class SkillStatsResponse(ResponseSchema):
     skill_name: str
     times_triggered: int = 0
     wins_count: int = 0
@@ -204,7 +210,7 @@ class SkillStatsResponse(BaseSchema):
     updated_at: Optional[str] = None
 
 
-class SkillActionResponse(BaseSchema):
+class SkillActionResponse(ResponseSchema):
     status: str = "ok"
     message: Optional[str] = None
     skill_name: Optional[str] = None
@@ -219,7 +225,7 @@ class SkillActionResponse(BaseSchema):
     details: Optional[Dict[str, Any]] = None
 
 
-class QuantTearsheetResponse(BaseSchema):
+class QuantTearsheetResponse(ResponseSchema):
     initial_equity: float
     final_equity: float
     total_net_pnl: float
@@ -242,7 +248,7 @@ class QuantTearsheetResponse(BaseSchema):
     generated_at: str
 
 
-class HarnessTreeResponse(BaseSchema):
+class HarnessTreeResponse(ResponseSchema):
     status: str = "healthy"
     surface_name: str
     total_components: int = 0
@@ -251,12 +257,12 @@ class HarnessTreeResponse(BaseSchema):
     components: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class HarnessLibraryResponse(BaseSchema):
+class HarnessLibraryResponse(ResponseSchema):
     total_domains: int = 0
     domains: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class HarnessCycleResponse(BaseSchema):
+class HarnessCycleResponse(ResponseSchema):
     run_id: str
     domain: str
     chosen_candidate: str
@@ -268,7 +274,7 @@ class HarnessCycleResponse(BaseSchema):
     summary: Optional[Any] = None
 
 
-class ModelCatalogEntryItem(BaseSchema):
+class ModelCatalogEntryItem(ResponseSchema):
     model_id: str
     provider: str = "openai"
     model_name: Optional[str] = None
@@ -303,7 +309,7 @@ class ModelCatalogEntryItem(BaseSchema):
     in_use_by: List[str] = Field(default_factory=list)
 
 
-class ModelCatalogResponse(BaseSchema):
+class ModelCatalogResponse(ResponseSchema):
     status: str = "success"
     count: int = 0
     providers: List[str] = Field(default_factory=list)
@@ -383,7 +389,7 @@ class ModelUpdateRequest(BaseSchema):
     rate_limits: Optional[Dict[str, Any]] = None
 
 
-class ModelCatalogMutationResponse(BaseSchema):
+class ModelCatalogMutationResponse(ResponseSchema):
     status: str = "success"
     model_id: str
     message: str = ""
@@ -392,7 +398,7 @@ class ModelCatalogMutationResponse(BaseSchema):
     updated_references: List[Dict[str, str]] = Field(default_factory=list)
 
 
-class ModelDiscoveryEntryItem(BaseSchema):
+class ModelDiscoveryEntryItem(ResponseSchema):
     id: str
     provider: str
     wire_model: str
@@ -415,7 +421,7 @@ class ModelDiscoveryEntryItem(BaseSchema):
     source_kind: str = "http_probe"
 
 
-class ProviderDiscoveryStatusItem(BaseSchema):
+class ProviderDiscoveryStatusItem(ResponseSchema):
     provider_id: str
     status: str = "ok"
     error: Optional[str] = None
@@ -424,7 +430,7 @@ class ProviderDiscoveryStatusItem(BaseSchema):
     models: List[ModelDiscoveryEntryItem] = Field(default_factory=list)
 
 
-class ModelDiscoveryResponse(BaseSchema):
+class ModelDiscoveryResponse(ResponseSchema):
     status: str = "success"
     discovery_version: int = 0
     total_discovered: int = 0
@@ -444,7 +450,7 @@ class ModelImportRequest(BaseSchema):
     provider_id: Optional[str] = Field(default=None, max_length=64)
 
 
-class ModelImportResponse(BaseSchema):
+class ModelImportResponse(ResponseSchema):
     status: str = "success"
     imported: List[str] = Field(default_factory=list)
     skipped: List[str] = Field(default_factory=list)
@@ -453,7 +459,7 @@ class ModelImportResponse(BaseSchema):
     reloaded: bool = False
 
 
-class ProviderSpecItem(BaseSchema):
+class ProviderSpecItem(ResponseSchema):
     id: str
     display_name: str
     kind: str = "direct"
@@ -491,13 +497,13 @@ class ProviderSpecItem(BaseSchema):
     in_use_by: List[str] = Field(default_factory=list)
 
 
-class ProviderListResponse(BaseSchema):
+class ProviderListResponse(ResponseSchema):
     status: str = "success"
     count: int = 0
     providers: List[ProviderSpecItem] = Field(default_factory=list)
 
 
-class ProviderDetailResponse(BaseSchema):
+class ProviderDetailResponse(ResponseSchema):
     status: str = "success"
     provider: ProviderSpecItem
 
@@ -536,7 +542,7 @@ class ProviderUpsertRequest(BaseSchema):
     profiles: Optional[Dict[str, Dict[str, Any]]] = None
 
 
-class ProviderMutationResponse(BaseSchema):
+class ProviderMutationResponse(ResponseSchema):
     status: str = "success"
     provider_id: str
     message: str = ""
@@ -548,7 +554,7 @@ class ProviderProbeRequest(BaseSchema):
     timeout_seconds: float = Field(default=15.0, ge=1.0, le=120.0)
 
 
-class ProviderProbeResponse(BaseSchema):
+class ProviderProbeResponse(ResponseSchema):
     status: str = "success"
     provider_id: str
     ok: bool = False
@@ -575,7 +581,7 @@ class TaskRolePatchRequest(BaseSchema):
     reason: Optional[str] = Field(default="Task role updated via Dashboard", max_length=255)
 
 
-class TaskRoleUpdateResponse(BaseSchema):
+class TaskRoleUpdateResponse(ResponseSchema):
     status: str = "success"
     role: str
     resolved_from: Optional[str] = None
@@ -601,7 +607,7 @@ class SkillUpdateRequest(BaseSchema):
     tags: Optional[List[str]] = None
 
 
-class SkillDetailResponse(BaseSchema):
+class SkillDetailResponse(ResponseSchema):
     slug: str
     name: str
     description: str = ""
@@ -617,14 +623,14 @@ class SkillConsumersUpdateRequest(BaseSchema):
     agent_roles: List[str] = Field(default_factory=list)
 
 
-class SkillConsumersResponse(BaseSchema):
+class SkillConsumersResponse(ResponseSchema):
     status: str = "ok"
     slug: str
     consumers: List[str] = Field(default_factory=list)
     count: int = 0
 
 
-class UiPreferencesPayload(BaseSchema):
+class UiPreferencesPayload(ResponseSchema):
     theme: Literal["light", "dark"] = "light"
     active_tab: str = "chat"
     selected_symbol: Optional[str] = None
@@ -641,7 +647,7 @@ class UiPreferencesUpdateRequest(BaseSchema):
     indicators: Optional[List[str]] = None
 
 
-class UiPreferencesResponse(BaseSchema):
+class UiPreferencesResponse(ResponseSchema):
     status: str = "success"
     preferences: UiPreferencesPayload
     ws_dispatched: int = 0

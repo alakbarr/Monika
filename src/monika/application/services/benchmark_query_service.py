@@ -7,13 +7,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-import json
 import logging
 from typing import Any, Callable, Dict, List, Optional
 import uuid
 
 from monika.application.bootstrap import resolve_port
 from monika.core.config.settings import load_all_config
+from monika.core.serialization import safe_json_loads
 from monika.core.streaming.live_event_hub import broadcast_live_event
 from monika.domain.ports.service_market_store_port import ServiceBenchmarkStorePort
 
@@ -40,12 +40,7 @@ def _get_run_benchmark() -> Any:
 
 
 def _safe_json(raw: Optional[str], default: Any = None) -> Any:
-    if raw is None:
-        return default
-    try:
-        return json.loads(raw)
-    except Exception:
-        return default if default is not None else raw
+    return safe_json_loads(raw, default, fallback_raw_on_error=(default is None))
 
 
 class BenchmarkQueryService:

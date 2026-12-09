@@ -19,6 +19,7 @@ from typing import Any, Optional
 
 from monika.application.bootstrap import resolve_port
 from monika.core.primitives import clock
+from monika.core.serialization import coerce_str_dict
 from monika.domain.market.bias_utils import normalize_bias
 from monika.domain.ports.protocol_store_port import BatchedTemporalTimestamps, ProtocolStorePort
 
@@ -294,7 +295,7 @@ async def compute_composite_cds(
     store: Optional[ProtocolStorePort] = None,
 ) -> tuple[float, dict[str, Any]]:
     """Compute full 3-dimensional composite CDS for a symbol."""
-    currency_bias = brief_data.get("currency_bias", {}) if brief_data else {}
+    currency_bias = coerce_str_dict(brief_data.get("currency_bias")) if isinstance(brief_data, dict) else {}
 
     is_reversal = False
     if brief_data:

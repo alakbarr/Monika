@@ -12,6 +12,7 @@ import logging
 from typing import Any, Callable, Dict, List, Optional
 
 from monika.application.bootstrap import resolve_port
+from monika.core.serialization import normalize_brief_structured_dict, safe_json_loads
 from monika.domain.ports.service_dashboard_store_port import ServiceDashboardIntelStorePort
 
 
@@ -22,10 +23,7 @@ def _intel_store() -> ServiceDashboardIntelStorePort:
 def _safe_json(val: Optional[str]) -> Any:
     if not val:
         return None
-    try:
-        return json.loads(val)
-    except Exception:
-        return val
+    return safe_json_loads(val, None, fallback_raw_on_error=True)
 
 
 class DashboardAnalysisService:
@@ -76,8 +74,15 @@ class DashboardAnalysisService:
         reeval_trig = _safe_json(analysis.reevaluation_trigger)
         factors = extract_confluence_factors(analysis.confluence_factors_json)
         macro_council_scorecard = extract_macro_council_scorecard(analysis)
-        specialist_biases = _safe_json(analysis.specialist_biases_json) or {}
-        brief_data = _safe_json(brief.structured_json) if brief else {}
+        specialist_biases = safe_json_loads(analysis.specialist_biases_json, {}, expected_type=dict)
+        brief_data = normalize_brief_structured_dict(brief.structured_json) if brief else {}
+        brief_dict = brief_data if isinstance(brief_data, dict) else {}
+        currency_bias = brief_dict.get("currency_bias")
+        dxy_bias = (
+            brief_dict.get("dxy_bias")
+            or (currency_bias.get("USD") if isinstance(currency_bias, dict) else None)
+            or "neutral"
+        )
 
         cycle_id = (
             analysis.context_snapshot_id
@@ -121,9 +126,7 @@ class DashboardAnalysisService:
                 "volatility_regime": getattr(brief, "volatility_regime", None)
                 or analysis.market_regime_at_analysis
                 or "normal",
-                "dxy_bias": (brief_data.get("dxy_bias") or brief_data.get("currency_bias", {}).get("USD") or "neutral")
-                if isinstance(brief_data, dict)
-                else "neutral",
+                "dxy_bias": dxy_bias,
                 "brief_age_hours": round(analysis.brief_age_at_analysis_hours, 1)
                 if analysis.brief_age_at_analysis_hours is not None
                 else None,

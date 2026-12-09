@@ -15,7 +15,12 @@ from monika.core.primitives.fedwatch_calendar import (
     deduplicate_and_sort_fedwatch_rows,
     deduplicate_cb_expectation_rows,
 )
-from monika.core.serialization import fast_json
+from monika.core.serialization import (
+    coerce_optional_str,
+    finite_float_or_none,
+    safe_json_loads,
+    sanitize_nonfinite_nested,
+)
 from monika.core.streaming.live_event_hub import broadcast_live_event
 from monika.domain.ports.service_dashboard_store_port import ServiceDashboardIntelStorePort
 from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort
@@ -173,34 +178,29 @@ class IntelligenceQueryService:
         raw_fw_rows, raw_cb_rows = await _intel_store().fetch_fedwatch_and_cb_rows(tx_opener=session_factory)
         fedwatch_rows = deduplicate_and_sort_fedwatch_rows(raw_fw_rows)
         cb_rows = deduplicate_cb_expectation_rows(raw_cb_rows)
-        fed_cb_rate = next(
-            (
-                float(str(cb["current_rate"]))
-                for cb in cb_rows
-                if str(cb.get("bank") or "").upper() == "FED" and cb.get("current_rate")
-            ),
-            4.0,
-        )
+        fed_cb_rate = 4.0
+        for cb in cb_rows:
+            if str(cb.get("bank") or "").upper() == "FED":
+                cb_rate = finite_float_or_none(cb.get("current_rate"))
+                if cb_rate is not None and cb_rate > 0.0:
+                    fed_cb_rate = cb_rate
+                    break
 
         fedwatch_data = []
         for p in fedwatch_rows:
-            probs: Any = p.get("probabilities_json")
-            if isinstance(probs, str):
-                try:
-                    probs = fast_json.loads(probs)
-                except Exception:
-                    probs = {}
-            if isinstance(probs, dict):
-                ref_rate = probs.get("current_rate_ref")
-                if ref_rate is None or ref_rate <= 0.0:
-                    probs["current_rate_ref"] = fed_cb_rate
-                elif ref_rate < 1.0:
-                    probs["current_rate_ref"] = round(ref_rate * 100.0, 2)
+            probs = safe_json_loads(p.get("probabilities_json"), {}, expected_type=dict)
+            ref_rate = finite_float_or_none(probs.get("current_rate_ref"))
+            if ref_rate is None or ref_rate <= 0.0:
+                probs["current_rate_ref"] = fed_cb_rate
+            elif ref_rate < 1.0:
+                probs["current_rate_ref"] = round(ref_rate * 100.0, 2)
+            else:
+                probs["current_rate_ref"] = ref_rate
             fedwatch_data.append(
                 {
                     "id": p.get("id"),
                     "meeting_date": p.get("meeting_date"),
-                    "probabilities": probs,
+                    "probabilities": sanitize_nonfinite_nested(probs),
                     "fetched_at": p.get("fetched_at"),
                 }
             )
@@ -251,7 +251,7 @@ class IntelligenceQueryService:
         tenor_list = [
             {
                 "tenor": y["tenor"],
-                "yield_percent": y["yield_percent"],
+                "yield_percent": finite_float_or_none(y.get("yield_percent")),
                 "date": y["date"],
             }
             for y in sorted(latest_tenors.values(), key=lambda x: _tenor_sort_key(str(x["tenor"])))
@@ -259,17 +259,16 @@ class IntelligenceQueryService:
 
         y2 = latest_tenors.get("2Y")
         y10 = latest_tenors.get("10Y")
-        spread_2s10s = None
-        is_inverted = False
-        if y2 and y10:
-            spread_2s10s = round(float(y10["yield_percent"]) - float(y2["yield_percent"]), 3)
-            is_inverted = spread_2s10s < 0.0
+        y2_val = finite_float_or_none(y2.get("yield_percent")) if y2 else None
+        y10_val = finite_float_or_none(y10.get("yield_percent")) if y10 else None
+        spread_2s10s = round(y10_val - y2_val, 3) if y2_val is not None and y10_val is not None else None
+        is_inverted = bool(spread_2s10s < 0.0) if spread_2s10s is not None else False
 
         return {
             "treasury_yields": tenor_list,
             "spread_2s10s": spread_2s10s,
             "is_inverted": is_inverted,
-            "global_bonds": [dict(b) for b in bond_rows],
+            "global_bonds": sanitize_nonfinite_nested([dict(b) for b in bond_rows]),
         }
 
     @staticmethod
@@ -278,13 +277,24 @@ class IntelligenceQueryService:
         session_factory: Optional[Callable[[], Any]] = None,
     ) -> Dict[str, Any]:
         val = await _intel_store().get_config_value_by_key("fear_greed_latest", tx_opener=session_factory)
-        if val:
-            try:
-                loaded = fast_json.loads(val)
-                if isinstance(loaded, dict):
-                    return loaded
-            except Exception as e:
-                logger.warning("Error parsing fear_greed_latest: %s", e)
+        loaded = safe_json_loads(val, None, expected_type=dict)
+        if loaded is not None:
+            fv = finite_float_or_none(loaded.get("current_value"))
+            cv_int = int(fv) if fv is not None else 50
+            raw_hist = loaded.get("history_7d")
+            history_7d = (
+                sanitize_nonfinite_nested([x for x in raw_hist if isinstance(x, dict)])
+                if isinstance(raw_hist, list)
+                else []
+            )
+            return {
+                "current_value": cv_int,
+                "classification": str(loaded.get("classification") or "Neutral"),
+                "wow_change": finite_float_or_none(loaded.get("wow_change")),
+                "history_7d": history_7d,
+                "interpretation": coerce_optional_str(loaded.get("interpretation")),
+                "fetched_at": coerce_optional_str(loaded.get("fetched_at")),
+            }
 
         return {
             "current_value": 50,
@@ -305,14 +315,6 @@ class IntelligenceQueryService:
             ["binance_sentiment_latest", "myfxbook_sentiment_latest", "fxssi_sentiment_latest"],
             tx_opener=session_factory,
         )
-
-        def _safe_json(val: Optional[str]) -> Any:
-            if not val:
-                return None
-            try:
-                return fast_json.loads(val)
-            except Exception:
-                return None
 
         def _normalize_sentiment(payload: Any) -> Any:
             if not isinstance(payload, dict):
@@ -347,9 +349,9 @@ class IntelligenceQueryService:
             for r in cot_rows
         ]
         return {
-            "crypto": _normalize_sentiment(_safe_json(cfg_map.get("binance_sentiment_latest"))),
-            "forex_myfxbook": _normalize_sentiment(_safe_json(cfg_map.get("myfxbook_sentiment_latest"))),
-            "forex_fxssi": _normalize_sentiment(_safe_json(cfg_map.get("fxssi_sentiment_latest"))),
+            "crypto": _normalize_sentiment(safe_json_loads(cfg_map.get("binance_sentiment_latest"), None)),
+            "forex_myfxbook": _normalize_sentiment(safe_json_loads(cfg_map.get("myfxbook_sentiment_latest"), None)),
+            "forex_fxssi": _normalize_sentiment(safe_json_loads(cfg_map.get("fxssi_sentiment_latest"), None)),
             "institutional_cot": cot_summary,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
@@ -369,10 +371,9 @@ class IntelligenceQueryService:
         raw_map = await _intel_store().get_config_map_by_prefix("skill_attribution_", tx_opener=session_factory)
         attr_map: Dict[str, Any] = {}
         for k, v in raw_map.items():
-            try:
-                attr_map[k.replace("skill_attribution_", "")] = fast_json.loads(v)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            parsed_attr = safe_json_loads(v, None, expected_type=dict)
+            if parsed_attr is not None:
+                attr_map[k.replace("skill_attribution_", "")] = parsed_attr
 
         if skills_dir.exists():
             for f in skills_dir.glob("*.md"):
@@ -382,32 +383,36 @@ class IntelligenceQueryService:
                     if content.startswith("---"):
                         parts = content.split("---", 2)
                         if len(parts) >= 3:
-                            meta = yaml.safe_load(parts[1]) or {}
+                            loaded_meta = yaml.safe_load(parts[1])
+                            if isinstance(loaded_meta, dict):
+                                meta = loaded_meta
                     clean_name = f.stem.lower()
-                    attr = attr_map.get(clean_name, {})
-                    is_dep = (
+                    attr = attr_map.get(clean_name) or {}
+                    is_dep = bool(
                         meta.get("is_deprecated", False)
                         or meta.get("status") == "deprecated"
                         or attr.get("status") == "deprecated"
                     )
                     skills.append(
-                        {
-                            "name": meta.get("name", clean_name),
-                            "file": f.name,
-                            "symbol": meta.get("symbol")
-                            or clean_name.replace("crystallized_", "").split("_")[0].upper(),
-                            "description": meta.get("description", ""),
-                            "status": "deprecated" if is_dep else "active",
-                            "is_deprecated": is_dep,
-                            "deprecation_reason": meta.get("deprecation_reason") or attr.get("deprecation_reason"),
-                            "win_count": meta.get("win_count", attr.get("wins_count", 0)),
-                            "total_trades": attr.get("times_triggered", meta.get("win_count", 0)),
-                            "win_rate": attr.get("win_rate", 1.0 if meta.get("win_count") else 0.0),
-                            "recent_win_rate": attr.get("recent_win_rate"),
-                            "total_pnl_usd": meta.get("total_pnl_usd", attr.get("total_pnl", 0.0)),
-                            "avg_confidence": meta.get("avg_confidence"),
-                            "last_crystallized_at": meta.get("last_crystallized_at"),
-                        }
+                        sanitize_nonfinite_nested(
+                            {
+                                "name": meta.get("name", clean_name),
+                                "file": f.name,
+                                "symbol": meta.get("symbol")
+                                or clean_name.replace("crystallized_", "").split("_")[0].upper(),
+                                "description": meta.get("description") or "",
+                                "status": "deprecated" if is_dep else "active",
+                                "is_deprecated": is_dep,
+                                "deprecation_reason": meta.get("deprecation_reason") or attr.get("deprecation_reason"),
+                                "win_count": meta.get("win_count", attr.get("wins_count", 0)),
+                                "total_trades": attr.get("times_triggered", meta.get("win_count", 0)),
+                                "win_rate": attr.get("win_rate", 1.0 if meta.get("win_count") else 0.0),
+                                "recent_win_rate": attr.get("recent_win_rate"),
+                                "total_pnl_usd": meta.get("total_pnl_usd", attr.get("total_pnl", 0.0)),
+                                "avg_confidence": meta.get("avg_confidence"),
+                                "last_crystallized_at": meta.get("last_crystallized_at"),
+                            }
+                        )
                     )
                 except Exception as e:
                     logger.debug("Failed parsing skill file %s: %s", f.name, e)
@@ -420,13 +425,9 @@ class IntelligenceQueryService:
         session_factory: Optional[Callable[[], Any]] = None,
     ) -> Dict[str, Any]:
         val = await _intel_store().get_config_value_by_key(f"skill_attribution_{clean_name}", tx_opener=session_factory)
-        if val:
-            try:
-                loaded = fast_json.loads(val)
-                if isinstance(loaded, dict):
-                    return loaded
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+        loaded = safe_json_loads(val, None, expected_type=dict)
+        if loaded is not None:
+            return sanitize_nonfinite_nested(loaded)
         return {
             "skill_name": clean_name,
             "times_triggered": 0,

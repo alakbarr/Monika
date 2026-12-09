@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import Field
 
-from monika.interfaces.dashboard.schemas.system import BaseSchema
+from monika.interfaces.dashboard.schemas.system import BaseSchema, ResponseSchema
 
 
 class ModelTestRequest(BaseSchema):
@@ -17,7 +17,7 @@ class ModelTestRequest(BaseSchema):
     timeout_seconds: float = Field(default=15.0, ge=2.0, le=60.0)
 
 
-class ModelTestResponse(BaseSchema):
+class ModelTestResponse(ResponseSchema):
     status: str = "success"
     ok: bool = False
     model_id: str
@@ -27,14 +27,14 @@ class ModelTestResponse(BaseSchema):
     error: Optional[str] = None
 
 
-class CostBucketLimitsItem(BaseSchema):
+class CostBucketLimitsItem(ResponseSchema):
     enforce: bool = True
     daily_budget_usd: Optional[float] = Field(default=None, ge=0.0)
     weekly_budget_usd: Optional[float] = Field(default=None, ge=0.0)
     monthly_budget_usd: Optional[float] = Field(default=None, ge=0.0)
 
 
-class ProviderRateLimitItem(BaseSchema):
+class ProviderRateLimitItem(ResponseSchema):
     provider: str
     enabled: bool = True
     hot_path_max_wait_seconds: Optional[float] = Field(default=None, ge=0.0, le=300.0)
@@ -46,7 +46,7 @@ class ProviderRateLimitItem(BaseSchema):
     rpd_alert_threshold_pct: Optional[float] = Field(default=None, ge=0.0, le=100.0)
 
 
-class BudgetAndLimitsResponse(BaseSchema):
+class BudgetAndLimitsResponse(ResponseSchema):
     status: str = "success"
     enforce: bool = True
     daily_budget_usd: Optional[float] = None
@@ -99,7 +99,7 @@ class McpClientServerUpsertRequest(BaseSchema):
     description: str = ""
 
 
-class McpClientServerItem(BaseSchema):
+class McpClientServerItem(ResponseSchema):
     name: str
     enabled: bool = False
     transport: str = "stdio"
@@ -118,7 +118,7 @@ class McpClientServerItem(BaseSchema):
     cached_tools: List[str] = Field(default_factory=list)
 
 
-class McpClientsListResponse(BaseSchema):
+class McpClientsListResponse(ResponseSchema):
     status: str = "success"
     enabled: bool = False
     timeout_seconds: int = 30
@@ -126,14 +126,14 @@ class McpClientsListResponse(BaseSchema):
     servers: List[McpClientServerItem] = Field(default_factory=list)
 
 
-class McpClientMutationResponse(BaseSchema):
+class McpClientMutationResponse(ResponseSchema):
     status: str = "success"
     name: str
     reloaded: bool = False
     message: str = ""
 
 
-class McpClientTestResponse(BaseSchema):
+class McpClientTestResponse(ResponseSchema):
     status: str = "success"
     name: str
     ok: bool = False
@@ -143,7 +143,7 @@ class McpClientTestResponse(BaseSchema):
     error: Optional[str] = None
 
 
-class CredentialEnvItem(BaseSchema):
+class CredentialEnvItem(ResponseSchema):
     key: str
     category: str
     group: str = ""
@@ -159,7 +159,7 @@ class CredentialEnvItem(BaseSchema):
     masked_preview: str = ""
 
 
-class CredentialEnvListResponse(BaseSchema):
+class CredentialEnvListResponse(ResponseSchema):
     status: str = "success"
     count: int = 0
     items: List[CredentialEnvItem] = Field(default_factory=list)
@@ -171,14 +171,14 @@ class CredentialEnvUpdateRequest(BaseSchema):
     reason: Optional[str] = Field(default="Credentials updated via Dashboard")
 
 
-class CredentialEnvMutationResponse(BaseSchema):
+class CredentialEnvMutationResponse(ResponseSchema):
     status: str = "success"
     updated_keys: List[str] = Field(default_factory=list)
     deleted_keys: List[str] = Field(default_factory=list)
     message: str = ""
 
 
-class CookieSessionItem(BaseSchema):
+class CookieSessionItem(ResponseSchema):
     name: str
     platform: str
     exists: bool = True
@@ -189,7 +189,7 @@ class CookieSessionItem(BaseSchema):
     updated_at: Optional[str] = None
 
 
-class CookieSessionsListResponse(BaseSchema):
+class CookieSessionsListResponse(ResponseSchema):
     status: str = "success"
     count: int = 0
     twitter_health: Dict[str, Any] = Field(default_factory=dict)
@@ -203,7 +203,7 @@ class CookieSessionUploadRequest(BaseSchema):
     reason: Optional[str] = Field(default="Session cookies updated via Dashboard")
 
 
-class CookieSessionActionResponse(BaseSchema):
+class CookieSessionActionResponse(ResponseSchema):
     status: str = "success"
     name: str
     cookie_count: int = 0
@@ -211,7 +211,7 @@ class CookieSessionActionResponse(BaseSchema):
     message: str = ""
 
 
-class CookieSessionTestResponse(BaseSchema):
+class CookieSessionTestResponse(ResponseSchema):
     status: str = "success"
     name: str
     platform: str

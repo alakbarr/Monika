@@ -9,25 +9,25 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import Field
 
-from monika.interfaces.dashboard.schemas.system import BaseSchema
+from monika.interfaces.dashboard.schemas.system import ResponseSchema
 
 
-class TracesResponse(BaseSchema):
+class TracesResponse(ResponseSchema):
     spans: List[Dict[str, Any]] = Field(default_factory=list)
     total: int = 0
 
 
-class TraceTreeResponse(BaseSchema):
+class TraceTreeResponse(ResponseSchema):
     trace_id: str
     roots: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class TraceSearchResponse(BaseSchema):
+class TraceSearchResponse(ResponseSchema):
     count: int = 0
     spans: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class SlowLlmSpanItem(BaseSchema):
+class SlowLlmSpanItem(ResponseSchema):
     name: str
     provider: Optional[str] = None
     model: Optional[str] = None
@@ -41,20 +41,20 @@ class SlowLlmSpanItem(BaseSchema):
     start_time: Optional[str] = None
 
 
-class SlowLlmResponse(BaseSchema):
+class SlowLlmResponse(ResponseSchema):
     threshold_ms: float = 15000.0
     count: int = 0
     spans: List[SlowLlmSpanItem] = Field(default_factory=list)
 
 
-class GraphNodeTokens(BaseSchema):
+class GraphNodeTokens(ResponseSchema):
     input: int = 0
     output: int = 0
     total: int = 0
     cost_usd: float = 0.0
 
 
-class GraphNodeItem(BaseSchema):
+class GraphNodeItem(ResponseSchema):
     id: str
     name: str
     stage: str
@@ -68,13 +68,13 @@ class GraphNodeItem(BaseSchema):
     error: Optional[str] = None
 
 
-class GraphEdgeItem(BaseSchema):
+class GraphEdgeItem(ResponseSchema):
     from_node: str = Field(..., alias="from")
     to: str
     label: Optional[str] = None
 
 
-class GraphCycleItem(BaseSchema):
+class GraphCycleItem(ResponseSchema):
     cycle_id: str
     label: Optional[str] = None
     status: str = "completed"
@@ -82,7 +82,7 @@ class GraphCycleItem(BaseSchema):
     duration_ms: Optional[float] = None
 
 
-class GraphStateResponse(BaseSchema):
+class GraphStateResponse(ResponseSchema):
     cycle_id: str
     status: str = "idle"
     started_at: Optional[str] = None
@@ -96,20 +96,20 @@ class GraphStateResponse(BaseSchema):
     edges: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class CycleTraceSummaryResponse(BaseSchema):
+class CycleTraceSummaryResponse(ResponseSchema):
     cycle_id: str
     summary: Dict[str, Any] = Field(default_factory=dict)
     spans: List[Dict[str, Any]] = Field(default_factory=list)
     graph_state: Optional[GraphStateResponse] = None
 
 
-class PlaybookTreeResponse(BaseSchema):
+class PlaybookTreeResponse(ResponseSchema):
     name: str = "Trading Playbooks"
     type: str = "root"
     children: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class PromptCacheMetricsResponse(BaseSchema):
+class PromptCacheMetricsResponse(ResponseSchema):
     overall_hit_rate_pct: float = 0.0
     total_cached_tokens: int = 0
     total_input_tokens: int = 0
@@ -117,17 +117,17 @@ class PromptCacheMetricsResponse(BaseSchema):
     cycles: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class ToolLatenciesResponse(BaseSchema):
+class ToolLatenciesResponse(ResponseSchema):
     total_tool_calls: int = 0
     tools: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class TrajectoriesResponse(BaseSchema):
+class TrajectoriesResponse(ResponseSchema):
     total: int = 0
     trajectories: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class CycleLineageResponse(BaseSchema):
+class CycleLineageResponse(ResponseSchema):
     cycle_id: str
     integrity_valid: bool = False
     integrity_error: Optional[str] = None
@@ -138,23 +138,23 @@ class CycleLineageResponse(BaseSchema):
     end_time: Optional[str] = None
 
 
-class OperatorFeedbackSubmitResponse(BaseSchema):
+class OperatorFeedbackSubmitResponse(ResponseSchema):
     status: str = "recorded"
     feedback: Dict[str, Any] = Field(default_factory=dict)
 
 
-class OperatorFeedbackListResponse(BaseSchema):
+class OperatorFeedbackListResponse(ResponseSchema):
     cycle_id: str
     total: int = 0
     feedback: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class DecisionQualityTelemetryResponse(BaseSchema):
+class DecisionQualityTelemetryResponse(ResponseSchema):
     decision_quality: Dict[str, Any] = Field(default_factory=dict)
     behavioral_diagnostics: Dict[str, Any] = Field(default_factory=dict)
 
 
-class TokenSummaryResponse(BaseSchema):
+class TokenSummaryResponse(ResponseSchema):
     time_window_hours: int = 24
     period_hours: Optional[int] = None
     total_calls: int = 0
@@ -176,7 +176,7 @@ class TokenSummaryResponse(BaseSchema):
     context_tracker: Optional[Dict[str, Any]] = None
 
 
-class ContextTrackerResponse(BaseSchema):
+class ContextTrackerResponse(ResponseSchema):
     cycle_id: Optional[str] = None
     model: Optional[str] = None
     input_tokens: int = 0
@@ -193,27 +193,27 @@ class ContextTrackerResponse(BaseSchema):
     details: Optional[Dict[str, Any]] = None
 
 
-class TokenRolesResponse(BaseSchema):
+class TokenRolesResponse(ResponseSchema):
     total_roles: int = 0
     items: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class TokenSubsystemsResponse(BaseSchema):
+class TokenSubsystemsResponse(ResponseSchema):
     total_subsystems: int = 0
     items: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class TokenSymbolsResponse(BaseSchema):
+class TokenSymbolsResponse(ResponseSchema):
     total_symbols: int = 0
     items: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class TokenRecentResponse(BaseSchema):
+class TokenRecentResponse(ResponseSchema):
     total: int = 0
     items: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class TokenCyclesResponse(BaseSchema):
+class TokenCyclesResponse(ResponseSchema):
     total_turns: int = 0
     total_cycles: int = 0
     total_cost_usd: float = 0.0
@@ -222,7 +222,7 @@ class TokenCyclesResponse(BaseSchema):
     items: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class TokenPerTurnCostResponse(BaseSchema):
+class TokenPerTurnCostResponse(ResponseSchema):
     time_window_hours: int = 24
     total_turns: int = 0
     total_cost_usd: float = 0.0

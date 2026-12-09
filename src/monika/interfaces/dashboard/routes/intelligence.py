@@ -10,6 +10,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from monika.core.serialization import coerce_str_list
 from monika.application.services.brief_data_hub_service import (
     BriefDataHubService,
     NewsFetchRateLimitError,
@@ -202,21 +203,19 @@ async def get_skills_catalog():
     for s in skills_names:
         meta = get_skill_metadata(s)
         clean_norm = s.strip().lower().replace("-", "_")
-        raw_tags = meta.get("tags")
-        tags = [str(t) for t in raw_tags] if isinstance(raw_tags, list) else []
         skills_list.append(
             {
                 "name": s,
-                "description": meta.get("description", ""),
+                "description": str(meta.get("description") or ""),
                 "category": str(meta.get("category") or "trading").lower(),
-                "tags": tags,
-                "markets": meta.get("markets", []),
-                "requires_tools": meta.get("requires_tools", []),
-                "fallback_for_tools": meta.get("fallback_for_tools", []),
+                "tags": coerce_str_list(meta.get("tags")),
+                "markets": coerce_str_list(meta.get("markets")),
+                "requires_tools": coerce_str_list(meta.get("requires_tools")),
+                "fallback_for_tools": coerce_str_list(meta.get("fallback_for_tools")),
                 "is_playbook": "playbook" in s.lower(),
                 "is_protected": s.strip().lower() in PROTECTED_SKILLS or clean_norm in PROTECTED_SKILLS,
                 "is_runtime": SkillWorkspaceService.is_runtime_skill(s),
-                "consumers": cache.get_consumers(s),
+                "consumers": coerce_str_list(cache.get_consumers(s)),
             }
         )
     return {"skills": skills_list, "total": len(skills_list)}

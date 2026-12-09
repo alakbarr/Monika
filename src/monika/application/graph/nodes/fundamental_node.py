@@ -208,7 +208,7 @@ async def fundamental_analysis_node(state: TradingState, config: Optional[Runnab
 
         # --- FUNDAMENTAL NARRATIVE SHIFT DETECTION ---
         try:
-            import json
+            from monika.core.serialization import coerce_str_dict, safe_json_loads
 
             store = _graph_store()
             now_dt = clock.now()
@@ -217,8 +217,10 @@ async def fundamental_analysis_node(state: TradingState, config: Optional[Runnab
                 prev_brief: Any = await store.get_latest_fundamental_brief(as_of=now_dt, offset=1, tx=session)
 
                 if new_brief and prev_brief and new_brief.structured_json and prev_brief.structured_json:
-                    new_bias = json.loads(new_brief.structured_json).get("currency_bias", {})
-                    prev_bias = json.loads(prev_brief.structured_json).get("currency_bias", {})
+                    new_struct = safe_json_loads(new_brief.structured_json, {}, expected_type=dict)
+                    prev_struct = safe_json_loads(prev_brief.structured_json, {}, expected_type=dict)
+                    new_bias = coerce_str_dict(new_struct.get("currency_bias"))
+                    prev_bias = coerce_str_dict(prev_struct.get("currency_bias"))
 
                     reversals = {}
                     for currency in ["USD", "EUR", "GBP", "JPY", "AUD", "XAU", "XTI", "XBR", "BTC"]:
@@ -324,20 +326,21 @@ async def fundamental_analysis_node(state: TradingState, config: Optional[Runnab
                     market_regime = brief.risk_sentiment
                 if brief.structured_json:
                     try:
-                        import json
+                        from monika.core.serialization import finite_float_or_none, normalize_brief_structured_dict
 
-                        brief_data = json.loads(brief.structured_json)
-                        market_regime = (
-                            brief_data.get("macro_regime") or brief_data.get("risk_sentiment") or market_regime
-                        )
-                        vix_level = brief_data.get("vix_level") or (brief_data.get("key_data_points_used") or {}).get(
-                            "vix_close"
-                        )
-                        if brief_confidence is None:
-                            brief_confidence = brief_data.get("confidence")
-                        per_symbol_contexts = await ssvp.compute_per_symbol_contexts(
-                            ssvp_session, brief_data, scheduler.asset_universe
-                        )
+                        brief_data = normalize_brief_structured_dict(brief.structured_json)
+                        if isinstance(brief_data, dict):
+                            market_regime = (
+                                brief_data.get("macro_regime") or brief_data.get("risk_sentiment") or market_regime
+                            )
+                            kdp = brief_data.get("key_data_points_used")
+                            kdp_dict = kdp if isinstance(kdp, dict) else {}
+                            vix_level = brief_data.get("vix_level") or kdp_dict.get("vix_close")
+                            if brief_confidence is None:
+                                brief_confidence = finite_float_or_none(brief_data.get("confidence"))
+                            per_symbol_contexts = await ssvp.compute_per_symbol_contexts(
+                                ssvp_session, brief_data, scheduler.asset_universe
+                            )
                     except Exception as e:
                         logger.debug(f"Per-symbol context computation failed (non-fatal): {e}")
 

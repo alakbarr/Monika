@@ -9,10 +9,10 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import Field
 
-from monika.interfaces.dashboard.schemas.system import BaseSchema
+from monika.interfaces.dashboard.schemas.system import BaseSchema, ResponseSchema
 
 
-class DecisionReflectionItem(BaseSchema):
+class DecisionReflectionItem(ResponseSchema):
     id: int
     symbol: str
     decision: str
@@ -37,7 +37,7 @@ class DecisionReflectionItem(BaseSchema):
     whatif_reason: Optional[str] = None
 
 
-class CandidateLessonItem(BaseSchema):
+class CandidateLessonItem(ResponseSchema):
     id: int
     symbol: str
     lesson_text: str
@@ -51,7 +51,7 @@ class CandidateLessonItem(BaseSchema):
     condition_tags: Optional[str] = None
 
 
-class PlaybookRuleItem(BaseSchema):
+class PlaybookRuleItem(ResponseSchema):
     id: int
     rule_hash: str
     symbol: str
@@ -68,14 +68,14 @@ class PlaybookRuleItem(BaseSchema):
     deprecation_reason: Optional[str] = None
 
 
-class MemorySearchResponse(BaseSchema):
+class MemorySearchResponse(ResponseSchema):
     query: str
     total_matches: int = 0
     reflections: List[Dict[str, Any]] = Field(default_factory=list)
     lessons: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class PlaybookHistoryEntry(BaseSchema):
+class PlaybookHistoryEntry(ResponseSchema):
     timestamp: str
     action: str
     playbook_name: str
@@ -84,13 +84,13 @@ class PlaybookHistoryEntry(BaseSchema):
     author: str
 
 
-class PlaybookRollbackResponse(BaseSchema):
+class PlaybookRollbackResponse(ResponseSchema):
     status: str
     message: str
     target_hash: Optional[str] = None
 
 
-class AgentMemoryItem(BaseSchema):
+class AgentMemoryItem(ResponseSchema):
     id: int
     agent_id: str
     category: str = "general"
@@ -103,7 +103,7 @@ class AgentMemoryItem(BaseSchema):
     updated_at: Optional[str] = None
 
 
-class AgentMemoriesResponse(BaseSchema):
+class AgentMemoriesResponse(ResponseSchema):
     agent_id: str
     count: int = 0
     memories: List[AgentMemoryItem] = Field(default_factory=list)
@@ -126,7 +126,7 @@ class AgentMemoryUpdateRequest(BaseSchema):
     is_active: Optional[bool] = None
 
 
-class AgentMemoryMutationResponse(BaseSchema):
+class AgentMemoryMutationResponse(ResponseSchema):
     status: str = "success"
     agent_id: str
     memory_id: Optional[int] = None
@@ -134,14 +134,14 @@ class AgentMemoryMutationResponse(BaseSchema):
     message: str = ""
 
 
-class CoreMemoryDocument(BaseSchema):
+class CoreMemoryDocument(ResponseSchema):
     filename: str
     read_only: bool = True
     exists: bool = False
     content: str = ""
 
 
-class MarketChronicleLayerItem(BaseSchema):
+class MarketChronicleLayerItem(ResponseSchema):
     id: int
     category: str = "macro"
     title: str
@@ -152,7 +152,7 @@ class MarketChronicleLayerItem(BaseSchema):
     created_at: Optional[str] = None
 
 
-class CoreMemoryLayersResponse(BaseSchema):
+class CoreMemoryLayersResponse(ResponseSchema):
     trading_soul: CoreMemoryDocument
     macro_reality: CoreMemoryDocument
     market_chronicle: List[MarketChronicleLayerItem] = Field(default_factory=list)

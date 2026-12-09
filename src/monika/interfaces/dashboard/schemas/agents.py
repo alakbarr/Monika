@@ -9,10 +9,10 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import Field
 
-from monika.interfaces.dashboard.schemas.system import BaseSchema
+from monika.interfaces.dashboard.schemas.system import BaseSchema, ResponseSchema
 
 
-class AgentRoleMetaItem(BaseSchema):
+class AgentRoleMetaItem(ResponseSchema):
     role: str
     effective_config_role: str
     primary_model: Optional[str] = None
@@ -26,7 +26,7 @@ class AgentRoleMetaItem(BaseSchema):
     chat_allowed: bool = True
 
 
-class AgentGroupItem(BaseSchema):
+class AgentGroupItem(ResponseSchema):
     group_id: str
     label: str
     description: str
@@ -41,14 +41,14 @@ class AgentGroupItem(BaseSchema):
     latest_report_title: Optional[str] = None
 
 
-class AgentHierarchyResponse(BaseSchema):
+class AgentHierarchyResponse(ResponseSchema):
     status: str = "success"
     critical_execution_locked: bool = False
     critical_reason: Optional[str] = None
     groups: List[AgentGroupItem] = Field(default_factory=list)
 
 
-class AgentGroupMessageItem(BaseSchema):
+class AgentGroupMessageItem(ResponseSchema):
     id: int
     group_id: str
     sender_role: str
@@ -61,13 +61,13 @@ class AgentGroupMessageItem(BaseSchema):
     created_at: Optional[str] = None
 
 
-class AgentGroupMessagesResponse(BaseSchema):
+class AgentGroupMessagesResponse(ResponseSchema):
     group_id: str
     count: int = 0
     messages: List[AgentGroupMessageItem] = Field(default_factory=list)
 
 
-class AgentTaskReportItem(BaseSchema):
+class AgentTaskReportItem(ResponseSchema):
     id: int
     group_id: str
     agent_role: str
@@ -81,7 +81,7 @@ class AgentTaskReportItem(BaseSchema):
     created_at: Optional[str] = None
 
 
-class AgentTaskReportsResponse(BaseSchema):
+class AgentTaskReportsResponse(ResponseSchema):
     group_id: str
     count: int = 0
     reports: List[AgentTaskReportItem] = Field(default_factory=list)
@@ -93,7 +93,7 @@ class AgentGroupChatRequest(BaseSchema):
     sender_role: str = Field(default="user", max_length=64)
 
 
-class AgentGroupChatResponse(BaseSchema):
+class AgentGroupChatResponse(ResponseSchema):
     status: str = "success"
     group_id: str
     target_role: str
@@ -106,7 +106,7 @@ class AgentInterruptRequest(BaseSchema):
     reason: str = Field(default="Operator requested cooperative interrupt", max_length=500)
 
 
-class AgentInterruptResponse(BaseSchema):
+class AgentInterruptResponse(ResponseSchema):
     status: str = "interrupted"
     group_id: str
     reason: str

@@ -9,34 +9,23 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import json
-import math
 from typing import Any, AsyncIterator, Mapping, Optional
 import uuid
 
 from sqlalchemy import desc, select
 
+from monika.core.serialization import finite_float_or_none, safe_json_loads
 from monika.domain.ports.custom_indicator_store_port import CustomIndicatorStorePort
 from monika.infrastructure.database import db as db_mod
 from monika.infrastructure.database.domain_models.custom_indicators import CustomIndicator
 
 
 def _safe_json(raw: Optional[str], default: Any = None) -> Any:
-    if raw is None:
-        return default
-    try:
-        return json.loads(raw)
-    except Exception:
-        return default if default is not None else raw
+    return safe_json_loads(raw, default, fallback_raw_on_error=(default is None))
 
 
 def _opt_float(val: object) -> Optional[float]:
-    if val is None or isinstance(val, bool):
-        return None
-    try:
-        fv = float(str(val))
-    except ValueError, TypeError:
-        return None
-    return fv if math.isfinite(fv) else None
+    return finite_float_or_none(val)
 
 
 def _serialize_custom_indicator(row: CustomIndicator) -> dict[str, object]:

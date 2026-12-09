@@ -20,7 +20,7 @@ from starlette.requests import HTTPConnection
 
 from monika.core.container import ServiceContainer, get_container as get_global_container
 
-from monika.core.serialization import fast_json
+from monika.core.serialization import safe_json_loads
 from monika.core.streaming.live_event_hub import (
     StreamSequenceManager,
     _active_websockets,
@@ -236,13 +236,8 @@ def resolve_optional_container_port(
 
 
 def _safe_json(raw: Optional[str], default: Any = None) -> Any:
-    """Parse JSON text safely (return default/raw on parse error, default on None)."""
-    if raw is None:
-        return default
-    try:
-        return fast_json.loads(raw)
-    except Exception:
-        return default if default is not None else raw
+    """Parse JSON text safely without returning None for typed container defaults."""
+    return safe_json_loads(raw, default, fallback_raw_on_error=(default is None))
 
 
 from monika.application.analysis.event_broadcaster import register_event_listener

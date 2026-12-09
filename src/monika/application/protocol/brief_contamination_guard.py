@@ -6,13 +6,13 @@ Implements anti-contamination measures per SSVP research (`F6-CRIT-30`).
 
 from __future__ import annotations
 
-import json
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from monika.application.bootstrap import resolve_port
 from monika.core.primitives import clock
+from monika.core.serialization import coerce_str_dict, finite_float_or_none, safe_json_loads
 from monika.domain.market.bias_utils import normalize_bias
 from monika.domain.ports.protocol_store_port import BatchedTemporalTimestamps, ProtocolStorePort
 
@@ -66,12 +66,9 @@ class BriefContaminationGuard:
                 if isinstance(rb.currency_bias, dict) and rb.currency_bias:
                     parsed_biases.append(dict(rb.currency_bias))
                 elif rb.structured_json:
-                    try:
-                        b_data = json.loads(rb.structured_json)
-                        if isinstance(b_data, dict):
-                            parsed_biases.append(b_data.get("currency_bias", {}))
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    b_data = safe_json_loads(rb.structured_json, None, expected_type=dict)
+                    if b_data is not None:
+                        parsed_biases.append(coerce_str_dict(b_data.get("currency_bias")))
 
             if len(parsed_biases) < min_consecutive_cycles:
                 return {}
@@ -100,13 +97,16 @@ class BriefContaminationGuard:
         store: Optional[ProtocolStorePort] = None,
     ) -> tuple[bool, list[str], float]:
         """Multi-layer validation of Stage 1 brief. Returns `(is_safe, issues_list, contamination_risk_score)`."""
+        if not isinstance(brief_data, dict):
+            return False, ["Invalid non-dict brief structured payload"], 1.0
         issues: list[str] = []
         risk_score = 0.0
         repo = resolve_port("protocol_store", ProtocolStorePort, store)
 
-        currency_bias = brief_data.get("currency_bias", {})
-        risk_sentiment = brief_data.get("risk_sentiment", "mixed")
-        confidence = float(brief_data.get("confidence", 0.5))
+        currency_bias = coerce_str_dict(brief_data.get("currency_bias"))
+        risk_sentiment = brief_data.get("risk_sentiment") or "mixed"
+        conf_val = finite_float_or_none(brief_data.get("confidence"))
+        confidence = conf_val if conf_val is not None else 0.5
 
         usd_bias = normalize_bias(currency_bias.get("USD", "neutral"))
         eur_bias = normalize_bias(currency_bias.get("EUR", "neutral"))

@@ -16,7 +16,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from monika.application.bootstrap import resolve_port
 from monika.core.config.settings import is_placeholder_secret
-from monika.core.serialization import fast_json
+from monika.core.serialization import safe_json_loads
 from monika.domain.ports.service_dashboard_store_port import ServiceDashboardQueryStorePort
 from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort
 
@@ -556,21 +556,13 @@ class DashboardQueryService:
     @staticmethod
     async def get_ssvp_health(*, session_factory: Optional[Callable[[], Any]] = None) -> Dict[str, Any]:
         calib_raw, infl_raw = await _query_store().fetch_ssvp_health_configs(tx_opener=session_factory)
-        calib_data: Dict[str, Any] = {}
-        if calib_raw:
-            try:
-                calib_data = fast_json.loads(calib_raw)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
-        infl_data: Dict[str, Any] = {}
-        if infl_raw:
-            try:
-                infl_data = fast_json.loads(infl_raw)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+        calib_data: Dict[str, Any] = safe_json_loads(calib_raw, {}, expected_type=dict)
+        infl_data: Dict[str, Any] = safe_json_loads(infl_raw, {}, expected_type=dict)
+        res_block = calib_data.get("result")
+        is_pred = res_block.get("is_cds_predictive", True) if isinstance(res_block, dict) else True
         return {
             "calibration": calib_data,
             "inflation": infl_data,
-            "status": "healthy" if calib_data.get("result", {}).get("is_cds_predictive", True) else "warning",
+            "status": "healthy" if is_pred else "warning",
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }

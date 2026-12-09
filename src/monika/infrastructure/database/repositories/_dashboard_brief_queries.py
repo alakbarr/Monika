@@ -7,27 +7,24 @@ from typing import Any, Optional
 
 from sqlalchemy import select
 
-from monika.core.serialization import fast_json
+from monika.core.serialization import finite_float_or_none, normalize_brief_structured_dict
 from monika.infrastructure.database.models import FundamentalBrief
 
 logger = logging.getLogger("Monika.Infrastructure.DashboardBriefQueries")
 
 
 def serialize_fundamental_brief(brief: FundamentalBrief) -> dict[str, object]:
-    """Serialize a FundamentalBrief ORM entity including macro debate metadata."""
-    structured: Any = None
-    if brief.structured_json:
-        try:
-            structured = fast_json.loads(brief.structured_json)
-        except Exception:
-            logger.debug("Brief structured_json parse skipped for brief id=%s", getattr(brief, "id", None))
+    """Serialize a FundamentalBrief ORM entity including normalized macro debate metadata."""
+    structured = normalize_brief_structured_dict(brief.structured_json)
+    if brief.structured_json and structured is None:
+        logger.debug("Brief structured_json normalized to None for brief id=%s", getattr(brief, "id", None))
     return {
         "id": brief.id,
         "generated_at": brief.generated_at.isoformat() if brief.generated_at else None,
         "valid_until": brief.valid_until.isoformat() if brief.valid_until else None,
         "content_markdown": brief.content_markdown or "",
         "structured": structured,
-        "confidence": brief.confidence,
+        "confidence": finite_float_or_none(brief.confidence),
         "risk_sentiment": brief.risk_sentiment,
         "debate_bull_thesis": brief.debate_bull_thesis,
         "debate_bear_thesis": brief.debate_bear_thesis,

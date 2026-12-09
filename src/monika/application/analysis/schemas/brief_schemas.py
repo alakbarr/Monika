@@ -92,7 +92,8 @@ class SubmitFundamentalBriefSchema(BaseModel):
         "repricing akan terjadi cepat.' Bukan pernyataan generik seperti 'pasar bisa berubah.'",
     )
     key_upcoming_risks: Optional[List[UpcomingRiskEvent]] = Field(
-        None, description="List of key upcoming risk events that could invalidate or amplify your thesis."
+        default_factory=list,
+        description="List of key upcoming risk events that could invalidate or amplify your thesis.",
     )
     invalidation_conditions: Dict[str, str] = Field(
         default_factory=dict,
@@ -692,13 +693,11 @@ class SubmitFundamentalBriefSchema(BaseModel):
     @field_validator("key_upcoming_risks", mode="before")
     @classmethod
     def validate_upcoming_risks(cls, v):
-        if v is None:
-            return None
         if isinstance(v, (list, tuple, set)):
             return [item for item in v if item is not None]
         if isinstance(v, (str, dict)):
             return [v]
-        return None
+        return []
 
     @field_validator(
         "invalidation_conditions", "bias_continuity_justification", "bias_change_justification", mode="before"

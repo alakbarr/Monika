@@ -10,10 +10,10 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import Field
 
-from monika.interfaces.dashboard.schemas.system import BaseSchema
+from monika.interfaces.dashboard.schemas.system import ResponseSchema
 
 
-class OverviewResponse(BaseSchema):
+class OverviewResponse(ResponseSchema):
     agent_status: str = Field(default="paused")
     open_positions_count: int = Field(default=0)
     account_balance: Optional[float] = None
@@ -37,7 +37,7 @@ class OverviewResponse(BaseSchema):
     decision_mode: Optional[str] = "ai_only"
 
 
-class PositionItem(BaseSchema):
+class PositionItem(ResponseSchema):
     id: int
     mt5_ticket: Optional[int] = None
     symbol: str
@@ -66,7 +66,7 @@ class PositionItem(BaseSchema):
     analysis_id: Optional[int] = None
 
 
-class OrderLogItem(BaseSchema):
+class OrderLogItem(ResponseSchema):
     id: int
     action: str = "place"
     symbol: str
@@ -79,7 +79,7 @@ class OrderLogItem(BaseSchema):
     timestamp: Optional[str] = None
 
 
-class ManualOrderPreviewResponse(BaseSchema):
+class ManualOrderPreviewResponse(ResponseSchema):
     symbol: str
     direction: str
     order_type: str = "market"
@@ -101,7 +101,7 @@ class ManualOrderPreviewResponse(BaseSchema):
     is_paper: bool = True
 
 
-class ManualOrderSubmitResponse(BaseSchema):
+class ManualOrderSubmitResponse(ResponseSchema):
     status: str
     message: Optional[str] = None
     ticket: Optional[int] = None
@@ -110,7 +110,7 @@ class ManualOrderSubmitResponse(BaseSchema):
     result: Dict[str, Any] = Field(default_factory=dict)
 
 
-class PaperTradingStatsResponse(BaseSchema):
+class PaperTradingStatsResponse(ResponseSchema):
     total_trades: int = 0
     market_trades: int = 0
     wins: int = 0
@@ -135,7 +135,7 @@ class PaperTradingStatsResponse(BaseSchema):
     recent_20: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class ActivityLogItem(BaseSchema):
+class ActivityLogItem(ResponseSchema):
     id: int
     timestamp: Optional[str] = None
     category: str
@@ -144,20 +144,20 @@ class ActivityLogItem(BaseSchema):
     actor: str
 
 
-class FactorAnalysisResponse(BaseSchema):
+class FactorAnalysisResponse(ResponseSchema):
     days_analyzed: Optional[int] = None
     total_trades_analyzed: Optional[int] = None
     factor_effectiveness: Dict[str, Any] = Field(default_factory=dict)
     insufficient_data: Optional[bool] = None
 
 
-class EdgeMetricsResponse(BaseSchema):
+class EdgeMetricsResponse(ResponseSchema):
     edge_metrics: Dict[str, Any] = Field(default_factory=dict)
     alert: bool = False
     timestamp: str
 
 
-class AnalysisQualityRealtimeResponse(BaseSchema):
+class AnalysisQualityRealtimeResponse(ResponseSchema):
     period: str = "7d"
     total_actionable_analyses: int = 0
     missing_confluence_score_pct: float = 0.0
@@ -171,14 +171,14 @@ class AnalysisQualityRealtimeResponse(BaseSchema):
     alert: bool = False
 
 
-class SSVPHealthResponse(BaseSchema):
+class SSVPHealthResponse(ResponseSchema):
     calibration: Dict[str, Any] = Field(default_factory=dict)
     inflation: Dict[str, Any] = Field(default_factory=dict)
     status: str = "degraded"
     timestamp: str
 
 
-class AnalysisItem(BaseSchema):
+class AnalysisItem(ResponseSchema):
     id: int
     symbol: str
     decision: str
@@ -191,7 +191,7 @@ class AnalysisItem(BaseSchema):
     invalidation: str = ""
 
 
-class DecisionDistributionSymbolStats(BaseSchema):
+class DecisionDistributionSymbolStats(ResponseSchema):
     buy: int = 0
     sell: int = 0
     wait: int = 0
@@ -201,7 +201,7 @@ class DecisionDistributionSymbolStats(BaseSchema):
     trade_rate_pct: float = 0.0
 
 
-class DecisionDossierResponse(BaseSchema):
+class DecisionDossierResponse(ResponseSchema):
     status: Optional[str] = "success"
     analysis_id: int
     symbol: str
@@ -222,7 +222,7 @@ class DecisionDossierResponse(BaseSchema):
     stage5_execution: Dict[str, Any] = Field(default_factory=dict)
 
 
-class DebateOutcomeItem(BaseSchema):
+class DebateOutcomeItem(ResponseSchema):
     id: int
     symbol: str
     decision: str
@@ -239,12 +239,12 @@ class DebateOutcomeItem(BaseSchema):
     execution_status: Optional[str] = None
 
 
-class DebateOutcomesResponse(BaseSchema):
+class DebateOutcomesResponse(ResponseSchema):
     total: int = 0
     items: List[DebateOutcomeItem] = Field(default_factory=list)
 
 
-class MT5SignalItem(BaseSchema):
+class MT5SignalItem(ResponseSchema):
     id: int
     asset_analysis_id: Optional[int] = None
     symbol: str
@@ -262,13 +262,13 @@ class MT5SignalItem(BaseSchema):
     rationale: Optional[str] = None
 
 
-class MT5SignalsResponse(BaseSchema):
+class MT5SignalsResponse(ResponseSchema):
     total: int = 0
     executed_count: int = 0
     items: List[MT5SignalItem] = Field(default_factory=list)
 
 
-class TradeTriggerItem(BaseSchema):
+class TradeTriggerItem(ResponseSchema):
     id: int
     asset_analysis_id: Optional[int] = None
     trigger_type: str
@@ -278,12 +278,12 @@ class TradeTriggerItem(BaseSchema):
     fired_at: Optional[str] = None
 
 
-class TradeTriggersResponse(BaseSchema):
+class TradeTriggersResponse(ResponseSchema):
     total: int = 0
     items: List[TradeTriggerItem] = Field(default_factory=list)
 
 
-class TradingActionResponse(BaseSchema):
+class TradingActionResponse(ResponseSchema):
     status: str
     message: Optional[str] = None
     ticket: Optional[int] = None
@@ -305,7 +305,7 @@ class TradingActionResponse(BaseSchema):
     execution: Optional[Dict[str, Any]] = None
 
 
-class UnifiedSignalItem(BaseSchema):
+class UnifiedSignalItem(ResponseSchema):
     dossier_id: int
     symbol: str
     signal_category: str  # ai | quant | concordant
@@ -329,7 +329,7 @@ class UnifiedSignalItem(BaseSchema):
     trigger: Optional[Dict[str, Any]] = None
 
 
-class UnifiedSignalsSummary(BaseSchema):
+class UnifiedSignalsSummary(ResponseSchema):
     ai_total: int = 0
     quant_total: int = 0
     concordant_total: int = 0
@@ -338,14 +338,14 @@ class UnifiedSignalsSummary(BaseSchema):
     standalone_mt5_count: int = 0
 
 
-class UnifiedSignalsResponse(BaseSchema):
+class UnifiedSignalsResponse(ResponseSchema):
     ai_signals: List[UnifiedSignalItem] = Field(default_factory=list)
     quant_signals: List[UnifiedSignalItem] = Field(default_factory=list)
     concordant_signals: List[UnifiedSignalItem] = Field(default_factory=list)
     summary: UnifiedSignalsSummary
 
 
-class PendingOrderItem(BaseSchema):
+class PendingOrderItem(ResponseSchema):
     id: str
     client_order_id: str
     ticket: Optional[int] = None
@@ -365,18 +365,18 @@ class PendingOrderItem(BaseSchema):
     updated_at: Optional[str] = None
 
 
-class PendingOrdersResponse(BaseSchema):
+class PendingOrdersResponse(ResponseSchema):
     items: List[PendingOrderItem] = Field(default_factory=list)
     total: int = 0
 
 
-class PendingOrderMutationResponse(BaseSchema):
+class PendingOrderMutationResponse(ResponseSchema):
     status: str = "ok"
     order: Optional[PendingOrderItem] = None
     message: Optional[str] = None
 
 
-class TradeHistoryItem(BaseSchema):
+class TradeHistoryItem(ResponseSchema):
     id: str
     record_type: str
     ticket: Optional[int] = None
@@ -404,7 +404,7 @@ class TradeHistoryItem(BaseSchema):
     closed_at: Optional[str] = None
 
 
-class TradeHistoryResponse(BaseSchema):
+class TradeHistoryResponse(ResponseSchema):
     items: List[TradeHistoryItem] = Field(default_factory=list)
     total: int = 0
     limit: int = 50

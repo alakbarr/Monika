@@ -19,6 +19,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship, synonym
 
+from monika.core.serialization import coerce_optional_str, coerce_str_dict, safe_json_loads
 from monika.infrastructure.database.domain_models.base import Base, _utcnow
 
 
@@ -46,36 +47,21 @@ class FundamentalBrief(Base):
 
     @property
     def currency_bias(self) -> dict:
-        if self.structured_json:
-            try:
-                parsed = json.loads(self.structured_json)
-                if isinstance(parsed, dict):
-                    return parsed.get("currency_bias", {})
-            except Exception:
-                return {}
-        return {}
+        parsed = safe_json_loads(self.structured_json, {}, expected_type=dict)
+        raw_cb = parsed.get("currency_bias")
+        if isinstance(raw_cb, dict):
+            return coerce_str_dict(raw_cb)
+        return {} if raw_cb is None else raw_cb
 
     @property
     def macro_regime(self) -> str:
-        if self.structured_json:
-            try:
-                parsed = json.loads(self.structured_json)
-                if isinstance(parsed, dict):
-                    return parsed.get("macro_regime", "") or ""
-            except Exception:
-                return ""
-        return ""
+        parsed = safe_json_loads(self.structured_json, {}, expected_type=dict)
+        return coerce_optional_str(parsed.get("macro_regime")) or ""
 
     @property
     def macro_narrative(self) -> str:
-        if self.structured_json:
-            try:
-                parsed = json.loads(self.structured_json)
-                if isinstance(parsed, dict):
-                    return parsed.get("macro_narrative", "") or ""
-            except Exception:
-                return ""
-        return ""
+        parsed = safe_json_loads(self.structured_json, {}, expected_type=dict)
+        return coerce_optional_str(parsed.get("macro_narrative")) or ""
 
 
 class AssetAnalysis(Base):

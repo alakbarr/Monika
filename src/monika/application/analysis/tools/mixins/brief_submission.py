@@ -16,6 +16,13 @@ from datetime import timedelta
 from pydantic import ValidationError
 
 import monika.core.primitives.clock as clock
+from monika.core.serialization import (
+    coerce_risk_event_list,
+    coerce_str_dict,
+    finite_float_or_none,
+    safe_json_loads,
+    sanitize_nonfinite_nested,
+)
 from monika.application.analysis.schemas import SubmitFundamentalBriefSchema
 from monika.application.analysis.tools.mixins.base import _ToolExecutorBase, logger
 from monika.application.analysis.tools.mixins.brief_formatters import (
@@ -178,8 +185,8 @@ class FundamentalBriefComponent(_ToolExecutorBase):
         completeness_errors.extend(data_anchor_errors)
 
         merged_justifications = {
-            **inp.get("bias_change_justification", {}),
-            **inp.get("bias_continuity_justification", {}),
+            **safe_json_loads(inp.get("bias_change_justification"), {}, expected_type=dict),
+            **safe_json_loads(inp.get("bias_continuity_justification"), {}, expected_type=dict),
         }
         anchoring_errors = await self._check_anchoring_and_require_justification(
             inp.get("currency_bias", {}), merged_justifications
@@ -377,37 +384,47 @@ class FundamentalBriefComponent(_ToolExecutorBase):
 
         dossier_markdown = format_macro_intelligence_dossier(inp, now=now, valid_until=valid_until)
 
+        structured_payload = sanitize_nonfinite_nested(
+            {
+                "generated_at": now.isoformat(),
+                "macro_narrative": inp.get("macro_narrative") or "",
+                "key_drivers": safe_json_loads(inp.get("key_drivers"), [], expected_type=list),
+                "currency_bias": safe_json_loads(inp.get("currency_bias"), {}, expected_type=dict),
+                "currency_confidence": safe_json_loads(inp.get("currency_confidence"), {}, expected_type=dict),
+                "invalidation_conditions": safe_json_loads(inp.get("invalidation_conditions"), {}, expected_type=dict),
+                "per_asset_macro_matrix": safe_json_loads(inp.get("per_asset_macro_matrix"), {}, expected_type=dict),
+                "asset_priced_in_scores": safe_json_loads(inp.get("asset_priced_in_scores"), {}, expected_type=dict),
+                "yield_curve_regime": inp.get("yield_curve_regime"),
+                "systemic_liquidity_trend": inp.get("systemic_liquidity_trend"),
+                "strongest_counter_thesis": inp.get("strongest_counter_thesis") or "",
+                "key_upcoming_risks": coerce_risk_event_list(inp.get("key_upcoming_risks")),
+                "risk_sentiment": inp.get("risk_sentiment") or "mixed",
+                "macro_regime": sanitize_macro_regime(
+                    inp.get("macro_regime") or "mixed",
+                    inp.get("macro_narrative"),
+                ),
+                "confidence": finite_float_or_none(inp.get("confidence"))
+                if finite_float_or_none(inp.get("confidence")) is not None
+                else 0.5,
+                "priced_in_assessment": inp.get("priced_in_assessment"),
+                "key_data_points_used": safe_json_loads(inp.get("key_data_points_used"), {}, expected_type=dict),
+                "checklist": safe_json_loads(inp.get("checklist"), {}, expected_type=dict),
+                "bias_continuity_justification": safe_json_loads(
+                    inp.get("bias_continuity_justification"), {}, expected_type=dict
+                ),
+                "_data_quality_degraded": bool(inp.get("_data_quality_degraded", False)),
+                "_degradation_reasons": safe_json_loads(inp.get("_degradation_reasons"), [], expected_type=list),
+            }
+        )
+        conf_val = structured_payload["confidence"]
+
         created_brief = await store.create_fundamental_brief(
             generated_at=now,
             valid_until=valid_until,
             content_markdown=dossier_markdown,
-            structured_json=json.dumps(
-                {
-                    "generated_at": now.isoformat(),
-                    "macro_narrative": inp.get("macro_narrative", ""),
-                    "key_drivers": inp.get("key_drivers", []),
-                    "currency_bias": inp.get("currency_bias", {}),
-                    "currency_confidence": inp.get("currency_confidence", {}),
-                    "invalidation_conditions": inp.get("invalidation_conditions", {}),
-                    "per_asset_macro_matrix": inp.get("per_asset_macro_matrix", {}),
-                    "asset_priced_in_scores": inp.get("asset_priced_in_scores", {}),
-                    "yield_curve_regime": inp.get("yield_curve_regime", None),
-                    "systemic_liquidity_trend": inp.get("systemic_liquidity_trend", None),
-                    "strongest_counter_thesis": inp.get("strongest_counter_thesis", ""),
-                    "key_upcoming_risks": inp.get("key_upcoming_risks", []),
-                    "risk_sentiment": inp.get("risk_sentiment", "mixed"),
-                    "macro_regime": sanitize_macro_regime(inp.get("macro_regime", "mixed"), inp.get("macro_narrative")),
-                    "confidence": inp.get("confidence", 0.5),
-                    "priced_in_assessment": inp.get("priced_in_assessment", None),
-                    "key_data_points_used": inp.get("key_data_points_used", {}),
-                    "checklist": inp.get("checklist", {}),
-                    "bias_continuity_justification": inp.get("bias_continuity_justification", {}),
-                    "_data_quality_degraded": inp.get("_data_quality_degraded", False),
-                    "_degradation_reasons": inp.get("_degradation_reasons", []),
-                }
-            ),
-            confidence=inp.get("confidence", 0.5),
-            risk_sentiment=inp.get("risk_sentiment", "mixed"),
+            structured_json=json.dumps(structured_payload),
+            confidence=conf_val,
+            risk_sentiment=structured_payload["risk_sentiment"],
             tx=self.session,
         )
         saved_brief_id = created_brief.brief_id
@@ -448,11 +465,9 @@ class FundamentalBriefComponent(_ToolExecutorBase):
                 for prev in recent_briefs[1:4]:
                     if not prev.structured_json:
                         continue
-                    try:
-                        pb = json.loads(prev.structured_json).get("currency_bias", {}).get(currency, "neutral")
-                        history.append(pb)
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    parsed_prev = safe_json_loads(prev.structured_json, {}, expected_type=dict)
+                    pb = coerce_str_dict(parsed_prev.get("currency_bias")).get(currency, "neutral")
+                    history.append(pb)
 
                 if len(history) >= 2:
                     if bias != "neutral" and history[0] != "neutral" and bias != history[0] and bias == history[1]:
@@ -464,10 +479,10 @@ class FundamentalBriefComponent(_ToolExecutorBase):
                 for prev in recent_briefs[1:]:
                     if not prev.structured_json:
                         break
-                    try:
-                        prev_bias = json.loads(prev.structured_json).get("currency_bias", {}).get(currency)
-                    except Exception:
+                    parsed_prev = safe_json_loads(prev.structured_json, None, expected_type=dict)
+                    if parsed_prev is None:
                         break
+                    prev_bias = coerce_str_dict(parsed_prev.get("currency_bias")).get(currency)
                     if prev_bias == bias:
                         streak += 1
                     else:

@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import Field
 
-from monika.interfaces.dashboard.schemas.system import BaseSchema
+from monika.interfaces.dashboard.schemas.system import BaseSchema, ResponseSchema
 
 
 class MissionSteerRequest(BaseSchema):
@@ -27,13 +27,13 @@ class MissionApprovalActionRequest(BaseSchema):
     note: Optional[str] = Field(default=None)
 
 
-class MissionListResponse(BaseSchema):
+class MissionListResponse(ResponseSchema):
     status: str = "success"
     count: int = 0
     missions: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class MissionDetailResponse(BaseSchema):
+class MissionDetailResponse(ResponseSchema):
     status: str = "success"
     mission: Dict[str, Any] = Field(default_factory=dict)
     waves: List[Dict[str, Any]] = Field(default_factory=list)
@@ -43,7 +43,7 @@ class MissionDetailResponse(BaseSchema):
     remaining_holdout_audits: int = 0
 
 
-class MissionActionResponse(BaseSchema):
+class MissionActionResponse(ResponseSchema):
     status: str = "success"
     mission_id: str
     mission_status: str
@@ -51,7 +51,7 @@ class MissionActionResponse(BaseSchema):
     message: str = ""
 
 
-class MissionSteerResponse(BaseSchema):
+class MissionSteerResponse(ResponseSchema):
     status: str = "success"
     mission_id: str
     event_id: int
@@ -59,7 +59,7 @@ class MissionSteerResponse(BaseSchema):
     message: str = ""
 
 
-class MissionApprovalActionResponse(BaseSchema):
+class MissionApprovalActionResponse(ResponseSchema):
     status: str = "success"
     mission_id: str
     approval_id: str
@@ -71,7 +71,7 @@ class MissionApprovalActionResponse(BaseSchema):
     message: str = ""
 
 
-class MissionDeliverablesResponse(BaseSchema):
+class MissionDeliverablesResponse(ResponseSchema):
     status: str = "success"
     mission_id: str
     count: int = 0

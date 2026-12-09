@@ -9,30 +9,30 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import Field
 
-from monika.interfaces.dashboard.schemas.system import BaseSchema
+from monika.interfaces.dashboard.schemas.system import ResponseSchema
 
 
-class BenchmarkTaskItem(BaseSchema):
+class BenchmarkTaskItem(ResponseSchema):
     id: str
     category: str
     mode: str
     is_decision_model: bool = False
 
 
-class BenchmarkTasksResponse(BaseSchema):
+class BenchmarkTasksResponse(ResponseSchema):
     total: int = 0
     tasks: List[BenchmarkTaskItem] = Field(default_factory=list)
     categories: List[str] = Field(default_factory=list)
 
 
-class BenchmarkModelsResponse(BaseSchema):
+class BenchmarkModelsResponse(ResponseSchema):
     candidates: List[str] = Field(default_factory=list)
     tiers: Dict[str, Any] = Field(default_factory=dict)
     router_matrix: Dict[str, Any] = Field(default_factory=dict)
     defaults: Dict[str, Any] = Field(default_factory=dict)
 
 
-class BenchmarkRunItem(BaseSchema):
+class BenchmarkRunItem(ResponseSchema):
     id: int
     started_at: Optional[str] = None
     finished_at: Optional[str] = None
@@ -43,19 +43,19 @@ class BenchmarkRunItem(BaseSchema):
     is_running: bool = False
 
 
-class BenchmarkRunsResponse(BaseSchema):
+class BenchmarkRunsResponse(ResponseSchema):
     total: int = 0
     runs: List[BenchmarkRunItem] = Field(default_factory=list)
 
 
-class BenchmarkRunDetailResponse(BaseSchema):
+class BenchmarkRunDetailResponse(ResponseSchema):
     run: Dict[str, Any] = Field(default_factory=dict)
     total_results: int = 0
     report_markdown: str = ""
     results: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class BenchmarkComparisonItem(BaseSchema):
+class BenchmarkComparisonItem(ResponseSchema):
     id: int
     run_id: Optional[int] = None
     task_id: str
@@ -79,19 +79,19 @@ class BenchmarkComparisonItem(BaseSchema):
     created_at: Optional[str] = None
 
 
-class BenchmarkCompareResponse(BaseSchema):
+class BenchmarkCompareResponse(ResponseSchema):
     task_id: str
     total_evaluations: int = 0
     comparisons: List[BenchmarkComparisonItem] = Field(default_factory=list)
 
 
-class BenchmarkQuadrantResponse(BaseSchema):
+class BenchmarkQuadrantResponse(ResponseSchema):
     run_id: int
     quadrant: List[Dict[str, Any]] = Field(default_factory=list)
     points: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class BenchmarkLeaderboardItem(BaseSchema):
+class BenchmarkLeaderboardItem(ResponseSchema):
     model_name: str
     avg_score: float = 0.0
     pass_rate_pct: float = 0.0
@@ -103,12 +103,12 @@ class BenchmarkLeaderboardItem(BaseSchema):
     composite_rank: float = 0.0
 
 
-class BenchmarkLeaderboardResponse(BaseSchema):
+class BenchmarkLeaderboardResponse(ResponseSchema):
     run_id: Optional[int] = None
     leaderboard: List[BenchmarkLeaderboardItem] = Field(default_factory=list)
 
 
-class BenchmarkTriggerResponse(BaseSchema):
+class BenchmarkTriggerResponse(ResponseSchema):
     status: str = "queued"
     message: str
     tasks_count: int = 0
@@ -117,7 +117,7 @@ class BenchmarkTriggerResponse(BaseSchema):
     use_fixtures: bool = False
 
 
-class BacktestRunItem(BaseSchema):
+class BacktestRunItem(ResponseSchema):
     id: int
     mode: str
     start_date: Optional[str] = None
@@ -138,7 +138,7 @@ class BacktestRunItem(BaseSchema):
     timeframe: Optional[str] = None
 
 
-class BacktestTradeItem(BaseSchema):
+class BacktestTradeItem(ResponseSchema):
     id: int
     symbol: str
     direction: str
@@ -156,12 +156,12 @@ class BacktestTradeItem(BaseSchema):
     decision_source: Optional[str] = None
 
 
-class BacktestRunsResponse(BaseSchema):
+class BacktestRunsResponse(ResponseSchema):
     total: int = 0
     runs: List[BacktestRunItem] = Field(default_factory=list)
 
 
-class BacktestRunDetailsResponse(BaseSchema):
+class BacktestRunDetailsResponse(ResponseSchema):
     run: BacktestRunItem
     trades_count: int = 0
     total_trades: int = 0
@@ -170,6 +170,6 @@ class BacktestRunDetailsResponse(BaseSchema):
     trades: List[BacktestTradeItem] = Field(default_factory=list)
 
 
-class BacktestTriggerResponse(BaseSchema):
+class BacktestTriggerResponse(ResponseSchema):
     status: str = "queued"
     message: str

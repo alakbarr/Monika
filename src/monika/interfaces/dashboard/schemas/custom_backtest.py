@@ -10,10 +10,10 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import Field
 
-from monika.interfaces.dashboard.schemas.system import BaseSchema
+from monika.interfaces.dashboard.schemas.system import BaseSchema, ResponseSchema
 
 
-class IndicatorCatalogItem(BaseSchema):
+class IndicatorCatalogItem(ResponseSchema):
     id: str
     label: str
     category: str
@@ -22,11 +22,11 @@ class IndicatorCatalogItem(BaseSchema):
     description: str = ""
 
 
-class IndicatorCatalogResponse(BaseSchema):
+class IndicatorCatalogResponse(ResponseSchema):
     indicators: List[IndicatorCatalogItem] = Field(default_factory=list)
 
 
-class CustomStrategyItem(BaseSchema):
+class CustomStrategyItem(ResponseSchema):
     id: str
     name: str
     description: Optional[str] = None
@@ -45,7 +45,7 @@ class CustomStrategyItem(BaseSchema):
     updated_at: Optional[str] = None
 
 
-class CustomStrategiesListResponse(BaseSchema):
+class CustomStrategiesListResponse(ResponseSchema):
     strategies: List[CustomStrategyItem] = Field(default_factory=list)
 
 
@@ -59,12 +59,12 @@ class CustomStrategyUpsertRequest(BaseSchema):
     python_code: Optional[str] = None
 
 
-class CustomStrategyMutationResponse(BaseSchema):
+class CustomStrategyMutationResponse(ResponseSchema):
     status: str = "success"
     strategy: CustomStrategyItem
 
 
-class CustomStrategyDeleteResponse(BaseSchema):
+class CustomStrategyDeleteResponse(ResponseSchema):
     status: str = "deleted"
     strategy_id: str
 
@@ -76,7 +76,7 @@ class StrategyValidateRequest(BaseSchema):
     strategy_id: Optional[str] = None
 
 
-class StrategyValidateResponse(BaseSchema):
+class StrategyValidateResponse(ResponseSchema):
     valid: bool
     error: Optional[str] = None
     compiled_code: Optional[str] = None
@@ -89,7 +89,7 @@ class StrategyAiDraftRequest(BaseSchema):
     mode: str = Field(default="python", pattern="^(visual|python)$")
 
 
-class StrategyAiDraftResponse(BaseSchema):
+class StrategyAiDraftResponse(ResponseSchema):
     mode: str
     name: str
     description: str
@@ -102,7 +102,7 @@ class StrategyAiDraftResponse(BaseSchema):
     model_used: str = ""
 
 
-class CustomBacktestAnalyticsResponse(BaseSchema):
+class CustomBacktestAnalyticsResponse(ResponseSchema):
     run_id: int
     custom_strategy_id: Optional[str] = None
     custom_strategy_name: Optional[str] = None

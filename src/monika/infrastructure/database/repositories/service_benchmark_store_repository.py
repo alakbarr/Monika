@@ -24,15 +24,11 @@ from monika.core.models.candidates import (
     get_router_matrix,
     get_tier_models,
 )
+from monika.core.serialization import safe_json_loads
 
 
 def _safe_json(raw: Optional[str], default: Any = None) -> Any:
-    if raw is None:
-        return default
-    try:
-        return json.loads(raw)
-    except Exception:
-        return default if default is not None else raw
+    return safe_json_loads(raw, default, fallback_raw_on_error=(default is None))
 
 
 def _to_float(val: object) -> float:

@@ -5,10 +5,17 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Literal, Optional
+from collections.abc import Mapping
+from datetime import date, datetime, timezone
+import math
+from numbers import Real
+from types import UnionType
+from typing import Any, Dict, List, Literal, Optional, Union, get_args, get_origin
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic_core import PydanticUndefined
+
+from monika.core.serialization import finite_float_or_none, normalize_brief_structured_dict
 
 
 class BaseSchema(BaseModel):
@@ -17,18 +24,69 @@ class BaseSchema(BaseModel):
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
 
-class PingResponse(BaseSchema):
+def _annotation_allows_none(ann: Any) -> bool:
+    if ann is Any or ann is type(None):
+        return True
+    origin = get_origin(ann)
+    if origin is Union or origin is UnionType:
+        return any(_annotation_allows_none(arg) for arg in get_args(ann))
+    return False
+
+
+class ResponseSchema(BaseSchema):
+    """
+    Defensive response schema for API outputs.
+
+    Coerces ``None`` onto non-nullable defaulted fields, sanitizes non-finite real floats
+    (``NaN``/``Inf``/NumPy floats), and converts ``date``/``datetime`` values onto ISO strings.
+    """
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_response_fields(cls, data: Any) -> Any:
+        if not isinstance(data, Mapping):
+            return data
+        mut: Optional[Dict[str, Any]] = None
+        for fname, finfo in cls.model_fields.items():
+            key_in = fname if fname in data else (finfo.alias if finfo.alias and finfo.alias in data else None)
+            if key_in is None:
+                continue
+            val = data[key_in]
+            allows_none = _annotation_allows_none(finfo.annotation)
+            has_default = finfo.default is not PydanticUndefined or finfo.default_factory is not None
+
+            if val is None and not allows_none and has_default:
+                if mut is None:
+                    mut = dict(data)
+                mut[key_in] = finfo.get_default(call_default_factory=True)
+            elif isinstance(val, Real) and not isinstance(val, (bool, int)) and not math.isfinite(float(val)):
+                if mut is None:
+                    mut = dict(data)
+                if allows_none:
+                    mut[key_in] = None
+                elif has_default:
+                    mut[key_in] = finfo.get_default(call_default_factory=True)
+                elif finfo.annotation is float:
+                    mut[key_in] = 0.0
+            elif isinstance(val, date) and finfo.annotation in (str, Optional[str]):
+                if mut is None:
+                    mut = dict(data)
+                mut[key_in] = val.isoformat()
+        return mut if mut is not None else data
+
+
+class PingResponse(ResponseSchema):
     status: str = Field(default="pong")
     timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
 
-class ActionStatusResponse(BaseSchema):
+class ActionStatusResponse(ResponseSchema):
     status: str = Field(..., description="Action outcome: ok, success, error, or killed")
     message: str = Field(default="", description="Descriptive outcome message")
     details: Optional[Dict[str, Any]] = Field(default=None, description="Optional extra execution details")
 
 
-class AuthRoleResponse(BaseSchema):
+class AuthRoleResponse(ResponseSchema):
     role: str = Field(default="viewer", description="Effective RBAC role (including Safe-Mode cap)")
     authenticated_role: Optional[str] = Field(default=None, description="Underlying authenticated role")
     safe_mode: bool = Field(default=False, description="True when server-side Safe-Mode cap is active")
@@ -46,13 +104,13 @@ class ElevateRoleRequest(BaseSchema):
     pin: Optional[str] = Field(default=None, description="Optional configured DASHBOARD_ELEVATE_PIN")
 
 
-class LocalSessionResponse(BaseSchema):
+class LocalSessionResponse(ResponseSchema):
     status: str = Field(default="ok")
     role: str = Field(default="admin")
     mode: str = Field(default="local_boot_token")
 
 
-class HealthDiagnostics(BaseSchema):
+class HealthDiagnostics(ResponseSchema):
     python_version: str = ""
     disk_usage_gb: Optional[float] = None
     memory_usage_mb: Optional[float] = None
@@ -60,7 +118,7 @@ class HealthDiagnostics(BaseSchema):
     active_tasks: int = 0
 
 
-class LLMQuotaSlot(BaseSchema):
+class LLMQuotaSlot(ResponseSchema):
     provider: str = ""
     tier: str = ""
     used: int = 0
@@ -74,7 +132,7 @@ class LLMQuotaSlot(BaseSchema):
     seconds_until_reset_pt: Optional[float] = None
 
 
-class LLMQuotaPoolSummary(BaseSchema):
+class LLMQuotaPoolSummary(ResponseSchema):
     provider: str = ""
     total_keys: int = 0
     healthy_keys: int = 0
@@ -85,14 +143,14 @@ class LLMQuotaPoolSummary(BaseSchema):
     seconds_until_reset_pt: float = 0.0
 
 
-class DataFreshnessSummary(BaseSchema):
+class DataFreshnessSummary(ResponseSchema):
     news_hours_old: Optional[float] = None
     calendar_hours_old: Optional[float] = None
     vix_days_old: Optional[int] = None
     cot_days_old: Optional[int] = None
 
 
-class HealthStatusResponse(BaseSchema):
+class HealthStatusResponse(ResponseSchema):
     status: str = Field(default="degraded")
     uptime_seconds: float = Field(default=0.0)
     db_connected: bool = Field(default=False)
@@ -110,7 +168,7 @@ class HealthStatusResponse(BaseSchema):
     diagnostics: Optional[HealthDiagnostics] = None
 
 
-class LLMQuotaResponse(BaseSchema):
+class LLMQuotaResponse(ResponseSchema):
     active_providers: List[str] = Field(default_factory=list)
     providers: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
     slots: Dict[str, LLMQuotaSlot] = Field(default_factory=dict)
@@ -119,7 +177,7 @@ class LLMQuotaResponse(BaseSchema):
     timestamp: str
 
 
-class AntigravityProfileStatusItem(BaseSchema):
+class AntigravityProfileStatusItem(ResponseSchema):
     profile_id: str
     auth_method: str = "oauth-personal"
     storage_mode: str = "isolated_file"
@@ -134,7 +192,7 @@ class AntigravityProfileStatusItem(BaseSchema):
     message: str = ""
 
 
-class AntigravityProfilesResponse(BaseSchema):
+class AntigravityProfilesResponse(ResponseSchema):
     bridge_running: bool = False
     bridge_healthy: bool = False
     bridge_version: Optional[str] = None
@@ -143,12 +201,12 @@ class AntigravityProfilesResponse(BaseSchema):
     timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
 
-class SystemLogLineItem(BaseSchema):
+class SystemLogLineItem(ResponseSchema):
     level: str = "INFO"
     line: str = ""
 
 
-class SystemLogsResponse(BaseSchema):
+class SystemLogsResponse(ResponseSchema):
     file: Optional[str] = None
     available_files: List[str] = Field(default_factory=list)
     total_lines: int = 0
@@ -156,12 +214,12 @@ class SystemLogsResponse(BaseSchema):
     min_level: Optional[str] = None
 
 
-class VixDataPoint(BaseSchema):
+class VixDataPoint(ResponseSchema):
     date: Optional[str] = None
     close: Optional[float] = None
 
 
-class BriefStructuredPayload(BaseSchema):
+class BriefStructuredPayload(ResponseSchema):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
     macro_narrative: Optional[str] = None
@@ -176,8 +234,16 @@ class BriefStructuredPayload(BaseSchema):
     contrarian_opportunities: Optional[Any] = None
     cross_asset_confirmations: Optional[Any] = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_brief_payload(cls, data: Any) -> Any:
+        if not isinstance(data, Mapping):
+            return data
+        normalized = normalize_brief_structured_dict(dict(data))
+        return normalized if normalized is not None else {}
 
-class BriefItem(BaseSchema):
+
+class BriefItem(ResponseSchema):
     id: int
     generated_at: Optional[str] = None
     valid_until: Optional[str] = None
@@ -189,17 +255,27 @@ class BriefItem(BaseSchema):
     debate_bear_thesis: Optional[str] = None
     debate_winner: Optional[str] = None
 
+    @field_validator("structured", mode="before")
+    @classmethod
+    def _coerce_structured(cls, value: Any) -> Any:
+        return normalize_brief_structured_dict(value)
 
-class BriefResponse(BaseSchema):
+    @field_validator("confidence", mode="before")
+    @classmethod
+    def _coerce_confidence(cls, value: Any) -> Any:
+        return finite_float_or_none(value)
+
+
+class BriefResponse(ResponseSchema):
     brief: Optional[BriefItem] = None
 
 
-class BriefHistoryResponse(BaseSchema):
+class BriefHistoryResponse(ResponseSchema):
     total: int = 0
     items: List[BriefItem] = Field(default_factory=list)
 
 
-class BriefRefreshResponse(BaseSchema):
+class BriefRefreshResponse(ResponseSchema):
     status: str
     brief_id: Optional[int] = None
     message: Optional[str] = None
@@ -207,7 +283,7 @@ class BriefRefreshResponse(BaseSchema):
     reason: Optional[str] = None
 
 
-class WsTicketResponse(BaseSchema):
+class WsTicketResponse(ResponseSchema):
     status: str = "success"
     ticket: str
     expires_in_seconds: int = 30
@@ -215,7 +291,7 @@ class WsTicketResponse(BaseSchema):
     web_pty_enabled: bool = False
 
 
-class ConversationSessionItem(BaseSchema):
+class ConversationSessionItem(ResponseSchema):
     session_id: str
     source: str
     channel: Optional[str] = None
@@ -231,7 +307,7 @@ class SessionRenameRequest(BaseSchema):
     title: str = Field(..., min_length=1, max_length=120)
 
 
-class SessionMutationResponse(BaseSchema):
+class SessionMutationResponse(ResponseSchema):
     status: str = "success"
     session_id: str
     title: Optional[str] = None
@@ -239,7 +315,7 @@ class SessionMutationResponse(BaseSchema):
     message: str = ""
 
 
-class ConversationMessageItem(BaseSchema):
+class ConversationMessageItem(ResponseSchema):
     id: int
     session_id: Optional[str] = None
     role: str
@@ -247,7 +323,7 @@ class ConversationMessageItem(BaseSchema):
     timestamp: Optional[str] = None
 
 
-class UploadRefResponse(BaseSchema):
+class UploadRefResponse(ResponseSchema):
     upload_id: str
     locator: str
     mime_type: str
@@ -261,19 +337,19 @@ class UploadRefResponse(BaseSchema):
     extracted_text: Optional[str] = None
 
 
-class McpToolsResponse(BaseSchema):
+class McpToolsResponse(ResponseSchema):
     tools: List[Dict[str, Any]] = Field(default_factory=list)
     count: int = 0
 
 
-class McpMessageResponse(BaseSchema):
+class McpMessageResponse(ResponseSchema):
     jsonrpc: str = "2.0"
     id: Optional[Any] = None
     result: Optional[Any] = None
     error: Optional[Dict[str, Any]] = None
 
 
-class SetupSubmitResponse(BaseSchema):
+class SetupSubmitResponse(ResponseSchema):
     status: str
     message: str
     profile: Optional[str] = None

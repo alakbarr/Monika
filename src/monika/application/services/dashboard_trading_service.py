@@ -8,12 +8,11 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
-import json
 import logging
 from typing import Any, Callable, Dict, List, Optional
 
 from monika.application.bootstrap import resolve_port, resolve_shared_risk_gate
-from monika.core.serialization import fast_json
+from monika.core.serialization import fast_json, safe_json_loads
 from monika.domain.ports.service_dashboard_store_port import ServiceDashboardTradingStorePort
 from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort
 
@@ -35,10 +34,7 @@ def _default_session_factory() -> Any:
 def _safe_json(val: Optional[str]) -> Any:
     if not val:
         return None
-    try:
-        return json.loads(val)
-    except Exception:
-        return val
+    return safe_json_loads(val, None, fallback_raw_on_error=True)
 
 
 class DashboardTradingService:

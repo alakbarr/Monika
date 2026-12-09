@@ -14,6 +14,14 @@ import logging
 from datetime import datetime, timedelta, timezone
 import re
 import monika.core.primitives.clock as clock
+from monika.core.serialization import (
+    coerce_risk_event_list,
+    coerce_str_dict,
+    finite_float_or_none,
+    normalize_brief_structured_dict,
+    safe_json_loads,
+    sanitize_nonfinite_nested,
+)
 from monika.domain.ports.analysis_repository import get_analysis_data_port
 from monika.domain.ports.runtime_ports import (
     get_llm_client_for_task as get_client_for_task,
@@ -107,6 +115,7 @@ async def generate_deterministic_fallback_brief(
                 f"DXY 5d Trend: {dxy_trend or 'neutral'}",
                 "Deterministic baseline fallback",
             ],
+            "key_upcoming_risks": [],
             "risk_events": [],
             "narrative_shift": False,
             "macro_regime": regime,
@@ -180,12 +189,11 @@ async def patch_brief(
             cb_dict = await ana_port.get_latest_fundamental_brief()
             return SimpleNamespace(**cb_dict) if cb_dict is not None else None
 
-        baseline_structured = {}
-        if current_brief.structured_json:
-            try:
-                baseline_structured = json.loads(current_brief.structured_json)
-            except Exception:
-                baseline_structured = {}
+        baseline_structured = (
+            normalize_brief_structured_dict(current_brief.structured_json) or {}
+            if current_brief.structured_json
+            else {}
+        )
 
         import monika.application.analysis.stages.fundamental_stage as _fundamental_stage_mod
 
@@ -245,18 +253,19 @@ async def patch_brief(
 
         curr_regime = (
             current_brief.macro_regime
-            if isinstance(getattr(current_brief, "macro_regime", None), str)
-            else baseline_structured.get("macro_regime", "mixed")
+            if isinstance(getattr(current_brief, "macro_regime", None), str) and current_brief.macro_regime
+            else (baseline_structured.get("macro_regime") or "mixed")
         )
         curr_sentiment = (
             current_brief.risk_sentiment
-            if isinstance(getattr(current_brief, "risk_sentiment", None), str)
-            else baseline_structured.get("risk_sentiment", "mixed")
+            if isinstance(getattr(current_brief, "risk_sentiment", None), str) and current_brief.risk_sentiment
+            else (baseline_structured.get("risk_sentiment") or "mixed")
         )
+        raw_curr_bias = getattr(current_brief, "currency_bias", None)
         curr_bias = (
-            current_brief.currency_bias
-            if isinstance(getattr(current_brief, "currency_bias", None), dict)
-            else baseline_structured.get("currency_bias", {})
+            coerce_str_dict(raw_curr_bias)
+            if isinstance(raw_curr_bias, dict)
+            else coerce_str_dict(baseline_structured.get("currency_bias"))
         )
         narrative_text = (current_brief.content_markdown or "")[:500]
 
@@ -290,7 +299,7 @@ async def patch_brief(
             return current_brief
 
         updated_structured = dict(baseline_structured)
-        current_biases = dict(updated_structured.get("currency_bias", {}))
+        current_biases = coerce_str_dict(updated_structured.get("currency_bias"))
         bias_adjs = res.get("currency_bias_adjustments") or {}
         if isinstance(bias_adjs, dict):
             for curr, new_b in bias_adjs.items():
@@ -299,6 +308,10 @@ async def patch_brief(
                     if clean_b in ("bullish", "strong_bullish", "bearish", "strong_bearish", "neutral"):
                         current_biases[curr.upper()] = clean_b
         updated_structured["currency_bias"] = current_biases
+        updated_structured["key_upcoming_risks"] = coerce_risk_event_list(
+            updated_structured.get("key_upcoming_risks"),
+            fallback_events=updated_structured.get("risk_events"),
+        )
 
         if res.get("macro_regime_adjustment"):
             updated_structured["macro_regime"] = str(res["macro_regime_adjustment"]).lower()
@@ -314,10 +327,16 @@ async def patch_brief(
             "timestamp": now_utc.isoformat(),
         }
 
-        old_conf = float(current_brief.confidence or 0.7)
-        conf_delta = float(res.get("confidence_delta", 0.0) or 0.0)
+        old_conf = finite_float_or_none(current_brief.confidence)
+        if old_conf is None:
+            old_conf = 0.7
+        conf_delta = finite_float_or_none(res.get("confidence_delta"))
+        if conf_delta is None:
+            conf_delta = 0.0
         new_conf = max(0.1, min(1.0, round(old_conf + conf_delta, 2)))
         updated_structured["confidence"] = new_conf
+        updated_structured = sanitize_nonfinite_nested(updated_structured)
+        resolved_sentiment = updated_structured.get("risk_sentiment") or current_brief.risk_sentiment or "mixed"
 
         new_markdown = (
             f"{current_brief.content_markdown or ''}\n\n"
@@ -335,9 +354,9 @@ async def patch_brief(
                 "content_markdown": new_markdown,
                 "structured_json": json.dumps(updated_structured),
                 "confidence": new_conf,
-                "risk_sentiment": updated_structured.get("risk_sentiment", current_brief.risk_sentiment),
+                "risk_sentiment": resolved_sentiment,
                 "debate_bull_thesis": f"Delta catalyst: {rev_summary}",
-                "debate_bear_thesis": f"Baseline regime: {current_brief.macro_regime}",
+                "debate_bear_thesis": f"Baseline regime: {curr_regime}",
                 "debate_winner": "DELTA_REVISION" if res.get("has_thesis_changed") else "DELTA_REINFORCED",
                 "debate_escalation_required": False,
             }

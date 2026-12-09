@@ -11,6 +11,7 @@ from typing import Any, Optional
 
 from monika.application.bootstrap import resolve_port
 from monika.core.primitives import clock
+from monika.core.serialization import safe_json_loads
 from monika.domain.ports.protocol_store_port import ProtocolStorePort
 
 logger = logging.getLogger("TradingAgent.SSVPCoordinator")
@@ -59,9 +60,8 @@ class SSVPCoordinator:
 
         await self._refresh_thresholds(session)
 
-        try:
-            brief_data = json.loads(brief.structured_json)
-        except Exception:
+        brief_data = safe_json_loads(brief.structured_json, None, expected_type=dict)
+        if brief_data is None:
             return False, 1.0, "Cannot parse fundamental brief"
 
         is_safe, contamination_issues, contamination_risk = await BriefContaminationGuard.validate_brief_integrity(

@@ -5,11 +5,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
-from monika.interfaces.dashboard.schemas.system import BaseSchema
+from monika.core.serialization import finite_float_or_none
+from monika.interfaces.dashboard.schemas.system import BaseSchema, ResponseSchema
 
 
 class ChartConfigSaveRequest(BaseModel):
@@ -20,7 +22,7 @@ class ChartConfigSaveRequest(BaseModel):
     config: dict[str, Any] = Field(default_factory=dict)
 
 
-class TechnicalIndicatorsResponse(BaseSchema):
+class TechnicalIndicatorsResponse(ResponseSchema):
     symbol: str
     timeframe: str
     indicators: Dict[str, Any] = Field(default_factory=dict)
@@ -28,7 +30,7 @@ class TechnicalIndicatorsResponse(BaseSchema):
     timestamp: str
 
 
-class OrderBlockItem(BaseSchema):
+class OrderBlockItem(ResponseSchema):
     id: Optional[int] = None
     direction: Optional[str] = None
     type: Optional[str] = None
@@ -41,7 +43,7 @@ class OrderBlockItem(BaseSchema):
     end_time: Optional[int] = None
 
 
-class StructureBreakItem(BaseSchema):
+class StructureBreakItem(ResponseSchema):
     id: Optional[int] = None
     type: str
     direction: str
@@ -50,7 +52,7 @@ class StructureBreakItem(BaseSchema):
     time: Optional[int] = None
 
 
-class FVGItem(BaseSchema):
+class FVGItem(ResponseSchema):
     id: Optional[int] = None
     direction: Optional[str] = None
     type: Optional[str] = None
@@ -65,13 +67,25 @@ class FVGItem(BaseSchema):
     end_time: Optional[int] = None
 
 
-class TimesFMQuantiles(BaseSchema):
+class TimesFMQuantiles(ResponseSchema):
     q10: List[float] = Field(default_factory=list)
     q50: List[float] = Field(default_factory=list)
     q90: List[float] = Field(default_factory=list)
 
+    @field_validator("q10", "q50", "q90", mode="before")
+    @classmethod
+    def _coerce_float_list(cls, value: Any) -> List[float]:
+        if not isinstance(value, (list, tuple)):
+            return []
+        out: List[float] = []
+        for item in value:
+            fv = finite_float_or_none(item)
+            if fv is not None:
+                out.append(fv)
+        return out
 
-class TimesFMConeItem(BaseSchema):
+
+class TimesFMConeItem(ResponseSchema):
     generated_at: Optional[str] = None
     quantiles: Optional[TimesFMQuantiles] = None
     reachability_envelope: List[Any] = Field(default_factory=list)
@@ -79,8 +93,13 @@ class TimesFMConeItem(BaseSchema):
     horizon_hours: Optional[int] = None
     drift: float = 0.0
 
+    @field_validator("quantiles", mode="before")
+    @classmethod
+    def _coerce_quantiles(cls, value: Any) -> Any:
+        return value if isinstance(value, Mapping) else None
 
-class LiquidityZoneItem(BaseSchema):
+
+class LiquidityZoneItem(ResponseSchema):
     id: Optional[int] = None
     type: Optional[str] = None
     price: Optional[float] = None
@@ -89,13 +108,13 @@ class LiquidityZoneItem(BaseSchema):
     identified_at: Optional[str] = None
 
 
-class VolumeProfileLevels(BaseSchema):
+class VolumeProfileLevels(ResponseSchema):
     poc: float
     vah: float
     val: float
 
 
-class ChartStructurePayload(BaseSchema):
+class ChartStructurePayload(ResponseSchema):
     order_blocks: List[OrderBlockItem] = Field(default_factory=list)
     structure_breaks: List[StructureBreakItem] = Field(default_factory=list)
     breaks: List[StructureBreakItem] = Field(default_factory=list)
@@ -107,7 +126,7 @@ class ChartStructurePayload(BaseSchema):
     timesfm: Optional[TimesFMConeItem] = None
 
 
-class MarketStructureResponse(BaseSchema):
+class MarketStructureResponse(ResponseSchema):
     symbol: str
     timeframe: str
     order_blocks: List[OrderBlockItem] = Field(default_factory=list)
@@ -120,7 +139,7 @@ class MarketStructureResponse(BaseSchema):
     timestamp: str
 
 
-class OhlcvCandleItem(BaseSchema):
+class OhlcvCandleItem(ResponseSchema):
     time: float
     open: float
     high: float
@@ -129,7 +148,7 @@ class OhlcvCandleItem(BaseSchema):
     volume: float = 0.0
 
 
-class MarketCandlesResponse(BaseSchema):
+class MarketCandlesResponse(ResponseSchema):
     symbol: str
     timeframe: str
     count: int = 0
@@ -141,14 +160,14 @@ class MarketCandlesResponse(BaseSchema):
     timestamp: Optional[str] = None
 
 
-class ChartConfigBundleResponse(BaseSchema):
+class ChartConfigBundleResponse(ResponseSchema):
     global_config: Optional[Dict[str, Any]] = Field(default=None, alias="global")
     symbols: Dict[str, Any] = Field(default_factory=dict)
     presets: Optional[Dict[str, Any]] = None
     updated_at: Optional[str] = None
 
 
-class ChartConfigSaveResponse(BaseSchema):
+class ChartConfigSaveResponse(ResponseSchema):
     status: str = "ok"
     scope: str = "global"
     symbol: Optional[str] = None
@@ -156,14 +175,14 @@ class ChartConfigSaveResponse(BaseSchema):
     bundle: Optional[Dict[str, Any]] = None
 
 
-class ChartConfigDeleteResponse(BaseSchema):
+class ChartConfigDeleteResponse(ResponseSchema):
     status: str = "ok"
     symbol: str
     deleted: bool = False
     bundle: Optional[Dict[str, Any]] = None
 
 
-class ChartWorkspaceResponse(BaseSchema):
+class ChartWorkspaceResponse(ResponseSchema):
     symbol: str
     timeframe: str
     count: int = 0
@@ -185,7 +204,7 @@ class ChartWorkspaceResponse(BaseSchema):
     ai_proposals: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class CalendarEventItem(BaseSchema):
+class CalendarEventItem(ResponseSchema):
     id: int
     event_name: str
     country: Optional[str] = None
@@ -198,7 +217,7 @@ class CalendarEventItem(BaseSchema):
     surprise_score: Optional[float] = None
 
 
-class ClassifiedNewsItem(BaseSchema):
+class ClassifiedNewsItem(ResponseSchema):
     id: int
     source: Optional[str] = None
     title: str
@@ -212,14 +231,14 @@ class ClassifiedNewsItem(BaseSchema):
     key_data_point: Optional[str] = None
 
 
-class AggregatedSentimentResponse(BaseSchema):
+class AggregatedSentimentResponse(ResponseSchema):
     period_hours: int = 24
     total_articles: int = 0
     currencies: Dict[str, Dict[str, int]] = Field(default_factory=dict)
     timestamp: str
 
 
-class COTReportItem(BaseSchema):
+class COTReportItem(ResponseSchema):
     id: Optional[int] = None
     report_date: Optional[str] = None
     market_code: str
@@ -232,21 +251,21 @@ class COTReportItem(BaseSchema):
     net_position: float = 0.0
 
 
-class FedWatchResponse(BaseSchema):
+class FedWatchResponse(ResponseSchema):
     fedwatch: List[Dict[str, Any]] = Field(default_factory=list)
     central_banks: List[Dict[str, Any]] = Field(default_factory=list)
     total_fedwatch: int = 0
     total_central_banks: int = 0
 
 
-class YieldsResponse(BaseSchema):
+class YieldsResponse(ResponseSchema):
     treasury_yields: List[Dict[str, Any]] = Field(default_factory=list)
     spread_2s10s: Optional[float] = None
     is_inverted: bool = False
     global_bonds: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class FearGreedResponse(BaseSchema):
+class FearGreedResponse(ResponseSchema):
     current_value: int = 50
     classification: str = "Neutral"
     wow_change: Optional[float] = None
@@ -255,7 +274,7 @@ class FearGreedResponse(BaseSchema):
     fetched_at: Optional[str] = None
 
 
-class SentimentCompositeResponse(BaseSchema):
+class SentimentCompositeResponse(ResponseSchema):
     crypto: Optional[Any] = None
     forex_myfxbook: Optional[Any] = None
     forex_fxssi: Optional[Any] = None
@@ -263,7 +282,7 @@ class SentimentCompositeResponse(BaseSchema):
     timestamp: str
 
 
-class NewsFeedItem(BaseSchema):
+class NewsFeedItem(ResponseSchema):
     id: int
     source: Optional[str] = None
     title: str
@@ -280,7 +299,7 @@ class NewsFeedItem(BaseSchema):
     metadata: Optional[Dict[str, Any]] = None
 
 
-class NewsFeedResponse(BaseSchema):
+class NewsFeedResponse(ResponseSchema):
     items: List[NewsFeedItem] = Field(default_factory=list)
     total: int = 0
     limit: int = 50
@@ -288,7 +307,7 @@ class NewsFeedResponse(BaseSchema):
     sources: List[str] = Field(default_factory=list)
 
 
-class NewsFetchFullResponse(BaseSchema):
+class NewsFetchFullResponse(ResponseSchema):
     news_id: int
     status: str  # ok | paywalled | ssrf_blocked | error
     full_content: Optional[str] = None
@@ -298,7 +317,7 @@ class NewsFetchFullResponse(BaseSchema):
     cached: bool = False
 
 
-class TwitterFeedItem(BaseSchema):
+class TwitterFeedItem(ResponseSchema):
     id: int
     handle: str
     tweet_id: Optional[str] = None
@@ -316,7 +335,7 @@ class TwitterFeedItem(BaseSchema):
     media_urls: List[str] = Field(default_factory=list)
 
 
-class TwitterSessionHealth(BaseSchema):
+class TwitterSessionHealth(ResponseSchema):
     status: str  # healthy | degraded | missing
     total_sessions: int = 0
     active_sessions: int = 0
@@ -324,7 +343,7 @@ class TwitterSessionHealth(BaseSchema):
     masked_sessions: List[str] = Field(default_factory=list)
 
 
-class TwitterFeedResponse(BaseSchema):
+class TwitterFeedResponse(ResponseSchema):
     items: List[TwitterFeedItem] = Field(default_factory=list)
     total: int = 0
     limit: int = 50
@@ -333,7 +352,7 @@ class TwitterFeedResponse(BaseSchema):
     session_health: TwitterSessionHealth
 
 
-class ChartDrawingItem(BaseSchema):
+class ChartDrawingItem(ResponseSchema):
     id: str
     symbol: str
     timeframe: str
@@ -345,20 +364,20 @@ class ChartDrawingItem(BaseSchema):
     updated_at: Optional[str] = None
 
 
-class ChartDrawingListResponse(BaseSchema):
+class ChartDrawingListResponse(ResponseSchema):
     symbol: str
     timeframe: Optional[str] = None
     items: List[ChartDrawingItem] = Field(default_factory=list)
 
 
-class ChartDrawingMutationResponse(BaseSchema):
+class ChartDrawingMutationResponse(ResponseSchema):
     status: str = "ok"
     drawing: Optional[ChartDrawingItem] = None
     deleted: Optional[bool] = None
     id: Optional[str] = None
 
 
-class CustomIndicatorItem(BaseSchema):
+class CustomIndicatorItem(ResponseSchema):
     id: str
     slug: str
     name: str
@@ -379,7 +398,7 @@ class CustomIndicatorItem(BaseSchema):
     updated_at: Optional[str] = None
 
 
-class CustomIndicatorListResponse(BaseSchema):
+class CustomIndicatorListResponse(ResponseSchema):
     indicators: List[CustomIndicatorItem] = Field(default_factory=list)
 
 
@@ -398,12 +417,12 @@ class CustomIndicatorUpsertRequest(BaseSchema):
     is_active: bool = True
 
 
-class CustomIndicatorMutationResponse(BaseSchema):
+class CustomIndicatorMutationResponse(ResponseSchema):
     status: str = "success"
     indicator: CustomIndicatorItem
 
 
-class CustomIndicatorDeleteResponse(BaseSchema):
+class CustomIndicatorDeleteResponse(ResponseSchema):
     status: str = "deleted"
     indicator_id: str
 
@@ -419,7 +438,7 @@ class CustomIndicatorValidateRequest(BaseSchema):
     ohlcv_rows: Optional[List[Dict[str, Any]]] = None
 
 
-class CustomIndicatorValidateResponse(BaseSchema):
+class CustomIndicatorValidateResponse(ResponseSchema):
     passed_security_and_causality: bool
     validation_status: str
     honest_feasibility_stop: bool
@@ -438,7 +457,7 @@ class CustomIndicatorValidateResponse(BaseSchema):
     walk_forward_accuracies: List[float] = Field(default_factory=list)
 
 
-class CustomIndicatorExportMql5Response(BaseSchema):
+class CustomIndicatorExportMql5Response(ResponseSchema):
     indicator_id: str
     slug: str
     filename: str
