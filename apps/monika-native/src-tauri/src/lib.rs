@@ -3,6 +3,8 @@
 pub mod commands;
 pub mod keystore;
 pub mod pinned_transport;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod supervisors;
 pub mod tray;
 
 use commands::AppBootstrapState;
@@ -12,7 +14,28 @@ use std::sync::Arc;
 use tray::TrayStateMachine;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-use tauri::WindowEvent;
+use std::path::PathBuf;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use supervisors::{engine_supervisor::EngineTimingConfig, AppSupervisors, MonikaHomePaths};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use tauri::{Manager, WindowEvent};
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn resolve_dev_repo_hint(exe_dir: Option<&std::path::Path>) -> Option<PathBuf> {
+    if let Some(dir) = exe_dir {
+        for ancestor in dir.ancestors() {
+            if ancestor.join("pyproject.toml").is_file() {
+                return Some(ancestor.to_path_buf());
+            }
+        }
+    }
+    let manifest_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .and_then(|p| p.parent())
+        .map(PathBuf::from);
+    manifest_root.filter(|p| p.join("pyproject.toml").is_file())
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -42,17 +65,35 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_os::init())
-        .manage(keystore)
-        .manage(bootstrap_state);
+        .manage(keystore.clone())
+        .manage(bootstrap_state.clone());
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let builder = {
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(PathBuf::from));
+        let repo_hint = resolve_dev_repo_hint(exe_dir.as_deref());
+        let monika_paths = MonikaHomePaths::resolve(None)
+            .expect("Failed to resolve MONIKA_HOME directory");
+        let supervisors = Arc::new(AppSupervisors::new(
+            monika_paths,
+            exe_dir,
+            repo_hint,
+            keystore,
+            bootstrap_state,
+            EngineTimingConfig::default(),
+        ));
+
         let tray_for_close = tray_state.clone();
         let tray_for_setup = tray_state.clone();
+        let sup_for_setup = supervisors.clone();
+
         builder
             .plugin(tauri_plugin_shell::init())
             .plugin(tauri_plugin_updater::Builder::new().build())
             .manage(tray_state)
+            .manage(supervisors)
             .on_window_event(move |window, event| {
                 if window.label() == "main" {
                     if let WindowEvent::CloseRequested { api, .. } = event {
@@ -64,20 +105,44 @@ pub fn run() {
                 }
             })
             .setup(move |app| {
-                let quit_handler: tray::QuitHandler<tauri::Wry> = Arc::new(|app_handle| {
-                    app_handle.exit(0);
+                let sup_for_boot = sup_for_setup.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = sup_for_boot.start_all().await;
+                });
+
+                let sup_for_quit = sup_for_setup.clone();
+                let quit_handler: tray::QuitHandler<tauri::Wry> = Arc::new(move |app_handle| {
+                    let handle = app_handle.clone();
+                    let sup = sup_for_quit.clone();
+                    if let Some(window) = handle.get_webview_window("main") {
+                        let _ = window.hide();
+                    }
+                    tauri::async_runtime::spawn(async move {
+                        sup.graceful_stop_all().await;
+                        handle.exit(0);
+                    });
                 });
                 tray::setup_tray(app, tray_for_setup.clone(), quit_handler)?;
                 Ok(())
             })
+            .invoke_handler(tauri::generate_handler![
+                commands::keystore_get,
+                commands::keystore_set,
+                commands::keystore_delete,
+                commands::get_local_engine_bootstrap,
+                commands::pinned_fetch,
+                commands::share_or_save_file,
+                commands::get_supervisor_status,
+                commands::prepare_for_update,
+                commands::configure_vps_autostart,
+                commands::ensure_private_lan_firewall,
+            ])
     };
 
     #[cfg(any(target_os = "android", target_os = "ios"))]
     let builder = builder
         .plugin(tauri_plugin_biometric::init())
-        .plugin(tauri_plugin_barcode_scanner::init());
-
-    builder
+        .plugin(tauri_plugin_barcode_scanner::init())
         .invoke_handler(tauri::generate_handler![
             commands::keystore_get,
             commands::keystore_set,
@@ -85,7 +150,9 @@ pub fn run() {
             commands::get_local_engine_bootstrap,
             commands::pinned_fetch,
             commands::share_or_save_file,
-        ])
+        ]);
+
+    builder
         .run(tauri::generate_context!())
         .expect("error while running Monika native shell");
 }

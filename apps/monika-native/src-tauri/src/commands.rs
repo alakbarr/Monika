@@ -1,4 +1,5 @@
-//! Tauri IPC commands matching `frontend/src/lib/nativeBridge.ts` verbatim.
+//! Tauri IPC commands matching `frontend/src/lib/nativeBridge.ts` verbatim,
+//! plus desktop supervisor & Windows VPS administration commands (S3-A, S3-B).
 
 use crate::keystore::KeystoreService;
 use crate::pinned_transport::{execute_pinned_fetch, PinnedFetchRequest, PinnedFetchResponse};
@@ -6,6 +7,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 use tauri::State;
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use crate::supervisors::{vps_autostart, AppSupervisors, SupervisorStatusSnapshot};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -95,6 +99,39 @@ pub fn share_or_save_file(
 ) -> Result<(), String> {
     let _ = (filename, mime_type, content);
     Err("Native share intent is only available on mobile targets; use dialog+fs save on desktop.".to_string())
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tauri::command]
+pub fn get_supervisor_status(
+    supervisors: State<'_, Arc<AppSupervisors>>,
+) -> Result<SupervisorStatusSnapshot, String> {
+    Ok(supervisors.status_snapshot())
+}
+
+/// Gracefully stop Engine -> Tunnel -> Postgres prior to applying an in-place updater package (G39).
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tauri::command]
+pub async fn prepare_for_update(
+    supervisors: State<'_, Arc<AppSupervisors>>,
+) -> Result<(), String> {
+    supervisors.graceful_stop_all().await;
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tauri::command]
+pub fn configure_vps_autostart(highest_privilege: bool) -> Result<Vec<String>, String> {
+    let exe_path = std::env::current_exe().map_err(|err| err.to_string())?;
+    vps_autostart::install_session1_autostart(&exe_path, highest_privilege)
+        .map_err(|err| err.to_string())
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tauri::command]
+pub fn ensure_private_lan_firewall(port: Option<u16>) -> Result<Vec<String>, String> {
+    vps_autostart::ensure_private_lan_firewall_rule(port.unwrap_or(8443))
+        .map_err(|err| err.to_string())
 }
 
 #[cfg(test)]
