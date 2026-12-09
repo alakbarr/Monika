@@ -1764,6 +1764,7 @@ Monika/
 │       │   │   │   ├── _order_reconciliation.py
 │       │   │   │   ├── _pending_ops.py
 │       │   │   │   ├── _process_worker.py
+│       │   │   │   ├── _process_worker_queue.py
 │       │   │   │   ├── _worker_entry.py
 │       │   │   │   ├── base.py
 │       │   │   │   ├── broker_time.py
@@ -3227,6 +3228,7 @@ Monika/
 │   │   │   │   │   ├── test_news_cache_invariance.py
 │   │   │   │   │   ├── test_news_digest.py
 │   │   │   │   │   ├── test_news_digest_boundary_negation.py
+│   │   │   │   │   ├── test_news_digest_cot_and_grounding_hardening.py
 │   │   │   │   │   ├── test_news_digest_full_coverage.py
 │   │   │   │   │   ├── test_news_digest_reconciliation.py
 │   │   │   │   │   ├── test_news_digest_wave3.py
@@ -4116,6 +4118,7 @@ Monika/
 │   │   │   │   ├── test_fallback_restore.py
 │   │   │   │   ├── test_fallback_wrapper_cooldown.py
 │   │   │   │   ├── test_gemini_and_news_fixes.py
+│   │   │   │   ├── test_gemini_bare_429_burst_resilience.py
 │   │   │   │   ├── test_gemini_decision_provider.py
 │   │   │   │   ├── test_gemini_interactions_provider.py
 │   │   │   │   ├── test_gemini_qps_burst_hardening.py
@@ -4135,6 +4138,7 @@ Monika/
 │   │   │   │   ├── test_opencode_acp_worker.py
 │   │   │   │   ├── test_opencode_dual_transport_and_v2.py
 │   │   │   │   ├── test_opencode_provider.py
+│   │   │   │   ├── test_openrouter_and_cot_leakage_resilience.py
 │   │   │   │   ├── test_openrouter_provider.py
 │   │   │   │   ├── test_prompt_cache_architecture.py
 │   │   │   │   ├── test_provider_failover_classifier.py
@@ -4526,4 +4530,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 459 | **Total Tracked Files**: 4036
+**Total Tracked Directories**: 459 | **Total Tracked Files**: 4040

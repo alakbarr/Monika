@@ -16029,6 +16029,16 @@
     - `async reset_pipeline() -> None` - *Terminate any hung child process and reset circuit-breaker state.*
     - `async close() -> None` - *Shut down worker loop, gracefully close or kill child, and release OS handles.*
 
+#### `_process_worker_queue.py` - *Priority-aging staging and queue drain helpers for MT5ProcessWorker.*
+- **Path**: [`src/monika/infrastructure/brokers/mt5/_process_worker_queue.py`](src/monika/infrastructure/brokers/mt5/_process_worker_queue.py)
+- **Classes**:
+  - `class QueuedMeta`: Side-channel lifecycle metadata for an 8-tuple item enqueued into MT5ProcessWorker.
+- **Top-Level Functions**:
+  - `release_critical_once(worker: Any, priority: int, fid: int) -> None`: Decrement pending critical count at most once per critical item.
+  - `drain_queue_into_staged(worker: Any, queue: asyncio.PriorityQueue[Any]) -> None`: Move all currently buffered queue items into staging without resolving task_done yet.
+  - `pick_next_staged(worker: Any, queue: asyncio.PriorityQueue[Any]) -> Optional[tuple[Any, ...]]`: Purge cancelled/expired staged items and select next item with anti-starvation aging.
+  - `drain_pending_queues_on_close(worker: Any, queue: Optional[asyncio.PriorityQueue[Any]]) -> None`: Reject staged and remaining queued futures safely when closing worker.
+
 #### `_worker_entry.py` - *Isolated child-process entrypoint executing synchronous MetaTrader5 C-API calls.*
 - **Path**: [`src/monika/infrastructure/brokers/mt5/_worker_entry.py`](src/monika/infrastructure/brokers/mt5/_worker_entry.py)
 - **Top-Level Functions**:
@@ -17396,7 +17406,7 @@
 #### `_dashboard_brief_queries.py` - *Extracted FundamentalBrief query and serialization helpers for ServiceDashboardQueryRepository.*
 - **Path**: [`src/monika/infrastructure/database/repositories/_dashboard_brief_queries.py`](src/monika/infrastructure/database/repositories/_dashboard_brief_queries.py)
 - **Top-Level Functions**:
-  - `serialize_fundamental_brief(brief: FundamentalBrief) -> dict[str, object]`: Serialize a FundamentalBrief ORM entity including macro debate metadata.
+  - `serialize_fundamental_brief(brief: FundamentalBrief) -> dict[str, object]`: Serialize a FundamentalBrief ORM entity including normalized macro debate metadata.
   - `async fetch_latest_brief(session: Any) -> Optional[dict[str, object]]`: Fetch the most recent FundamentalBrief row serialized for the dashboard.
   - `async fetch_brief_history(session: Any) -> list[dict[str, object]]`: Fetch recent FundamentalBrief rows ordered newest-first.
 
@@ -21649,174 +21659,174 @@
 #### `agents.py`
 - **Path**: [`src/monika/interfaces/dashboard/schemas/agents.py`](src/monika/interfaces/dashboard/schemas/agents.py)
 - **Classes**:
-  - `class AgentRoleMetaItem(BaseSchema)`
-  - `class AgentGroupItem(BaseSchema)`
-  - `class AgentHierarchyResponse(BaseSchema)`
-  - `class AgentGroupMessageItem(BaseSchema)`
-  - `class AgentGroupMessagesResponse(BaseSchema)`
-  - `class AgentTaskReportItem(BaseSchema)`
-  - `class AgentTaskReportsResponse(BaseSchema)`
+  - `class AgentRoleMetaItem(ResponseSchema)`
+  - `class AgentGroupItem(ResponseSchema)`
+  - `class AgentHierarchyResponse(ResponseSchema)`
+  - `class AgentGroupMessageItem(ResponseSchema)`
+  - `class AgentGroupMessagesResponse(ResponseSchema)`
+  - `class AgentTaskReportItem(ResponseSchema)`
+  - `class AgentTaskReportsResponse(ResponseSchema)`
   - `class AgentGroupChatRequest(BaseSchema)`
-  - `class AgentGroupChatResponse(BaseSchema)`
+  - `class AgentGroupChatResponse(ResponseSchema)`
   - `class AgentInterruptRequest(BaseSchema)`
-  - `class AgentInterruptResponse(BaseSchema)`
+  - `class AgentInterruptResponse(ResponseSchema)`
 
 #### `benchmark.py`
 - **Path**: [`src/monika/interfaces/dashboard/schemas/benchmark.py`](src/monika/interfaces/dashboard/schemas/benchmark.py)
 - **Classes**:
-  - `class BenchmarkTaskItem(BaseSchema)`
-  - `class BenchmarkTasksResponse(BaseSchema)`
-  - `class BenchmarkModelsResponse(BaseSchema)`
-  - `class BenchmarkRunItem(BaseSchema)`
-  - `class BenchmarkRunsResponse(BaseSchema)`
-  - `class BenchmarkRunDetailResponse(BaseSchema)`
-  - `class BenchmarkComparisonItem(BaseSchema)`
-  - `class BenchmarkCompareResponse(BaseSchema)`
-  - `class BenchmarkQuadrantResponse(BaseSchema)`
-  - `class BenchmarkLeaderboardItem(BaseSchema)`
-  - `class BenchmarkLeaderboardResponse(BaseSchema)`
-  - `class BenchmarkTriggerResponse(BaseSchema)`
-  - `class BacktestRunItem(BaseSchema)`
-  - `class BacktestTradeItem(BaseSchema)`
-  - `class BacktestRunsResponse(BaseSchema)`
-  - `class BacktestRunDetailsResponse(BaseSchema)`
-  - `class BacktestTriggerResponse(BaseSchema)`
+  - `class BenchmarkTaskItem(ResponseSchema)`
+  - `class BenchmarkTasksResponse(ResponseSchema)`
+  - `class BenchmarkModelsResponse(ResponseSchema)`
+  - `class BenchmarkRunItem(ResponseSchema)`
+  - `class BenchmarkRunsResponse(ResponseSchema)`
+  - `class BenchmarkRunDetailResponse(ResponseSchema)`
+  - `class BenchmarkComparisonItem(ResponseSchema)`
+  - `class BenchmarkCompareResponse(ResponseSchema)`
+  - `class BenchmarkQuadrantResponse(ResponseSchema)`
+  - `class BenchmarkLeaderboardItem(ResponseSchema)`
+  - `class BenchmarkLeaderboardResponse(ResponseSchema)`
+  - `class BenchmarkTriggerResponse(ResponseSchema)`
+  - `class BacktestRunItem(ResponseSchema)`
+  - `class BacktestTradeItem(ResponseSchema)`
+  - `class BacktestRunsResponse(ResponseSchema)`
+  - `class BacktestRunDetailsResponse(ResponseSchema)`
+  - `class BacktestTriggerResponse(ResponseSchema)`
 
 #### `config.py`
 - **Path**: [`src/monika/interfaces/dashboard/schemas/config.py`](src/monika/interfaces/dashboard/schemas/config.py)
 - **Classes**:
-  - `class ConfigSettingsResponse(BaseSchema)`
-  - `class ConfigUpdateResponse(BaseSchema)`
-  - `class StrategyProfileSpec(BaseSchema)`
-  - `class StrategyProfilesResponse(BaseSchema)`
-  - `class StrategyProfileSelectResponse(BaseSchema)`
-  - `class StrategyProfileRollbackResponse(BaseSchema)`
-  - `class StrategyToggleResponse(BaseSchema)`
-  - `class PluginItem(BaseSchema)`
-  - `class PluginsResponse(BaseSchema)`
-  - `class PluginCatalogItem(BaseSchema)`
-  - `class PluginCatalogResponse(BaseSchema)`
-  - `class PluginToggleResponse(BaseSchema)`
-  - `class PluginInstallResponse(BaseSchema)`
-  - `class SkillCatalogItem(BaseSchema)`
-  - `class SkillsCatalogResponse(BaseSchema)`
-  - `class CrystallizedSkillItem(BaseSchema)`
-  - `class CrystallizedSkillsResponse(BaseSchema)`
-  - `class SkillStatsResponse(BaseSchema)`
-  - `class SkillActionResponse(BaseSchema)`
-  - `class QuantTearsheetResponse(BaseSchema)`
-  - `class HarnessTreeResponse(BaseSchema)`
-  - `class HarnessLibraryResponse(BaseSchema)`
-  - `class HarnessCycleResponse(BaseSchema)`
-  - `class ModelCatalogEntryItem(BaseSchema)`
-  - `class ModelCatalogResponse(BaseSchema)`
+  - `class ConfigSettingsResponse(ResponseSchema)`
+  - `class ConfigUpdateResponse(ResponseSchema)`
+  - `class StrategyProfileSpec(ResponseSchema)`
+  - `class StrategyProfilesResponse(ResponseSchema)`
+  - `class StrategyProfileSelectResponse(ResponseSchema)`
+  - `class StrategyProfileRollbackResponse(ResponseSchema)`
+  - `class StrategyToggleResponse(ResponseSchema)`
+  - `class PluginItem(ResponseSchema)`
+  - `class PluginsResponse(ResponseSchema)`
+  - `class PluginCatalogItem(ResponseSchema)`
+  - `class PluginCatalogResponse(ResponseSchema)`
+  - `class PluginToggleResponse(ResponseSchema)`
+  - `class PluginInstallResponse(ResponseSchema)`
+  - `class SkillCatalogItem(ResponseSchema)`
+  - `class SkillsCatalogResponse(ResponseSchema)`
+  - `class CrystallizedSkillItem(ResponseSchema)`
+  - `class CrystallizedSkillsResponse(ResponseSchema)`
+  - `class SkillStatsResponse(ResponseSchema)`
+  - `class SkillActionResponse(ResponseSchema)`
+  - `class QuantTearsheetResponse(ResponseSchema)`
+  - `class HarnessTreeResponse(ResponseSchema)`
+  - `class HarnessLibraryResponse(ResponseSchema)`
+  - `class HarnessCycleResponse(ResponseSchema)`
+  - `class ModelCatalogEntryItem(ResponseSchema)`
+  - `class ModelCatalogResponse(ResponseSchema)`
   - `class CustomModelCreateRequest(BaseSchema)`
   - `class ModelUpdateRequest(BaseSchema)`
-  - `class ModelCatalogMutationResponse(BaseSchema)`
-  - `class ModelDiscoveryEntryItem(BaseSchema)`
-  - `class ProviderDiscoveryStatusItem(BaseSchema)`
-  - `class ModelDiscoveryResponse(BaseSchema)`
+  - `class ModelCatalogMutationResponse(ResponseSchema)`
+  - `class ModelDiscoveryEntryItem(ResponseSchema)`
+  - `class ProviderDiscoveryStatusItem(ResponseSchema)`
+  - `class ModelDiscoveryResponse(ResponseSchema)`
   - `class ModelDiscoverTriggerRequest(BaseSchema)`
   - `class ModelImportRequest(BaseSchema)`
-  - `class ModelImportResponse(BaseSchema)`
-  - `class ProviderSpecItem(BaseSchema)`
-  - `class ProviderListResponse(BaseSchema)`
-  - `class ProviderDetailResponse(BaseSchema)`
+  - `class ModelImportResponse(ResponseSchema)`
+  - `class ProviderSpecItem(ResponseSchema)`
+  - `class ProviderListResponse(ResponseSchema)`
+  - `class ProviderDetailResponse(ResponseSchema)`
   - `class ProviderUpsertRequest(BaseSchema)`
-  - `class ProviderMutationResponse(BaseSchema)`
+  - `class ProviderMutationResponse(ResponseSchema)`
   - `class ProviderProbeRequest(BaseSchema)`
-  - `class ProviderProbeResponse(BaseSchema)`
+  - `class ProviderProbeResponse(ResponseSchema)`
   - `class TaskRolePatchRequest(BaseSchema)`
-  - `class TaskRoleUpdateResponse(BaseSchema)`
+  - `class TaskRoleUpdateResponse(ResponseSchema)`
   - `class SkillCreateRequest(BaseSchema)`
   - `class SkillUpdateRequest(BaseSchema)`
-  - `class SkillDetailResponse(BaseSchema)`
+  - `class SkillDetailResponse(ResponseSchema)`
   - `class SkillConsumersUpdateRequest(BaseSchema)`
-  - `class SkillConsumersResponse(BaseSchema)`
-  - `class UiPreferencesPayload(BaseSchema)`
+  - `class SkillConsumersResponse(ResponseSchema)`
+  - `class UiPreferencesPayload(ResponseSchema)`
   - `class UiPreferencesUpdateRequest(BaseSchema)`
-  - `class UiPreferencesResponse(BaseSchema)`
+  - `class UiPreferencesResponse(ResponseSchema)`
 
 #### `custom_backtest.py` - *Pydantic schemas for Lab Custom Strategies, Validation, Indicators & Analytics (Fase 5).*
 - **Path**: [`src/monika/interfaces/dashboard/schemas/custom_backtest.py`](src/monika/interfaces/dashboard/schemas/custom_backtest.py)
 - **Classes**:
-  - `class IndicatorCatalogItem(BaseSchema)`
-  - `class IndicatorCatalogResponse(BaseSchema)`
-  - `class CustomStrategyItem(BaseSchema)`
-  - `class CustomStrategiesListResponse(BaseSchema)`
+  - `class IndicatorCatalogItem(ResponseSchema)`
+  - `class IndicatorCatalogResponse(ResponseSchema)`
+  - `class CustomStrategyItem(ResponseSchema)`
+  - `class CustomStrategiesListResponse(ResponseSchema)`
   - `class CustomStrategyUpsertRequest(BaseSchema)`
-  - `class CustomStrategyMutationResponse(BaseSchema)`
-  - `class CustomStrategyDeleteResponse(BaseSchema)`
+  - `class CustomStrategyMutationResponse(ResponseSchema)`
+  - `class CustomStrategyDeleteResponse(ResponseSchema)`
   - `class StrategyValidateRequest(BaseSchema)`
-  - `class StrategyValidateResponse(BaseSchema)`
+  - `class StrategyValidateResponse(ResponseSchema)`
   - `class StrategyAiDraftRequest(BaseSchema)`
-  - `class StrategyAiDraftResponse(BaseSchema)`
-  - `class CustomBacktestAnalyticsResponse(BaseSchema)`
+  - `class StrategyAiDraftResponse(ResponseSchema)`
+  - `class CustomBacktestAnalyticsResponse(ResponseSchema)`
   - `class BenchmarkApplyWinnerRequest(BaseSchema)`
 
 #### `market.py`
 - **Path**: [`src/monika/interfaces/dashboard/schemas/market.py`](src/monika/interfaces/dashboard/schemas/market.py)
 - **Classes**:
   - `class ChartConfigSaveRequest(BaseModel)`: Request payload for saving global or per-symbol chart workspace configuration.
-  - `class TechnicalIndicatorsResponse(BaseSchema)`
-  - `class OrderBlockItem(BaseSchema)`
-  - `class StructureBreakItem(BaseSchema)`
-  - `class FVGItem(BaseSchema)`
-  - `class TimesFMQuantiles(BaseSchema)`
-  - `class TimesFMConeItem(BaseSchema)`
-  - `class LiquidityZoneItem(BaseSchema)`
-  - `class VolumeProfileLevels(BaseSchema)`
-  - `class ChartStructurePayload(BaseSchema)`
-  - `class MarketStructureResponse(BaseSchema)`
-  - `class OhlcvCandleItem(BaseSchema)`
-  - `class MarketCandlesResponse(BaseSchema)`
-  - `class ChartConfigBundleResponse(BaseSchema)`
-  - `class ChartConfigSaveResponse(BaseSchema)`
-  - `class ChartConfigDeleteResponse(BaseSchema)`
-  - `class ChartWorkspaceResponse(BaseSchema)`
-  - `class CalendarEventItem(BaseSchema)`
-  - `class ClassifiedNewsItem(BaseSchema)`
-  - `class AggregatedSentimentResponse(BaseSchema)`
-  - `class COTReportItem(BaseSchema)`
-  - `class FedWatchResponse(BaseSchema)`
-  - `class YieldsResponse(BaseSchema)`
-  - `class FearGreedResponse(BaseSchema)`
-  - `class SentimentCompositeResponse(BaseSchema)`
-  - `class NewsFeedItem(BaseSchema)`
-  - `class NewsFeedResponse(BaseSchema)`
-  - `class NewsFetchFullResponse(BaseSchema)`
-  - `class TwitterFeedItem(BaseSchema)`
-  - `class TwitterSessionHealth(BaseSchema)`
-  - `class TwitterFeedResponse(BaseSchema)`
-  - `class ChartDrawingItem(BaseSchema)`
-  - `class ChartDrawingListResponse(BaseSchema)`
-  - `class ChartDrawingMutationResponse(BaseSchema)`
-  - `class CustomIndicatorItem(BaseSchema)`
-  - `class CustomIndicatorListResponse(BaseSchema)`
+  - `class TechnicalIndicatorsResponse(ResponseSchema)`
+  - `class OrderBlockItem(ResponseSchema)`
+  - `class StructureBreakItem(ResponseSchema)`
+  - `class FVGItem(ResponseSchema)`
+  - `class TimesFMQuantiles(ResponseSchema)`
+  - `class TimesFMConeItem(ResponseSchema)`
+  - `class LiquidityZoneItem(ResponseSchema)`
+  - `class VolumeProfileLevels(ResponseSchema)`
+  - `class ChartStructurePayload(ResponseSchema)`
+  - `class MarketStructureResponse(ResponseSchema)`
+  - `class OhlcvCandleItem(ResponseSchema)`
+  - `class MarketCandlesResponse(ResponseSchema)`
+  - `class ChartConfigBundleResponse(ResponseSchema)`
+  - `class ChartConfigSaveResponse(ResponseSchema)`
+  - `class ChartConfigDeleteResponse(ResponseSchema)`
+  - `class ChartWorkspaceResponse(ResponseSchema)`
+  - `class CalendarEventItem(ResponseSchema)`
+  - `class ClassifiedNewsItem(ResponseSchema)`
+  - `class AggregatedSentimentResponse(ResponseSchema)`
+  - `class COTReportItem(ResponseSchema)`
+  - `class FedWatchResponse(ResponseSchema)`
+  - `class YieldsResponse(ResponseSchema)`
+  - `class FearGreedResponse(ResponseSchema)`
+  - `class SentimentCompositeResponse(ResponseSchema)`
+  - `class NewsFeedItem(ResponseSchema)`
+  - `class NewsFeedResponse(ResponseSchema)`
+  - `class NewsFetchFullResponse(ResponseSchema)`
+  - `class TwitterFeedItem(ResponseSchema)`
+  - `class TwitterSessionHealth(ResponseSchema)`
+  - `class TwitterFeedResponse(ResponseSchema)`
+  - `class ChartDrawingItem(ResponseSchema)`
+  - `class ChartDrawingListResponse(ResponseSchema)`
+  - `class ChartDrawingMutationResponse(ResponseSchema)`
+  - `class CustomIndicatorItem(ResponseSchema)`
+  - `class CustomIndicatorListResponse(ResponseSchema)`
   - `class CustomIndicatorUpsertRequest(BaseSchema)`
-  - `class CustomIndicatorMutationResponse(BaseSchema)`
-  - `class CustomIndicatorDeleteResponse(BaseSchema)`
+  - `class CustomIndicatorMutationResponse(ResponseSchema)`
+  - `class CustomIndicatorDeleteResponse(ResponseSchema)`
   - `class CustomIndicatorValidateRequest(BaseSchema)`
-  - `class CustomIndicatorValidateResponse(BaseSchema)`
-  - `class CustomIndicatorExportMql5Response(BaseSchema)`
+  - `class CustomIndicatorValidateResponse(ResponseSchema)`
+  - `class CustomIndicatorExportMql5Response(ResponseSchema)`
 
 #### `memory.py`
 - **Path**: [`src/monika/interfaces/dashboard/schemas/memory.py`](src/monika/interfaces/dashboard/schemas/memory.py)
 - **Classes**:
-  - `class DecisionReflectionItem(BaseSchema)`
-  - `class CandidateLessonItem(BaseSchema)`
-  - `class PlaybookRuleItem(BaseSchema)`
-  - `class MemorySearchResponse(BaseSchema)`
-  - `class PlaybookHistoryEntry(BaseSchema)`
-  - `class PlaybookRollbackResponse(BaseSchema)`
-  - `class AgentMemoryItem(BaseSchema)`
-  - `class AgentMemoriesResponse(BaseSchema)`
+  - `class DecisionReflectionItem(ResponseSchema)`
+  - `class CandidateLessonItem(ResponseSchema)`
+  - `class PlaybookRuleItem(ResponseSchema)`
+  - `class MemorySearchResponse(ResponseSchema)`
+  - `class PlaybookHistoryEntry(ResponseSchema)`
+  - `class PlaybookRollbackResponse(ResponseSchema)`
+  - `class AgentMemoryItem(ResponseSchema)`
+  - `class AgentMemoriesResponse(ResponseSchema)`
   - `class AgentMemoryUpsertRequest(BaseSchema)`
   - `class AgentMemoryUpdateRequest(BaseSchema)`
-  - `class AgentMemoryMutationResponse(BaseSchema)`
-  - `class CoreMemoryDocument(BaseSchema)`
-  - `class MarketChronicleLayerItem(BaseSchema)`
-  - `class CoreMemoryLayersResponse(BaseSchema)`
+  - `class AgentMemoryMutationResponse(ResponseSchema)`
+  - `class CoreMemoryDocument(ResponseSchema)`
+  - `class MarketChronicleLayerItem(ResponseSchema)`
+  - `class CoreMemoryLayersResponse(ResponseSchema)`
 
 #### `missions.py`
 - **Path**: [`src/monika/interfaces/dashboard/schemas/missions.py`](src/monika/interfaces/dashboard/schemas/missions.py)
@@ -21824,145 +21834,146 @@
   - `class MissionSteerRequest(BaseSchema)`
   - `class MissionExtendRequest(BaseSchema)`
   - `class MissionApprovalActionRequest(BaseSchema)`
-  - `class MissionListResponse(BaseSchema)`
-  - `class MissionDetailResponse(BaseSchema)`
-  - `class MissionActionResponse(BaseSchema)`
-  - `class MissionSteerResponse(BaseSchema)`
-  - `class MissionApprovalActionResponse(BaseSchema)`
-  - `class MissionDeliverablesResponse(BaseSchema)`
+  - `class MissionListResponse(ResponseSchema)`
+  - `class MissionDetailResponse(ResponseSchema)`
+  - `class MissionActionResponse(ResponseSchema)`
+  - `class MissionSteerResponse(ResponseSchema)`
+  - `class MissionApprovalActionResponse(ResponseSchema)`
+  - `class MissionDeliverablesResponse(ResponseSchema)`
 
 #### `observability.py`
 - **Path**: [`src/monika/interfaces/dashboard/schemas/observability.py`](src/monika/interfaces/dashboard/schemas/observability.py)
 - **Classes**:
-  - `class TracesResponse(BaseSchema)`
-  - `class TraceTreeResponse(BaseSchema)`
-  - `class TraceSearchResponse(BaseSchema)`
-  - `class SlowLlmSpanItem(BaseSchema)`
-  - `class SlowLlmResponse(BaseSchema)`
-  - `class GraphNodeTokens(BaseSchema)`
-  - `class GraphNodeItem(BaseSchema)`
-  - `class GraphEdgeItem(BaseSchema)`
-  - `class GraphCycleItem(BaseSchema)`
-  - `class GraphStateResponse(BaseSchema)`
-  - `class CycleTraceSummaryResponse(BaseSchema)`
-  - `class PlaybookTreeResponse(BaseSchema)`
-  - `class PromptCacheMetricsResponse(BaseSchema)`
-  - `class ToolLatenciesResponse(BaseSchema)`
-  - `class TrajectoriesResponse(BaseSchema)`
-  - `class CycleLineageResponse(BaseSchema)`
-  - `class OperatorFeedbackSubmitResponse(BaseSchema)`
-  - `class OperatorFeedbackListResponse(BaseSchema)`
-  - `class DecisionQualityTelemetryResponse(BaseSchema)`
-  - `class TokenSummaryResponse(BaseSchema)`
-  - `class ContextTrackerResponse(BaseSchema)`
-  - `class TokenRolesResponse(BaseSchema)`
-  - `class TokenSubsystemsResponse(BaseSchema)`
-  - `class TokenSymbolsResponse(BaseSchema)`
-  - `class TokenRecentResponse(BaseSchema)`
-  - `class TokenCyclesResponse(BaseSchema)`
-  - `class TokenPerTurnCostResponse(BaseSchema)`
+  - `class TracesResponse(ResponseSchema)`
+  - `class TraceTreeResponse(ResponseSchema)`
+  - `class TraceSearchResponse(ResponseSchema)`
+  - `class SlowLlmSpanItem(ResponseSchema)`
+  - `class SlowLlmResponse(ResponseSchema)`
+  - `class GraphNodeTokens(ResponseSchema)`
+  - `class GraphNodeItem(ResponseSchema)`
+  - `class GraphEdgeItem(ResponseSchema)`
+  - `class GraphCycleItem(ResponseSchema)`
+  - `class GraphStateResponse(ResponseSchema)`
+  - `class CycleTraceSummaryResponse(ResponseSchema)`
+  - `class PlaybookTreeResponse(ResponseSchema)`
+  - `class PromptCacheMetricsResponse(ResponseSchema)`
+  - `class ToolLatenciesResponse(ResponseSchema)`
+  - `class TrajectoriesResponse(ResponseSchema)`
+  - `class CycleLineageResponse(ResponseSchema)`
+  - `class OperatorFeedbackSubmitResponse(ResponseSchema)`
+  - `class OperatorFeedbackListResponse(ResponseSchema)`
+  - `class DecisionQualityTelemetryResponse(ResponseSchema)`
+  - `class TokenSummaryResponse(ResponseSchema)`
+  - `class ContextTrackerResponse(ResponseSchema)`
+  - `class TokenRolesResponse(ResponseSchema)`
+  - `class TokenSubsystemsResponse(ResponseSchema)`
+  - `class TokenSymbolsResponse(ResponseSchema)`
+  - `class TokenRecentResponse(ResponseSchema)`
+  - `class TokenCyclesResponse(ResponseSchema)`
+  - `class TokenPerTurnCostResponse(ResponseSchema)`
 
 #### `risk.py`
 - **Path**: [`src/monika/interfaces/dashboard/schemas/risk.py`](src/monika/interfaces/dashboard/schemas/risk.py)
 - **Classes**:
-  - `class RiskStateResponse(BaseSchema)`
-  - `class RiskScorecardResponse(BaseSchema)`
-  - `class CorrelationMatrixResponse(BaseSchema)`
-  - `class RiskOverrideResponse(BaseSchema)`
+  - `class RiskStateResponse(ResponseSchema)`
+  - `class RiskScorecardResponse(ResponseSchema)`
+  - `class CorrelationMatrixResponse(ResponseSchema)`
+  - `class RiskOverrideResponse(ResponseSchema)`
 
 #### `settings_vault.py`
 - **Path**: [`src/monika/interfaces/dashboard/schemas/settings_vault.py`](src/monika/interfaces/dashboard/schemas/settings_vault.py)
 - **Classes**:
   - `class ModelTestRequest(BaseSchema)`
-  - `class ModelTestResponse(BaseSchema)`
-  - `class CostBucketLimitsItem(BaseSchema)`
-  - `class ProviderRateLimitItem(BaseSchema)`
-  - `class BudgetAndLimitsResponse(BaseSchema)`
+  - `class ModelTestResponse(ResponseSchema)`
+  - `class CostBucketLimitsItem(ResponseSchema)`
+  - `class ProviderRateLimitItem(ResponseSchema)`
+  - `class BudgetAndLimitsResponse(ResponseSchema)`
   - `class BudgetAndLimitsUpdateRequest(BaseSchema)`
   - `class BudgetClearPauseRequest(BaseSchema)`
   - `class McpClientServerUpsertRequest(BaseSchema)`
-  - `class McpClientServerItem(BaseSchema)`
-  - `class McpClientsListResponse(BaseSchema)`
-  - `class McpClientMutationResponse(BaseSchema)`
-  - `class McpClientTestResponse(BaseSchema)`
-  - `class CredentialEnvItem(BaseSchema)`
-  - `class CredentialEnvListResponse(BaseSchema)`
+  - `class McpClientServerItem(ResponseSchema)`
+  - `class McpClientsListResponse(ResponseSchema)`
+  - `class McpClientMutationResponse(ResponseSchema)`
+  - `class McpClientTestResponse(ResponseSchema)`
+  - `class CredentialEnvItem(ResponseSchema)`
+  - `class CredentialEnvListResponse(ResponseSchema)`
   - `class CredentialEnvUpdateRequest(BaseSchema)`
-  - `class CredentialEnvMutationResponse(BaseSchema)`
-  - `class CookieSessionItem(BaseSchema)`
-  - `class CookieSessionsListResponse(BaseSchema)`
+  - `class CredentialEnvMutationResponse(ResponseSchema)`
+  - `class CookieSessionItem(ResponseSchema)`
+  - `class CookieSessionsListResponse(ResponseSchema)`
   - `class CookieSessionUploadRequest(BaseSchema)`
-  - `class CookieSessionActionResponse(BaseSchema)`
-  - `class CookieSessionTestResponse(BaseSchema)`
+  - `class CookieSessionActionResponse(ResponseSchema)`
+  - `class CookieSessionTestResponse(ResponseSchema)`
 
 #### `system.py`
 - **Path**: [`src/monika/interfaces/dashboard/schemas/system.py`](src/monika/interfaces/dashboard/schemas/system.py)
 - **Classes**:
   - `class BaseSchema(BaseModel)`: Base schema with fail-closed explicit fields and camel/snake population.
-  - `class PingResponse(BaseSchema)`
-  - `class ActionStatusResponse(BaseSchema)`
-  - `class AuthRoleResponse(BaseSchema)`
+  - `class ResponseSchema(BaseSchema)`: Defensive response schema for API outputs.
+  - `class PingResponse(ResponseSchema)`
+  - `class ActionStatusResponse(ResponseSchema)`
+  - `class AuthRoleResponse(ResponseSchema)`
   - `class SafeModeRequest(BaseSchema)`
   - `class ElevateRoleRequest(BaseSchema)`
-  - `class LocalSessionResponse(BaseSchema)`
-  - `class HealthDiagnostics(BaseSchema)`
-  - `class LLMQuotaSlot(BaseSchema)`
-  - `class LLMQuotaPoolSummary(BaseSchema)`
-  - `class DataFreshnessSummary(BaseSchema)`
-  - `class HealthStatusResponse(BaseSchema)`
-  - `class LLMQuotaResponse(BaseSchema)`
-  - `class AntigravityProfileStatusItem(BaseSchema)`
-  - `class AntigravityProfilesResponse(BaseSchema)`
-  - `class SystemLogLineItem(BaseSchema)`
-  - `class SystemLogsResponse(BaseSchema)`
-  - `class VixDataPoint(BaseSchema)`
-  - `class BriefStructuredPayload(BaseSchema)`
-  - `class BriefItem(BaseSchema)`
-  - `class BriefResponse(BaseSchema)`
-  - `class BriefHistoryResponse(BaseSchema)`
-  - `class BriefRefreshResponse(BaseSchema)`
-  - `class WsTicketResponse(BaseSchema)`
-  - `class ConversationSessionItem(BaseSchema)`
+  - `class LocalSessionResponse(ResponseSchema)`
+  - `class HealthDiagnostics(ResponseSchema)`
+  - `class LLMQuotaSlot(ResponseSchema)`
+  - `class LLMQuotaPoolSummary(ResponseSchema)`
+  - `class DataFreshnessSummary(ResponseSchema)`
+  - `class HealthStatusResponse(ResponseSchema)`
+  - `class LLMQuotaResponse(ResponseSchema)`
+  - `class AntigravityProfileStatusItem(ResponseSchema)`
+  - `class AntigravityProfilesResponse(ResponseSchema)`
+  - `class SystemLogLineItem(ResponseSchema)`
+  - `class SystemLogsResponse(ResponseSchema)`
+  - `class VixDataPoint(ResponseSchema)`
+  - `class BriefStructuredPayload(ResponseSchema)`
+  - `class BriefItem(ResponseSchema)`
+  - `class BriefResponse(ResponseSchema)`
+  - `class BriefHistoryResponse(ResponseSchema)`
+  - `class BriefRefreshResponse(ResponseSchema)`
+  - `class WsTicketResponse(ResponseSchema)`
+  - `class ConversationSessionItem(ResponseSchema)`
   - `class SessionRenameRequest(BaseSchema)`
-  - `class SessionMutationResponse(BaseSchema)`
-  - `class ConversationMessageItem(BaseSchema)`
-  - `class UploadRefResponse(BaseSchema)`
-  - `class McpToolsResponse(BaseSchema)`
-  - `class McpMessageResponse(BaseSchema)`
-  - `class SetupSubmitResponse(BaseSchema)`
+  - `class SessionMutationResponse(ResponseSchema)`
+  - `class ConversationMessageItem(ResponseSchema)`
+  - `class UploadRefResponse(ResponseSchema)`
+  - `class McpToolsResponse(ResponseSchema)`
+  - `class McpMessageResponse(ResponseSchema)`
+  - `class SetupSubmitResponse(ResponseSchema)`
 
 #### `trading.py`
 - **Path**: [`src/monika/interfaces/dashboard/schemas/trading.py`](src/monika/interfaces/dashboard/schemas/trading.py)
 - **Classes**:
-  - `class OverviewResponse(BaseSchema)`
-  - `class PositionItem(BaseSchema)`
-  - `class OrderLogItem(BaseSchema)`
-  - `class ManualOrderPreviewResponse(BaseSchema)`
-  - `class ManualOrderSubmitResponse(BaseSchema)`
-  - `class PaperTradingStatsResponse(BaseSchema)`
-  - `class ActivityLogItem(BaseSchema)`
-  - `class FactorAnalysisResponse(BaseSchema)`
-  - `class EdgeMetricsResponse(BaseSchema)`
-  - `class AnalysisQualityRealtimeResponse(BaseSchema)`
-  - `class SSVPHealthResponse(BaseSchema)`
-  - `class AnalysisItem(BaseSchema)`
-  - `class DecisionDistributionSymbolStats(BaseSchema)`
-  - `class DecisionDossierResponse(BaseSchema)`
-  - `class DebateOutcomeItem(BaseSchema)`
-  - `class DebateOutcomesResponse(BaseSchema)`
-  - `class MT5SignalItem(BaseSchema)`
-  - `class MT5SignalsResponse(BaseSchema)`
-  - `class TradeTriggerItem(BaseSchema)`
-  - `class TradeTriggersResponse(BaseSchema)`
-  - `class TradingActionResponse(BaseSchema)`
-  - `class UnifiedSignalItem(BaseSchema)`
-  - `class UnifiedSignalsSummary(BaseSchema)`
-  - `class UnifiedSignalsResponse(BaseSchema)`
-  - `class PendingOrderItem(BaseSchema)`
-  - `class PendingOrdersResponse(BaseSchema)`
-  - `class PendingOrderMutationResponse(BaseSchema)`
-  - `class TradeHistoryItem(BaseSchema)`
-  - `class TradeHistoryResponse(BaseSchema)`
+  - `class OverviewResponse(ResponseSchema)`
+  - `class PositionItem(ResponseSchema)`
+  - `class OrderLogItem(ResponseSchema)`
+  - `class ManualOrderPreviewResponse(ResponseSchema)`
+  - `class ManualOrderSubmitResponse(ResponseSchema)`
+  - `class PaperTradingStatsResponse(ResponseSchema)`
+  - `class ActivityLogItem(ResponseSchema)`
+  - `class FactorAnalysisResponse(ResponseSchema)`
+  - `class EdgeMetricsResponse(ResponseSchema)`
+  - `class AnalysisQualityRealtimeResponse(ResponseSchema)`
+  - `class SSVPHealthResponse(ResponseSchema)`
+  - `class AnalysisItem(ResponseSchema)`
+  - `class DecisionDistributionSymbolStats(ResponseSchema)`
+  - `class DecisionDossierResponse(ResponseSchema)`
+  - `class DebateOutcomeItem(ResponseSchema)`
+  - `class DebateOutcomesResponse(ResponseSchema)`
+  - `class MT5SignalItem(ResponseSchema)`
+  - `class MT5SignalsResponse(ResponseSchema)`
+  - `class TradeTriggerItem(ResponseSchema)`
+  - `class TradeTriggersResponse(ResponseSchema)`
+  - `class TradingActionResponse(ResponseSchema)`
+  - `class UnifiedSignalItem(ResponseSchema)`
+  - `class UnifiedSignalsSummary(ResponseSchema)`
+  - `class UnifiedSignalsResponse(ResponseSchema)`
+  - `class PendingOrderItem(ResponseSchema)`
+  - `class PendingOrdersResponse(ResponseSchema)`
+  - `class PendingOrderMutationResponse(ResponseSchema)`
+  - `class TradeHistoryItem(ResponseSchema)`
+  - `class TradeHistoryResponse(ResponseSchema)`
 
 ### Folder: `src/monika/interfaces/gateway` <a id="folder-srcmonikainterfacesgateway"></a>
 
