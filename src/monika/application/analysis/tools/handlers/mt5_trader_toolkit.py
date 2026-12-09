@@ -572,7 +572,6 @@ class ScanWatchlistSetupsHandler(ToolHandler):
         return await handle_scan_watchlist_setups(args, session=session, **kwargs)
 
 
-@register_tool("schedule_pre_news_shield", category="MT5_TOOLKIT", parallel_safe=False)
 class SchedulePreNewsShieldHandler(ToolHandler):
     name, category, parallel_safe = "schedule_pre_news_shield", "MT5_TOOLKIT", False
 

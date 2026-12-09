@@ -351,25 +351,36 @@ async def check_tool_handlers(checker: Any) -> Tuple[bool, List[str]]:
                 dh = getattr(executor, attr, None)
                 if dh is not None and hasattr(dh, tool_name):
                     return True
-            def_entry = default_tool_registry.get(tool_name)
-            if def_entry is not None and not getattr(
-                getattr(def_entry, "handler", None), "_is_unbound_schema_handler", False
-            ):
-                return True
-            if default_tool_registry.resolve_name(tool_name) != tool_name:
-                return True
             try:
                 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
                 u_entry = unified_tool_registry._tools.get(tool_name)
-                if u_entry is not None and not getattr(
-                    getattr(u_entry, "handler", None), "_is_unbound_schema_handler", False
-                ):
-                    return True
+                if u_entry is not None:
+                    return not getattr(getattr(u_entry, "handler", None), "_is_unbound_schema_handler", False)
                 if tool_name in unified_tool_registry._aliases:
                     return True
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
+
+            def_entry = default_tool_registry.get(tool_name)
+            if def_entry is not None:
+                if getattr(getattr(def_entry, "handler", None), "_is_unbound_schema_handler", False):
+                    return False
+                in_dtr = (
+                    tool_name in default_tool_registry._tools
+                    or tool_name in default_tool_registry._handlers
+                    or tool_name in default_tool_registry._handler_classes
+                )
+                if in_dtr:
+                    from monika.application.analysis.tools.unified_registry import unified_tool_registry
+
+                    u_bridged = unified_tool_registry.get_tool(tool_name)
+                    return u_bridged is not None and not getattr(
+                        getattr(u_bridged, "handler", None), "_is_unbound_schema_handler", False
+                    )
+                return True
+            if default_tool_registry.resolve_name(tool_name) != tool_name:
+                return True
             return False
 
         missing_handlers = [t["name"] for t in ALL_TOOLS if not _resolves(t["name"])]

@@ -97,8 +97,41 @@ def _is_high_impact_event(ev: dict[str, Any]) -> bool:
 async def handle_schedule_pre_news_shield(
     args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs: Any
 ) -> dict:
-    """Schedule pre_news_shield triggers lead_minutes before upcoming high-impact events."""
+    """Schedule pre_news_shield DB triggers or build blackout schedules from explicit event lists."""
     effective_session = session or getattr(executor, "session", None)
+    if isinstance(args, dict) and "events" in args:
+        from monika.application.analysis.tools.handlers.mt5_trader_toolkit import (
+            handle_schedule_pre_news_shield as _build_shield_windows,
+        )
+
+        res = await _build_shield_windows(args, session=effective_session, **kwargs)
+        if res.get("status") == "success" and effective_session:
+            raw_windows = res.get("windows")
+            windows_list = raw_windows if isinstance(raw_windows, list) else []
+            persisted: list[dict[str, Any]] = []
+            for win in windows_list:
+                if not isinstance(win, dict):
+                    continue
+                cond = {
+                    "pre_news_shield": True,
+                    "is_user_alert": True,
+                    "symbol": ",".join(win.get("affected_symbols") or []) or str(win.get("currency") or "USD"),
+                    "event_title": str(win.get("title") or "High Impact News"),
+                    "event_time": str(win.get("event_utc") or ""),
+                    "lead_minutes": max(1, int(float(args.get("minutes_before") or 30))),
+                    "action_mode": str(win.get("action_mode") or "block_new_entries"),
+                }
+                trigger: Any = await _store().create_price_alert_trigger(
+                    tx=effective_session,
+                    condition_json=json.dumps(cond),
+                    created_at=clock.now(),
+                )
+                if hasattr(trigger, "trigger_type"):
+                    trigger.trigger_type = "pre_news_shield"
+                persisted.append({"trigger_id": trigger.id, "event_title": cond["event_title"]})
+            res["persisted_triggers"] = persisted
+        return res
+
     if not effective_session:
         return {"status": "no_session"}
 

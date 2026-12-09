@@ -82,7 +82,10 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
         return await executor._tool_todo_write(tool_input)
 
     if normalized_name == "search_tools":
-        from monika.application.analysis.tools.domain.tool_search_tools import get_non_admin_blocked_tools
+        from monika.application.analysis.tools.domain.tool_search_tools import (
+            get_non_admin_blocked_tools,
+            is_tool_blocked_for_non_admin,
+        )
         from monika.application.analysis.tools.tool_registry import default_registry
 
         query = tool_input.get("query", "") if isinstance(tool_input, dict) else str(tool_input)
@@ -91,13 +94,18 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
         raw_matches = default_registry.search_tools(query, limit=max(limit * 3, 15) if is_non_admin else limit)
         if is_non_admin:
             blocked = get_non_admin_blocked_tools()
-            matches = [m for m in raw_matches if str(m.get("name") or "") not in blocked][:limit]
+            matches = [m for m in raw_matches if not is_tool_blocked_for_non_admin(str(m.get("name") or ""), blocked)][
+                :limit
+            ]
         else:
             matches = raw_matches[:limit]
         return {"status": "success", "query": query, "matches": matches}
 
     if normalized_name == "describe_tool":
-        from monika.application.analysis.tools.domain.tool_search_tools import get_non_admin_blocked_tools
+        from monika.application.analysis.tools.domain.tool_search_tools import (
+            get_non_admin_blocked_tools,
+            is_tool_blocked_for_non_admin,
+        )
         from monika.application.analysis.tools.tool_registry import default_registry
         from monika.application.analysis.tools.unified_registry import unified_tool_registry
         from monika.core.security.tool_classification import normalize_tool_category
@@ -106,7 +114,9 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
         canonical = unified_tool_registry.resolve_name(name_to_desc)
         if getattr(executor, "is_admin", None) is False:
             blocked = get_non_admin_blocked_tools()
-            if canonical in blocked or name_to_desc in blocked:
+            if is_tool_blocked_for_non_admin(canonical, blocked) or is_tool_blocked_for_non_admin(
+                name_to_desc, blocked
+            ):
                 return {
                     "status": "blocked_by_rbac",
                     "activated": False,
@@ -138,14 +148,17 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
         }
 
     if normalized_name == "load_tool_category":
-        from monika.application.analysis.tools.domain.tool_search_tools import get_non_admin_blocked_tools
+        from monika.application.analysis.tools.domain.tool_search_tools import (
+            get_non_admin_blocked_tools,
+            is_tool_blocked_for_non_admin,
+        )
         from monika.application.analysis.tools.tool_registry import default_registry
 
         category = tool_input.get("category", "") if isinstance(tool_input, dict) else str(tool_input)
         schemas = default_registry.load_category(category)
         if getattr(executor, "is_admin", None) is False:
             blocked = get_non_admin_blocked_tools()
-            schemas = [s for s in schemas if str(s.get("name") or "") not in blocked]
+            schemas = [s for s in schemas if not is_tool_blocked_for_non_admin(str(s.get("name") or ""), blocked)]
             if not schemas:
                 return {
                     "status": "error",

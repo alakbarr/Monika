@@ -149,6 +149,21 @@ AUTONOMOUS_CRON_BLOCKED_TOOLS: FrozenSet[str] = frozenset(
         "monika_api",
         "create_indicator_alert",
         "schedule_event_rule",
+        "schedule_pre_news_shield",
+        "start_autonomous_mission",
+        "steer_mission",
+        "pause_mission",
+        "resume_mission",
+        "extend_mission_budget",
+        "cancel_mission",
+        "create_or_update_custom_strategy",
+        "create_custom_strategy_profile",
+        "propose_activate_strategy_profile",
+        "rollback_strategy_profile",
+        "audit_candidate_on_sealed_holdout",
+        "sync_historical_data_for_backtest",
+        "run_custom_strategy_backtest",
+        "manage_custom_indicator",
     }
 )
 
@@ -285,6 +300,21 @@ _EXTERNAL_MCP_HARD_DENY_EXACT: FrozenSet[str] = frozenset(
         "delegate_tool",
         "delegate_task",
         "spawn_subagent",
+        "schedule_pre_news_shield",
+        "start_autonomous_mission",
+        "steer_mission",
+        "pause_mission",
+        "resume_mission",
+        "extend_mission_budget",
+        "cancel_mission",
+        "create_or_update_custom_strategy",
+        "create_custom_strategy_profile",
+        "propose_activate_strategy_profile",
+        "rollback_strategy_profile",
+        "audit_candidate_on_sealed_holdout",
+        "sync_historical_data_for_backtest",
+        "run_custom_strategy_backtest",
+        "manage_custom_indicator",
     }
 )
 
@@ -311,10 +341,13 @@ _PURE_COMPUTE_TOOL_NAMES: FrozenSet[str] = frozenset(
     {
         "calculate_position_size",
         "calculate_margin",
+        "calculate_confluence",
         "simulate_price_shock",
         "run_strategy_backtest",
         "run_monte_carlo_simulation",
         "evaluate_custom_indicator",
+        "evaluate_prop_firm_readiness",
+        "evaluate_strategy_portfolio",
         "run_walk_forward_analysis",
         "run_parameter_plateau_optimization",
         "run_trade_counterfactual",
@@ -378,6 +411,9 @@ def resolve_tool_capability(
     if clean == "computer_use" or ("screenshot" in clean and not clean.startswith("capture_")):
         return ToolCapability.CUA_INPUT
 
+    if clean in _PURE_COMPUTE_TOOL_NAMES:
+        return ToolCapability.PURE_COMPUTE
+
     canon_cat = normalize_tool_category(category or "", tool_name=clean)
 
     if canon_cat == ToolCategory.EXECUTION.value and not clean.startswith(_READ_TOOL_PREFIXES):
@@ -423,9 +459,9 @@ def resolve_tool_capability(
     ):
         return ToolCapability.WORKSPACE_WRITE
 
-    if clean in _PURE_COMPUTE_TOOL_NAMES or any(
+    if any(
         tok in clean for tok in ("calculate", "simulate", "compute", "counterfactual", "replay")
-    ):
+    ) and not is_mutating_mcp_tool(clean):
         return ToolCapability.PURE_COMPUTE
 
     if (
@@ -440,6 +476,9 @@ def resolve_tool_capability(
             "run_system_doctor_check",
             "capture_terminal_screenshot",
             "get_active_triggers",
+            "audit_mt5_execution_quality",
+            "run_behavioral_discipline_audit",
+            "scan_watchlist_setups",
         }
         or clean.startswith(_READ_TOOL_PREFIXES)
         or "probe" in clean

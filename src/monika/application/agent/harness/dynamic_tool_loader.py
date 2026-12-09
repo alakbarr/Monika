@@ -67,8 +67,12 @@ class DynamicToolLoader:
             entry = unified_tool_registry.get_tool(canon_name or t_clean)
             if entry is not None and entry.category:
                 return normalize_tool_category(entry.category, tool_name=entry.name)
+            if t_clean.lower().startswith("mcp_") or (canon_name and canon_name.lower().startswith("mcp_")):
+                return "MCP"
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
+        if t_clean.lower().startswith("mcp_"):
+            return "MCP"
         try:
             from monika.application.analysis.tools.tool_registry import ProgressiveToolRegistry
 

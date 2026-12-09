@@ -10509,6 +10509,7 @@
     - `update(task_id: int, status: str) -> Optional[TodoItem]`
     - `clear_completed() -> int`
 - **Top-Level Functions**:
+  - `async handle_todo_write(payload: Dict[str, Any], executor: Optional[Any], context: Optional[Any]) -> Dict[str, Any]`: Record and update multi-step task planning checklist.
   - `async handle_manage_todo(params: TodoActionInput, context: Optional[Any]) -> Dict[str, Any]`: Manages the agent's active plan checklist and task statuses.
 
 #### `tool_search_tools.py` - *Progressive Tool Search & Schema Materialization Domain Tools.*
@@ -10521,6 +10522,7 @@
 - **Top-Level Functions**:
   - `get_tool_search_engine() -> ToolSearchEngine`: Return the global ToolSearchEngine singleton, synced with unified_tool_registry.
   - `get_non_admin_blocked_tools() -> frozenset[str]`: Return the canonical set of admin-only tool names hidden from non-admin users.
+  - `is_tool_blocked_for_non_admin(tool_name: str, blocked: Optional[frozenset[str]]) -> bool`: Return True if tool requires administrator privileges (dangerous dev/admin or mutating MCP).
   - `async handle_tool_search(params: ToolSearchInput, context: Optional[Any]) -> str`: Search for relevant tools without loading their complete JSON schemas.
   - `async handle_describe_tool(params: DescribeToolInput, context: Optional[Any]) -> str`: Retrieve full schema and parameter specification for a tool, activating it in the session.
   - `async handle_load_tool_category(params: LoadToolCategoryInput, context: Optional[Any]) -> str`: Mount all tools in a specific category pack into active session context.
@@ -11351,7 +11353,7 @@
     - `async execute(args: Dict[str, Any], session: Any, executor: Optional[Any]) -> Any`
 - **Top-Level Functions**:
   - `async handle_create_price_alert_impl(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Create a 7-day (configurable 1-720h) price or indicator alert.
-  - `async handle_schedule_pre_news_shield(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Schedule pre_news_shield triggers lead_minutes before upcoming high-impact events.
+  - `async handle_schedule_pre_news_shield(args: dict, session: Optional[Any], executor: Optional[Any]) -> dict`: Schedule pre_news_shield DB triggers or build blackout schedules from explicit event lists.
 
 #### `base.py` - *Base typing and session helpers for Trade Intel handlers.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/trade_intel/base.py`](src/monika/application/analysis/tools/handlers/trade_intel/base.py)

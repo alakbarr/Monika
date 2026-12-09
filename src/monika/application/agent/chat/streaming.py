@@ -54,6 +54,13 @@ class StreamingComponent(_ChatAgentBase):
         listener = self.tool_event_listener
 
         async def _wrapped_exec(tool_name: str, tool_input: dict) -> Any:
+            raw_tool_name = tool_name
+            from monika.application.analysis.tools.unified_registry import unified_tool_registry
+
+            resolved_name = unified_tool_registry.resolve_name(tool_name)
+            if resolved_name:
+                tool_name = resolved_name
+
             # Safety Fortress Gate: MCP tools that can mutate external state require approval.
             if is_mutating_mcp_tool(tool_name):
                 pending = self._create_pending_action(
@@ -350,13 +357,13 @@ class StreamingComponent(_ChatAgentBase):
 
             if listener:
                 try:
-                    cb = listener("start", {"tool": tool_name, "input": tool_input})
+                    cb = listener("start", {"tool": raw_tool_name, "input": tool_input})
                     if asyncio.iscoroutine(cb):
                         await cb
                 except Exception as e:
                     logger.debug(f"[ChatAgent] Error in tool listener start: {e}")
 
-            res = await orig_exec(tool_name, tool_input)
+            res = await orig_exec(raw_tool_name, tool_input)
 
             if (
                 tool_name in ("memory", "user_memory", "curated_memory")
@@ -386,7 +393,7 @@ class StreamingComponent(_ChatAgentBase):
                     summary = str(res)
                     if len(summary) > 120:
                         summary = summary[:120] + "..."
-                    cb = listener("result", {"tool": tool_name, "summary": summary, "result": res})
+                    cb = listener("result", {"tool": raw_tool_name, "summary": summary, "result": res})
                     if asyncio.iscoroutine(cb):
                         await cb
                 except Exception as e:

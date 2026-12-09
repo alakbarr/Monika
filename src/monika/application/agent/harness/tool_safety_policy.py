@@ -243,8 +243,75 @@ class ToolSafetyPolicy:
         surface_messages: Optional[List[Dict[str, Any]]] = None,
     ) -> Optional[ToolCallOutcome]:
         """Enforce RoleCapabilityProfile, broker-write policy, hardline terminal blocklist, path safety, and HITL."""
+        from monika.application.analysis.tools.unified_registry import unified_tool_registry
+
+        raw_tool_name = tool_name
+        resolved_tool_name = unified_tool_registry.resolve_name(tool_name)
+        if resolved_tool_name:
+            tool_name = resolved_tool_name
+
+        def _blk(payload: Dict[str, Any], error_code: str) -> ToolCallOutcome:
+            return _blocked_outcome(call_id, raw_tool_name, payload, error_code)
+
         effective_guard_ctx: Dict[str, Any] = dict(guard_context or {})
         t_lower = (tool_name or "").strip().lower()
+        if t_lower == "invoke_deferred_tool":
+            args_map = arguments if isinstance(arguments, dict) else {}
+            target_name = str(args_map.get("tool_name") or "").strip()
+            raw_target_args = args_map.get("arguments")
+            if not target_name:
+                return _blk(
+                    {
+                        "status": "blocked_by_safety_fortress",
+                        "error": "invoke_deferred_tool requires a non-empty 'tool_name'.",
+                    },
+                    "ROLE_CAPABILITY_DENIED",
+                )
+            if raw_target_args is not None and not isinstance(raw_target_args, dict):
+                return _blk(
+                    {
+                        "status": "blocked_by_safety_fortress",
+                        "error": "invoke_deferred_tool 'arguments' must be an object.",
+                    },
+                    "ROLE_CAPABILITY_DENIED",
+                )
+            target_canon = unified_tool_registry.resolve_name(target_name) or target_name
+            if target_canon.strip().lower() == "invoke_deferred_tool":
+                return _blk(
+                    {
+                        "status": "blocked_by_safety_fortress",
+                        "error": "invoke_deferred_tool cannot invoke itself.",
+                    },
+                    "ROLE_CAPABILITY_DENIED",
+                )
+            if effective_guard_ctx.get("is_admin") is False:
+                from monika.application.analysis.tools.domain.tool_search_tools import is_tool_blocked_for_non_admin
+
+                if is_tool_blocked_for_non_admin(target_canon) or is_tool_blocked_for_non_admin(target_name):
+                    return _blk(
+                        {
+                            "status": "blocked_by_rbac",
+                            "error": f"Access denied: deferred tool '{target_canon}' requires administrator privileges.",
+                        },
+                        "ROLE_CAPABILITY_DENIED",
+                    )
+            res = await cls.evaluate_fortress(
+                call_id=call_id,
+                tool_name=target_canon,
+                arguments=dict(raw_target_args) if isinstance(raw_target_args, dict) else {},
+                effective_approval_cb=effective_approval_cb,
+                effective_require_approval=effective_require_approval,
+                session_id=session_id,
+                guard_context=effective_guard_ctx,
+                task_role=task_role,
+                domain_profile=domain_profile,
+                resolve_tool_category_fn=resolve_tool_category_fn,
+                surface_messages=surface_messages,
+            )
+            if res is not None:
+                return _blk(json.loads(res.content), res.error_code or "ROLE_CAPABILITY_DENIED")
+            return None
+
         scoped_deliverable_allowed = False
         is_cron_ctx = (
             bool(effective_guard_ctx.get("autonomous_cron"))
@@ -252,9 +319,7 @@ class ToolSafetyPolicy:
             or "cron" in str(effective_guard_ctx.get("trigger_source") or "").strip().lower()
         )
         if is_cron_ctx and not is_autonomous_cron_safe_tool(tool_name):
-            return _blocked_outcome(
-                call_id,
-                tool_name,
+            return _blk(
                 {
                     "status": "blocked_by_safety_fortress",
                     "error": f"Tool '{tool_name}' is forbidden in unattended autonomous cron execution.",
@@ -266,40 +331,23 @@ class ToolSafetyPolicy:
             cmd = str((arguments or {}).get("command", "")).strip()
             blocked, reason = is_hardline_blocked_command(cmd)
             if blocked:
-                return _blocked_outcome(
-                    call_id,
-                    tool_name,
-                    {"status": "blocked_by_safety_fortress", "error": reason},
-                    "SECURITY_BLOCKLIST",
-                )
+                return _blk({"status": "blocked_by_safety_fortress", "error": reason}, "SECURITY_BLOCKLIST")
         elif tool_name == "terminal_interactive_send":
             raw_stdin = str((arguments or {}).get("input_text", ""))
             blocked, reason = is_hardline_blocked_command(raw_stdin)
             if blocked:
-                return _blocked_outcome(
-                    call_id,
-                    tool_name,
-                    {"status": "blocked_by_safety_fortress", "error": reason},
-                    "SECURITY_BLOCKLIST",
-                )
+                return _blk({"status": "blocked_by_safety_fortress", "error": reason}, "SECURITY_BLOCKLIST")
 
         if tool_name in FILE_WRITE_TOOLS or tool_name in ReadBeforeMutateGuard.MUTATION_TOOLS:
             try:
                 write_targets = PathPolicy.extract_target_paths(tool_name, arguments)
             except SecurityViolationError as sec_err:
-                return _blocked_outcome(
-                    call_id,
-                    tool_name,
-                    {"status": "blocked_by_safety_fortress", "error": str(sec_err)},
-                    "SECURITY_PATH_VIOLATION",
-                )
+                return _blk({"status": "blocked_by_safety_fortress", "error": str(sec_err)}, "SECURITY_PATH_VIOLATION")
             for tp in write_targets:
                 try:
                     assert_safe_write_path(tp)
                 except SecurityViolationError as sec_err:
-                    return _blocked_outcome(
-                        call_id,
-                        tool_name,
+                    return _blk(
                         {"status": "blocked_by_safety_fortress", "error": str(sec_err)},
                         "SECURITY_PATH_VIOLATION",
                     )
@@ -308,19 +356,12 @@ class ToolSafetyPolicy:
             try:
                 read_targets = PathPolicy.extract_target_paths(tool_name, arguments)
             except SecurityViolationError as sec_err:
-                return _blocked_outcome(
-                    call_id,
-                    tool_name,
-                    {"status": "blocked_by_safety_fortress", "error": str(sec_err)},
-                    "SECURITY_PATH_VIOLATION",
-                )
+                return _blk({"status": "blocked_by_safety_fortress", "error": str(sec_err)}, "SECURITY_PATH_VIOLATION")
             for tp in read_targets:
                 try:
                     assert_safe_read_path(tp)
                 except SecurityViolationError as sec_err:
-                    return _blocked_outcome(
-                        call_id,
-                        tool_name,
+                    return _blk(
                         {"status": "blocked_by_safety_fortress", "error": str(sec_err)},
                         "SECURITY_PATH_VIOLATION",
                     )
@@ -349,9 +390,7 @@ class ToolSafetyPolicy:
             if canonical_role in ROLE_CAPABILITY_PROFILES:
                 cap_profile = get_role_capability_profile(canonical_role)
                 if not cap_profile.allowed_tool_categories:
-                    return _blocked_outcome(
-                        call_id,
-                        tool_name,
+                    return _blk(
                         {
                             "status": "blocked_by_role_capability",
                             "role": canonical_role,
@@ -363,9 +402,7 @@ class ToolSafetyPolicy:
                 if not is_interactive_proposal and not is_tool_category_allowed(
                     resolved_cat, cap_profile.allowed_tool_categories, tool_name=tool_name
                 ):
-                    return _blocked_outcome(
-                        call_id,
-                        tool_name,
+                    return _blk(
                         {
                             "status": "blocked_by_role_capability",
                             "role": canonical_role,
@@ -376,9 +413,7 @@ class ToolSafetyPolicy:
                         "ROLE_CAPABILITY_DENIED",
                     )
                 if t_lower == "computer_use" and not cap_profile.allow_cua and not hitl_interceptor_active:
-                    return _blocked_outcome(
-                        call_id,
-                        tool_name,
+                    return _blk(
                         {
                             "status": "blocked_by_role_capability",
                             "role": canonical_role,
@@ -396,9 +431,7 @@ class ToolSafetyPolicy:
                         )
                     )
                     if not scoped_deliverable_allowed and not hitl_interceptor_active:
-                        return _blocked_outcome(
-                            call_id,
-                            tool_name,
+                        return _blk(
                             {
                                 "status": "blocked_by_role_capability",
                                 "role": canonical_role,
@@ -411,9 +444,7 @@ class ToolSafetyPolicy:
                     and not cap_profile.allow_broker_write
                     and not hitl_interceptor_active
                 ):
-                    return _blocked_outcome(
-                        call_id,
-                        tool_name,
+                    return _blk(
                         {
                             "status": "blocked_by_role_capability",
                             "role": canonical_role,
@@ -428,9 +459,7 @@ class ToolSafetyPolicy:
             and not is_interactive_proposal
             and not (hitl_interceptor_active and t_lower in MUTATING_ACTIONS_MAP)
         ):
-            return _blocked_outcome(
-                call_id,
-                tool_name,
+            return _blk(
                 {
                     "status": "blocked_by_role_capability",
                     "role": task_role or "subagent",
@@ -451,7 +480,7 @@ class ToolSafetyPolicy:
             if deferred_action_type is not None:
                 return None
 
-        return await cls.evaluate_gate(
+        gate_out = await cls.evaluate_gate(
             call_id=call_id,
             tool_name=tool_name,
             arguments=arguments or {},
@@ -463,6 +492,9 @@ class ToolSafetyPolicy:
             scoped_deliverable_allowed=scoped_deliverable_allowed,
             surface_messages=surface_messages or [],
         )
+        if gate_out is not None and gate_out.name != raw_tool_name:
+            return _blk(json.loads(gate_out.content), gate_out.error_code or "APPROVAL_REQUIRED")
+        return gate_out
 
 
 def is_scoped_deliverable_write_allowed(

@@ -316,10 +316,15 @@ SCAN_WATCHLIST_SETUPS = _tool(
 
 SCHEDULE_PRE_NEWS_SHIELD = _tool(
     "schedule_pre_news_shield",
-    "Build a pre-news blackout & position protection schedule for upcoming high-impact macro events.",
+    "Build a pre-news blackout & position protection schedule for upcoming high-impact macro events or persist pre-news shield triggers.",
     {
-        "events": {"type": "array", "items": {"type": "object"}, "description": "Upcoming news events."},
+        "events": {
+            "type": "array",
+            "items": {"type": "object"},
+            "description": "Optional explicit list of upcoming news events.",
+        },
         "symbols": {"type": "array", "items": {"type": "string"}, "description": "Watched symbols."},
+        "symbol": {"type": "string", "description": "Single watched symbol when scheduling calendar-backed trigger."},
         "minutes_before": {"type": "integer", "description": "Blackout minutes before event (default 30)."},
         "minutes_after": {"type": "integer", "description": "Blackout minutes after event (default 15)."},
         "action_mode": {
@@ -327,8 +332,18 @@ SCHEDULE_PRE_NEWS_SHIELD = _tool(
             "enum": ["block_new_entries", "tighten_sl", "close_exposed"],
             "description": "Protective action mode (default block_new_entries).",
         },
+        "event_title": {
+            "type": "string",
+            "description": "Explicit event title when scheduling single calendar trigger.",
+        },
+        "event_time": {"type": "string", "description": "Explicit ISO-8601 UTC event timestamp."},
+        "lead_minutes": {
+            "type": "integer",
+            "description": "Lead minutes before event when auto-resolving calendar triggers (default 30).",
+        },
+        "lookahead_hours": {"type": "number", "description": "Calendar lookahead window in hours (default 48)."},
     },
-    ["events"],
+    [],
 )
 
 MISSION_TOOLS: list[dict] = [

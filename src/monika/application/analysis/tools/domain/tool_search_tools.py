@@ -24,10 +24,14 @@ from pydantic import BaseModel, Field
 from monika.application.analysis.tools.tool_search_engine import ToolSearchEngine
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 from monika.core.security.tool_classification import (
+    FILE_WRITE_TOOLS,
+    MUTATING_ACTIONS_MAP,
     PROTECTED_FINANCIAL_TOOLS,
     ToolCapability,
     classify_extended_hitl_tool,
     is_autonomous_cron_safe_tool,
+    is_broker_write_tool,
+    is_mutating_mcp_tool,
 )
 
 logger = logging.getLogger("TradingAgent.Tools.ToolSearchTools")
@@ -119,6 +123,15 @@ def get_non_admin_blocked_tools() -> frozenset[str]:
     )
 
 
+def is_tool_blocked_for_non_admin(tool_name: str, blocked: Optional[frozenset[str]] = None) -> bool:
+    """Return True if tool requires administrator privileges (dangerous dev/admin or mutating MCP)."""
+    clean = str(tool_name or "").strip()
+    if not clean:
+        return False
+    blocked_set = blocked if blocked is not None else get_non_admin_blocked_tools()
+    return clean in blocked_set or is_mutating_mcp_tool(clean)
+
+
 @unified_tool_registry.register(
     name="tool_search",
     category="CORE",
@@ -139,7 +152,9 @@ async def handle_tool_search(
     )
     if is_non_admin:
         blocked = get_non_admin_blocked_tools()
-        results = [r for r in raw_results if str(r.get("name") or "") not in blocked][: params.limit]
+        results = [r for r in raw_results if not is_tool_blocked_for_non_admin(str(r.get("name") or ""), blocked)][
+            : params.limit
+        ]
     else:
         results = raw_results[: params.limit]
     if not results:
@@ -164,7 +179,9 @@ async def handle_describe_tool(
     canonical = unified_tool_registry.resolve_name(params.tool_name)
     if getattr(context, "is_admin", None) is False:
         blocked = get_non_admin_blocked_tools()
-        if canonical in blocked or params.tool_name in blocked:
+        if is_tool_blocked_for_non_admin(canonical, blocked) or is_tool_blocked_for_non_admin(
+            params.tool_name, blocked
+        ):
             return json.dumps(
                 {
                     "status": "error",
@@ -248,8 +265,8 @@ async def handle_load_tool_category(
 
     if getattr(context, "is_admin", None) is False:
         blocked = get_non_admin_blocked_tools()
-        loaded = [n for n in loaded if n not in blocked]
-        schemas = [s for s in schemas if str(s.get("name") or "") not in blocked]
+        loaded = [n for n in loaded if not is_tool_blocked_for_non_admin(n, blocked)]
+        schemas = [s for s in schemas if not is_tool_blocked_for_non_admin(str(s.get("name") or ""), blocked)]
         if not loaded and not schemas:
             return json.dumps(
                 {
@@ -293,11 +310,12 @@ async def execute_deferred_tool_call(
     if not raw_name:
         return {"status": "error", "error_type": "InvalidDeferredTarget", "message": "Deferred tool_name is required."}
 
-    canonical = (
+    step1 = (
         executor._normalize_tool_name(raw_name)
         if executor is not None and hasattr(executor, "_normalize_tool_name")
-        else ""
-    ) or unified_tool_registry.resolve_name(raw_name)
+        else raw_name
+    )
+    canonical = unified_tool_registry.resolve_name(step1 or raw_name) or step1 or raw_name
     if canonical == "invoke_deferred_tool" or raw_name == "invoke_deferred_tool":
         return {
             "status": "error",
@@ -308,7 +326,7 @@ async def execute_deferred_tool_call(
     owner = executor if executor is not None else context
     if getattr(owner, "is_admin", None) is False:
         blocked = get_non_admin_blocked_tools()
-        if canonical in blocked or raw_name in blocked:
+        if is_tool_blocked_for_non_admin(canonical, blocked) or is_tool_blocked_for_non_admin(raw_name, blocked):
             return {
                 "status": "blocked_by_rbac",
                 "error": f"Access denied: deferred tool '{canonical}' requires administrator privileges.",
@@ -337,7 +355,14 @@ async def execute_deferred_tool_call(
         }
 
     hitl_kind, hitl_reason = classify_extended_hitl_tool(entry.name, args_dict)
-    if hitl_kind or entry.name in PROTECTED_FINANCIAL_TOOLS:
+    if (
+        hitl_kind
+        or entry.name in PROTECTED_FINANCIAL_TOOLS
+        or entry.name in FILE_WRITE_TOOLS
+        or entry.name in MUTATING_ACTIONS_MAP
+        or is_broker_write_tool(entry.name)
+        or is_mutating_mcp_tool(entry.name)
+    ):
         return {
             "status": "blocked_hitl_required",
             "error": hitl_reason

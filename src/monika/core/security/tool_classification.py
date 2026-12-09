@@ -28,6 +28,9 @@ class ToolCategory(str, Enum):
     MULTI_AGENT = "MULTI_AGENT"
     TASK_MANAGEMENT = "TASK_MANAGEMENT"
     INTERACTIVE = "INTERACTIVE"
+    MCP = "MCP"
+    MISSIONS = "MISSIONS"
+    STRATEGY_LAB = "STRATEGY_LAB"
     GENERAL = "GENERAL"
 
 
@@ -56,6 +59,8 @@ TOOL_CATEGORY_ALIASES: Dict[str, str] = {
     "TRADING": ToolCategory.EXECUTION.value,
     "GEOPOLITICAL": ToolCategory.MACRO.value,
     "DATA_SHOCK": ToolCategory.MACRO.value,
+    "MT5_TOOLKIT": ToolCategory.POSITION.value,
+    "PURE_COMPUTE": ToolCategory.TECHNICAL.value,
 }
 
 # Core harness discovery, planning, telemetry, deliverable, and submission tools accessible to any role with CORE.

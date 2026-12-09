@@ -271,12 +271,19 @@ class ToolRegistry(metaclass=ContainerSingletonMeta):
 
         # Shadowing protection
         existing = self._tools.get(tool_name) or self._handlers.get(tool_name)
+        existing_cls = self._handler_classes.get(tool_name)
         if existing and not allow_override:
             if getattr(existing, "protected", False) or tool_name in CORE_PROTECTED_TOOLS:
                 raise PermissionError(
                     f"Unauthorized tool override: Core execution tool '{tool_name}' is protected. "
                     f"Pass allow_override=True to explicitly replace this tool."
                 )
+        if existing_cls is not None and existing_cls is not handler_cls and not allow_override:
+            logger.warning(
+                f"Duplicate handler registration for tool '{tool_name}': "
+                f"{handler_cls.__module__}.{handler_cls.__name__} overrides "
+                f"{existing_cls.__module__}.{existing_cls.__name__}"
+            )
 
         tool_aliases = aliases if aliases is not None else list(getattr(instance or handler_cls, "aliases", []))
         tool_category = category or getattr(instance or handler_cls, "category", "GENERAL")
@@ -285,6 +292,21 @@ class ToolRegistry(metaclass=ContainerSingletonMeta):
         )
 
         self._handler_classes[tool_name] = cast(Type[ToolHandler], handler_cls)
+        if instance is None and handler_cls is not ToolHandler:
+            if name is not None:
+                setattr(handler_cls, "name", tool_name)
+            if aliases is not None:
+                setattr(handler_cls, "aliases", tool_aliases)
+            if category is not None:
+                setattr(handler_cls, "category", tool_category)
+            if parallel_safe is not None:
+                setattr(handler_cls, "parallel_safe", tool_parallel_safe)
+            if protected:
+                setattr(handler_cls, "protected", True)
+            if is_concurrency_safe is not None:
+                setattr(handler_cls, "is_concurrency_safe", is_concurrency_safe)
+            if output_schema is not None:
+                setattr(handler_cls, "output_schema", output_schema)
         if instance is not None:
             instance.name = tool_name
             instance.aliases = tool_aliases

@@ -10,6 +10,7 @@ workflows, code refactors, trading strategy research, and general problem solvin
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import os
@@ -126,6 +127,61 @@ def _resolve_todo_tracker(context: Optional[Any] = None) -> TodoTracker:
         file_path = str(get_data_dir() / f"todos_{clean_sid}.json")
         _session_trackers[clean_sid] = TodoTracker(file_path=file_path)
     return _session_trackers[clean_sid]
+
+
+async def handle_todo_write(
+    payload: Dict[str, Any],
+    executor: Optional[Any] = None,
+    context: Optional[Any] = None,
+) -> Dict[str, Any]:
+    """Record and update multi-step task planning checklist."""
+    exec_obj = executor or context
+    exec_method = getattr(exec_obj, "_tool_todo_write", None) if exec_obj is not None else None
+    if callable(exec_method):
+        res = exec_method(payload)
+        if inspect.isawaitable(res):
+            res = await res
+        if isinstance(res, dict):
+            return res
+        return {"status": "error", "message": "Invalid _tool_todo_write response."}
+
+    from monika.application.agent.harness.interactive_todo import TodoListState
+
+    todo_state = getattr(exec_obj, "todo_state", None) if exec_obj is not None else None
+    if todo_state is None:
+        todo_state = TodoListState()
+        if exec_obj is not None:
+            try:
+                setattr(exec_obj, "todo_state", todo_state)
+            except (AttributeError, TypeError) as exc:
+                logger.debug("Could not cache todo_state on executor %s: %s", type(exec_obj).__name__, exc)
+    raw_todos = payload.get("todos", []) if isinstance(payload, dict) else []
+    success, message = todo_state.update_todos(raw_todos)
+    in_prog = todo_state.get_in_progress_task()
+    return {
+        "status": "success" if success else "error",
+        "message": message,
+        "todos": todo_state.to_dict_list(),
+        "in_progress_task": in_prog.to_dict() if in_prog else None,
+        "all_completed": todo_state.all_completed(),
+    }
+
+
+def _register_todo_write_tool() -> None:
+    from monika.core.security.tool_classification import ToolCapability
+
+    unified_tool_registry.register_tool(
+        name="todo_write",
+        category="TASK_MANAGEMENT",
+        handler=handle_todo_write,
+        description="Record and update a structured task checklist to plan multi-step work and track execution progress.",
+        is_async=True,
+        parallel_safe=False,
+        capability=ToolCapability.WORKSPACE_WRITE,
+    )
+
+
+_register_todo_write_tool()
 
 
 @unified_tool_registry.register(

@@ -589,11 +589,11 @@ class InspectAiCatalogHandler(ToolHandler):
         return await handle_inspect_ai_catalog(args, session=session, executor=executor, **kwargs)
 
 
-@register_tool("ground_ai_model", aliases=["verify_ai_model"], category="SYSTEM", parallel_safe=True)
+@register_tool("ground_ai_model", aliases=["verify_ai_model"], category="SYSTEM", parallel_safe=False)
 class GroundAiModelHandler(ToolHandler):
     name = "ground_ai_model"
     category = "SYSTEM"
-    parallel_safe = True
+    parallel_safe = False
 
     async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs: Any) -> Any:
         return await handle_ground_ai_model(args, session=session, executor=executor, **kwargs)

@@ -43,6 +43,10 @@ def _get_canonical_definition_index() -> Dict[str, Dict[str, Any]]:
     if _CANONICAL_DEF_INDEX is not None:
         return _CANONICAL_DEF_INDEX
     from monika.application.analysis.tools.definitions import (
+        _model_catalog as _def_model_catalog,
+        _strategy_lab as _def_strategy_lab,
+        _system_extended as _def_system_extended,
+        _triggers as _def_triggers,
         files as _def_files,
         intelligence as _def_intelligence,
         macro as _def_macro,
@@ -53,7 +57,19 @@ def _get_canonical_definition_index() -> Dict[str, Dict[str, Any]]:
     )
 
     index: Dict[str, Dict[str, Any]] = {}
-    for mod in (_def_macro, _def_market, _def_smc, _def_trading, _def_intelligence, _def_system, _def_files):
+    for mod in (
+        _def_macro,
+        _def_market,
+        _def_smc,
+        _def_trading,
+        _def_intelligence,
+        _def_system,
+        _def_files,
+        _def_model_catalog,
+        _def_strategy_lab,
+        _def_system_extended,
+        _def_triggers,
+    ):
         for val in vars(mod).values():
             if isinstance(val, dict) and isinstance(val.get("name"), str) and val["name"].strip():
                 tname = val["name"].strip()
@@ -74,18 +90,21 @@ def _enrich_description_and_schema(
     """Fill missing description or JSON schema from canonical pure definitions or handler docstrings."""
     clean_desc = (desc or "").strip()
     schema: Dict[str, Any] = dict(params_schema) if isinstance(params_schema, dict) else {}
-    has_props = isinstance(schema.get("properties"), dict) and bool(schema.get("properties"))
+    cur_props = schema.get("properties")
+    has_props = isinstance(cur_props, dict) and bool(cur_props)
 
-    if not clean_desc or not has_props:
-        td = _get_canonical_definition_index().get(canonical)
-        if isinstance(td, dict):
-            if not clean_desc and isinstance(td.get("description"), str) and td["description"].strip():
-                clean_desc = td["description"].strip()
+    td = _get_canonical_definition_index().get(canonical)
+    if isinstance(td, dict):
+        if not clean_desc and isinstance(td.get("description"), str) and td["description"].strip():
+            clean_desc = td["description"].strip()
+        td_schema = td.get("input_schema") or td.get("parameters")
+        if isinstance(td_schema, dict) and td_schema:
             if not has_props:
-                td_schema = td.get("input_schema") or td.get("parameters")
-                if isinstance(td_schema, dict) and td_schema:
-                    schema = dict(td_schema)
-                    has_props = isinstance(schema.get("properties"), dict) and bool(schema.get("properties"))
+                schema = dict(td_schema)
+            else:
+                td_props = td_schema.get("properties")
+                if isinstance(td_props, dict) and td_props and isinstance(cur_props, dict):
+                    schema["properties"] = {**td_props, **cur_props}
 
     if not clean_desc and handler_obj is not None:
         mod_name = getattr(handler_obj, "__module__", None) or getattr(type(handler_obj), "__module__", None)
@@ -194,7 +213,12 @@ def resolve_registry_name(registry: UnifiedToolRegistry, name: str) -> str:
     """Resolve an alias or legacy tool name to its canonical registered name."""
     import monika.application.analysis.tools.unified_registry as _ur
 
-    clean = (name or "").strip()
+    clean = (name or "").strip().strip("\"'` ")
+    if clean.endswith("()"):
+        clean = clean[:-2].strip()
+    for ns in ("tools.", "functions.", "tool.", "fn.", "default.", "modules."):
+        if clean.startswith(ns):
+            clean = clean[len(ns) :].strip()
     if not clean:
         return ""
     visited: Set[str] = set()
@@ -300,9 +324,7 @@ def register_tool_entry(
         description = (input_model.__doc__ or "").strip()
     if not description and hasattr(handler, "__doc__") and handler.__doc__:
         description = handler.__doc__.strip()
-    if not description or (
-        input_model is None and not (isinstance(parameters_schema, dict) and parameters_schema.get("properties"))
-    ):
+    if not description or input_model is None:
         description, enriched_schema = _enrich_description_and_schema(name, description, parameters_schema, handler)
         if input_model is None and enriched_schema:
             parameters_schema = enriched_schema
@@ -367,12 +389,21 @@ def make_fail_closed_or_executor_handler(tool_name: str, reason: str) -> Callabl
 def get_unbound_schema_tools_impl(registry: UnifiedToolRegistry) -> List[str]:
     """Return registered tool names backed only by fail-closed unbound schema handlers."""
     registry._ensure_builtins_loaded()
-    unbound: List[str] = []
+    unbound: Set[str] = set()
     with registry._lock:
         entries = list(registry._tools.values())
     for entry in entries:
         if getattr(entry.handler, "_is_unbound_schema_handler", False):
-            unbound.append(entry.name)
+            unbound.add(entry.name)
+    if registry._load_builtins_on_demand:
+        from monika.application.analysis.tools.registry import default_tool_registry
+
+        for def_name in default_tool_registry.list_tools(include_unified=False):
+            if def_name in unbound:
+                continue
+            resolved = registry.get_tool(def_name)
+            if resolved is None or getattr(resolved.handler, "_is_unbound_schema_handler", False):
+                unbound.add(def_name)
     return sorted(unbound)
 
 
@@ -443,8 +474,11 @@ def get_registry_tool(registry: UnifiedToolRegistry, name: str) -> Optional[Tool
                     registry._aliases.setdefault(name, canonical)
                 registry._invalidate_schema_cache()
             return entry
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.warning(
+            f"[UnifiedToolRegistry] Failed bridging '{name}' from default_tool_registry: {exc}",
+            exc_info=True,
+        )
 
     try:
         from monika.application.analysis.tools.tools_definitions import ALL_TOOLS
@@ -472,8 +506,11 @@ def get_registry_tool(registry: UnifiedToolRegistry, name: str) -> Optional[Tool
                             registry._aliases.setdefault(name, sname)
                         registry._invalidate_schema_cache()
                 return entry
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.warning(
+            f"[UnifiedToolRegistry] Failed bridging '{name}' from default_tool_registry: {exc}",
+            exc_info=True,
+        )
     return None
 
 
@@ -583,7 +620,7 @@ async def execute_registry_tool(
     ctx_val = context if context is not None else executor
     if ("context" in sig.parameters or has_var_keyword) and ctx_val is not None:
         call_kwargs["context"] = ctx_val
-    if ("session" in sig.parameters or has_var_keyword) and session is not None:
+    if "session" in sig.parameters or (has_var_keyword and session is not None):
         call_kwargs["session"] = session
     if ("executor" in sig.parameters or has_var_keyword) and executor is not None:
         call_kwargs["executor"] = executor
