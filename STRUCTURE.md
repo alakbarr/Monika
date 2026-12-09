@@ -2749,16 +2749,22 @@ Monika/
 │   │   │   ├── __tests__/
 │   │   │   │   ├── apiAndCore.test.ts
 │   │   │   │   ├── apiClient.test.ts
+│   │   │   │   ├── apiOnboardingRemote.test.ts
 │   │   │   │   ├── chartWorkspaceHelpers.test.ts
 │   │   │   │   ├── editorialFormatters.test.ts
 │   │   │   │   ├── formatters.test.ts
+│   │   │   │   ├── nativeBridge.test.ts
+│   │   │   │   ├── nodeRegistry.test.ts
 │   │   │   │   └── soundEffects.test.ts
 │   │   │   ├── api.ts
 │   │   │   ├── apiClient.ts
 │   │   │   ├── apiCore.ts
+│   │   │   ├── apiOnboardingRemote.ts
 │   │   │   ├── chartWorkspaceHelpers.ts
 │   │   │   ├── editorialFormatters.ts
 │   │   │   ├── formatters.ts
+│   │   │   ├── nativeBridge.ts
+│   │   │   ├── nodeRegistry.ts
 │   │   │   ├── safeCollection.ts
 │   │   │   ├── soundEffects.ts
 │   │   │   └── wsAuth.ts
@@ -4568,4 +4574,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 460 | **Total Tracked Files**: 4077
+**Total Tracked Directories**: 460 | **Total Tracked Files**: 4083
