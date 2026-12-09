@@ -15984,6 +15984,32 @@
   - `get_mt5_module(host: Optional[str], port: Optional[int]) -> Any`: Mengembalikan instance atau modul MetaTrader5 yang tepat sesuai lingkungan runtime:
   - `ensure_mt5_module(host: Optional[str], port: Optional[int]) -> Any`: Memastikan modul `MetaTrader5` terdaftar di `sys.modules`.
 
+#### `mt5_gateway_server.py` - *Split Execution MT5 HTTP/REST Gateway Server & EA Watchdog Relay (G13, G26, G43).*
+- **Path**: [`src/monika/infrastructure/brokers/mt5_gateway_server.py`](src/monika/infrastructure/brokers/mt5_gateway_server.py)
+- **Classes**:
+  - `class MT5GatewayConfigError(ValueError)`: Raised when MT5 Execution Gateway configuration violates fail-closed security rules.
+  - `class GatewayIdempotencyCache`: Async-safe TTL idempotency cache preventing duplicate remote order submissions.
+    - `__init__() -> None`
+    - `async begin(key: str) -> tuple[Literal['ACQUIRED', 'IN_FLIGHT', 'COMPLETED'], Optional[Dict[str, Any]]]`
+    - `async complete(key: str, result: Dict[str, Any]) -> None`
+    - `async release(key: str) -> None`
+  - `class GatewaySubmitOrderRequest(BaseModel)`
+  - `class GatewayModifyOrderRequest(BaseModel)`
+  - `class GatewayClosePositionRequest(BaseModel)`
+  - `class GatewayCloseAllRequest(BaseModel)`
+  - `class EaHeartbeatRequest(BaseModel)`
+  - `class EaCommandRequest(BaseModel)`
+  - `class MT5ExecutionGatewayServer`: Lifecycle wrapper binding Split MT5 Gateway over loopback + optional Tailscale IP.
+    - `__init__(broker: BrokerAdapter) -> None`
+    - `async serve() -> None`
+- **Top-Level Functions**:
+  - `validate_gateway_auth_token(token: Optional[str]) -> str`: Validate Bearer token fail-closed: non-empty, >= 16 chars, and non-placeholder.
+  - `validate_gateway_bind_host(host: str) -> str`: Allow only loopback or Tailscale WireGuard addresses; reject 0.0.0.0/::/LAN/public IPs.
+  - `resolve_gateway_bind_hosts(primary_host: str) -> list[str]`: Build validated deduplicated bind list from primary host, Tailscale IP, and extras.
+  - `build_gateway_bind_sockets(hosts: Sequence[str], port: int) -> list[socket.socket]`: Bind non-blocking TCP sockets for multi-host Uvicorn startup with atomic rollback.
+  - `create_gateway_app(broker: BrokerAdapter) -> FastAPI`: Construct the fail-closed FastAPI application serving all 19 broker methods & EA relay.
+  - `main(argv: Optional[Sequence[str]]) -> int`: CLI entrypoint starting the fail-closed Split MT5 Execution Gateway server.
+
 #### `mt5_live_adapter.py` - *MT5 Live Broker Adapter wrapping MT5Client for live and dry-run trading.*
 - **Path**: [`src/monika/infrastructure/brokers/mt5_live_adapter.py`](src/monika/infrastructure/brokers/mt5_live_adapter.py)
 - **Classes**:
@@ -16023,17 +16049,28 @@
 - **Classes**:
   - `class MT5RemoteGatewayAdapter(BrokerAdapter)`: Remote Gateway Broker Adapter for decoupled headless Linux / Ubuntu VPS deployment.
     - `__init__(gateway_url: str, api_token: Optional[Union[str, Any]], timeout: float)`
-    - `async ensure_connected() -> bool` - *Verify connectivity to remote gateway.*
+    - `async is_connected() -> bool` - *Fail-closed gateway connectivity check (overrides permissive base default).*
+    - `async ensure_connected() -> bool` - *Verify connectivity to remote gateway fail-closed.*
     - `async get_tick(symbol: str) -> dict`
+    - `async get_spread(symbol: str) -> dict`
+    - `async get_quote(symbol: str) -> Optional[Dict[str, Any]]`
+    - `async get_bars(symbol: str, timeframe: str, count: int) -> List[Dict[str, Any]]`
+    - `async get_order_book(symbol: str) -> Dict[str, Any]`
     - `async get_current_price(symbol: str) -> dict`
     - `async submit_order(order: Any) -> dict`
     - `async cancel_order(client_order_id: str) -> bool`
+    - `async modify_pending_order(ticket_or_id: Any) -> dict`
     - `async close_position(ticket: int, lots: Optional[float]) -> dict`
+    - `async close_all_positions(comment: str) -> dict`
     - `async get_orders(symbol: Optional[str]) -> List[dict]`
     - `async get_positions() -> List[dict]`
     - `async get_open_positions(symbol: Optional[str]) -> List[dict]`
     - `async get_account_info() -> dict`
     - `async get_deal_history(ticket: Optional[int], symbol: Optional[str], date_from: Any, ...) -> List[dict]`
+    - `async get_order_history(ticket: Optional[int], symbol: Optional[str], date_from: Any, ...) -> List[dict]`
+    - `async send_ea_heartbeat(timestamp: Optional[int]) -> Dict[str, Any]` - *Relay backend Unix heartbeat timestamp to local `ai_agent_heartbeat.txt` (G26).*
+    - `async get_ea_status() -> Dict[str, Any]` - *Query remote EA bridge `ea_heartbeat.txt` freshness & magic number parity (G26).*
+    - `async send_ea_command(command: str, payload: Optional[Dict[str, Any]]) -> Dict[str, Any]` - *Relay an allowlisted emergency/diagnostic command to remote EA bridge (G26).*
 
 #### `mt5_rpc_bridge.py` - *Dedicated authenticated MT5 RPC bridge replacing unauthenticated ``rpyc_classic``.*
 - **Path**: [`src/monika/infrastructure/brokers/mt5_rpc_bridge.py`](src/monika/infrastructure/brokers/mt5_rpc_bridge.py)

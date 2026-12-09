@@ -1792,6 +1792,7 @@ Monika/
 │       │   │   ├── ibkr_adapter.py
 │       │   │   ├── idempotency_guard.py
 │       │   │   ├── mt5_compat.py
+│       │   │   ├── mt5_gateway_server.py
 │       │   │   ├── mt5_live_adapter.py
 │       │   │   ├── mt5_order_flow_adapter.py
 │       │   │   ├── mt5_remote_gateway_adapter.py
@@ -3982,6 +3983,7 @@ Monika/
 │   │   │   │   ├── test_heartbeat_writer.py
 │   │   │   │   ├── test_ibkr_adapter.py
 │   │   │   │   ├── test_mt5_compat.py
+│   │   │   │   ├── test_mt5_gateway_parity.py
 │   │   │   │   ├── test_platform_compat.py
 │   │   │   │   ├── test_rate_throttler.py
 │   │   │   │   └── test_system_wiring_audit.py
@@ -4603,4 +4605,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 466 | **Total Tracked Files**: 4106
+**Total Tracked Directories**: 466 | **Total Tracked Files**: 4108
