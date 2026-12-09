@@ -755,7 +755,7 @@ def test_analysis_schemas_and_brief_schemas_full_coverage() -> None:
     assert SubmitFundamentalBriefSchema.validate_currency_confidence({"USD": 90})["USD"] == 0.9
     with pytest.raises(ValueError):
         SubmitFundamentalBriefSchema.validate_currency_confidence({"USD": "bad"})
-    assert SubmitFundamentalBriefSchema.validate_upcoming_risks(None) is None
+    assert SubmitFundamentalBriefSchema.validate_upcoming_risks(None) == []
     assert SubmitFundamentalBriefSchema.validate_upcoming_risks(["a", None]) == ["a"]
-    assert SubmitFundamentalBriefSchema.validate_upcoming_risks(123) is None
+    assert SubmitFundamentalBriefSchema.validate_upcoming_risks(123) == []
     assert SubmitFundamentalBriefSchema.validate_string_dicts("not_dict") == {}
