@@ -1755,9 +1755,12 @@ Monika/
 │       │   │   ├── mt5/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── _history_helpers.py
+│       │   │   │   ├── _ipc_protocol.py
 │       │   │   │   ├── _market_data_ticks_dom.py
 │       │   │   │   ├── _order_reconciliation.py
 │       │   │   │   ├── _pending_ops.py
+│       │   │   │   ├── _process_worker.py
+│       │   │   │   ├── _worker_entry.py
 │       │   │   │   ├── base.py
 │       │   │   │   ├── broker_time.py
 │       │   │   │   ├── client.py
@@ -3298,6 +3301,7 @@ Monika/
 │   │   │   │   │   ├── test_strategies_synthesized_part2_full_coverage.py
 │   │   │   │   │   ├── test_strategy_admission_and_fail_closed.py
 │   │   │   │   │   ├── test_strategy_governance_and_brackets.py
+│   │   │   │   │   ├── test_strategy_registry_settings_passthrough.py
 │   │   │   │   │   ├── test_strategy_registry_summary.py
 │   │   │   │   │   ├── test_strategy_synthesis_historical_sandbox.py
 │   │   │   │   │   ├── test_strategy_synthesis_scheduler.py
@@ -3574,6 +3578,7 @@ Monika/
 │   │   │   │   ├── test_friday_gap_protection.py
 │   │   │   │   ├── test_macro_data_scheduler.py
 │   │   │   │   ├── test_market_data_scheduler.py
+│   │   │   │   ├── test_market_data_scheduler_incremental.py
 │   │   │   │   ├── test_mt5_quarantine_triggers_and_cron.py
 │   │   │   │   ├── test_news_watcher.py
 │   │   │   │   ├── test_p6_condition_event_rules_and_surfaces.py
@@ -3886,10 +3891,14 @@ Monika/
 │   │   │   │   │   ├── test_mt5_chunked_fetch.py
 │   │   │   │   │   ├── test_mt5_client.py
 │   │   │   │   │   ├── test_mt5_full_coverage.py
+│   │   │   │   │   ├── test_mt5_ipc_protocol.py
 │   │   │   │   │   ├── test_mt5_market_exec_full_coverage.py
 │   │   │   │   │   ├── test_mt5_ohlcv_sync.py
+│   │   │   │   │   ├── test_mt5_process_worker.py
 │   │   │   │   │   ├── test_mt5_profile_and_commit.py
+│   │   │   │   │   ├── test_mt5_singleton_and_main_thread_guards.py
 │   │   │   │   │   ├── test_mt5_tick_poller.py
+│   │   │   │   │   ├── test_mt5_worker_entry.py
 │   │   │   │   │   └── test_p5_mt5_reconciliation_and_ea.py
 │   │   │   │   ├── test_broker_safety_invariants.py
 │   │   │   │   ├── test_brokers_full_coverage.py
@@ -4511,4 +4520,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 459 | **Total Tracked Files**: 4021
+**Total Tracked Directories**: 459 | **Total Tracked Files**: 4030

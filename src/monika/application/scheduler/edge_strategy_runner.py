@@ -116,7 +116,10 @@ class EdgeStrategyRunner:
         try:
             from monika.application.analysis.strategies.registry import StrategyRegistry
 
-            loaded = await StrategyRegistry.load_dynamic_parameters(session)
+            loaded = await StrategyRegistry._call_load_dynamic_parameters(
+                session,
+                settings=getattr(self, "settings", None),
+            )
             edge_cfg = self.settings.setdefault("trading", {}).setdefault("edge_strategy", {})
             for strat_id, params in loaded.items():
                 edge_cfg.setdefault(strat_id, {}).update(params)

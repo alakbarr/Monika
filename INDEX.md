@@ -9600,7 +9600,7 @@
     - `list_strategies() -> list[str]`
     - `list_all() -> list[str]` - *Return all registered strategy IDs, lazily loading built-in strategies when empty.*
     - `hot_reload(strategy_id: str, parameters: dict, symbol: Optional[str]) -> None` - *Hot-reloads dynamic parameter overrides for a specific strategy into active memory.*
-    - `async load_dynamic_parameters(session) -> dict[str, dict]` - *Loads dynamic strategy parameters and promoted candidate alpha parameters*
+    - `async load_dynamic_parameters(session: Any, settings: Optional[Mapping[str, Any]]) -> dict[str, dict]` - *Loads dynamic strategy parameters and promoted candidate alpha parameters*
     - `async evaluate_all(session, symbol: str, settings: dict, ...) -> list[EdgeSignal]`
     - `async evaluate_strategy(strategy_id: str, session, symbol: str, ...) -> Optional[EdgeSignal]` - *Evaluate a single specific strategy by its strategy_id.*
 
@@ -15923,6 +15923,20 @@
 #### `_history_helpers.py` - *Pure MT5 deal/order dict normalizers and server-time offset conversion helpers.*
 - **Path**: [`src/monika/infrastructure/brokers/mt5/_history_helpers.py`](src/monika/infrastructure/brokers/mt5/_history_helpers.py)
 
+#### `_ipc_protocol.py` - *Zero-pickle binary-framed IPC codec and C-extension detector for isolated MT5 worker.*
+- **Path**: [`src/monika/infrastructure/brokers/mt5/_ipc_protocol.py`](src/monika/infrastructure/brokers/mt5/_ipc_protocol.py)
+- **Classes**:
+  - `class MT5Record`: Drop-in proxy for MetaTrader5 PyStructSequence structs across process boundaries.
+    - `__init__(data: dict[str, Any]) -> None`
+- **Top-Level Functions**:
+  - `is_native_mt5_c_extension() -> bool`: Return True when the active MetaTrader5 module is an unpatched Windows .pyd C extension.
+  - `encode_value(obj: Any, blobs: Optional[list[bytes]]) -> Any`: Encode Python, datetime, NumPy, and MT5 struct values into JSON + optional binary blobs.
+  - `decode_value(obj: Any, blobs: Sequence[bytes]) -> Any`: Decode serialized IPC payload values back into native Python, NumPy, and MT5Record objects.
+  - `read_exact(stream: Any, n: int) -> bytes`: Read exactly n bytes from a binary stream or raise EOFError on premature close.
+  - `write_all(stream: Any, data: bytes) -> None`: Write all bytes completely to a binary stream and flush.
+  - `write_frame(stream: Any, payload: dict[str, Any], blobs: Sequence[bytes]) -> None`: Write a binary-framed JSON + trailing NumPy blob packet to a stream.
+  - `read_frame(stream: Any) -> tuple[dict[str, Any], list[bytes]]`: Read and validate a binary-framed JSON + trailing NumPy blob packet from a stream.
+
 #### `_market_data_ticks_dom.py` - *OHLCV batch sync, live quote, margin calculation, sub-second tick poller, and DOM helpers for MT5MarketDataComponent.*
 - **Path**: [`src/monika/infrastructure/brokers/mt5/_market_data_ticks_dom.py`](src/monika/infrastructure/brokers/mt5/_market_data_ticks_dom.py)
 - **Top-Level Functions**:
@@ -15954,6 +15968,26 @@
 
 #### `_pending_ops.py` - *MT5 pending order modification operation (TRADE_ACTION_MODIFY + ORDER_TIME_SPECIFIED).*
 - **Path**: [`src/monika/infrastructure/brokers/mt5/_pending_ops.py`](src/monika/infrastructure/brokers/mt5/_pending_ops.py)
+
+#### `_process_worker.py` - *Process-isolated, priority-queued MT5 IPC worker supervisor.*
+- **Path**: [`src/monika/infrastructure/brokers/mt5/_process_worker.py`](src/monika/infrastructure/brokers/mt5/_process_worker.py)
+- **Classes**:
+  - `class MT5ProcessWorker`: Supervises an isolated MetaTrader5 child process over anonymous binary-framed pipes.
+    - `__init__() -> None`
+    - `last_trade_mode() -> Optional[int]`
+    - `generation() -> int`
+    - `consecutive_timeouts() -> int`
+    - `circuit_open() -> bool`
+    - `async call(op: str) -> Any` - *Execute an allowlisted MT5 operation in the isolated worker process.*
+    - `async reset_pipeline() -> None` - *Terminate any hung child process and reset circuit-breaker state.*
+    - `async close() -> None` - *Shut down worker loop, gracefully close or kill child, and release OS handles.*
+
+#### `_worker_entry.py` - *Isolated child-process entrypoint executing synchronous MetaTrader5 C-API calls.*
+- **Path**: [`src/monika/infrastructure/brokers/mt5/_worker_entry.py`](src/monika/infrastructure/brokers/mt5/_worker_entry.py)
+- **Top-Level Functions**:
+  - `build_op_registry() -> dict[str, Callable[..., Any]]`: Return the strict allowlist of synchronous MT5 operations permitted in worker.
+  - `run_worker_loop(in_stream: Any, out_stream: Any, ops: dict[str, Callable[..., Any]]) -> None`: Process length-prefixed IPC frames sequentially until EOF or __shutdown__.
+  - `main() -> None`: Isolate stdin/stdout pipes before running the MT5 worker RPC loop.
 
 #### `base.py` - *Base mixin contract and typing protocol for MT5Client components.*
 - **Path**: [`src/monika/infrastructure/brokers/mt5/base.py`](src/monika/infrastructure/brokers/mt5/base.py)

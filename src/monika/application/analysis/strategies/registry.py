@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Mapping
 import copy
 import inspect
 import json
@@ -224,7 +225,23 @@ class StrategyRegistry:
         logger.info(f"[StrategyRegistry] Hot-reloaded dynamic parameters for {target}: {sanitized}")
 
     @classmethod
-    async def load_dynamic_parameters(cls, session) -> dict[str, dict]:
+    async def _call_load_dynamic_parameters(
+        cls,
+        session: Any,
+        settings: Optional[Mapping[str, Any]] = None,
+    ) -> dict[str, dict]:
+        """Forward settings to load_dynamic_parameters unless patched with a legacy 1-arg test callable."""
+        params = inspect.signature(cls.load_dynamic_parameters).parameters
+        if "settings" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+            return await cls.load_dynamic_parameters(session, settings=settings)
+        return await cls.load_dynamic_parameters(session)
+
+    @classmethod
+    async def load_dynamic_parameters(
+        cls,
+        session: Any,
+        settings: Optional[Mapping[str, Any]] = None,
+    ) -> dict[str, dict]:
         """
         Loads dynamic strategy parameters and promoted candidate alpha parameters
         directly from PostgreSQL SystemConfig into active registry memory.
@@ -443,7 +460,7 @@ class StrategyRegistry:
 
             from monika.application.analysis.strategies.custom_adapter import load_custom_strategies_into_registry
 
-            await load_custom_strategies_into_registry(session)
+            await load_custom_strategies_into_registry(session, settings=settings)
 
         except Exception as e:
             logger.warning(f"[StrategyRegistry] load_dynamic_parameters non-fatal error: {e}")
@@ -465,7 +482,7 @@ class StrategyRegistry:
             now_ts = time.time()
             if force_reload or (now_ts - cls._last_load_time >= cls._load_interval):
                 try:
-                    await cls.load_dynamic_parameters(session)
+                    await cls._call_load_dynamic_parameters(session, settings=settings)
                     cls._last_load_time = now_ts
                 except Exception as e:
                     logger.debug(f"[StrategyRegistry] dynamic param check during evaluate_all non-fatal: {e}")
@@ -642,7 +659,7 @@ class StrategyRegistry:
             now_ts = time.time()
             if force_reload or (now_ts - cls._last_load_time >= cls._load_interval):
                 try:
-                    await cls.load_dynamic_parameters(session)
+                    await cls._call_load_dynamic_parameters(session, settings=settings)
                     cls._last_load_time = now_ts
                 except Exception as e:
                     logger.debug(f"[StrategyRegistry] dynamic param check non-fatal: {e}")
