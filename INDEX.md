@@ -5180,6 +5180,25 @@
   - `register_notifier_factory(factory: Any) -> None`
   - `get_notifier() -> Optional[NotifierPort]`
 
+#### `onboarding_infra_port.py` - *Domain ports for S1-C native onboarding, EA installation, remote TLS/tunnels, and tier upgrades.*
+- **Path**: [`src/monika/domain/ports/onboarding_infra_port.py`](src/monika/domain/ports/onboarding_infra_port.py)
+- **Classes**:
+  - `class TerminalCandidateDTO`: Discovered local broker terminal installation & EA verification snapshot.
+  - `class EaInstallResultDTO`: Outcome of installing and verifying the watchdog Expert Advisor binary.
+  - `class TunnelStatusDTO`: Current status across local pinned LAN HTTPS, Tailscale, and Cloudflare transports.
+  - `class TierUpgradeResultDTO`: Deterministic result of Trial-to-Full storage & configuration upgrade.
+  - `class BrokerEaInstallerPort(Protocol)`: Port for zero-guess broker terminal discovery and atomic EA installation.
+    - `discover_terminals() -> tuple[TerminalCandidateDTO, ...]` - *Scan broker terminal data directories and inspect EA binary SHA-256 parity.*
+    - `install_ea() -> EaInstallResultDTO` - *Atomically copy the EA binary, verify SHA-256, and check heartbeat telemetry.*
+    - `check_ea_heartbeat() -> tuple[bool, bool]` - *Inspect EA heartbeat freshness and magic-number parity without side effects.*
+  - `class RemoteTunnelPort(Protocol)`: Port for ECDSA P-256 LAN TLS identity, Tailscale probe, and Cloudflare tunnel setup.
+    - `ensure_lan_tls_identity() -> tuple[Path, Path, str]` - *Ensure an ECDSA P-256 certificate exists and return `(cert_path, key_path, pin_43)`.*
+    - `get_cert_pin_sha256() -> Optional[str]` - *Return the 43-char Base64URL SHA-256 certificate fingerprint if available.*
+    - `get_status() -> TunnelStatusDTO` - *Collect current LAN, Tailscale, and Cloudflare remote transport diagnostics.*
+    - `configure() -> TunnelStatusDTO` - *Update remote transport settings safely and return updated diagnostics.*
+  - `class TierMigrationPort(Protocol)`: Port for deterministic Trial (SQLite) to Full (PostgreSQL 16) tier upgrades.
+    - `async upgrade_trial_to_full() -> TierUpgradeResultDTO` - *Migrate schema, data, FTS vectors, and sequences atomically with full parity check.*
+
 #### `orchestrator_store_port.py` - *Typed Domain Persistence & Runtime Port for TradingAgent Orchestrator*
 - **Path**: [`src/monika/domain/ports/orchestrator_store_port.py`](src/monika/domain/ports/orchestrator_store_port.py)
 - **Classes**:
@@ -14717,6 +14736,17 @@
     - `async probe_model_live(model_id: str) -> ModelProbeResult`
     - `async update_provider_rate_limits(provider_rate_limits: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]` - *Update provider `enabled` and `rate_limits` inside `config/models.yaml` cleanly.*
 
+#### `node_coordination_service.py` - *Application service for 3-Layer multi-node execution leases and strict Allowlist Config Sync (G45).*
+- **Path**: [`src/monika/application/services/node_coordination_service.py`](src/monika/application/services/node_coordination_service.py)
+- **Classes**:
+  - `class NodeCoordinationService`: Service coordinating Layer-1/Layer-2 execution leases and G45 config sync bundles.
+    - `resolve_account_key() -> Optional[str]` - *Compute canonical broker account lease key (`mt5:<server>:<login>`).*
+    - `async get_execution_lease_status(account_key: Optional[str]) -> dict[str, Any]` - *Inspect active exclusive live execution lease held in shared DB.*
+    - `async probe_peer_holds_lease() -> bool` - *Layer 2 HTTP probe: return True if peer node holds the same account (or on unreachable peer).*
+    - `async try_acquire_live_lease() -> tuple[bool, Optional[str]]` - *Acquire Layer 1 DB lease after verifying no active Layer 2 peer conflict.*
+    - `async export_sync_bundle() -> dict[str, Any]` - *Export strictly allowlisted settings & markdown knowledge files for node synchronization.*
+    - `async apply_sync_bundle() -> dict[str, Any]` - *Validate, diff, and atomically apply allowlisted sync bundle with pre-apply YAML backup.*
+
 #### `observability_query_service.py` - *Application facade for Observability, Traces, Playbook Tree, Tokens, and MCP Runtime.*
 - **Path**: [`src/monika/application/services/observability_query_service.py`](src/monika/application/services/observability_query_service.py)
 - **Classes**:
@@ -14759,6 +14789,20 @@
     - `build_trading_agent() -> Any`
     - `async run_startup_checks(settings: Dict[str, Any]) -> bool`
 
+#### `onboarding_wizard_service.py` - *Application service orchestrating S1-C guided onboarding probes, profile setup, and Trial-to-Full upgrade.*
+- **Path**: [`src/monika/application/services/onboarding_wizard_service.py`](src/monika/application/services/onboarding_wizard_service.py)
+- **Classes**:
+  - `class OnboardingWizardService`: Application facade backing all 9 S1-C guided onboarding REST & CLI workflows.
+    - `async get_status() -> dict[str, Any]` - *Collect complete onboarding readiness diagnostics asynchronously without blocking.*
+    - `async probe_llm() -> dict[str, Any]` - *Probe an LLM provider key, persist to `.env`, and auto-reconcile `models.yaml` (`G33`).*
+    - `async list_mt5_terminals() -> list[dict[str, Any]]` - *Discover installed MetaTrader 5 terminals using `origin.txt`.*
+    - `async probe_mt5() -> dict[str, Any]` - *Probe MT5 account credentials, save `.env`, and optionally auto-install `AIAgent_EA.ex5`.*
+    - `async install_ea() -> dict[str, Any]` - *Atomically install bundled `AIAgent_EA.ex5` into selected terminal `MQL5/Experts`.*
+    - `async probe_telegram() -> dict[str, Any]` - *Verify Telegram bot token via `getMe` (never logs raw token) and optionally persist `.env`.*
+    - `async save_trader_profile() -> dict[str, Any]` - *Validate RiskGate-safe preset bounds and write risk settings + `TRADING_SOUL.md`.*
+    - `async complete_onboarding() -> dict[str, Any]` - *Persist completion state and optionally promote standby engine to active trading cycles.*
+    - `async upgrade_trial_to_full() -> dict[str, Any]` - *Run atomic Trial (SQLite) -> Full (PostgreSQL 16) upgrade via `TierMigrationPort`.*
+
 #### `order_flow_service.py` - *Order Flow Application Service.*
 - **Path**: [`src/monika/application/services/order_flow_service.py`](src/monika/application/services/order_flow_service.py)
 - **Classes**:
@@ -14798,6 +14842,19 @@
     - `async get_portfolio_exposure(session: object, is_paper: Optional[bool]) -> Dict[str, Any]` - *Aggregate total exposure, gross lots, net lots, and by-symbol breakdown.*
 - **Top-Level Functions**:
   - `PositionRepository(session: Any) -> PositionRepositoryPort`
+
+#### `remote_device_service.py` - *Application service for Node identity, 185B QR OTP pairing, mkd_* device management, and tunnels.*
+- **Path**: [`src/monika/application/services/remote_device_service.py`](src/monika/application/services/remote_device_service.py)
+- **Classes**:
+  - `class RemoteDeviceService`: Application service backing remote node identity, OTP QR pairing, and device revocation.
+    - `get_node_identity() -> dict[str, Any]` - *Return immutable node identity and current runtime mode snapshot.*
+    - `async create_pair_challenge() -> dict[str, Any]` - *Create a single-use OTP pairing challenge with ECDSA pin and <=200B QR payload.*
+    - `async exchange_pair_challenge() -> dict[str, Any]` - *Validate single-use OTP against IP lockout (`3/5m`) and mint `mkd_*` device token.*
+    - `async list_devices() -> list[dict[str, Any]]` - *List non-revoked paired devices enriched with active WebSocket channel counts.*
+    - `async revoke_device() -> dict[str, Any]` - *Revoke device token in DB and close all 4 WS channels (`code=1008`, <100ms).*
+    - `async register_push_token() -> dict[str, Any]` - *Register or refresh FCM push token for the authenticated paired device.*
+    - `async get_tunnel_status() -> dict[str, Any]` - *Return current LAN ECDSA pin, network profile, Tailscale, and Cloudflare status.*
+    - `async configure_tunnel() -> dict[str, Any]` - *Configure remote transport options safely via `RemoteTunnelPort`.*
 
 #### `risk_control_service.py`
 - **Path**: [`src/monika/application/services/risk_control_service.py`](src/monika/application/services/risk_control_service.py)
@@ -16026,6 +16083,18 @@
 
 ### Folder: `src/monika/infrastructure/brokers/ea_bridge` <a id="folder-srcmonikainfrastructurebrokerseabridge"></a>
 
+#### `ea_installer.py` - *Zero-guess MT5 terminal discovery (`origin.txt` UTF-16 BOM) and atomic EA installer.*
+- **Path**: [`src/monika/infrastructure/brokers/ea_bridge/ea_installer.py`](src/monika/infrastructure/brokers/ea_bridge/ea_installer.py)
+- **Classes**:
+  - `class EaInstallerAdapter`: Concrete adapter implementing `BrokerEaInstallerPort`.
+    - `check_ea_heartbeat() -> tuple[bool, bool]` - *Inspect `ea_heartbeat.txt` age & `magic=<int>` parity without mutating heartbeat state.*
+    - `discover_terminals() -> tuple[TerminalCandidateDTO, ...]` - *Scan MetaQuotes terminal data directories and inspect installed EA SHA-256 parity.*
+    - `install_ea() -> EaInstallResultDTO` - *Atomically copy `AIAgent_EA.ex5` into `MQL5/Experts` and verify SHA-256 + heartbeat.*
+- **Top-Level Functions**:
+  - `find_bundled_ea_binary(override: Optional[Path]) -> Optional[Path]`: Locate bundled compiled `AIAgent_EA.ex5` inside override, package root, or sibling directory.
+  - `compute_sha256(path: Path) -> str`: Compute lowercase hexadecimal SHA-256 digest of a file cleanly.
+  - `parse_terminal_origin_txt(origin_path: Path) -> Optional[Path]`: Decode MT5 `origin.txt` (UTF-16 BOM / UTF-16LE / UTF-8) into an installation Path.
+
 #### `heartbeat_writer.py` - *Heartbeat Writer — Menjaga dead-man's switch EA tetap terpenuhi.*
 - **Path**: [`src/monika/infrastructure/brokers/ea_bridge/heartbeat_writer.py`](src/monika/infrastructure/brokers/ea_bridge/heartbeat_writer.py)
 - **Classes**:
@@ -17196,6 +17265,13 @@
 - **Top-Level Functions**:
   - `enable_batched_telemetry(flush_interval_seconds: float) -> BatchedTelemetrySink`: Enable global batched telemetry sink for high-throughput non-stop operation.
   - `async disable_batched_telemetry() -> None`: Disable and flush global batched telemetry sink.
+
+#### `tier_migration_engine.py` - *Deterministic Trial (SQLite) to Full (PostgreSQL 16) migration engine (G27, G44).*
+- **Path**: [`src/monika/infrastructure/database/tier_migration_engine.py`](src/monika/infrastructure/database/tier_migration_engine.py)
+- **Classes**:
+  - `class SqlAlchemyTierMigrationEngine`: Adapter implementing `TierMigrationPort` for SQLite-to-PostgreSQL upgrades.
+    - `__init__() -> None`
+    - `async upgrade_trial_to_full() -> TierUpgradeResultDTO` - *Execute 7-step deterministic upgrade from SQLite to PostgreSQL 16 (fail-closed rollback).*
 
 #### `webhook_nonce_store.py` - *Durable SQLite WAL store for webhook replay-protection nonces.*
 - **Path**: [`src/monika/infrastructure/database/webhook_nonce_store.py`](src/monika/infrastructure/database/webhook_nonce_store.py)
@@ -19523,6 +19599,22 @@
   - `assert_loopback_url(url: str) -> str`: Validate that a local service URL targets loopback strictly over HTTP(S).
   - `fetch_public_url_sync(url: str) -> tuple[int, str, bytes]`: Run an SSRF-safe public GET synchronously using an isolated local HttpClientFactory.
 
+#### `remote_tunnel_manager.py` - *ECDSA P-256 TLS pinning, Tailscale detection, Windows network guard, and Cloudflare tunnel config.*
+- **Path**: [`src/monika/infrastructure/network/remote_tunnel_manager.py`](src/monika/infrastructure/network/remote_tunnel_manager.py)
+- **Classes**:
+  - `class RemoteTunnelAdapter`: Adapter implementing `RemoteTunnelPort` for ECDSA pinning and Tailscale/Cloudflare setup.
+    - `ensure_lan_tls_identity() -> tuple[Path, Path, str]` - *Load or generate local ECDSA P-256 certificate and return `(cert_path, key_path, pin_43)`.*
+    - `get_cert_pin_sha256() -> Optional[str]` - *Return 43-char Base64URL SHA-256 fingerprint of persisted TLS cert, or None.*
+    - `get_status() -> TunnelStatusDTO` - *Assemble current LAN HTTPS, Windows network profile, Tailscale, and Cloudflare state.*
+    - `configure() -> TunnelStatusDTO` - *Configure LAN ECDSA TLS, optional Tailscale Serve, and Cloudflare Named Tunnel token.*
+- **Top-Level Functions**:
+  - `get_tls_dir() -> Path`: Return directory inside `MONIKA_HOME` storing local ECDSA TLS identity and tunnel state.
+  - `get_tls_identity_paths() -> tuple[Path, Path, Path]`: Return `(cert_path, key_path, state_path)` inside `MONIKA_HOME/tls/`.
+  - `compute_cert_pin_b64url(cert_pem: bytes) -> str`: Compute the 43-character unpadded Base64URL SHA-256 fingerprint of a PEM certificate.
+  - `generate_ecdsa_p256_certificate() -> str`: Generate a self-signed ECDSA P-256 certificate with SANs and return its 43-char SHA-256 pin.
+  - `detect_windows_network_profile() -> NetworkProfileType`: Inspect active Windows firewall network category (`private` | `public` | `unknown`).
+  - `probe_tailscale() -> tuple[bool, bool, Optional[str], Optional[str]]`: Probe local Tailscale CLI daemon status and return `(installed, connected, ip, https_url)`.
+
 ### Folder: `src/monika/infrastructure/notifications` <a id="folder-srcmonikainfrastructurenotifications"></a>
 
 #### `__init__.py` - *Notification dispatchers for Monika algorithmic trading platform.*
@@ -21580,6 +21672,19 @@
 - **Top-Level Functions**:
   - `build_graph_state_for_cycle(cycle_id: Optional[str], symbol: Optional[str]) -> Dict[str, Any]`: Construct the LangGraph DAG topology state with node statuses, execution durations,
 
+#### `onboarding.py` - *REST API endpoints for S1-C Onboarding Hub probes, EA installation, and Trial-to-Full upgrade.*
+- **Path**: [`src/monika/interfaces/dashboard/routes/onboarding.py`](src/monika/interfaces/dashboard/routes/onboarding.py)
+- **Top-Level Functions**:
+  - `async get_onboarding_status(request: Request, container: ServiceContainer) -> dict[str, Any]`: Return full onboarding progress across AI, MT5, EA, pairing, Telegram, and tier.
+  - `async post_probe_llm(payload: ProbeLlmRequest, request: Request) -> dict[str, Any]`: Validate an LLM provider credential and auto-reconcile `models.yaml` (`G33`).
+  - `async get_mt5_terminals(request: Request) -> dict[str, Any]`: List detected MetaTrader 5 installations and EA installation parity.
+  - `async post_probe_mt5(payload: ProbeMt5Request, request: Request) -> dict[str, Any]`: Probe MetaTrader 5 broker login credentials and optionally install the EA binary.
+  - `async post_install_ea(payload: InstallEaRequest, request: Request) -> dict[str, Any]`: Atomically install `AIAgent_EA.ex5` into a MetaTrader 5 terminal data folder.
+  - `async post_probe_telegram(payload: ProbeTelegramRequest, request: Request) -> dict[str, Any]`: Verify Telegram bot token via `getMe` and persist credentials safely.
+  - `async post_trader_profile(payload: TraderProfileRequest, request: Request) -> dict[str, Any]`: Persist validated risk preset and style notes into `settings.yaml` and `TRADING_SOUL.md`.
+  - `async post_complete_onboarding(payload: CompleteOnboardingRequest, request: Request, container: ServiceContainer) -> dict[str, Any]`: Mark onboarding complete and promote a Standby TradingAgent when ready.
+  - `async post_upgrade_tier(payload: UpgradeTierRequest, request: Request) -> dict[str, Any]`: Execute deterministic Trial (SQLite) to Full (PostgreSQL 16) tier migration.
+
 #### `plugins.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/plugins.py`](src/monika/interfaces/dashboard/routes/plugins.py)
 - **Classes**:
@@ -21592,6 +21697,21 @@
   - `async toggle_plugin(request: Request, body: PluginToggleRequest) -> Dict[str, Any]`: Dynamically enable or disable a plugin in settings.yaml and runtime.
   - `async install_plugin(request: Request, body: PluginInstallRequest) -> Dict[str, Any]`: Execute asynchronous pip install inside Monika's virtualenv.
   - `async uninstall_plugin(request: Request, body: PluginUninstallRequest) -> Dict[str, Any]`: Execute asynchronous pip uninstall.
+
+#### `remote_devices.py` - *REST API endpoints for multi-node identity, OTP pairing, device revocation, tunnels, and G45 sync.*
+- **Path**: [`src/monika/interfaces/dashboard/routes/remote_devices.py`](src/monika/interfaces/dashboard/routes/remote_devices.py)
+- **Top-Level Functions**:
+  - `async get_node_identity(request: Request, container: ServiceContainer) -> dict[str, Any]`: Return this Monika instance's immutable node ID, tag, and mode metadata.
+  - `async get_execution_lease_status(request: Request, account_key: Optional[str]) -> dict[str, Any]`: Inspect active live broker execution lease state (Anti-Double-Order Layer 1/2).
+  - `async post_pair_challenge(request: Request, ttl_seconds: int) -> dict[str, Any]`: Generate a single-use OTP, ECDSA cert pin, and <=200B pairing QR URI.
+  - `async post_pair_exchange(payload: PairExchangeRequest, request: Request, container: ServiceContainer) -> dict[str, Any]`: Exchange a single-use OTP (`XXXX-XXXX`) for a long-lived `mkd_*` device token.
+  - `async get_paired_devices(request: Request) -> dict[str, Any]`: List all active paired mobile and remote desktop devices.
+  - `async delete_paired_device(device_id: str, request: Request) -> dict[str, Any]`: Revoke a paired device token and close its 4 WebSocket channels immediately.
+  - `async post_device_push_token(payload: PushTokenRequest, request: Request) -> dict[str, Any]`: Register or update the calling paired device's FCM push token.
+  - `async get_tunnel_status(request: Request) -> dict[str, Any]`: Return current LAN ECDSA pin, Windows firewall profile, Tailscale, and Cloudflare status.
+  - `async post_tunnel_configure(payload: TunnelConfigureRequest, request: Request) -> dict[str, Any]`: Configure local pinned LAN HTTPS, Tailscale Serve, or Cloudflare Named Tunnel token.
+  - `async post_export_config_sync(request: Request) -> dict[str, Any]`: Export allowlist-filtered configuration & strategy files from this node.
+  - `async post_apply_config_sync(payload: ApplyConfigSyncRequest, request: Request) -> dict[str, Any]`: Validate and atomically apply an incoming allowlist-filtered sync bundle (`G45`).
 
 #### `system.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/system.py`](src/monika/interfaces/dashboard/routes/system.py)
@@ -22009,6 +22129,42 @@
   - `class TokenRecentResponse(ResponseSchema)`
   - `class TokenCyclesResponse(ResponseSchema)`
   - `class TokenPerTurnCostResponse(ResponseSchema)`
+
+#### `onboarding.py` - *Pydantic schemas for S1-C guided onboarding wizard and Trial-to-Full upgrade.*
+- **Path**: [`src/monika/interfaces/dashboard/schemas/onboarding.py`](src/monika/interfaces/dashboard/schemas/onboarding.py)
+- **Classes**:
+  - `class Mt5TerminalCandidate(ResponseSchema)`: Detected MetaTrader 5 installation directory and EA checksum verification state.
+  - `class Mt5TerminalsResponse(ResponseSchema)`: List of locally discovered MetaTrader 5 data folders.
+  - `class OnboardingStatusResponse(ResponseSchema)`: Full readiness snapshot driving the post-install guided Onboarding Hub.
+  - `class ProbeLlmRequest(BaseSchema)`: Request to test an LLM API key and optionally reconcile `config/models.yaml`.
+  - `class ProbeResultResponse(ResponseSchema)`: Unified probe response for LLM provider and Telegram connectivity checks.
+  - `class ProbeMt5Request(BaseSchema)`: Request to verify MetaTrader 5 terminal connectivity and credentials.
+  - `class Mt5ProbeResponse(ResponseSchema)`: Structured MetaTrader 5 broker login and AlgoTrading verification result.
+  - `class InstallEaRequest(BaseSchema)`: Request to atomically install `AIAgent_EA.ex5` into a MetaTrader data directory.
+  - `class EaInstallResponse(ResponseSchema)`: Outcome of atomic EA copy, SHA-256 check, and live heartbeat check.
+  - `class ProbeTelegramRequest(BaseSchema)`: Request to test Telegram bot token and admin chat ID.
+  - `class TraderProfileRequest(BaseSchema)`: Request to save onboarding risk profile and `TRADING_SOUL.md` preferences.
+  - `class CompleteOnboardingRequest(BaseSchema)`: Request to finalize onboarding and optionally promote standby TradingAgent.
+  - `class OnboardingCompleteResponse(ResponseSchema)`: Response confirming onboarding persistence and standby-to-active promotion.
+  - `class UpgradeTierRequest(BaseSchema)`: Request to run deterministic Trial (SQLite) to Full (PostgreSQL 16) upgrade.
+  - `class UpgradeTierResponse(ResponseSchema)`: Deterministic verification summary for Trial-to-Full database migration.
+
+#### `remote_devices.py` - *Pydantic schemas for S1-C remote pairing, paired devices, execution leases, tunnels, and config sync.*
+- **Path**: [`src/monika/interfaces/dashboard/schemas/remote_devices.py`](src/monika/interfaces/dashboard/schemas/remote_devices.py)
+- **Classes**:
+  - `class NodeIdentityResponse(ResponseSchema)`: Immutable node identity and operational posture for multi-node switching.
+  - `class ExecutionLeaseStatusResponse(ResponseSchema)`: Shared broker account execution lease diagnostics.
+  - `class PairChallengeResponse(ResponseSchema)`: Single-use OTP challenge, ECDSA certificate pin, and <=200B compact QR URI.
+  - `class PairExchangeRequest(BaseSchema)`: Unauthenticated single-use OTP exchange request protected by IP lockout.
+  - `class PairExchangeResponse(ResponseSchema)`: Paired device credential issuance response returning raw `mkd_*` token once.
+  - `class PairedDeviceItem(ResponseSchema)`: Single paired remote device record.
+  - `class PairedDevicesListResponse(ResponseSchema)`: List of active paired remote devices.
+  - `class PushTokenRequest(BaseSchema)`: FCM / device push registration payload.
+  - `class TunnelStatusResponse(ResponseSchema)`: Current status across local pinned TLS, Tailscale, and Cloudflare transports.
+  - `class TunnelConfigureRequest(BaseSchema)`: Request to configure LAN TLS, Tailscale Serve, or Cloudflare Named Tunnel token.
+  - `class ConfigSyncBundleResponse(ResponseSchema)`: Allowlist-filtered configuration & strategy sync bundle (`G45`).
+  - `class ApplyConfigSyncRequest(BaseSchema)`: Request to preview (`dry_run=True`) or apply an incoming node sync bundle.
+  - `class ApplyConfigSyncResponse(ResponseSchema)`: Verification report of accepted vs strictly rejected sync keys.
 
 #### `risk.py`
 - **Path**: [`src/monika/interfaces/dashboard/schemas/risk.py`](src/monika/interfaces/dashboard/schemas/risk.py)

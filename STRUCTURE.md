@@ -960,11 +960,14 @@ Monika/
 │       │   │   ├── market_workspace_service.py
 │       │   │   ├── memory_query_service.py
 │       │   │   ├── model_catalog_service.py
+│       │   │   ├── node_coordination_service.py
 │       │   │   ├── observability_query_service.py
 │       │   │   ├── onboarding_service.py
+│       │   │   ├── onboarding_wizard_service.py
 │       │   │   ├── order_flow_service.py
 │       │   │   ├── pairing_service.py
 │       │   │   ├── portfolio_service.py
+│       │   │   ├── remote_device_service.py
 │       │   │   ├── risk_control_service.py
 │       │   │   ├── session_history_service.py
 │       │   │   ├── settings_vault_service.py
@@ -1649,6 +1652,7 @@ Monika/
 │       │   │   ├── node_lease_port.py
 │       │   │   ├── notification_port.py
 │       │   │   ├── notifier.py
+│       │   │   ├── onboarding_infra_port.py
 │       │   │   ├── orchestrator_store_port.py
 │       │   │   ├── persistence_port.py
 │       │   │   ├── protocol_store_port.py
@@ -1759,6 +1763,7 @@ Monika/
 │       │   │   ├── ea_bridge/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── AIAgent_EA.mq5
+│       │   │   │   ├── ea_installer.py
 │       │   │   │   ├── heartbeat_writer.py
 │       │   │   │   └── watchdog.py
 │       │   │   ├── mt5/
@@ -2019,6 +2024,7 @@ Monika/
 │       │   │   ├── session_lifecycle.py
 │       │   │   ├── sqlite_wal.py
 │       │   │   ├── telemetry_sinks.py
+│       │   │   ├── tier_migration_engine.py
 │       │   │   └── webhook_nonce_store.py
 │       │   ├── discovery/
 │       │   │   ├── __init__.py
@@ -2110,7 +2116,8 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   ├── _conditional_http.py
 │       │   │   ├── curl_cffi_client.py
-│       │   │   └── http_client_factory.py
+│       │   │   ├── http_client_factory.py
+│       │   │   └── remote_tunnel_manager.py
 │       │   ├── notifications/
 │       │   │   ├── __init__.py
 │       │   │   └── telegram_notifier.py
@@ -2361,7 +2368,9 @@ Monika/
 │       │   │   │   ├── missions.py
 │       │   │   │   ├── observability.py
 │       │   │   │   ├── observability_graph.py
+│       │   │   │   ├── onboarding.py
 │       │   │   │   ├── plugins.py
+│       │   │   │   ├── remote_devices.py
 │       │   │   │   ├── system.py
 │       │   │   │   ├── tokens.py
 │       │   │   │   ├── trace_search.py
@@ -2378,6 +2387,8 @@ Monika/
 │       │   │   │   ├── memory.py
 │       │   │   │   ├── missions.py
 │       │   │   │   ├── observability.py
+│       │   │   │   ├── onboarding.py
+│       │   │   │   ├── remote_devices.py
 │       │   │   │   ├── risk.py
 │       │   │   │   ├── settings_vault.py
 │       │   │   │   ├── system.py
@@ -3622,6 +3633,7 @@ Monika/
 │   │   │   │   ├── test_fase2b_agents_memories_skills.py
 │   │   │   │   ├── test_fase3_brief_data_hub.py
 │   │   │   │   ├── test_model_catalog_service_and_scheduler.py
+│   │   │   │   ├── test_onboarding_remote_and_sync_services.py
 │   │   │   │   ├── test_order_flow_engine.py
 │   │   │   │   ├── test_p4b_custom_indicator_service_and_api.py
 │   │   │   │   ├── test_performance_and_vectorization.py
@@ -3908,6 +3920,8 @@ Monika/
 │   │   │   │   ├── test_codex_provider.py
 │   │   │   │   └── test_oauth_store.py
 │   │   │   ├── brokers/
+│   │   │   │   ├── ea_bridge/
+│   │   │   │   │   └── test_ea_installer.py
 │   │   │   │   ├── mt5/
 │   │   │   │   │   ├── test_equity_cfd_and_mt5_fixes.py
 │   │   │   │   │   ├── test_mt5_broker_time.py
@@ -4048,6 +4062,7 @@ Monika/
 │   │   │   │   ├── test_slice1_100_gap_closure.py
 │   │   │   │   ├── test_slice1_final_branches.py
 │   │   │   │   ├── test_technical_analysis_improvements.py
+│   │   │   │   ├── test_tier_migration_engine.py
 │   │   │   │   ├── test_tool_executor.py
 │   │   │   │   ├── test_unified_state_and_compression.py
 │   │   │   │   ├── test_user_market_intel.py
@@ -4114,7 +4129,8 @@ Monika/
 │   │   │   ├── network/
 │   │   │   │   ├── test_curl_cffi_client.py
 │   │   │   │   ├── test_http_client_factory.py
-│   │   │   │   └── test_http_client_factory_full_coverage.py
+│   │   │   │   ├── test_http_client_factory_full_coverage.py
+│   │   │   │   └── test_remote_tunnel_manager.py
 │   │   │   ├── notifications/
 │   │   │   │   ├── test_notifications_hardening.py
 │   │   │   │   ├── test_notifier.py
@@ -4247,6 +4263,7 @@ Monika/
 │   │   │   │   ├── test_fase6_settings_vault_and_safe_mode.py
 │   │   │   │   ├── test_lifespan_and_dual_socket.py
 │   │   │   │   ├── test_missions_and_custom_profiles_api.py
+│   │   │   │   ├── test_onboarding_and_remote_routes.py
 │   │   │   │   ├── test_p2d_ui_bridge_and_preferences.py
 │   │   │   │   ├── test_response_schema_normalization.py
 │   │   │   │   ├── test_settings_ux_overhaul.py
@@ -4551,4 +4568,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 459 | **Total Tracked Files**: 4061
+**Total Tracked Directories**: 460 | **Total Tracked Files**: 4077
