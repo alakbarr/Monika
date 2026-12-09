@@ -37,7 +37,9 @@ from monika.interfaces.dashboard.routes import (
     memory_router,
     missions_router,
     observability_router,
+    onboarding_router,
     plugins_router,
+    remote_devices_router,
     set_dashboard_dependencies,
     system_router,
     tokens_router,
@@ -58,8 +60,8 @@ def _owner_key(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_modular_routers_exported_and_mounted():
-    """Verify all 23 routers are properly populated and included in all_routers."""
-    assert len(all_routers) == 23
+    """Verify all 25 routers are properly populated and included in all_routers."""
+    assert len(all_routers) == 25
     assert custom_indicators_router in all_routers
     assert missions_router in all_routers
     assert system_router in all_routers
@@ -83,6 +85,8 @@ def test_modular_routers_exported_and_mounted():
     assert mcp_clients_router in all_routers
     assert credentials_router in all_routers
     assert uploads_router in all_routers
+    assert onboarding_router in all_routers
+    assert remote_devices_router in all_routers
 
 
 def test_dependency_injection_registry():
