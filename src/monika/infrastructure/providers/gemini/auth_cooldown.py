@@ -612,7 +612,8 @@ async def execute_with_gemini_lease(
                 and getattr(lease, "prior_rpm_count", 0) == 0
             ):
                 consecutive_zero_usage_429 += 1
-                cd_val = float(parsed.cooldown_seconds or 30.0)
+                is_bare = bool(getattr(parsed, "is_bare_capacity_429", False))
+                cd_val = (12.0 + random.uniform(1.0, 4.0)) if is_bare else float(parsed.cooldown_seconds or 30.0)
                 min_zero_usage_cooldown = (
                     cd_val if min_zero_usage_cooldown is None else min(min_zero_usage_cooldown, cd_val)
                 )
@@ -632,6 +633,12 @@ async def execute_with_gemini_lease(
                         reason="shared_project_or_burst_429",
                         body=str(getattr(exc, "body", "") or parsed.detail or exc),
                     ) from exc
+                if getattr(parsed, "is_bare_capacity_429", False) and len(tried_keys) + 1 < len(candidate_keys):
+                    backoff = 0.35 * consecutive_zero_usage_429 + random.uniform(0.05, 0.15)
+                    if loop_deadline is not None:
+                        backoff = min(backoff, max(0.0, (loop_deadline - time.monotonic()) - 1.0))
+                    if backoff > 0.0:
+                        await asyncio.sleep(backoff)
             else:
                 consecutive_zero_usage_429 = 0
 

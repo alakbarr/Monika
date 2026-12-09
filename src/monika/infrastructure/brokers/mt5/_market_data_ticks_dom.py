@@ -97,20 +97,27 @@ async def fetch_and_save_all(
 ) -> dict[str, int]:
     """Utilitas: Ambil dan simpan OHLCV untuk semua kombinasi simbol+timeframe."""
     from monika.infrastructure.brokers.mt5 import market_data as _md
+    from monika.infrastructure.brokers.mt5.constants import _OHLCV_IPC_TIMEOUT_CTX
 
     results: dict[str, int] = {}
+    failed_keys: set[str] = set()
+    client._last_fetch_failed_keys = failed_keys
+
     for symbol in symbols:
         for tf in timeframes:
             key = f"{symbol}/{tf}"
             pair_count = counts_by_pair.get((symbol, tf), count) if counts_by_pair else count
+            tok = _OHLCV_IPC_TIMEOUT_CTX.set(18.0 if pair_count <= 300 else None)
             try:
                 df = await client.get_ohlcv(symbol, tf, pair_count)
                 if df is not None:
                     n = await client.save_ohlcv(session, symbol, tf, df)
                     results[key] = n
                 else:
+                    failed_keys.add(key)
                     results[key] = 0
             except Exception as e:
+                failed_keys.add(key)
                 _md.logger.error(f"Failed to fetch/save {key}: {e}")
                 try:
                     await session.rollback()
@@ -120,6 +127,8 @@ async def fetch_and_save_all(
                 except Exception:
                     logging.getLogger("monika.suppressed").debug("suppressed")
                 results[key] = 0
+            finally:
+                _OHLCV_IPC_TIMEOUT_CTX.reset(tok)
     total_bars = sum(results.values())
     _md.logger.info(f"OHLCV data sync complete: {len(results)} pairs ({total_bars} bars saved/updated)")
     return results
@@ -355,9 +364,17 @@ def tick_poller_worker(
     while stop_event and not stop_event.is_set():
         try:
             if client._connected:
+                pw = getattr(client, "_process_worker", None)
+                if pw is not None and getattr(pw, "circuit_open", False):
+                    stop_event.wait(interval_seconds)
+                    continue
                 if loop and loop.is_running():
                     fut = asyncio.run_coroutine_threadsafe(client._poll_ticks(symbols), loop)
-                    ticks = fut.result(timeout=5.5)
+                    try:
+                        ticks = fut.result(timeout=5.5)
+                    except Exception:
+                        fut.cancel()
+                        raise
                 else:
                     ticks = client._fetch_ticks_sync(symbols)
                 for symbol, tick in ticks:

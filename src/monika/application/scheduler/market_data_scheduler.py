@@ -128,9 +128,16 @@ class MarketDataScheduler:
         from monika.domain.market.candle_ring_buffer import RingBufferHub
 
         hub = RingBufferHub.get_instance()
+        raw_failed = getattr(self._mt5, "_last_fetch_failed_keys", None)
+        failed_keys = raw_failed if isinstance(raw_failed, (set, frozenset, list, tuple)) else ()
         for sym in sym_chunk:
             for tf in self.timeframes:
-                if f"{sym}/{tf}" in chunk_res and hub.get_buffer(sym, tf).latest_timestamp is not None:
+                pair_key = f"{sym}/{tf}"
+                if (
+                    pair_key in chunk_res
+                    and pair_key not in failed_keys
+                    and hub.get_buffer(sym, tf).latest_timestamp is not None
+                ):
                     self._warmed_pairs.add((sym.upper(), str(tf).upper()))
 
     def _get_tier2_quant_symbols(self) -> list[str]:

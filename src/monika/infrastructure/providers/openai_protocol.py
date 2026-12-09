@@ -15,18 +15,30 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 
-def _extract_message_text(choice) -> str:
-    """
-    Universal robust text extraction across standard OpenAI, OpenRouter, and reasoning models.
-    Checks:
-    1. choice.message.content
-    2. choice.message.reasoning / reasoning_content
-    3. choice.message.model_extra (Pydantic v2 OpenRouter extra fields: reasoning, reasoning_content, thought)
-    4. choice.message.model_dump()
+def inspect_choice_text(choice: Any) -> tuple[str, bool, int, int]:
+    """Extract visible text and detect token exhaustion inside reasoning/CoT blocks.
+
+    Returns ``(text, reasoning_exhausted, content_chars, reasoning_chars)``.
+    Never leaks raw thinking monologues when truncated by token limit or left inside
+    an unclosed reasoning tag.
     """
     if not choice or not hasattr(choice, "message"):
-        return ""
+        return "", False, 0, 0
     msg = choice.message
+    finish_reason = str(getattr(choice, "finish_reason", None) or "").strip().lower()
+    is_length_truncated = finish_reason == "length"
+
+    reasoning_parts: list[str] = []
+    direct_r = getattr(msg, "reasoning", None) or getattr(msg, "reasoning_content", None)
+    if direct_r is not None and str(direct_r).strip():
+        reasoning_parts.append(str(direct_r))
+    model_extra = getattr(msg, "model_extra", None) or {}
+    if isinstance(model_extra, dict):
+        for key in ("reasoning", "reasoning_content", "thought", "reasoning_text"):
+            val = model_extra.get(key)
+            if val is not None and str(val).strip() and str(val) not in reasoning_parts:
+                reasoning_parts.append(str(val))
+    raw_reasoning = "\n".join(reasoning_parts).strip()
 
     # 1. Standard message content
     content = getattr(msg, "content", None)
@@ -35,37 +47,46 @@ def _extract_message_text(choice) -> str:
         if any(tag in text.lower() for tag in ("<think>", "<thought>", "<reasoning>", "<scratchpad>")):
             from monika.infrastructure.providers.streaming_think_scrubber import StreamingThinkScrubber
 
-            clean_text, _ = StreamingThinkScrubber.scrub_text(text)
-            if clean_text.strip():
-                return clean_text.strip()
-        return text
+            clean_text, scrubbed_thinking, had_unclosed = StreamingThinkScrubber.scrub_text_with_meta(text)
+            total_r_len = len(scrubbed_thinking) + len(raw_reasoning)
+            if clean_text:
+                return clean_text, False, len(clean_text), total_r_len
+            if is_length_truncated or had_unclosed:
+                return "", True, 0, max(total_r_len, len(text))
+        return text, False, len(text), len(raw_reasoning)
 
-    # 2. Direct reasoning attributes
-    reasoning = getattr(msg, "reasoning", None) or getattr(msg, "reasoning_content", None)
-    if reasoning is not None and str(reasoning).strip():
-        return str(reasoning)
-
-    # 3. Pydantic v2 model_extra dictionary
-    model_extra = getattr(msg, "model_extra", None) or {}
-    if isinstance(model_extra, dict):
-        for key in ["reasoning", "reasoning_content", "thought", "reasoning_text"]:
-            val = model_extra.get(key)
-            if val is not None and str(val).strip():
-                return str(val)
+    # 2 & 3. Separate reasoning / model_extra fields (fail closed when truncated by length)
+    if raw_reasoning:
+        if is_length_truncated:
+            return "", True, 0, len(raw_reasoning)
+        return raw_reasoning, False, 0, len(raw_reasoning)
 
     # 4. Model dump fallback
     if hasattr(msg, "model_dump"):
         try:
             dump = msg.model_dump()
             if isinstance(dump, dict):
-                for key in ["content", "reasoning", "reasoning_content", "thought"]:
+                c_val = dump.get("content")
+                if c_val is not None and str(c_val).strip():
+                    c_str = str(c_val)
+                    return c_str, False, len(c_str), 0
+                for key in ("reasoning", "reasoning_content", "thought"):
                     val = dump.get(key)
                     if val is not None and str(val).strip():
-                        return str(val)
+                        r_str = str(val)
+                        if is_length_truncated:
+                            return "", True, 0, len(r_str)
+                        return r_str, False, 0, len(r_str)
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
-    return ""
+    return "", is_length_truncated, 0, 0
+
+
+def _extract_message_text(choice) -> str:
+    """Extract visible message text from a completion choice without leaking truncated CoT."""
+    text, _, _, _ = inspect_choice_text(choice)
+    return text
 
 
 def _canonicalize_schema(schema: Any) -> Any:
@@ -202,6 +223,7 @@ def make_openai_strict_schema(schema_dict: dict) -> dict:
 __all__ = [
     "_canonicalize_schema",
     "_extract_message_text",
+    "inspect_choice_text",
     "make_openai_strict_schema",
     "sanitize_tool_parameters_schema",
 ]

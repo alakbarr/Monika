@@ -45,6 +45,7 @@ class ParsedGeminiError:
     is_key_permanent: bool = False
     should_rotate_key: bool = True
     should_rollback_usage: bool = True
+    is_bare_capacity_429: bool = False
     detail: str = ""
 
 
@@ -326,6 +327,22 @@ def classify_gemini_rpc_error(error: Any, *, model_name: str = "") -> ParsedGemi
             )
 
         rpm_v = violations[0] if violations else None
+        has_explicit_rpm_hint = any(
+            hint in body_l
+            for hint in (
+                "per minute",
+                "requests per minute",
+                "generaterequestsperminute",
+                "quotaid",
+                "quotametric",
+            )
+        ) or bool(re.search(r"\brpm\b", body_l))
+        is_bare_capacity_429 = (
+            not violations
+            and retry_delay is None
+            and not has_explicit_rpm_hint
+            and ("resource has been exhausted" in body_l or "resource_exhausted" in body_l)
+        )
         return ParsedGeminiError(
             kind=GeminiErrorKind.RPM_EXHAUSTED,
             cooldown_seconds=max(retry_delay or 62.0, 1.0) + random.uniform(1.0, 3.0),
@@ -335,6 +352,7 @@ def classify_gemini_rpc_error(error: Any, *, model_name: str = "") -> ParsedGemi
             quota_value=rpm_v["quota_value"] if rpm_v else None,
             should_rotate_key=True,
             should_rollback_usage=True,
+            is_bare_capacity_429=is_bare_capacity_429,
             detail=clean_detail,
         )
 

@@ -244,6 +244,7 @@ Monika/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── council_macro_context.py
 │       │   │   │   ├── digest_slice_generator.py
+│       │   │   │   ├── macro_precompute_cache.py
 │       │   │   │   ├── macro_preprocessor.py
 │       │   │   │   ├── pipeline.py
 │       │   │   │   ├── sentiment_aggregator.py
@@ -1059,7 +1060,8 @@ Monika/
 │       │   │   ├── caveman_compressor.py
 │       │   │   ├── data_dedup.py
 │       │   │   ├── json_parsing.py
-│       │   │   └── prompt_disciplines.py
+│       │   │   ├── prompt_disciplines.py
+│       │   │   └── upstream_banner_guard.py
 │       │   ├── models/
 │       │   │   ├── __init__.py
 │       │   │   ├── candidates.py
@@ -1160,6 +1162,7 @@ Monika/
 │       │   │   ├── event_bus.py
 │       │   │   ├── fedwatch_calendar.py
 │       │   │   ├── file_lock.py
+│       │   │   ├── liveness_context.py
 │       │   │   ├── memory_guard.py
 │       │   │   ├── prompt_primitives.py
 │       │   │   ├── retry.py
@@ -1737,6 +1740,7 @@ Monika/
 │       │   │   └── tool_trade_intel_runtime_adapter.py
 │       │   ├── auth/
 │       │   │   ├── __init__.py
+│       │   │   ├── _acp_http_helpers.py
 │       │   │   ├── _antigravity_bridge_launcher.py
 │       │   │   ├── acp_pool.py
 │       │   │   ├── acp_protocol.py
@@ -3645,6 +3649,7 @@ Monika/
 │   │   │   ├── test_bulkhead_isolation.py
 │   │   │   ├── test_data_integrity_app_remediation.py
 │   │   │   ├── test_hitl_mt5_pnl_integrity_regressions.py
+│   │   │   ├── test_incident_2026_12_09_regressions.py
 │   │   │   ├── test_macro_brief_incident_regressions.py
 │   │   │   ├── test_macro_council_brief_hardening.py
 │   │   │   ├── test_phase4_security_turnstop_compaction_missions_scorer.py
@@ -4521,4 +4526,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 459 | **Total Tracked Files**: 4031
+**Total Tracked Directories**: 459 | **Total Tracked Files**: 4036

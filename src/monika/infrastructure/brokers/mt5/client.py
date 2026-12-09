@@ -16,7 +16,9 @@ from monika.core.container import (
 from .base import MT5ClientBase
 from .connection import MT5ConnectionComponent
 from .constants import (
+    MT5PreemptedError,
     MT5ProfileMismatchError,
+    MT5QueueExpiredError,
     PRIORITY_BACKGROUND,
     PRIORITY_CRITICAL,
     PRIORITY_NORMAL,
@@ -128,6 +130,8 @@ __all__ = [
     "MT5ExecutionComponent",
     "MT5ExecutionMixin",
     "MT5ProfileMismatchError",
+    "MT5PreemptedError",
+    "MT5QueueExpiredError",
     "PRIORITY_CRITICAL",
     "PRIORITY_STANDARD",
     "PRIORITY_NORMAL",

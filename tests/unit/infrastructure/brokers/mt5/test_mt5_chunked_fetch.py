@@ -8,7 +8,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import numpy as np
 import pytest
 
-from monika.infrastructure.brokers.mt5.client import MT5Client
+from monika.infrastructure.brokers.mt5.client import (
+    MT5Client,
+    MT5PreemptedError,
+    MT5QueueExpiredError,
+)
 
 
 def _make_dummy_rates(start_ts: int, count: int):
@@ -101,5 +105,44 @@ async def test_copy_rates_range_chunked():
         assert df is not None
         assert len(df) == 130
         assert mock_range.call_count == 3
+    finally:
+        await client.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_get_ohlcv_retries_preempt_and_w1_timeout_and_tracks_failed_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = MT5Client()
+    client._broker_utc_offset_seconds = 0
+    client.is_connected = AsyncMock(return_value=True)
+    dummy_w1 = _make_dummy_rates(1700000000, 52)
+    seen_counts: list[int] = []
+    outcomes: list[object] = [MT5PreemptedError("crit preempt"), TimeoutError("slow W1"), dummy_w1]
+
+    async def _fake_run(_fn: object, _sym: str, _tf: int, _start: int, cnt: int, **_kw: object) -> object:
+        seen_counts.append(cnt)
+        nxt = outcomes.pop(0)
+        if isinstance(nxt, BaseException):
+            raise nxt
+        return nxt
+
+    monkeypatch.setattr(client, "_run", _fake_run)
+    try:
+        df_w1 = await client.get_ohlcv("XAUGBP", "W1", count=100, chunk_size=300, timeout=18.0)
+        assert df_w1 is not None and len(df_w1) == 52
+        assert seen_counts == [100, 100, 52]
+
+        # MT5QueueExpiredError propagates without retry
+        monkeypatch.setattr(client, "_run", AsyncMock(side_effect=MT5QueueExpiredError("expired")))
+        with pytest.raises(MT5QueueExpiredError):
+            await client.get_ohlcv("EURUSD", "H1", count=50)
+
+        # fetch_and_save_all populates _last_fetch_failed_keys on None and Exception
+        monkeypatch.setattr(client, "get_ohlcv", AsyncMock(side_effect=[RuntimeError("timeout"), None]))
+        sess = MagicMock(rollback=AsyncMock())
+        res = await client.fetch_and_save_all(sess, ["XAUGBP", "EURUSD"], ["W1"], count=100)
+        assert res == {"XAUGBP/W1": 0, "EURUSD/W1": 0}
+        assert client._last_fetch_failed_keys == {"XAUGBP/W1", "EURUSD/W1"}
     finally:
         await client.disconnect()

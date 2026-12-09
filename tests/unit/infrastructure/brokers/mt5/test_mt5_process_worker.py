@@ -26,7 +26,9 @@ from monika.infrastructure.brokers.mt5 import _worker_entry as we_mod
 from monika.infrastructure.brokers.mt5 import primitives as prim_mod
 from monika.infrastructure.brokers.mt5.client import (
     MT5Client,
+    MT5PreemptedError,
     MT5ProfileMismatchError,
+    MT5QueueExpiredError,
     PRIORITY_BACKGROUND,
     PRIORITY_CRITICAL,
     PRIORITY_STANDARD,
@@ -860,3 +862,310 @@ def test_windows_job_object_reaps_real_worker_on_parent_kill(tmp_path: Path) -> 
     while _pid_alive(child_pid) and time.monotonic() < deadline:
         waiter.wait(0.05)
     assert _pid_alive(child_pid) is False
+
+
+@pytest.mark.asyncio
+async def test_process_worker_anti_deadlock_starvation_preempt_and_staged_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1. Anti-deadlock two-phase await + MT5QueueExpiredError (never hangs, never increments timeouts)
+    worker_script = _write_chaos_worker_script(tmp_path)
+    pw = pw_mod.MT5ProcessWorker(
+        worker_script=worker_script,
+        critical_preempt_grace=0.08,
+        bg_aging_seconds=0.15,
+        max_std_before_bg=2,
+        max_consecutive_timeouts=2,
+    )
+    try:
+        assert await pw.call("_connect", "", 1, "p", "S", priority=PRIORITY_CRITICAL, timeout=8.0) is True
+        # Occupy single worker slot with 350ms sleep
+        blocker = asyncio.create_task(
+            pw.call("_copy_rates_from_pos", "STALL", 1, 0, 350, priority=PRIORITY_STANDARD, timeout=5.0)
+        )
+        await asyncio.sleep(0.05)
+
+        with pytest.raises(MT5QueueExpiredError):
+            await pw.call("_is_connected", priority=PRIORITY_STANDARD, timeout=0.05)
+        assert pw.consecutive_timeouts == 0
+        assert pw.circuit_open is False
+
+        # Cancelled critical waiter before timeout releases critical count cleanly
+        c_task = asyncio.create_task(pw.call("_place_order", "EURUSD", priority=PRIORITY_CRITICAL, timeout=5.0))
+        await asyncio.sleep(0.02)
+        c_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await c_task
+        assert pw._pending_critical_count == 0
+        await blocker
+    finally:
+        await pw.close()
+
+    # 2. Anti-starvation staging: PRIORITY_BACKGROUND runs after max_std_before_bg under standard flood,
+    #    while PRIORITY_CRITICAL still jumps immediately ahead of both
+    pw2 = pw_mod.MT5ProcessWorker(
+        worker_script=worker_script,
+        bg_aging_seconds=10.0,
+        max_std_before_bg=2,
+        max_consecutive_timeouts=3,
+    )
+    exec_order: list[str] = []
+
+    def _rec_rt(_proc: Any, rid: int, op: str, args: Any, kwargs: Any) -> tuple[dict[str, Any], list[bytes]]:
+        tag = kwargs.get("tag") or op
+        exec_order.append(str(tag))
+        threading.Event().wait(0.03)
+        return {"id": rid, "ok": True, "result": tag, "logs": []}, []
+
+    try:
+        monkeypatch.setattr(pw2, "_spawn_sync", lambda: MagicMock(poll=lambda: None, pid=1, stdin=None, stdout=None))
+        monkeypatch.setattr(pw2, "_terminate_and_reap", AsyncMock())
+        monkeypatch.setattr(pw2, "_roundtrip_sync", _rec_rt)
+        pw2._proc_connected = True
+
+        # Queue: hold item, then 4 std + 1 bg simultaneously
+        hold = asyncio.create_task(pw2.call("__ping__", priority=PRIORITY_STANDARD, timeout=5.0, tag="H"))
+        await asyncio.sleep(0.01)
+        std1 = asyncio.create_task(pw2.call("__ping__", priority=PRIORITY_STANDARD, timeout=5.0, tag="S1"))
+        std2 = asyncio.create_task(pw2.call("__ping__", priority=PRIORITY_STANDARD, timeout=5.0, tag="S2"))
+        std3 = asyncio.create_task(pw2.call("__ping__", priority=PRIORITY_STANDARD, timeout=5.0, tag="S3"))
+        bg1 = asyncio.create_task(pw2.call("__ping__", priority=PRIORITY_BACKGROUND, timeout=5.0, tag="BG"))
+        crit1 = asyncio.create_task(
+            pw2.call("_place_order", "EURUSD", priority=PRIORITY_CRITICAL, timeout=5.0, tag="CRIT")
+        )
+
+        await asyncio.gather(hold, std1, std2, std3, bg1, crit1)
+        assert exec_order.index("CRIT") < exec_order.index("S1")
+        assert exec_order.index("BG") < exec_order.index("S3")
+    finally:
+        await pw2.close()
+
+    # 3. Phantom preemption, respawn-consumed-deadline keeping proc alive, honest MT5PreemptedError, & close() draining _staged
+    pw3 = pw_mod.MT5ProcessWorker(critical_preempt_grace=0.05, max_consecutive_timeouts=3)
+    healthy_proc = MagicMock(poll=lambda: None, pid=2, stdin=None, stdout=None)
+    monkeypatch.setattr(pw3, "_terminate_and_reap", AsyncMock())
+    monkeypatch.setattr(pw3, "_spawn_sync", lambda: healthy_proc)
+
+    def _phantom_rt(_proc: Any, rid: int, op: str, _args: Any, _kwargs: Any) -> tuple[dict[str, Any], list[bytes]]:
+        threading.Event().wait(0.14)
+        return {"id": rid, "ok": True, "result": "ok", "logs": []}, []
+
+    monkeypatch.setattr(pw3, "_roundtrip_sync", _phantom_rt)
+    pw3._proc = healthy_proc
+    pw3._proc_connected = True
+    try:
+        # Trigger crit event, then clear _pending_critical_count during 50ms grace -> must NOT phantom-preempt!
+        task_std = asyncio.create_task(pw3.call("__ping__", priority=PRIORITY_STANDARD, timeout=2.0))
+        await asyncio.sleep(0.02)
+        pw3._pending_critical_count = 1
+        assert pw3._critical_waiting_event is not None
+        pw3._critical_waiting_event.set()
+        await asyncio.sleep(0.01)
+        pw3._pending_critical_count = 0
+        pw3._critical_waiting_event.clear()
+        assert await task_std == "ok"
+        assert pw3._proc is healthy_proc
+
+        # Respawn consumes deadline -> TimeoutError increments timeouts ONCE, keeps healthy_proc alive
+        async def _slow_ensure(_op: str, _dl: float) -> Any:
+            await asyncio.sleep(0.08)
+            pw3._proc = healthy_proc
+            return healthy_proc
+
+        monkeypatch.setattr(pw3, "_ensure_live_and_connected", _slow_ensure)
+        with pytest.raises(TimeoutError):
+            await pw3.call("__ping__", priority=PRIORITY_STANDARD, timeout=0.03)
+        assert pw3._proc is healthy_proc
+        assert pw3.consecutive_timeouts == 1
+
+        # Pre-completed fut right before deadline-after-respawn / expired / preempt / timeout skips set_exception
+        q_pre = pw3._ensure_loop_worker()
+        f_exp = asyncio.get_running_loop().create_future()
+        f_exp.set_result("already_expired")
+        q_pre.put_nowait((PRIORITY_STANDARD, 900, "__ping__", (), {}, time.monotonic() - 1.0, True, f_exp))
+        f_exp_pend = asyncio.get_running_loop().create_future()
+        q_pre.put_nowait((PRIORITY_STANDARD, 900, "__ping__", (), {}, time.monotonic() - 1.0, True, f_exp_pend))
+        await q_pre.join()
+        with pytest.raises(MT5QueueExpiredError):
+            f_exp_pend.result()
+
+        f_pre = asyncio.get_running_loop().create_future()
+
+        async def _slow_ensure_pre_done(_op: str, _dl: float) -> Any:
+            await asyncio.sleep(0.05)
+            if not f_pre.done():
+                f_pre.set_result("resolved_early")
+            return healthy_proc
+
+        monkeypatch.setattr(pw3, "_ensure_live_and_connected", _slow_ensure_pre_done)
+        q_pre.put_nowait((PRIORITY_STANDARD, 901, "__ping__", (), {}, time.monotonic() + 0.02, True, f_pre))
+        await q_pre.join()
+
+        async def _healthy_ensure(_op: str, _dl: float) -> Any:
+            return healthy_proc
+
+        monkeypatch.setattr(pw3, "_ensure_live_and_connected", _healthy_ensure)
+        monkeypatch.setattr(pw3, "_roundtrip_sync", _phantom_rt)
+
+        for outcome_tag in ("preempted", "timeout"):
+            f_done_out = asyncio.get_running_loop().create_future()
+
+            async def _out_done(_io: Any, _f: Any, _p: Any, _d: Any, _i: Any, _tag: str = outcome_tag) -> str:
+                if not f_done_out.done():
+                    f_done_out.set_result("already")
+                return _tag
+
+            monkeypatch.setattr(pw3, "_await_io_or_interrupt", _out_done)
+            q_pre.put_nowait((PRIORITY_STANDARD, 903, "__ping__", (), {}, time.monotonic() + 2.0, True, f_done_out))
+            await q_pre.join()
+        pw3._consecutive_timeouts = 1
+
+        # Preemption sets MT5PreemptedError without changing _consecutive_timeouts
+        monkeypatch.setattr(
+            pw3,
+            "_await_io_or_interrupt",
+            AsyncMock(return_value="preempted"),
+        )
+        with pytest.raises(MT5PreemptedError):
+            await pw3.call("__ping__", priority=PRIORITY_STANDARD, timeout=2.0)
+        assert pw3.consecutive_timeouts == 1
+
+        # close() drains queued & _staged futures (both pending and already-done) cleanly
+        q = pw3._ensure_loop_worker()
+        st_fut = asyncio.get_running_loop().create_future()
+        st_done_fut = asyncio.get_running_loop().create_future()
+        st_done_fut.set_result("already")
+        pw3._staged.append(
+            ((PRIORITY_STANDARD, 998, "__ping__", (), {}, time.monotonic() + 5.0, True, st_done_fut), 0.0)
+        )
+        pw3._staged.append(((PRIORITY_STANDARD, 999, "__ping__", (), {}, time.monotonic() + 5.0, True, st_fut), 0.0))
+        q_fut = asyncio.get_running_loop().create_future()
+        q.put_nowait((PRIORITY_STANDARD, 1000, "__ping__", (), {}, time.monotonic() + 5.0, True, q_fut))
+    finally:
+        await pw3.close()
+    # Cover close() with queue already None + staged entry, and _release_critical_once double-release & decrement>0
+    pw_rel = pw_mod.MT5ProcessWorker()
+    f_c = asyncio.get_running_loop().create_future()
+    pw_rel._pending_meta[id(f_c)] = pw_mod._QueuedMeta(enqueued_mono=0.0, dispatched_evt=asyncio.Event())
+    pw_rel._pending_critical_count = 2
+    pw_rel._release_critical_once(PRIORITY_CRITICAL, id(f_c))
+    pw_rel._release_critical_once(PRIORITY_CRITICAL, id(f_c))  # idempotent second call
+    assert pw_rel._pending_critical_count == 1
+    f_st_none = asyncio.get_running_loop().create_future()
+    pw_rel._staged.append(((PRIORITY_STANDARD, 1, "__ping__", (), {}, time.monotonic() + 5.0, True, f_st_none), 0.0))
+    await pw_rel.close()
+    with pytest.raises(ConnectionError):
+        f_st_none.result()
+    with pytest.raises(ConnectionError):
+        st_fut.result()
+    with pytest.raises(ConnectionError):
+        q_fut.result()
+
+
+@pytest.mark.asyncio
+async def test_connection_preempt_preserves_health_fallback_aging_and_primitive_symbol_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 1. MT5ConnectionComponent._run does not reset _last_connected_ok_mono on MT5PreemptedError
+    client = MT5Client(settings={"trading": {"mt5": {"_force_process_isolation": True, "process_isolation": True}}})
+    client._last_connected_ok_mono = 12345.0
+    fake_pw = SimpleNamespace(
+        call=AsyncMock(side_effect=MT5PreemptedError("preempted by crit")),
+        consecutive_timeouts=0,
+        generation=2,
+        circuit_open=False,
+    )
+    monkeypatch.setattr(client, "_get_process_worker", lambda: fake_pw)
+    monkeypatch.setattr(client, "_resolve_process_op", lambda _fn: "__ping__")
+    with pytest.raises(MT5PreemptedError):
+        await client._run(lambda: None)
+    assert client._last_connected_ok_mono == 12345.0
+
+    # 2. Fallback _priority_worker_loop anti-starvation staging
+    fb_client = MT5Client(settings={"trading": {"mt5": {"process_isolation": False}}})
+    seen: list[str] = []
+
+    def _rec(name: str) -> str:
+        seen.append(name)
+        threading.Event().wait(0.02)
+        return name
+
+    f_hold = asyncio.create_task(fb_client._run(_rec, "H", priority=PRIORITY_STANDARD))
+    await asyncio.sleep(0.005)
+    tasks = [asyncio.create_task(fb_client._run(_rec, f"S{i}", priority=PRIORITY_STANDARD)) for i in range(6)] + [
+        asyncio.create_task(fb_client._run(_rec, "BG", priority=PRIORITY_BACKGROUND))
+    ]
+    await asyncio.gather(f_hold, *tasks)
+    assert "BG" in seen and seen.index("BG") < len(seen) - 1
+    await fb_client.disconnect()
+
+    # 2b. Cancelling fallback _priority_worker_loop while item is executing rejects staged remainder
+    fb_canc = MT5Client(settings={"trading": {"mt5": {"process_isolation": False}}})
+    started_evt = threading.Event()
+    release_evt = threading.Event()
+
+    def _blocking_inproc() -> str:
+        started_evt.set()
+        release_evt.wait(timeout=2.0)
+        return "done"
+
+    t_run = asyncio.create_task(fb_canc._run(_blocking_inproc, priority=PRIORITY_STANDARD))
+    t_queued = asyncio.create_task(fb_canc._run(lambda: "queued", priority=PRIORITY_BACKGROUND))
+    t_canc = asyncio.create_task(fb_canc._run(lambda: "cancelled", priority=PRIORITY_BACKGROUND))
+    while not started_evt.is_set():
+        await asyncio.sleep(0.01)
+    t_canc.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await t_canc
+    assert fb_canc._worker_task is not None
+    fb_canc._worker_task.cancel()
+    release_evt.set()
+    with pytest.raises(ConnectionError):
+        await t_run
+    with pytest.raises(ConnectionError):
+        await t_queued
+    await fb_canc.disconnect()
+
+    # Fallback MT5_LOGIN env resolution when MT5_ACCOUNT unset
+    monkeypatch.delenv("MT5_ACCOUNT", raising=False)
+    monkeypatch.setenv("MT5_LOGIN", "777888")
+    c_login = MT5Client(settings={"trading": {"mt5": {"process_isolation": False}}})
+    assert c_login.account == 777888
+    await c_login.disconnect()
+
+    # 3. _SELECTED_SYMBOLS cache & self-healing eviction in primitives
+    prim_mod._SELECTED_SYMBOLS.clear()
+    sym_calls = {"info": 0, "select": 0}
+    tick_side_effect: list[Any] = [SimpleNamespace(bid=1.1, ask=1.2), None, None]
+
+    class _FakeMT5:
+        @staticmethod
+        def symbol_info(sym: str) -> Any:
+            if sym == "ERRSYM":
+                raise RuntimeError("sym info err")
+            sym_calls["info"] += 1
+            return SimpleNamespace(visible=False)
+
+        @staticmethod
+        def symbol_select(_s: str, _v: bool) -> bool:
+            sym_calls["select"] += 1
+            return sym_calls["select"] == 1
+
+        @staticmethod
+        def symbol_info_tick(_s: str) -> Any:
+            if _s == "ERRSYM":
+                return None
+            return tick_side_effect.pop(0)
+
+    monkeypatch.setitem(sys.modules, "MetaTrader5", _FakeMT5)
+    t1 = prim_mod._get_last_tick("EURUSD")
+    t2 = prim_mod._get_last_tick("EURUSD")  # served from _SELECTED_SYMBOLS -> only 1 symbol_info call
+    t3 = prim_mod._get_last_tick("EURUSD")  # re-select returns False -> evicted, not re-cached
+    prim_mod._get_last_tick("ERRSYM")
+    assert t1 is not None
+    assert t2 is None  # None return evicts EURUSD from _SELECTED_SYMBOLS
+    assert t3 is None
+    assert sym_calls["info"] == 2
+    assert sym_calls["select"] == 2
+    assert "EURUSD" not in prim_mod._SELECTED_SYMBOLS
+    prim_mod._SELECTED_SYMBOLS.clear()

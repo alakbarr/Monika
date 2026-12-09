@@ -224,3 +224,26 @@ async def test_verification_escalation_formats_blank_timeout_error(caplog: pytes
         res = await host._escalate_low_confidence_items(None, [({}, news_item)], datetime.now(timezone.utc))
     assert res == {}
     assert any("TimeoutError" in r.message for r in caplog.records)
+
+
+def test_mark_chunk_warmed_excludes_failed_keys_even_when_ring_buffer_has_bar() -> None:
+    RingBufferHub.get_instance().clear_all()
+    try:
+        hub = RingBufferHub.get_instance()
+        hub.get_buffer("XAUGBP", "W1").append_or_update(
+            timestamp=1700000000.0, open_=1.1, high=1.2, low=1.0, close=1.15, volume=10.0
+        )
+        hub.get_buffer("EURUSD", "W1").append_or_update(
+            timestamp=1700000000.0, open_=1.1, high=1.2, low=1.0, close=1.15, volume=10.0
+        )
+        mock_mt5 = SimpleNamespace(_last_fetch_failed_keys={"XAUGBP/W1"})
+        sched = MarketDataScheduler(
+            settings={"trading": {"asset_universe": ["XAUGBP", "EURUSD"]}},
+            mt5_client=mock_mt5,
+        )
+        sched.timeframes = ["W1"]
+        sched._mark_chunk_warmed(["XAUGBP", "EURUSD"], {"XAUGBP/W1": 0, "EURUSD/W1": 5})
+        assert ("EURUSD", "W1") in sched._warmed_pairs
+        assert ("XAUGBP", "W1") not in sched._warmed_pairs
+    finally:
+        RingBufferHub.get_instance().clear_all()

@@ -22,14 +22,24 @@ from monika.infrastructure.brokers.mt5._ipc_protocol import (
     read_frame,
     write_frame,
 )
+from monika.infrastructure.brokers.mt5._process_worker_queue import (
+    QueuedMeta as _QueuedMeta,
+    drain_pending_queues_on_close,
+    drain_queue_into_staged,
+    pick_next_staged,
+    release_critical_once,
+)
 from monika.infrastructure.brokers.mt5.constants import (
     BrokerConnectionError,
+    MT5PreemptedError,
     MT5ProfileMismatchError,
+    MT5QueueExpiredError,
     PRIORITY_BACKGROUND,
     PRIORITY_CRITICAL,
     PRIORITY_STANDARD,
     logger,
 )
+
 
 NON_IDEMPOTENT_OPS: frozenset[str] = frozenset(
     {
@@ -199,11 +209,15 @@ class MT5ProcessWorker:
         max_consecutive_timeouts: int = 3,
         worker_script: Optional[Path] = None,
         auto_relogin_timeout: float = 10.0,
+        bg_aging_seconds: float = 1.5,
+        max_std_before_bg: int = 4,
     ) -> None:
         self._worker_script = worker_script or Path(__file__).with_name("_worker_entry.py")
         self._critical_preempt_grace = max(0.05, float(critical_preempt_grace))
         self._max_consecutive_timeouts = max(1, int(max_consecutive_timeouts))
         self._auto_relogin_timeout = max(0.05, float(auto_relogin_timeout))
+        self._bg_aging_seconds = max(0.05, float(bg_aging_seconds))
+        self._max_std_before_bg = max(1, int(max_std_before_bg))
         self._proc: Optional[subprocess.Popen[bytes]] = None
         self._proc_connected = False
         self._connect_params: Optional[tuple[Any, ...]] = None
@@ -221,9 +235,32 @@ class MT5ProcessWorker:
         self._critical_waiting_event: Optional[asyncio.Event] = None
         self._pending_critical_count = 0
         self._active_io_fut: Optional[asyncio.Future[Any]] = None
+        self._staged: list[tuple[tuple[Any, ...], float]] = []
+        self._std_streak = 0
+        self._pending_meta: dict[int, _QueuedMeta] = {}
         self.respawn_count = 0
         self.auto_relogin_count = 0
         self.spawned_pids: list[int] = []
+
+    def _release_critical_once(self, priority: int, fid: int) -> None:
+        release_critical_once(self, priority, fid)
+
+    def _record_real_timeout(self, op: str) -> None:
+        """Record a genuine execution/relogin timeout and trip circuit breaker at threshold."""
+        self._consecutive_timeouts += 1
+        logger.warning(
+            "[MT5Client] Operation %s timed out on isolated worker (consecutive=%d/%d)",
+            op,
+            self._consecutive_timeouts,
+            self._max_consecutive_timeouts,
+        )
+        if self._consecutive_timeouts >= self._max_consecutive_timeouts:
+            self._circuit_open = True
+            logger.critical(
+                "[MT5Client] %d consecutive timeouts detected on isolated MT5 worker. "
+                "Opening circuit breaker for background tasks until reconnect or critical recovery.",
+                self._consecutive_timeouts,
+            )
 
     @property
     def last_trade_mode(self) -> Optional[int]:
@@ -437,9 +474,17 @@ class MT5ProcessWorker:
                 done_grace, _ = await asyncio.wait({io_fut}, timeout=grace)
                 if io_fut in done_grace:
                     return "done"
+                if self._pending_critical_count <= 0:
+                    continue
                 return "preempted"
             return "timeout"
         return "done"
+
+    def _drain_queue_into_staged(self, queue: asyncio.PriorityQueue[Any]) -> None:
+        drain_queue_into_staged(self, queue)
+
+    def _pick_next_staged(self, queue: asyncio.PriorityQueue[Any]) -> Optional[tuple[Any, ...]]:
+        return pick_next_staged(self, queue)
 
     async def _worker_loop(self) -> None:
         loop = asyncio.get_running_loop()
@@ -447,29 +492,30 @@ class MT5ProcessWorker:
             queue = self._queue
             if queue is None:
                 break
-            try:
-                priority, _counter, op, args, kwargs, deadline_mono, is_idempotent, fut = await queue.get()
-            except asyncio.CancelledError:
-                break
+            if not self._staged:
+                try:
+                    first_item = await queue.get()
+                except asyncio.CancelledError:
+                    break
+                first_fut = first_item[7]
+                first_meta = self._pending_meta.get(id(first_fut))
+                first_enq = first_meta.enqueued_mono if first_meta is not None else time.monotonic()
+                self._staged.append((first_item, first_enq))
 
-            if priority == PRIORITY_CRITICAL:
-                self._pending_critical_count = max(0, self._pending_critical_count - 1)
-                if self._pending_critical_count == 0 and self._critical_waiting_event is not None:
-                    self._critical_waiting_event.clear()
-
-            if fut.cancelled():
-                queue.task_done()
+            self._drain_queue_into_staged(queue)
+            picked = self._pick_next_staged(queue)
+            if picked is None:
                 continue
 
-            if time.monotonic() >= deadline_mono:
-                if not fut.done() and not fut.cancelled():
-                    fut.set_exception(TimeoutError(f"MT5 operation {op} expired in queue before dispatch"))
-                queue.task_done()
-                continue
-
+            priority, _counter, op, args, kwargs, deadline_mono, is_idempotent, fut = picked
             io_fut: Optional[asyncio.Future[Any]] = None
             try:
                 proc = await self._ensure_live_and_connected(op, deadline_mono)
+                if time.monotonic() >= deadline_mono:
+                    self._record_real_timeout(op)
+                    if not fut.done() and not fut.cancelled():
+                        fut.set_exception(TimeoutError(f"MT5 operation {op} timed out after worker respawn"))
+                    continue
                 self._req_id += 1
                 rid = self._req_id
                 io_fut = loop.run_in_executor(
@@ -491,9 +537,13 @@ class MT5ProcessWorker:
                     self._generation += 1
                     self._active_io_fut = None
                     await self._terminate_and_reap(stale_proc, io_fut)
-                    if not fut.done() and not fut.cancelled():
-                        reason = "preempted by PRIORITY_CRITICAL" if outcome == "preempted" else "timed out"
-                        fut.set_exception(TimeoutError(f"MT5 operation {op} {reason}"))
+                    if outcome == "preempted":
+                        if not fut.done() and not fut.cancelled():
+                            fut.set_exception(MT5PreemptedError(f"MT5 operation {op} preempted by PRIORITY_CRITICAL"))
+                    elif outcome == "timeout":
+                        self._record_real_timeout(op)
+                        if not fut.done() and not fut.cancelled():
+                            fut.set_exception(TimeoutError(f"MT5 operation {op} timed out"))
                     continue
 
                 self._active_io_fut = None
@@ -513,6 +563,8 @@ class MT5ProcessWorker:
                     self._last_trade_mode = None
 
                 if resp.get("ok"):
+                    self._consecutive_timeouts = 0
+                    self._circuit_open = False
                     val = decode_value(resp.get("result"), blobs)
                     if not fut.done() and not fut.cancelled():
                         fut.set_result(val)
@@ -529,6 +581,7 @@ class MT5ProcessWorker:
                 break
             except TimeoutError as timeout_err:
                 self._active_io_fut = None
+                self._record_real_timeout(op)
                 if not fut.done() and not fut.cancelled():
                     fut.set_exception(timeout_err)
             except (EOFError, BrokenPipeError, OSError) as io_err:
@@ -571,7 +624,11 @@ class MT5ProcessWorker:
         queue = self._ensure_loop_worker()
         self._counter += 1
         fut: asyncio.Future[Any] = loop.create_future()
-        deadline_mono = time.monotonic() + float(timeout)
+        now_mono = time.monotonic()
+        deadline_mono = now_mono + float(timeout)
+        fid = id(fut)
+        dispatched_evt = asyncio.Event()
+        self._pending_meta[fid] = _QueuedMeta(enqueued_mono=now_mono, dispatched_evt=dispatched_evt)
         if priority == PRIORITY_CRITICAL:
             self._pending_critical_count += 1
             if self._critical_waiting_event is not None:
@@ -579,25 +636,38 @@ class MT5ProcessWorker:
         try:
             queue.put_nowait((priority, self._counter, op, args, kwargs, deadline_mono, eff_idempotent, fut))
         except asyncio.QueueFull:
-            if priority == PRIORITY_CRITICAL:
-                self._pending_critical_count = max(0, self._pending_critical_count - 1)
+            self._release_critical_once(priority, fid)
+            self._pending_meta.pop(fid, None)
             raise BrokerConnectionError("MT5 worker queue full (256 items) — terminal IPC may be stalled")
 
+        disp_task = asyncio.create_task(dispatched_evt.wait())
         try:
-            res = await fut
-            self._consecutive_timeouts = 0
-            self._circuit_open = False
-            return res
-        except TimeoutError:
-            self._consecutive_timeouts += 1
-            if self._consecutive_timeouts >= self._max_consecutive_timeouts:
-                self._circuit_open = True
-                logger.critical(
-                    "[MT5Client] 3 consecutive timeouts detected on isolated MT5 worker. "
-                    "Opening circuit breaker for background tasks until reconnect or critical recovery."
-                )
-            raise
+            wait_rem = max(0.0, deadline_mono - time.monotonic())
+            done, _ = await asyncio.wait(
+                {fut, disp_task},
+                timeout=wait_rem,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if not done and not fut.done() and not dispatched_evt.is_set():
+                self._release_critical_once(priority, fid)
+                self._pending_meta.pop(fid, None)
+                fut.cancel()
+                raise MT5QueueExpiredError(f"MT5 operation {op} expired in queue before dispatch")
         except asyncio.CancelledError:
+            self._release_critical_once(priority, fid)
+            self._pending_meta.pop(fid, None)
+            fut.cancel()
+            raise
+        finally:
+            if not disp_task.done():
+                disp_task.cancel()
+                disp_task.add_done_callback(_consume_future_exception)
+
+        try:
+            return await fut
+        except asyncio.CancelledError:
+            self._release_critical_once(priority, fid)
+            self._pending_meta.pop(fid, None)
             fut.cancel()
             raise
 
@@ -646,15 +716,7 @@ class MT5ProcessWorker:
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 
-        if queue is not None:
-            while True:
-                try:
-                    item = queue.get_nowait()
-                    pending_fut = item[-1]
-                    if hasattr(pending_fut, "done") and not pending_fut.done() and not pending_fut.cancelled():
-                        pending_fut.set_exception(ConnectionError("MT5 disconnected"))
-                except asyncio.QueueEmpty:
-                    break
+        drain_pending_queues_on_close(self, queue)
 
         if self._proc is not None:
             proc = self._proc

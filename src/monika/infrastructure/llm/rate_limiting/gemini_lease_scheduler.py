@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import is_dataclass, replace as dataclass_replace
+import random
 from typing import Any, Optional
 
 from monika.infrastructure.llm.rate_limiting.gemini_quota_catalog import (
+    _CALIBRATED_LIMITS,
     get_model_quota,
     seconds_until_midnight_pt,
 )
@@ -180,7 +183,90 @@ def select_ready_candidate_locked(
     return chosen
 
 
+def effective_adaptive_min_interval_locked(limiter: Any, canon: str, base_interval: float, now_mono: float) -> float:
+    """Return effective dispatch spacing including any active bare-429 adaptive pacing."""
+    adaptive_entry = limiter._adaptive_pace_until.get(canon)
+    if adaptive_entry is None:
+        return base_interval
+    if now_mono < adaptive_entry[1]:
+        return max(base_interval, float(adaptive_entry[0]))
+    limiter._adaptive_pace_until.pop(canon, None)
+    return base_interval
+
+
+def record_adaptive_clean_commit_locked(limiter_cls: Any, canon_model: str) -> None:
+    """Decay adaptive pacing back to zero after 3 consecutive clean commits."""
+    if canon_model in limiter_cls._adaptive_pace_until:
+        streak = limiter_cls._adaptive_clean_streak.get(canon_model, 0) + 1
+        if streak >= 3:
+            limiter_cls._adaptive_pace_until.pop(canon_model, None)
+            limiter_cls._adaptive_clean_streak.pop(canon_model, None)
+        else:
+            limiter_cls._adaptive_clean_streak[canon_model] = streak
+
+
+def apply_transient_error_cooldown_locked(
+    limiter_cls: Any,
+    lease: Any,
+    kt: tuple[str, str],
+    kind_val: str,
+    parsed: Any,
+    today_pt: str,
+    now_mono: float,
+    now_wall: float,
+) -> Any:
+    """Apply transient 429/5xx cooldowns, bare-429 adaptive pacing, and cross-wrapper burst shield."""
+    is_bare_zero = (
+        kind_val == "rpm_exhausted"
+        and bool(getattr(parsed, "is_bare_capacity_429", False))
+        and lease.prior_rpm_count == 0
+    )
+    eff_cd = (12.0 + random.uniform(1.0, 4.0)) if is_bare_zero else parsed.cooldown_seconds
+    parsed_for_sync = parsed
+    parsed_dc: object = parsed
+    if is_bare_zero and is_dataclass(parsed_dc) and not isinstance(parsed_dc, type):
+        parsed_for_sync = dataclass_replace(parsed_dc, cooldown_seconds=eff_cd)
+    limiter_cls._cooldowns_mono[kt] = max(limiter_cls._cooldowns_mono.get(kt, 0.0), now_mono + eff_cd)
+    limiter_cls._cooldown_reasons[kt] = kind_val
+    if kind_val in ("tpm_exhausted", "rpm_exhausted"):
+        limiter_cls._recent_error_mono[kt] = now_mono
+    if kind_val in ("tpm_exhausted", "rpm_exhausted") and parsed.quota_value and parsed.quota_value > 0:
+        q = get_model_quota(lease.canon_model, tier="paid" if lease.is_paid else "free", key_id=lease.key_id)
+        metric = "tpm" if kind_val == "tpm_exhausted" else "rpm"
+        cur_lim = q.tpm if metric == "tpm" else q.rpm
+        if int(parsed.quota_value) < cur_lim:
+            _CALIBRATED_LIMITS[(lease.canon_model, lease.key_id, metric)] = (
+                today_pt,
+                int(parsed.quota_value),
+            )
+    limiter_cls._mirror_provider_cooldown(lease.api_key, lease.canon_model, now_wall + eff_cd)
+    if kind_val in ("tpm_exhausted", "rpm_exhausted"):
+        limiter_cls._check_shared_project_collision_locked(lease, kind_val, now_mono)
+        if lease.prior_rpm_count == 0:
+            if is_bare_zero:
+                limiter_cls._adaptive_clean_streak.pop(lease.canon_model, None)
+                prev_entry = limiter_cls._adaptive_pace_until.get(lease.canon_model)
+                prev_iv = prev_entry[0] if (prev_entry is not None and now_mono < prev_entry[1]) else 0.0
+                next_iv = min(1.2, 0.25 if prev_iv <= 0.0 else round(prev_iv * 1.8, 2))
+                limiter_cls._adaptive_pace_until[lease.canon_model] = (next_iv, now_mono + 90.0)
+            distinct_kids = {
+                ev[1] for ev in limiter_cls._recent_zero_429s.get(lease.canon_model, ()) if ev[2] == kind_val
+            }
+            if len(distinct_kids) >= 3:
+                shield_cd = (
+                    12.0 + random.uniform(0.0, 3.0) if is_bare_zero else min(max(float(eff_cd or 15.0), 5.0), 30.0)
+                )
+                limiter_cls._model_qps_until[lease.canon_model] = max(
+                    limiter_cls._model_qps_until.get(lease.canon_model, 0.0),
+                    now_mono + shield_cd,
+                )
+    return parsed_for_sync
+
+
 __all__ = [
+    "apply_transient_error_cooldown_locked",
+    "effective_adaptive_min_interval_locked",
+    "record_adaptive_clean_commit_locked",
     "scan_ready_candidates_locked",
     "select_ready_candidate_locked",
     "waiter_can_use_ready",

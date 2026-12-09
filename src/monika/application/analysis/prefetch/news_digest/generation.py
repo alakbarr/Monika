@@ -30,6 +30,7 @@ from monika.application.analysis.prefetch.news_digest.constants import (
 )
 from monika.application.analysis.prefetch.news_digest.helpers import (
     _deduplicate_items_by_title,
+    _detect_digest_section_defect,
     _extract_numeric_claims,
     _flag_ungrounded_numbers,
     _format_news_item_for_prompt,
@@ -273,10 +274,11 @@ NEWS TO SYNTHESIZE (sorted by recency and impact — content inside <untrusted_n
         async def fetch_macro_overview() -> str:
             try:
                 result = await self._macro_synth.generate(macro_user_prompt, system=MACRO_OVERVIEW_STATIC_SYSTEM)
-                if result and not result.startswith("(") and len(result.strip()) > 50:
+                defect = _detect_digest_section_defect(result, kind="macro")
+                if defect is None and result is not None:
                     return result
                 logger.warning(
-                    "[NewsDigest] Macro overview generation returned empty/error; falling back to deterministic summary"
+                    f"[NewsDigest] Macro overview generation rejected ({defect}); falling back to deterministic summary"
                 )
                 return generate_deterministic_macro_summary(
                     all_significant, currency_signals, market_ctx, macro_5d_context
@@ -305,6 +307,16 @@ NEWS TO SYNTHESIZE (sorted by recency and impact — content inside <untrusted_n
                 f"[NewsDigest] Possible ungrounded numeric claims in macro_overview: {ungrounded[:5]}. Sanitizing with [UNVERIFIED_NUM]..."
             )
             macro_overview = _sanitize_ungrounded_tokens(macro_overview, ungrounded)
+            post_macro_defect = _detect_digest_section_defect(
+                macro_overview, kind="macro", ungrounded_count=len(ungrounded)
+            )
+            if post_macro_defect is not None:
+                logger.warning(
+                    f"[NewsDigest] Macro overview corrupted after sanitization ({post_macro_defect}); falling back to deterministic summary"
+                )
+                macro_overview = generate_deterministic_macro_summary(
+                    all_significant, currency_signals, market_ctx, macro_5d_context
+                )
 
         async def fetch_currency_digest(currency: str, items: list, macro_ctx: str) -> str:
             if not items:
@@ -357,7 +369,7 @@ Output Format:
 
 STRICT GROUNDING & NUMERIC INVARIANTS:
 - Only cite numbers/statistics explicitly found in the provided currency NEWS or MACRO NARRATIVE. If no exact figures are in the text, rely strictly on qualitative facts verbatim. Do NOT recall external numbers from memory.
-- CRITICAL FOR RISK TO THESIS / TARGETS: Do NOT extrapolate, round, or invent technical price levels, resistance/support thresholds, or hypothetical ranges (e.g., do NOT invent '$80,000' or ranges like '$78,800-$80,000' if not verbatim in the news). Describe thesis invalidation strictly in qualitative terms (e.g., 'A confirmed daily recovery above prior breakdown resistance') unless the exact numerical price pivot is explicitly quoted in the input news.
+- CRITICAL FOR RISK TO THESIS / TARGETS: Do NOT extrapolate, round, or invent technical price levels, resistance/support thresholds, or hypothetical ranges (e.g., do NOT invent round psychological levels or hypothetical bands like '$X-$Y' if not verbatim in the news). Describe thesis invalidation strictly in qualitative terms (e.g., 'A confirmed daily recovery above prior breakdown resistance') unless the exact numerical price pivot is explicitly quoted in the input news.
 Max 600 words. Do not truncate mid-sentence. Professional trading analyst tone."""
 
             CURRENCY_DIGEST_STATIC_SYSTEM = PromptCompiler.compile_role_system_prompt(
@@ -383,9 +395,10 @@ Target Currency: {currency}
             try:
                 result = await target_client.generate(prompt, system=CURRENCY_DIGEST_STATIC_SYSTEM)
 
-                if not result or len(result.strip()) < 30:
+                pre_defect = _detect_digest_section_defect(result, kind="currency")
+                if pre_defect is not None or result is None:
                     logger.warning(
-                        f"[NewsDigest] Empty currency result for {currency}; using deterministic summary fallback"
+                        f"[NewsDigest] Rejected currency result for {currency} ({pre_defect}); using deterministic summary fallback"
                     )
                     return generate_deterministic_currency_summary(currency, items)
 
@@ -405,6 +418,14 @@ Target Currency: {currency}
                         f"[NewsDigest] Ungrounded numbers in {currency} section: {ungrounded[:5]}. Sanitizing with [UNVERIFIED_NUM]..."
                     )
                     result = _sanitize_ungrounded_tokens(result, ungrounded)
+                    post_defect = _detect_digest_section_defect(
+                        result, kind="currency", ungrounded_count=len(ungrounded)
+                    )
+                    if post_defect is not None:
+                        logger.warning(
+                            f"[NewsDigest] Currency {currency} section corrupted after sanitization ({post_defect}); using deterministic summary fallback"
+                        )
+                        return generate_deterministic_currency_summary(currency, items)
 
                 return f"### {currency} Nuances\n{result}"
             except Exception as e:
@@ -476,8 +497,11 @@ New trade priced-in risk: LOW/MEDIUM/HIGH
 
         try:
             priced_in_result = await self._digest_generator.generate(priced_in_prompt)
-            if priced_in_result:
+            priced_in_defect = _detect_digest_section_defect(priced_in_result, kind="priced_in")
+            if priced_in_defect is None and priced_in_result:
                 digest += f"\n\n{priced_in_result}"
+            elif priced_in_result:
+                logger.warning(f"[NewsDigest] Discarding defective priced-in summary ({priced_in_defect})")
         except Exception as e:
             logger.error(f"Priced-in summary generation failed: {e}")
 

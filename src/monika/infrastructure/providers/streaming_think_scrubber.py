@@ -15,6 +15,7 @@ Handles partial boundary tags split across consecutive streaming chunks.
 from __future__ import annotations
 
 import logging
+import re
 from typing import List, Optional, Tuple
 
 logger = logging.getLogger("TradingAgent.Providers.StreamingThinkScrubber")
@@ -35,12 +36,16 @@ class StreamingThinkScrubber:
     """
 
     def __init__(self, tag_pairs: Optional[List[Tuple[str, str]]] = None):
-        self.tag_pairs = tag_pairs or list(DEFAULT_REASONING_TAG_PAIRS)
+        raw_pairs = tag_pairs or list(DEFAULT_REASONING_TAG_PAIRS)
+        self.tag_pairs = [(o.lower(), c.lower()) for o, c in raw_pairs]
+        self._open_patterns = [re.compile(re.escape(o), re.IGNORECASE) for o, _ in self.tag_pairs]
+        self._close_patterns = {c: re.compile(re.escape(c), re.IGNORECASE) for _, c in self.tag_pairs}
         self._in_think_block = False
         self._active_closing_tag: str = "</think>"
         self._buffer = ""
         self._accumulated_thinking: List[str] = []
         self._accumulated_content: List[str] = []
+        self.had_unclosed_think: bool = False
 
     def feed_chunk(self, chunk: str) -> Tuple[str, str]:
         """
@@ -56,31 +61,30 @@ class StreamingThinkScrubber:
 
         while self._buffer:
             if not self._in_think_block:
-                # Look for earliest opening tag among all registered tag pairs
-                earliest_idx = -1
-                found_open = ""
+                # Look for earliest opening tag among all registered tag pairs (case-insensitive)
+                earliest_match: Optional[re.Match[str]] = None
                 found_close = ""
 
-                for open_tag, close_tag in self.tag_pairs:
-                    idx = self._buffer.find(open_tag)
-                    if idx != -1 and (earliest_idx == -1 or idx < earliest_idx):
-                        earliest_idx = idx
-                        found_open = open_tag
+                for (open_tag, close_tag), open_pat in zip(self.tag_pairs, self._open_patterns):
+                    m = open_pat.search(self._buffer)
+                    if m is not None and (earliest_match is None or m.start() < earliest_match.start()):
+                        earliest_match = m
                         found_close = close_tag
 
-                if earliest_idx != -1:
-                    before = self._buffer[:earliest_idx]
+                if earliest_match is not None:
+                    before = self._buffer[: earliest_match.start()]
                     if before:
                         content_out.append(before)
                     self._in_think_block = True
                     self._active_closing_tag = found_close
-                    self._buffer = self._buffer[earliest_idx + len(found_open) :]
+                    self._buffer = self._buffer[earliest_match.end() :]
                 else:
                     # Check for partial prefix of any opening tag at buffer end
                     partial_found = False
                     for open_tag, _ in self.tag_pairs:
                         for p_len in range(1, len(open_tag)):
-                            if open_tag.startswith(self._buffer[-p_len:]):
+                            tail = self._buffer[-p_len:]
+                            if tail.isascii() and open_tag.startswith(tail.lower()):
                                 safe_content = self._buffer[:-p_len]
                                 if safe_content:
                                     content_out.append(safe_content)
@@ -97,19 +101,23 @@ class StreamingThinkScrubber:
                         break
 
             else:
-                # Inside think block, look for active closing tag
-                idx = self._buffer.find(self._active_closing_tag)
-                if idx != -1:
-                    thought = self._buffer[:idx]
+                # Inside think block, look for active closing tag (case-insensitive)
+                close_pat = self._close_patterns.get(self._active_closing_tag) or re.compile(
+                    re.escape(self._active_closing_tag), re.IGNORECASE
+                )
+                close_match = close_pat.search(self._buffer)
+                if close_match is not None:
+                    thought = self._buffer[: close_match.start()]
                     if thought:
                         thinking_out.append(thought)
                     self._in_think_block = False
-                    self._buffer = self._buffer[idx + len(self._active_closing_tag) :]
+                    self._buffer = self._buffer[close_match.end() :]
                 else:
                     # Check for partial prefix of active closing tag at buffer end
                     partial_found = False
                     for p_len in range(1, len(self._active_closing_tag)):
-                        if self._active_closing_tag.startswith(self._buffer[-p_len:]):
+                        tail = self._buffer[-p_len:]
+                        if tail.isascii() and self._active_closing_tag.startswith(tail.lower()):
                             safe_thought = self._buffer[:-p_len]
                             if safe_thought:
                                 thinking_out.append(safe_thought)
@@ -140,6 +148,8 @@ class StreamingThinkScrubber:
         """
         c_delta = ""
         t_delta = ""
+        if self._in_think_block:
+            self.had_unclosed_think = True
         if self._buffer:
             if self._in_think_block:
                 t_delta = self._buffer
@@ -157,12 +167,18 @@ class StreamingThinkScrubber:
         return c_delta
 
     @classmethod
-    def scrub_text(cls, text: str) -> Tuple[str, str]:
-        """One-shot utility to scrub reasoning tags from a complete text payload."""
+    def scrub_text_with_meta(cls, text: str) -> Tuple[str, str, bool]:
+        """Scrub reasoning tags from text and return (clean_content, thinking_text, had_unclosed_think)."""
         scrubber = cls()
         c1, t1 = scrubber.feed_chunk(text)
         c2, t2 = scrubber.finalize()
-        return (c1 + c2).strip(), (t1 + t2).strip()
+        return (c1 + c2).strip(), (t1 + t2).strip(), scrubber.had_unclosed_think
+
+    @classmethod
+    def scrub_text(cls, text: str) -> Tuple[str, str]:
+        """One-shot utility to scrub reasoning tags from a complete text payload."""
+        clean_text, thinking_text, _ = cls.scrub_text_with_meta(text)
+        return clean_text, thinking_text
 
     @property
     def total_content(self) -> str:

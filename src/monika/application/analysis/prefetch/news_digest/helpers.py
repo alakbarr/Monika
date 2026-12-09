@@ -321,6 +321,74 @@ def _sanitize_ungrounded_tokens(text: str, ungrounded_tokens: Sequence[str]) -> 
     return sanitized
 
 
+_COT_OR_PROMPT_LEAK_PATTERNS: tuple[_re.Pattern[str], ...] = (
+    _re.compile(r"<\s*/?\s*(?:think|thought|reasoning|scratchpad)\b", _re.IGNORECASE),
+    _re.compile(
+        r"^\s*(?:thinking\s+process|internal\s+monologue|reasoning\s+steps?|chain\s+of\s+thought)\s*:",
+        _re.IGNORECASE | _re.MULTILINE,
+    ),
+    _re.compile(
+        r"^\s*1\.\s*\*{0,2}\s*analyze\s+the\s+(?:request|prompt|input|news)\b",
+        _re.IGNORECASE | _re.MULTILINE,
+    ),
+    _re.compile(r"\*{0,2}strict\s+grounding\s+rules(?:\s+check)?\*{0,2}", _re.IGNORECASE),
+    _re.compile(r"STRICT\s+GROUNDING\s*&\s*NUMERIC\s+INVARIANTS", _re.IGNORECASE),
+    _re.compile(r"MONIKA\s+SPECIALIZED\s+CURRENCY\s+MARKET\s+ANALYST", _re.IGNORECASE),
+    _re.compile(r"MONIKA\s+SENIOR\s+MACRO\s+ANALYSIS", _re.IGNORECASE),
+    _re.compile(r"do\s+not\s+invent\s+['\"][^'\"]+['\"]\s+or\s+ranges", _re.IGNORECASE),
+    _re.compile(
+        r"^\s*(?:(?:okay|ok|alright|sure|first|now),?\s*)?"
+        r"(?:let'?s|let\s+me|i\s+will|i\s+need\s+to|i\s+should|we\s+need\s+to)\s+"
+        r"(?:carefully\s+)?(?:review|analyze|read|synthesize|draft|write|outline|plan|structure|compose|check|follow|break\s+down|start)\b",
+        _re.IGNORECASE,
+    ),
+    _re.compile(
+        r"(?:let\s+me\s+now\s+write\s+the\s+(?:actual|final)\s+response|following\s+the\s+required\s+format)",
+        _re.IGNORECASE,
+    ),
+    _re.compile(r"^\s*section\s+\d+\s+should\s+cover\b", _re.IGNORECASE | _re.MULTILINE),
+    _re.compile(
+        r"^\s*(?:the\s+user\s+wants\s+(?:me\s+)?to|according\s+to\s+the\s+(?:system\s+)?instructions)\b",
+        _re.IGNORECASE | _re.MULTILINE,
+    ),
+)
+
+
+def _has_cot_or_prompt_leakage(text: str) -> Optional[str]:
+    """Return matching defect tag if text contains leaked chain-of-thought or system-prompt echoes."""
+    for pat in _COT_OR_PROMPT_LEAK_PATTERNS:
+        if pat.search(text):
+            return f"cot_or_prompt_leakage ({pat.pattern[:40]})"
+    return None
+
+
+def _detect_digest_section_defect(
+    text: Optional[str],
+    *,
+    kind: str = "currency",
+    ungrounded_count: int = 0,
+) -> Optional[str]:
+    """Return a non-empty defect reason when a generated digest section must fall back deterministically."""
+    if not text or not isinstance(text, str):
+        return "empty_output"
+    stripped = text.strip()
+    min_len = 50 if kind == "macro" else (20 if kind == "priced_in" else 30)
+    if len(stripped) < min_len or (kind == "macro" and len(stripped) == 50):
+        return f"too_short ({len(stripped)}<{min_len})"
+    if stripped.startswith("(") and (kind == "macro" or stripped.endswith(")")):
+        return "error_placeholder"
+
+    leak = _has_cot_or_prompt_leakage(stripped)
+    if leak is not None:
+        return leak
+
+    unverified_hits = stripped.count("[UNVERIFIED_NUM]") + stripped.count("[UNVERIFIED_RANGE]")
+    if ungrounded_count >= 4 or unverified_hits >= 4:
+        return f"excessive_ungrounded_numbers (ungrounded={ungrounded_count}, tokens={unverified_hits})"
+
+    return None
+
+
 def batch_jaccard_similarity_matrix(titles: Sequence[str]) -> list[list[float]]:
     """Compute dense symmetric pairwise title Jaccard matrix (native Rust for N >= 4)."""
     n = len(titles)

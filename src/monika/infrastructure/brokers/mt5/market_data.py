@@ -35,6 +35,9 @@ from ._market_data_ticks_dom import (
 )
 from .base import MT5ClientBase
 from .constants import (
+    _OHLCV_IPC_TIMEOUT_CTX,
+    MT5PreemptedError,
+    MT5QueueExpiredError,
     PRIORITY_BACKGROUND,
     PRIORITY_NORMAL,
     PRIORITY_STANDARD,
@@ -256,12 +259,38 @@ class MT5MarketDataComponent(MT5ClientBase):
         self._broker_utc_offset_seconds = offset
         return offset
 
+    async def _copy_rates_with_retry(
+        self,
+        symbol: str,
+        tf_const: int,
+        start_pos: int,
+        batch_count: int,
+        timeframe: str,
+        timeout: Optional[float],
+    ) -> Any:
+        run_kwargs: dict[str, Any] = {"priority": PRIORITY_BACKGROUND}
+        if timeout is not None:
+            run_kwargs["timeout"] = timeout
+        try:
+            try:
+                return await self._run(_copy_rates_from_pos, symbol, tf_const, start_pos, batch_count, **run_kwargs)
+            except MT5PreemptedError:
+                await asyncio.sleep(0.15)
+                return await self._run(_copy_rates_from_pos, symbol, tf_const, start_pos, batch_count, **run_kwargs)
+        except MT5QueueExpiredError, MT5PreemptedError:
+            raise
+        except TimeoutError:
+            await asyncio.sleep(0.2)
+            retry_count = min(batch_count, 52) if timeframe.upper() == "W1" else batch_count
+            return await self._run(_copy_rates_from_pos, symbol, tf_const, start_pos, retry_count, **run_kwargs)
+
     async def get_ohlcv(
         self,
         symbol: str,
         timeframe: str,
         count: int = 500,
         chunk_size: int = 300,
+        timeout: Optional[float] = None,
     ) -> Optional[pd.DataFrame]:
         """Ambil bar OHLCV dari terminal MT5 dengan micro-chunking kooperatif (C-3)."""
         if not await self.ensure_connected():
@@ -272,8 +301,9 @@ class MT5MarketDataComponent(MT5ClientBase):
             logger.error(f"Unknown timeframe: {timeframe}")
             return None
 
+        eff_timeout = timeout if timeout is not None else _OHLCV_IPC_TIMEOUT_CTX.get()
         if count <= chunk_size:
-            rates = await self._run(_copy_rates_from_pos, symbol, tf_const, 0, count, priority=PRIORITY_BACKGROUND)
+            rates = await self._copy_rates_with_retry(symbol, tf_const, 0, count, timeframe, eff_timeout)
             if rates is None or len(rates) == 0:
                 logger.warning(f"No OHLCV data returned for {symbol}/{timeframe}")
                 return None
@@ -283,8 +313,8 @@ class MT5MarketDataComponent(MT5ClientBase):
             fetched = 0
             while fetched < count:
                 current_batch = min(chunk_size, count - fetched)
-                rates = await self._run(
-                    _copy_rates_from_pos, symbol, tf_const, fetched, current_batch, priority=PRIORITY_BACKGROUND
+                rates = await self._copy_rates_with_retry(
+                    symbol, tf_const, fetched, current_batch, timeframe, eff_timeout
                 )
                 if rates is None or len(rates) == 0:
                     break

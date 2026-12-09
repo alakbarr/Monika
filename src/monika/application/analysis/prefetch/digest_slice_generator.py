@@ -19,7 +19,14 @@ from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
 import monika.core.primitives.clock as clock
-from monika.application.analysis.prefetch.news_digest import _format_news_item_for_prompt, _jaccard_title_similarity
+from monika.application.analysis.prefetch.news_digest import (
+    _detect_digest_section_defect,
+    _flag_ungrounded_numbers,
+    _format_news_item_for_prompt,
+    _jaccard_title_similarity,
+    _sanitize_ungrounded_tokens,
+    generate_deterministic_currency_summary,
+)
 from monika.domain.ports.macro_data_port import get_macro_data_port
 from monika.domain.ports.runtime_ports import get_llm_client_for_task as get_client_for_task
 
@@ -98,13 +105,14 @@ class DigestSliceGenerator:
             )
             weighted_scores[cur] = bull_w - bear_w
 
-        # Generate currency sections in parallel
+        # Generate currency sections with bounded concurrency to prevent multi-key 429 burst storms
         currency_sections: Dict[str, str] = {}
+        slice_sem = asyncio.Semaphore(2)
         tasks = []
 
         async def _synth_currency(cur: str, items: List[Any]) -> tuple[str, str]:
             if not items:
-                return cur, f"No high/medium impact developments in this 2-hour window."
+                return cur, "No high/medium impact developments in this 2-hour window."
 
             # Deduplicate items
             unique_items = []
@@ -132,11 +140,28 @@ Max 250 words. Be terse, factual, and strictly grounded in provided data."""
                     "XAU",
                 )
                 client = self._macro_synth if use_top else self._digest_generator
-                res = await client.generate(prompt)
-                return cur, res or "Insufficient data."
+                async with slice_sem:
+                    res = await client.generate(prompt)
+                pre_defect = _detect_digest_section_defect(res, kind="slice")
+                if pre_defect is not None or res is None:
+                    logger.warning(
+                        f"[DigestSlice] Rejected {cur} slice output ({pre_defect}); using deterministic fallback"
+                    )
+                    return cur, generate_deterministic_currency_summary(cur, items)
+                ungrounded = _flag_ungrounded_numbers(res, news_text)
+                if ungrounded:
+                    logger.warning(f"[DigestSlice] Ungrounded numbers in {cur} slice: {ungrounded[:5]}. Sanitizing...")
+                    res = _sanitize_ungrounded_tokens(res, ungrounded)
+                    post_defect = _detect_digest_section_defect(res, kind="slice", ungrounded_count=len(ungrounded))
+                    if post_defect is not None:
+                        logger.warning(
+                            f"[DigestSlice] {cur} slice corrupted after sanitization ({post_defect}); using deterministic fallback"
+                        )
+                        return cur, generate_deterministic_currency_summary(cur, items)
+                return cur, res
             except Exception as e:
                 logger.warning(f"[DigestSlice] Failed to synthesize {cur}: {e}")
-                return cur, f"(Slice synthesis failed: {e})"
+                return cur, generate_deterministic_currency_summary(cur, items)
 
         for cur in TARGET_CURRENCIES:
             cur_items = grouped_news.get(cur, [])
@@ -309,15 +334,30 @@ Strictly ground all numeric claims. Max 700 words."""
 
         try:
             macro_overview = await self._macro_synth.generate(macro_synth_prompt)
+            macro_defect = _detect_digest_section_defect(macro_overview, kind="macro")
+            if macro_defect is not None or macro_overview is None:
+                logger.warning(f"[DigestSlice] Macro overview rejected ({macro_defect}); falling back to slices")
+                macro_overview = None
+            else:
+                slice_bodies = "\n".join(str(getattr(s, "currency_sections", "") or "") for s in slices)
+                macro_ungrounded = _flag_ungrounded_numbers(
+                    macro_overview, macro_synth_prompt, extra_context_text=slice_bodies
+                )
+                if macro_ungrounded:
+                    macro_overview = _sanitize_ungrounded_tokens(macro_overview, macro_ungrounded)
+                    post_macro_defect = _detect_digest_section_defect(
+                        macro_overview, kind="macro", ungrounded_count=len(macro_ungrounded)
+                    )
+                    if post_macro_defect is not None:
+                        logger.warning(
+                            f"[DigestSlice] Macro overview corrupted after sanitization ({post_macro_defect}); falling back to slices"
+                        )
+                        macro_overview = None
         except Exception as e:
             logger.error(f"[DigestSlice] Macro overview generation failed: {e}")
             macro_overview = None
 
-        if (
-            not macro_overview
-            or macro_overview.strip() == ""
-            or macro_overview == "(Macro overview generation unavailable)"
-        ):
+        if macro_overview is None:
             # Synthesize deterministic fallback from chronological slices or recent NewsDigest
             synth_parts = ["**Deterministic Macro Summary (Synthesized from Slices)**:"]
             for s in slices[-4:]:

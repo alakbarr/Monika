@@ -136,3 +136,57 @@ async def test_tick_poller_threadsafe_async(mock_settings):
     assert received_events[0].symbol == "XAUUSD"
     assert received_events[0].bid == 2000.5
     assert received_events[0].ask == 2000.8
+
+
+def test_tick_poller_skips_when_circuit_open_and_cancels_timed_out_future(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import concurrent.futures
+    import threading
+    from types import SimpleNamespace
+    from monika.infrastructure.brokers.mt5._market_data_ticks_dom import tick_poller_worker
+
+    # 1. Skips poll when _process_worker.circuit_open is True
+    client_open = MT5Client({"trading": {"schedule": {"tick_poller_interval_seconds": 0.01}}})
+    client_open._connected = True
+    client_open._process_worker = SimpleNamespace(circuit_open=True)
+    stop_evt = threading.Event()
+    client_open._tick_poller_stop_event = stop_evt
+    polled = {"count": 0}
+    monkeypatch.setattr(
+        client_open,
+        "_fetch_ticks_sync",
+        lambda _s: polled.__setitem__("count", polled["count"] + 1) or [],
+    )
+    t = threading.Thread(
+        target=tick_poller_worker,
+        args=(client_open, ["EURUSD"], 0.01, None, None),
+        daemon=True,
+    )
+    t.start()
+    stop_evt.wait(0.05)
+    stop_evt.set()
+    t.join(timeout=2.0)
+    assert polled["count"] == 0
+
+    # 2. Cancels run_coroutine_threadsafe future when fut.result(timeout=5.5) times out
+    client_to = MT5Client({"trading": {"schedule": {"tick_poller_interval_seconds": 0.01}}})
+    client_to._connected = True
+    stop_to = threading.Event()
+    client_to._tick_poller_stop_event = stop_to
+    fake_fut = MagicMock(spec=concurrent.futures.Future)
+
+    def _timeout_then_stop(timeout: float = 5.5) -> list[object]:
+        stop_to.set()
+        raise TimeoutError("poll timeout")
+
+    fake_fut.result.side_effect = _timeout_then_stop
+
+    def _fake_poll(_s: list[str]) -> object:
+        return object()
+
+    monkeypatch.setattr(client_to, "_poll_ticks", _fake_poll)
+    fake_loop = MagicMock(is_running=lambda: True)
+    with patch("asyncio.run_coroutine_threadsafe", return_value=fake_fut):
+        tick_poller_worker(client_to, ["EURUSD"], 0.01, None, fake_loop)
+    fake_fut.cancel.assert_called_once()

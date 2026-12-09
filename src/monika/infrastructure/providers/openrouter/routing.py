@@ -82,6 +82,29 @@ def apply_provider_routing(provider: Any, kwargs: dict) -> None:
             headers["X-Title"] = "Monika Trading Agent"
 
 
+_HYBRID_FREE_REASONING_HINTS: tuple[str, ...] = (
+    "qwen3",
+    "deepseek-r1",
+    "nemotron",
+    "step-",
+    "stepfun",
+    "glm-4.5",
+    "glm-5",
+    "kimi",
+    "minimax",
+    "thinking",
+    "reason",
+)
+
+
+def _should_disable_reasoning_explicitly(model_name: str) -> bool:
+    """Return True for auto-routed or hybrid-thinking free OpenRouter models that default reasoning ON."""
+    clean = str(model_name or "").strip().lower()
+    if clean == "openrouter/free":
+        return True
+    return ":free" in clean and any(hint in clean for hint in _HYBRID_FREE_REASONING_HINTS)
+
+
 def apply_reasoning_params(
     provider: Any,
     kwargs: dict,
@@ -143,7 +166,12 @@ def apply_reasoning_params(
                 kwargs["max_tokens"] = resolved_max
     else:
         extra = kwargs.get("extra_body")
-        if isinstance(extra, dict) and "reasoning" in extra:
+        if _should_disable_reasoning_explicitly(getattr(provider, "model", "")):
+            if not isinstance(extra, dict):
+                extra = {}
+                kwargs["extra_body"] = extra
+            extra["reasoning"] = {"enabled": False}
+        elif isinstance(extra, dict) and "reasoning" in extra:
             extra.pop("reasoning", None)
 
     apply_provider_routing(provider, kwargs)

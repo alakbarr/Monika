@@ -10,6 +10,7 @@ from typing import Any, Optional
 from .constants import MT5ProfileMismatchError, logger
 
 _LAST_CONNECTED_TRADE_MODE: Optional[int] = None
+_SELECTED_SYMBOLS: set[str] = set()
 
 
 def _market_book_add(symbol: str) -> bool:
@@ -48,6 +49,7 @@ def _market_book_release(symbol: str) -> bool:
 def _connect(path: str, account: int, password: str, server: str, expected_trade_mode: Optional[str] = None) -> bool:
     import MetaTrader5 as _mt5
 
+    _SELECTED_SYMBOLS.clear()
     mt5: Any = _mt5
     logger.info(f"Initializing MT5: {path}")
     init_kwargs: dict[str, Any] = {}
@@ -110,6 +112,7 @@ def _connect(path: str, account: int, password: str, server: str, expected_trade
 def _disconnect() -> None:
     global _LAST_CONNECTED_TRADE_MODE
     _LAST_CONNECTED_TRADE_MODE = None
+    _SELECTED_SYMBOLS.clear()
     import MetaTrader5 as _mt5
 
     mt5: Any = _mt5
@@ -201,10 +204,15 @@ def _resolve_and_select(mt5: Any, symbol: str) -> str:
     from .constants import _resolve_broker_symbol
 
     resolved = _resolve_broker_symbol(symbol)
+    if resolved in _SELECTED_SYMBOLS:
+        return resolved
     try:
         info = mt5.symbol_info(resolved)
         if info is None or not getattr(info, "visible", True):
-            mt5.symbol_select(resolved, True)
+            if mt5.symbol_select(resolved, True):
+                _SELECTED_SYMBOLS.add(resolved)
+        else:
+            _SELECTED_SYMBOLS.add(resolved)
     except Exception:
         import logging as _logging
 
@@ -256,6 +264,8 @@ def _copy_rates_from_pos(symbol: str, tf: int, start: int, count: int) -> Any:
     resolved = _resolve_and_select(mt5, symbol)
     t0 = _time.monotonic()
     rates = mt5.copy_rates_from_pos(resolved, tf, start, count)
+    if rates is None or len(rates) == 0:
+        _SELECTED_SYMBOLS.discard(resolved)
     first_elapsed = _time.monotonic() - t0
     if start == 0:
         tick = mt5.symbol_info_tick(resolved) if hasattr(mt5, "symbol_info_tick") else None
@@ -283,7 +293,10 @@ def _get_last_tick(symbol: str) -> Any:
 
     mt5: Any = _mt5
     resolved = _resolve_and_select(mt5, symbol)
-    return mt5.symbol_info_tick(resolved)
+    tick = mt5.symbol_info_tick(resolved)
+    if tick is None:
+        _SELECTED_SYMBOLS.discard(resolved)
+    return tick
 
 
 def _copy_ticks_range(

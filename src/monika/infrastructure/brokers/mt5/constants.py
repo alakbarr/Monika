@@ -2,8 +2,9 @@
 Constants, priority levels, error classes, and symbol/timeframe utilities for MT5.
 """
 
+import contextvars
 import logging
-from typing import Any
+from typing import Any, Optional
 
 from monika.core.exceptions import BrokerConnectionError
 
@@ -15,6 +16,12 @@ PRIORITY_STANDARD = 5  # Ticks, account info, open positions, spread
 PRIORITY_NORMAL = PRIORITY_STANDARD  # Alias for standard priority tasks
 PRIORITY_BACKGROUND = 10  # Bulk historical rates (get_rates, copy_rates_range)
 
+# Optional task-local timeout override for batch OHLCV sync (preserves 3-arg mock compatibility)
+_OHLCV_IPC_TIMEOUT_CTX: contextvars.ContextVar[Optional[float]] = contextvars.ContextVar(
+    "_mt5_ohlcv_ipc_timeout",
+    default=None,
+)
+
 # MT5 timeframe string -> MT5 constant mapping
 # Populated lazily on first connect to avoid import-time mt5 init
 TIMEFRAME_MAP: dict[str, int] = {}
@@ -24,6 +31,14 @@ class MT5ProfileMismatchError(BrokerConnectionError):
     """Raised when the connected MT5 terminal login or trade mode does not match configured expectations."""
 
     pass
+
+
+class MT5PreemptedError(TimeoutError):
+    """Raised when a lower-priority MT5 operation is preempted by a pending critical trade/kill operation."""
+
+
+class MT5QueueExpiredError(TimeoutError):
+    """Raised when a queued MT5 operation expires before being dispatched to the worker process."""
 
 
 _BROKER_SYMBOL_CACHE: dict[str, str] = {}

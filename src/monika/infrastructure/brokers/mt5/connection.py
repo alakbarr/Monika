@@ -18,6 +18,7 @@ from ._process_worker import ALLOWLISTED_WORKER_OPS, MT5ProcessWorker
 from .base import MT5ClientBase
 from .constants import (
     BrokerConnectionError,
+    MT5PreemptedError,
     MT5ProfileMismatchError,
     PRIORITY_BACKGROUND,
     PRIORITY_CRITICAL,
@@ -469,26 +470,83 @@ class MT5ConnectionComponent(MT5ClientBase):
 
     async def _priority_worker_loop(self) -> None:
         """Dedicated worker loop yang mengambil tugas dari PriorityQueue dan menjalankannya di STA ThreadPoolExecutor."""
+        staged: list[tuple[tuple[Any, ...], float]] = []
+        std_streak = 0
+        max_std_before_bg = 4
+        bg_aging_sec = 1.5
+
+        def _safe_task_done(q: Any) -> None:
+            try:
+                q.task_done()
+            except Exception:
+                import logging as _logging
+
+                _logging.getLogger("monika.suppressed").debug("suppressed")
+
         while True:
             queue = self._priority_queue
             if queue is None:
                 break
             try:
-                priority, counter, fn, args, kwargs, future = await queue.get()
+                if not staged:
+                    first_item = await queue.get()
+                    if not isinstance(first_item, tuple) or len(first_item) < 6:
+                        _safe_task_done(queue)
+                        continue
+                    staged.append((first_item, time.monotonic()))
+
+                if isinstance(queue, asyncio.PriorityQueue):
+                    now_drain = time.monotonic()
+                    while True:
+                        try:
+                            raw_item = queue.get_nowait()
+                        except asyncio.QueueEmpty:
+                            break
+                        staged.append((raw_item, now_drain))
             except asyncio.CancelledError, GeneratorExit:
                 break
             except Exception as ex:
                 logger.error(f"[MT5PriorityWorker] Queue retrieval error: {ex}")
                 continue
 
-            if future.cancelled():
-                try:
-                    queue.task_done()
-                except Exception:
-                    import logging as _logging
-
-                    _logging.getLogger("monika.suppressed").debug("suppressed")
+            now_mono = time.monotonic()
+            kept: list[tuple[tuple[Any, ...], float]] = []
+            for item, enq in staged:
+                if item[5].cancelled():
+                    _safe_task_done(queue)
+                    continue
+                kept.append((item, enq))
+            staged = kept
+            if not staged:
                 continue
+
+            crit_idxs = [(idx, entry[0][1]) for idx, entry in enumerate(staged) if entry[0][0] == PRIORITY_CRITICAL]
+            if crit_idxs:
+                pick_idx = min(crit_idxs, key=lambda pair: pair[1])[0]
+                std_streak = 0
+            else:
+                bg_idxs = [
+                    (idx, entry[1], entry[0][1])
+                    for idx, entry in enumerate(staged)
+                    if entry[0][0] >= PRIORITY_BACKGROUND
+                ]
+                non_bg_exists = any(entry[0][0] < PRIORITY_BACKGROUND for entry in staged)
+                pick_idx = -1
+                if bg_idxs:
+                    oldest_bg_idx, oldest_bg_enq, _ = min(bg_idxs, key=lambda pair: pair[2])
+                    if (
+                        not non_bg_exists
+                        or (now_mono - oldest_bg_enq) >= bg_aging_sec
+                        or std_streak >= max_std_before_bg
+                    ):
+                        pick_idx = oldest_bg_idx
+                        std_streak = 0
+                if pick_idx < 0:
+                    pick_idx = min(range(len(staged)), key=lambda idx: (staged[idx][0][0], staged[idx][0][1]))
+                    std_streak = (std_streak + 1) if staged[pick_idx][0][0] < PRIORITY_BACKGROUND else 0
+
+            chosen_item, _ = staged.pop(pick_idx)
+            priority, counter, fn, args, kwargs, future = chosen_item
 
             try:
                 loop = asyncio.get_running_loop()
@@ -498,23 +556,19 @@ class MT5ConnectionComponent(MT5ClientBase):
             except asyncio.CancelledError:
                 if not future.cancelled() and not future.done():
                     future.set_exception(ConnectionError("MT5 disconnected"))
-                try:
-                    queue.task_done()
-                except Exception:
-                    import logging as _logging
-
-                    _logging.getLogger("monika.suppressed").debug("suppressed")
+                _safe_task_done(queue)
+                for rem_item, _ in staged:
+                    rem_fut = rem_item[5]
+                    if not rem_fut.cancelled() and not rem_fut.done():
+                        rem_fut.set_exception(ConnectionError("MT5 disconnected"))
+                    _safe_task_done(queue)
+                staged.clear()
                 break
             except Exception as exc:
                 if not future.cancelled() and not future.done():
                     future.set_exception(exc)
             finally:
-                try:
-                    queue.task_done()
-                except Exception:
-                    import logging as _logging
-
-                    _logging.getLogger("monika.suppressed").debug("suppressed")
+                _safe_task_done(queue)
 
     def _resolve_priority(self, fn: Any, explicit_priority: Optional[int] = None) -> int:
         """Menentukan tingkat prioritas eksekusi MT5 (0=Critical, 5=Standard, 10=Background)."""
@@ -613,6 +667,10 @@ class MT5ConnectionComponent(MT5ClientBase):
                     if op_name == "_get_terminal_info" and result is not None:
                         self._cached_terminal_info = result
                     return result
+                except MT5PreemptedError:
+                    self._consecutive_timeouts = pw.consecutive_timeouts
+                    self._worker_generation = pw.generation
+                    raise
                 except TimeoutError:
                     self._last_connected_ok_mono = 0.0
                     self._consecutive_timeouts = pw.consecutive_timeouts

@@ -18,6 +18,9 @@ from typing import Any, ClassVar, Optional
 
 from monika.core.paths import get_data_dir
 from monika.infrastructure.llm.rate_limiting.gemini_lease_scheduler import (
+    apply_transient_error_cooldown_locked,
+    effective_adaptive_min_interval_locked,
+    record_adaptive_clean_commit_locked,
     scan_ready_candidates_locked,
     select_ready_candidate_locked,
     waiter_can_use_ready,
@@ -120,6 +123,8 @@ class GeminiRateLimiter:
     _rr_cursors: ClassVar[dict[str, int]] = defaultdict(int)
     _recent_error_mono: ClassVar[dict[tuple[str, str], float]] = {}
     _recent_zero_429s: ClassVar[dict[str, list[tuple[float, str, str]]]] = defaultdict(list)
+    _adaptive_pace_until: ClassVar[dict[str, tuple[float, float]]] = {}
+    _adaptive_clean_streak: ClassVar[dict[str, int]] = {}
     _last_shared_proj_warn: ClassVar[dict[str, float]] = {}
     _sent_quota_alerts: ClassVar[set[tuple[str, str, str]]] = set()
     _disk_loaded: ClassVar[bool] = False
@@ -313,7 +318,8 @@ class GeminiRateLimiter:
                         now_mono=now_mono,
                     )
 
-                    min_interval = float(getattr(base_quota, "min_dispatch_interval_seconds", 0.0) or 0.0)
+                    base_interval = float(getattr(base_quota, "min_dispatch_interval_seconds", 0.0) or 0.0)
+                    min_interval = effective_adaptive_min_interval_locked(self, canon, base_interval, now_mono)
                     last_dispatch = self._model_last_dispatch.get(canon, -1e9)
                     pace_wait = max(0.0, min_interval - (now_mono - last_dispatch)) if min_interval > 0.0 else 0.0
                     eff_qps_wait = max(qps_wait, fp_qps_wait)
@@ -512,6 +518,7 @@ class GeminiRateLimiter:
             kt = (lease.canon_model, lease.key_id)
             cls._in_flight[kt] = max(0, cls._in_flight[kt] - 1)
             cls._recent_error_mono.pop(kt, None)
+            record_adaptive_clean_commit_locked(cls, lease.canon_model)
             if actual_input_tokens > 0:
                 cls._tpm_leases[kt][lease.lease_id] = (lease.acquired_at_mono, int(actual_input_tokens))
             cls._schedule_state_save(immediate=False)
@@ -539,6 +546,7 @@ class GeminiRateLimiter:
         """Release lease on failure, rolling back reservations if unbilled and applying cooldowns."""
         kind_val = str(getattr(parsed.kind, "value", parsed.kind))
         now_wall = time.time()
+        parsed_for_sync = parsed
         with cls._STATE_LOCK:
             if lease.released or lease.synthetic:
                 lease.released = True
@@ -610,28 +618,13 @@ class GeminiRateLimiter:
                     qps_cd=qps_cd,
                 )
             elif kind_val in ("tpm_exhausted", "rpm_exhausted", "server_overload", "stream_timeout", "network_error"):
-                cls._cooldowns_mono[kt] = max(cls._cooldowns_mono.get(kt, 0.0), now_mono + parsed.cooldown_seconds)
-                cls._cooldown_reasons[kt] = kind_val
-                if kind_val in ("tpm_exhausted", "rpm_exhausted"):
-                    cls._recent_error_mono[kt] = now_mono
-                if kind_val in ("tpm_exhausted", "rpm_exhausted") and parsed.quota_value and parsed.quota_value > 0:
-                    q = get_model_quota(
-                        lease.canon_model, tier="paid" if lease.is_paid else "free", key_id=lease.key_id
-                    )
-                    metric = "tpm" if kind_val == "tpm_exhausted" else "rpm"
-                    cur_lim = q.tpm if metric == "tpm" else q.rpm
-                    if int(parsed.quota_value) < cur_lim:
-                        _CALIBRATED_LIMITS[(lease.canon_model, lease.key_id, metric)] = (
-                            today_pt,
-                            int(parsed.quota_value),
-                        )
-                cls._mirror_provider_cooldown(lease.api_key, lease.canon_model, now_wall + parsed.cooldown_seconds)
-                if kind_val in ("tpm_exhausted", "rpm_exhausted"):
-                    cls._check_shared_project_collision_locked(lease, kind_val, now_mono)
+                parsed_for_sync = apply_transient_error_cooldown_locked(
+                    cls, lease, kt, kind_val, parsed, today_pt, now_mono, now_wall
+                )
 
             cls._wake_waiters_locked(lease.canon_model)
 
-        sync_credential_pool_on_error(lease, kind_val, parsed, now_wall=now_wall, method_name=method_name)
+        sync_credential_pool_on_error(lease, kind_val, parsed_for_sync, now_wall=now_wall, method_name=method_name)
 
     @classmethod
     def release_aborted(cls, lease: GeminiKeyLease) -> None:
@@ -657,6 +650,8 @@ class GeminiRateLimiter:
             cls._payload_last_dispatch.clear()
             cls._recent_zero_429s.clear()
             cls._recent_error_mono.clear()
+            cls._adaptive_pace_until.clear()
+            cls._adaptive_clean_streak.clear()
             cls._rr_cursors.clear()
 
     @classmethod
@@ -678,6 +673,8 @@ class GeminiRateLimiter:
                 cls._rr_cursors,
                 cls._recent_error_mono,
                 cls._recent_zero_429s,
+                cls._adaptive_pace_until,
+                cls._adaptive_clean_streak,
                 cls._last_shared_proj_warn,
                 cls._sent_quota_alerts,
                 _CUSTOM_QUOTAS,

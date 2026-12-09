@@ -877,6 +877,17 @@
   - `get_universal_anti_slop_and_effort_rubric() -> str`: Returns the universal effort, completeness, and anti-slop rubric block.
   - `get_model_discipline(model_name: str | None, domain_profile: str) -> str`: Returns targeted operational guidance based on model family traits and active domain profile.
 
+#### `upstream_banner_guard.py` - *Centralized upstream system-banner and WAF HTML interstitial guard.*
+- **Path**: [`src/monika/core/llm/upstream_banner_guard.py`](src/monika/core/llm/upstream_banner_guard.py)
+- **Classes**:
+  - `class UpstreamBannerError(RuntimeError)`: Typed error raised when an HTTP 200 LLM body is actually an upstream system or WAF banner.
+    - `__init__(message: str) -> None`
+- **Top-Level Functions**:
+  - `parse_reset_seconds(text: str, default_sec: int) -> int`: Parse ``resets in <H>h<M>m<S>s`` strings into bounded seconds [30, 1800].
+  - `classify_acp_system_banner(text: str, usage: Optional[dict[str, Any]]) -> Optional[tuple[int, str, Optional[int], bool, bool]]`: Strictly anchored system-banner classifier for `agy acp` and OpenAI-compatible proxies.
+  - `detect_client_upstream_banner(text: str) -> Optional[UpstreamBannerError]`: Client-side defense-in-depth detector for HTTP 200 upstream banners and HTML WAF pages.
+  - `is_potential_banner_prefix(combined_content: str) -> bool`: Return True while streamed prefix chunks could still resolve into an upstream system banner.
+
 ### Folder: `src/monika/core/models` <a id="folder-srcmonikacoremodels"></a>
 
 #### `__init__.py` - *Core Unified Dynamic Model & Provider Catalog (UDMC).*
@@ -1303,6 +1314,14 @@
 - **Classes**:
   - `class FileLockGuard`: Cross-platform file locking guard for exclusive file/database operations.
     - `__init__(lock_path: Path | str, timeout: float)`
+
+#### `liveness_context.py` - *Task-local ContextVar storage for TurnLivenessWatchdog across concurrent turns.*
+- **Path**: [`src/monika/core/primitives/liveness_context.py`](src/monika/core/primitives/liveness_context.py)
+- **Top-Level Functions**:
+  - `bind_active_turn_watchdog(watchdog: Any) -> Token[Any]`: Bind the active TurnLivenessWatchdog to the current async task ContextVar.
+  - `reset_active_turn_watchdog(token: Token[Any]) -> None`: Restore previous task-local TurnLivenessWatchdog ContextVar safely.
+  - `get_active_turn_watchdog(fallback_owner: Optional[Any]) -> Any`: Resolve the active watchdog, preferring the task-local ContextVar over a shared client attribute.
+  - `advance_active_turn_generation(fallback_owner: Optional[Any], count: int) -> bool`: Advance generation counter on the task-local or fallback watchdog if present.
 
 #### `memory_guard.py` - *Cross-layer host RAM and OS virtual commit headroom probes.*
 - **Path**: [`src/monika/core/primitives/memory_guard.py`](src/monika/core/primitives/memory_guard.py)
@@ -8761,6 +8780,11 @@
     - `async generate_slice(session: Any, period_start: datetime, period_end: datetime, ...) -> Any` - *Generate snapshot 2 jam untuk rentang period_start s/d period_end.*
     - `async assemble_12h_digest(session: Any, hours_back: int) -> Optional[str]` - *Menggabungkan slices dalam window hours_back (default 12 jam) menjadi satu digest komprehensif.*
 
+#### `macro_precompute_cache.py` - *Deterministic precomputed macro cache reader, fingerprint validator, and self-healer.*
+- **Path**: [`src/monika/application/analysis/prefetch/macro_precompute_cache.py`](src/monika/application/analysis/prefetch/macro_precompute_cache.py)
+- **Top-Level Functions**:
+  - `async get_fresh_precomputed_macro(session: Any, settings: Optional[dict[str, Any]]) -> dict[str, Any]`: Single source of truth for reading precomputed macro intelligence.
+
 #### `macro_preprocessor.py` - *Modul Macro Preprocessor.*
 - **Path**: [`src/monika/application/analysis/prefetch/macro_preprocessor.py`](src/monika/application/analysis/prefetch/macro_preprocessor.py)
 - **Classes**:
@@ -15511,6 +15535,17 @@
 - **Top-Level Functions**:
   - `detect_subscription_provider_flags(env: dict[str, str] | None) -> dict[str, bool]`: Probe OAuth stores and CLI credential files for subscription-backed LLM providers.
   - `probe_opencode_cli_readiness(timeout: float) -> dict[str, object]`: Probe local OpenCode CLI binary and v2+ readiness without network calls.
+
+#### `_acp_http_helpers.py` - *HTTP payload codecs, pacing/cooldown checks, and SSE prefix helpers for acp_server.*
+- **Path**: [`src/monika/infrastructure/auth/_acp_http_helpers.py`](src/monika/infrastructure/auth/_acp_http_helpers.py)
+- **Top-Level Functions**:
+  - `apply_model_cooldown(state: BridgeState, model_family: str | None, retry_after: int | None) -> int`: Record a bounded cooldown duration for a model family or globally on BridgeState.
+  - `build_error_json_body(status_code: int, message: str, code: str) -> dict[str, Any]`: Build OpenAI-compatible JSON error body.
+  - `build_models_list_payload(model_ids: list[str]) -> dict[str, Any]`: Build OpenAI-compatible GET /v1/models list payload.
+  - `parse_json_request_body(headers: Any, rfile: Any, max_body_bytes: int) -> tuple[dict[str, Any] | None, tuple[int, str, str] | None]`: Read and validate Content-Length + JSON object payload.
+  - `reserve_execution_window_or_error(state: BridgeState, model_family: str) -> tuple[float | None, tuple[int, str, str, int | None] | None]`: Enforce auth halt, cooldowns, hourly budget, and spacing; return wait seconds or HTTP error info.
+  - `should_defer_sse_banner_prefix(pending_prefix_chunks: list[tuple[str, str]], kind: str, txt: str) -> bool`: Hold opening SSE chunks while text could still resolve into an upstream error banner.
+  - `handle_buffered_tool_chunk() -> tuple[bool, bool, bool, float]`: Emit reasoning chunks or 2s keepalive heartbeats after content clears banner-prefix gating.
 
 #### `_antigravity_bridge_launcher.py` - *Isolated sandbox preparation, ACP auth probing, and daemon launcher for Antigravity bridge.*
 - **Path**: [`src/monika/infrastructure/auth/_antigravity_bridge_launcher.py`](src/monika/infrastructure/auth/_antigravity_bridge_launcher.py)
