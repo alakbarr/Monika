@@ -139,9 +139,10 @@ async def handle_compile_mql5_ea(
     """Compile MQL5 source file (.mq5) into executable binary (.ex5) using metaeditor64.exe."""
     source_path_raw = args.get("source_path")
     if not source_path_raw or not Path(source_path_raw).exists():
-        from monika.core.paths import get_repo_root
+        from monika.core.paths import PACKAGE_ROOT, get_repo_root, is_packaged_runtime
 
-        default_ea = get_repo_root() / "src" / "monika" / "infrastructure" / "brokers" / "ea_bridge" / "AIAgent_EA.mq5"
+        base_pkg = PACKAGE_ROOT if is_packaged_runtime() else (get_repo_root() / "src" / "monika")
+        default_ea = base_pkg / "infrastructure" / "brokers" / "ea_bridge" / "AIAgent_EA.mq5"
         if default_ea.exists():
             source_path_raw = str(default_ea)
         elif not source_path_raw:

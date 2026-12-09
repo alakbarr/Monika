@@ -15,13 +15,18 @@ import os
 import sys
 from typing import TYPE_CHECKING, Any, List, NoReturn, Optional
 
-# Ensure repo root and src directories are on path
-_repo_root = os.path.dirname(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+# Ensure src (and repo root in non-packaged mode) directories are on path
+_pkg_src_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_repo_root = os.path.dirname(_pkg_src_root)
+_is_packaged = os.environ.get("MONIKA_PACKAGED", "").strip().lower() in ("1", "true", "yes") or bool(
+    getattr(sys, "frozen", False)
 )
-for _p in (_repo_root, os.path.join(_repo_root, "src")):
-    if os.path.exists(_p) and _p not in sys.path:
-        sys.path.insert(0, _p)
+if not _is_packaged:
+    for _p in (_repo_root, _pkg_src_root):
+        if os.path.exists(_p) and _p not in sys.path:
+            sys.path.insert(0, _p)
+elif os.path.exists(_pkg_src_root) and _pkg_src_root not in sys.path:
+    sys.path.insert(0, _pkg_src_root)
 
 _parent_dir = _repo_root
 

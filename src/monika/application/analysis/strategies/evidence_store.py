@@ -28,20 +28,35 @@ import monika.core.primitives.clock as clock
 
 logger = logging.getLogger("TradingAgent.Strategies.EvidenceStore")
 
-DEFAULT_EVIDENCE_FILE = Path("data/strategy_evidence_store.json")
-DEFAULT_EVIDENCE_SEED_FILE = Path(__file__).resolve().parents[5] / "config" / "strategy_evidence_seed.json"
+
+def _resolve_evidence_seed_file() -> Path:
+    from monika.core.paths import get_config_seed_dir, resolve_config_path
+
+    resolved = resolve_config_path("strategy_evidence_seed.json")
+    return resolved if resolved.is_file() else (get_config_seed_dir() / "strategy_evidence_seed.json")
+
+
+_INITIAL_EVIDENCE_FILE = Path("data/strategy_evidence_store.json")
+DEFAULT_EVIDENCE_FILE = _INITIAL_EVIDENCE_FILE
+_INITIAL_EVIDENCE_SEED_FILE = _resolve_evidence_seed_file()
+DEFAULT_EVIDENCE_SEED_FILE = _INITIAL_EVIDENCE_SEED_FILE
 
 
 def _load_builtin_evidence_seed() -> tuple[dict[str, Any], ...]:
     """Load validated strategy evidence seed from config/strategy_evidence_seed.json."""
-    if not DEFAULT_EVIDENCE_SEED_FILE.exists():
+    seed_file = (
+        DEFAULT_EVIDENCE_SEED_FILE
+        if DEFAULT_EVIDENCE_SEED_FILE != _INITIAL_EVIDENCE_SEED_FILE
+        else _resolve_evidence_seed_file()
+    )
+    if not seed_file.exists():
         return ()
     try:
-        raw = json.loads(DEFAULT_EVIDENCE_SEED_FILE.read_text(encoding="utf-8"))
+        raw = json.loads(seed_file.read_text(encoding="utf-8"))
         if isinstance(raw, list):
             return tuple(item for item in raw if isinstance(item, dict))
     except Exception as exc:
-        logger.warning(f"Failed loading strategy evidence seed from {DEFAULT_EVIDENCE_SEED_FILE}: {exc}")
+        logger.warning(f"Failed loading strategy evidence seed from {seed_file}: {exc}")
     return ()
 
 
@@ -157,7 +172,16 @@ class StrategyEvidenceStore:
     """Manages empirical performance evidence and lifecycle decay."""
 
     def __init__(self, file_path: Path | str = DEFAULT_EVIDENCE_FILE) -> None:
-        self.file_path = Path(file_path)
+        from monika.core.paths import get_data_dir
+
+        cand_path = Path(file_path)
+        if cand_path == _INITIAL_EVIDENCE_FILE:
+            cand_path = (
+                Path(DEFAULT_EVIDENCE_FILE)
+                if DEFAULT_EVIDENCE_FILE != _INITIAL_EVIDENCE_FILE
+                else (get_data_dir() / "strategy_evidence_store.json")
+            )
+        self.file_path = cand_path
         self.file_path.parent.mkdir(parents=True, exist_ok=True)
         self._store: dict[str, StrategyEvidence] = {}
         self._load()
@@ -190,7 +214,14 @@ class StrategyEvidenceStore:
             except Exception as e:
                 logger.error(f"Failed loading evidence store from {self.file_path}: {e}")
 
-        if self.file_path == DEFAULT_EVIDENCE_FILE or self.file_path.resolve() == DEFAULT_EVIDENCE_FILE.resolve():
+        from monika.core.paths import get_data_dir
+
+        default_resolved = (get_data_dir() / "strategy_evidence_store.json").resolve()
+        if (
+            self.file_path == DEFAULT_EVIDENCE_FILE
+            or self.file_path.resolve() == DEFAULT_EVIDENCE_FILE.resolve()
+            or self.file_path.resolve() == default_resolved
+        ):
             for seed_item in _load_builtin_evidence_seed():
                 sid = str(seed_item["strategy_id"])
                 if sid not in self._store and f"{sid}:*" not in self._store:

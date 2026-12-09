@@ -8,7 +8,6 @@ import asyncio
 import logging
 import os
 import sys
-from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger("TradingAgent.CLI")
@@ -18,8 +17,10 @@ async def _acli_run(args: Any) -> None:
     """Asynchronous CLI execution pipeline."""
     from monika.application.agent.monitors.startup_watchdog import global_startup_watchdog
     from monika.application.bootstrap import bootstrap_application
+    from monika.application.orchestrator._standby_helpers import has_configured_llm_provider
     from monika.application.services.onboarding_service import OnboardingService
     from monika.core.config.settings import get_installation_tier
+    from monika.core.paths import get_data_dir, seed_monika_home_configs
     from monika.interfaces.cli.context import cli_main, silence_cli_console_logs
     from monika.interfaces.runtime_wiring import build_interface_overrides
 
@@ -27,6 +28,8 @@ async def _acli_run(args: Any) -> None:
     if not cli_main.acquire_single_instance_lock():
         logger.error("Another TradingAgent instance is currently active. Aborting.")
         sys.exit(1)
+
+    seed_monika_home_configs()
 
     if getattr(args, "config", None):
         if not os.path.exists(args.config):
@@ -38,9 +41,10 @@ async def _acli_run(args: Any) -> None:
 
     mode = getattr(args, "mode", "paper")
     is_dry_run = mode == "paper"
+    allow_onboarding = bool(getattr(args, "allow_onboarding", False))
     active_tier = get_installation_tier(settings)
     if active_tier == "trial" and mode != "live":
-        data_dir = Path.cwd() / "data"
+        data_dir = get_data_dir()
         data_dir.mkdir(parents=True, exist_ok=True)
         db_path = (data_dir / "monika.db").resolve()
         os.environ["MONIKA_TIER"] = "trial"
@@ -93,16 +97,29 @@ async def _acli_run(args: Any) -> None:
     await cli_main.init_db()
     await OnboardingService.warm_startup_caches()
 
-    global_startup_watchdog.report_progress("startup_health_checks", lease_seconds=120.0)
-    logger.info("Running startup health checks...")
-    checks_ok = await cli_main.run_startup_checks(settings)
-    if not checks_ok:
-        logger.critical("Startup checks failed. Aborting.")
-        await cli_main.close_db()
-        sys.exit(1)
+    standby_mode = False
+    if allow_onboarding and mode != "live" and not has_configured_llm_provider():
+        standby_mode = True
+        logger.info("[Onboarding] No LLM credentials configured yet; launching in Onboarding Standby Mode.")
+
+    if not standby_mode:
+        global_startup_watchdog.report_progress("startup_health_checks", lease_seconds=120.0)
+        logger.info("Running startup health checks...")
+        checks_ok = await cli_main.run_startup_checks(settings)
+        if not checks_ok:
+            if allow_onboarding and mode != "live":
+                standby_mode = True
+                logger.warning("[Onboarding] Startup checks incomplete; falling back to Onboarding Standby Mode.")
+            else:
+                logger.critical("Startup checks failed. Aborting.")
+                await cli_main.close_db()
+                sys.exit(1)
 
     global_startup_watchdog.report_progress("agent_instantiation", lease_seconds=60.0)
-    agent = cli_main.TradingAgent(settings=settings, dry_run=is_dry_run, container=container)
+    agent_kwargs: dict[str, Any] = {"settings": settings, "dry_run": is_dry_run, "container": container}
+    if standby_mode:
+        agent_kwargs["standby_mode"] = True
+    agent = cli_main.TradingAgent(**agent_kwargs)
     try:
         global_startup_watchdog.report_progress("agent_lifecycle_start", lease_seconds=90.0)
         await agent.start()

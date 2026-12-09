@@ -216,16 +216,23 @@ def check_database_url_and_offline_integrity(doctor: Any, settings: Optional[dic
     try:
         from alembic.config import Config
         from alembic.script import ScriptDirectory
-        from monika.core.paths import get_repo_root
+        from monika.core.paths import get_alembic_migrations_dir, get_repo_root, is_packaged_runtime
 
         alembic_ini = get_repo_root() / "alembic.ini"
-        if alembic_ini.exists():
+        migrations_dir = get_alembic_migrations_dir()
+        if not is_packaged_runtime() and alembic_ini.exists():
             cfg = Config(str(alembic_ini))
+        elif migrations_dir.exists():
+            cfg = Config()
+            cfg.set_main_option("script_location", str(migrations_dir))
+        else:
+            cfg = None
+        if cfg is not None:
             script = ScriptDirectory.from_config(cfg)
             head = script.get_current_head()
             doctor._record("DatabaseConfig", "Alembic-Head", "OK", f"Alembic canonical head: {head}")
         else:
-            doctor._record("DatabaseConfig", "Alembic-Head", "WARN", f"alembic.ini missing at {alembic_ini}")
+            doctor._record("DatabaseConfig", "Alembic-Head", "WARN", f"Alembic migrations missing at {migrations_dir}")
     except Exception as exc:
         doctor._record("DatabaseConfig", "Alembic-Head", "WARN", f"Unable to read Alembic head: {exc}")
 

@@ -304,6 +304,16 @@ async def test_context_all_branches(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     assert proxy.PID_FILE is not None
     with pytest.raises(AttributeError):
         getattr(proxy, "MISSING_PROXY_ATTR")
+    orig_default_api_url = proxy.DEFAULT_API_URL
+    proxy.DEFAULT_API_URL = "http://127.0.0.1:9999"
+    assert proxy.DEFAULT_API_URL == "http://127.0.0.1:9999"
+    proxy.DEFAULT_API_URL = orig_default_api_url
+    assert proxy.DEFAULT_API_URL == orig_default_api_url
+    proxy.MISSING_PROXY_ATTR = "temp_val"
+    assert proxy.MISSING_PROXY_ATTR == "temp_val"
+    del proxy.MISSING_PROXY_ATTR
+    with pytest.raises(AttributeError):
+        getattr(proxy, "MISSING_PROXY_ATTR")
 
     # validate_cli_export_path branches
     ok_export = tmp_path / "ok.json"

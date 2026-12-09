@@ -75,17 +75,24 @@ class SystemDoctor:
             self._record("Environment", "Python-Version", "WARN", f"Python version v{py_ver} < 3.11 recommended.")
 
         # 2. MONIKA_HOME / DATA_DIR isolation check
-        from monika.core.paths import DATA_DIR
+        from monika.core import paths as core_paths
 
-        if DATA_DIR.exists() and os.access(str(DATA_DIR), os.W_OK):
-            self._record("Environment", "DataDir-Writable", "OK", f"Data directory verified and writable ({DATA_DIR}).")
+        isolated_data = (
+            bool(os.environ.get("MONIKA_HOME", "").strip())
+            or bool(os.environ.get("MONIKA_DATA_DIR", "").strip())
+            or core_paths.is_packaged_runtime()
+        )
+        data_dir = core_paths.get_data_dir() if isolated_data else core_paths.DATA_DIR
+
+        if data_dir.exists() and os.access(str(data_dir), os.W_OK):
+            self._record("Environment", "DataDir-Writable", "OK", f"Data directory verified and writable ({data_dir}).")
         else:
             self._record(
-                "Environment", "DataDir-Writable", "WARN", f"Data directory not writable or missing ({DATA_DIR})."
+                "Environment", "DataDir-Writable", "WARN", f"Data directory not writable or missing ({data_dir})."
             )
 
         # 3. Credential Vault file permissions check
-        vault_path = DATA_DIR / "vault"
+        vault_path = data_dir / "vault"
         if vault_path.exists():
             try:
                 mode = vault_path.stat().st_mode
@@ -109,7 +116,9 @@ class SystemDoctor:
             self._record("Security", "Vault-Permissions", "INFO", "Vault directory not yet initialized.")
 
         # 4. Multi-Process Guardian / Watchdog status check
-        pid_file = DATA_DIR / "trading_agent.pid"
+        pid_file = core_paths.get_logs_dir() / "trading_agent.pid"
+        if not pid_file.exists():
+            pid_file = data_dir / "trading_agent.pid"
         if pid_file.exists():
             try:
                 pid = int(pid_file.read_text(encoding="utf-8").strip())
@@ -134,9 +143,10 @@ class SystemDoctor:
 
     async def check_directories(self) -> None:
         """Verify required directories exist and are writable."""
-        from monika.core.paths import get_repo_root
+        from monika.core.paths import get_base_dir, get_repo_root, is_packaged_runtime
 
-        base_dir = str(get_repo_root())
+        use_base = bool(os.environ.get("MONIKA_HOME", "").strip()) or is_packaged_runtime()
+        base_dir = str(get_base_dir() if use_base else get_repo_root())
         req_dirs = [
             os.path.join(base_dir, "skills", "trading", "playbooks"),
             os.path.join(base_dir, "skills", "trading", "playbooks", "archive"),

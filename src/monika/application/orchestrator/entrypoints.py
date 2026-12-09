@@ -13,7 +13,7 @@ import asyncio
 import logging
 import os
 import sys
-from typing import Optional
+from typing import Any, Optional
 
 from monika.application.agent.startup_checks import run_startup_checks as _delegate_startup_checks
 from monika.application.agent.task_registry import (
@@ -86,6 +86,23 @@ def release_single_instance_lock() -> None:
         logging.getLogger("monika.suppressed").debug("suppressed")
 
 
+def _is_active_monika_python_process(proc: Any, psutil_mod: Any) -> bool:
+    """Return True if process is an active Monika Python daemon (guards against recycled PIDs)."""
+    if not proc.is_running() or "python" not in proc.name().lower():
+        return False
+    try:
+        cmdline_fn = getattr(proc, "cmdline", None)
+        raw_cmdline = cmdline_fn() if callable(cmdline_fn) else None
+    except psutil_mod.NoSuchProcess, psutil_mod.ZombieProcess:
+        return False
+    except psutil_mod.AccessDenied:
+        return True
+    if isinstance(raw_cmdline, (list, tuple)) and len(raw_cmdline) > 0:
+        joined = " ".join(str(part).lower() for part in raw_cmdline)
+        return "monika" in joined or "trading_agent" in joined
+    return True
+
+
 def acquire_single_instance_lock() -> bool:
     """
     Ensure only one instance of TradingAgent runs at a time.
@@ -104,7 +121,7 @@ def acquire_single_instance_lock() -> bool:
                     if existing_pid != current_pid and psutil.pid_exists(existing_pid):
                         try:
                             proc = psutil.Process(existing_pid)
-                            if proc.is_running() and "python" in proc.name().lower():
+                            if _is_active_monika_python_process(proc, psutil):
                                 logger.warning(
                                     f"[LOCK] Another instance of TradingAgent is already running (PID: {existing_pid}). "
                                     f"Aborting startup of PID {current_pid} to prevent port/MT5/Telegram conflicts."

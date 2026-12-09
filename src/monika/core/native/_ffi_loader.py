@@ -83,9 +83,14 @@ def _get_shared_lib_path() -> Optional[Path]:
         if override_path.is_dir() and (override_path / lib_filename).is_file():
             return override_path / lib_filename
 
+    from monika.core.paths import is_packaged_runtime
+
     crate_dir = Path(__file__).resolve().parent / "monika_core_rs"
     base_dir = crate_dir / "target" / "release"
-    candidates = [base_dir / lib_filename]
+    candidates = [
+        Path(__file__).resolve().parent / lib_filename,
+        base_dir / lib_filename,
+    ]
 
     for candidate in candidates:
         if candidate.is_file():
@@ -93,7 +98,8 @@ def _get_shared_lib_path() -> Optional[Path]:
 
     # On-demand offline build if cargo is installed and binary is not yet compiled
     if (
-        (crate_dir / "Cargo.toml").is_file()
+        not is_packaged_runtime()
+        and (crate_dir / "Cargo.toml").is_file()
         and os.environ.get("MONIKA_DISABLE_RUST_BUILD", "").strip().lower() not in ("1", "true", "yes")
         and shutil.which("cargo") is not None
     ):

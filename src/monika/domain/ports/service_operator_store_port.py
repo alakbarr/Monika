@@ -241,7 +241,25 @@ class ServiceCliStorePort(Protocol):
     def get_auth_provider(self) -> object: ...
 
 
+@runtime_checkable
+class ProgrammaticMigrationPort(Protocol):
+    """Typed port for programmatic schema migrations independent of CWD."""
+
+    async def run_alembic_upgrade(
+        self,
+        target_url: Optional[str] = None,
+        revision: str = "head",
+    ) -> tuple[bool, str]: ...
+
+    def run_alembic_upgrade_sync(
+        self,
+        target_url: Optional[str] = None,
+        revision: str = "head",
+    ) -> tuple[bool, str]: ...
+
+
 __all__ = [
+    "ProgrammaticMigrationPort",
     "ServiceCliStorePort",
     "ServiceOperatorStorePort",
 ]

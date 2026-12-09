@@ -18,7 +18,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
-from monika.core.paths import get_profiles_dir, get_repo_root
+from monika.core.paths import get_monika_env_file, get_profiles_dir, get_repo_root, is_packaged_runtime
 
 logger = logging.getLogger("TradingAgent.Utils.EnvFileManager")
 
@@ -28,13 +28,17 @@ class EnvFileManager:
 
     @staticmethod
     def get_default_env_path() -> str:
-        """Returns the canonical root .env file path."""
+        """Returns the canonical root .env file path respecting MONIKA_HOME."""
+        if os.environ.get("MONIKA_HOME", "").strip() or is_packaged_runtime():
+            return str(get_monika_env_file())
         return str(get_repo_root() / ".env")
 
     @classmethod
     def get_active_env_path(cls) -> str:
         """Resolve .env path respecting active ProfileManager profile before root .env."""
-        marker_candidates = [Path("profiles/active_profile"), get_profiles_dir() / "active_profile"]
+        marker_candidates = [get_profiles_dir() / "active_profile"]
+        if not os.environ.get("MONIKA_HOME", "").strip() and not is_packaged_runtime():
+            marker_candidates.insert(0, Path("profiles/active_profile"))
         for marker in marker_candidates:
             if marker.is_file():
                 try:

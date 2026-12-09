@@ -822,6 +822,7 @@ Monika/
 │       │   │   └── workflow.py
 │       │   ├── orchestrator/
 │       │   │   ├── __init__.py
+│       │   │   ├── _standby_helpers.py
 │       │   │   ├── agent.py
 │       │   │   ├── builder.py
 │       │   │   ├── entrypoints.py
@@ -1998,6 +1999,7 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   ├── _cleanup_maintenance.py
 │       │   │   ├── adapters.py
+│       │   │   ├── alembic_runner.py
 │       │   │   ├── backup.py
 │       │   │   ├── cleanup.py
 │       │   │   ├── cost_tracker.py
@@ -3544,6 +3546,7 @@ Monika/
 │   │   │   │   ├── test_team_compiler_live.py
 │   │   │   │   └── test_workflow_authoritative_checkpointer.py
 │   │   │   ├── orchestrator/
+│   │   │   │   ├── test_onboarding_standby_and_pid_guard.py
 │   │   │   │   ├── test_orchestrator_entrypoints_and_builder.py
 │   │   │   │   ├── test_orchestrator_monitors_and_recovery.py
 │   │   │   │   └── test_startup_choreography.py
@@ -3789,7 +3792,8 @@ Monika/
 │   │   │   │   └── test_tracing.py
 │   │   │   ├── validation/
 │   │   │   │   └── test_validation_full_coverage.py
-│   │   │   └── test_core_root_full_coverage.py
+│   │   │   ├── test_core_root_full_coverage.py
+│   │   │   └── test_paths_portability.py
 │   │   ├── domain/
 │   │   │   ├── entities/
 │   │   │   │   ├── test_domain_entities_harness_ports_full_coverage.py
@@ -4231,6 +4235,7 @@ Monika/
 │   │   │   │   ├── test_fase2a_models_and_sessions_routes.py
 │   │   │   │   ├── test_fase2b_routes.py
 │   │   │   │   ├── test_fase6_settings_vault_and_safe_mode.py
+│   │   │   │   ├── test_lifespan_and_dual_socket.py
 │   │   │   │   ├── test_missions_and_custom_profiles_api.py
 │   │   │   │   ├── test_p2d_ui_bridge_and_preferences.py
 │   │   │   │   ├── test_response_schema_normalization.py
@@ -4535,4 +4540,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 459 | **Total Tracked Files**: 4045
+**Total Tracked Directories**: 459 | **Total Tracked Files**: 4050

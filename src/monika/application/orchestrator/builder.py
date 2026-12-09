@@ -680,9 +680,9 @@ class AgentBuilderComponent:
                 event_bus=self.event_bus,
                 task_registry=self.task_registry,
             )
-            from monika.core.paths import get_repo_root
+            from monika.core.paths import PACKAGE_ROOT
 
-            plugins_dir = os.path.join(get_repo_root(), "src", "monika", "application", "plugins")
+            plugins_dir = os.path.join(PACKAGE_ROOT, "application", "plugins")
             self.plugin_engine.discover_directory(plugins_dir)
             self.plugin_engine.discover_entrypoints()
             logger.info(f"[PluginEngine] Discovered {len(self.plugin_engine.registry)} plugins.")

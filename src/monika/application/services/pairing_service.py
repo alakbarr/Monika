@@ -77,7 +77,11 @@ class PairingManager(metaclass=ContainerSingletonMeta):
         clear_container_singleton(cls._singleton_key)
 
     def __init__(self, store_path: str = DEFAULT_PAIRED_USERS_STORE):
-        self.store_path = store_path
+        from monika.core.paths import get_data_dir
+
+        self.store_path = (
+            str(get_data_dir() / "paired_users.json") if store_path == DEFAULT_PAIRED_USERS_STORE else store_path
+        )
         self._lock = threading.RLock()
         self._paired_users: Dict[str, PairedUserRecord] = {}
         self._pending_requests: Dict[str, ActivePairingRequest] = {}
@@ -199,10 +203,11 @@ class PairingManager(metaclass=ContainerSingletonMeta):
             logger.debug("[PairingManager] Could not write out-of-band pairing file: %s", oob_err)
 
         logger.info(
-            "[PairingManager] Out-of-band OTP pairing challenge issued for %s (User: @%s, TTL: %ss). Check data/pairing_challenge.txt.",
+            "[PairingManager] Out-of-band OTP pairing challenge issued for %s (User: @%s, TTL: %ss). Check %s.",
             key,
             username or "N/A",
             ttl_seconds,
+            Path(self.store_path).parent / "pairing_challenge.txt",
         )
 
         user_message = (

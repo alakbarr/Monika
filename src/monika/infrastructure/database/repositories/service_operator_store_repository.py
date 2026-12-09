@@ -115,6 +115,23 @@ class SqlAlchemyServiceOperatorStoreRepository:
         finally:
             await engine.dispose()
 
+    async def run_alembic_upgrade(
+        self,
+        target_url: Optional[str] = None,
+        revision: str = "head",
+    ) -> tuple[bool, str]:
+        return await asyncio.to_thread(self.run_alembic_upgrade_sync, target_url=target_url, revision=revision)
+
+    def run_alembic_upgrade_sync(
+        self,
+        target_url: Optional[str] = None,
+        revision: str = "head",
+    ) -> tuple[bool, str]:
+        from monika.infrastructure.database.alembic_runner import run_alembic_upgrade_sync as _run_upgrade_sync
+
+        eff_url = target_url or db_mod.resolve_effective_database_url()
+        return _run_upgrade_sync(target_url=eff_url, revision=revision)
+
     def probe_broker_terminal_connection(
         self, account: str, password: str, server: str, path: str
     ) -> dict[str, object]:

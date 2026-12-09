@@ -361,10 +361,15 @@ class StrategyRegistry:
                         continue
 
                     # Guard: do not resurrect quarantined strategies
-                    from monika.core.paths import get_repo_root
+                    from monika.core.paths import get_quarantine_dir, get_repo_root, is_packaged_runtime
 
-                    quarantine_file = get_repo_root() / "archive" / "strategies" / "quarantine" / f"{s_id}.py"
-                    if quarantine_file.exists() or s_data.get("is_quarantined", False):
+                    quarantine_file = get_quarantine_dir() / f"{s_id}.py"
+                    legacy_quarantine = (
+                        get_repo_root() / "archive" / "strategies" / "quarantine" / f"{s_id}.py"
+                        if not is_packaged_runtime()
+                        else quarantine_file
+                    )
+                    if quarantine_file.exists() or legacy_quarantine.exists() or s_data.get("is_quarantined", False):
                         logger.debug(f"[StrategyRegistry] Skipping {s_id}: strategy is quarantined.")
                         continue
 

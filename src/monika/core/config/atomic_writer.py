@@ -58,12 +58,17 @@ class AtomicConfigWriter:
         self.config_path = config_path
 
     def _resolve_target_path(self) -> Path:
-        from monika.core.paths import get_config_dir, get_repo_root
+        from monika.core.paths import get_base_dir, get_config_dir, get_repo_root, is_packaged_runtime
 
         if self.config_path is None:
             return get_config_dir() / "settings.yaml"
         p = Path(self.config_path)
-        return p if p.is_absolute() else (get_repo_root() / p)
+        if p.is_absolute():
+            return p
+        base_dir = (
+            get_base_dir() if (os.environ.get("MONIKA_HOME", "").strip() or is_packaged_runtime()) else get_repo_root()
+        )
+        return base_dir / p
 
     def update_setting(self, dot_key: str, value: Any, *, validate: bool = False) -> bool:
         """Instance method to update a single dotted key path atomically, preserving comments."""

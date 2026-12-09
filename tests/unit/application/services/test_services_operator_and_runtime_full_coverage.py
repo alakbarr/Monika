@@ -54,6 +54,8 @@ class _FakeOperatorStore2C:
         self.raise_on_audit = False
         self.raise_on_repair = False
         self.raise_on_cost_cache = False
+        self.alembic_result: tuple[bool, str] = (True, "migrated:head")
+        self.raise_on_alembic = False
 
     @asynccontextmanager
     async def open_tx(self, *, tx_opener: Optional[object] = None) -> AsyncGenerator[object, None]:
@@ -91,6 +93,15 @@ class _FakeOperatorStore2C:
     async def test_database_connectivity(self, db_url: str) -> Optional[str]:
         assert isinstance(db_url, str)
         return None if "ok" in db_url else "conn error"
+
+    async def run_alembic_upgrade(self, target_url: Optional[str] = None, revision: str = "head") -> tuple[bool, str]:
+        return self.run_alembic_upgrade_sync(target_url=target_url, revision=revision)
+
+    def run_alembic_upgrade_sync(self, target_url: Optional[str] = None, revision: str = "head") -> tuple[bool, str]:
+        _ = (target_url, revision)
+        if self.raise_on_alembic:
+            raise OSError("alembic boom")
+        return self.alembic_result
 
     def probe_broker_terminal_connection(
         self, account: str, password: str, server: str, path: str
@@ -875,6 +886,7 @@ async def test_config_management_and_onboarding_services_full_coverage(
     container = get_container()
     op_store = _FakeOperatorStore2C()
     container.register_instance("service_operator_store", op_store)
+    container.register_instance("programmatic_migration_port", op_store)
     container.register_instance("notification_port", _FakeNotificationPort())
     cfg_mod.ConfigManagementService._write_lock = None
 
@@ -1073,31 +1085,21 @@ async def test_config_management_and_onboarding_services_full_coverage(
         await onb_mod.OnboardingService.run_dashboard_startup_recovery()
         op_store.raise_on_repair = False
 
-        async def _fake_subproc_ok(*a: Any, **kw: Any) -> Any:
-            return SimpleNamespace(returncode=0, communicate=lambda: _async_val((b"done", b"")))
-
-        async def _fake_subproc_fail(*a: Any, **kw: Any) -> Any:
-            return SimpleNamespace(returncode=2, communicate=lambda: _async_val((b"", b"bad migration")))
-
-        monkeypatch.setattr(onb_mod.asyncio, "create_subprocess_exec", _fake_subproc_ok)
+        op_store.alembic_result = (True, "done")
         assert await onb_mod.OnboardingService.run_alembic_upgrade(tmp_path) == (True, "done")
-        monkeypatch.setattr(onb_mod.asyncio, "create_subprocess_exec", _fake_subproc_fail)
+        op_store.alembic_result = (False, "bad migration")
         assert await onb_mod.OnboardingService.run_alembic_upgrade() == (False, "bad migration")
-        monkeypatch.setattr(
-            onb_mod.asyncio, "create_subprocess_exec", lambda *a, **kw: (_ for _ in ()).throw(OSError("no exec"))
-        )
+        op_store.raise_on_alembic = True
         assert (await onb_mod.OnboardingService.run_alembic_upgrade())[0] is False
+        op_store.raise_on_alembic = False
 
-        monkeypatch.setattr(
-            onb_mod.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 0, stdout="ok\n", stderr="")
-        )
+        op_store.alembic_result = (True, "ok")
         assert onb_mod.OnboardingService.run_alembic_upgrade_sync(tmp_path) == (True, "ok")
-        monkeypatch.setattr(
-            onb_mod.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 1, stdout="", stderr="err")
-        )
+        op_store.alembic_result = (False, "err")
         assert onb_mod.OnboardingService.run_alembic_upgrade_sync() == (False, "err")
-        monkeypatch.setattr(onb_mod.subprocess, "run", lambda *a, **kw: (_ for _ in ()).throw(OSError("sub boom")))
+        op_store.raise_on_alembic = True
         assert onb_mod.OnboardingService.run_alembic_upgrade_sync()[0] is False
+        op_store.raise_on_alembic = False
 
         monkeypatch.setattr("monika.core.paths.get_data_dir", lambda: tmp_path / "data")
         monkeypatch.setattr("monika.core.config.env_file_manager.EnvFileManager.update_env_values", lambda vals: None)

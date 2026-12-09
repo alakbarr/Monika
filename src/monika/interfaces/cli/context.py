@@ -388,10 +388,13 @@ class CliMainProxy:
     If an attribute has been monkeypatched or defined on monika.interfaces.cli.main,
     that attribute is returned; otherwise falls back to context.py.
     This eliminates circular imports between interfaces.cli.commands and interfaces.cli.main
-    while preserving test patch compatibility.
+    while preserving test patch compatibility without leaving stale shadows on teardown.
     """
 
-    def __getattr__(self, name: str) -> Any:
+    def __init__(self) -> None:
+        object.__setattr__(self, "_overrides", {})
+
+    def _resolve_underlying(self, name: str) -> Any:
         import importlib
 
         try:
@@ -411,6 +414,28 @@ class CliMainProxy:
         if hasattr(ctx, name):
             return getattr(ctx, name)
         raise AttributeError(f"module 'monika.interfaces.cli.context' has no attribute '{name}'")
+
+    def __getattr__(self, name: str) -> Any:
+        overrides: dict[str, Any] = object.__getattribute__(self, "_overrides")
+        if name in overrides:
+            return overrides[name]
+        return self._resolve_underlying(name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        overrides: dict[str, Any] = object.__getattribute__(self, "_overrides")
+        try:
+            underlying = self._resolve_underlying(name)
+        except AttributeError:
+            overrides[name] = value
+            return
+        if value is underlying:
+            overrides.pop(name, None)
+            return
+        overrides[name] = value
+
+    def __delattr__(self, name: str) -> None:
+        overrides: dict[str, Any] = object.__getattribute__(self, "_overrides")
+        overrides.pop(name, None)
 
 
 def validate_cli_export_path(raw_path: str) -> Any:

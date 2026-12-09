@@ -38,9 +38,20 @@ from monika.infrastructure.database.models import Base
 # Setup logger
 logger = logging.getLogger(__name__)
 
-# Search candidate .env locations (repo root .env and package-local .env)
+from monika.core.paths import get_monika_env_file, get_tier_marker_path, is_packaged_runtime
+
+# Search canonical MONIKA_HOME/.env when isolated; fallback to CWD + package-local .env in dev mode
 _cur_dir = Path(__file__).resolve().parent
-for _cand in [Path.cwd() / ".env", _cur_dir.parent.parent / ".env", _cur_dir.parent / ".env", _cur_dir / ".env"]:
+if os.environ.get("MONIKA_HOME", "").strip() or is_packaged_runtime():
+    _env_candidates = [get_monika_env_file()]
+else:
+    _env_candidates = [
+        Path.cwd() / ".env",
+        _cur_dir.parent.parent / ".env",
+        _cur_dir.parent / ".env",
+        _cur_dir / ".env",
+    ]
+for _cand in _env_candidates:
     if _cand.exists():
         load_dotenv(dotenv_path=_cand, override=False)
 
@@ -67,6 +78,8 @@ def get_database_url() -> str:
     if env_url and env_url.strip():
         return env_url.strip()
 
+    if (os.environ.get("MONIKA_HOME", "").strip() or is_packaged_runtime()) and not is_running_under_test_suite():
+        return f"sqlite+aiosqlite:///{get_canonical_db_path().as_posix()}"
     return "sqlite+aiosqlite:///monika.db"
 
 
@@ -159,13 +172,16 @@ def get_tier() -> str:
         from pathlib import Path
 
         _cur = Path(__file__).resolve().parent
-        candidates = [
-            Path.cwd() / ".monika_tier",
-            Path.cwd().parent / ".monika_tier",
-            _cur.parent / ".monika_tier",
-            _cur.parent.parent / ".monika_tier",
-            _cur / ".monika_tier",
-        ]
+        if os.environ.get("MONIKA_HOME", "").strip() or is_packaged_runtime():
+            candidates = [get_tier_marker_path()]
+        else:
+            candidates = [
+                Path.cwd() / ".monika_tier",
+                Path.cwd().parent / ".monika_tier",
+                _cur.parent / ".monika_tier",
+                _cur.parent.parent / ".monika_tier",
+                _cur / ".monika_tier",
+            ]
         for cand in candidates:
             if cand.exists():
                 try:
@@ -395,24 +411,14 @@ async def init_db() -> None:
     if not is_running_under_test_suite():
         try:
             from alembic import command
-            from alembic.config import Config
 
-            from monika.core.paths import get_repo_root
+            from monika.infrastructure.database.alembic_runner import build_programmatic_alembic_config
 
-            alembic_ini = get_repo_root() / "alembic.ini"
-            if not alembic_ini.exists():
-                alembic_ini = Path(__file__).resolve().parent.parent / "alembic.ini"
-            if alembic_ini.exists():
-                alembic_cfg = Config(str(alembic_ini))
-                alembic_cfg.attributes["configure_logger"] = False
-                eng = engine if engine is not None else get_engine()
-                db_url = eng.url.render_as_string(hide_password=False) if isinstance(eng.url, URL) else str(eng.url)
-                alembic_cfg.attributes["sqlalchemy_url"] = db_url
-                alembic_cfg.set_main_option("sqlalchemy.url", db_url.replace("%", "%%"))
-                await asyncio.to_thread(command.upgrade, alembic_cfg, "head")
-                logger.info("Database schema synchronized to Alembic head successfully.")
-            else:
-                raise FileNotFoundError(f"Alembic configuration file not found at {alembic_ini}")
+            eng = engine if engine is not None else get_engine()
+            db_url = eng.url.render_as_string(hide_password=False) if isinstance(eng.url, URL) else str(eng.url)
+            alembic_cfg = build_programmatic_alembic_config(sqlalchemy_url=db_url)
+            await asyncio.to_thread(command.upgrade, alembic_cfg, "head")
+            logger.info("Database schema synchronized to Alembic head successfully.")
         except Exception as e:
             logger.critical(f"Alembic migration failed in operational environment: {e}")
             raise RuntimeError(f"Database schema migration failed in operational environment: {e}") from e

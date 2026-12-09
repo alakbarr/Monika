@@ -40,9 +40,13 @@ else:
     from monika.infrastructure.database.db import is_running_under_test_suite, resolve_effective_database_url
 
     if not is_running_under_test_suite():
-        load_dotenv()
-        load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", ".env"))
-        load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".env"))
+        from monika.core.paths import get_monika_env_file, is_packaged_runtime
+
+        monika_env = get_monika_env_file()
+        if monika_env.is_file():
+            load_dotenv(dotenv_path=monika_env, override=False)
+        elif not os.environ.get("MONIKA_HOME", "").strip() and not is_packaged_runtime():
+            load_dotenv()
     configured_url = (config.get_main_option("sqlalchemy.url") or "").strip()
     if configured_url:
         url = configured_url

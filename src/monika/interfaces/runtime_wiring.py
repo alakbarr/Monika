@@ -64,39 +64,56 @@ def build_interface_overrides(*, is_dry_run: bool) -> Dict[str, Any]:
         from monika.core.container import ServiceContainer, get_container as get_global_container
 
         assemble_unified_dashboard_app()
-        await OnboardingService.run_dashboard_startup_recovery()
-        agent_container = getattr(agent, "container", None)
-        if not isinstance(agent_container, ServiceContainer):
-            agent_container = get_global_container()
-        dashboard_app.state.container = agent_container
-        rg = getattr(agent.execution_service, "risk_gate", None)
-        reloader = getattr(agent, "risk_parameter_reloader", None)
-        set_dashboard_dependencies(
-            container=agent_container,
-            cycle_scheduler=agent.cycle_scheduler,
-            execution_service=agent.execution_service,
-            mt5_client=agent.mt5_client,
-            settings=agent.settings,
-            agent=agent,
-            risk_gate=rg,
-            risk_parameter_reloader=reloader,
-            position_guardian=getattr(agent, "position_guardian", None),
-            macro_brief_scheduler=getattr(agent, "macro_brief_scheduler", None),
-        )
-        host = os.getenv("DASHBOARD_HOST", "127.0.0.1")
-        port = int(os.getenv("DASHBOARD_PORT", 8000))
-        logger.info(f"Dashboard API starting on http://{host}:{port}")
-        while not agent.shutdown_event.is_set():
+        recovery_tasks: set[asyncio.Task[Any]] = set()
+
+        async def _nonblocking_recovery() -> None:
             try:
-                await run_dashboard_async(port=port, shutdown_event=agent.shutdown_event)
-                if agent.shutdown_event.is_set():
-                    break
-                await asyncio.sleep(2)
-            except (Exception, SystemExit) as e:
-                if agent.shutdown_event.is_set():
-                    break
-                logger.warning(f"Dashboard API server error on port {port}: {e}. Retrying in 5s...")
-                await asyncio.sleep(5)
+                await OnboardingService.run_dashboard_startup_recovery()
+            except asyncio.CancelledError:
+                raise
+            except Exception as rec_err:
+                logger.warning(f"[RuntimeWiring] Startup recovery notice (non-fatal): {rec_err}")
+
+        recovery_task = asyncio.create_task(_nonblocking_recovery(), name="runtime_wiring_startup_recovery")
+        recovery_tasks.add(recovery_task)
+        recovery_task.add_done_callback(recovery_tasks.discard)
+        try:
+            agent_container = getattr(agent, "container", None)
+            if not isinstance(agent_container, ServiceContainer):
+                agent_container = get_global_container()
+            dashboard_app.state.container = agent_container
+            rg = getattr(agent.execution_service, "risk_gate", None)
+            reloader = getattr(agent, "risk_parameter_reloader", None)
+            set_dashboard_dependencies(
+                container=agent_container,
+                cycle_scheduler=agent.cycle_scheduler,
+                execution_service=agent.execution_service,
+                mt5_client=agent.mt5_client,
+                settings=agent.settings,
+                agent=agent,
+                risk_gate=rg,
+                risk_parameter_reloader=reloader,
+                position_guardian=getattr(agent, "position_guardian", None),
+                macro_brief_scheduler=getattr(agent, "macro_brief_scheduler", None),
+            )
+            host = os.getenv("DASHBOARD_HOST", "127.0.0.1")
+            port = int(os.getenv("DASHBOARD_PORT", 8000))
+            logger.info(f"Dashboard API starting on http://{host}:{port}")
+            while not agent.shutdown_event.is_set():
+                try:
+                    await run_dashboard_async(port=port, shutdown_event=agent.shutdown_event)
+                    if agent.shutdown_event.is_set():
+                        break
+                    await asyncio.sleep(2)
+                except (Exception, SystemExit) as e:
+                    if agent.shutdown_event.is_set():
+                        break
+                    logger.warning(f"Dashboard API server error on port {port}: {e}. Retrying in 5s...")
+                    await asyncio.sleep(5)
+        finally:
+            if not recovery_task.done():
+                recovery_task.cancel()
+            await asyncio.gather(recovery_task, return_exceptions=True)
 
     return {
         "dry_run": is_dry_run,

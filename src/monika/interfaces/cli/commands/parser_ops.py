@@ -27,6 +27,12 @@ def register_ops_subparsers(subparsers: Any, default_api_url: str) -> None:
         help="Enable autonomous execution when starting live mode",
     )
     run_parser.add_argument(
+        "--allow-onboarding",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Start Dashboard in Onboarding Standby Mode when credentials are not yet configured",
+    )
+    run_parser.add_argument(
         "--config", type=str, default=argparse.SUPPRESS, help="Optional custom path to settings.yaml"
     )
 

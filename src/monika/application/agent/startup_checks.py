@@ -120,9 +120,9 @@ class StartupChecker:
             declared_roles = set(self.settings.get("llm", {}).get("task_roles", {}).keys())
             if declared_roles:
                 used_roles = set()
-                from monika.core.paths import get_repo_root
+                from monika.core.paths import PACKAGE_ROOT, get_repo_root, is_packaged_runtime
 
-                src_root = get_repo_root() / "src" / "monika"
+                src_root = PACKAGE_ROOT if is_packaged_runtime() else (get_repo_root() / "src" / "monika")
                 target_files = (
                     [
                         f

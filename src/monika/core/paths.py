@@ -6,10 +6,12 @@ Provides CWD-invariant absolute paths for data, logs, configs, and repository ro
 import functools
 import json
 import os
+import shutil
+import sys
 import time
 import uuid
 from pathlib import Path
-from typing import Union
+from typing import Optional, Union
 
 
 def _resolve_repo_root() -> Path:
@@ -22,6 +24,21 @@ def _resolve_repo_root() -> Path:
 
 
 REPO_ROOT = _resolve_repo_root()
+
+
+def is_packaged_runtime() -> bool:
+    """Return True when running from a packaged/standalone bundle rather than a git checkout."""
+    raw = os.environ.get("MONIKA_PACKAGED", "").strip().lower()
+    if raw in ("1", "true", "yes"):
+        return True
+    if bool(getattr(sys, "frozen", False)):
+        return True
+    return not ((REPO_ROOT / "pyproject.toml").is_file() and (REPO_ROOT / "src").is_dir())
+
+
+def _is_isolated_runtime() -> bool:
+    """Return True when MONIKA_HOME is set or executing as a packaged runtime."""
+    return bool(os.environ.get("MONIKA_HOME", "").strip()) or is_packaged_runtime()
 
 
 def get_default_monika_home() -> Path:
@@ -38,10 +55,12 @@ def get_default_monika_home() -> Path:
 
 
 def _resolve_base_dir() -> Path:
-    """Resolve active base directory respecting MONIKA_HOME override."""
-    monika_home = os.environ.get("MONIKA_HOME")
+    """Resolve active base directory respecting MONIKA_HOME and packaged runtime isolation."""
+    monika_home = os.environ.get("MONIKA_HOME", "").strip()
     if monika_home:
         return Path(monika_home).resolve()
+    if is_packaged_runtime():
+        return get_default_monika_home().resolve()
     return REPO_ROOT
 
 
@@ -66,6 +85,18 @@ RUNTIME_SKILLS_DIR = DATA_DIR / "runtime_skills"
 RUNTIME_STRATEGIES_DIR = DATA_DIR / "runtime_strategies"
 RUNTIME_PLAYBOOKS_DIR = RUNTIME_SKILLS_DIR / "playbooks"
 
+CANONICAL_CONFIG_SEEDS: tuple[str, ...] = (
+    "MACRO_REALITY.md",
+    "TRADING_SOUL.md",
+    "historical_macro_milestones.json",
+    "models.seed.yaml",
+    "plugin_catalog.yaml",
+    "settings.example.yaml",
+    "strategy_evidence_seed.json",
+    "workspace_presets.json",
+    "universes/us_equities_303.json",
+)
+
 
 def get_repo_root() -> Path:
     """Return repository root directory."""
@@ -73,7 +104,9 @@ def get_repo_root() -> Path:
 
 
 def get_base_dir() -> Path:
-    """Return base root directory (either REPO_ROOT or MONIKA_HOME)."""
+    """Return active base directory (respecting MONIKA_HOME or packaged runtime)."""
+    if _is_isolated_runtime():
+        return _resolve_base_dir()
     return BASE_DIR
 
 
@@ -82,9 +115,10 @@ def get_data_dir() -> Path:
     monika_data_dir = os.environ.get("MONIKA_DATA_DIR", "").strip()
     if monika_data_dir:
         resolved = Path(monika_data_dir).resolve()
+    elif _is_isolated_runtime():
+        resolved = _resolve_base_dir() / "data"
     else:
-        monika_home = os.environ.get("MONIKA_HOME", "").strip()
-        resolved = (Path(monika_home).resolve() / "data") if monika_home else DATA_DIR
+        resolved = DATA_DIR
     resolved.mkdir(parents=True, exist_ok=True)
     return resolved
 
@@ -94,9 +128,10 @@ def get_logs_dir() -> Path:
     monika_logs_dir = os.environ.get("MONIKA_LOGS_DIR", "").strip()
     if monika_logs_dir:
         resolved = Path(monika_logs_dir).resolve()
+    elif _is_isolated_runtime():
+        resolved = _resolve_base_dir() / "logs"
     else:
-        monika_home = os.environ.get("MONIKA_HOME", "").strip()
-        resolved = (Path(monika_home).resolve() / "logs") if monika_home else LOGS_DIR
+        resolved = LOGS_DIR
     resolved.mkdir(parents=True, exist_ok=True)
     return resolved
 
@@ -106,35 +141,44 @@ def get_config_dir() -> Path:
     monika_config_dir = os.environ.get("MONIKA_CONFIG_DIR", "").strip()
     if monika_config_dir:
         resolved = Path(monika_config_dir).resolve()
+    elif _is_isolated_runtime():
+        resolved = _resolve_base_dir() / "config"
     else:
-        monika_home = os.environ.get("MONIKA_HOME", "").strip()
-        resolved = (Path(monika_home).resolve() / "config") if monika_home else CONFIG_DIR
+        resolved = CONFIG_DIR
     resolved.mkdir(parents=True, exist_ok=True)
     return resolved
 
 
 def get_profiles_dir() -> Path:
     """Return canonical profiles directory, ensuring it exists."""
-    PROFILES_DIR.mkdir(parents=True, exist_ok=True)
-    return PROFILES_DIR
+    resolved = (_resolve_base_dir() / "profiles") if _is_isolated_runtime() else PROFILES_DIR
+    resolved.mkdir(parents=True, exist_ok=True)
+    return resolved
 
 
 def get_subagent_logs_dir() -> Path:
     """Return canonical subagent logs directory, ensuring it exists."""
-    SUBAGENT_LOGS_DIR.mkdir(parents=True, exist_ok=True)
-    return SUBAGENT_LOGS_DIR
+    resolved = (
+        (get_logs_dir() / "subagents")
+        if (_is_isolated_runtime() or os.environ.get("MONIKA_LOGS_DIR", "").strip())
+        else SUBAGENT_LOGS_DIR
+    )
+    resolved.mkdir(parents=True, exist_ok=True)
+    return resolved
 
 
 def get_builtin_skills_dir() -> Path:
     """Return canonical skills directory (backward compatibility alias)."""
-    SKILLS_DIR.mkdir(parents=True, exist_ok=True)
-    return SKILLS_DIR
+    resolved = (_resolve_base_dir() / "skills") if _is_isolated_runtime() else SKILLS_DIR
+    resolved.mkdir(parents=True, exist_ok=True)
+    return resolved
 
 
 def get_skills_dir() -> Path:
     """Return canonical skills directory, ensuring it exists."""
-    SKILLS_DIR.mkdir(parents=True, exist_ok=True)
-    return SKILLS_DIR
+    resolved = (_resolve_base_dir() / "skills") if _is_isolated_runtime() else SKILLS_DIR
+    resolved.mkdir(parents=True, exist_ok=True)
+    return resolved
 
 
 def get_static_skills_dir() -> Path:
@@ -181,17 +225,96 @@ def get_runtime_models_dir() -> Path:
     return p
 
 
+def get_monika_env_file() -> Path:
+    """Return canonical active .env path anchored to MONIKA_HOME / BASE_DIR."""
+    return (get_base_dir() / ".env").resolve()
+
+
+def get_tier_marker_path() -> Path:
+    """Return canonical .monika_tier marker file anchored to MONIKA_HOME / BASE_DIR."""
+    return (get_base_dir() / ".monika_tier").resolve()
+
+
+def get_alembic_migrations_dir() -> Path:
+    """Return packaged Alembic migrations directory inside PACKAGE_ROOT."""
+    return (PACKAGE_ROOT / "infrastructure" / "database" / "migrations").resolve()
+
+
+def get_quarantine_dir() -> Path:
+    """Return runtime strategy quarantine directory inside active data directory."""
+    return (get_data_dir() / "quarantine").resolve()
+
+
+def get_node_identity_path() -> Path:
+    """Return persistent node_identity.json path inside active data directory."""
+    return (get_data_dir() / "node_identity.json").resolve()
+
+
+def get_backups_dir() -> Path:
+    """Return persistent backups directory inside active base directory."""
+    backups = (get_base_dir() / "backups").resolve()
+    backups.mkdir(parents=True, exist_ok=True)
+    return backups
+
+
+def get_config_seed_dir() -> Path:
+    """Return factory config seed directory (override -> packaged config_seed -> repo config/)."""
+    env_seed = os.environ.get("MONIKA_CONFIG_SEED_DIR", "").strip()
+    if env_seed:
+        return Path(env_seed).resolve()
+    packaged_seed = (PACKAGE_ROOT / "config_seed").resolve()
+    if packaged_seed.is_dir():
+        return packaged_seed
+    return (get_repo_root() / "config").resolve()
+
+
+def seed_monika_home_configs(
+    target_config_dir: Optional[Path] = None,
+    seed_dir: Optional[Path] = None,
+) -> list[str]:
+    """Idempotently populate MONIKA_HOME/config from factory seeds without overwriting user files."""
+    if target_config_dir is None and not _is_isolated_runtime() and not os.environ.get("MONIKA_CONFIG_DIR", "").strip():
+        return []
+
+    dst_dir = Path(target_config_dir).resolve() if target_config_dir is not None else get_config_dir().resolve()
+    src_dir = Path(seed_dir).resolve() if seed_dir is not None else get_config_seed_dir().resolve()
+    if src_dir == dst_dir or not src_dir.is_dir():
+        return []
+
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    seeded: list[str] = []
+    for rel_item in CANONICAL_CONFIG_SEEDS:
+        src_file = src_dir / rel_item
+        dst_file = dst_dir / rel_item
+        if src_file.is_file() and not dst_file.exists():
+            dst_file.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_file, dst_file)
+            seeded.append(rel_item)
+
+    settings_dst = dst_dir / "settings.yaml"
+    settings_ex = dst_dir / "settings.example.yaml"
+    if not settings_dst.exists() and settings_ex.is_file():
+        shutil.copy2(settings_ex, settings_dst)
+        seeded.append("settings.yaml")
+    return seeded
+
+
 def get_models_seed_path() -> Path:
-    """Return git-tracked factory baseline catalog path (`config/models.seed.yaml`)."""
+    """Return factory baseline catalog path (`config/models.seed.yaml`)."""
     cfg_seed = (get_config_dir() / "models.seed.yaml").resolve()
     if cfg_seed.is_file():
         return cfg_seed
-    return (REPO_ROOT / "config" / "models.seed.yaml").resolve()
+    seed_dir_file = (get_config_seed_dir() / "models.seed.yaml").resolve()
+    if seed_dir_file.is_file():
+        return seed_dir_file
+    return (get_repo_root() / "config" / "models.seed.yaml").resolve()
 
 
 def resolve_models_catalog_path() -> Path:
     """Resolve active `models.yaml` path mirroring active profile selection before canonical `config/`."""
-    marker_candidates = [Path("profiles/active_profile"), get_profiles_dir() / "active_profile"]
+    marker_candidates = [get_profiles_dir() / "active_profile"]
+    if not _is_isolated_runtime():
+        marker_candidates.insert(0, Path("profiles/active_profile"))
     for marker in marker_candidates:
         if marker.exists():
             try:
@@ -284,7 +407,7 @@ def resolve_data_path(rel_or_name: str) -> Path:
 
 
 def resolve_config_path(rel_or_name: str) -> Path:
-    """Resolve a config filename safely inside active config/ first, then repo config/."""
+    """Resolve a config filename safely inside active config/ first, then seed/repo config/."""
     cfg_root = get_config_dir().resolve()
     clean_name = rel_or_name.replace("\\", "/").replace("trading-agent/config/", "").lstrip("/")
     target = (cfg_root / Path(clean_name)).resolve()
@@ -292,6 +415,11 @@ def resolve_config_path(rel_or_name: str) -> Path:
         raise ValueError(f"Path traversal outside config directory rejected: {rel_or_name}")
     if target.exists():
         return target
+    if _is_isolated_runtime():
+        seed_root = get_config_seed_dir().resolve()
+        seed_cfg = (seed_root / Path(clean_name)).resolve()
+        if seed_cfg.is_relative_to(seed_root) and seed_cfg.exists():
+            return seed_cfg
     repo_cfg_root = (REPO_ROOT / "config").resolve()
     repo_cfg = (repo_cfg_root / Path(clean_name)).resolve()
     if repo_cfg.is_relative_to(repo_cfg_root) and repo_cfg.exists():
@@ -304,7 +432,11 @@ def load_curated_equity_universe_file() -> tuple[frozenset[str], frozenset[str]]
     """Load exact & canonical US equity CFD symbols from curated config/universes/us_equities_303.json."""
     exact: set[str] = set()
     canonical: set[str] = set()
-    cfg_path: Path = get_repo_root() / "config" / "universes" / "us_equities_303.json"
+    if _is_isolated_runtime() or os.environ.get("MONIKA_CONFIG_DIR", "").strip():
+        cand = get_config_dir() / "universes" / "us_equities_303.json"
+        cfg_path: Path = cand if cand.is_file() else (get_config_seed_dir() / "universes" / "us_equities_303.json")
+    else:
+        cfg_path = get_repo_root() / "config" / "universes" / "us_equities_303.json"
     if cfg_path.is_file():
         data = json.loads(cfg_path.read_text(encoding="utf-8"))
         for row in data.get("symbols", []):

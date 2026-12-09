@@ -69,6 +69,9 @@ class AgentLifecycleComponent:
     settings: dict[str, Any]
     dry_run: bool
     shutdown_event: asyncio.Event
+    standby_mode: bool
+    _standby_promoted_event: asyncio.Event
+    _dashboard_task: Optional[asyncio.Task[Any]]
     _recovery_complete: asyncio.Event
     _activity_log: ActivityLogger
     event_bus: Optional[Any]
@@ -227,25 +230,21 @@ class AgentLifecycleComponent:
         # Register signal handlers
         self._register_signals()
 
+        if getattr(self, "standby_mode", False):
+            from monika.application.orchestrator._standby_helpers import run_onboarding_standby
+
+            if not await run_onboarding_standby(self):
+                await self._shutdown()
+                return
+
         # Initialize components
         global_startup_watchdog.report_progress("component_initialization", lease_seconds=60.0)
         self._init_components()
 
         # Configure optional OTLP tracing export from settings.yaml
-        try:
-            from monika.core.telemetry.tracing.otlp_exporter import global_otlp_exporter
+        from monika.application.orchestrator._standby_helpers import configure_otlp_at_startup
 
-            obs_cfg = self.settings.get("observability", {}) if isinstance(self.settings, dict) else {}
-            otlp_cfg = obs_cfg.get("otlp", {}) if isinstance(obs_cfg, dict) else {}
-            if isinstance(otlp_cfg, dict):
-                global_otlp_exporter.configure(
-                    enabled=bool(otlp_cfg.get("enabled", False)),
-                    endpoint=otlp_cfg.get("endpoint"),
-                    batch_size=otlp_cfg.get("batch_size"),
-                    flush_interval_s=otlp_cfg.get("flush_interval_s"),
-                )
-        except Exception as otlp_err:
-            logger.warning(f"[OTLP] Failed to configure OTLP exporter at startup: {otlp_err}")
+        configure_otlp_at_startup(self.settings)
 
         # Connect MT5 / Broker Gateway Adapter
         global_startup_watchdog.report_progress("broker_connection", lease_seconds=45.0)
@@ -428,7 +427,11 @@ class AgentLifecycleComponent:
             _launch_task("Heartbeat", self.heartbeat_mgr.run_forever, "heartbeat")
         if self.ea_watchdog:
             _launch_task("EAWatchdog", self.ea_watchdog.run_forever, "ea_watchdog")
-        _launch_task("Dashboard", self._run_dashboard, "dashboard")
+        existing_dash = getattr(self, "_dashboard_task", None)
+        if existing_dash is not None and not existing_dash.done():
+            tasks_list.append(existing_dash)
+        else:
+            _launch_task("Dashboard", self._run_dashboard, "dashboard")
         if self.order_reconciler:
             _launch_task("OrderReconciler", self.order_reconciler.start, "order_reconciler")
         else:
@@ -524,6 +527,12 @@ class AgentLifecycleComponent:
         logger.info("TradingAgent stop requested.")
         self.shutdown_event.set()
 
+    async def promote_from_onboarding(self) -> tuple[bool, list[str]]:
+        """Transition standby agent to active operation after onboarding passes health checks."""
+        from monika.application.orchestrator._standby_helpers import promote_agent_from_onboarding
+
+        return await promote_agent_from_onboarding(self)
+
     async def _shutdown(self) -> None:
         """Graceful shutdown sequence."""
         logger.info("=" * 62)
@@ -542,9 +551,9 @@ class AgentLifecycleComponent:
             )
 
             # Save snapshot to file via async thread
-            from monika.core.paths import DATA_DIR
+            from monika.core.paths import get_data_dir
 
-            snapshot_dir = DATA_DIR
+            snapshot_dir = get_data_dir()
             snapshot = {
                 "shutdown_at": datetime.now(timezone.utc).isoformat(),
                 "open_positions": [
@@ -770,21 +779,9 @@ class AgentLifecycleComponent:
 
     async def _send_startup_notification(self) -> None:
         """Send startup notification to Telegram admin (best-effort)."""
-        try:
-            await asyncio.sleep(5)  # Wait for bot to be online
-            if self.telegram_bot:
-                env = self.settings.get("environment", "dev")
-                assets = ", ".join(self.settings.get("trading", {}).get("asset_universe", []))
-                now = datetime.now(timezone.utc).strftime("%d %b %Y %H:%M UTC")
-                await self.telegram_bot.send_notification(
-                    f"[AKTIF] *Agent Online*\n\n"
-                    f"Environment: `{env}`\n"
-                    f"Assets: {assets}\n"
-                    f"Started: {now}\n\n"
-                    f"Use /status for live dashboard."
-                )
-        except Exception as e:
-            logger.debug(f"Startup notification failed: {e}")
+        from monika.application.orchestrator._standby_helpers import send_startup_notification
+
+        await send_startup_notification(self)
 
 
 __all__ = [

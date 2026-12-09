@@ -96,6 +96,9 @@ class TradingAgent(AgentBuilderComponent, AgentRecoveryComponent, AgentMonitorsC
     _fallback_always_approved: bool
     _recovery_complete: asyncio.Event
     _warmup_complete: asyncio.Event
+    standby_mode: bool
+    _standby_promoted_event: asyncio.Event
+    _dashboard_task: Optional[asyncio.Task[Any]]
     _activity_log: ActivityLogger
     _background_tasks: set[asyncio.Task[Any]]
     _tasks: list[asyncio.Task[Any]]
@@ -105,12 +108,16 @@ class TradingAgent(AgentBuilderComponent, AgentRecoveryComponent, AgentMonitorsC
         settings: dict[str, Any],
         dry_run: bool = False,
         container: Optional[Any] = None,
+        standby_mode: bool = False,
     ) -> None:
         from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
 
         self.settings = settings
         self.dry_run = resolve_paper_trading_enabled(self.settings, dry_run=dry_run)
+        self.standby_mode = bool(standby_mode)
         self.shutdown_event = asyncio.Event()
+        self._standby_promoted_event = asyncio.Event()
+        self._dashboard_task = None
         # Event to unblock position guards once startup position sync completes.
         self._recovery_complete = asyncio.Event()
         # Event to block initial analysis cycles and quant strategies until market data warmup completes.

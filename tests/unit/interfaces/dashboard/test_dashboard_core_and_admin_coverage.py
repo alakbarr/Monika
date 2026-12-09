@@ -94,7 +94,20 @@ async def test_api_setup_page_and_submit(tmp_path: Path, monkeypatch: pytest.Mon
 
     transport = ASGITransport(app=api_mod.app, client=("127.0.0.1", 50000))
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        spa_dist = tmp_path / "spa_dist"
+        spa_dist.mkdir()
+        (spa_dist / "index.html").write_text("<html>spa</html>", encoding="utf-8")
+        monkeypatch.setattr(api_mod, "_FRONTEND_DIST", spa_dist)
         monkeypatch.setattr(api_mod, "_SETUP_HTML_PATH", html_file)
+
+        res_redirect = await client.get("/setup", headers={"X-API-Key": "adm_k"}, follow_redirects=False)
+        assert res_redirect.status_code == 307
+        assert res_redirect.headers["location"] == "/?onboarding=1"
+
+        res_legacy = await client.get("/setup?legacy=1", headers={"X-API-Key": "adm_k"})
+        assert res_legacy.status_code == 200
+
+        monkeypatch.setattr(api_mod, "_FRONTEND_DIST", tmp_path / "no_spa_dist")
         res_ok = await client.get("/setup", headers={"X-API-Key": "adm_k"})
         assert res_ok.status_code == 200
 

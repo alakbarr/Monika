@@ -249,9 +249,10 @@
 #### `paths.py` - *Canonical application path resolution for Monika Trading Agent.*
 - **Path**: [`src/monika/core/paths.py`](src/monika/core/paths.py)
 - **Top-Level Functions**:
+  - `is_packaged_runtime() -> bool`: Return True when running from a packaged/standalone bundle rather than a git checkout.
   - `get_default_monika_home() -> Path`: Return platform-standard persistent user directory for Monika.
   - `get_repo_root() -> Path`: Return repository root directory.
-  - `get_base_dir() -> Path`: Return base root directory (either REPO_ROOT or MONIKA_HOME).
+  - `get_base_dir() -> Path`: Return active base directory (respecting MONIKA_HOME or packaged runtime).
   - `get_data_dir() -> Path`: Return canonical data directory (respecting MONIKA_DATA_DIR / MONIKA_HOME), ensuring it exists.
   - `get_logs_dir() -> Path`: Return canonical logs directory (respecting MONIKA_LOGS_DIR / MONIKA_HOME), ensuring it exists.
   - `get_config_dir() -> Path`: Return canonical config directory (respecting MONIKA_CONFIG_DIR / MONIKA_HOME), ensuring it exists.
@@ -265,7 +266,15 @@
   - `get_runtime_strategies_dir() -> Path`: Return dynamic runtime strategies directory inside DATA_DIR.
   - `get_runtime_playbooks_dir() -> Path`: Return dynamic runtime playbooks directory inside runtime skills.
   - `get_runtime_models_dir() -> Path`: Return dynamic runtime models directory inside DATA_DIR (respecting MONIKA_RUNTIME_DATA_DIR).
-  - `get_models_seed_path() -> Path`: Return git-tracked factory baseline catalog path (`config/models.seed.yaml`).
+  - `get_monika_env_file() -> Path`: Return canonical active .env path anchored to MONIKA_HOME / BASE_DIR.
+  - `get_tier_marker_path() -> Path`: Return canonical .monika_tier marker file anchored to MONIKA_HOME / BASE_DIR.
+  - `get_alembic_migrations_dir() -> Path`: Return packaged Alembic migrations directory inside PACKAGE_ROOT.
+  - `get_quarantine_dir() -> Path`: Return runtime strategy quarantine directory inside active data directory.
+  - `get_node_identity_path() -> Path`: Return persistent node_identity.json path inside active data directory.
+  - `get_backups_dir() -> Path`: Return persistent backups directory inside active base directory.
+  - `get_config_seed_dir() -> Path`: Return factory config seed directory (override -> packaged config_seed -> repo config/).
+  - `seed_monika_home_configs(target_config_dir: Optional[Path], seed_dir: Optional[Path]) -> list[str]`: Idempotently populate MONIKA_HOME/config from factory seeds without overwriting user files.
+  - `get_models_seed_path() -> Path`: Return factory baseline catalog path (`config/models.seed.yaml`).
   - `resolve_models_catalog_path() -> Path`: Resolve active `models.yaml` path mirroring active profile selection before canonical `config/`.
   - `get_state_dir() -> Path`: Return canonical ADR-004 runtime auxiliary SQLite state directory (``<data_dir>/state``).
   - `get_session_db_path() -> Path`: Return canonical ADR-004 path for ``session_db.sqlite``.
@@ -273,7 +282,7 @@
   - `get_harness_state_db_path() -> Path`: Return canonical ADR-004 path for ``harness_state.db``.
   - `atomic_write_text(target: Union[str, Path], content: str, encoding: str, ...) -> None`: Atomically writes text using a temporary file, optional fsync, and os.replace with backoff retry.
   - `resolve_data_path(rel_or_name: str) -> Path`: Resolve a filename or sub-path safely inside the canonical data directory.
-  - `resolve_config_path(rel_or_name: str) -> Path`: Resolve a config filename safely inside active config/ first, then repo config/.
+  - `resolve_config_path(rel_or_name: str) -> Path`: Resolve a config filename safely inside active config/ first, then seed/repo config/.
   - `load_curated_equity_universe_file() -> tuple[frozenset[str], frozenset[str]]`: Load exact & canonical US equity CFD symbols from curated config/universes/us_equities_303.json.
 
 #### `platform.py` - *Universal Cross-Platform & Event Loop Compatibility Engine.*
@@ -560,7 +569,7 @@
 - **Path**: [`src/monika/core/config/env_file_manager.py`](src/monika/core/config/env_file_manager.py)
 - **Classes**:
   - `class EnvFileManager`: Atomic updater and validator for environment configuration files.
-    - `get_default_env_path() -> str` - *Returns the canonical root .env file path.*
+    - `get_default_env_path() -> str` - *Returns the canonical root .env file path respecting MONIKA_HOME.*
     - `get_active_env_path() -> str` - *Resolve .env path respecting active ProfileManager profile before root .env.*
     - `update_env_values(updates: Dict[str, str], env_path: Optional[str]) -> bool` - *Atomically updates or inserts key-value pairs into the target .env file.*
     - `delete_env_keys(keys: List[str], env_path: Optional[str]) -> bool` - *Atomically remove environment variable keys from the target .env file.*
@@ -5817,6 +5826,9 @@
     - `async get_latest_benchmark_results() -> dict[str, object]`
     - `async list_benchmark_runs() -> list[dict[str, object]]`
     - `get_auth_provider() -> object`
+  - `class ProgrammaticMigrationPort(Protocol)`: Typed port for programmatic schema migrations independent of CWD.
+    - `async run_alembic_upgrade(target_url: Optional[str], revision: str) -> tuple[bool, str]`
+    - `run_alembic_upgrade_sync(target_url: Optional[str], revision: str) -> tuple[bool, str]`
 
 #### `service_trading_store_port.py` - *Typed Domain Persistence & Runtime Ports for TradingService, TelegramCommandService,*
 - **Path**: [`src/monika/domain/ports/service_trading_store_port.py`](src/monika/domain/ports/service_trading_store_port.py)
@@ -13242,11 +13254,20 @@
 #### `__init__.py` - *Application orchestrator subpackage.*
 - **Path**: [`src/monika/application/orchestrator/__init__.py`](src/monika/application/orchestrator/__init__.py)
 
+#### `_standby_helpers.py` - *Onboarding Standby Mode, Watchdog disarm, and live promotion helpers (G17, G33, G34).*
+- **Path**: [`src/monika/application/orchestrator/_standby_helpers.py`](src/monika/application/orchestrator/_standby_helpers.py)
+- **Top-Level Functions**:
+  - `has_configured_llm_provider() -> bool`: Return True if at least one enabled UDMC provider has usable credentials (G33).
+  - `async run_onboarding_standby(agent: Any) -> bool`: Hold agent in Onboarding Standby with Dashboard active until promoted or shutdown (G17, G34).
+  - `async promote_agent_from_onboarding(agent: Any) -> tuple[bool, list[str]]`: Validate credentials and transition a standby TradingAgent into active operation (fail-closed).
+  - `async send_startup_notification(agent: Any) -> None`: Send startup notification to Telegram admin (best-effort).
+  - `configure_otlp_at_startup(settings: Any) -> None`: Configure optional OTLP tracing exporter from settings safely.
+
 #### `agent.py` - *TradingAgent composite class orchestrating all subsystems and mixins.*
 - **Path**: [`src/monika/application/orchestrator/agent.py`](src/monika/application/orchestrator/agent.py)
 - **Classes**:
   - `class TradingAgent(AgentBuilderComponent, AgentRecoveryComponent, AgentMonitorsComponent, AgentLifecycleComponent)`: Top-level orchestrator that owns and coordinates all subsystems.
-    - `__init__(settings: dict[str, Any], dry_run: bool, container: Optional[Any]) -> None`
+    - `__init__(settings: dict[str, Any], dry_run: bool, container: Optional[Any], ...) -> None`
 
 #### `builder.py` - *Component initialization and wiring mixin for TradingAgent.*
 - **Path**: [`src/monika/application/orchestrator/builder.py`](src/monika/application/orchestrator/builder.py)
@@ -13269,6 +13290,7 @@
   - `class AgentLifecycleComponent`: Mixin responsible for process initialization, signal handling, and shutdown sequences.
     - `async start() -> None` - *Full startup sequence — blocks until shutdown.*
     - `async stop() -> None` - *Trigger agent shutdown event.*
+    - `async promote_from_onboarding() -> tuple[bool, list[str]]` - *Transition standby agent to active operation after onboarding passes health checks.*
 - **Top-Level Functions**:
   - `async close_db() -> None`: Close configured persistence storage through PersistencePort.
 
@@ -14659,12 +14681,12 @@
     - `get_database_models() -> Any`
     - `get_pty_bridge_manager() -> Any`
     - `get_database_module() -> Any`
-    - `async warm_startup_caches() -> None` - *Warm in-memory agent memory and skill consumer caches non-destructively at startup.*
+    - `async warm_startup_caches() -> None` - *Warm in-memory agent memory and skill consumer caches non-destructively at startup (timeout-bounded).*
     - `async run_dashboard_startup_recovery() -> None` - *Non-blocking TurnJournal, RepairLedger, and runtime cache hydration on API startup.*
     - `build_sqlite_url(db_file: Path) -> str`
     - `async test_database_connectivity(db_url: str) -> Optional[str]` - *Verify async storage connectivity (`SELECT 1`). Returns None on success, else error text.*
-    - `async run_alembic_upgrade(repo_root: Optional[Path]) -> tuple[bool, str]` - *Execute `python -m alembic upgrade head` asynchronously without blocking the event loop.*
-    - `run_alembic_upgrade_sync(repo_root: Optional[Path]) -> tuple[bool, str]` - *Synchronous alembic upgrade helper for interactive CLI setup.*
+    - `async run_alembic_upgrade(repo_root: Optional[Path]) -> tuple[bool, str]` - *Execute programmatic Alembic `upgrade head` asynchronously without depending on CWD.*
+    - `run_alembic_upgrade_sync(repo_root: Optional[Path]) -> tuple[bool, str]` - *Synchronously execute programmatic Alembic `upgrade head` without depending on CWD.*
     - `probe_mt5_connection(account: str, password: str, server: str, ...) -> Dict[str, Any]` - *Probe MT5 terminal connectivity and return structured diagnostics.*
     - `detect_available_profiles() -> Dict[str, bool]`
     - `async submit_web_setup(data: Dict[str, Any]) -> Dict[str, Any]` - *Persist Web Onboarding configuration safely through ConfigManagementService.*
@@ -16939,6 +16961,13 @@
   - `async batch_save_tweets(session, tweets: List[ScrapedTweet]) -> int`: Konversi dan simpan tweet secara batch sebagai berita, lewati duplikat.
   - `async batch_save_fedwatch(session, meetings: List[FedMeeting]) -> int`: Konversi dan simpan data probabilitas FedWatch secara batch (dedup per meeting_date + payload).
 
+#### `alembic_runner.py` - *Programmatic Alembic migration runner independent of CWD or alembic.ini (G44).*
+- **Path**: [`src/monika/infrastructure/database/alembic_runner.py`](src/monika/infrastructure/database/alembic_runner.py)
+- **Top-Level Functions**:
+  - `build_programmatic_alembic_config(sqlalchemy_url: Optional[str]) -> Config`: Build an Alembic Config anchored to PACKAGE_ROOT/infrastructure/database/migrations.
+  - `get_alembic_script_head() -> Optional[str]`: Return canonical Alembic head revision without relying on CWD or alembic.ini.
+  - `run_alembic_upgrade_sync(target_url: Optional[str], revision: str) -> tuple[bool, str]`: Synchronously apply Alembic migrations in-process from any working directory.
+
 #### `backup.py` - *Utilitas Backup Database — Membuat dump PostgreSQL berkala.*
 - **Path**: [`src/monika/infrastructure/database/backup.py`](src/monika/infrastructure/database/backup.py)
 - **Top-Level Functions**:
@@ -18405,6 +18434,8 @@
     - `get_pty_manager() -> object`
     - `run_storage_repair_ledger() -> None`
     - `async test_database_connectivity(db_url: str) -> Optional[str]`
+    - `async run_alembic_upgrade(target_url: Optional[str], revision: str) -> tuple[bool, str]`
+    - `run_alembic_upgrade_sync(target_url: Optional[str], revision: str) -> tuple[bool, str]`
     - `probe_broker_terminal_connection(account: str, password: str, server: str, ...) -> dict[str, object]`
     - `detect_subscription_provider_flags(env: Optional[dict[str, str]]) -> dict[str, bool]`
     - `configure_llm_rate_limiters(settings: Mapping[str, object]) -> None`
@@ -20383,6 +20414,7 @@
 - **Path**: [`src/monika/interfaces/cli/context.py`](src/monika/interfaces/cli/context.py)
 - **Classes**:
   - `class CliMainProxy`: Transparent proxy for CLI command modules to access runtime context.
+    - `__init__() -> None`
 - **Top-Level Functions**:
   - `load_all_config() -> Any`
   - `load_settings() -> Any`
@@ -21122,10 +21154,10 @@
   - `async verify_api_key(request: Request, call_next)`
   - `async http_exception_handler(request: Request, exc: StarletteHTTPException)`
   - `async global_exception_handler(request: Request, exc: Exception)`
-  - `async serve_setup_page()`: Serve standalone Web Setup Wizard page.
+  - `async serve_setup_page(request: Request)`: Redirect to Onboarding Hub SPA when built, else serve standalone Web Setup Wizard.
   - `async submit_setup_configuration(request: Request)`: Receive and persist configuration submitted from Web Onboarding Wizard.
   - `run_dashboard(host: Optional[str], port: Optional[int], reload: bool)`: Start API server from main script (sync mode).
-  - `async run_dashboard_async(host: Optional[str], port: Optional[int], shutdown_event: Optional[asyncio.Event])`: Start API server inside active event loop (async mode).
+  - `async run_dashboard_async(host: Optional[str], port: Optional[int], shutdown_event: Optional[asyncio.Event], ...)`: Start API server inside active event loop (async mode), supporting multi-socket binds.
 
 #### `api_gateway_adapter.py` - *In-process FastAPI ASGI Adapter backing MonikaApiGatewayPort.*
 - **Path**: [`src/monika/interfaces/dashboard/api_gateway_adapter.py`](src/monika/interfaces/dashboard/api_gateway_adapter.py)

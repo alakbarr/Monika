@@ -10,18 +10,23 @@ import asyncio
 import logging
 import os
 from pathlib import Path
-import subprocess
-import sys
 from typing import Any, AsyncGenerator, Dict, Optional
 
 from monika.application.bootstrap import ensure_infra_ports_registered, resolve_port
-from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort
+from monika.domain.ports.service_operator_store_port import (
+    ProgrammaticMigrationPort,
+    ServiceOperatorStorePort,
+)
 
 logger = logging.getLogger("TradingAgent.Application.OnboardingService")
 
 
 def _operator_store() -> ServiceOperatorStorePort:
     return resolve_port("service_operator_store", ServiceOperatorStorePort)
+
+
+def _migration_port() -> ProgrammaticMigrationPort:
+    return resolve_port("programmatic_migration_port", ProgrammaticMigrationPort)
 
 
 class OnboardingService:
@@ -66,17 +71,19 @@ class OnboardingService:
 
     @staticmethod
     async def warm_startup_caches() -> None:
-        """Warm in-memory agent memory and skill consumer caches non-destructively at startup."""
+        """Warm in-memory agent memory and skill consumer caches non-destructively at startup (timeout-bounded)."""
         try:
             from monika.application.services.agent_memory_service import AgentMemoryService
 
-            await AgentMemoryService.warm_cache()
+            async with asyncio.timeout(5.0):
+                await AgentMemoryService.warm_cache()
         except Exception as err:
             logger.warning("[OnboardingService] AgentMemoryService cache warmup skipped: %s", err)
         try:
             from monika.application.services.skill_workspace_service import SkillWorkspaceService
 
-            await SkillWorkspaceService.hydrate_consumer_cache()
+            async with asyncio.timeout(5.0):
+                await SkillWorkspaceService.hydrate_consumer_cache()
         except Exception as err:
             logger.warning("[OnboardingService] SkillWorkspaceService cache hydration skipped: %s", err)
 
@@ -87,8 +94,9 @@ class OnboardingService:
             from monika.application.agent.harness.turn_journal import get_turn_journal
 
             store = _operator_store()
-            await asyncio.to_thread(get_turn_journal().recover_pending_journals)
-            await asyncio.to_thread(store.run_storage_repair_ledger)
+            async with asyncio.timeout(5.0):
+                await asyncio.to_thread(get_turn_journal().recover_pending_journals)
+                await asyncio.to_thread(store.run_storage_repair_ledger)
         except Exception as err:
             logger.warning("[OnboardingService] Startup journal/ledger recovery skipped: %s", err)
         await OnboardingService.warm_startup_caches()
@@ -105,47 +113,19 @@ class OnboardingService:
 
     @staticmethod
     async def run_alembic_upgrade(repo_root: Optional[Path] = None) -> tuple[bool, str]:
-        """Execute `python -m alembic upgrade head` asynchronously without blocking the event loop."""
-        cwd = str(repo_root) if repo_root else None
+        """Execute programmatic Alembic `upgrade head` asynchronously without depending on CWD."""
+        _ = repo_root
         try:
-            proc = await asyncio.create_subprocess_exec(
-                sys.executable,
-                "-m",
-                "alembic",
-                "upgrade",
-                "head",
-                cwd=cwd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            async with asyncio.timeout(60.0):
-                stdout_b, stderr_b = await proc.communicate()
-            out = (stdout_b or b"").decode("utf-8", errors="replace").strip()
-            err = (stderr_b or b"").decode("utf-8", errors="replace").strip()
-            if proc.returncode == 0:
-                return True, out or "ok"
-            return False, err or out or f"exit code {proc.returncode}"
+            return await _migration_port().run_alembic_upgrade()
         except Exception as exc:
             return False, str(exc)
 
     @staticmethod
     def run_alembic_upgrade_sync(repo_root: Optional[Path] = None) -> tuple[bool, str]:
-        """Synchronous alembic upgrade helper for interactive CLI setup."""
-        cwd = str(repo_root) if repo_root else None
+        """Synchronously execute programmatic Alembic `upgrade head` without depending on CWD."""
+        _ = repo_root
         try:
-            res = subprocess.run(
-                [sys.executable, "-m", "alembic", "upgrade", "head"],
-                cwd=cwd,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=60,
-                check=False,
-            )
-            if res.returncode == 0:
-                return True, (res.stdout or "ok").strip()
-            return False, (res.stderr or res.stdout or f"exit {res.returncode}").strip()
+            return _migration_port().run_alembic_upgrade_sync()
         except Exception as exc:
             return False, str(exc)
 

@@ -152,6 +152,12 @@ def parse_args(args_list: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument(
         "--confirm-live", action="store_true", default=False, help="Explicit acknowledgement for live trading mode"
     )
+    parser.add_argument(
+        "--allow-onboarding",
+        action="store_true",
+        default=False,
+        help="Start Dashboard in Onboarding Standby Mode when credentials are not yet configured",
+    )
     parser.add_argument("--config", type=str, default=None, help="Optional custom path to settings.yaml")
 
     parsed = parser.parse_args(args_list)

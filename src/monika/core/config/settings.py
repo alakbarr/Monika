@@ -26,13 +26,23 @@ from monika.core.config.schemas import (
     TradingAgentConfig,
     TradingConfig,
 )
-from monika.core.paths import get_config_dir, get_profiles_dir, get_repo_root
+from monika.core.paths import (
+    get_config_dir,
+    get_config_seed_dir,
+    get_profiles_dir,
+    get_repo_root,
+    get_tier_marker_path,
+    is_packaged_runtime,
+)
 
 
 def resolve_config_path() -> str:
     """Resolve the active settings YAML path respecting ProfileManager before canonical config/."""
+    isolated_runtime = bool(os.environ.get("MONIKA_HOME", "").strip()) or is_packaged_runtime()
     active_profile_path: str | None = None
-    marker_candidates = [Path("profiles/active_profile"), get_profiles_dir() / "active_profile"]
+    marker_candidates = [get_profiles_dir() / "active_profile"]
+    if not isolated_runtime:
+        marker_candidates.insert(0, Path("profiles/active_profile"))
     for marker in marker_candidates:
         if marker.exists():
             try:
@@ -54,6 +64,11 @@ def resolve_config_path() -> str:
     if cfg_yaml.is_file():
         return str(cfg_yaml)
     if cfg_example.is_file():
+        return str(cfg_example)
+    if isolated_runtime:
+        seed_example = get_config_seed_dir() / "settings.example.yaml"
+        if seed_example.is_file():
+            return str(seed_example)
         return str(cfg_example)
     if os.path.isfile("config/settings.yaml"):
         return "config/settings.yaml"
@@ -705,16 +720,17 @@ def get_installation_tier(settings_or_path: Union[dict[str, Any], str, None] = N
     if env_tier and env_tier.strip().lower() in ("trial", "full", "unconfigured"):
         return env_tier.strip().lower()
 
-    from pathlib import Path
-
     _cur = Path(__file__).resolve().parent
-    candidates = [
-        Path.cwd() / ".monika_tier",
-        Path.cwd().parent / ".monika_tier",
-        _cur.parent / ".monika_tier",
-        _cur.parent.parent / ".monika_tier",
-        _cur / ".monika_tier",
-    ]
+    if bool(os.environ.get("MONIKA_HOME", "").strip()) or is_packaged_runtime():
+        candidates = [get_tier_marker_path()]
+    else:
+        candidates = [
+            Path.cwd() / ".monika_tier",
+            Path.cwd().parent / ".monika_tier",
+            _cur.parent / ".monika_tier",
+            _cur.parent.parent / ".monika_tier",
+            _cur / ".monika_tier",
+        ]
     for cand in candidates:
         if cand.exists():
             try:

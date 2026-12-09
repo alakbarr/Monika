@@ -13,12 +13,13 @@ import logging
 import os
 from pathlib import Path
 import secrets
+import socket
 from typing import Any, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 import uvicorn
 
@@ -130,12 +131,28 @@ async def _run_dashboard_startup_recovery() -> None:
     await OnboardingService.run_dashboard_startup_recovery()
 
 
+async def _guarded_dashboard_startup_recovery() -> None:
+    try:
+        await _run_dashboard_startup_recovery()
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.warning("[DashboardAPI] Background startup recovery failed (non-fatal): %s", exc)
+
+
 @asynccontextmanager
 async def _dashboard_lifespan(_app: FastAPI):
     if getattr(_app.state, "container", None) is None:
         _app.state.container = get_global_container()
-    await _run_dashboard_startup_recovery()
-    yield
+    recovery_task = asyncio.create_task(_guarded_dashboard_startup_recovery(), name="dashboard_startup_recovery")
+    _app.state.startup_recovery_task = recovery_task
+    await asyncio.sleep(0)
+    try:
+        yield
+    finally:
+        if not recovery_task.done():
+            recovery_task.cancel()
+        await asyncio.gather(recovery_task, return_exceptions=True)
 
 
 class SafeORJSONResponse(JSONResponse):
@@ -239,8 +256,11 @@ _SETUP_HTML_PATH = Path(__file__).parent / "static_setup.html"
 
 
 @app.get("/setup", include_in_schema=False)
-async def serve_setup_page():
-    """Serve standalone Web Setup Wizard page."""
+async def serve_setup_page(request: Request):
+    """Redirect to Onboarding Hub SPA when built, else serve standalone Web Setup Wizard."""
+    force_legacy = str(request.query_params.get("legacy", "")).strip().lower() in ("1", "true", "yes")
+    if not force_legacy and (_FRONTEND_DIST / "index.html").is_file():
+        return RedirectResponse(url="/?onboarding=1", status_code=307)
     if _SETUP_HTML_PATH.exists():
         return FileResponse(str(_SETUP_HTML_PATH))
     raise HTTPException(status_code=404, detail="Setup page template not found")
@@ -280,9 +300,52 @@ _FRONTEND_DIST = resolve_frontend_dist(Path(__file__))
 mount_frontend_spa(app, _FRONTEND_DIST)
 
 
+def _validate_bind_host(bind_host: str) -> str:
+    clean = bind_host.strip()
+    if clean in ("", "0.0.0.0", "::", "*"):
+        raise ValueError(f"Forbidden wildcard/empty dashboard bind host rejected fail-closed: {bind_host!r}")
+    return clean
+
+
+def _close_sockets_quietly(sockets: list[socket.socket]) -> None:
+    """Close bound server sockets best-effort during cleanup or bind-failure rollback."""
+    for s in sockets:
+        try:
+            s.close()
+        except OSError:
+            logging.getLogger("monika.suppressed").debug("suppressed")
+
+
+def _build_dual_bind_sockets(primary_host: str, port: int) -> list[socket.socket]:
+    """Bind primary loopback + optional DASHBOARD_EXTRA_BIND_HOSTS sockets for dual-socket Uvicorn (G49)."""
+    extra_raw = os.getenv("DASHBOARD_EXTRA_BIND_HOSTS", "").strip()
+    if not extra_raw:
+        return []
+    hosts: list[str] = [_validate_bind_host(primary_host)]
+    for raw_h in extra_raw.split(","):
+        if raw_h.strip():
+            cand = _validate_bind_host(raw_h)
+            if cand not in hosts:
+                hosts.append(cand)
+    bound: list[socket.socket] = []
+    try:
+        for h in hosts:
+            family = socket.AF_INET6 if ":" in h else socket.AF_INET
+            sock = socket.socket(family, socket.SOCK_STREAM)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind((h, port))
+            sock.listen(128)
+            sock.setblocking(False)
+            bound.append(sock)
+    except Exception:
+        _close_sockets_quietly(bound)
+        raise
+    return bound
+
+
 def run_dashboard(host: Optional[str] = None, port: Optional[int] = None, reload: bool = False):
     """Start API server from main script (sync mode)."""
-    _host = host or os.getenv("DASHBOARD_HOST", "127.0.0.1")
+    _host = _validate_bind_host(host or os.getenv("DASHBOARD_HOST", "127.0.0.1"))
     _port = port or int(os.getenv("DASHBOARD_PORT", 8000))
     logger.info(f"Starting Dashboard API on http://{_host}:{_port}")
     target_app = "monika.interfaces.dashboard.api:app" if reload else app
@@ -290,16 +353,27 @@ def run_dashboard(host: Optional[str] = None, port: Optional[int] = None, reload
 
 
 async def run_dashboard_async(
-    host: Optional[str] = None, port: Optional[int] = None, shutdown_event: Optional[asyncio.Event] = None
+    host: Optional[str] = None,
+    port: Optional[int] = None,
+    shutdown_event: Optional[asyncio.Event] = None,
+    sockets: Optional[list[socket.socket]] = None,
 ):
-    """Start API server inside active event loop (async mode)."""
-    _host = host or os.getenv("DASHBOARD_HOST", "127.0.0.1")
+    """Start API server inside active event loop (async mode), supporting multi-socket binds."""
+    _host = _validate_bind_host(host or os.getenv("DASHBOARD_HOST", "127.0.0.1"))
     _port = port or int(os.getenv("DASHBOARD_PORT", 8000))
+    owned_sockets = _build_dual_bind_sockets(_host, _port) if sockets is None else []
+    active_sockets = list(sockets) if sockets is not None else owned_sockets
     config = uvicorn.Config(app=app, host=_host, port=_port, log_level="warning", loop="asyncio")
     server = uvicorn.Server(config)
     setattr(server, "install_signal_handlers", lambda: None)
     app.state.server = server
     app.state.shutdown_event = shutdown_event
+
+    async def _serve_target() -> None:
+        if active_sockets:
+            await server.serve(sockets=active_sockets)
+        else:
+            await server.serve()
 
     try:
         if shutdown_event is not None:
@@ -310,7 +384,7 @@ async def run_dashboard_async(
 
             exit_task = asyncio.create_task(_sync_exit())
             try:
-                await server.serve()
+                await _serve_target()
             finally:
                 if not exit_task.done():
                     exit_task.cancel()
@@ -319,12 +393,14 @@ async def run_dashboard_async(
                     except asyncio.CancelledError:
                         logging.getLogger("monika.suppressed").debug("suppressed")
         else:
-            await server.serve()
+            await _serve_target()
     except (SystemExit, OSError, Exception) as e:
         if shutdown_event and shutdown_event.is_set():
             return
         logger.warning(f"Uvicorn server exited on port {_port} ({type(e).__name__}): {e}")
         raise OSError(f"Failed to run dashboard server on port {_port}: {e}") from None
+    finally:
+        _close_sockets_quietly(owned_sockets)
 
 
 if __name__ == "__main__":

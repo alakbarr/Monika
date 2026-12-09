@@ -13,7 +13,8 @@ import numpy as np
 import monika.core.primitives.clock as clock
 from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.registry import StrategyRegistry
-from monika.core.paths import get_repo_root
+import os
+from monika.core.paths import get_config_seed_dir, get_repo_root, is_packaged_runtime, resolve_config_path
 from monika.application.validation.data_validator import _is_nyse_holiday
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol, strip_broker_affixes
 
@@ -23,7 +24,12 @@ _NY_TZ = ZoneInfo("America/New_York")
 
 @lru_cache(maxsize=1)
 def _load_equity_universe_symbols() -> set[str]:
-    path = get_repo_root() / "config" / "universes" / "us_equities_303.json"
+    if os.environ.get("MONIKA_HOME", "").strip() or is_packaged_runtime():
+        path = resolve_config_path("universes/us_equities_303.json")
+        if not path.is_file():
+            path = get_config_seed_dir() / "universes" / "us_equities_303.json"
+    else:
+        path = get_repo_root() / "config" / "universes" / "us_equities_303.json"
     if not path.is_file():
         return set()
     try:
