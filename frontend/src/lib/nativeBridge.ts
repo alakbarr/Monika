@@ -10,6 +10,26 @@ export interface PinnedFetchInit extends RequestInit {
   certPinSha256?: string;
 }
 
+export type LocalNotificationChannelId =
+  | 'monika_critical_alerts'
+  | 'monika_hitl_approvals'
+  | 'monika_trade_activity';
+
+export interface LocalNotificationRequest {
+  channelId: LocalNotificationChannelId;
+  title: string;
+  body: string;
+}
+
+export interface NativeSessionLockState {
+  locked: boolean;
+  elapsedMs: number;
+}
+
+export interface FailoverProbeInvokeResponse {
+  healthyEndpoint?: string | null;
+}
+
 export interface NativeBridgeAdapter {
   getPlatform(): NativePlatform;
   secureStoreGet(key: string): Promise<string | null>;
@@ -23,6 +43,14 @@ export interface NativeBridgeAdapter {
   scanQrCode(): Promise<string | null>;
   authenticateBiometric(reason: string): Promise<boolean>;
   checkForUpdate(): Promise<{ available: boolean; version?: string }>;
+  probeFailoverEndpoints?(
+    endpoints: string[],
+    certPinSha256?: string,
+    networkPreference?: 'auto' | 'wifi' | 'cellular' | 'vpn',
+  ): Promise<string | null>;
+  checkNativeSessionLock?(): Promise<NativeSessionLockState>;
+  syncNativeSessionLock?(locked: boolean): Promise<void>;
+  sendLocalNotification?(payload: LocalNotificationRequest): Promise<void>;
 }
 
 export interface PinnedFetchInvokeResponse {
@@ -62,6 +90,30 @@ function assertSafeExternalHttpUrl(rawUrl: string): URL {
     throw new Error(`Refusing to open unsafe URL protocol: ${parsed.protocol}`);
   }
   return parsed;
+}
+
+/**
+ * Detect Tailscale WireGuard CGNAT (`http://100.64.0.0/10`) or Tailscale IPv6 (`http://[fd7a:115c:a1e0::]/48`).
+ * On Android WebView (`https://appassets.androidplatform.net`), these MUST go through Rust `pinned_fetch`
+ * to avoid Mixed-Content / `usesCleartextTraffic="false"` blocks while keeping WebView cleartext disabled.
+ */
+export function isTailscaleWireguardUrl(rawUrl: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'http:') return false;
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (host.startsWith('fd7a:115c:a1e0:')) return true;
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!ipv4Match) return false;
+  return Number(ipv4Match[1]) === 100 && (Number(ipv4Match[2]) & 0xc0) === 64;
+}
+
+export function shouldUseNativeTransport(rawUrl: string, certPinSha256?: string): boolean {
+  return Boolean(certPinSha256?.trim()) || isTailscaleWireguardUrl(rawUrl);
 }
 
 function normalizeHeadersRecord(headers?: HeadersInit): Record<string, string> {
@@ -137,7 +189,11 @@ export function createDefaultTauriRuntime(): TauriRuntimeDeps {
     },
     async authenticateBiometric(reason: string): Promise<boolean> {
       const { authenticate } = await import('@tauri-apps/plugin-biometric');
-      await authenticate(reason);
+      await authenticate(reason, {
+        allowDeviceCredential: true,
+        confirmationRequired: true,
+        title: 'Monika Remote',
+      });
       return true;
     },
     async checkUpdate(): Promise<{ available: boolean; version?: string }> {
@@ -236,6 +292,22 @@ export function createWebAdapter(): NativeBridgeAdapter {
     async checkForUpdate(): Promise<{ available: boolean; version?: string }> {
       return { available: false };
     },
+
+    async probeFailoverEndpoints(): Promise<string | null> {
+      return null;
+    },
+
+    async checkNativeSessionLock(): Promise<NativeSessionLockState> {
+      return { locked: false, elapsedMs: 0 };
+    },
+
+    async syncNativeSessionLock(): Promise<void> {
+      // no-op on web
+    },
+
+    async sendLocalNotification(): Promise<void> {
+      // no-op on web
+    },
   };
 }
 
@@ -291,7 +363,7 @@ export function createTauriAdapter(
 
     async pinnedFetch(url: string, init?: PinnedFetchInit): Promise<Response> {
       const pin = init?.certPinSha256?.trim();
-      if (!pin) {
+      if (!shouldUseNativeTransport(url, pin)) {
         const { certPinSha256: _unused, ...plainInit } = init ?? {};
         return fetch(url, plainInit);
       }
@@ -307,7 +379,7 @@ export function createTauriAdapter(
         method: init?.method ?? 'GET',
         headers,
         body,
-        certPinSha256: pin,
+        certPinSha256: pin || undefined,
       });
 
       let abortHandler: (() => void) | undefined;
@@ -395,6 +467,66 @@ export function createTauriAdapter(
         return await runtime.checkUpdate();
       } catch {
         return { available: false };
+      }
+    },
+
+    async probeFailoverEndpoints(
+      endpoints: string[],
+      certPinSha256?: string,
+      networkPreference: 'auto' | 'wifi' | 'cellular' | 'vpn' = 'auto',
+    ): Promise<string | null> {
+      if (endpoints.length === 0) return null;
+      try {
+        const res = await runtime.invoke<FailoverProbeInvokeResponse>('mobile_probe_failover', {
+          endpoints,
+          certPinSha256: certPinSha256?.trim() || undefined,
+          networkPreference,
+        });
+        return typeof res?.healthyEndpoint === 'string' && res.healthyEndpoint.length > 0
+          ? res.healthyEndpoint
+          : null;
+      } catch {
+        return null;
+      }
+    },
+
+    async checkNativeSessionLock(): Promise<NativeSessionLockState> {
+      if (detectedPlatform !== 'tauri-android') {
+        return { locked: false, elapsedMs: 0 };
+      }
+      try {
+        const res = await runtime.invoke<NativeSessionLockState>('mobile_check_session_lock');
+        return {
+          locked: Boolean(res?.locked),
+          elapsedMs: typeof res?.elapsedMs === 'number' ? res.elapsedMs : 0,
+        };
+      } catch {
+        return { locked: false, elapsedMs: 0 };
+      }
+    },
+
+    async syncNativeSessionLock(locked: boolean): Promise<void> {
+      if (detectedPlatform !== 'tauri-android') return;
+      try {
+        if (locked) {
+          await runtime.invoke('mobile_lock_session');
+        } else {
+          await runtime.invoke('mobile_unlock_session', { verified: true });
+        }
+      } catch {
+        // non-fatal sync error; UI lock state remains authoritative
+      }
+    },
+
+    async sendLocalNotification(payload: LocalNotificationRequest): Promise<void> {
+      try {
+        await runtime.invoke('mobile_send_local_notification', {
+          channelId: payload.channelId,
+          title: payload.title,
+          body: payload.body,
+        });
+      } catch {
+        // non-fatal notification failure
       }
     },
   };

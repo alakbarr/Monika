@@ -2,6 +2,7 @@
 
 pub mod commands;
 pub mod keystore;
+pub mod mobile;
 pub mod pinned_transport;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod supervisors;
@@ -9,8 +10,10 @@ pub mod tray;
 
 use commands::AppBootstrapState;
 use keystore::KeystoreService;
+use mobile::remote_bridge::MobileBridgeRuntime;
 use pinned_transport::ensure_crypto_provider_installed;
 use std::sync::Arc;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tray::TrayStateMachine;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -43,6 +46,8 @@ pub fn run() {
 
     let keystore = Arc::new(KeystoreService::os_default());
     let bootstrap_state = Arc::new(AppBootstrapState::default());
+    let mobile_runtime = Arc::new(MobileBridgeRuntime::new());
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let tray_state = Arc::new(TrayStateMachine::new(true));
 
     let builder = tauri::Builder::default();
@@ -56,6 +61,7 @@ pub fn run() {
     };
 
     let builder = builder
+        .plugin(mobile::remote_bridge::init(mobile_runtime.clone()))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_http::init())
@@ -66,7 +72,8 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_os::init())
         .manage(keystore.clone())
-        .manage(bootstrap_state.clone());
+        .manage(bootstrap_state.clone())
+        .manage(mobile_runtime);
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let builder = {
@@ -132,6 +139,12 @@ pub fn run() {
                 commands::get_local_engine_bootstrap,
                 commands::pinned_fetch,
                 commands::share_or_save_file,
+                commands::mobile_parse_pairing_qr,
+                commands::mobile_probe_failover,
+                commands::mobile_check_session_lock,
+                commands::mobile_lock_session,
+                commands::mobile_unlock_session,
+                commands::mobile_send_local_notification,
                 commands::get_supervisor_status,
                 commands::prepare_for_update,
                 commands::configure_vps_autostart,
@@ -150,6 +163,12 @@ pub fn run() {
             commands::get_local_engine_bootstrap,
             commands::pinned_fetch,
             commands::share_or_save_file,
+            commands::mobile_parse_pairing_qr,
+            commands::mobile_probe_failover,
+            commands::mobile_check_session_lock,
+            commands::mobile_lock_session,
+            commands::mobile_unlock_session,
+            commands::mobile_send_local_notification,
         ]);
 
     builder

@@ -163,6 +163,17 @@ benchmark_report*.md
 
 # Tauri v2 Native App Build & Generated Schemas (G49)
 apps/monika-native/src-tauri/target/
-apps/monika-native/src-tauri/gen/
+apps/monika-native/src-tauri/gen/schemas/
+apps/monika-native/src-tauri/gen/android/.gradle/
+apps/monika-native/src-tauri/gen/android/build/
+apps/monika-native/src-tauri/gen/android/app/build/
+apps/monika-native/src-tauri/gen/android/app/src/main/jniLibs/
+apps/monika-native/src-tauri/gen/android/app/src/main/assets/
+apps/monika-native/src-tauri/gen/android/app/tauri.build.gradle.kts
+apps/monika-native/src-tauri/gen/android/tauri.settings.gradle
+apps/monika-native/src-tauri/gen/android/local.properties
+apps/monika-native/src-tauri/gen/android/keystore.properties
+apps/monika-native/src-tauri/gen/android/*.keystore
+apps/monika-native/src-tauri/gen/android/*.jks
 apps/monika-native/src-tauri/runtime/
 apps/monika-native/src-tauri/tauri.bundle.runtime.json

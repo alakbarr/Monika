@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { QrCode, Server, X } from 'lucide-react';
-import { requestNodeDirect } from '../../lib/apiClient';
+import { ApiError, requestNodeDirect } from '../../lib/apiClient';
 import { getNativeBridge } from '../../lib/nativeBridge';
 import { nodeRegistry, normalizeNodeEndpoint, parsePairingUri } from '../../lib/nodeRegistry';
 import type { PairExchangeResponse } from '../../types/openapi';
@@ -113,19 +113,39 @@ export const AddNodeModal: React.FC<AddNodeModalProps> = ({ isOpen, onClose, onS
 
     setBusy(true);
     try {
-      const exchangeRes = await requestNodeDirect<PairExchangeResponse>(
-        normalizedEndpoints[0],
-        '/remote/pair/exchange',
-        {
-          method: 'POST',
-          body: {
-            otp_code: cleanOtp,
-            device_name: deviceName.trim() || 'Monika Client',
-            platform: exchangePlatform,
-          },
-          certPinSha256: certPin.trim() || undefined,
-        },
-      );
+      let exchangeRes: PairExchangeResponse | null = null;
+      let winningEndpoint = normalizedEndpoints[0];
+      let lastErr: unknown = null;
+
+      for (const candidateEp of normalizedEndpoints) {
+        try {
+          exchangeRes = await requestNodeDirect<PairExchangeResponse>(
+            candidateEp,
+            '/remote/pair/exchange',
+            {
+              method: 'POST',
+              body: {
+                otp_code: cleanOtp,
+                device_name: deviceName.trim() || 'Monika Client',
+                platform: exchangePlatform,
+              },
+              certPinSha256: certPin.trim() || undefined,
+            },
+          );
+          winningEndpoint = candidateEp;
+          break;
+        } catch (err) {
+          lastErr = err;
+          // Fail fast on HTTP API errors (401/403/429/400) so OTP attempts are never wasted
+          if (err instanceof ApiError) {
+            throw err;
+          }
+        }
+      }
+
+      if (!exchangeRes) {
+        throw lastErr;
+      }
 
       const id = exchangeRes.node_identity;
       await nodeRegistry.upsertNode(
@@ -136,7 +156,7 @@ export const AddNodeModal: React.FC<AddNodeModalProps> = ({ isOpen, onClose, onS
           endpoints: normalizedEndpoints,
           certPinSha256: certPin.trim() || undefined,
           authKind: 'device_token',
-          lastHealthyEndpoint: normalizedEndpoints[0],
+          lastHealthyEndpoint: winningEndpoint,
         },
         exchangeRes.device_token,
       );

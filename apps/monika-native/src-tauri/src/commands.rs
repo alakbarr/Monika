@@ -2,11 +2,17 @@
 //! plus desktop supervisor & Windows VPS administration commands (S3-A, S3-B).
 
 use crate::keystore::KeystoreService;
+use crate::mobile::remote_bridge::{
+    build_local_notification, parse_pairing_qr_uri, probe_endpoints_failover,
+    FailoverProbeResult, MobileBridgeRuntime, NetworkPreference, ParsedPairingQr,
+    SessionLockSnapshot, DEFAULT_FAILOVER_TIMEOUT_MS,
+};
 use crate::pinned_transport::{execute_pinned_fetch, PinnedFetchRequest, PinnedFetchResponse};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
-use tauri::State;
+use tauri::{AppHandle, Runtime, State};
+use tauri_plugin_notification::NotificationExt;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use crate::supervisors::{vps_autostart, AppSupervisors, SupervisorStatusSnapshot};
@@ -93,12 +99,81 @@ pub async fn pinned_fetch(
 
 #[tauri::command]
 pub fn share_or_save_file(
+    mobile_runtime: State<'_, Arc<MobileBridgeRuntime>>,
     filename: String,
     mime_type: String,
     content: String,
 ) -> Result<(), String> {
-    let _ = (filename, mime_type, content);
-    Err("Native share intent is only available on mobile targets; use dialog+fs save on desktop.".to_string())
+    mobile_runtime
+        .share_file(&filename, &mime_type, &content)
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn mobile_parse_pairing_qr(raw_uri: String) -> Result<ParsedPairingQr, String> {
+    parse_pairing_qr_uri(&raw_uri).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub async fn mobile_probe_failover(
+    endpoints: Vec<String>,
+    cert_pin_sha256: Option<String>,
+    network_preference: Option<String>,
+    timeout_ms: Option<u64>,
+) -> Result<FailoverProbeResult, String> {
+    let pref = NetworkPreference::parse_opt(network_preference.as_deref());
+    probe_endpoints_failover(
+        &endpoints,
+        cert_pin_sha256.as_deref(),
+        pref,
+        timeout_ms.unwrap_or(DEFAULT_FAILOVER_TIMEOUT_MS),
+    )
+    .await
+    .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn mobile_check_session_lock(
+    mobile_runtime: State<'_, Arc<MobileBridgeRuntime>>,
+) -> Result<SessionLockSnapshot, String> {
+    mobile_runtime
+        .check_session_lock()
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn mobile_lock_session(
+    mobile_runtime: State<'_, Arc<MobileBridgeRuntime>>,
+) -> Result<SessionLockSnapshot, String> {
+    mobile_runtime.lock_session().map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn mobile_unlock_session(
+    mobile_runtime: State<'_, Arc<MobileBridgeRuntime>>,
+    verified: bool,
+) -> Result<SessionLockSnapshot, String> {
+    mobile_runtime
+        .unlock_session(verified)
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn mobile_send_local_notification<R: Runtime>(
+    app: AppHandle<R>,
+    channel_id: String,
+    title: String,
+    body: String,
+) -> Result<(), String> {
+    let payload =
+        build_local_notification(&channel_id, &title, &body).map_err(|err| err.to_string())?;
+    app.notification()
+        .builder()
+        .channel_id(&payload.channel_id)
+        .title(&payload.title)
+        .body(&payload.body)
+        .show()
+        .map_err(|err| err.to_string())
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

@@ -443,5 +443,58 @@ describe('nodeRegistry & Atomic Node Switch', () => {
     storeMap.clear();
     nodeRegistry.resetForTests();
     await nodeRegistry.bootstrapFromNative();
+
+    // Android native Rust failover probe delegation, deduplication, and single-endpoint skip
+    localStorage.clear();
+    nodeRegistry.resetForTests();
+    expect(await nodeRegistry.probeAndFailoverActiveNode()).toBeNull();
+
+    await nodeRegistry.upsertNode({
+      nodeId: 'nd_single',
+      label: 'Single',
+      mode: 'vps',
+      endpoints: ['https://single.ts.net'],
+      authKind: 'device_token',
+    });
+    expect(await nodeRegistry.probeAndFailoverActiveNode()).toBeNull();
+
+    let resolveNativeProbe!: (val: string | null) => void;
+    const nativeProbe = vi.fn().mockImplementation(
+      () =>
+        new Promise<string | null>((resolve) => {
+          resolveNativeProbe = resolve;
+        }),
+    );
+    setNativeBridge({
+      ...createWebAdapter(),
+      getPlatform: () => 'tauri-android',
+      probeFailoverEndpoints: nativeProbe,
+      pinnedFetch: vi.fn().mockResolvedValue(new Response('ok', { status: 200 })),
+    });
+
+    await nodeRegistry.upsertNode({
+      nodeId: 'nd_hybrid',
+      label: 'Hybrid',
+      mode: 'vps',
+      endpoints: ['https://192.168.1.50:8443', 'https://hybrid.ts.net'],
+      certPinSha256: 'pin43',
+      authKind: 'device_token',
+      lastHealthyEndpoint: 'https://192.168.1.50:8443',
+    });
+    await nodeRegistry.switchActiveNode('nd_hybrid');
+
+    // Concurrent calls share the same in-flight probe (deduplicated)
+    const p1 = nodeRegistry.probeAndFailoverActiveNode(500);
+    const p2 = nodeRegistry.probeAndFailoverActiveNode(500);
+    resolveNativeProbe('https://hybrid.ts.net/');
+    expect(await p1).toBe('https://hybrid.ts.net');
+    expect(await p2).toBe('https://hybrid.ts.net');
+    expect(nativeProbe).toHaveBeenCalledTimes(1);
+    expect(nodeRegistry.getActiveBaseUrl()).toBe('https://hybrid.ts.net/api/v1');
+
+    // Native probe returns null -> falls back to sequential pinnedFetch probe
+    nativeProbe.mockResolvedValueOnce(null);
+    const fallbackWinner = await nodeRegistry.probeAndFailoverActiveNode(500);
+    expect(fallbackWinner).toBe('https://192.168.1.50:8443');
   });
 });

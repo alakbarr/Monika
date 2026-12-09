@@ -1,4 +1,4 @@
-import { getNativeBridge } from './nativeBridge';
+import { getNativeBridge, shouldUseNativeTransport } from './nativeBridge';
 import { NODE_MISMATCH_EVENT, nodeRegistry, normalizeNodeEndpoint } from './nodeRegistry';
 
 export type TokenStorageType = 'session' | 'memory';
@@ -178,10 +178,10 @@ async function performFetch(url: string, init: RequestInit): Promise<Response> {
     signal: init.signal ?? nodeRegistry.getActiveAbortSignal(),
   };
 
-  if (activeNode?.certPinSha256 && bridge.getPlatform() !== 'web') {
+  if (bridge.getPlatform() !== 'web' && shouldUseNativeTransport(url, activeNode?.certPinSha256)) {
     return bridge.pinnedFetch(url, {
       ...finalInit,
-      certPinSha256: activeNode.certPinSha256,
+      certPinSha256: activeNode?.certPinSha256,
     });
   }
   return fetch(url, finalInit);
@@ -281,10 +281,10 @@ export async function ensureLocalSessionToken(): Promise<boolean> {
 
   try {
     const res =
-      activeNode?.certPinSha256 && getNativeBridge().getPlatform() !== 'web'
+      getNativeBridge().getPlatform() !== 'web' && shouldUseNativeTransport(url, activeNode?.certPinSha256)
         ? await getNativeBridge().pinnedFetch(url, {
             ...init,
-            certPinSha256: activeNode.certPinSha256,
+            certPinSha256: activeNode?.certPinSha256,
           })
         : await fetch(url, init);
     return res.ok;
@@ -332,7 +332,7 @@ export async function requestNodeDirect<T>(
 
   const bridge = getNativeBridge();
   const res =
-    options.certPinSha256 && bridge.getPlatform() !== 'web'
+    bridge.getPlatform() !== 'web' && shouldUseNativeTransport(url, options.certPinSha256)
       ? await bridge.pinnedFetch(url, { ...init, certPinSha256: options.certPinSha256 })
       : await fetch(url, init);
 

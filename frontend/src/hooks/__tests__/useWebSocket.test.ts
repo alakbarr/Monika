@@ -3,6 +3,7 @@ import { renderHook } from '@testing-library/react';
 import { useWebSocket } from '../useWebSocket';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { api, ApiError, clearStoredToken, setStoredToken } from '../../lib/api';
+import { createWebAdapter, resetNativeBridge, setNativeBridge } from '../../lib/nativeBridge';
 import { NODE_CHANGED_EVENT, nodeRegistry } from '../../lib/nodeRegistry';
 
 class MockWebSocket {
@@ -469,6 +470,82 @@ describe('useWebSocket', () => {
     await vi.advanceTimersByTimeAsync(0);
 
     unmount();
+    nodeRegistry.resetForTests();
+  });
+
+  it('dispatches Android local notifications on critical/HITL events and runs failover probe on non-1008 disconnect', async () => {
+    nodeRegistry.resetForTests();
+    const notifyMock = vi.fn().mockResolvedValue(undefined);
+    setNativeBridge({
+      ...createWebAdapter(),
+      getPlatform: () => 'tauri-android',
+      sendLocalNotification: notifyMock,
+    });
+
+    vi.spyOn(api, 'createWsTicket').mockResolvedValue({ ticket: 'android-tkt' } as never);
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const failoverSpy = vi.spyOn(nodeRegistry, 'probeAndFailoverActiveNode').mockResolvedValue('https://vps2.ts.net');
+
+    await nodeRegistry.upsertNode(
+      {
+        nodeId: 'nd_android_ws',
+        label: 'Android VPS',
+        mode: 'vps',
+        endpoints: ['https://192.168.1.50:8443', 'https://vps2.ts.net'],
+        authKind: 'device_token',
+      },
+      'mkd_android_tok',
+    );
+    await nodeRegistry.switchActiveNode('nd_android_ws');
+
+    const { unmount } = renderHook(() => useWebSocket());
+    await vi.advanceTimersByTimeAsync(0);
+
+    const ws1 = MockWebSocket.instances[0];
+    ws1.onopen?.();
+    ws1.onmessage?.({ data: JSON.stringify({ type: 'kill_switch_activated', payload: { id: 1 } }) });
+    ws1.onmessage?.({ data: JSON.stringify({ type: 'approval_requested', payload: { id: 2 } }) });
+
+    expect(notifyMock).toHaveBeenCalledWith({
+      channelId: 'monika_critical_alerts',
+      title: 'Monika Critical Risk Alert',
+      body: 'Event: kill switch activated',
+    });
+    expect(notifyMock).toHaveBeenCalledWith({
+      channelId: 'monika_hitl_approvals',
+      title: 'Monika Trade Approval Pending',
+      body: 'Open Positions tab to review and confirm with biometrics.',
+    });
+
+    // Abnormal disconnect (1006) triggers failover probe before reconnect
+    ws1.onclose?.({ code: 1006 });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(failoverSpy).toHaveBeenCalledTimes(1);
+
+    // Revoke close (1008) does NOT trigger failover probe
+    const ws2 = MockWebSocket.instances[1];
+    ws2.onclose?.({ code: 1008 });
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(failoverSpy).toHaveBeenCalledTimes(1);
+
+    // Unmounting while failover probe is in-flight prevents stale reconnect
+    let resolveDelayed!: (v: string | null) => void;
+    failoverSpy.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveDelayed = resolve;
+        }),
+    );
+    const ws3 = MockWebSocket.instances[2];
+    ws3.onclose?.({ code: 1006 });
+    await vi.advanceTimersByTimeAsync(3500);
+    unmount();
+    resolveDelayed(null);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(MockWebSocket.instances).toHaveLength(3);
+
+    failoverSpy.mockRestore();
+    resetNativeBridge();
     nodeRegistry.resetForTests();
   });
 });

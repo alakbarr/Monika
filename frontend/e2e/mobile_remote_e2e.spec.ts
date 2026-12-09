@@ -116,4 +116,84 @@ test.describe('Monika Mobile Remote Shell E2E (390x844 Viewport + Real FastAPI)'
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
   });
+
+  test('Mobile Journey 3: Compact QR pairing with multi-endpoint failover and fail-closed instant device revoke', async ({
+    page,
+    baseURL,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    const adminToken = readLocalAdminToken();
+    const liveOrigin = new URL(baseURL ?? 'http://127.0.0.1:8000').origin;
+
+    // 1. Mint a real <=200B QR pairing challenge from live FastAPI
+    const chalRes = await page.request.post('/api/v1/remote/pair/challenge', {
+      headers: { 'X-API-Key': adminToken },
+    });
+    expect(chalRes.ok()).toBe(true);
+    const chal = (await chalRes.json()) as { otp_code: string; qr_uri: string; cert_pin_sha256: string };
+    expect(Buffer.byteLength(chal.qr_uri, 'utf-8')).toBeLessThanOrEqual(200);
+    expect(chal.qr_uri).toMatch(/^monika:\/\/pair\?/);
+
+    // 2. Open Mobile Remote Shell on 0-node idle screen (QrPairingWelcome)
+    await page.addInitScript(() => {
+      window.localStorage.clear();
+      window.localStorage.setItem('monika_remote_only_v1', 'true');
+    });
+    await page.goto('/');
+    await expect(page.getByText('0-NODE IDLE')).toBeVisible({ timeout: 10_000 });
+
+    // 3. Pair using a multi-endpoint list where endpoint #1 is unreachable (simulating LAN->4G failover)
+    await page.getByRole('button', { name: /Scan QR|Tambah Node/i }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add Remote Node' });
+    await expect(dialog).toBeVisible();
+
+    await dialog.getByLabel('Node Endpoint URL').fill(`http://127.0.0.1:1, ${liveOrigin}`);
+    await dialog.getByLabel('Pairing OTP Code').fill(chal.otp_code);
+    await dialog.getByLabel('Node Friendly Label').fill('Android E2E Node');
+    await dialog.getByLabel('Client Device Name').fill('Pixel 9 E2E');
+    await dialog.getByRole('button', { name: /Pair & Connect/i }).click();
+
+    await expect(dialog).toBeHidden({ timeout: 10_000 });
+    await expect(page.getByRole('navigation', { name: 'Mobile Remote Navigation' })).toBeVisible({ timeout: 10_000 });
+
+    // 4. Verify real paired device exists and authenticates with X-Device-Token, then revoke fail-closed
+    const listRes = await page.request.get('/api/v1/remote/devices', {
+      headers: { 'X-API-Key': adminToken },
+    });
+    expect(listRes.ok()).toBe(true);
+    const listBody = (await listRes.json()) as { devices: Array<{ id: string; device_name: string }> };
+    const paired = listBody.devices.find((d) => d.device_name === 'Pixel 9 E2E');
+    expect(paired).toBeDefined();
+
+    // Retrieve device token stored in web sessionStorage by nativeBridge
+    const deviceToken = await page.evaluate(() => {
+      for (let i = 0; i < window.sessionStorage.length; i += 1) {
+        const k = window.sessionStorage.key(i);
+        if (k && k.startsWith('monika_keystore_v1:node_token:')) {
+          return window.sessionStorage.getItem(k);
+        }
+      }
+      return null;
+    });
+    expect(deviceToken).toMatch(/^mkd_/);
+
+    const beforeRevoke = await page.request.get('/api/v1/overview', {
+      headers: { 'X-Device-Token': deviceToken! },
+    });
+    expect(beforeRevoke.ok()).toBe(true);
+
+    // 5. Instant Revoke -> subsequent request with same mkd_* token MUST fail closed with HTTP 401
+    const revokeRes = await page.request.delete(`/api/v1/remote/devices/${paired!.id}`, {
+      headers: { 'X-API-Key': adminToken },
+    });
+    expect(revokeRes.ok()).toBe(true);
+
+    const afterRevoke = await page.request.get('/api/v1/overview', {
+      headers: { 'X-Device-Token': deviceToken! },
+    });
+    expect(afterRevoke.status()).toBe(401);
+    expect(pageErrors).toEqual([]);
+  });
 });

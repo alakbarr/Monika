@@ -3,6 +3,8 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use std::collections::HashMap;
 use std::fmt;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+use std::sync::OnceLock;
 use std::sync::{Arc, Mutex, RwLock};
 
 pub const KEYSTORE_SERVICE: &str = "ai.monika.trading";
@@ -37,6 +39,16 @@ pub trait KeystoreBackend: Send + Sync {
     fn delete(&self, service: &str, key: &str) -> Result<(), KeystoreError>;
 }
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
+static MOBILE_KEYSTORE_BACKEND: OnceLock<Arc<dyn KeystoreBackend>> = OnceLock::new();
+
+/// Register the hardware-backed mobile keystore backend (Android Keystore AES-256-GCM)
+/// during Tauri mobile plugin setup. Fails closed until registered.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub fn register_mobile_keystore_backend(backend: Arc<dyn KeystoreBackend>) {
+    let _ = MOBILE_KEYSTORE_BACKEND.set(backend);
+}
+
 #[derive(Debug, Default)]
 pub struct OsKeystoreBackend;
 
@@ -53,10 +65,13 @@ impl KeystoreBackend for OsKeystoreBackend {
     }
 
     #[cfg(any(target_os = "android", target_os = "ios"))]
-    fn get(&self, _service: &str, _key: &str) -> Result<Option<String>, KeystoreError> {
-        Err(KeystoreError::Backend(
-            "Mobile native keystore requires mobile bridge initialization".to_string(),
-        ))
+    fn get(&self, service: &str, key: &str) -> Result<Option<String>, KeystoreError> {
+        let backend = MOBILE_KEYSTORE_BACKEND.get().ok_or_else(|| {
+            KeystoreError::Backend(
+                "Mobile native keystore requires mobile bridge initialization".to_string(),
+            )
+        })?;
+        backend.get(service, key)
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -69,10 +84,13 @@ impl KeystoreBackend for OsKeystoreBackend {
     }
 
     #[cfg(any(target_os = "android", target_os = "ios"))]
-    fn set(&self, _service: &str, _key: &str, _value: &str) -> Result<(), KeystoreError> {
-        Err(KeystoreError::Backend(
-            "Mobile native keystore requires mobile bridge initialization".to_string(),
-        ))
+    fn set(&self, service: &str, key: &str, value: &str) -> Result<(), KeystoreError> {
+        let backend = MOBILE_KEYSTORE_BACKEND.get().ok_or_else(|| {
+            KeystoreError::Backend(
+                "Mobile native keystore requires mobile bridge initialization".to_string(),
+            )
+        })?;
+        backend.set(service, key, value)
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -86,10 +104,13 @@ impl KeystoreBackend for OsKeystoreBackend {
     }
 
     #[cfg(any(target_os = "android", target_os = "ios"))]
-    fn delete(&self, _service: &str, _key: &str) -> Result<(), KeystoreError> {
-        Err(KeystoreError::Backend(
-            "Mobile native keystore requires mobile bridge initialization".to_string(),
-        ))
+    fn delete(&self, service: &str, key: &str) -> Result<(), KeystoreError> {
+        let backend = MOBILE_KEYSTORE_BACKEND.get().ok_or_else(|| {
+            KeystoreError::Backend(
+                "Mobile native keystore requires mobile bridge initialization".to_string(),
+            )
+        })?;
+        backend.delete(service, key)
     }
 }
 

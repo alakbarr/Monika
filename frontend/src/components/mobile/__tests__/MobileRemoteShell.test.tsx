@@ -369,23 +369,48 @@ describe('Mobile-First 5-Tab Remote Shell & QrPairingWelcome', () => {
     fireEvent(document, new Event('visibilitychange'));
     expect(screen.getByRole('region', { name: 'Session Locked' })).toBeInTheDocument();
 
-    // Android biometric unlock fail -> error, then pass -> unlocked
+    // Android biometric unlock fail -> error, then pass -> unlocked (with native lock sync)
     const authBio = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+    const checkLockMock = vi.fn().mockResolvedValueOnce({ locked: false, elapsedMs: 0 }).mockResolvedValue({
+      locked: true,
+      elapsedMs: 350_000,
+    });
+    const syncLockMock = vi.fn().mockResolvedValue(undefined);
     setNativeBridge({
       ...createWebAdapter(),
       getPlatform: () => 'tauri-android',
       authenticateBiometric: authBio,
+      checkNativeSessionLock: checkLockMock,
+      syncNativeSessionLock: syncLockMock,
     });
     fireEvent.click(screen.getByRole('button', { name: /Buka Kunci Biometrik/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/Biometric authentication required/i);
 
     fireEvent.click(screen.getByRole('button', { name: /Buka Kunci Biometrik/i }));
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Session Locked' })).not.toBeInTheDocument());
+    expect(syncLockMock).toHaveBeenCalledWith(false);
 
-    // Manual lock button & web unlock
-    setNativeBridge(createWebAdapter());
+    // Native Android monotonic lock check on foreground visibilitychange re-locks even if JS elapsed < 5m
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => expect(checkLockMock).toHaveBeenCalledTimes(1));
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Session Locked' })).toBeInTheDocument());
+
+    // Unlock again, trigger manual lock on Android (propagates to native) and window 'online' failover
+    fireEvent.click(screen.getByRole('button', { name: /Buka Kunci Biometrik/i }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Session Locked' })).not.toBeInTheDocument());
+    const failoverSpy = vi.spyOn(nodeRegistry, 'probeAndFailoverActiveNode').mockResolvedValue(null);
+    fireEvent(window, new Event('online'));
+    expect(failoverSpy).toHaveBeenCalledTimes(1);
+    failoverSpy.mockRestore();
+
     fireEvent.click(screen.getByRole('button', { name: 'Lock session' }));
+    expect(syncLockMock).toHaveBeenCalledWith(true);
     expect(screen.getByRole('region', { name: 'Session Locked' })).toBeInTheDocument();
+
+    // Web unlock
+    setNativeBridge(createWebAdapter());
     fireEvent.click(screen.getByRole('button', { name: /Buka Kunci Biometrik/i }));
     expect(screen.queryByRole('region', { name: 'Session Locked' })).not.toBeInTheDocument();
 

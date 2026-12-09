@@ -1,6 +1,7 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { useDashboardStore } from '../store/dashboardStore';
 import { AUTH_TOKEN_CHANGED_EVENT } from '../lib/api';
+import { getNativeBridge } from '../lib/nativeBridge';
 import { NODE_CHANGED_EVENT, nodeRegistry } from '../lib/nodeRegistry';
 import { cleanupWebSocket, computeWsReconnectDelay, resolveWsConnectPlan } from '../lib/wsAuth';
 
@@ -147,6 +148,16 @@ export const useWebSocket = () => {
               if (event.payload) {
                 state.addActivity(event.payload);
               }
+              {
+                const bridge = getNativeBridge();
+                if (bridge.getPlatform() === 'tauri-android' && bridge.sendLocalNotification) {
+                  void bridge.sendLocalNotification({
+                    channelId: 'monika_critical_alerts',
+                    title: 'Monika Critical Risk Alert',
+                    body: `Event: ${event.type.replace(/_/g, ' ')}`,
+                  });
+                }
+              }
               state.fetchAll();
               break;
             case 'approval_requested':
@@ -155,6 +166,16 @@ export const useWebSocket = () => {
             case 'steer_injected':
               if (event.payload) {
                 state.addActivity(event.payload);
+              }
+              if (event.type === 'approval_requested') {
+                const bridge = getNativeBridge();
+                if (bridge.getPlatform() === 'tauri-android' && bridge.sendLocalNotification) {
+                  void bridge.sendLocalNotification({
+                    channelId: 'monika_hitl_approvals',
+                    title: 'Monika Trade Approval Pending',
+                    body: 'Open Positions tab to review and confirm with biometrics.',
+                  });
+                }
               }
               state.fetchQuick();
               break;
@@ -193,7 +214,13 @@ export const useWebSocket = () => {
         const delay = computeWsReconnectDelay(ev.code, reconnectAttempts.current);
         clearTimeout(reconnectTimer.current);
         reconnectTimer.current = setTimeout(() => {
-          void connect();
+          const probe =
+            ev.code !== 1008 ? nodeRegistry.probeAndFailoverActiveNode() : Promise.resolve(null);
+          void probe.finally(() => {
+            if (isMounted.current && gen === connectGen.current) {
+              void connect();
+            }
+          });
         }, delay);
       };
 

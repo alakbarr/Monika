@@ -255,6 +255,48 @@ describe('Multi-Node Switcher, AddNodeModal, RemoteDevicesCard & SyncToVpsModal'
     fireEvent.click(screen.getByRole('button', { name: /Pair & Connect/i }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(2));
 
+    // Multi-endpoint failover during QR pairing: first endpoint network fails -> falls back to second endpoint
+    const failoverFetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError('LAN unreachable on 4G'))
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          device_id: 'dev_failover',
+          device_token: 'mkd_failover_tok',
+          node_identity: {
+            node_id: 'nd_failover',
+            node_tag: 'e5f6',
+            label: 'Failover VPS',
+            deployment_mode: 'vps',
+            installation_tier: 'full',
+            os_name: 'linux',
+            app_version: '1.0.0',
+            standby_mode: false,
+            paper_trading_enabled: true,
+          },
+        }),
+      });
+    setNativeBridge({
+      ...createWebAdapter(),
+      getPlatform: () => 'tauri-android',
+      pinnedFetch: failoverFetchMock,
+    });
+    const failoverOnClose = vi.fn();
+    rerender(<AddNodeModal isOpen={true} onClose={failoverOnClose} onSuccess={onSuccess} />);
+    fireEvent.change(screen.getByLabelText('Node Endpoint URL'), {
+      target: { value: 'https://192.168.1.50:8443, https://vps.ts.net' },
+    });
+    fireEvent.change(screen.getByLabelText('Certificate Pin SHA-256'), { target: { value: 'pin43' } });
+    fireEvent.click(screen.getByRole('button', { name: /Pair & Connect/i }));
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith('nd_failover'));
+    expect(failoverOnClose).toHaveBeenCalledTimes(1);
+    expect(nodeRegistry.getNodes().find((n) => n.nodeId === 'nd_failover')?.lastHealthyEndpoint).toBe(
+      'https://vps.ts.net',
+    );
+    rerender(<AddNodeModal isOpen={true} onClose={onClose} />);
+
     fireEvent.keyDown(window, { key: 'a' });
     fireEvent.keyDown(window, { key: 'Escape' });
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));

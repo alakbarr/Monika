@@ -7,8 +7,10 @@ import {
   detectNativePlatform,
   getNativeBridge,
   installGlobalWebViewInterceptors,
+  isTailscaleWireguardUrl,
   resetNativeBridge,
   setNativeBridge,
+  shouldUseNativeTransport,
   type TauriRuntimeDeps,
 } from '../nativeBridge';
 
@@ -472,5 +474,120 @@ describe('nativeBridge', () => {
     } finally {
       vi.stubGlobal('document', origDoc);
     }
+  });
+
+  it('routes Tailscale WireGuard HTTP via Rust pinned_fetch and covers Android failover, lock sync, and local notifications', async () => {
+    expect(isTailscaleWireguardUrl('http://100.64.0.1:8000/api/v1/ping')).toBe(true);
+    expect(isTailscaleWireguardUrl('http://100.127.255.254:8000/api/v1/ping')).toBe(true);
+    expect(isTailscaleWireguardUrl('http://[fd7a:115c:a1e0::1]:8000/api/v1/ping')).toBe(true);
+    expect(isTailscaleWireguardUrl('http://100.63.0.1:8000/api/v1/ping')).toBe(false);
+    expect(isTailscaleWireguardUrl('http://192.168.1.50:8000/api/v1/ping')).toBe(false);
+    expect(isTailscaleWireguardUrl('https://100.64.0.1:8443/api/v1/ping')).toBe(false);
+    expect(isTailscaleWireguardUrl('http://invalid.host.name:8000')).toBe(false);
+    expect(isTailscaleWireguardUrl('http://100.256.0.1:8000')).toBe(false);
+    expect(isTailscaleWireguardUrl('not-a-url')).toBe(false);
+
+    expect(shouldUseNativeTransport('https://192.168.1.50:8443', 'pin43')).toBe(true);
+    expect(shouldUseNativeTransport('http://100.100.10.2:8000/api/v1/ping')).toBe(true);
+    expect(shouldUseNativeTransport('https://vps.ts.net/api/v1/ping')).toBe(false);
+
+    // Web adapter defaults for mobile methods
+    const web = createWebAdapter();
+    expect(await web.probeFailoverEndpoints?.(['https://vps.ts.net'])).toBeNull();
+    expect(await web.checkNativeSessionLock?.()).toEqual({ locked: false, elapsedMs: 0 });
+    await web.syncNativeSessionLock?.(true);
+    await web.sendLocalNotification?.({
+      channelId: 'monika_critical_alerts',
+      title: 'Test',
+      body: 'Body',
+    });
+
+    const invokeMock = vi.fn();
+    const runtime: TauriRuntimeDeps = {
+      invoke: invokeMock,
+      openUrl: vi.fn(),
+      writeClipboard: vi.fn(),
+      saveDialog: vi.fn(),
+      writeTextFile: vi.fn(),
+      writeBinaryFile: vi.fn(),
+      scanBarcode: vi.fn(),
+      authenticateBiometric: vi.fn().mockResolvedValue(true),
+      checkUpdate: vi.fn().mockResolvedValue({ available: false }),
+      getOsPlatform: vi.fn().mockResolvedValue('android'),
+    };
+
+    const winBridge = createTauriAdapter('tauri-windows', {
+      ...runtime,
+      getOsPlatform: vi.fn().mockResolvedValue('windows'),
+    });
+    expect(await winBridge.checkNativeSessionLock?.()).toEqual({ locked: false, elapsedMs: 0 });
+    await winBridge.syncNativeSessionLock?.(true);
+
+    const androidBridge = createTauriAdapter('tauri-android', runtime);
+
+    // WireGuard HTTP without certPinSha256 MUST still invoke Rust `pinned_fetch`
+    invokeMock.mockResolvedValueOnce({ status: 200, headers: {}, body: '{"ok":true}' });
+    const wgRes = await androidBridge.pinnedFetch('http://100.88.1.5:8000/api/v1/ping');
+    expect(wgRes.status).toBe(200);
+    expect(invokeMock).toHaveBeenLastCalledWith('pinned_fetch', {
+      url: 'http://100.88.1.5:8000/api/v1/ping',
+      method: 'GET',
+      headers: {},
+      body: undefined,
+      certPinSha256: undefined,
+    });
+
+    // Failover probe: empty list, success, null result, rejection
+    expect(await androidBridge.probeFailoverEndpoints?.([])).toBeNull();
+    invokeMock.mockResolvedValueOnce({ healthyEndpoint: 'https://vps.ts.net' });
+    expect(
+      await androidBridge.probeFailoverEndpoints?.(
+        ['https://192.168.1.50:8443', 'https://vps.ts.net'],
+        'pin43',
+        'cellular',
+      ),
+    ).toBe('https://vps.ts.net');
+    invokeMock.mockResolvedValueOnce({ healthyEndpoint: null });
+    expect(await androidBridge.probeFailoverEndpoints?.(['https://down.ts.net'])).toBeNull();
+    invokeMock.mockRejectedValueOnce(new Error('ipc error'));
+    expect(await androidBridge.probeFailoverEndpoints?.(['https://down.ts.net'])).toBeNull();
+
+    // Native session lock check & sync (lock + unlock + malformed/error fallback)
+    invokeMock.mockResolvedValueOnce({ locked: true, elapsedMs: 360000 });
+    expect(await androidBridge.checkNativeSessionLock?.()).toEqual({ locked: true, elapsedMs: 360000 });
+    invokeMock.mockResolvedValueOnce({ locked: false, elapsedMs: 'bad' });
+    expect(await androidBridge.checkNativeSessionLock?.()).toEqual({ locked: false, elapsedMs: 0 });
+    invokeMock.mockRejectedValueOnce(new Error('bridge err'));
+    expect(await androidBridge.checkNativeSessionLock?.()).toEqual({ locked: false, elapsedMs: 0 });
+
+    invokeMock.mockResolvedValueOnce({});
+    await androidBridge.syncNativeSessionLock?.(true);
+    expect(invokeMock).toHaveBeenLastCalledWith('mobile_lock_session');
+
+    invokeMock.mockResolvedValueOnce({});
+    await androidBridge.syncNativeSessionLock?.(false);
+    expect(invokeMock).toHaveBeenLastCalledWith('mobile_unlock_session', { verified: true });
+
+    invokeMock.mockRejectedValueOnce(new Error('sync err'));
+    await androidBridge.syncNativeSessionLock?.(true);
+
+    // Local notification dispatch + non-fatal error branch
+    invokeMock.mockResolvedValueOnce(undefined);
+    await androidBridge.sendLocalNotification?.({
+      channelId: 'monika_critical_alerts',
+      title: 'Kill-Switch',
+      body: 'Trading halted',
+    });
+    expect(invokeMock).toHaveBeenLastCalledWith('mobile_send_local_notification', {
+      channelId: 'monika_critical_alerts',
+      title: 'Kill-Switch',
+      body: 'Trading halted',
+    });
+    invokeMock.mockRejectedValueOnce(new Error('notif denied'));
+    await androidBridge.sendLocalNotification?.({
+      channelId: 'monika_hitl_approvals',
+      title: 'Approval',
+      body: 'Confirm trade',
+    });
   });
 });

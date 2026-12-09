@@ -96,6 +96,7 @@ class NodeRegistryManager {
   private listeners = new Set<Listener>();
   private resetHandler: ResetHandler | null = null;
   private tokenSyncHandler: TokenSyncHandler | null = null;
+  private activeFailoverProbe: Promise<string | null> | null = null;
   private snapshot: NodeRegistrySnapshot;
 
   constructor() {
@@ -408,6 +409,19 @@ class NodeRegistryManager {
 
   async probeNodeEndpoints(profile: NodeProfile, timeoutMs = 4000): Promise<string | null> {
     const bridge = getNativeBridge();
+    if (bridge.getPlatform() === 'tauri-android' && bridge.probeFailoverEndpoints) {
+      const nativeWinner = await bridge.probeFailoverEndpoints(
+        profile.endpoints,
+        profile.certPinSha256,
+        'auto',
+      );
+      if (nativeWinner) {
+        const normWinner = normalizeNodeEndpoint(nativeWinner);
+        this.markEndpointHealthy(profile.nodeId, normWinner);
+        return normWinner;
+      }
+    }
+
     for (const rawEp of profile.endpoints) {
       let normEp: string;
       try {
@@ -435,6 +449,22 @@ class NodeRegistryManager {
       }
     }
     return null;
+  }
+
+  /**
+   * Deduplicated idempotent failover probe for the currently active multi-endpoint node
+   * (triggered on Wi-Fi <-> 4G/5G network changes or abnormal WS disconnects).
+   */
+  async probeAndFailoverActiveNode(timeoutMs = 2500): Promise<string | null> {
+    const active = this.getActiveNode();
+    if (!active || active.endpoints.length <= 1) return null;
+    if (this.activeFailoverProbe) return this.activeFailoverProbe;
+
+    const run = this.probeNodeEndpoints(active, timeoutMs).finally(() => {
+      this.activeFailoverProbe = null;
+    });
+    this.activeFailoverProbe = run;
+    return run;
   }
 
   async switchActiveNode(nodeId: string): Promise<NodeProfile> {
@@ -515,6 +545,7 @@ class NodeRegistryManager {
     this.switchGeneration = 0;
     this.abortController.abort();
     this.abortController = new AbortController();
+    this.activeFailoverProbe = null;
     this.tokenCache.clear();
     this.hydrateFromStorage();
     this.emit();

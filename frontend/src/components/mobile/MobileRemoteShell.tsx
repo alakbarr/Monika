@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeftRight, Fingerprint, Lock, Plus, Settings2 } from 'lucide-react';
 import { COPY, useLocale } from '../../lib/i18nCopy';
 import { getNativeBridge } from '../../lib/nativeBridge';
+import { nodeRegistry } from '../../lib/nodeRegistry';
 import { deriveExecutionMode, useDashboardStore } from '../../store/dashboardStore';
 import { NodeSwitcherBar } from '../nodes/NodeSwitcherBar';
 import { AgentChatPanel } from '../panels/AgentChatPanel';
@@ -34,8 +35,20 @@ export const MobileRemoteShell: React.FC<MobileRemoteShellProps> = ({
   const [unlockError, setUnlockError] = useState<string | null>(null);
   const hiddenAtRef = useRef<number | null>(null);
 
-  // G40: Re-lock session onResume if app stayed hidden > 5 minutes
+  // G40: Re-lock session onResume if app stayed hidden > 5 minutes (JS + native Android monotonic latch)
   useEffect(() => {
+    const syncNativeLock = () => {
+      const bridge = getNativeBridge();
+      if (bridge.getPlatform() !== 'tauri-android' || !bridge.checkNativeSessionLock) return;
+      void bridge.checkNativeSessionLock().then((state) => {
+        if (state.locked) {
+          setBiometricLocked(true);
+        }
+      });
+    };
+
+    syncNativeLock();
+
     const handleVisibility = () => {
       if (document.hidden) {
         hiddenAtRef.current = Date.now();
@@ -48,10 +61,28 @@ export const MobileRemoteShell: React.FC<MobileRemoteShellProps> = ({
           setBiometricLocked(true);
         }
       }
+      syncNativeLock();
     };
+
+    const handleOnline = () => {
+      void nodeRegistry.probeAndFailoverActiveNode();
+    };
+
     document.addEventListener('visibilitychange', handleVisibility);
-    return () => document.removeEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('online', handleOnline);
+    };
   }, []);
+
+  const handleManualLock = () => {
+    setBiometricLocked(true);
+    const bridge = getNativeBridge();
+    if (bridge.getPlatform() === 'tauri-android' && bridge.syncNativeSessionLock) {
+      void bridge.syncNativeSessionLock(true);
+    }
+  };
 
   const handleUnlock = async () => {
     setUnlockError(null);
@@ -61,6 +92,9 @@ export const MobileRemoteShell: React.FC<MobileRemoteShellProps> = ({
       if (!ok) {
         setUnlockError('Biometric authentication required to unlock.');
         return;
+      }
+      if (bridge.syncNativeSessionLock) {
+        await bridge.syncNativeSessionLock(false);
       }
     }
     setBiometricLocked(false);
@@ -143,7 +177,7 @@ export const MobileRemoteShell: React.FC<MobileRemoteShellProps> = ({
             type="button"
             aria-label="Lock session"
             className="ws-icon-btn"
-            onClick={() => setBiometricLocked(true)}
+            onClick={handleManualLock}
           >
             <Lock size={13} />
           </button>

@@ -42,6 +42,9 @@
         "installMode": "currentUser",
         "installerHooks": "./nsis/hooks.nsh"
       }
+    },
+    "android": {
+      "minSdkVersion": 24
     }
   }
 }
