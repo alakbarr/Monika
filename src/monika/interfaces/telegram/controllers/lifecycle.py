@@ -139,6 +139,18 @@ async def handle_telegram_error(bot: Any, error: Optional[BaseException], bot_lo
     bot_logger.error(f"[TelegramBot] Unhandled error: {error}", exc_info=error)
 
 
+def _is_polling_enabled(bot: Any) -> bool:
+    explicit = getattr(bot, "polling_enabled", None)
+    if explicit is not None:
+        return bool(explicit)
+    settings = getattr(bot, "settings", None)
+    if isinstance(settings, dict):
+        tg_cfg = settings.get("telegram")
+        if isinstance(tg_cfg, dict) and tg_cfg.get("polling_enabled") is not None:
+            return bool(tg_cfg.get("polling_enabled"))
+    return True
+
+
 async def run_polling_lifecycle(bot: Any, bot_logger: logging.Logger) -> None:
     if not bot._app:
         bot_logger.warning("Telegram bot not started — token missing.")
@@ -154,17 +166,21 @@ async def run_polling_lifecycle(bot: Any, bot_logger: logging.Logger) -> None:
 
     consecutive_connect_errors = 0
     backoff = 2.0
+    polling_enabled = _is_polling_enabled(bot)
     try:
         while not bot._stop_event.is_set():
             try:
-                bot_logger.info("Connecting to Telegram Bot (polling)...")
+                bot_logger.info(
+                    "Connecting to Telegram Bot (%s)...",
+                    "polling" if polling_enabled else "outbound-only",
+                )
                 if getattr(bot._app, "_initialized", False) is not True:
                     await bot._app.initialize()
                 if getattr(bot._app, "running", False) is not True:
                     await bot._app.start()
 
                 updater = getattr(bot._app, "updater", None)
-                if updater is not None and getattr(updater, "running", False) is not True:
+                if polling_enabled and updater is not None and getattr(updater, "running", False) is not True:
 
                     def _error_cb(exc: Any) -> None:
                         if bot._app:
@@ -177,23 +193,29 @@ async def run_polling_lifecycle(bot: Any, bot_logger: logging.Logger) -> None:
                         bootstrap_retries=5,
                     )
 
-                try:
-                    from telegram import BotCommand
+                if polling_enabled:
+                    try:
+                        from telegram import BotCommand
 
-                    commands = [
-                        BotCommand("status", "Show agent and portfolio status"),
-                        BotCommand("positions", "List open trading positions"),
-                        BotCommand("brief", "Latest market intelligence macro brief"),
-                        BotCommand("edge", "Statistical edge and win rate assessment"),
-                        BotCommand("risk", "Current risk state and limits"),
-                        BotCommand("vix", "CBOE VIX volatility gauge"),
-                        BotCommand("history", "Recent trade history"),
-                        BotCommand("help", "Help and command manual"),
-                    ]
-                    async with asyncio.timeout(15.0):
-                        await bot._app.bot.set_my_commands(commands)
-                except Exception as e:
-                    bot_logger.debug(f"Failed to set bot commands: {e}")
+                        commands = [
+                            BotCommand("status", "Show agent and portfolio status"),
+                            BotCommand("positions", "List open trading positions"),
+                            BotCommand("brief", "Latest market intelligence macro brief"),
+                            BotCommand("edge", "Statistical edge and win rate assessment"),
+                            BotCommand("risk", "Current risk state and limits"),
+                            BotCommand("vix", "CBOE VIX volatility gauge"),
+                            BotCommand("history", "Recent trade history"),
+                            BotCommand("help", "Help and command manual"),
+                        ]
+                        async with asyncio.timeout(15.0):
+                            await bot._app.bot.set_my_commands(commands)
+                    except Exception as e:
+                        bot_logger.debug(f"Failed to set bot commands: {e}")
+                else:
+                    bot_logger.info(
+                        "[TelegramBot] Incoming polling disabled (telegram.polling_enabled=false); "
+                        "outbound alerts remain active."
+                    )
 
                 bot._is_running = True
                 if consecutive_connect_errors > 0:

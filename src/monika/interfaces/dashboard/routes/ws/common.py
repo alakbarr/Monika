@@ -17,8 +17,10 @@ from fastapi.responses import JSONResponse
 
 from monika.core.security.http_auth import (
     LOCAL_SESSION_COOKIE_NAME,
+    OwnerAuthResult,
     get_ws_ticket_manager,
-    verify_owner_credential,
+    is_trusted_native_origin,
+    verify_owner_credential_async,
 )
 from monika.core.streaming.session_keys import assert_session_owner
 from monika.core.streaming.stream_scrubber import StatefulStreamScrubber
@@ -39,6 +41,96 @@ websocket_router = router
 MAX_ACTIVE_WEBSOCKETS = 100
 _VALID_SESSION_ID_RE = re.compile(r"^[a-zA-Z0-9:_-]{1,96}$")
 _FALLBACK_WS_SECURITY: WeakKeyDictionary[object, tuple[str, Optional[str]]] = WeakKeyDictionary()
+_DEVICE_WS_CONNECTIONS: dict[str, set[WebSocket]] = {}
+
+
+def register_device_ws(device_id: Optional[str], websocket: WebSocket) -> None:
+    """Register an authenticated WebSocket under its `device_id` for instant revocation."""
+    if not device_id:
+        return
+    bucket = _DEVICE_WS_CONNECTIONS.setdefault(device_id, set())
+    bucket.add(websocket)
+
+
+def unregister_device_ws(websocket: WebSocket, device_id: Optional[str] = None) -> None:
+    """Remove a disconnected WebSocket from the active per-device registry."""
+    if device_id:
+        bucket = _DEVICE_WS_CONNECTIONS.get(device_id)
+        if bucket is not None:
+            bucket.discard(websocket)
+            if not bucket:
+                _DEVICE_WS_CONNECTIONS.pop(device_id, None)
+        return
+    for key in list(_DEVICE_WS_CONNECTIONS.keys()):
+        bucket = _DEVICE_WS_CONNECTIONS[key]
+        bucket.discard(websocket)
+        if not bucket:
+            _DEVICE_WS_CONNECTIONS.pop(key, None)
+
+
+def get_active_ws_count_for_device(device_id: str) -> int:
+    """Return number of open WebSocket channels linked to `device_id`."""
+    return len(_DEVICE_WS_CONNECTIONS.get(device_id, ()))
+
+
+async def close_all_ws_for_device(
+    device_id: str,
+    *,
+    code: int = 1008,
+    reason: str = "Device revoked",
+) -> int:
+    """Close all open WebSocket channels for `device_id` in parallel (<100ms) on revocation."""
+    targets = list(_DEVICE_WS_CONNECTIONS.pop(device_id, ()))
+    if not targets:
+        return 0
+    await asyncio.gather(
+        *(close_ws_safely(ws, code=code, reason=reason) for ws in targets),
+        return_exceptions=True,
+    )
+    return len(targets)
+
+
+class DashboardDeviceWsSessionAdapter:
+    """Adapter implementing `DeviceWsSessionPort` for immediate 4-channel WS revocation."""
+
+    async def close_device_sockets(
+        self,
+        device_id: str,
+        *,
+        code: int = 1008,
+        reason: str = "Device revoked",
+    ) -> int:
+        return await close_all_ws_for_device(device_id, code=code, reason=reason)
+
+    def count_device_sockets(self, device_id: str) -> int:
+        return get_active_ws_count_for_device(device_id)
+
+
+async def _verify_device_token_for_ws(token: str) -> Optional[str]:
+    try:
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.device_pairing_port import DevicePairingStorePort
+
+        store = resolve_port("device_pairing_store", DevicePairingStorePort)
+        return await store.verify_device_token(token)
+    except Exception as exc:
+        logger.debug("[Dashboard WS] Fail-closed device verification unavailable: %s", exc)
+        return None
+
+
+async def verify_ws_owner_credential(
+    candidate_token: str,
+    *,
+    is_localhost: bool,
+) -> OwnerAuthResult:
+    """Verify WebSocket token (`DASHBOARD_API_KEY`, `mkd_*` device token, or local boot token)."""
+    configured_api_key = os.getenv("DASHBOARD_API_KEY", "").strip() or None
+    return await verify_owner_credential_async(
+        str(candidate_token or ""),
+        is_localhost=is_localhost,
+        configured_api_key=configured_api_key,
+        async_device_verifier=_verify_device_token_for_ws,
+    )
 
 
 def attach_ws_security_state(
@@ -72,6 +164,8 @@ def read_ws_security_state(websocket: WebSocket) -> tuple[str, Optional[str]]:
 def is_origin_allowed(websocket: WebSocket, is_localhost: bool) -> bool:
     origin = websocket.headers.get("origin")
     if not origin:
+        return True
+    if is_trusted_native_origin(origin):
         return True
     allowed_raw = os.getenv("DASHBOARD_ALLOWED_ORIGINS", "")
     allowed = [o.strip() for o in allowed_raw.split(",") if o.strip() and o.strip() != "*"] or [
@@ -126,13 +220,14 @@ async def resolve_ws_pre_accept_auth(
         auth_header = websocket.headers.get("authorization", "")
         bearer_key = auth_header.replace("Bearer ", "").strip() if auth_header.startswith("Bearer ") else ""
         cookie_key = websocket.cookies.get(LOCAL_SESSION_COOKIE_NAME, "").strip() if is_localhost else ""
-        client_key = websocket.headers.get("x-api-key") or bearer_key or cookie_key or ""
-        configured_api_key = os.getenv("DASHBOARD_API_KEY", "").strip() or None
-        auth_res = verify_owner_credential(
-            str(client_key),
-            is_localhost=is_localhost,
-            configured_api_key=configured_api_key,
+        client_key = (
+            websocket.headers.get("x-device-token")
+            or websocket.headers.get("x-api-key")
+            or bearer_key
+            or cookie_key
+            or ""
         )
+        auth_res = await verify_ws_owner_credential(str(client_key), is_localhost=is_localhost)
         if auth_res.authenticated:
             attach_ws_security_state(
                 websocket,

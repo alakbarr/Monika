@@ -556,6 +556,15 @@ class AnalysisSubmissionComponent(_ExecutionServiceBase):
                     )
 
                 # Submit order to broker adapter under EffectGate admission with timeout (AGENTS.md §5.4)
+                from monika.core.security.device_tokens import (
+                    format_node_order_comment,
+                    get_or_create_node_identity,
+                )
+
+                tagged_comment = format_node_order_comment(
+                    get_or_create_node_identity().node_tag,
+                    comment,
+                )
                 try:
                     if self.broker_adapter is None:
                         raise RuntimeError("Broker adapter is not initialized")
@@ -568,7 +577,7 @@ class AnalysisSubmissionComponent(_ExecutionServiceBase):
                                 order=order,
                                 sl=sl_price,
                                 tp=tp_price,
-                                comment=comment,
+                                comment=tagged_comment,
                                 max_spread_multiplier=max_spread_mult,
                             ),
                             context_name=f"order_{order.client_order_id}_{symbol}",

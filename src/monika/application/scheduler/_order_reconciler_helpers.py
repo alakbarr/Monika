@@ -7,7 +7,7 @@
 import asyncio
 from datetime import timezone
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 
 async def reconcile_missing_terminal_order(
@@ -248,6 +248,7 @@ async def reconcile_positions(
         "positions_closed": 0,
         "positions_modified": 0,
         "untracked_adopted": 0,
+        "foreign_node_detected": 0,
         "delta_classification": {k.value: 0 for k in _or_mod.ReconciliationDeltaType},
     }
 
@@ -447,6 +448,19 @@ async def reconcile_positions(
     known_tickets = {p.mt5_ticket for p in open_db_positions if p.mt5_ticket is not None}
     for t_ticket, t_pos in term_positions_by_ticket.items():
         if t_ticket not in known_tickets:
+            foreign_tag = detect_foreign_node_tag(reconciler, t_pos)
+            if foreign_tag is not None:
+                await handle_foreign_node_detected(
+                    reconciler,
+                    session,
+                    store,
+                    ticket=t_ticket,
+                    symbol=str(t_pos.get("symbol") or ""),
+                    foreign_tag=foreign_tag,
+                    item_kind="position",
+                    stats=stats,
+                )
+                continue
             existing_any = await store.find_position_by_ticket(broker_ticket=t_ticket, tx=session)
 
             if existing_any is None:
@@ -490,6 +504,89 @@ async def reconcile_positions(
                 )
 
     return stats
+
+
+def detect_foreign_node_tag(reconciler: Any, item: Mapping[str, Any]) -> Optional[str]:
+    """Return offending 4-hex node tag when a matching-magic broker item belongs to another node."""
+    from monika.core.security.device_tokens import parse_node_tag_from_comment
+
+    raw_magic = item.get("magic")
+    if raw_magic is None:
+        return None
+    try:
+        magic_val = int(raw_magic)
+    except TypeError, ValueError:
+        return None
+    if magic_val != int(getattr(reconciler, "expected_magic", 20250101)):
+        return None
+    other_tag = parse_node_tag_from_comment(item.get("comment"))
+    local_tag = str(getattr(reconciler, "node_tag", "") or "").lower()
+    if other_tag is not None and local_tag and other_tag != local_tag:
+        return other_tag
+    return None
+
+
+async def handle_foreign_node_detected(
+    reconciler: Any,
+    session: Any,
+    store: Any,
+    *,
+    ticket: int,
+    symbol: str,
+    foreign_tag: str,
+    item_kind: str,
+    stats: dict,
+) -> None:
+    """Trigger fail-closed execution halt, activity log, EventBus, and critical alert for foreign-node fills."""
+    from monika.application.scheduler import order_reconciler as _or_mod
+
+    local_tag = str(getattr(reconciler, "node_tag", "") or "unknown")
+    msg = (
+        f"FOREIGN_NODE_DETECTED on {item_kind} #{ticket} ({symbol}): "
+        f"tag 'N:{foreign_tag}|' belongs to another Monika node (local='N:{local_tag}|')."
+    )
+    reconciler._foreign_node_halted = True
+    reconciler._foreign_node_reason = msg
+    stats["foreign_node_detected"] = int(stats.get("foreign_node_detected", 0)) + 1
+    stats["delta_classification"][_or_mod.ReconciliationDeltaType.FOREIGN_NODE_DETECTED.value] += 1
+    _or_mod.logger.critical("[OrderReconciler] %s Halting local execution (fail-closed).", msg)
+
+    eg = getattr(reconciler.execution_service, "effect_gate", None) if reconciler.execution_service else None
+    if eg is not None and hasattr(eg, "require_reconciliation"):
+        eg.require_reconciliation(msg)
+
+    if hasattr(store, "log_activity"):
+        try:
+            await store.log_activity(
+                category="risk",
+                description=msg,
+                actor=f"OrderReconciler:{local_tag}",
+                tx=session,
+                commit=False,
+            )
+        except Exception as log_err:
+            _or_mod.logger.debug("[OrderReconciler] Foreign-node activity log note: %s", log_err)
+
+    try:
+        bus = _or_mod.get_event_bus()
+        await bus.publish(
+            _or_mod.CircuitBreakerEvent(
+                component="OrderReconciler",
+                reason=msg,
+                is_active=True,
+                cooldown_seconds=0,
+            )
+        )
+    except Exception as bus_err:
+        _or_mod.logger.debug("[OrderReconciler] Foreign-node CircuitBreakerEvent note: %s", bus_err)
+
+    try:
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.notification_port import NotificationPort
+
+        await resolve_port("notification_port", NotificationPort).send_critical(msg)
+    except Exception as notif_err:
+        _or_mod.logger.debug("[OrderReconciler] Foreign-node notification skipped: %s", notif_err)
 
 
 async def reconcile_once(reconciler: Any, session: Optional[Any] = None) -> dict:

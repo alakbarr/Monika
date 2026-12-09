@@ -309,6 +309,7 @@ export const ENGINE_DATA_SECTIONS: SettingsSectionDef[] = [
         description: 'Delivery toggles, timeouts, voice transcription, and Credential Vault links for tokens/webhooks.',
         fields: [
           { id: 'telegram.enabled', path: ['telegram', 'enabled'], label: 'Enable Telegram Bot', description: 'Send trade alerts, daily briefs, and HITL prompts via Telegram.', kind: 'boolean', defaultVal: false },
+          { id: 'telegram.polling_enabled', path: ['telegram', 'polling_enabled'], label: 'Enable Incoming Telegram Polling', description: 'Poll incoming Telegram commands; disable on secondary node to avoid 409 conflict while keeping alerts active.', kind: 'boolean', defaultVal: true },
           { id: 'telegram.streaming', path: ['telegram', 'streaming'], label: 'Stream Telegram Chat Replies', description: 'Edit messages progressively while Monika streams responses.', kind: 'boolean', defaultVal: false },
           { id: 'telegram.voice_transcription_model', path: ['telegram', 'voice_transcription_model'], label: 'Voice Note Transcription Model', description: 'Model ID transcribing Telegram voice commands.', kind: 'text', defaultVal: 'gemini-3.8-flash' },
           { id: 'telegram.bot_token', path: ['telegram', 'bot_token'], label: 'Telegram Bot Token & Chat ID', description: 'Stored write-only inside Credential Vault (.env).', kind: 'secret_link', credentialKey: 'TELEGRAM_BOT_TOKEN' },

@@ -14,7 +14,7 @@ import subprocess
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Mapping, Optional
@@ -25,7 +25,20 @@ from monika.core import paths as core_paths
 logger = logging.getLogger("Monika.Core.Security.HttpAuth")
 
 TRUSTED_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost", "testclient"})
+NATIVE_TRUSTED_ORIGINS = frozenset(
+    {
+        "tauri://localhost",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+        "https://appassets.androidplatform.net",
+    }
+)
 LOCAL_SESSION_COOKIE_NAME = "monika_local_session"
+
+
+def is_trusted_native_origin(origin: Optional[str]) -> bool:
+    """Return True if an Origin header belongs to an embedded Tauri/Android WebView origin."""
+    return (origin or "").strip() in NATIVE_TRUSTED_ORIGINS
 
 
 def owner_fingerprint(candidate_token: Optional[str]) -> str:
@@ -202,6 +215,36 @@ class OwnerAuthResult:
     fingerprint: str = ""
 
 
+def _match_api_key(clean_token: str, clean_api_key: str) -> Optional[OwnerAuthResult]:
+    if clean_api_key and secrets.compare_digest(clean_api_key, clean_token):
+        return OwnerAuthResult(
+            authenticated=True,
+            auth_mode="api_key",
+            principal_id="owner",
+            fingerprint=owner_fingerprint(clean_token),
+        )
+    return None
+
+
+def _match_local_session(
+    clean_token: str,
+    *,
+    clean_api_key: str,
+    is_localhost: bool,
+    local_token_verifier: Optional[Callable[[str], bool]],
+) -> Optional[OwnerAuthResult]:
+    if not clean_api_key and is_localhost:
+        verifier = local_token_verifier or LocalAdminTokenManager.verify_token
+        if verifier(clean_token):
+            return OwnerAuthResult(
+                authenticated=True,
+                auth_mode="local_session",
+                principal_id="owner",
+                fingerprint=owner_fingerprint(clean_token),
+            )
+    return None
+
+
 def verify_owner_credential(
     candidate_token: Optional[str],
     *,
@@ -216,13 +259,9 @@ def verify_owner_credential(
     if not clean_token:
         return OwnerAuthResult(authenticated=False, auth_mode="none")
 
-    if clean_api_key and secrets.compare_digest(clean_api_key, clean_token):
-        return OwnerAuthResult(
-            authenticated=True,
-            auth_mode="api_key",
-            principal_id="owner",
-            fingerprint=owner_fingerprint(clean_token),
-        )
+    api_res = _match_api_key(clean_token, clean_api_key)
+    if api_res is not None:
+        return api_res
 
     if device_verifier is not None and clean_token.startswith("mkd_"):
         dev_id = device_verifier(clean_token)
@@ -235,15 +274,55 @@ def verify_owner_credential(
                 fingerprint=owner_fingerprint(clean_token),
             )
 
-    if not clean_api_key and is_localhost:
-        verifier = local_token_verifier or LocalAdminTokenManager.verify_token
-        if verifier(clean_token):
+    local_res = _match_local_session(
+        clean_token,
+        clean_api_key=clean_api_key,
+        is_localhost=is_localhost,
+        local_token_verifier=local_token_verifier,
+    )
+    if local_res is not None:
+        return local_res
+
+    return OwnerAuthResult(authenticated=False, auth_mode="none")
+
+
+async def verify_owner_credential_async(
+    candidate_token: Optional[str],
+    *,
+    is_localhost: bool,
+    configured_api_key: Optional[str],
+    local_token_verifier: Optional[Callable[[str], bool]] = None,
+    async_device_verifier: Optional[Callable[[str], Awaitable[Optional[str]]]] = None,
+) -> OwnerAuthResult:
+    """Async variant of binary owner auth supporting DB-backed `mkd_*` device verification."""
+    clean_token = (candidate_token or "").strip()
+    clean_api_key = (configured_api_key or "").strip()
+    if not clean_token:
+        return OwnerAuthResult(authenticated=False, auth_mode="none")
+
+    api_res = _match_api_key(clean_token, clean_api_key)
+    if api_res is not None:
+        return api_res
+
+    if async_device_verifier is not None and clean_token.startswith("mkd_"):
+        dev_id = await async_device_verifier(clean_token)
+        if dev_id:
             return OwnerAuthResult(
                 authenticated=True,
-                auth_mode="local_session",
+                auth_mode="device_token",
                 principal_id="owner",
+                device_id=dev_id,
                 fingerprint=owner_fingerprint(clean_token),
             )
+
+    local_res = _match_local_session(
+        clean_token,
+        clean_api_key=clean_api_key,
+        is_localhost=is_localhost,
+        local_token_verifier=local_token_verifier,
+    )
+    if local_res is not None:
+        return local_res
 
     return OwnerAuthResult(authenticated=False, auth_mode="none")
 
@@ -369,6 +448,7 @@ __all__ = [
     "DEFAULT_TICKET_TTL_SECONDS",
     "LOCAL_SESSION_COOKIE_NAME",
     "LocalAdminTokenManager",
+    "NATIVE_TRUSTED_ORIGINS",
     "OwnerAuthResult",
     "TRUSTED_LOOPBACK_HOSTS",
     "TicketPayload",
@@ -376,7 +456,9 @@ __all__ = [
     "WsTicketPayload",
     "get_ws_ticket_manager",
     "is_localhost_url",
+    "is_trusted_native_origin",
     "owner_fingerprint",
     "resolve_client_locality",
     "verify_owner_credential",
+    "verify_owner_credential_async",
 ]

@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 import logging
-import os
+from typing import Optional
 
 from fastapi import WebSocket, WebSocketDisconnect
 
@@ -15,9 +15,14 @@ from monika.core.security.http_auth import (
     LOCAL_SESSION_COOKIE_NAME,
     get_ws_ticket_manager,
     resolve_client_locality,
-    verify_owner_credential,
 )
-from monika.interfaces.dashboard.routes.ws.common import is_origin_allowed, router
+from monika.interfaces.dashboard.routes.ws.common import (
+    is_origin_allowed,
+    register_device_ws,
+    router,
+    unregister_device_ws,
+    verify_ws_owner_credential,
+)
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.WebSocket.Logs")
 
@@ -44,27 +49,31 @@ async def websocket_system_logs(websocket: WebSocket) -> None:
 
     ticket_mgr = get_ws_ticket_manager()
     authenticated = False
+    device_id: Optional[str] = None
 
     ticket_param = websocket.query_params.get("ticket")
     if ticket_param:
         ticket_payload = ticket_mgr.validate_and_consume(ticket_param)
         if ticket_payload:
+            device_id = ticket_payload.device_id
             authenticated = True
 
     if not authenticated:
         auth_header = websocket.headers.get("authorization", "")
         bearer_key = auth_header.replace("Bearer ", "").strip() if auth_header.startswith("Bearer ") else ""
         cookie_key = websocket.cookies.get(LOCAL_SESSION_COOKIE_NAME, "").strip() if is_localhost else ""
-        client_key = websocket.headers.get("x-api-key") or bearer_key or cookie_key or ""
-        configured_api_key = os.getenv("DASHBOARD_API_KEY", "").strip() or None
-        auth_res = verify_owner_credential(
-            str(client_key),
-            is_localhost=is_localhost,
-            configured_api_key=configured_api_key,
+        client_key = (
+            websocket.headers.get("x-device-token")
+            or websocket.headers.get("x-api-key")
+            or bearer_key
+            or cookie_key
+            or ""
         )
+        auth_res = await verify_ws_owner_credential(str(client_key), is_localhost=is_localhost)
         if not auth_res.authenticated:
             await websocket.close(code=1008, reason="Unauthorized: Owner credentials required")
             return
+        device_id = auth_res.device_id
         authenticated = True
 
     filename = websocket.query_params.get("file") or None
@@ -76,6 +85,7 @@ async def websocket_system_logs(websocket: WebSocket) -> None:
         return
 
     await websocket.accept()
+    register_device_ws(device_id, websocket)
     try:
         snapshot = await LogStreamService.read_recent_lines(filename=filename, min_level=min_level, limit=80)
         await websocket.send_json({"type": "snapshot", **snapshot})
@@ -95,4 +105,5 @@ async def websocket_system_logs(websocket: WebSocket) -> None:
     except Exception as exc:
         logger.debug(f"[Logs WS] Stream ended cleanly: {exc}")
     finally:
+        unregister_device_ws(websocket, device_id)
         streamer.stop()

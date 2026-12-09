@@ -44,6 +44,17 @@ from monika.domain.ports.delivery_ledger_port import (
     compute_idempotency_key,
     extract_flood_wait,
 )
+from monika.domain.ports.device_pairing_port import (
+    DevicePairingStorePort,
+    DeviceWsSessionPort,
+    OnboardingStateDTO,
+    PairedDeviceDTO,
+    PairingChallengeDTO,
+)
+from monika.domain.ports.node_lease_port import (
+    AccountLeaseDTO,
+    AccountLeasePort,
+)
 from monika.domain.ports.execution import BrokerPort, ExecutionPort
 from monika.domain.ports.llm import LlmPort, ModelProviderPort
 from monika.domain.ports.llm_runtime_port import (
@@ -297,10 +308,17 @@ __all__ = [
     "register_suspended_symbols_provider",
     "register_timesfm_alpha_calculator",
     "register_unified_threshold_calculator",
+    "AccountLeaseDTO",
+    "AccountLeasePort",
     "ContainerSandboxPort",
     "DeliveryEntry",
     "DeliveryLedgerPort",
     "DeliveryStatus",
+    "DevicePairingStorePort",
+    "DeviceWsSessionPort",
+    "OnboardingStateDTO",
+    "PairedDeviceDTO",
+    "PairingChallengeDTO",
     "SandboxRuntimePort",
     "compute_idempotency_key",
     "extract_flood_wait",

@@ -218,6 +218,15 @@ class TrancheOrderComponent(_ExecutionServiceBase):
                 adapter = getattr(self, "broker_adapter", None)
                 effect_gate = getattr(self, "effect_gate", None)
 
+                from monika.core.security.device_tokens import (
+                    format_node_order_comment,
+                    get_or_create_node_identity,
+                )
+
+                tranche_comment = format_node_order_comment(
+                    get_or_create_node_identity().node_tag,
+                    f"TRANCHE:{group_id[:6]}:{comment_tag}",
+                )
                 try:
                     if adapter is not None:
                         if effect_gate is None:
@@ -228,7 +237,7 @@ class TrancheOrderComponent(_ExecutionServiceBase):
                                     order=order,
                                     sl=sl_price,
                                     tp=tp,
-                                    comment=f"TRANCHE:{group_id[:6]}:{comment_tag}",
+                                    comment=tranche_comment,
                                     max_spread_multiplier=max_spread_mult,
                                 ),
                                 context_name=f"tranche_l{leg_num}_{order.client_order_id}_{symbol}",
@@ -257,7 +266,7 @@ class TrancheOrderComponent(_ExecutionServiceBase):
                                         price=None,
                                         sl=sl_price,
                                         tp=tp,
-                                        comment=f"TRANCHE:{group_id[:6]}:{comment_tag}",
+                                        comment=tranche_comment,
                                     ),
                                     context_name=f"tranche_l{leg_num}_{order.client_order_id}_{symbol}",
                                 )
@@ -269,7 +278,7 @@ class TrancheOrderComponent(_ExecutionServiceBase):
                                     price=None,
                                     sl=sl_price,
                                     tp=tp,
-                                    comment=f"TRANCHE:{group_id[:6]}:{comment_tag}",
+                                    comment=tranche_comment,
                                 )
                 except Exception as submit_err:
                     logger.error(f"Tranche leg {leg_num} submission failed: {submit_err}")

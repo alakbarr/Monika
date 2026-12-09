@@ -8,7 +8,6 @@ import asyncio
 from datetime import datetime, timezone
 import copy
 import logging
-import os
 from typing import Any, Optional
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -17,7 +16,6 @@ from monika.core.container import ServiceContainer
 from monika.core.security.http_auth import (
     get_ws_ticket_manager,
     resolve_client_locality,
-    verify_owner_credential,
 )
 from monika.core.serialization import fast_json
 from monika.interfaces.dashboard.routes.common import (
@@ -39,8 +37,11 @@ from monika.interfaces.dashboard.routes.ws.common import (
     authorize_ws_chat_session,
     is_origin_allowed,
     read_ws_security_state,
+    register_device_ws,
     resolve_ws_pre_accept_auth,
     router,
+    unregister_device_ws,
+    verify_ws_owner_credential,
 )
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.WebSocket.AgentChat")
@@ -170,7 +171,7 @@ async def websocket_agent_chat(
         return
 
     ticket_mgr = get_ws_ticket_manager()
-    should_abort, principal_uid, _device_id, authenticated = await resolve_ws_pre_accept_auth(
+    should_abort, principal_uid, device_id, authenticated = await resolve_ws_pre_accept_auth(
         websocket,
         client_host=client_host,
         is_localhost=is_localhost,
@@ -208,18 +209,14 @@ async def websocket_agent_chat(
                             device_id=ticket_payload.device_id,
                         )
                         principal_uid = ticket_payload.user_id
+                        device_id = ticket_payload.device_id
                         authenticated = True
                     else:
                         await websocket.close(code=1008, reason="Unauthorized: Expired or invalid ticket")
                         return
                 else:
                     token = auth_msg.get("token") or auth_msg.get("api_key") or ""
-                    configured_api_key = os.getenv("DASHBOARD_API_KEY", "").strip() or None
-                    auth_res = verify_owner_credential(
-                        str(token),
-                        is_localhost=is_localhost,
-                        configured_api_key=configured_api_key,
-                    )
+                    auth_res = await verify_ws_owner_credential(str(token), is_localhost=is_localhost)
                     if not auth_res.authenticated:
                         raise PermissionError("Invalid authentication token")
                     attach_ws_security_state(
@@ -228,6 +225,7 @@ async def websocket_agent_chat(
                         device_id=auth_res.device_id,
                     )
                     principal_uid = auth_res.principal_id
+                    device_id = auth_res.device_id
                     authenticated = True
             else:
                 await websocket.close(code=1008, reason="Unauthorized: Expected authenticate message")
@@ -261,6 +259,7 @@ async def websocket_agent_chat(
     turn_task: Optional[asyncio.Task[Any]] = None
     active_agent: Optional[Any] = None
     _active_websockets.add(websocket)
+    register_device_ws(device_id, websocket)
 
     try:
         await websocket.send_json(
@@ -379,18 +378,16 @@ async def websocket_agent_chat(
 
             if event_type == "authenticate":
                 token = msg.get("token") or msg.get("api_key") or ""
-                configured_api_key = os.getenv("DASHBOARD_API_KEY", "").strip() or None
-                auth_res = verify_owner_credential(
-                    str(token),
-                    is_localhost=is_localhost,
-                    configured_api_key=configured_api_key,
-                )
+                auth_res = await verify_ws_owner_credential(str(token), is_localhost=is_localhost)
                 if auth_res.authenticated:
                     attach_ws_security_state(
                         websocket,
                         fingerprint=auth_res.fingerprint,
                         device_id=auth_res.device_id,
                     )
+                    if auth_res.device_id:
+                        device_id = auth_res.device_id
+                        register_device_ws(device_id, websocket)
                     _active_chat_sessions[websocket] = (agent, auth_res.fingerprint, auth_res.device_id)
                     agent.is_admin = True
                     await websocket.send_json({"type": "authenticated", "authenticated": True})
@@ -536,6 +533,7 @@ async def websocket_agent_chat(
     except Exception as e:
         logger.debug(f"[AgentChat WS] Session error: {e}")
     finally:
+        unregister_device_ws(websocket, device_id)
         _active_websockets.discard(websocket)
         _active_chat_sessions.pop(websocket, None)
         _active_chat_agents.discard(active_agent)

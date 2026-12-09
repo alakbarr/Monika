@@ -24,6 +24,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 import uvicorn
 
 from monika.core.container import get_container as get_global_container
+from monika.core.security.http_auth import NATIVE_TRUSTED_ORIGINS
 from monika.core.serialization import fast_json
 from monika.interfaces.dashboard.middleware import (
     mount_frontend_spa,
@@ -144,6 +145,9 @@ async def _guarded_dashboard_startup_recovery() -> None:
 async def _dashboard_lifespan(_app: FastAPI):
     if getattr(_app.state, "container", None) is None:
         _app.state.container = get_global_container()
+    from monika.interfaces.dashboard.routes.ws.common import DashboardDeviceWsSessionAdapter
+
+    _app.state.container.register_instance("device_ws_session_port", DashboardDeviceWsSessionAdapter())
     recovery_task = asyncio.create_task(_guarded_dashboard_startup_recovery(), name="dashboard_startup_recovery")
     _app.state.startup_recovery_task = recovery_task
     await asyncio.sleep(0)
@@ -172,7 +176,10 @@ app = FastAPI(
     default_response_class=SafeORJSONResponse,
     lifespan=_dashboard_lifespan,
 )
+from monika.interfaces.dashboard.routes.ws.common import DashboardDeviceWsSessionAdapter
+
 app.state.container = get_global_container()
+app.state.container.register_instance("device_ws_session_port", DashboardDeviceWsSessionAdapter())
 
 _allowed_origins = [
     o.strip() for o in os.getenv("DASHBOARD_ALLOWED_ORIGINS", "").split(",") if o.strip() and o.strip() != "*"
@@ -182,6 +189,7 @@ _allowed_origins = [
     "http://localhost:3000",
     "http://127.0.0.1:5173",
     "http://127.0.0.1:4173",
+    *sorted(NATIVE_TRUSTED_ORIGINS),
 ]
 
 app.add_middleware(

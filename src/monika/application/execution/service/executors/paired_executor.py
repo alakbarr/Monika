@@ -289,13 +289,22 @@ class PairedOrderComponent(_ExecutionServiceBase):
                 if adapter is not None:
                     if effect_gate is None:
                         raise AbortRequested("EffectGate is not initialized — failing closed")
+                    from monika.core.security.device_tokens import (
+                        format_node_order_comment,
+                        get_or_create_node_identity,
+                    )
+
+                    leg1_comment = format_node_order_comment(
+                        get_or_create_node_identity().node_tag,
+                        f"PAIR:{pair_group_id[:8]}:LEG1",
+                    )
                     async with asyncio.timeout(10.0):
                         result_primary = await effect_gate.admit(
                             lambda: adapter.submit_order(
                                 order=order_primary,
                                 sl=primary.stop_loss,
                                 tp=primary.take_profit,
-                                comment=f"PAIR:{pair_group_id[:8]}:LEG1",
+                                comment=leg1_comment,
                             ),
                             context_name=f"pair_l1_{order_primary.client_order_id}_{primary.symbol}",
                         )
@@ -311,6 +320,15 @@ class PairedOrderComponent(_ExecutionServiceBase):
                         )
                         result_primary = {"success": True, "ticket": dry_ticket_p, "price": p_price, "error": None}
                     else:
+                        from monika.core.security.device_tokens import (
+                            format_node_order_comment,
+                            get_or_create_node_identity,
+                        )
+
+                        leg1_comment = format_node_order_comment(
+                            get_or_create_node_identity().node_tag,
+                            f"PAIR:{pair_group_id[:8]}:LEG1",
+                        )
                         if effect_gate is not None:
                             result_primary = await OrderSubmissionGateway.admit_broker_effect(
                                 effect_gate,
@@ -321,7 +339,7 @@ class PairedOrderComponent(_ExecutionServiceBase):
                                     None,
                                     primary.stop_loss,
                                     primary.take_profit,
-                                    comment=f"PAIR:{pair_group_id[:8]}:LEG1",
+                                    comment=leg1_comment,
                                 ),
                                 context_name=f"pair_l1_{order_primary.client_order_id}_{primary.symbol}",
                             )
@@ -333,7 +351,7 @@ class PairedOrderComponent(_ExecutionServiceBase):
                                 None,
                                 primary.stop_loss,
                                 primary.take_profit,
-                                comment=f"PAIR:{pair_group_id[:8]}:LEG1",
+                                comment=leg1_comment,
                             )
             except AbortRequested as abort_err:
                 logger.warning(f"[EffectGate] Paired LEG1 blocked for {primary.symbol}: {abort_err}")
@@ -403,6 +421,15 @@ class PairedOrderComponent(_ExecutionServiceBase):
                 await self.rate_throttler.wait_and_acquire()
 
             try:
+                from monika.core.security.device_tokens import (
+                    format_node_order_comment,
+                    get_or_create_node_identity,
+                )
+
+                leg2_comment = format_node_order_comment(
+                    get_or_create_node_identity().node_tag,
+                    f"PAIR:{pair_group_id[:8]}:LEG2",
+                )
                 if adapter is not None:
                     assert effect_gate is not None
                     async with asyncio.timeout(10.0):
@@ -411,7 +438,7 @@ class PairedOrderComponent(_ExecutionServiceBase):
                                 order=order_hedge,
                                 sl=hedge.stop_loss,
                                 tp=hedge.take_profit,
-                                comment=f"PAIR:{pair_group_id[:8]}:LEG2",
+                                comment=leg2_comment,
                             ),
                             context_name=f"pair_l2_{order_hedge.client_order_id}_{hedge.symbol}",
                         )
@@ -437,7 +464,7 @@ class PairedOrderComponent(_ExecutionServiceBase):
                                     None,
                                     hedge.stop_loss,
                                     hedge.take_profit,
-                                    comment=f"PAIR:{pair_group_id[:8]}:LEG2",
+                                    comment=leg2_comment,
                                 ),
                                 context_name=f"pair_l2_{order_hedge.client_order_id}_{hedge.symbol}",
                             )
@@ -449,7 +476,7 @@ class PairedOrderComponent(_ExecutionServiceBase):
                                 None,
                                 hedge.stop_loss,
                                 hedge.take_profit,
-                                comment=f"PAIR:{pair_group_id[:8]}:LEG2",
+                                comment=leg2_comment,
                             )
             except AbortRequested as abort_err:
                 logger.warning(f"[EffectGate] Paired LEG2 blocked for {hedge.symbol}: {abort_err}")

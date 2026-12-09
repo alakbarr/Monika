@@ -113,6 +113,14 @@ _PORT_FACTORY_SPECS: dict[str, tuple[str, str]] = {
         "monika.infrastructure.database.repositories.service_operator_store_repository",
         "SqlAlchemyServiceOperatorStoreRepository",
     ),
+    "device_pairing_store": (
+        "monika.infrastructure.database.repositories.device_pairing_repository",
+        "SqlAlchemyDevicePairingRepository",
+    ),
+    "account_lease_store": (
+        "monika.infrastructure.database.repositories.device_pairing_repository",
+        "SqlAlchemyAccountLeaseRepository",
+    ),
     "service_cli_store": (
         "monika.infrastructure.database.repositories.service_cli_store_repository",
         "SqlAlchemyServiceCliStoreRepository",

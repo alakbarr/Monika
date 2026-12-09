@@ -33,19 +33,22 @@ import logging
 from typing import Any, AsyncContextManager, Dict, List, Optional, Set, Tuple
 
 from monika.application.scheduler._order_reconciler_helpers import (
+    detect_foreign_node_tag,
+    handle_foreign_node_detected,
     reconcile_missing_terminal_order,
     reconcile_once as _reconcile_once_helper,
     reconcile_positions as _reconcile_positions_helper,
 )
 import monika.core.primitives.clock as clock
-from monika.core.primitives.event_bus import OrderStateChangedEvent, get_event_bus
+from monika.core.primitives.event_bus import CircuitBreakerEvent, OrderStateChangedEvent, get_event_bus
+from monika.core.security.device_tokens import get_or_create_node_identity
 from monika.domain.entities.order_status import OrderStatus
 from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
 from monika.domain.ports.scheduler_trade_store_port import SchedulerTradeStorePort
 from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
 
 logger = logging.getLogger("TradingAgent.OrderReconciler")
-_EXPORTED_SEAMS = (datetime, timezone, Set, Tuple, BrokerGatewayPort)
+_EXPORTED_SEAMS = (datetime, timezone, Set, Tuple, BrokerGatewayPort, CircuitBreakerEvent)
 
 
 def _trade_store() -> SchedulerTradeStorePort:
@@ -71,6 +74,7 @@ class ReconciliationDeltaType(str, Enum):
     UNKNOWN_FILL = "UNKNOWN_FILL"
     ORPHAN_ORDER = "ORPHAN_ORDER"
     MID_ORDER_AMBIGUOUS = "MID_ORDER_AMBIGUOUS"
+    FOREIGN_NODE_DETECTED = "FOREIGN_NODE_DETECTED"
 
 
 class OrderReconciler:
@@ -111,6 +115,16 @@ class OrderReconciler:
         self._stop_event = shutdown_event or asyncio.Event()
         self._running_task: Optional[asyncio.Task] = None
         self._reconcile_lock = asyncio.Lock()
+        raw_tag = str(self.settings.get("node_tag") or "").strip().lower()
+        self.node_tag = raw_tag if len(raw_tag) == 4 else get_or_create_node_identity().node_tag
+        raw_magic = (
+            self.settings.get("execution", {}).get("magic_number")
+            or self.settings.get("trading", {}).get("mt5", {}).get("magic")
+            or 20250101
+        )
+        self.expected_magic = int(raw_magic)
+        self._foreign_node_halted: bool = False
+        self._foreign_node_reason: Optional[str] = None
         if dry_run is not None:
             self.dry_run = bool(dry_run)
         elif (
@@ -193,6 +207,7 @@ class OrderReconciler:
             "orders_filled": 0,
             "orders_partially_filled": 0,
             "orders_cancelled": 0,
+            "foreign_node_detected": 0,
             "delta_classification": {k.value: 0 for k in ReconciliationDeltaType},
         }
 
@@ -231,6 +246,31 @@ class OrderReconciler:
 
         store = _trade_store()
         db_orders: list[Any] = await store.list_inflight_live_orders(tx=session)
+        known_db_tickets = {int(o.mt5_ticket) for o in db_orders if o.mt5_ticket is not None}
+        known_db_cids = {str(o.client_order_id) for o in db_orders if o.client_order_id}
+        for t_ord in terminal_orders:
+            t_ord_ticket = t_ord.get("ticket")
+            t_ord_cid = t_ord.get("client_order_id")
+            try:
+                t_ord_int: Optional[int] = int(t_ord_ticket) if t_ord_ticket is not None else None
+            except ValueError, TypeError:
+                t_ord_int = None
+            if (t_ord_int is not None and t_ord_int in known_db_tickets) or (
+                t_ord_cid is not None and str(t_ord_cid) in known_db_cids
+            ):
+                continue
+            foreign_tag = detect_foreign_node_tag(self, t_ord)
+            if foreign_tag is not None:
+                await handle_foreign_node_detected(
+                    self,
+                    session,
+                    store,
+                    ticket=t_ord_int if t_ord_int is not None else 0,
+                    symbol=str(t_ord.get("symbol") or ""),
+                    foreign_tag=foreign_tag,
+                    item_kind="pending_order",
+                    stats=stats,
+                )
 
         for order in db_orders:
             stats["orders_checked"] += 1

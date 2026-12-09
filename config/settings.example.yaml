@@ -599,6 +599,7 @@ data_sources:
     source: yfinance
     update_frequency: daily
 telegram:
+  polling_enabled: true
   voice_transcription_model: gemini-3.8-flash
   connect_timeout: 15.0
   read_timeout: 30.0

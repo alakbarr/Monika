@@ -46,6 +46,10 @@ from monika.infrastructure.database.domain_models import (
     CronJob,
     CustomIndicator,
     CustomStrategy,
+    AccountExecutionLease,
+    OnboardingState,
+    PairedDevice,
+    PairingChallenge,
     CycleEvent,
     CyclePerformance,
     DebateTranscript,
@@ -128,6 +132,7 @@ import monika.infrastructure.database.domain_models.system as _system_mod
 import monika.infrastructure.database.domain_models.trading as _trading_mod
 import monika.infrastructure.database.domain_models.custom_indicators as _custom_indicators_mod
 import monika.infrastructure.database.domain_models.custom_strategies as _custom_strategies_mod
+import monika.infrastructure.database.domain_models.remote_nodes as _remote_nodes_mod
 import monika.infrastructure.database.domain_models.workspace as _workspace_mod
 
 __all__ = [
@@ -240,4 +245,9 @@ __all__ = [
     "ChartDrawing",
     "CustomIndicator",
     "CustomStrategy",
+    # Remote Nodes & Onboarding
+    "AccountExecutionLease",
+    "OnboardingState",
+    "PairedDevice",
+    "PairingChallenge",
 ]

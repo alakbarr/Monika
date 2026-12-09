@@ -153,6 +153,7 @@ class TelegramConfig(SubscriptableConfig):
     bot_token: SecretStr | None = None
     chat_id: str | None = None
     enabled: bool | None = False
+    polling_enabled: bool | None = True
     voice_transcription_model: str | None = "gemini-3.8-flash"
     connect_timeout: float | None = Field(default=15.0, gt=0.0)
     read_timeout: float | None = Field(default=30.0, gt=0.0)

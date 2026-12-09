@@ -394,6 +394,15 @@ async def evaluate_gate_and_submit_preplanned(
         try:
             if executor.broker_adapter is None:
                 raise RuntimeError("Broker adapter is not initialized")
+            from monika.core.security.device_tokens import (
+                format_node_order_comment,
+                get_or_create_node_identity,
+            )
+
+            tagged_comment = format_node_order_comment(
+                get_or_create_node_identity().node_tag,
+                comment,
+            )
             effect_gate = getattr(executor, "effect_gate", None)
             if effect_gate is None:
                 raise _pe.AbortRequested("EffectGate is not initialized — failing closed")
@@ -403,7 +412,7 @@ async def evaluate_gate_and_submit_preplanned(
                         order=order,
                         sl=sl_price,
                         tp=tp_price,
-                        comment=comment,
+                        comment=tagged_comment,
                         max_spread_multiplier=max_spread_mult,
                     ),
                     context_name=f"preplanned_order_{order.client_order_id}_{symbol}",
@@ -424,7 +433,7 @@ async def evaluate_gate_and_submit_preplanned(
                         mt5_result=mt5_result,
                         sl=sl_price,
                         tp=tp_price,
-                        comment=comment,
+                        comment=tagged_comment,
                         max_spread_multiplier=max_spread_mult,
                         atr=getattr(sizing, "atr", None),
                         decision=decision,

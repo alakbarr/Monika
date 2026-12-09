@@ -7,7 +7,6 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 import logging
-import os
 from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -15,7 +14,6 @@ from fastapi import WebSocket, WebSocketDisconnect
 from monika.core.security.http_auth import (
     get_ws_ticket_manager,
     resolve_client_locality,
-    verify_owner_credential,
 )
 from monika.core.serialization import fast_json
 from monika.interfaces.dashboard.routes.common import (
@@ -28,8 +26,11 @@ from monika.interfaces.dashboard.routes.ws.common import (
     MAX_ACTIVE_WEBSOCKETS,
     close_ws_safely,
     is_origin_allowed,
+    register_device_ws,
     resolve_ws_pre_accept_auth,
     router,
+    unregister_device_ws,
+    verify_ws_owner_credential,
 )
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.WebSocket.LiveFeed")
@@ -56,7 +57,7 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
         return
 
     ticket_mgr = get_ws_ticket_manager()
-    should_abort, _principal_uid, _device_id, authenticated = await resolve_ws_pre_accept_auth(
+    should_abort, _principal_uid, device_id, authenticated = await resolve_ws_pre_accept_auth(
         websocket,
         client_host=client_host,
         is_localhost=is_localhost,
@@ -81,20 +82,17 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
                 if auth_msg.get("ticket"):
                     ticket_payload = ticket_mgr.validate_and_consume(auth_msg["ticket"])
                     if ticket_payload:
+                        device_id = ticket_payload.device_id
                         authenticated = True
                     else:
                         await websocket.close(code=1008, reason="Unauthorized: Expired or invalid ticket")
                         return
                 else:
                     token = auth_msg.get("token") or auth_msg.get("api_key") or ""
-                    configured_api_key = os.getenv("DASHBOARD_API_KEY", "").strip() or None
-                    auth_res = verify_owner_credential(
-                        str(token),
-                        is_localhost=is_localhost,
-                        configured_api_key=configured_api_key,
-                    )
+                    auth_res = await verify_ws_owner_credential(str(token), is_localhost=is_localhost)
                     if not auth_res.authenticated:
                         raise PermissionError("Invalid or missing API key")
+                    device_id = auth_res.device_id
                     authenticated = True
             else:
                 await websocket.close(code=1008, reason="Unauthorized: Expected authenticate message")
@@ -117,6 +115,7 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
     queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=1000)
     _active_websockets.add(websocket)
     _client_queues[websocket] = queue
+    register_device_ws(device_id, websocket)
 
     async def _send_worker() -> None:
         try:
@@ -233,6 +232,7 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
     except Exception:
         logging.getLogger("monika.suppressed").debug("suppressed")
     finally:
+        unregister_device_ws(websocket, device_id)
         _active_websockets.discard(websocket)
         _client_queues.pop(websocket, None)
         try:

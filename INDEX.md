@@ -1522,10 +1522,12 @@
     - `consume_ticket(ticket: str) -> Optional[str]`
     - `clear() -> None`
 - **Top-Level Functions**:
+  - `is_trusted_native_origin(origin: Optional[str]) -> bool`: Return True if an Origin header belongs to an embedded Tauri/Android WebView origin.
   - `owner_fingerprint(candidate_token: Optional[str]) -> str`: Compute bounded SHA-256 fingerprint prefix for an owner credential.
   - `resolve_client_locality(direct_ip: Optional[str], headers: Optional[Mapping[str, str]]) -> tuple[str, bool]`: Resolve effective client IP and whether the request is genuinely direct localhost.
   - `is_localhost_url(url: Optional[str]) -> bool`: Return True only when URL explicitly targets loopback host.
   - `verify_owner_credential(candidate_token: Optional[str]) -> OwnerAuthResult`: Fail-closed binary owner auth: API key, mkd_* device token, or local boot token.
+  - `async verify_owner_credential_async(candidate_token: Optional[str]) -> OwnerAuthResult`: Async variant of binary owner auth supporting DB-backed `mkd_*` device verification.
   - `get_ws_ticket_manager() -> WsTicketManager`
 
 #### `log_redactor.py` - *Log Redaction Utility (H7).*
@@ -13719,6 +13721,8 @@
 - **Top-Level Functions**:
   - `async reconcile_missing_terminal_order(reconciler: Any, session: Any, store: Any, ...) -> None`: Handle Case 3: DB order not present in terminal pending orders or open positions.
   - `async reconcile_positions(reconciler: Any, session: Any, terminal_positions: List[dict]) -> dict`: Reconcile open positions in DB against active terminal positions.
+  - `detect_foreign_node_tag(reconciler: Any, item: Mapping[str, Any]) -> Optional[str]`: Return offending 4-hex node tag when a matching-magic broker item belongs to another node.
+  - `async handle_foreign_node_detected(reconciler: Any, session: Any, store: Any) -> None`: Trigger fail-closed execution halt, activity log, EventBus, and critical alert for foreign-node fills.
   - `async reconcile_once(reconciler: Any, session: Optional[Any]) -> dict`: Execute one full reconciliation cycle across orders and positions.
 
 #### `_sandbox_security.py` - *Hardened AST security checks for synthesized and user-authored Lab strategies.*
@@ -21175,7 +21179,7 @@
 #### `middleware.py` - *Dashboard API Authentication Middleware & Static Frontend Mount Helpers.*
 - **Path**: [`src/monika/interfaces/dashboard/middleware.py`](src/monika/interfaces/dashboard/middleware.py)
 - **Top-Level Functions**:
-  - `async verify_api_key_request(request: Request, call_next: Callable[[Request], Any]) -> Any`: Enforce IP allowlist, binary single-owner auth, and CSRF guards.
+  - `async verify_api_key_request(request: Request, call_next: Callable[[Request], Any]) -> Any`: Enforce IP allowlist, binary single-owner / mkd_* device auth, 409 node guard, and CSRF.
   - `resolve_frontend_dist(base_file: Path) -> Path`: Resolve frontend dist path favoring root monorepo frontend/dist.
   - `mount_frontend_spa(app: FastAPI, frontend_dist: Path) -> None`: Mount static React build with strict SPA path-traversal containment.
 
@@ -21652,12 +21656,20 @@
 #### `common.py` - *WebSocket Shared Auth, Bounded Coalescing Buffer, Ticket Issuance & Conversation Session Routes.*
 - **Path**: [`src/monika/interfaces/dashboard/routes/ws/common.py`](src/monika/interfaces/dashboard/routes/ws/common.py)
 - **Classes**:
+  - `class DashboardDeviceWsSessionAdapter`: Adapter implementing `DeviceWsSessionPort` for immediate 4-channel WS revocation.
+    - `async close_device_sockets(device_id: str) -> int`
+    - `count_device_sockets(device_id: str) -> int`
   - `class TokenCoalescingBuffer`: 30 FPS (~33ms flush interval) bounded token coalescing stream buffer.
     - `__init__(websocket: WebSocket, flush_interval: float, max_buffer_chars: int, ...) -> None`
     - `async push(token: str) -> None`
     - `async flush(final: bool) -> None`
     - `async stream_text(text: str) -> None` - *Streams text smoothly through the coalescing buffer at ~30 FPS.*
 - **Top-Level Functions**:
+  - `register_device_ws(device_id: Optional[str], websocket: WebSocket) -> None`: Register an authenticated WebSocket under its `device_id` for instant revocation.
+  - `unregister_device_ws(websocket: WebSocket, device_id: Optional[str]) -> None`: Remove a disconnected WebSocket from the active per-device registry.
+  - `get_active_ws_count_for_device(device_id: str) -> int`: Return number of open WebSocket channels linked to `device_id`.
+  - `async close_all_ws_for_device(device_id: str) -> int`: Close all open WebSocket channels for `device_id` in parallel (<100ms) on revocation.
+  - `async verify_ws_owner_credential(candidate_token: str) -> OwnerAuthResult`: Verify WebSocket token (`DASHBOARD_API_KEY`, `mkd_*` device token, or local boot token).
   - `attach_ws_security_state(websocket: WebSocket) -> None`: Bind principal fingerprint and optional device_id onto websocket.state (or fallback map).
   - `read_ws_security_state(websocket: WebSocket) -> tuple[str, Optional[str]]`: Read principal fingerprint and optional device_id from websocket.state or fallback store safely.
   - `is_origin_allowed(websocket: WebSocket, is_localhost: bool) -> bool`

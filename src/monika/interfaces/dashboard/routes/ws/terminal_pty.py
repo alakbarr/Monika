@@ -17,9 +17,14 @@ from monika.core.security.http_auth import (
     LOCAL_SESSION_COOKIE_NAME,
     get_ws_ticket_manager,
     resolve_client_locality,
-    verify_owner_credential,
 )
-from monika.interfaces.dashboard.routes.ws.common import is_origin_allowed, router
+from monika.interfaces.dashboard.routes.ws.common import (
+    is_origin_allowed,
+    register_device_ws,
+    router,
+    unregister_device_ws,
+    verify_ws_owner_credential,
+)
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.WebSocket.PtyBridge")
 _active_pty_sockets: dict[WebSocket, str] = {}
@@ -60,36 +65,41 @@ async def websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str]
     ticket_mgr = get_ws_ticket_manager()
     authenticated = False
     pty_fp = ""
+    device_id: Optional[str] = None
 
     ticket_param = websocket.query_params.get("ticket")
     if ticket_param:
         ticket_payload = ticket_mgr.validate_and_consume(ticket_param)
         if ticket_payload:
             pty_fp = ticket_payload.fingerprint or ""
+            device_id = ticket_payload.device_id
             authenticated = True
 
     if not authenticated:
         auth_header = websocket.headers.get("authorization", "")
         bearer_key = auth_header.replace("Bearer ", "").strip() if auth_header.startswith("Bearer ") else ""
         cookie_key = websocket.cookies.get(LOCAL_SESSION_COOKIE_NAME, "").strip() if is_localhost else ""
-        client_key = websocket.headers.get("x-api-key") or bearer_key or cookie_key or ""
+        client_key = (
+            websocket.headers.get("x-device-token")
+            or websocket.headers.get("x-api-key")
+            or bearer_key
+            or cookie_key
+            or ""
+        )
         if not client_key and not ticket_param:
             await websocket.close(code=1008, reason="Forbidden: Terminal shell requires explicit ticket or API key")
             return
-        configured_api_key = os.getenv("DASHBOARD_API_KEY", "").strip() or None
-        auth_res = verify_owner_credential(
-            str(client_key),
-            is_localhost=is_localhost,
-            configured_api_key=configured_api_key,
-        )
+        auth_res = await verify_ws_owner_credential(str(client_key), is_localhost=is_localhost)
         if not auth_res.authenticated:
             await websocket.close(code=1008, reason="Unauthorized: Invalid API key")
             return
         pty_fp = auth_res.fingerprint
+        device_id = auth_res.device_id
         authenticated = True
 
     await websocket.accept()
     _active_pty_sockets[websocket] = pty_fp
+    register_device_ws(device_id, websocket)
     sid = session_id or str(uuid.uuid4())
     manager = get_pty_bridge_manager()
     pty_session = await manager.get_or_create_session(sid)
@@ -168,6 +178,7 @@ async def websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str]
     except Exception as e:
         logger.warning(f"[PtyBridge] WebSocket error: {e}")
     finally:
+        unregister_device_ws(websocket, device_id)
         _active_pty_sockets.pop(websocket, None)
         for task in (recv_task, flush_task):
             if task is not None and not task.done():

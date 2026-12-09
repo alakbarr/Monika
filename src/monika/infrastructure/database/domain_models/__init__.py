@@ -127,6 +127,12 @@ from monika.infrastructure.database.domain_models.trading import (
 )
 from monika.infrastructure.database.domain_models.custom_indicators import CustomIndicator
 from monika.infrastructure.database.domain_models.custom_strategies import CustomStrategy
+from monika.infrastructure.database.domain_models.remote_nodes import (
+    AccountExecutionLease,
+    OnboardingState,
+    PairedDevice,
+    PairingChallenge,
+)
 from monika.infrastructure.database.domain_models.workspace import ChartDrawing
 
 __all__ = [
@@ -239,4 +245,9 @@ __all__ = [
     "ChartDrawing",
     "CustomIndicator",
     "CustomStrategy",
+    # Remote Nodes & Onboarding
+    "AccountExecutionLease",
+    "OnboardingState",
+    "PairedDevice",
+    "PairingChallenge",
 ]
