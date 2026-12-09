@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { RESUME_CHAT_SESSION_EVENT, requestResumeChatSession, useAgentChatWs } from '../useAgentChatWs';
 import { api, ApiError, clearStoredToken, setStoredToken } from '../../lib/api';
+import { NODE_CHANGED_EVENT, nodeRegistry } from '../../lib/nodeRegistry';
 
 class MockChatWebSocket {
   static CONNECTING = 0;
@@ -891,5 +892,75 @@ describe('useAgentChatWs', () => {
     uUFirst();
 
     unmount();
+  });
+
+  it('stays idle when zeroNodeIdle is active, resets & reconnects on NODE_CHANGED_EVENT, and resolves relative download URLs against active node', async () => {
+    nodeRegistry.resetForTests();
+    nodeRegistry.setRemoteOnlyMode(true);
+    vi.spyOn(api, 'createWsTicket').mockResolvedValue({ ticket: 'chat-node-tkt' } as never);
+    setStoredToken('mkd_chat_tok', 'memory');
+
+    const { result, unmount } = renderHook(() => useAgentChatWs());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(MockChatWebSocket.instances).toHaveLength(0);
+
+    // NODE_CHANGED_EVENT while still idle -> remains idle
+    act(() => {
+      window.dispatchEvent(new CustomEvent(NODE_CHANGED_EVENT, { detail: { nodeId: null } }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(MockChatWebSocket.instances).toHaveLength(0);
+
+    // Switch to remote VPS node -> connects & resolves relative https URL against node endpoint
+    nodeRegistry.setRemoteOnlyMode(false);
+    await nodeRegistry.upsertNode(
+      {
+        nodeId: 'nd_chat_vps',
+        label: 'Chat VPS',
+        mode: 'vps',
+        endpoints: ['https://chat-vps.ts.net'],
+        authKind: 'device_token',
+      },
+      'mkd_chat_tok',
+    );
+    await act(async () => {
+      await nodeRegistry.switchActiveNode('nd_chat_vps');
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const activeWs = MockChatWebSocket.instances[MockChatWebSocket.instances.length - 1];
+    expect(activeWs.url).toContain('wss://chat-vps.ts.net/ws/agent-chat');
+
+    act(() => {
+      activeWs.onopen?.();
+      activeWs.onmessage?.({
+        data: JSON.stringify({
+          type: 'file_download',
+          url: '/api/v1/reports/daily.pdf',
+          filename: 'daily.pdf',
+        }),
+      });
+    });
+    expect(result.current.messages.some((m) => m.file_download?.url === 'https://chat-vps.ts.net/api/v1/reports/daily.pdf')).toBe(true);
+
+    // Node without endpoints falls back to endpoints[0] / window.location.origin cleanly
+    await nodeRegistry.upsertNode({
+      nodeId: 'nd_chat_empty',
+      label: 'EmptyEP',
+      mode: 'local',
+      endpoints: [],
+      authKind: 'local_dpapi',
+    });
+    await act(async () => {
+      await nodeRegistry.switchActiveNode('nd_chat_empty');
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current.messages).toEqual([]);
+
+    unmount();
+    nodeRegistry.resetForTests();
   });
 });

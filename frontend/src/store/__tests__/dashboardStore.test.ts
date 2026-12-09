@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../lib/api';
 import { CHART_PRESETS, DEFAULT_CHART_WORKSPACE_CONFIG } from '../../lib/chartWorkspaceHelpers';
+import { nodeRegistry } from '../../lib/nodeRegistry';
 import { useDashboardStore } from '../dashboardStore';
 import type { ChartPresetId } from '../../types/ui';
 
@@ -669,5 +670,194 @@ describe('dashboardStore', () => {
       preferences: { indicators: [] },
     });
     expect(useDashboardStore.getState().applyUiBridgeCommand({ action: 'get_ui_state' }).state.indicators).toEqual([]);
+  });
+
+  it('handles zeroNodeIdle, resetForNodeSwitch (with pending tick timer), and switchGeneration stale-response guards', async () => {
+    vi.useFakeTimers();
+    nodeRegistry.resetForTests();
+    await nodeRegistry.upsertNode({
+      nodeId: 'nd_a',
+      label: 'Node A',
+      mode: 'local',
+      endpoints: ['http://127.0.0.1:8000'],
+      authKind: 'local_dpapi',
+    });
+    await nodeRegistry.upsertNode({
+      nodeId: 'nd_b',
+      label: 'Node B',
+      mode: 'vps',
+      endpoints: ['https://vps.ts.net'],
+      authKind: 'device_token',
+    });
+
+    // 1. resetForNodeSwitch cancels queued RAF/timer tick and wipes state to UNVERIFIED
+    vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(77);
+    const cancelRafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    useDashboardStore.setState({
+      overview: { equity: 12000 } as never,
+      positions: [{ id: 1, symbol: 'EURUSD' }] as never,
+      isAuthenticated: true,
+    });
+    useDashboardStore.getState().updateTickPrice({ symbol: 'EURUSD', bid: 1.09, ask: 1.091 });
+    useDashboardStore.getState().resetForNodeSwitch();
+    expect(cancelRafSpy).toHaveBeenCalledWith(77);
+    expect(useDashboardStore.getState().overview).toBeNull();
+    expect(useDashboardStore.getState().positions).toEqual([]);
+    expect(useDashboardStore.getState().isAuthenticated).toBe(false);
+
+    // 2. Stale switchGeneration guards across fetchAuthStatus, fetchQuick, fetchAll, chart, brief, uiPrefs
+    let resolveAuth1!: (v: unknown) => void;
+    let resolveAuth2!: (v: unknown) => void;
+    let rejectAuthErr!: (e: unknown) => void;
+    const authSpy = vi.spyOn(api, 'authStatus');
+
+    // 2a. Switch during initial authStatus()
+    authSpy.mockImplementationOnce(() => new Promise((r) => { resolveAuth1 = r; }) as never);
+    const pAuth1 = useDashboardStore.getState().fetchAuthStatus();
+    await nodeRegistry.switchActiveNode('nd_b');
+    resolveAuth1({ authenticated: true, is_localhost: false, auth_required: false, auth_mode: 'device_token' });
+    await pAuth1;
+    expect(useDashboardStore.getState().isAuthenticated).toBe(false);
+
+    // 2b. Switch during ensureLocalSession() & second authStatus()
+    authSpy.mockResolvedValueOnce({ authenticated: false, is_localhost: true, auth_required: false, auth_mode: 'none' } as never);
+    let resolveSess!: (v: boolean) => void;
+    const sessSpy = vi.spyOn(api, 'ensureLocalSession').mockImplementationOnce(() => new Promise((r) => { resolveSess = r; }));
+    const pAuth2 = useDashboardStore.getState().fetchAuthStatus();
+    await Promise.resolve();
+    await nodeRegistry.switchActiveNode('nd_a');
+    resolveSess(true);
+    await pAuth2;
+
+    authSpy.mockReset();
+    authSpy
+      .mockResolvedValueOnce({ authenticated: false, is_localhost: true, auth_required: false, auth_mode: 'none' } as never)
+      .mockImplementationOnce(() => new Promise((r) => { resolveAuth2 = r; }) as never);
+    sessSpy.mockResolvedValueOnce(true);
+    const pAuth3 = useDashboardStore.getState().fetchAuthStatus();
+    await Promise.resolve();
+    await Promise.resolve();
+    await nodeRegistry.switchActiveNode('nd_b');
+    resolveAuth2({ authenticated: true, is_localhost: true, auth_required: false, auth_mode: 'local_session' });
+    await pAuth3;
+    expect(useDashboardStore.getState().isAuthenticated).toBe(false);
+
+    // 2c. Switch before authStatus catch settles
+    authSpy.mockReset();
+    authSpy.mockImplementationOnce(() => new Promise((_, rej) => { rejectAuthErr = rej; }) as never);
+    const pAuthErr = useDashboardStore.getState().fetchAuthStatus();
+    await nodeRegistry.switchActiveNode('nd_a');
+    rejectAuthErr(new Error('stale auth fail'));
+    await pAuthErr;
+    expect(useDashboardStore.getState().authRequired).toBe(false);
+
+    // 2d. Stale fetchQuick (normal settle & outer catch)
+    let resolveQuickOv!: (v: unknown) => void;
+    const ovSpy = vi.spyOn(api, 'overview').mockImplementationOnce(() => new Promise((r) => { resolveQuickOv = r; }) as never);
+    vi.spyOn(api, 'positions').mockResolvedValue([]);
+    vi.spyOn(api, 'activity').mockResolvedValue([]);
+    vi.spyOn(api, 'health').mockResolvedValue({ status: 'ok' } as never);
+    const pQuick1 = useDashboardStore.getState().fetchQuick();
+    await nodeRegistry.switchActiveNode('nd_b');
+    resolveQuickOv({ equity: 99999 });
+    await pQuick1;
+    expect(useDashboardStore.getState().overview).toBeNull();
+
+    const allSettledSpy = vi.spyOn(Promise, 'allSettled').mockImplementationOnce(
+      () =>
+        new Promise((_, rej) => {
+          void nodeRegistry.switchActiveNode('nd_a').then(() => rej(new Error('stale quick err')));
+        }) as never,
+    );
+    await useDashboardStore.getState().fetchQuick();
+    expect(useDashboardStore.getState().error).toBeNull();
+    allSettledSpy.mockRestore();
+
+    // 2e. Stale fetchAll (after fetchAuthStatus, after critical batch, after secondary batch, and outer catch)
+    let resolveFetchAllAuth!: (v: unknown) => void;
+    authSpy.mockImplementationOnce(() => new Promise((r) => { resolveFetchAllAuth = r; }) as never);
+    const pAll1 = useDashboardStore.getState().fetchAll();
+    await nodeRegistry.switchActiveNode('nd_b');
+    resolveFetchAllAuth({ authenticated: true, is_localhost: false, auth_required: false, auth_mode: 'device_token' });
+    await pAll1;
+    expect(useDashboardStore.getState().overview).toBeNull();
+
+    authSpy.mockResolvedValue({ authenticated: true, is_localhost: true, auth_required: false, auth_mode: 'local_session' } as never);
+    let resolveCritOv!: (v: unknown) => void;
+    let markCritStarted!: () => void;
+    const critStarted = new Promise<void>((res) => { markCritStarted = res; });
+    ovSpy.mockImplementationOnce(() => new Promise((r) => { resolveCritOv = r; markCritStarted(); }) as never);
+    const pAll2 = useDashboardStore.getState().fetchAll();
+    await critStarted;
+    await nodeRegistry.switchActiveNode('nd_a');
+    resolveCritOv({ equity: 88888 });
+    await pAll2;
+    expect(useDashboardStore.getState().overview).toBeNull();
+
+    // Secondary batch stale check & outer catch stale check
+    ovSpy.mockResolvedValue({ equity: 11111 } as never);
+    vi.spyOn(api, 'risk').mockResolvedValue({ trading_paused: false } as never);
+    let resolveBrief!: (v: unknown) => void;
+    let markBriefStarted!: () => void;
+    const briefStarted = new Promise<void>((res) => { markBriefStarted = res; });
+    vi.spyOn(api, 'brief').mockImplementationOnce(() => new Promise((r) => { resolveBrief = r; markBriefStarted(); }) as never);
+    vi.spyOn(api, 'analysis').mockResolvedValue([]);
+    vi.spyOn(api, 'paperTrading').mockResolvedValue({} as never);
+    vi.spyOn(api, 'factorAnalysis').mockResolvedValue({} as never);
+    vi.spyOn(api, 'edgeMetrics').mockResolvedValue({} as never);
+    vi.spyOn(api, 'vix').mockResolvedValue([]);
+    vi.spyOn(api, 'llmQuota').mockResolvedValue({} as never);
+    vi.spyOn(api, 'antigravityProfiles').mockResolvedValue({} as never);
+    vi.spyOn(api, 'decisionDistribution').mockResolvedValue({} as never);
+    vi.spyOn(api, 'analysisQuality').mockResolvedValue({} as never);
+    vi.spyOn(api, 'getChartConfig').mockImplementationOnce(
+      () =>
+        new Promise((res) => {
+          setTimeout(() => res({ global: DEFAULT_CHART_WORKSPACE_CONFIG, symbols: {} } as never), 10);
+        }),
+    );
+    vi.spyOn(api, 'briefHistory').mockImplementationOnce(
+      () =>
+        new Promise((res) => {
+          setTimeout(() => res({ items: [{ summary: 'stale' }] } as never), 10);
+        }),
+    );
+    vi.spyOn(api, 'getUiPreferences').mockImplementationOnce(
+      () =>
+        new Promise((res) => {
+          setTimeout(() => res({ preferences: { updated_at: '2026-12-09T00:00:00Z', theme: 'dark' } } as never), 10);
+        }),
+    );
+
+    const pAll3 = useDashboardStore.getState().fetchAll();
+    await briefStarted;
+    await nodeRegistry.switchActiveNode('nd_b');
+    resolveBrief({ brief: { summary: 'stale brief' } });
+    await vi.advanceTimersByTimeAsync(20);
+    await pAll3;
+    expect(useDashboardStore.getState().brief).toBeNull();
+    expect(useDashboardStore.getState().briefHistory).toEqual([]);
+
+    // fetchAll outer catch when generation already changed
+    const fetchAuthFailSpy = vi
+      .spyOn(useDashboardStore.getState(), 'fetchAuthStatus')
+      .mockImplementationOnce(async () => {
+        await nodeRegistry.switchActiveNode('nd_a');
+        throw new Error('stale fetchAll outer boom');
+      });
+    await useDashboardStore.getState().fetchAll();
+    expect(useDashboardStore.getState().error).toBeNull();
+    fetchAuthFailSpy.mockRestore();
+
+    // 3. zeroNodeIdle skips fetchAuthStatus, fetchQuick, fetchAll cleanly
+    await nodeRegistry.removeNode('nd_a');
+    await nodeRegistry.removeNode('nd_b');
+    nodeRegistry.setRemoteOnlyMode(true);
+    await useDashboardStore.getState().fetchAuthStatus();
+    await useDashboardStore.getState().fetchQuick();
+    await useDashboardStore.getState().fetchAll();
+    expect(useDashboardStore.getState().loading).toBe(false);
+
+    nodeRegistry.resetForTests();
   });
 });

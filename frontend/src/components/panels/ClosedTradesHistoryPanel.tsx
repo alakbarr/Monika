@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { EmptyState } from '../ui/EmptyState';
 import { DecisionDossierModal } from './DecisionDossierModal';
 import { api } from '../../lib/api';
+import { getNativeBridge } from '../../lib/nativeBridge';
 import { fmt } from '../../lib/formatters';
 import { humanizeSlug } from '../../lib/editorialFormatters';
 import type { TradeHistoryItem } from '../../types/openapi';
@@ -10,13 +11,7 @@ import { ChevronLeft, ChevronRight, Download, FileText, RefreshCw } from 'lucide
 const PAGE_SIZE = 25;
 
 function triggerCsvDownload(csvContent: string, filename: string): void {
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  URL.revokeObjectURL(url);
+  void getNativeBridge().saveOrShareFile(filename, 'text/csv;charset=utf-8;', csvContent);
 }
 
 const getExitReasonMeta = (reason?: string | null): { label: string; tone: string } | null => {

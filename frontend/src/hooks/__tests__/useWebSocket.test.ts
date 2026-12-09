@@ -3,6 +3,7 @@ import { renderHook } from '@testing-library/react';
 import { useWebSocket } from '../useWebSocket';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { api, ApiError, clearStoredToken, setStoredToken } from '../../lib/api';
+import { NODE_CHANGED_EVENT, nodeRegistry } from '../../lib/nodeRegistry';
 
 class MockWebSocket {
   static CONNECTING = 0;
@@ -425,5 +426,49 @@ describe('useWebSocket', () => {
     expect(MockWebSocket.instances).toHaveLength(0);
     expect(ticketSpy).toHaveBeenCalledTimes(1);
     unmount4();
+  });
+
+  it('stays idle when zeroNodeIdle is active and reconnects to new node URL on NODE_CHANGED_EVENT', async () => {
+    nodeRegistry.resetForTests();
+    nodeRegistry.setRemoteOnlyMode(true);
+    const ticketSpy = vi.spyOn(api, 'createWsTicket').mockResolvedValue({ ticket: 'node-tkt-1' } as never);
+    setStoredToken('mkd_node_tok', 'memory');
+
+    const { unmount } = renderHook(() => useWebSocket());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(MockWebSocket.instances).toHaveLength(0);
+    expect(setWsConnectedMock).toHaveBeenCalledWith(false);
+
+    // Emit NODE_CHANGED_EVENT while still idle -> stays disconnected
+    window.dispatchEvent(new CustomEvent(NODE_CHANGED_EVENT, { detail: { nodeId: null } }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(MockWebSocket.instances).toHaveLength(0);
+
+    // Register node & switch -> connects to new node WS endpoint
+    nodeRegistry.setRemoteOnlyMode(false);
+    await nodeRegistry.upsertNode(
+      {
+        nodeId: 'nd_vps_ws',
+        label: 'VPS',
+        mode: 'vps',
+        endpoints: ['https://vps-ws.ts.net'],
+        authKind: 'device_token',
+      },
+      'mkd_node_tok',
+    );
+    await nodeRegistry.switchActiveNode('nd_vps_ws');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ticketSpy).toHaveBeenCalled();
+    expect(MockWebSocket.instances.length).toBeGreaterThanOrEqual(1);
+    const activeWs = MockWebSocket.instances[MockWebSocket.instances.length - 1];
+    expect(activeWs.url).toContain('wss://vps-ws.ts.net/ws/live-feed');
+    activeWs.onopen?.();
+
+    // Switching again clears active pingTimer cleanly
+    window.dispatchEvent(new CustomEvent(NODE_CHANGED_EVENT, { detail: { nodeId: 'nd_vps_ws' } }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    unmount();
+    nodeRegistry.resetForTests();
   });
 });

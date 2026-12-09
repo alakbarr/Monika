@@ -5,6 +5,7 @@ import { BacktestPanel } from '../panels/BacktestPanel';
 import { TerminalPanel } from '../panels/TerminalPanel';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { api } from '../../lib/api';
+import { NODE_CHANGED_EVENT, nodeRegistry } from '../../lib/nodeRegistry';
 
 const terminalMocks = vi.hoisted(() => ({
   onDataCb: null as ((data: string) => void) | null,
@@ -552,6 +553,17 @@ describe('SignalsTriggersPanel, BacktestPanel, and TerminalPanel full coverage',
         wsReconn.onerror?.();
       });
       expect(MockTermWs.instances[1].close).not.toHaveBeenCalled();
+
+      // NODE_CHANGED_EVENT triggers reconnect, and zeroNodeIdle skips WS connection
+      nodeRegistry.setRemoteOnlyMode(true);
+      const { unmount: unmountIdle } = render(<TerminalPanel />);
+      await act(async () => {
+        window.dispatchEvent(new CustomEvent(NODE_CHANGED_EVENT, { detail: { nodeId: null } }));
+        await Promise.resolve();
+      });
+      expect(screen.getByText('DISCONNECTED')).toBeInTheDocument();
+      unmountIdle();
+      nodeRegistry.resetForTests();
     } finally {
       Object.defineProperty(window, 'location', { configurable: true, value: origLoc });
     }

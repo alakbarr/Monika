@@ -1,25 +1,43 @@
 import { useEffect, useRef } from 'react';
 import { useDashboardStore } from '../store/dashboardStore';
+import { NODE_CHANGED_EVENT, nodeRegistry, useNodeRegistry } from '../lib/nodeRegistry';
 
 export const usePolling = (
   quickInterval = 5_000,   // 5s for live data
   fullInterval = 60_000,   // 60s for all data
 ) => {
   const { fetchQuick, fetchAll, wsConnected } = useDashboardStore();
+  const { zeroNodeIdle } = useNodeRegistry();
   const mounted = useRef(false);
   const isFetchingQuick = useRef(false);
   const isFetchingFull = useRef(false);
 
-  // Initial load
+  // Initial load once active node exists (idle 0-node skips all network calls)
   useEffect(() => {
+    if (zeroNodeIdle) {
+      mounted.current = false;
+      return;
+    }
     if (!mounted.current) {
       mounted.current = true;
-      fetchAll();
+      void fetchAll();
     }
+  }, [fetchAll, zeroNodeIdle]);
+
+  // Refetch on atomic node switch
+  useEffect(() => {
+    const handleNodeChanged = () => {
+      if (!nodeRegistry.isZeroNodeIdle()) {
+        void fetchAll();
+      }
+    };
+    window.addEventListener(NODE_CHANGED_EVENT, handleNodeChanged);
+    return () => window.removeEventListener(NODE_CHANGED_EVENT, handleNodeChanged);
   }, [fetchAll]);
 
   // Full refresh (every fullInterval, e.g. 60s)
   useEffect(() => {
+    if (zeroNodeIdle) return;
     let timer: ReturnType<typeof setTimeout>;
     let active = true;
 
@@ -46,10 +64,11 @@ export const usePolling = (
       active = false;
       clearTimeout(timer);
     };
-  }, [fetchAll, fullInterval]);
+  }, [fetchAll, fullInterval, zeroNodeIdle]);
 
   // Quick refresh (drops to 30s heartbeat when WS connected, 5s when disconnected)
   useEffect(() => {
+    if (zeroNodeIdle) return;
     let timer: ReturnType<typeof setTimeout>;
     let active = true;
 
@@ -78,5 +97,5 @@ export const usePolling = (
       active = false;
       clearTimeout(timer);
     };
-  }, [fetchQuick, quickInterval, wsConnected]);
+  }, [fetchQuick, quickInterval, wsConnected, zeroNodeIdle]);
 };

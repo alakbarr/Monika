@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { api } from '../../lib/api';
+import { getNativeBridge } from '../../lib/nativeBridge';
 import type {
   CycleTraceSummaryResponse,
   GraphNodeItem as GraphNode,
@@ -201,7 +202,7 @@ export const GraphVisualizerPanel: React.FC = () => {
   };
 
   const handleCopyPayload = () => {
-    navigator.clipboard.writeText(JSON.stringify(selectedNode!.output_payload, null, 2));
+    void getNativeBridge().copyToClipboard(JSON.stringify(selectedNode!.output_payload, null, 2));
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };

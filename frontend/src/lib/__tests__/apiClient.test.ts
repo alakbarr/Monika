@@ -14,23 +14,32 @@ import {
   getHeaders,
   getStoredToken,
   isAuthStatusError,
+  requestNodeDirect,
   setStoredToken,
   setTokenStorageType,
   type TokenStorageType,
 } from '../apiClient';
+import { createWebAdapter, resetNativeBridge, setNativeBridge } from '../nativeBridge';
+import { NODE_MISMATCH_EVENT, nodeRegistry } from '../nodeRegistry';
 
 describe('apiClient token storage and HTTP helpers', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    localStorage.clear();
+    sessionStorage.clear();
+    resetNativeBridge();
+    nodeRegistry.resetForTests();
     setTokenStorageType('session');
     clearStoredToken();
-    sessionStorage.clear();
-    localStorage.clear();
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    localStorage.clear();
+    sessionStorage.clear();
+    resetNativeBridge();
+    nodeRegistry.resetForTests();
     setTokenStorageType('session');
     clearStoredToken();
   });
@@ -129,6 +138,7 @@ describe('apiClient token storage and HTTP helpers', () => {
     expect(fetchMock).toHaveBeenNthCalledWith(1, '/api/v1/health', {
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
+      signal: expect.any(AbortSignal),
     });
 
     await expect(apiGet('/overview')).rejects.toThrow('API /overview: 401');
@@ -301,5 +311,161 @@ describe('apiClient token storage and HTTP helpers', () => {
     await expect(apiPostForm('/uploads', fd)).rejects.toThrow('Bad file format');
     clearStoredToken();
     await expect(apiPostForm('/uploads', fd)).rejects.toThrow('API POST /uploads: 401');
+  });
+
+  it('supports multi-node X-Device-Token, X-Monika-Target-Node-Id, 409 mismatch, pinnedFetch, and requestNodeDirect', async () => {
+    const pinnedFetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ status: 'ok' }),
+    });
+    setNativeBridge({
+      ...createWebAdapter(),
+      getPlatform: () => 'tauri-windows',
+      pinnedFetch: pinnedFetchMock,
+    });
+
+    await nodeRegistry.upsertNode(
+      {
+        nodeId: 'nd_vps1',
+        label: 'VPS',
+        mode: 'vps',
+        endpoints: ['https://vps1.ts.net'],
+        certPinSha256: 'pin-vps1',
+        authKind: 'device_token',
+      },
+      'mkd_remote_123',
+    );
+    expect(getStoredToken()).toBe('mkd_remote_123');
+    setStoredToken('mkd_updated_456');
+    expect(getHeaders({ isMutation: true, endpoint: 'orders' })).toEqual({
+      'Content-Type': 'application/json',
+      'X-Device-Token': 'mkd_updated_456',
+      'X-Monika-Target-Node-Id': 'nd_vps1',
+    });
+    expect(getHeaders({ isMutation: true, endpoint: '/remote/pair/exchange' })).not.toHaveProperty(
+      'X-Monika-Target-Node-Id',
+    );
+    expect(getHeaders({ isMutation: true })).toHaveProperty('X-Monika-Target-Node-Id', 'nd_vps1');
+
+    // device_token authKind even with non-mkd_ token routes via X-Device-Token
+    setStoredToken('non-prefix-dev-tok');
+    expect(getHeaders()).toHaveProperty('X-Device-Token', 'non-prefix-dev-tok');
+
+    await expect(apiGet('overview')).resolves.toEqual({ status: 'ok' });
+    expect(pinnedFetchMock).toHaveBeenCalledWith(
+      'https://vps1.ts.net/api/v1/overview',
+      expect.objectContaining({
+        credentials: 'omit',
+        certPinSha256: 'pin-vps1',
+      }),
+    );
+
+    // 409 Target node mismatch event on apiRequest & apiPostForm
+    const mismatchEvents: string[] = [];
+    const onMismatch = (ev: Event) => {
+      mismatchEvents.push((ev as CustomEvent<{ detail: string }>).detail.detail);
+    };
+    window.addEventListener(NODE_MISMATCH_EVENT, onMismatch);
+    pinnedFetchMock
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 409,
+        json: async () => ({ detail: "Target node mismatch: request targeted 'nd_vps1', active node is 'nd_other'." }),
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 409,
+        json: async () => ({ detail: "Target node mismatch: upload wrong node" }),
+      });
+
+    await expect(apiPost('/actions/pause', {})).rejects.toThrow(/Target node mismatch/);
+    const fd = new FormData();
+    await expect(apiPostForm('/uploads', fd)).rejects.toThrow(/Target node mismatch/);
+    expect(mismatchEvents).toHaveLength(2);
+    window.removeEventListener(NODE_MISMATCH_EVENT, onMismatch);
+
+    // clearStoredToken on active node clears node token cleanly
+    clearStoredToken();
+    expect(getStoredToken()).toBe('');
+
+    // ensureLocalSessionToken skips VPS / zero-node-idle and attaches signal on local multi-node with pin
+    await expect(ensureLocalSessionToken()).resolves.toBe(false);
+    await nodeRegistry.removeNode('nd_vps1');
+    expect(await ensureLocalSessionToken()).toBe(false); // zeroNodeIdle on tauri-windows
+
+    await nodeRegistry.upsertNode({
+      nodeId: 'nd_local_pin',
+      label: 'LocalPinned',
+      mode: 'local',
+      endpoints: ['https://127.0.0.1:8443'],
+      certPinSha256: 'pin-local',
+      authKind: 'local_dpapi',
+    });
+    pinnedFetchMock.mockResolvedValueOnce({ ok: true });
+    await expect(ensureLocalSessionToken()).resolves.toBe(true);
+    expect(pinnedFetchMock).toHaveBeenLastCalledWith(
+      'https://127.0.0.1:8443/api/v1/auth/local-session',
+      expect.objectContaining({
+        method: 'POST',
+        signal: expect.any(AbortSignal),
+        certPinSha256: 'pin-local',
+      }),
+    );
+
+    // ensureLocalSessionToken without pin uses standard fetch with signal when nodes.length > 0
+    await nodeRegistry.upsertNode({
+      nodeId: 'nd_local_plain',
+      label: 'LocalPlain',
+      mode: 'local',
+      endpoints: ['http://127.0.0.1:8000'],
+      authKind: 'local_dpapi',
+    });
+    await nodeRegistry.switchActiveNode('nd_local_plain');
+    const plainFetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', plainFetchMock);
+    await expect(ensureLocalSessionToken()).resolves.toBe(true);
+    expect(plainFetchMock).toHaveBeenLastCalledWith(
+      'http://127.0.0.1:8000/api/v1/auth/local-session',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+
+    // requestNodeDirect across GET/POST, tokens, targetNodeId, pinnedFetch & error branches
+    pinnedFetchMock.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ device_id: 'dev_1' }) });
+    await expect(
+      requestNodeDirect('https://vps2.ts.net', 'remote/pair/exchange', {
+        method: 'POST',
+        body: { otp_code: '1234-5678' },
+        token: 'mkd_direct',
+        targetNodeId: 'nd_vps2',
+        certPinSha256: 'pin2',
+      }),
+    ).resolves.toEqual({ device_id: 'dev_1' });
+
+    plainFetchMock
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ ok: true }) })
+      .mockResolvedValueOnce({ ok: false, status: 429, json: async () => ({ detail: 'Locked' }) })
+      .mockResolvedValueOnce({ ok: false, status: 400, json: async () => ({ message: 'Bad body' }) })
+      .mockResolvedValueOnce({ ok: false, status: 500, json: async () => Promise.reject(new Error('bad json')) });
+
+    await expect(
+      requestNodeDirect('http://127.0.0.1:8000', '/remote/config/apply-sync', {
+        method: 'POST',
+        body: { dry_run: true },
+        token: 'owner-api-key',
+        targetNodeId: 'nd_local_plain',
+      }),
+    ).resolves.toEqual({ ok: true });
+    expect(plainFetchMock.mock.calls[1][1].headers).toEqual({
+      'Content-Type': 'application/json',
+      'X-API-Key': 'owner-api-key',
+      'X-Monika-Target-Node-Id': 'nd_local_plain',
+    });
+
+    await expect(requestNodeDirect('http://127.0.0.1:8000', '/remote/node/identity')).rejects.toThrow('Locked');
+    await expect(requestNodeDirect('http://127.0.0.1:8000', '/remote/node/identity')).rejects.toThrow('Bad body');
+    await expect(requestNodeDirect('http://127.0.0.1:8000', '/remote/node/identity')).rejects.toThrow(
+      'API GET /remote/node/identity: 500',
+    );
   });
 });

@@ -1,4 +1,5 @@
-const BASE = '/api/v1';
+import { getNativeBridge } from './nativeBridge';
+import { NODE_MISMATCH_EVENT, nodeRegistry, normalizeNodeEndpoint } from './nodeRegistry';
 
 export type TokenStorageType = 'session' | 'memory';
 
@@ -20,18 +21,44 @@ export function isAuthStatusError(err: unknown): boolean {
   return err instanceof ApiError && (err.status === 401 || err.status === 403);
 }
 
+export interface RequestHeaderOptions {
+  isMutation?: boolean;
+  endpoint?: string;
+  omitContentType?: boolean;
+}
+
+export interface DirectNodeRequestOptions {
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  body?: unknown;
+  token?: string;
+  targetNodeId?: string;
+  certPinSha256?: string;
+  signal?: AbortSignal;
+}
+
 let inMemoryToken: string | null = null;
 let preferredStorage: TokenStorageType = 'session';
 
-function notifyTokenChanged(hasToken: boolean) {
-  window.dispatchEvent(new CustomEvent(AUTH_TOKEN_CHANGED_EVENT, { detail: { hasToken } }));
+function notifyTokenChanged(hasToken: boolean): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(AUTH_TOKEN_CHANGED_EVENT, { detail: { hasToken } }));
+  }
 }
 
-export function setTokenStorageType(type: TokenStorageType) {
+nodeRegistry.registerTokenSyncHandler((nextToken) => {
+  inMemoryToken = nextToken;
+  notifyTokenChanged(Boolean(nextToken));
+});
+
+export function setTokenStorageType(type: TokenStorageType): void {
   preferredStorage = type;
 }
 
 export function getStoredToken(): string {
+  const activeNode = nodeRegistry.getActiveNode();
+  if (activeNode) {
+    return inMemoryToken || nodeRegistry.getCachedNodeToken(activeNode.nodeId) || '';
+  }
   if (typeof window === 'undefined') return inMemoryToken || '';
   if (inMemoryToken) return inMemoryToken;
   try {
@@ -44,8 +71,14 @@ export function getStoredToken(): string {
   return '';
 }
 
-export function setStoredToken(token: string, storageType: TokenStorageType = preferredStorage) {
+export function setStoredToken(token: string, storageType: TokenStorageType = preferredStorage): void {
   inMemoryToken = token;
+  const activeNode = nodeRegistry.getActiveNode();
+  if (activeNode) {
+    void nodeRegistry.setNodeToken(activeNode.nodeId, token);
+    notifyTokenChanged(Boolean(token));
+    return;
+  }
   if (typeof window === 'undefined') return;
   try {
     localStorage.removeItem('dashboard_api_key');
@@ -60,8 +93,14 @@ export function setStoredToken(token: string, storageType: TokenStorageType = pr
   notifyTokenChanged(Boolean(token));
 }
 
-export function clearStoredToken() {
+export function clearStoredToken(): void {
   inMemoryToken = null;
+  const activeNode = nodeRegistry.getActiveNode();
+  if (activeNode) {
+    void nodeRegistry.setNodeToken(activeNode.nodeId, '');
+    notifyTokenChanged(false);
+    return;
+  }
   if (typeof window === 'undefined') return;
   try {
     sessionStorage.removeItem('dashboard_api_key');
@@ -72,28 +111,99 @@ export function clearStoredToken() {
   notifyTokenChanged(false);
 }
 
-export function getHeaders(): HeadersInit {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  const apiKey = getStoredToken();
-  if (apiKey) headers['X-API-Key'] = apiKey;
+function shouldAttachTargetNodeHeader(options?: RequestHeaderOptions): boolean {
+  if (!options?.isMutation) return false;
+  const endpoint = (options.endpoint || '').trim();
+  if (endpoint.startsWith('/auth/') || endpoint === '/remote/pair/exchange') {
+    return false;
+  }
+  return true;
+}
+
+export function getHeaders(options?: RequestHeaderOptions): HeadersInit {
+  const headers: Record<string, string> = {};
+  if (!options?.omitContentType) {
+    headers['Content-Type'] = 'application/json';
+  }
+  const token = getStoredToken();
+  const activeNode = nodeRegistry.getActiveNode();
+  if (token) {
+    if (token.startsWith('mkd_') || activeNode?.authKind === 'device_token') {
+      headers['X-Device-Token'] = token;
+    } else {
+      headers['X-API-Key'] = token;
+    }
+  }
+  if (shouldAttachTargetNodeHeader(options)) {
+    const targetNodeId = nodeRegistry.getActiveNodeId();
+    if (targetNodeId) {
+      headers['X-Monika-Target-Node-Id'] = targetNodeId;
+    }
+  }
   return headers;
 }
 
-function notifyAuthErrorIfNeeded(status: number) {
+function notifyAuthErrorIfNeeded(status: number): void {
   if (status === 401 && typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('dashboard-auth-error', { detail: { status } }));
   }
 }
 
+function notifyNodeMismatchIfNeeded(status: number, detail?: string): void {
+  if (
+    status === 409 &&
+    typeof window !== 'undefined' &&
+    detail &&
+    detail.toLowerCase().includes('target node mismatch')
+  ) {
+    window.dispatchEvent(new CustomEvent(NODE_MISMATCH_EVENT, { detail: { status, detail } }));
+  }
+}
+
+function resolveApiUrl(endpoint: string): string {
+  const base = nodeRegistry.getActiveBaseUrl();
+  const normalizedEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  return `${base}${normalizedEndpoint}`;
+}
+
+function resolveCredentialsMode(url: string): RequestCredentials {
+  return url.startsWith('/') ? 'same-origin' : 'omit';
+}
+
+async function performFetch(url: string, init: RequestInit): Promise<Response> {
+  const activeNode = nodeRegistry.getActiveNode();
+  const bridge = getNativeBridge();
+  const finalInit: RequestInit = {
+    ...init,
+    signal: init.signal ?? nodeRegistry.getActiveAbortSignal(),
+  };
+
+  if (activeNode?.certPinSha256 && bridge.getPlatform() !== 'web') {
+    return bridge.pinnedFetch(url, {
+      ...finalInit,
+      certPinSha256: activeNode.certPinSha256,
+    });
+  }
+  return fetch(url, finalInit);
+}
+
 export async function apiGet<T>(endpoint: string): Promise<T> {
-  const res = await fetch(`${BASE}${endpoint}`, { headers: getHeaders(), credentials: 'same-origin' });
+  const url = resolveApiUrl(endpoint);
+  const res = await performFetch(url, {
+    headers: getHeaders(),
+    credentials: resolveCredentialsMode(url),
+  });
   notifyAuthErrorIfNeeded(res.status);
   if (!res.ok) throw new ApiError(`API ${endpoint}: ${res.status}`, res.status);
   return res.json() as Promise<T>;
 }
 
 export async function apiGetText(endpoint: string): Promise<string> {
-  const res = await fetch(`${BASE}${endpoint}`, { headers: getHeaders(), credentials: 'same-origin' });
+  const url = resolveApiUrl(endpoint);
+  const res = await performFetch(url, {
+    headers: getHeaders(),
+    credentials: resolveCredentialsMode(url),
+  });
   notifyAuthErrorIfNeeded(res.status);
   if (!res.ok) throw new ApiError(`API ${endpoint}: ${res.status}`, res.status);
   return res.text();
@@ -104,18 +214,20 @@ async function apiRequest<T>(
   endpoint: string,
   body?: unknown,
 ): Promise<T> {
+  const url = resolveApiUrl(endpoint);
   const init: RequestInit = {
     method,
-    headers: getHeaders(),
-    credentials: 'same-origin',
+    headers: getHeaders({ isMutation: true, endpoint }),
+    credentials: resolveCredentialsMode(url),
   };
   if (body !== undefined) {
     init.body = JSON.stringify(body);
   }
-  const res = await fetch(`${BASE}${endpoint}`, init);
+  const res = await performFetch(url, init);
   notifyAuthErrorIfNeeded(res.status);
   if (!res.ok) {
     const errData = (await res.json().catch(() => ({}))) as { detail?: string; message?: string } & Record<string, unknown>;
+    notifyNodeMismatchIfNeeded(res.status, errData.detail);
     throw new ApiError(errData.detail || errData.message || `API ${method} ${endpoint}: ${res.status}`, res.status, errData);
   }
   return res.json() as Promise<T>;
@@ -133,18 +245,18 @@ export const apiPatch = <T>(endpoint: string, body?: unknown): Promise<T> =>
 export const apiDel = <T>(endpoint: string): Promise<T> => apiRequest<T>('DELETE', endpoint);
 
 export async function apiPostForm<T>(endpoint: string, formData: FormData): Promise<T> {
-  const headers: Record<string, string> = {};
-  const apiKey = getStoredToken();
-  if (apiKey) headers['X-API-Key'] = apiKey;
-  const res = await fetch(`${BASE}${endpoint}`, {
+  const url = resolveApiUrl(endpoint);
+  const headers = getHeaders({ isMutation: true, endpoint, omitContentType: true });
+  const res = await performFetch(url, {
     method: 'POST',
     headers,
     body: formData,
-    credentials: 'same-origin',
+    credentials: resolveCredentialsMode(url),
   });
   notifyAuthErrorIfNeeded(res.status);
   if (!res.ok) {
     const errData = (await res.json().catch(() => ({}))) as { detail?: string; message?: string };
+    notifyNodeMismatchIfNeeded(res.status, errData.detail);
     throw new ApiError(errData.detail || errData.message || `API POST ${endpoint}: ${res.status}`, res.status);
   }
   return res.json() as Promise<T>;
@@ -152,10 +264,85 @@ export async function apiPostForm<T>(endpoint: string, formData: FormData): Prom
 
 export async function ensureLocalSessionToken(): Promise<boolean> {
   if (getStoredToken()) return true;
+  if (nodeRegistry.isZeroNodeIdle()) return false;
+  const activeNode = nodeRegistry.getActiveNode();
+  if (activeNode && (activeNode.mode === 'vps' || activeNode.authKind === 'device_token')) {
+    return false;
+  }
+
+  const url = resolveApiUrl('/auth/local-session');
+  const init: RequestInit = {
+    method: 'POST',
+    credentials: resolveCredentialsMode(url),
+  };
+  if (nodeRegistry.getNodes().length > 0 || nodeRegistry.getSwitchGeneration() > 0) {
+    init.signal = nodeRegistry.getActiveAbortSignal();
+  }
+
   try {
-    const res = await fetch(`${BASE}/auth/local-session`, { method: 'POST', credentials: 'same-origin' });
+    const res =
+      activeNode?.certPinSha256 && getNativeBridge().getPlatform() !== 'web'
+        ? await getNativeBridge().pinnedFetch(url, {
+            ...init,
+            certPinSha256: activeNode.certPinSha256,
+          })
+        : await fetch(url, init);
     return res.ok;
   } catch {
     return false;
   }
+}
+
+export async function requestNodeDirect<T>(
+  baseUrl: string,
+  endpoint: string,
+  options: DirectNodeRequestOptions = {},
+): Promise<T> {
+  const cleanBase = normalizeNodeEndpoint(baseUrl);
+  const normalizedEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  const url = `${cleanBase}/api/v1${normalizedEndpoint}`;
+  const method = options.method ?? 'GET';
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const token = options.token?.trim();
+  if (token) {
+    if (token.startsWith('mkd_')) {
+      headers['X-Device-Token'] = token;
+    } else {
+      headers['X-API-Key'] = token;
+    }
+  }
+  if (
+    method !== 'GET' &&
+    options.targetNodeId &&
+    !normalizedEndpoint.startsWith('/auth/') &&
+    normalizedEndpoint !== '/remote/pair/exchange'
+  ) {
+    headers['X-Monika-Target-Node-Id'] = options.targetNodeId;
+  }
+
+  const init: RequestInit = {
+    method,
+    headers,
+    credentials: 'omit',
+    signal: options.signal,
+  };
+  if (options.body !== undefined && method !== 'GET') {
+    init.body = JSON.stringify(options.body);
+  }
+
+  const bridge = getNativeBridge();
+  const res =
+    options.certPinSha256 && bridge.getPlatform() !== 'web'
+      ? await bridge.pinnedFetch(url, { ...init, certPinSha256: options.certPinSha256 })
+      : await fetch(url, init);
+
+  if (!res.ok) {
+    const errData = (await res.json().catch(() => ({}))) as { detail?: string; message?: string } & Record<string, unknown>;
+    throw new ApiError(
+      errData.detail || errData.message || `API ${method} ${normalizedEndpoint}: ${res.status}`,
+      res.status,
+      errData,
+    );
+  }
+  return res.json() as Promise<T>;
 }

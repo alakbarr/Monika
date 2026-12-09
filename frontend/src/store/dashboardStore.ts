@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { api } from '../lib/api';
+import { nodeRegistry } from '../lib/nodeRegistry';
 import type {
   HealthStatusResponse,
   OverviewResponse,
@@ -87,6 +88,7 @@ interface DashboardState {
   fetchAll: () => Promise<void>;
   fetchQuick: () => Promise<void>;
   fetchAuthStatus: () => Promise<void>;
+  resetForNodeSwitch: () => void;
   setActiveTab: (tab: string) => void;
   setSelectedSymbol: (symbol: string | null) => void;
   setWsConnected: (connected: boolean) => void;
@@ -160,12 +162,17 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
   },
 
   fetchAuthStatus: async () => {
+    if (nodeRegistry.isZeroNodeIdle()) return;
+    const startGen = nodeRegistry.getSwitchGeneration();
     try {
       let res = await api.authStatus();
+      if (nodeRegistry.getSwitchGeneration() !== startGen) return;
       if (res && !res.authenticated && res.is_localhost && !res.auth_required) {
         const bootstrapped = await api.ensureLocalSession();
+        if (nodeRegistry.getSwitchGeneration() !== startGen) return;
         if (bootstrapped) {
           res = await api.authStatus();
+          if (nodeRegistry.getSwitchGeneration() !== startGen) return;
         }
       }
       if (res) {
@@ -177,6 +184,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
         });
       }
     } catch {
+      if (nodeRegistry.getSwitchGeneration() !== startGen) return;
       set({
         isAuthenticated: false,
         authRequired: true,
@@ -187,6 +195,8 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
   },
 
   fetchQuick: async () => {
+    if (nodeRegistry.isZeroNodeIdle()) return;
+    const startGen = nodeRegistry.getSwitchGeneration();
     try {
       const [overview, positions, activity, health] = await Promise.allSettled([
         api.overview(),
@@ -194,6 +204,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
         api.activity(30),
         api.health(),
       ]);
+      if (nodeRegistry.getSwitchGeneration() !== startGen) return;
       const rejectedCount = [overview, positions, activity, health].filter((r) => r.status === 'rejected').length;
       if (rejectedCount === 4) {
         set({ error: 'Connection lost. Backend unreachable.' });
@@ -208,22 +219,30 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
         });
       }
     } catch {
+      if (nodeRegistry.getSwitchGeneration() !== startGen) return;
       set({ error: 'Connection lost. Retrying...' });
     }
   },
 
   fetchAll: async () => {
+    if (nodeRegistry.isZeroNodeIdle()) {
+      set({ loading: false });
+      return;
+    }
+    const startGen = nodeRegistry.getSwitchGeneration();
     if (get().overview === null) {
       set({ loading: true });
     }
     try {
       await get().fetchAuthStatus();
+      if (nodeRegistry.getSwitchGeneration() !== startGen) return;
       const [overview, positions, riskState, health] = await Promise.allSettled([
         api.overview(),
         api.positions('all'),
         api.risk(),
         api.health(),
       ]);
+      if (nodeRegistry.getSwitchGeneration() !== startGen) return;
 
       const criticalFailures = [overview, positions, health].filter((r) => r.status === 'rejected');
       const errorMessage =
@@ -273,6 +292,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
             decisionDist,
             analysisQuality,
           ]) => {
+            if (nodeRegistry.getSwitchGeneration() !== startGen) return;
             set((state) => ({
               activity: activity.status === 'fulfilled' && Array.isArray(activity.value) ? activity.value : state.activity,
               analyses: analyses.status === 'fulfilled' && Array.isArray(analyses.value) ? analyses.value : state.analyses,
@@ -291,8 +311,48 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
         )
         .catch(() => {});
     } catch {
+      if (nodeRegistry.getSwitchGeneration() !== startGen) return;
       set({ loading: false, error: 'Failed to load dashboard data.' });
     }
+  },
+
+  resetForNodeSwitch: () => {
+    pendingTicks = {};
+    if (tickRafId !== null) {
+      window.cancelAnimationFrame?.(tickRafId);
+      window.clearTimeout?.(tickRafId);
+      tickRafId = null;
+    }
+    set({
+      health: null,
+      overview: null,
+      positions: [],
+      activity: [],
+      analyses: [],
+      paperStats: null,
+      factorAnalysis: null,
+      edgeMetrics: null,
+      vixHistory: [],
+      brief: null,
+      briefHistory: [],
+      briefRefreshing: false,
+      riskState: null,
+      llmQuota: null,
+      antigravityProfiles: null,
+      decisionDist: null,
+      analysisQuality: null,
+      marketQuotes: {},
+      lastTickBySymbol: {},
+      loading: true,
+      error: null,
+      lastRefresh: null,
+      wsConnected: false,
+      isAuthenticated: false,
+      authRequired: false,
+      authMode: 'none',
+      isLocalhost: false,
+      uiPreferencesLoaded: false,
+    });
   },
 
   setActiveTab: (tab) => {
@@ -369,8 +429,10 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
   },
 
   loadChartConfigsFromServer: async () => {
+    const startGen = nodeRegistry.getSwitchGeneration();
     try {
       const res = await api.getChartConfig();
+      if (nodeRegistry.getSwitchGeneration() !== startGen) return;
       if (res && res.global) {
         const globalNorm = normalizeChartWorkspaceConfig(res.global);
         const symbolsNorm: Record<string, ChartWorkspaceConfig> = {};
@@ -392,8 +454,10 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
   },
 
   loadBriefHistory: async (limit = 20) => {
+    const startGen = nodeRegistry.getSwitchGeneration();
     try {
       const res = await api.briefHistory(limit);
+      if (nodeRegistry.getSwitchGeneration() !== startGen) return;
       if (res && Array.isArray(res.items)) {
         set({ briefHistory: res.items });
       }
@@ -509,9 +573,11 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
   },
 
   loadUiPreferencesFromServer: async () => {
+    const startGen = nodeRegistry.getSwitchGeneration();
     try {
       const bootTab = get().activeTab;
       const res = await api.getUiPreferences();
+      if (nodeRegistry.getSwitchGeneration() !== startGen) return;
       if (res?.preferences?.updated_at) {
         const prefs =
           get().activeTab !== bootTab
@@ -524,3 +590,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
     }
   },
 }));
+
+nodeRegistry.registerNodeSwitchResetHandler(() => {
+  useDashboardStore.getState().resetForNodeSwitch();
+});

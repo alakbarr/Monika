@@ -1,5 +1,6 @@
 import { apiDel, apiGet, apiGetText, apiPatch, apiPost, apiPostForm, apiPut, ensureLocalSessionToken } from './apiClient';
 import { coreAndTradingApi } from './apiCore';
+import { onboardingRemoteApi } from './apiOnboardingRemote';
 import type {
   AgentGroupChatRequest,
   AgentGroupChatResponse,
@@ -176,6 +177,7 @@ export function encodeModelPath(modelId: string): string {
 
 export const api = {
   ...coreAndTradingApi,
+  ...onboardingRemoteApi,
   ensureLocalSession: ensureLocalSessionToken,
 
   configSettings: () => apiGet<ConfigSettingsResponse>('/config/settings'),

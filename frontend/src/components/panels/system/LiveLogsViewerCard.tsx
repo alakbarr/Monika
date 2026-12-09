@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Badge } from '../../ui/Badge';
 import { api } from '../../../lib/api';
+import { NODE_CHANGED_EVENT, nodeRegistry } from '../../../lib/nodeRegistry';
 import { useDashboardStore } from '../../../store/dashboardStore';
 import { Terminal } from 'lucide-react';
 
@@ -12,9 +13,20 @@ export const LiveLogsViewerCard: React.FC = () => {
   const [logFile, setLogFile] = useState<string>('monika.log');
   const [logStreamActive, setLogStreamActive] = useState(false);
   const [logError, setLogError] = useState<string | null>(null);
+  const [nodeEpoch, setNodeEpoch] = useState(0);
 
   useEffect(() => {
-    if (!logsOpen || !isAuthenticated) return;
+    const handleNodeChanged = () => {
+      setLogLines([]);
+      setLogError(null);
+      setNodeEpoch((n) => n + 1);
+    };
+    window.addEventListener(NODE_CHANGED_EVENT, handleNodeChanged);
+    return () => window.removeEventListener(NODE_CHANGED_EVENT, handleNodeChanged);
+  }, []);
+
+  useEffect(() => {
+    if (!logsOpen || !isAuthenticated || nodeRegistry.isZeroNodeIdle()) return;
     let active = true;
     api
       .systemLogs(undefined, logLevel, 150)
@@ -31,19 +43,21 @@ export const LiveLogsViewerCard: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [logsOpen, logLevel, isAuthenticated]);
+  }, [logsOpen, logLevel, isAuthenticated, nodeEpoch]);
 
   useEffect(() => {
-    if (!logsOpen || !logStreamActive || !isAuthenticated) return;
+    if (!logsOpen || !logStreamActive || !isAuthenticated || nodeRegistry.isZeroNodeIdle()) return;
     let ws: WebSocket | null = null;
     let cancelled = false;
     api
       .createWsTicket()
       .then((t) => {
         if (cancelled) return;
-        const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const host = window.location.host || '127.0.0.1:8000';
-        ws = new WebSocket(`${proto}//${host}/ws/logs?ticket=${encodeURIComponent(t.ticket)}&level=${encodeURIComponent(logLevel)}`);
+        const wsUrl = nodeRegistry.getActiveWsUrl(
+          '/ws/logs',
+          `ticket=${encodeURIComponent(t.ticket)}&level=${encodeURIComponent(logLevel)}`,
+        );
+        ws = new WebSocket(wsUrl);
         ws.onmessage = (ev) => {
           try {
             const payload = JSON.parse(ev.data);
@@ -63,7 +77,7 @@ export const LiveLogsViewerCard: React.FC = () => {
       cancelled = true;
       if (ws && ws.readyState < WebSocket.CLOSING) ws.close();
     };
-  }, [logsOpen, logStreamActive, logLevel, isAuthenticated]);
+  }, [logsOpen, logStreamActive, logLevel, isAuthenticated, nodeEpoch]);
 
   return (
     <section className="ws-surface">

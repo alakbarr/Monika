@@ -1,6 +1,7 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { useDashboardStore } from '../store/dashboardStore';
 import { AUTH_TOKEN_CHANGED_EVENT } from '../lib/api';
+import { NODE_CHANGED_EVENT, nodeRegistry } from '../lib/nodeRegistry';
 import { cleanupWebSocket, computeWsReconnectDelay, resolveWsConnectPlan } from '../lib/wsAuth';
 
 interface LiveEvent {
@@ -41,6 +42,11 @@ export const useWebSocket = () => {
     ws.current = null;
     isAuthenticatedRef.current = false;
 
+    if (nodeRegistry.isZeroNodeIdle()) {
+      useDashboardStore.getState().setWsConnected(false);
+      return;
+    }
+
     const plan = await resolveWsConnectPlan();
     if (!isMounted.current || gen !== connectGen.current) return;
 
@@ -59,13 +65,11 @@ export const useWebSocket = () => {
       return;
     }
 
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const host = window.location.host;
     const queryParts: string[] = [];
     if (lastSeq.current > 0) queryParts.push(`since_seq=${lastSeq.current}`);
     if (plan.authQueryParam) queryParts.push(plan.authQueryParam);
     const queryString = queryParts.length > 0 ? `?${queryParts.join('&')}` : '';
-    const url = `${protocol}//${host}/ws/live-feed${queryString}`;
+    const url = nodeRegistry.getActiveWsUrl('/ws/live-feed', queryString);
 
     try {
       const socket = new WebSocket(url);
@@ -235,11 +239,28 @@ export const useWebSocket = () => {
       }
     };
 
+    const handleNodeChanged = () => {
+      connectGen.current += 1;
+      clearTimeout(reconnectTimer.current);
+      if (pingTimer.current) clearInterval(pingTimer.current);
+      cleanupWebSocket(ws.current);
+      ws.current = null;
+      isAuthenticatedRef.current = false;
+      lastSeq.current = 0;
+      reconnectAttempts.current = 0;
+      useDashboardStore.getState().setWsConnected(false);
+      if (!nodeRegistry.isZeroNodeIdle()) {
+        void connect();
+      }
+    };
+
     window.addEventListener(AUTH_TOKEN_CHANGED_EVENT, handleAuthTokenChanged);
+    window.addEventListener(NODE_CHANGED_EVENT, handleNodeChanged);
     return () => {
       isMounted.current = false;
       connectGen.current += 1;
       window.removeEventListener(AUTH_TOKEN_CHANGED_EVENT, handleAuthTokenChanged);
+      window.removeEventListener(NODE_CHANGED_EVENT, handleNodeChanged);
       clearTimeout(reconnectTimer.current);
       if (pingTimer.current) clearInterval(pingTimer.current);
       cleanupWebSocket(ws.current);

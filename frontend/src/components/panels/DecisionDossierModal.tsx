@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
+import { getNativeBridge } from '../../lib/nativeBridge';
 import type { DecisionDossierResponse } from '../../types/openapi';
 import { FileText, Download, Check, AlertTriangle, Terminal, X } from 'lucide-react';
 import { DossierStagesView } from './dossier/DossierStagesView';
@@ -107,22 +108,20 @@ Ticket: ${s5.position?.ticket ?? 'N/A'}
 SHA-256 Chain Valid: ${s5.integrity_valid ? 'YES' : 'FAILED'}
 Latest Hash: ${s5.sha256_chain_hash || 'N/A'}
 =======================================`;
-    navigator.clipboard.writeText(receipt).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
-    });
+    getNativeBridge()
+      .copyToClipboard(receipt)
+      .then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2500);
+      });
   };
 
   const handleExportJson = (activeDossier: DecisionDossierResponse) => {
-    const blob = new Blob([JSON.stringify(activeDossier, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `decision-dossier-${activeDossier.symbol}-${activeDossier.analysis_id}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    void getNativeBridge().saveOrShareFile(
+      `decision-dossier-${activeDossier.symbol}-${activeDossier.analysis_id}.json`,
+      'application/json',
+      JSON.stringify(activeDossier, null, 2),
+    );
   };
 
   return (

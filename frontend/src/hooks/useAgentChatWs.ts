@@ -5,6 +5,7 @@
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { AUTH_TOKEN_CHANGED_EVENT, api } from '../lib/api';
+import { NODE_CHANGED_EVENT, nodeRegistry } from '../lib/nodeRegistry';
 import { cleanupWebSocket, computeWsReconnectDelay, resolveWsConnectPlan } from '../lib/wsAuth';
 import { useDashboardStore } from '../store/dashboardStore';
 import type { UploadRefResponse } from '../types/openapi';
@@ -83,6 +84,12 @@ export function useAgentChatWs() {
     socketRef.current = null;
     isAuthenticatedRef.current = false;
 
+    if (nodeRegistry.isZeroNodeIdle()) {
+      setWsConnected(false);
+      setIsProcessing(false);
+      return;
+    }
+
     const plan = await resolveWsConnectPlan();
     if (!isMountedRef.current || gen !== connectGenRef.current) return;
 
@@ -103,14 +110,12 @@ export function useAgentChatWs() {
       return;
     }
 
-    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const host = location.host;
     const queryParts: string[] = [];
     if (lastSeqRef.current > 0) queryParts.push(`since_seq=${lastSeqRef.current}`);
     if (sessionIdRef.current) queryParts.push(`session_id=${encodeURIComponent(sessionIdRef.current)}`);
     if (plan.authQueryParam) queryParts.push(plan.authQueryParam);
     const queryString = queryParts.length > 0 ? `?${queryParts.join('&')}` : '';
-    const url = `${protocol}//${host}/ws/agent-chat${queryString}`;
+    const url = nodeRegistry.getActiveWsUrl('/ws/agent-chat', queryString);
 
     const ws = new WebSocket(url);
 
@@ -291,7 +296,10 @@ export function useAgentChatWs() {
               safeFileUrl = `data:application/octet-stream;base64,${rawData.replace(/\s+/g, '')}`;
             } else if (rawUrl) {
               try {
-                const parsed = new URL(rawUrl, window.location.origin);
+                const activeNode = nodeRegistry.getActiveNode();
+                const originBase =
+                  activeNode?.lastHealthyEndpoint || activeNode?.endpoints[0] || window.location.origin;
+                const parsed = new URL(rawUrl, originBase);
                 if (parsed.protocol === 'https:') {
                   safeFileUrl = parsed.href;
                 }
@@ -531,13 +539,37 @@ export function useAgentChatWs() {
       void connect();
     };
 
+    const handleNodeChanged = () => {
+      connectGenRef.current += 1;
+      clearTimeout(reconnectTimerRef.current);
+      if (pingTimerRef.current) clearInterval(pingTimerRef.current);
+      cleanupWebSocket(socketRef.current);
+      socketRef.current = null;
+      isAuthenticatedRef.current = false;
+      reconnectAttemptsRef.current = 0;
+      lastSeqRef.current = 0;
+      sessionIdRef.current = null;
+      hydratedSessionRef.current = null;
+      setSessionId(null);
+      writeStoredSessionId(null);
+      setWsConnected(false);
+      setIsProcessing(false);
+      setActiveToolEvents([]);
+      setMessages([]);
+      if (!nodeRegistry.isZeroNodeIdle()) {
+        void connect();
+      }
+    };
+
     window.addEventListener(AUTH_TOKEN_CHANGED_EVENT, handleAuthTokenChanged);
     window.addEventListener(RESUME_CHAT_SESSION_EVENT, handleResumeSession);
+    window.addEventListener(NODE_CHANGED_EVENT, handleNodeChanged);
     return () => {
       isMountedRef.current = false;
       connectGenRef.current += 1;
       window.removeEventListener(AUTH_TOKEN_CHANGED_EVENT, handleAuthTokenChanged);
       window.removeEventListener(RESUME_CHAT_SESSION_EVENT, handleResumeSession);
+      window.removeEventListener(NODE_CHANGED_EVENT, handleNodeChanged);
       clearTimeout(reconnectTimerRef.current);
       if (pingTimerRef.current) clearInterval(pingTimerRef.current);
       cleanupWebSocket(socketRef.current);

@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { RotateCw, Trash2, Terminal as TerminalIcon } from 'lucide-react';
 import { api } from '../../lib/api';
+import { NODE_CHANGED_EVENT, nodeRegistry } from '../../lib/nodeRegistry';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { DARK_TERMINAL_THEME, LIGHT_TERMINAL_THEME_ADJUSTED } from '../../theme/tokens';
 
@@ -79,7 +80,12 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
     });
     resizeObserver.observe(container);
 
+    const handleNodeChanged = () => {
+      setReconnectNonce((n) => n + 1);
+    };
+    window.addEventListener(NODE_CHANGED_EVENT, handleNodeChanged);
     return () => {
+      window.removeEventListener(NODE_CHANGED_EVENT, handleNodeChanged);
       resizeObserver.disconnect();
       window.removeEventListener('resize', handleResize);
       fitAddonRef.current = null;
@@ -101,6 +107,10 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
     term.writeln('Authenticating and connecting to terminal socket...\r\n');
 
     const initWs = async () => {
+      if (nodeRegistry.isZeroNodeIdle()) {
+        setSafeState('disconnected');
+        return;
+      }
       let authParam = '';
       try {
         const ticketRes = await api.createWsTicket();
@@ -129,9 +139,7 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
 
       if (isCancelled) return;
 
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const host = window.location.host || '127.0.0.1:8000';
-      const wsUrl = `${protocol}//${host}/ws/terminal${authParam}`;
+      const wsUrl = nodeRegistry.getActiveWsUrl('/ws/terminal', authParam);
 
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;

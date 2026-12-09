@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Check, Copy } from 'lucide-react';
+import { getNativeBridge } from '../../lib/nativeBridge';
 
 interface MarkdownRendererProps {
   content: string;
@@ -23,7 +24,7 @@ const CodeBlock: React.FC<CodeBlockProps> = ({ className, children, ...props }) 
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(textContent);
+      await getNativeBridge().copyToClipboard(textContent);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {

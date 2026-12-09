@@ -14,6 +14,7 @@ import { Mt5SignalsHistoryCard } from '../signals/Mt5SignalsHistoryCard';
 import { OrderAuditTrailCard } from '../signals/OrderAuditTrailCard';
 import { formatLatency, isSignalExpired, parseTriggerCondition } from '../signals/signalConditionParser';
 import { LiveLogsViewerCard } from '../system/LiveLogsViewerCard';
+import { NODE_CHANGED_EVENT, nodeRegistry } from '../../../lib/nodeRegistry';
 import { SsvpHealthCard, SystemQualityCard } from '../system/SystemQualityAndTelemetryCards';
 import { api } from '../../../lib/api';
 import { useDashboardStore } from '../../../store/dashboardStore';
@@ -1053,6 +1054,25 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
       await Promise.resolve();
       await Promise.resolve();
     });
+
+    // NODE_CHANGED_EVENT resets logs & refreshes on new node
+    logsSpy.mockResolvedValueOnce({
+      file: 'node2.log',
+      lines: [{ level: 'INFO', line: 'Node 2 active' }],
+    } as never);
+    const { unmount: unmountNodeSwitch } = render(<LiveLogsViewerCard />);
+    fireEvent.click(screen.getByRole('button', { name: 'SHOW LOGS' }));
+    await waitFor(() => expect(screen.getByText(/Node 2 active/)).toBeInTheDocument());
+    logsSpy.mockResolvedValueOnce({
+      file: 'node3.log',
+      lines: [{ level: 'INFO', line: 'Node 3 active' }],
+    } as never);
+    act(() => {
+      window.dispatchEvent(new CustomEvent(NODE_CHANGED_EVENT, { detail: { nodeId: 'nd_3' } }));
+    });
+    await waitFor(() => expect(screen.getByText(/Node 3 active/)).toBeInTheDocument());
+    unmountNodeSwitch();
+    nodeRegistry.resetForTests();
 
     // SystemQualityCard & SsvpHealthCard remaining branches
     const { rerender: rerenderSys } = render(

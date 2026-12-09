@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { usePolling } from '../usePolling';
 import { useDashboardStore } from '../../store/dashboardStore';
+import { NODE_CHANGED_EVENT, nodeRegistry } from '../../lib/nodeRegistry';
 
 describe('usePolling', () => {
   let fetchAllMock: ReturnType<typeof vi.fn>;
@@ -131,5 +132,34 @@ describe('usePolling', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(fetchQuickMock).toHaveBeenCalledTimes(1);
     expect(fetchAllMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('stays completely idle when zeroNodeIdle is true and refetches on NODE_CHANGED_EVENT', async () => {
+    nodeRegistry.resetForTests();
+    nodeRegistry.setRemoteOnlyMode(true);
+
+    const { unmount } = renderHook(() => usePolling(1_000, 2_000));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(fetchAllMock).not.toHaveBeenCalled();
+    expect(fetchQuickMock).not.toHaveBeenCalled();
+
+    // Node change event while still idle does not fetch
+    window.dispatchEvent(new CustomEvent(NODE_CHANGED_EVENT, { detail: { nodeId: null } }));
+    expect(fetchAllMock).not.toHaveBeenCalled();
+
+    // Exits idle on node addition -> fetches immediately and starts intervals
+    await act(async () => {
+      nodeRegistry.setRemoteOnlyMode(false);
+    });
+    expect(fetchAllMock).toHaveBeenCalledTimes(1);
+
+    // Explicit NODE_CHANGED_EVENT when active triggers fetchAll
+    act(() => {
+      window.dispatchEvent(new CustomEvent(NODE_CHANGED_EVENT, { detail: { nodeId: 'nd_1' } }));
+    });
+    expect(fetchAllMock).toHaveBeenCalledTimes(2);
+
+    unmount();
+    nodeRegistry.resetForTests();
   });
 });
