@@ -164,3 +164,5 @@ benchmark_report*.md
 # Tauri v2 Native App Build & Generated Schemas (G49)
 apps/monika-native/src-tauri/target/
 apps/monika-native/src-tauri/gen/
+apps/monika-native/src-tauri/runtime/
+apps/monika-native/src-tauri/tauri.bundle.runtime.json

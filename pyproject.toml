@@ -33,7 +33,6 @@ dependencies = [
     "python-dotenv>=1.0.1",
     "python-dateutil>=2.8.2",
     "psutil>=5.9.0",
-    "redis>=5.0.0",
     "rich>=13.0.0",
     "textual>=0.86.0",
     "prompt-toolkit>=3.0.0",
@@ -44,19 +43,15 @@ dependencies = [
     "opentelemetry-sdk>=1.25.0",
     "concurrent-log-handler>=0.9.25",
     "bottleneck>=1.3.7",
-    "hmmlearn>=0.3.2",
     # LLM & Graph
     "anthropic>=0.30.0",
-    "claude-agent-sdk>=0.2.181",
     "typesafe-sdk>=0.6.0",
     "langgraph>=0.0.25",
     "langgraph-checkpoint-postgres>=2.0.0",
     "langchain-core>=0.1.0",
-    "llmlingua>=0.2.2",
     "openai>=1.14.0",
     # Data Acquisition & Scraping
     "curl_cffi>=0.16.0",
-    "DrissionPage>=4.0.0",
     "playwright>=1.44.0",
     "yfinance>=0.2.40",
     "feedparser>=6.0.0",
@@ -87,6 +82,17 @@ dev = [
     "ruff",
     "pyright==1.1.414",
     "pre-commit>=4.0.0",
+    "claude-agent-sdk>=0.2.181",
+]
+claude = [
+    "claude-agent-sdk>=0.2.181",
+]
+compression = [
+    "llmlingua>=0.2.2",
+]
+addons = [
+    "claude-agent-sdk>=0.2.181",
+    "llmlingua>=0.2.2",
 ]
 timesfm = [
     "torch>=2.14.0",
@@ -114,7 +120,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-monika = ["**/*.md", "**/*.yaml", "**/*.json", "**/*.mq5", "**/*.mako", "**/*.so", "**/*.dll", "**/*.dylib"]
+monika = ["**/*.md", "**/*.yaml", "**/*.json", "**/*.mq5", "**/*.ex5", "**/*.mako", "**/*.so", "**/*.dll", "**/*.dylib"]
 
 [project.scripts]
 monika = "monika.interfaces.cli.main:main"
@@ -132,6 +138,7 @@ exclude = [
     "dist",
     "apps/monika-native/src-tauri/target",
     "apps/monika-native/src-tauri/gen",
+    "apps/monika-native/src-tauri/runtime",
 ]
 
 [tool.ruff.lint]

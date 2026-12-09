@@ -4251,6 +4251,8 @@ Monika/
 │   │   │   │   ├── test_spill_store.py
 │   │   │   │   └── test_storage_full_coverage.py
 │   │   │   └── test_data_integrity_infra_remediation.py
+│   │   ├── installer/
+│   │   │   └── test_build_runtime_bundle.py
 │   │   ├── interfaces/
 │   │   │   ├── cli/
 │   │   │   │   ├── test_analysis_tree.py
@@ -4605,4 +4607,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 466 | **Total Tracked Files**: 4108
+**Total Tracked Directories**: 467 | **Total Tracked Files**: 4109

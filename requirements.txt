@@ -1,15 +1,12 @@
-# LLM Integration
+# LLM Integration (optional addons via `pip install -e ".[addons]"`: claude-agent-sdk, llmlingua)
 anthropic>=0.30.0
-claude-agent-sdk>=0.2.181
 typesafe-sdk>=0.6.0
 langgraph>=0.0.25
 langgraph-checkpoint-postgres>=2.0.0
 langchain-core>=0.1.0
-llmlingua>=0.2.2
 
 # Data Acquisition & Scraping
 curl_cffi>=0.16.0
-DrissionPage>=4.0.0
 playwright>=1.44.0
 yfinance>=0.2.40
 feedparser>=6.0.0
@@ -25,7 +22,6 @@ scipy>=1.12.0
 statsmodels>=0.14.0
 arch>=7.0.0
 bottleneck>=1.3.7
-hmmlearn>=0.3.2
 matplotlib>=3.8.0
 mplfinance>=0.12.10b0
 # Neural forecasting optional: see requirements-timesfm.txt
@@ -55,7 +51,6 @@ ruamel.yaml>=0.17.0
 python-dotenv>=1.0.1
 python-dateutil>=2.8.2
 psutil>=5.9.0
-redis>=5.0.0
 pydantic>=2.7.0
 concurrent-log-handler>=0.9.25
 
