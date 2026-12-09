@@ -2457,7 +2457,9 @@ Monika/
 │   │   ├── dashboard_e2e.spec.ts
 │   │   ├── global_teardown.ts
 │   │   ├── missions_and_profiles.spec.ts
+│   │   ├── mobile_remote_e2e.spec.ts
 │   │   ├── model_catalog_studio.spec.ts
+│   │   ├── onboarding_and_nodes.spec.ts
 │   │   └── start_e2e_server.py
 │   ├── public/
 │   │   ├── favicon.svg
@@ -2536,6 +2538,31 @@ Monika/
 │   │   │   │   ├── Header.tsx
 │   │   │   │   ├── MobileNavDrawer.tsx
 │   │   │   │   └── navigation.ts
+│   │   │   ├── mobile/
+│   │   │   │   ├── __tests__/
+│   │   │   │   │   └── MobileRemoteShell.test.tsx
+│   │   │   │   ├── MobileBottomNav.tsx
+│   │   │   │   ├── MobileCockpitView.tsx
+│   │   │   │   ├── MobileEmergencyKillCard.tsx
+│   │   │   │   ├── MobilePositionsApprovals.tsx
+│   │   │   │   ├── MobileRemoteShell.tsx
+│   │   │   │   └── QrPairingWelcome.tsx
+│   │   │   ├── nodes/
+│   │   │   │   ├── __tests__/
+│   │   │   │   │   └── NodeSwitcherAndSync.test.tsx
+│   │   │   │   ├── AddNodeModal.tsx
+│   │   │   │   ├── NodeSwitcherBar.tsx
+│   │   │   │   ├── RemoteDevicesCard.tsx
+│   │   │   │   └── SyncToVpsModal.tsx
+│   │   │   ├── onboarding/
+│   │   │   │   ├── __tests__/
+│   │   │   │   │   └── OnboardingHub.test.tsx
+│   │   │   │   ├── OnboardingHub.tsx
+│   │   │   │   ├── SpotlightTour.tsx
+│   │   │   │   ├── StepAiBrain.tsx
+│   │   │   │   ├── StepMt5Terminal.tsx
+│   │   │   │   ├── StepRemoteConnect.tsx
+│   │   │   │   └── StepToolsAndProfile.tsx
 │   │   │   ├── panels/
 │   │   │   │   ├── __tests__/
 │   │   │   │   │   ├── CatalogPluginsSessionsSkills.test.tsx
@@ -2753,6 +2780,7 @@ Monika/
 │   │   │   │   ├── chartWorkspaceHelpers.test.ts
 │   │   │   │   ├── editorialFormatters.test.ts
 │   │   │   │   ├── formatters.test.ts
+│   │   │   │   ├── i18nCopy.test.ts
 │   │   │   │   ├── nativeBridge.test.ts
 │   │   │   │   ├── nodeRegistry.test.ts
 │   │   │   │   └── soundEffects.test.ts
@@ -2763,6 +2791,7 @@ Monika/
 │   │   │   ├── chartWorkspaceHelpers.ts
 │   │   │   ├── editorialFormatters.ts
 │   │   │   ├── formatters.ts
+│   │   │   ├── i18nCopy.ts
 │   │   │   ├── nativeBridge.ts
 │   │   │   ├── nodeRegistry.ts
 │   │   │   ├── safeCollection.ts
@@ -4574,4 +4603,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 460 | **Total Tracked Files**: 4083
+**Total Tracked Directories**: 466 | **Total Tracked Files**: 4106
