@@ -52,6 +52,16 @@ function mockMinimalTelemetryAndPlugins() {
   vi.spyOn(api, 'tokenPerTurnCost').mockResolvedValue({ cycles: [] } as never);
   vi.spyOn(api, 'plugins').mockResolvedValue({ plugins: [] } as never);
   vi.spyOn(api, 'pluginCatalog').mockResolvedValue({ catalog: [] } as never);
+  vi.spyOn(api, 'remoteDevices').mockResolvedValue({ count: 0, devices: [] } as never);
+  vi.spyOn(api, 'tunnelStatus').mockResolvedValue({
+    active: false,
+    provider: 'none',
+    mode: 'manual',
+    public_url: '',
+    local_port: 8000,
+    verified_at: null,
+    error: null,
+  } as never);
 }
 
 describe('SettingsWorkspace & All 7 Modular Tabs', () => {

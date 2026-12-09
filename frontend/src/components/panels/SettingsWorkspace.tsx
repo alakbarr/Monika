@@ -29,9 +29,10 @@ const TAB_ID_SET = new Set<string>([
 interface SettingsWorkspaceProps {
   initialTab?: SettingsTabId;
   onOpenAuthModal?: () => void;
+  onOpenSetup?: () => void;
 }
 
-const SettingsWorkspaceInner: React.FC<SettingsWorkspaceProps> = ({ initialTab, onOpenAuthModal }) => {
+const SettingsWorkspaceInner: React.FC<SettingsWorkspaceProps> = ({ initialTab, onOpenAuthModal, onOpenSetup }) => {
   const activeTab = useDashboardStore((s) => s.activeTab);
   const fetchAuthStatus = useDashboardStore((s) => s.fetchAuthStatus);
   const {
@@ -75,7 +76,7 @@ const SettingsWorkspaceInner: React.FC<SettingsWorkspaceProps> = ({ initialTab, 
 
       {tab === 'settings_trade_risk' && <TradeRiskSettingsTab />}
       {tab === 'settings_engine_data' && <EngineDataSettingsTab />}
-      {tab === 'settings_app' && <AppPreferencesTab onOpenAuthModal={onOpenAuthModal} />}
+      {tab === 'settings_app' && <AppPreferencesTab onOpenAuthModal={onOpenAuthModal} onOpenSetup={onOpenSetup} />}
       {tab === 'settings_llm' && <LlmSettingsTab />}
       {tab === 'settings_budget' && <BudgetSettingsTab />}
       {tab === 'settings_plugins_mcp' && <PluginsMcpSettingsTab />}

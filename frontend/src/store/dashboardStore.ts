@@ -79,6 +79,7 @@ interface DashboardState {
   authRequired: boolean;
   authMode: string;
   isLocalhost: boolean;
+  standbyMode: boolean;
   uiPreferencesLoaded: boolean;
   theme: 'light' | 'dark';
   timeZoneDisplay: 'UTC' | 'LOCAL';
@@ -103,7 +104,7 @@ interface DashboardState {
   applyChartPreset: (symbol: string, presetId: ChartPresetId, scope: 'global' | 'symbol') => Promise<void>;
   resetSymbolChartOverride: (symbol: string) => Promise<void>;
   applyUiBridgeCommand: (command: Record<string, unknown>) => UiCommandResult;
-  loadUiPreferencesFromServer: () => Promise<void>;
+  loadUiPreferencesFromServer: (entryTab?: string) => Promise<void>;
 }
 
 let pendingTicks: Record<string, Record<string, unknown>> = {};
@@ -140,6 +141,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
   authRequired: false,
   authMode: 'none',
   isLocalhost: false,
+  standbyMode: false,
   uiPreferencesLoaded: false,
   theme:
     (typeof window !== 'undefined' &&
@@ -230,6 +232,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
       return;
     }
     const startGen = nodeRegistry.getSwitchGeneration();
+    const entryTab = get().activeTab;
     if (get().overview === null) {
       set({ loading: true });
     }
@@ -259,9 +262,18 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
       }));
 
       get().loadChartConfigsFromServer().catch(() => {});
+      api
+        .nodeIdentity()
+        .then((id) => {
+          if (nodeRegistry.getSwitchGeneration() === startGen && id) {
+            nodeRegistry.hydrateImplicitWebNodeId(id.node_id);
+            set({ standbyMode: Boolean(id.standby_mode) });
+          }
+        })
+        .catch(() => {});
       if (!get().uiPreferencesLoaded) {
         set({ uiPreferencesLoaded: true });
-        get().loadUiPreferencesFromServer().catch(() => {});
+        get().loadUiPreferencesFromServer(entryTab).catch(() => {});
       }
       get().loadBriefHistory(15).catch(() => {});
 
@@ -351,6 +363,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
       authRequired: false,
       authMode: 'none',
       isLocalhost: false,
+      standbyMode: false,
       uiPreferencesLoaded: false,
     });
   },
@@ -572,10 +585,10 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
     return executeUiBridgeCommand(buildHandles(), command, () => buildUiSnapshot(buildHandles()));
   },
 
-  loadUiPreferencesFromServer: async () => {
+  loadUiPreferencesFromServer: async (entryTab?: string) => {
     const startGen = nodeRegistry.getSwitchGeneration();
     try {
-      const bootTab = get().activeTab;
+      const bootTab = entryTab ?? get().activeTab;
       const res = await api.getUiPreferences();
       if (nodeRegistry.getSwitchGeneration() !== startGen) return;
       if (res?.preferences?.updated_at) {

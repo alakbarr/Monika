@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { waitFor } from '@testing-library/react';
 import { api } from '../../lib/api';
 import { CHART_PRESETS, DEFAULT_CHART_WORKSPACE_CONFIG } from '../../lib/chartWorkspaceHelpers';
 import { nodeRegistry } from '../../lib/nodeRegistry';
@@ -42,6 +43,7 @@ function resetStoreState() {
     authMode: 'none',
     isLocalhost: false,
     uiPreferencesLoaded: false,
+    standbyMode: false,
     theme: 'light',
     timeZoneDisplay: 'UTC',
   });
@@ -857,6 +859,62 @@ describe('dashboardStore', () => {
     await useDashboardStore.getState().fetchQuick();
     await useDashboardStore.getState().fetchAll();
     expect(useDashboardStore.getState().loading).toBe(false);
+
+    nodeRegistry.resetForTests();
+  });
+
+  it('hydrates standbyMode and implicit node id from api.nodeIdentity only while switchGeneration matches', async () => {
+    nodeRegistry.resetForTests();
+    vi.spyOn(useDashboardStore.getState(), 'fetchAuthStatus').mockResolvedValue(undefined);
+    vi.spyOn(api, 'overview').mockResolvedValue({ agent_status: 'running' } as never);
+    vi.spyOn(api, 'positions').mockResolvedValue([]);
+    vi.spyOn(api, 'risk').mockResolvedValue({ trading_paused: false } as never);
+    vi.spyOn(api, 'health').mockResolvedValue({ status: 'ok' } as never);
+    vi.spyOn(api, 'getChartConfig').mockResolvedValue({ global: DEFAULT_CHART_WORKSPACE_CONFIG, symbols: {} } as never);
+    vi.spyOn(api, 'getUiPreferences').mockResolvedValue({ preferences: {} } as never);
+
+    let resolveId!: (v: unknown) => void;
+    vi.spyOn(api, 'nodeIdentity').mockResolvedValueOnce({
+      node_id: 'nd_win_1',
+      label: 'Win',
+      role: 'primary_mt5',
+      capabilities: { execution_supported: true, terminal_available: true },
+      paper_trading: true,
+      mt5_connected: false,
+      standby_mode: true,
+    } as never);
+
+    await useDashboardStore.getState().fetchAll();
+    await waitFor(() => expect(useDashboardStore.getState().standbyMode).toBe(true));
+
+    // Stale generation ignores nodeIdentity resolution
+    vi.spyOn(api, 'nodeIdentity').mockImplementationOnce(
+      () => new Promise((r) => { resolveId = r; }) as never,
+    );
+    await useDashboardStore.getState().fetchAll();
+    nodeRegistry.upsertNode({ nodeId: 'nd_x', label: 'X', endpoint: 'http://127.0.0.1:9999', role: 'primary_mt5' });
+    await nodeRegistry.switchActiveNode('nd_x');
+    expect(useDashboardStore.getState().standbyMode).toBe(false);
+    resolveId({ node_id: 'nd_stale', standby_mode: true });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(useDashboardStore.getState().standbyMode).toBe(false);
+
+    // Rejected nodeIdentity is swallowed safely without setting error + entryTab preserves tab changed mid-fetchAll
+    useDashboardStore.setState({ activeTab: 'chat', uiPreferencesLoaded: false });
+    vi.spyOn(api, 'overview').mockImplementationOnce(async () => {
+      useDashboardStore.getState().setActiveTab('settings_app');
+      return { agent_status: 'running' } as never;
+    });
+    vi.spyOn(api, 'getUiPreferences').mockResolvedValueOnce({
+      status: 'success',
+      preferences: { theme: 'light', active_tab: 'chat', updated_at: '2026-12-09T00:00:02Z' },
+    } as never);
+    vi.spyOn(api, 'nodeIdentity').mockRejectedValueOnce(new Error('identity offline'));
+    await useDashboardStore.getState().fetchAll();
+    await waitFor(() => expect(api.getUiPreferences).toHaveBeenCalled());
+    expect(useDashboardStore.getState().activeTab).toBe('settings_app');
+    expect(useDashboardStore.getState().error).toBeNull();
 
     nodeRegistry.resetForTests();
   });

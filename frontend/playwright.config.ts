@@ -77,8 +77,20 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
+      testIgnore: /mobile_.*\.spec\.ts/,
       use: {
         browserName: 'chromium',
+        ...(resolvedExecutablePath ? { launchOptions: { executablePath: resolvedExecutablePath } } : {}),
+      },
+    },
+    {
+      name: 'mobile-chromium',
+      testMatch: /mobile_.*\.spec\.ts/,
+      use: {
+        browserName: 'chromium',
+        viewport: { width: 390, height: 844 },
+        hasTouch: true,
+        isMobile: true,
         ...(resolvedExecutablePath ? { launchOptions: { executablePath: resolvedExecutablePath } } : {}),
       },
     },

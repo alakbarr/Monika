@@ -6,10 +6,14 @@ import { sounds } from '../../lib/soundEffects';
 import { api } from '../../lib/api';
 import { Menu, Plus, OctagonAlert, Pause, Play } from 'lucide-react';
 import { HeaderTelemetryStrip, HeaderActionModals } from './header/HeaderTelemetryAndModals';
+import { NodeSwitcherBar } from '../nodes/NodeSwitcherBar';
 
 interface HeaderProps {
   onOpenMobileNav?: () => void;
   onOpenManualOrder?: () => void;
+  onOpenAddNode?: () => void;
+  onOpenSyncVps?: () => void;
+  onOpenSetup?: () => void;
 }
 
 const pad2 = (value: number): string => String(value).padStart(2, '0');
@@ -17,6 +21,9 @@ const pad2 = (value: number): string => String(value).padStart(2, '0');
 export const Header: React.FC<HeaderProps> = ({
   onOpenMobileNav,
   onOpenManualOrder,
+  onOpenAddNode,
+  onOpenSyncVps,
+  onOpenSetup,
 }) => {
   const { overview, health, wsConnected, riskState, paperStats, positions, timeZoneDisplay, fetchAll } =
     useDashboardStore();
@@ -265,6 +272,12 @@ export const Header: React.FC<HeaderProps> = ({
               ■ HALTED
             </span>
           )}
+
+          <NodeSwitcherBar
+            onOpenAddNode={onOpenAddNode}
+            onOpenSyncVps={onOpenSyncVps}
+            onOpenSetup={onOpenSetup}
+          />
         </div>
 
         <HeaderTelemetryStrip

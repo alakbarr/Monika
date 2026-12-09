@@ -5,12 +5,14 @@ import { useDashboardStore } from '../../../store/dashboardStore';
 import { useOptionalSettingsConfig } from '../config/settingsConfigHook';
 import { SettingsSectionRenderer } from '../config/SettingsSectionRenderer';
 import { APP_IDENTITY_SECTION } from '../config/settingsFieldCatalog';
+import { RemoteDevicesCard } from '../../nodes/RemoteDevicesCard';
 
 interface AppPreferencesTabProps {
   onOpenAuthModal?: () => void;
+  onOpenSetup?: () => void;
 }
 
-export const AppPreferencesTab: React.FC<AppPreferencesTabProps> = ({ onOpenAuthModal }) => {
+export const AppPreferencesTab: React.FC<AppPreferencesTabProps> = ({ onOpenAuthModal, onOpenSetup }) => {
   const {
     theme,
     setTheme,
@@ -193,6 +195,9 @@ export const AppPreferencesTab: React.FC<AppPreferencesTabProps> = ({ onOpenAuth
           )}
         </div>
       </div>
+
+      {/* Multi-Node QR Pairing, Paired Remote Devices & Tunnel Diagnostics */}
+      <RemoteDevicesCard onOpenSetup={onOpenSetup} />
 
       {/* Workspace Identity & CLI Theme from settings.yaml */}
       {cfgCtx && (

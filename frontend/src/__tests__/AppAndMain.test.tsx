@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useDashboardStore } from '../store/dashboardStore';
 import { api, clearStoredToken, setStoredToken } from '../lib/api';
+import { getNativeBridge } from '../lib/nativeBridge';
+import { NODE_CHANGED_EVENT, NODE_MISMATCH_EVENT, nodeRegistry } from '../lib/nodeRegistry';
 
 // Mock heavy lazy-loaded panels only when testing App routing shells, keeping real App, ErrorBoundary, AuthModal, etc.
 vi.mock('../components/panels/TerminalWorkspace', () => ({
@@ -111,7 +113,13 @@ vi.mock('../components/panels/BenchmarkPanel', () => ({
 }));
 
 vi.mock('../components/panels/SettingsWorkspace', () => ({
-  SettingsWorkspace: ({ onOpenAuthModal }: { onOpenAuthModal?: () => void }) => (
+  SettingsWorkspace: ({
+    onOpenAuthModal,
+    onOpenSetup,
+  }: {
+    onOpenAuthModal?: () => void;
+    onOpenSetup?: () => void;
+  }) => (
     <div data-testid="mock-settings">
       SettingsWorkspace
       {onOpenAuthModal && (
@@ -119,6 +127,108 @@ vi.mock('../components/panels/SettingsWorkspace', () => ({
           Mock Open Auth
         </button>
       )}
+      {onOpenSetup && (
+        <button type="button" onClick={onOpenSetup}>
+          Mock Open Setup
+        </button>
+      )}
+    </div>
+  ),
+}));
+
+vi.mock('../components/nodes/AddNodeModal', () => ({
+  AddNodeModal: ({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) =>
+    isOpen ? (
+      <div data-testid="mock-add-node-modal">
+        AddNodeModal
+        <button type="button" onClick={onClose}>
+          Close Add Node
+        </button>
+      </div>
+    ) : null,
+}));
+
+vi.mock('../components/nodes/SyncToVpsModal', () => ({
+  SyncToVpsModal: ({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) =>
+    isOpen ? (
+      <div data-testid="mock-sync-vps-modal">
+        SyncToVpsModal
+        <button type="button" onClick={onClose}>
+          Close Sync Vps
+        </button>
+      </div>
+    ) : null,
+}));
+
+vi.mock('../components/onboarding/OnboardingHub', () => ({
+  OnboardingHub: ({
+    onExitToDashboard,
+    onOpenAddNode,
+  }: {
+    onExitToDashboard: (options?: { startTour?: boolean }) => void;
+    onOpenAddNode?: () => void;
+  }) => (
+    <div data-testid="mock-onboarding-hub">
+      OnboardingHub
+      <button type="button" onClick={() => onExitToDashboard({ startTour: true })}>
+        Exit With Tour
+      </button>
+      <button type="button" onClick={() => onExitToDashboard({ startTour: false })}>
+        Exit Plain
+      </button>
+      {onOpenAddNode && (
+        <button type="button" onClick={onOpenAddNode}>
+          Hub Open Add Node
+        </button>
+      )}
+    </div>
+  ),
+}));
+
+vi.mock('../components/onboarding/SpotlightTour', () => ({
+  SpotlightTour: ({ isOpen, onComplete }: { isOpen: boolean; onComplete: () => void }) =>
+    isOpen ? (
+      <div data-testid="mock-spotlight-tour">
+        SpotlightTour
+        <button type="button" onClick={onComplete}>
+          Complete Tour
+        </button>
+      </div>
+    ) : null,
+}));
+
+vi.mock('../components/mobile/MobileRemoteShell', () => ({
+  MobileRemoteShell: ({
+    onOpenAddNode,
+    onOpenSyncVps,
+    onOpenSetup,
+  }: {
+    onOpenAddNode: () => void;
+    onOpenSyncVps: () => void;
+    onOpenSetup: () => void;
+  }) => (
+    <div data-testid="mock-mobile-remote-shell">
+      MobileRemoteShell
+      <button type="button" onClick={onOpenAddNode}>
+        Mobile Add Node
+      </button>
+      <button type="button" onClick={onOpenSyncVps}>
+        Mobile Sync Vps
+      </button>
+      <button type="button" onClick={onOpenSetup}>
+        Mobile Open Setup
+      </button>
+    </div>
+  ),
+}));
+
+vi.mock('../components/mobile/QrPairingWelcome', () => ({
+  QrPairingWelcome: ({ onOpenAddNode }: { onOpenAddNode: () => void }) => (
+    <div data-testid="mock-qr-welcome">
+      QrPairingWelcome
+      <button type="button" onClick={onOpenAddNode}>
+        QR Open Add Node
+      </button>
     </div>
   ),
 }));
@@ -147,6 +257,8 @@ describe('App & main.tsx', () => {
 
   beforeEach(() => {
     vi.restoreAllMocks();
+    nodeRegistry.resetForTests();
+    window.history.replaceState({}, '', '/');
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({
       matches: false,
       media: query,
@@ -176,13 +288,16 @@ describe('App & main.tsx', () => {
       riskState: { trading_paused: false } as never,
       paperStats: { total_trades: 0 } as never,
       isAuthenticated: true,
+      standbyMode: false,
       fetchAll: fetchAllSpy as unknown as () => Promise<void>,
     });
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    useDashboardStore.setState({ setActiveTab: setActiveTabOrig });
+    nodeRegistry.resetForTests();
+    window.history.replaceState({}, '', '/');
+    useDashboardStore.setState({ setActiveTab: setActiveTabOrig, standbyMode: false });
   });
 
   it('handles keyboard shortcuts, auth-error & pending manual order resume, ErrorBoundary resetKey, and all tab views', async () => {
@@ -364,5 +479,134 @@ describe('App & main.tsx', () => {
     }
 
     vi.doUnmock('react-dom/client');
+  });
+
+  it('routes zeroNodeIdle, OnboardingHub (/setup & standbyMode), SpotlightTour, MobileRemoteShell, Header node callbacks, and NODE_MISMATCH alerts', async () => {
+    let mediaChangeCb: ((ev: MediaQueryListEvent) => void) | null = null;
+    const addListenerSpy = vi.fn((_ev: string, cb: (ev: MediaQueryListEvent) => void) => {
+      mediaChangeCb = cb;
+    });
+    const removeListenerSpy = vi.fn();
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: addListenerSpy,
+      removeEventListener: removeListenerSpy,
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+
+    vi.spyOn(api, 'completeOnboarding').mockResolvedValueOnce({ status: 'ok' } as never).mockRejectedValueOnce(new Error('offline'));
+    vi.spyOn(api, 'executionLeaseStatus').mockResolvedValue({
+      local_node_id: 'nd_win_1',
+      nodes: [],
+    } as never);
+
+    // 1. Setup route + OnboardingHub -> open add node -> exit with tour -> complete tour
+    window.history.replaceState({}, '', '/setup');
+    const view = render(<App />);
+    expect(screen.getByTestId('mock-onboarding-hub')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Hub Open Add Node' }));
+    expect(screen.getByTestId('mock-add-node-modal')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close Add Node' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Exit With Tour' }));
+    expect(window.location.pathname).toBe('/');
+    expect(screen.getByTestId('mock-spotlight-tour')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Complete Tour' }));
+    await waitFor(() => expect(api.completeOnboarding).toHaveBeenCalledWith({ mark_tour_completed: true, promote_engine: false }));
+    expect(screen.queryByTestId('mock-spotlight-tour')).not.toBeInTheDocument();
+
+    // 2. Desktop Header node callbacks + NODE_MISMATCH_EVENT + NODE_CHANGED_EVENT
+    nodeRegistry.upsertNode({ nodeId: 'nd_win_1', label: 'Win', endpoint: 'http://127.0.0.1:8000', role: 'primary_mt5' });
+    fireEvent.click(screen.getByLabelText('Node Switcher'));
+    await screen.findByText('Win');
+    fireEvent.click(screen.getByRole('button', { name: /Tambah Node \/ VPS/i }));
+    expect(screen.getByTestId('mock-add-node-modal')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close Add Node' }));
+    fireEvent.click(screen.getByLabelText('Node Switcher'));
+    fireEvent.click(screen.getByRole('button', { name: /Sync ke VPS/i }));
+    expect(screen.getByTestId('mock-sync-vps-modal')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close Sync Vps' }));
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(NODE_MISMATCH_EVENT, { detail: { detail: 'Custom 409 mismatch' } }));
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('Custom 409 mismatch');
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(NODE_MISMATCH_EVENT, { detail: {} }));
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('Active node changed on server (HTTP 409). Refreshing telemetry.');
+    act(() => {
+      window.dispatchEvent(new CustomEvent(NODE_CHANGED_EVENT));
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    // 3. SettingsWorkspace onOpenSetup + plain exit
+    act(() => {
+      useDashboardStore.setState({ activeTab: 'settings_app' });
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Mock Open Setup' }));
+    expect(screen.getByTestId('mock-onboarding-hub')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Exit Plain' }));
+    expect(useDashboardStore.getState().activeTab).toBe('chat');
+
+    // 4. Re-open via Settings to cover rejected tour completion -> mobile viewport switches to MobileRemoteShell
+    act(() => {
+      useDashboardStore.setState({ activeTab: 'settings_app' });
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Mock Open Setup' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Exit With Tour' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Complete Tour' }));
+
+    act(() => {
+      mediaChangeCb?.({ matches: true } as MediaQueryListEvent);
+    });
+    expect(screen.getByTestId('mock-mobile-remote-shell')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Mobile Add Node' }));
+    expect(screen.getByTestId('mock-add-node-modal')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close Add Node' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mobile Sync Vps' }));
+    expect(screen.getByTestId('mock-sync-vps-modal')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close Sync Vps' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mobile Open Setup' }));
+    expect(screen.getByTestId('mock-onboarding-hub')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Exit Plain' }));
+
+    // 5. zeroNodeIdle renders QrPairingWelcome and opens AddNodeModal
+    await act(async () => {
+      nodeRegistry.setRemoteOnlyMode(true);
+      await nodeRegistry.removeNode('nd_win_1');
+    });
+    expect(await screen.findByTestId('mock-qr-welcome')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'QR Open Add Node' }));
+    expect(screen.getByTestId('mock-add-node-modal')).toBeInTheDocument();
+    view.unmount();
+    expect(removeListenerSpy).toHaveBeenCalled();
+
+    // 6. Fresh App mount with ?onboarding=1 / standbyMode auto-opens OnboardingHub; tauri-android uses MobileRemoteShell
+    nodeRegistry.setRemoteOnlyMode(false);
+    window.history.replaceState({}, '', '/?onboarding=1');
+    const querySetupView = render(<App />);
+    expect(screen.getByTestId('mock-onboarding-hub')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Exit Plain' }));
+    expect(window.location.search).toBe('');
+    querySetupView.unmount();
+
+    useDashboardStore.setState({ standbyMode: true });
+    const standbyView = render(<App />);
+    expect(screen.getByTestId('mock-onboarding-hub')).toBeInTheDocument();
+    standbyView.unmount();
+
+    useDashboardStore.setState({ standbyMode: false });
+    vi.spyOn(getNativeBridge(), 'getPlatform').mockReturnValue('tauri-android');
+    const androidView = render(<App />);
+    expect(screen.getByTestId('mock-mobile-remote-shell')).toBeInTheDocument();
+    androidView.unmount();
   });
 });
