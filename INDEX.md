@@ -1644,6 +1644,18 @@
   - `dumps(obj: Any) -> str`: Serialize an object to JSON str.
   - `loads(s: Union[str, bytes, bytearray]) -> Any`: Deserialize JSON from str or bytes into Python objects.
 
+#### `safe_json.py` - *Defensive JSON parsing, finite-float sanitization, and payload coercion helpers.*
+- **Path**: [`src/monika/core/serialization/safe_json.py`](src/monika/core/serialization/safe_json.py)
+- **Top-Level Functions**:
+  - `finite_float_or_none(val: Any) -> Optional[float]`: Convert numeric or numeric-string input to finite float, or None on invalid/non-finite input.
+  - `safe_json_loads(raw: Any, default: Any) -> Any`: Parse JSON strings/bytes or validate pre-parsed Python objects safely.
+  - `coerce_str_list(raw: Any) -> List[str]`: Coerce string scalars or iterables into a list of stripped non-empty strings.
+  - `coerce_optional_str(raw: Any) -> Optional[str]`: Coerce scalar, date/datetime, list, or dict values into an optional string.
+  - `coerce_str_dict(raw: Any) -> Dict[str, str]`: Coerce JSON string or mapping into ``Dict[str, str]``, unwrapping nested bias dicts.
+  - `coerce_risk_event_list(raw: Any, fallback_events: Any) -> List[Dict[str, Any]]`: Normalize upcoming risk events (including None, single strings, or legacy ``risk_events``) to ``List[dict]``.
+  - `sanitize_nonfinite_nested(val: Any) -> Any`: Recursively replace non-finite real floats (``float`` or NumPy floats) with ``None`` in nested structures.
+  - `normalize_brief_structured_dict(raw: Any) -> Optional[Dict[str, Any]]`: Parse and normalize ``FundamentalBrief.structured_json`` payloads into a canonical dict.
+
 ### Folder: `src/monika/core/streaming` <a id="folder-srcmonikacorestreaming"></a>
 
 #### `__init__.py` - *Streaming utilities for Monika trading agent.*

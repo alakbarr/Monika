@@ -1193,7 +1193,8 @@ Monika/
 │       │   │   └── tool_classification.py
 │       │   ├── serialization/
 │       │   │   ├── __init__.py
-│       │   │   └── fast_json.py
+│       │   │   ├── fast_json.py
+│       │   │   └── safe_json.py
 │       │   ├── streaming/
 │       │   │   ├── __init__.py
 │       │   │   ├── bot_loop_guard.py
@@ -2985,6 +2986,7 @@ Monika/
 │   │       │   ├── test_dashboard_security_invariants.py
 │   │       │   ├── test_harness_routes.py
 │   │       │   ├── test_intelligence_routes.py
+│   │       │   ├── test_issue1_and_adversarial_serialization_e2e.py
 │   │       │   ├── test_lab_and_benchmark_routes.py
 │   │       │   ├── test_modular_routes.py
 │   │       │   └── test_terminal_and_trade_history_routes.py
@@ -3762,7 +3764,8 @@ Monika/
 │   │   │   │   └── test_threat_scanner.py
 │   │   │   ├── serialization/
 │   │   │   │   ├── test_fast_json.py
-│   │   │   │   └── test_fast_json_full_coverage.py
+│   │   │   │   ├── test_fast_json_full_coverage.py
+│   │   │   │   └── test_safe_json_and_brief_normalizers.py
 │   │   │   ├── streaming/
 │   │   │   │   ├── test_llm_and_streaming.py
 │   │   │   │   ├── test_omnichannel_stream.py
@@ -4230,6 +4233,7 @@ Monika/
 │   │   │   │   ├── test_fase6_settings_vault_and_safe_mode.py
 │   │   │   │   ├── test_missions_and_custom_profiles_api.py
 │   │   │   │   ├── test_p2d_ui_bridge_and_preferences.py
+│   │   │   │   ├── test_response_schema_normalization.py
 │   │   │   │   ├── test_settings_ux_overhaul.py
 │   │   │   │   └── test_websocket_stream_scrubber.py
 │   │   │   ├── gateway/
@@ -4412,6 +4416,7 @@ Monika/
 │   │   ├── monika_ultra_lightweight_stability_spec.md
 │   │   ├── monika_unified_general_and_trading_harness.md
 │   │   ├── multi_asset_quant_profiles.md
+│   │   ├── native_windows_android_1click_and_single_owner_auth.md
 │   │   ├── nextgen_agent_harness_architecture.md
 │   │   ├── opencode_v2_dual_transport_overhaul.md
 │   │   ├── p5_diagnosis_debate_calibration_mt5_fortress.md
@@ -4530,4 +4535,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 459 | **Total Tracked Files**: 4040
+**Total Tracked Directories**: 459 | **Total Tracked Files**: 4045
