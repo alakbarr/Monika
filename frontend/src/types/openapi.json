@@ -1228,6 +1228,66 @@
         "title": "AntigravityProfilesResponse",
         "type": "object"
       },
+      "ApplyConfigSyncRequest": {
+        "description": "Request to preview (`dry_run=True`) or apply an incoming node sync bundle.",
+        "properties": {
+          "bundle": {
+            "$ref": "#/components/schemas/ConfigSyncBundleResponse"
+          },
+          "dry_run": {
+            "default": true,
+            "title": "Dry Run",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "bundle"
+        ],
+        "title": "ApplyConfigSyncRequest",
+        "type": "object"
+      },
+      "ApplyConfigSyncResponse": {
+        "description": "Verification report of accepted vs strictly rejected sync keys.",
+        "properties": {
+          "applied": {
+            "default": false,
+            "title": "Applied",
+            "type": "boolean"
+          },
+          "backup_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Path"
+          },
+          "changed_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Changed Keys",
+            "type": "array"
+          },
+          "dry_run": {
+            "default": true,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "rejected_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Rejected Keys",
+            "type": "array"
+          }
+        },
+        "title": "ApplyConfigSyncResponse",
+        "type": "object"
+      },
       "AuthStatusResponse": {
         "properties": {
           "auth_mode": {
@@ -4526,6 +4586,23 @@
         "title": "ClosePositionRequest",
         "type": "object"
       },
+      "CompleteOnboardingRequest": {
+        "description": "Request to finalize onboarding and optionally promote standby TradingAgent.",
+        "properties": {
+          "mark_tour_completed": {
+            "default": false,
+            "title": "Mark Tour Completed",
+            "type": "boolean"
+          },
+          "promote_engine": {
+            "default": true,
+            "title": "Promote Engine",
+            "type": "boolean"
+          }
+        },
+        "title": "CompleteOnboardingRequest",
+        "type": "object"
+      },
       "ConfigSettingsResponse": {
         "properties": {
           "active_profile": {
@@ -4584,6 +4661,42 @@
           }
         },
         "title": "ConfigSettingsResponse",
+        "type": "object"
+      },
+      "ConfigSyncBundleResponse": {
+        "description": "Allowlist-filtered configuration & strategy sync bundle (`G45`).",
+        "properties": {
+          "exported_at": {
+            "title": "Exported At",
+            "type": "string"
+          },
+          "markdown_files": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Markdown Files",
+            "type": "object"
+          },
+          "settings_patch": {
+            "additionalProperties": true,
+            "title": "Settings Patch",
+            "type": "object"
+          },
+          "source_label": {
+            "title": "Source Label",
+            "type": "string"
+          },
+          "source_node_id": {
+            "title": "Source Node Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_node_id",
+          "source_label",
+          "exported_at"
+        ],
+        "title": "ConfigSyncBundleResponse",
         "type": "object"
       },
       "ConfigUpdateRequest": {
@@ -7583,6 +7696,43 @@
         "title": "DeprecateSkillRequest",
         "type": "object"
       },
+      "EaInstallResponse": {
+        "description": "Outcome of atomic EA copy, SHA-256 check, and live heartbeat check.",
+        "properties": {
+          "ea_heartbeat_alive": {
+            "default": false,
+            "title": "Ea Heartbeat Alive",
+            "type": "boolean"
+          },
+          "ea_magic_match": {
+            "default": false,
+            "title": "Ea Magic Match",
+            "type": "boolean"
+          },
+          "installed": {
+            "default": false,
+            "title": "Installed",
+            "type": "boolean"
+          },
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "sha256": {
+            "default": "",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "target_path": {
+            "default": "",
+            "title": "Target Path",
+            "type": "string"
+          }
+        },
+        "title": "EaInstallResponse",
+        "type": "object"
+      },
       "EdgeMetricsResponse": {
         "properties": {
           "alert": {
@@ -7604,6 +7754,62 @@
           "timestamp"
         ],
         "title": "EdgeMetricsResponse",
+        "type": "object"
+      },
+      "ExecutionLeaseStatusResponse": {
+        "description": "Shared broker account execution lease diagnostics.",
+        "properties": {
+          "account_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Key"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "holder_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Node Id"
+          },
+          "holder_node_tag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Node Tag"
+          },
+          "holding_live_lease": {
+            "default": false,
+            "title": "Holding Live Lease",
+            "type": "boolean"
+          }
+        },
+        "title": "ExecutionLeaseStatusResponse",
         "type": "object"
       },
       "FVGItem": {
@@ -8572,6 +8778,34 @@
           }
         },
         "title": "IndicatorCatalogResponse",
+        "type": "object"
+      },
+      "InstallEaRequest": {
+        "description": "Request to atomically install `AIAgent_EA.ex5` into a MetaTrader data directory.",
+        "properties": {
+          "magic_number": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Magic Number"
+          },
+          "terminal_data_dir": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Terminal Data Dir",
+            "type": "string"
+          }
+        },
+        "required": [
+          "terminal_data_dir"
+        ],
+        "title": "InstallEaRequest",
         "type": "object"
       },
       "LLMQuotaPoolSummary": {
@@ -11666,6 +11900,119 @@
         "title": "ModifyPositionRequest",
         "type": "object"
       },
+      "Mt5ProbeResponse": {
+        "description": "Structured MetaTrader 5 broker login and AlgoTrading verification result.",
+        "properties": {
+          "account_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Name"
+          },
+          "algo_trading_enabled": {
+            "default": false,
+            "title": "Algo Trading Enabled",
+            "type": "boolean"
+          },
+          "balance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Balance"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "ea_installed": {
+            "default": false,
+            "title": "Ea Installed",
+            "type": "boolean"
+          },
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "ok": {
+            "default": false,
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "title": "Mt5ProbeResponse",
+        "type": "object"
+      },
+      "Mt5TerminalCandidate": {
+        "description": "Detected MetaTrader 5 installation directory and EA checksum verification state.",
+        "properties": {
+          "data_dir": {
+            "title": "Data Dir",
+            "type": "string"
+          },
+          "ea_installed": {
+            "default": false,
+            "title": "Ea Installed",
+            "type": "boolean"
+          },
+          "ea_sha256_match": {
+            "default": false,
+            "title": "Ea Sha256 Match",
+            "type": "boolean"
+          },
+          "experts_dir": {
+            "default": "",
+            "title": "Experts Dir",
+            "type": "string"
+          },
+          "install_dir": {
+            "default": "",
+            "title": "Install Dir",
+            "type": "string"
+          },
+          "terminal_exe": {
+            "default": "",
+            "title": "Terminal Exe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data_dir"
+        ],
+        "title": "Mt5TerminalCandidate",
+        "type": "object"
+      },
+      "Mt5TerminalsResponse": {
+        "description": "List of locally discovered MetaTrader 5 data folders.",
+        "properties": {
+          "terminals": {
+            "items": {
+              "$ref": "#/components/schemas/Mt5TerminalCandidate"
+            },
+            "title": "Terminals",
+            "type": "array"
+          }
+        },
+        "title": "Mt5TerminalsResponse",
+        "type": "object"
+      },
       "NewsFeedItem": {
         "properties": {
           "currency_tags": {
@@ -11913,6 +12260,69 @@
         "title": "NewsFetchFullResponse",
         "type": "object"
       },
+      "NodeIdentityResponse": {
+        "description": "Immutable node identity and operational posture for multi-node switching.",
+        "properties": {
+          "app_version": {
+            "title": "App Version",
+            "type": "string"
+          },
+          "deployment_mode": {
+            "enum": [
+              "local",
+              "vps",
+              "remote_only"
+            ],
+            "title": "Deployment Mode",
+            "type": "string"
+          },
+          "installation_tier": {
+            "enum": [
+              "trial",
+              "full"
+            ],
+            "title": "Installation Tier",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "node_tag": {
+            "title": "Node Tag",
+            "type": "string"
+          },
+          "os_name": {
+            "title": "Os Name",
+            "type": "string"
+          },
+          "paper_trading_enabled": {
+            "default": true,
+            "title": "Paper Trading Enabled",
+            "type": "boolean"
+          },
+          "standby_mode": {
+            "default": false,
+            "title": "Standby Mode",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "node_id",
+          "node_tag",
+          "label",
+          "deployment_mode",
+          "installation_tier",
+          "os_name",
+          "app_version"
+        ],
+        "title": "NodeIdentityResponse",
+        "type": "object"
+      },
       "OhlcvCandleItem": {
         "properties": {
           "close": {
@@ -11949,6 +12359,130 @@
           "close"
         ],
         "title": "OhlcvCandleItem",
+        "type": "object"
+      },
+      "OnboardingCompleteResponse": {
+        "description": "Response confirming onboarding persistence and standby-to-active promotion.",
+        "properties": {
+          "promoted": {
+            "default": false,
+            "title": "Promoted",
+            "type": "boolean"
+          },
+          "standby_mode": {
+            "default": false,
+            "title": "Standby Mode",
+            "type": "boolean"
+          },
+          "startup_warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Startup Warnings",
+            "type": "array"
+          }
+        },
+        "title": "OnboardingCompleteResponse",
+        "type": "object"
+      },
+      "OnboardingStatusResponse": {
+        "description": "Full readiness snapshot driving the post-install guided Onboarding Hub.",
+        "properties": {
+          "active_providers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Active Providers",
+            "type": "array"
+          },
+          "ai_ready": {
+            "default": false,
+            "title": "Ai Ready",
+            "type": "boolean"
+          },
+          "algo_trading_enabled": {
+            "default": false,
+            "title": "Algo Trading Enabled",
+            "type": "boolean"
+          },
+          "deployment_mode": {
+            "default": "local",
+            "enum": [
+              "local",
+              "vps",
+              "remote_only"
+            ],
+            "title": "Deployment Mode",
+            "type": "string"
+          },
+          "ea_heartbeat_alive": {
+            "default": false,
+            "title": "Ea Heartbeat Alive",
+            "type": "boolean"
+          },
+          "ea_installed": {
+            "default": false,
+            "title": "Ea Installed",
+            "type": "boolean"
+          },
+          "ea_magic_match": {
+            "default": false,
+            "title": "Ea Magic Match",
+            "type": "boolean"
+          },
+          "installation_tier": {
+            "default": "trial",
+            "enum": [
+              "trial",
+              "full"
+            ],
+            "title": "Installation Tier",
+            "type": "string"
+          },
+          "mt5_connected": {
+            "default": false,
+            "title": "Mt5 Connected",
+            "type": "boolean"
+          },
+          "mt5_terminals": {
+            "items": {
+              "$ref": "#/components/schemas/Mt5TerminalCandidate"
+            },
+            "title": "Mt5 Terminals",
+            "type": "array"
+          },
+          "paired_devices_count": {
+            "default": 0,
+            "title": "Paired Devices Count",
+            "type": "integer"
+          },
+          "paper_trading_enabled": {
+            "default": true,
+            "title": "Paper Trading Enabled",
+            "type": "boolean"
+          },
+          "standby_mode": {
+            "default": false,
+            "title": "Standby Mode",
+            "type": "boolean"
+          },
+          "telegram_ready": {
+            "default": false,
+            "title": "Telegram Ready",
+            "type": "boolean"
+          },
+          "tour_completed": {
+            "default": false,
+            "title": "Tour Completed",
+            "type": "boolean"
+          },
+          "trader_profile_ready": {
+            "default": false,
+            "title": "Trader Profile Ready",
+            "type": "boolean"
+          }
+        },
+        "title": "OnboardingStatusResponse",
         "type": "object"
       },
       "OperatorFeedbackListResponse": {
@@ -12599,6 +13133,185 @@
           }
         },
         "title": "OverviewResponse",
+        "type": "object"
+      },
+      "PairChallengeResponse": {
+        "description": "Single-use OTP challenge, ECDSA certificate pin, and <=200B compact QR URI.",
+        "properties": {
+          "cert_pin_sha256": {
+            "title": "Cert Pin Sha256",
+            "type": "string"
+          },
+          "challenge_id": {
+            "title": "Challenge Id",
+            "type": "string"
+          },
+          "endpoints": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Endpoints",
+            "type": "array"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "otp_code": {
+            "title": "Otp Code",
+            "type": "string"
+          },
+          "qr_uri": {
+            "title": "Qr Uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge_id",
+          "otp_code",
+          "qr_uri",
+          "expires_at",
+          "cert_pin_sha256"
+        ],
+        "title": "PairChallengeResponse",
+        "type": "object"
+      },
+      "PairExchangeRequest": {
+        "description": "Unauthenticated single-use OTP exchange request protected by IP lockout.",
+        "properties": {
+          "device_name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Device Name",
+            "type": "string"
+          },
+          "otp_code": {
+            "maxLength": 32,
+            "minLength": 4,
+            "title": "Otp Code",
+            "type": "string"
+          },
+          "platform": {
+            "enum": [
+              "android",
+              "windows",
+              "linux"
+            ],
+            "title": "Platform",
+            "type": "string"
+          },
+          "public_key_b64": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Key B64"
+          }
+        },
+        "required": [
+          "otp_code",
+          "device_name",
+          "platform"
+        ],
+        "title": "PairExchangeRequest",
+        "type": "object"
+      },
+      "PairExchangeResponse": {
+        "description": "Paired device credential issuance response returning raw `mkd_*` token once.",
+        "properties": {
+          "device_id": {
+            "title": "Device Id",
+            "type": "string"
+          },
+          "device_token": {
+            "title": "Device Token",
+            "type": "string"
+          },
+          "node_identity": {
+            "$ref": "#/components/schemas/NodeIdentityResponse"
+          }
+        },
+        "required": [
+          "device_id",
+          "device_token",
+          "node_identity"
+        ],
+        "title": "PairExchangeResponse",
+        "type": "object"
+      },
+      "PairedDeviceItem": {
+        "description": "Single paired remote device record.",
+        "properties": {
+          "active_ws_count": {
+            "default": 0,
+            "title": "Active Ws Count",
+            "type": "integer"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "device_name": {
+            "title": "Device Name",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_ip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ip"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "platform": {
+            "title": "Platform",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "device_name",
+          "platform",
+          "created_at"
+        ],
+        "title": "PairedDeviceItem",
+        "type": "object"
+      },
+      "PairedDevicesListResponse": {
+        "description": "List of active paired remote devices.",
+        "properties": {
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/PairedDeviceItem"
+            },
+            "title": "Devices",
+            "type": "array"
+          }
+        },
+        "title": "PairedDevicesListResponse",
         "type": "object"
       },
       "PaperTradingStatsResponse": {
@@ -13766,6 +14479,153 @@
         "title": "PositionItem",
         "type": "object"
       },
+      "ProbeLlmRequest": {
+        "description": "Request to test an LLM API key and optionally reconcile `config/models.yaml`.",
+        "properties": {
+          "api_key": {
+            "default": "",
+            "maxLength": 512,
+            "title": "Api Key",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "provider": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Provider",
+            "type": "string"
+          },
+          "save": {
+            "default": true,
+            "title": "Save",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "title": "ProbeLlmRequest",
+        "type": "object"
+      },
+      "ProbeMt5Request": {
+        "description": "Request to verify MetaTrader 5 terminal connectivity and credentials.",
+        "properties": {
+          "auto_install_ea": {
+            "default": true,
+            "title": "Auto Install Ea",
+            "type": "boolean"
+          },
+          "login": {
+            "minimum": 1.0,
+            "title": "Login",
+            "type": "integer"
+          },
+          "password": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          },
+          "save": {
+            "default": true,
+            "title": "Save",
+            "type": "boolean"
+          },
+          "server": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Server",
+            "type": "string"
+          },
+          "terminal_exe": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terminal Exe"
+          }
+        },
+        "required": [
+          "login",
+          "password",
+          "server"
+        ],
+        "title": "ProbeMt5Request",
+        "type": "object"
+      },
+      "ProbeResultResponse": {
+        "description": "Unified probe response for LLM provider and Telegram connectivity checks.",
+        "properties": {
+          "latency_ms": {
+            "default": 0.0,
+            "title": "Latency Ms",
+            "type": "number"
+          },
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "ok": {
+            "default": false,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "reconciled_disabled_providers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reconciled Disabled Providers",
+            "type": "array"
+          }
+        },
+        "title": "ProbeResultResponse",
+        "type": "object"
+      },
+      "ProbeTelegramRequest": {
+        "description": "Request to test Telegram bot token and admin chat ID.",
+        "properties": {
+          "admin_chat_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Admin Chat Id",
+            "type": "string"
+          },
+          "bot_token": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Bot Token",
+            "type": "string"
+          },
+          "save": {
+            "default": true,
+            "title": "Save",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "bot_token",
+          "admin_chat_id"
+        ],
+        "title": "ProbeTelegramRequest",
+        "type": "object"
+      },
       "PromptCacheMetricsResponse": {
         "properties": {
           "cycles": {
@@ -14766,6 +15626,22 @@
           }
         },
         "title": "ProviderUpsertRequest",
+        "type": "object"
+      },
+      "PushTokenRequest": {
+        "description": "FCM / device push registration payload.",
+        "properties": {
+          "push_token": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Push Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "push_token"
+        ],
+        "title": "PushTokenRequest",
         "type": "object"
       },
       "QuantTearsheetResponse": {
@@ -17855,6 +18731,45 @@
         "title": "TradeTriggersResponse",
         "type": "object"
       },
+      "TraderProfileRequest": {
+        "description": "Request to save onboarding risk profile and `TRADING_SOUL.md` preferences.",
+        "properties": {
+          "notes": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Notes",
+            "type": "string"
+          },
+          "risk_per_trade_pct": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 5.0,
+            "title": "Risk Per Trade Pct",
+            "type": "number"
+          },
+          "risk_preset": {
+            "enum": [
+              "conservative",
+              "balanced",
+              "growth"
+            ],
+            "title": "Risk Preset",
+            "type": "string"
+          },
+          "trading_style": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Trading Style",
+            "type": "string"
+          }
+        },
+        "required": [
+          "risk_preset",
+          "risk_per_trade_pct",
+          "trading_style"
+        ],
+        "title": "TraderProfileRequest",
+        "type": "object"
+      },
       "TradingActionResponse": {
         "properties": {
           "cleared": {
@@ -18208,6 +19123,139 @@
           }
         },
         "title": "TriggerCycleRequest",
+        "type": "object"
+      },
+      "TunnelConfigureRequest": {
+        "description": "Request to configure LAN TLS, Tailscale Serve, or Cloudflare Named Tunnel token.",
+        "properties": {
+          "cloudflare_tunnel_token": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cloudflare Tunnel Token"
+          },
+          "enable_lan_tls": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enable Lan Tls"
+          },
+          "enable_tailscale_serve": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enable Tailscale Serve"
+          }
+        },
+        "title": "TunnelConfigureRequest",
+        "type": "object"
+      },
+      "TunnelStatusResponse": {
+        "description": "Current status across local pinned TLS, Tailscale, and Cloudflare transports.",
+        "properties": {
+          "cloudflare_enabled": {
+            "default": false,
+            "title": "Cloudflare Enabled",
+            "type": "boolean"
+          },
+          "cloudflare_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cloudflare Url"
+          },
+          "lan_cert_pin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lan Cert Pin"
+          },
+          "lan_enabled": {
+            "default": false,
+            "title": "Lan Enabled",
+            "type": "boolean"
+          },
+          "lan_network_profile": {
+            "default": "unknown",
+            "enum": [
+              "private",
+              "public",
+              "unknown"
+            ],
+            "title": "Lan Network Profile",
+            "type": "string"
+          },
+          "lan_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lan Url"
+          },
+          "tailscale_connected": {
+            "default": false,
+            "title": "Tailscale Connected",
+            "type": "boolean"
+          },
+          "tailscale_https_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tailscale Https Url"
+          },
+          "tailscale_installed": {
+            "default": false,
+            "title": "Tailscale Installed",
+            "type": "boolean"
+          },
+          "tailscale_ip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tailscale Ip"
+          }
+        },
+        "title": "TunnelStatusResponse",
         "type": "object"
       },
       "TwitterFeedItem": {
@@ -18867,6 +19915,79 @@
           }
         },
         "title": "UnifiedSignalsSummary",
+        "type": "object"
+      },
+      "UpgradeTierRequest": {
+        "description": "Request to run deterministic Trial (SQLite) to Full (PostgreSQL 16) upgrade.",
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "target_database_url": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Database Url"
+          }
+        },
+        "title": "UpgradeTierRequest",
+        "type": "object"
+      },
+      "UpgradeTierResponse": {
+        "description": "Deterministic verification summary for Trial-to-Full database migration.",
+        "properties": {
+          "backup_path": {
+            "default": "",
+            "title": "Backup Path",
+            "type": "string"
+          },
+          "backup_sha256": {
+            "default": "",
+            "title": "Backup Sha256",
+            "type": "string"
+          },
+          "rows_migrated": {
+            "default": 0,
+            "title": "Rows Migrated",
+            "type": "integer"
+          },
+          "sequences_reset": {
+            "default": 0,
+            "title": "Sequences Reset",
+            "type": "integer"
+          },
+          "tables_migrated": {
+            "default": 0,
+            "title": "Tables Migrated",
+            "type": "integer"
+          },
+          "tsvectors_recomputed": {
+            "default": 0,
+            "title": "Tsvectors Recomputed",
+            "type": "integer"
+          },
+          "upgraded": {
+            "default": false,
+            "title": "Upgraded",
+            "type": "boolean"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "title": "UpgradeTierResponse",
         "type": "object"
       },
       "UploadRefResponse": {
@@ -26628,6 +27749,344 @@
         ]
       }
     },
+    "/api/v1/onboarding/complete": {
+      "post": {
+        "description": "Mark onboarding complete and promote a Standby TradingAgent when ready.",
+        "operationId": "post_complete_onboarding_api_v1_onboarding_complete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteOnboardingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingCompleteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Complete Onboarding",
+        "tags": [
+          "Onboarding"
+        ]
+      }
+    },
+    "/api/v1/onboarding/install-ea": {
+      "post": {
+        "description": "Atomically install `AIAgent_EA.ex5` into a MetaTrader 5 terminal data folder.",
+        "operationId": "post_install_ea_api_v1_onboarding_install_ea_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstallEaRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EaInstallResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Install Ea",
+        "tags": [
+          "Onboarding"
+        ]
+      }
+    },
+    "/api/v1/onboarding/mt5-terminals": {
+      "get": {
+        "description": "List detected MetaTrader 5 installations and EA installation parity.",
+        "operationId": "get_mt5_terminals_api_v1_onboarding_mt5_terminals_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mt5TerminalsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Mt5 Terminals",
+        "tags": [
+          "Onboarding"
+        ]
+      }
+    },
+    "/api/v1/onboarding/probe-llm": {
+      "post": {
+        "description": "Validate an LLM provider credential and auto-reconcile `models.yaml` (`G33`).",
+        "operationId": "post_probe_llm_api_v1_onboarding_probe_llm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProbeLlmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProbeResultResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Probe Llm",
+        "tags": [
+          "Onboarding"
+        ]
+      }
+    },
+    "/api/v1/onboarding/probe-mt5": {
+      "post": {
+        "description": "Probe MetaTrader 5 broker login credentials and optionally install the EA binary.",
+        "operationId": "post_probe_mt5_api_v1_onboarding_probe_mt5_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProbeMt5Request"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mt5ProbeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Probe Mt5",
+        "tags": [
+          "Onboarding"
+        ]
+      }
+    },
+    "/api/v1/onboarding/probe-telegram": {
+      "post": {
+        "description": "Verify Telegram bot token via `getMe` and persist credentials safely.",
+        "operationId": "post_probe_telegram_api_v1_onboarding_probe_telegram_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProbeTelegramRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProbeResultResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Probe Telegram",
+        "tags": [
+          "Onboarding"
+        ]
+      }
+    },
+    "/api/v1/onboarding/status": {
+      "get": {
+        "description": "Return full onboarding progress across AI, MT5, EA, pairing, Telegram, and tier.",
+        "operationId": "get_onboarding_status_api_v1_onboarding_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Onboarding Status",
+        "tags": [
+          "Onboarding"
+        ]
+      }
+    },
+    "/api/v1/onboarding/trader-profile": {
+      "post": {
+        "description": "Persist validated risk preset and style notes into `settings.yaml` and `TRADING_SOUL.md`.",
+        "operationId": "post_trader_profile_api_v1_onboarding_trader_profile_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TraderProfileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Trader Profile",
+        "tags": [
+          "Onboarding"
+        ]
+      }
+    },
+    "/api/v1/onboarding/upgrade-tier": {
+      "post": {
+        "description": "Execute deterministic Trial (SQLite) to Full (PostgreSQL 16) tier migration.",
+        "operationId": "post_upgrade_tier_api_v1_onboarding_upgrade_tier_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpgradeTierRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpgradeTierResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Upgrade Tier",
+        "tags": [
+          "Onboarding"
+        ]
+      }
+    },
     "/api/v1/orders": {
       "get": {
         "description": "Audit trail percobaan order (sukses & gagal/tolak).",
@@ -27420,6 +28879,402 @@
         "summary": "Action Trailing Override",
         "tags": [
           "Actions"
+        ]
+      }
+    },
+    "/api/v1/remote/config/apply-sync": {
+      "post": {
+        "description": "Validate and atomically apply an incoming allowlist-filtered sync bundle (`G45`).",
+        "operationId": "post_apply_config_sync_api_v1_remote_config_apply_sync_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyConfigSyncRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplyConfigSyncResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Apply Config Sync",
+        "tags": [
+          "Remote & Devices"
+        ]
+      }
+    },
+    "/api/v1/remote/config/export-sync": {
+      "post": {
+        "description": "Export allowlist-filtered configuration & strategy files from this node.",
+        "operationId": "post_export_config_sync_api_v1_remote_config_export_sync_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigSyncBundleResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Post Export Config Sync",
+        "tags": [
+          "Remote & Devices"
+        ]
+      }
+    },
+    "/api/v1/remote/devices": {
+      "get": {
+        "description": "List all active paired mobile and remote desktop devices.",
+        "operationId": "get_paired_devices_api_v1_remote_devices_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairedDevicesListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Paired Devices",
+        "tags": [
+          "Remote & Devices"
+        ]
+      }
+    },
+    "/api/v1/remote/devices/push-token": {
+      "post": {
+        "description": "Register or update the calling paired device's FCM push token.",
+        "operationId": "post_device_push_token_api_v1_remote_devices_push_token_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Device Push Token",
+        "tags": [
+          "Remote & Devices"
+        ]
+      }
+    },
+    "/api/v1/remote/devices/{device_id}": {
+      "delete": {
+        "description": "Revoke a paired device token and close its 4 WebSocket channels immediately.",
+        "operationId": "delete_paired_device_api_v1_remote_devices__device_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "title": "Device Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Paired Device",
+        "tags": [
+          "Remote & Devices"
+        ]
+      }
+    },
+    "/api/v1/remote/node/execution-lease": {
+      "get": {
+        "description": "Inspect active live broker execution lease state (Anti-Double-Order Layer 1/2).",
+        "operationId": "get_execution_lease_status_api_v1_remote_node_execution_lease_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "account_key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Account Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionLeaseStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Execution Lease Status",
+        "tags": [
+          "Remote & Devices"
+        ]
+      }
+    },
+    "/api/v1/remote/node/identity": {
+      "get": {
+        "description": "Return this Monika instance's immutable node ID, tag, and mode metadata.",
+        "operationId": "get_node_identity_api_v1_remote_node_identity_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeIdentityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Node Identity",
+        "tags": [
+          "Remote & Devices"
+        ]
+      }
+    },
+    "/api/v1/remote/pair/challenge": {
+      "post": {
+        "description": "Generate a single-use OTP, ECDSA cert pin, and <=200B pairing QR URI.",
+        "operationId": "post_pair_challenge_api_v1_remote_pair_challenge_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "ttl_seconds",
+            "required": false,
+            "schema": {
+              "default": 120,
+              "maximum": 600,
+              "minimum": 30,
+              "title": "Ttl Seconds",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairChallengeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Pair Challenge",
+        "tags": [
+          "Remote & Devices"
+        ]
+      }
+    },
+    "/api/v1/remote/pair/exchange": {
+      "post": {
+        "description": "Exchange a single-use OTP (`XXXX-XXXX`) for a long-lived `mkd_*` device token.",
+        "operationId": "post_pair_exchange_api_v1_remote_pair_exchange_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairExchangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairExchangeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Pair Exchange",
+        "tags": [
+          "Remote & Devices"
+        ]
+      }
+    },
+    "/api/v1/remote/tunnel/configure": {
+      "post": {
+        "description": "Configure local pinned LAN HTTPS, Tailscale Serve, or Cloudflare Named Tunnel token.",
+        "operationId": "post_tunnel_configure_api_v1_remote_tunnel_configure_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TunnelConfigureRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TunnelStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Tunnel Configure",
+        "tags": [
+          "Remote & Devices"
+        ]
+      }
+    },
+    "/api/v1/remote/tunnel/status": {
+      "get": {
+        "description": "Return current LAN ECDSA pin, Windows firewall profile, Tailscale, and Cloudflare status.",
+        "operationId": "get_tunnel_status_api_v1_remote_tunnel_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TunnelStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Tunnel Status",
+        "tags": [
+          "Remote & Devices"
         ]
       }
     },

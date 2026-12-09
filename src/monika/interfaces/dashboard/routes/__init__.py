@@ -43,7 +43,9 @@ from monika.interfaces.dashboard.routes.observability import (
     _build_graph_state_for_cycle,
     observability_router,
 )
+from monika.interfaces.dashboard.routes.onboarding import onboarding_router
 from monika.interfaces.dashboard.routes.plugins import plugins_router
+from monika.interfaces.dashboard.routes.remote_devices import remote_devices_router
 from monika.interfaces.dashboard.routes.system import system_router
 from monika.interfaces.dashboard.routes.tokens import tokens_router
 from monika.interfaces.dashboard.routes.trace_search import trace_search_router
@@ -75,6 +77,8 @@ all_routers = [
     mcp_clients_router,
     credentials_router,
     uploads_router,
+    onboarding_router,
+    remote_devices_router,
 ]
 
 __all__ = [
@@ -101,6 +105,8 @@ __all__ = [
     "mcp_clients_router",
     "credentials_router",
     "uploads_router",
+    "onboarding_router",
+    "remote_devices_router",
     "all_routers",
     "get_container",
     "resolve_container_dependency",

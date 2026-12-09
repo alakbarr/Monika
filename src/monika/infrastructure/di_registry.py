@@ -277,6 +277,18 @@ _PORT_FACTORY_SPECS: dict[str, tuple[str, str]] = {
         "monika.infrastructure.adapters.runtime_introspection_adapter",
         "InfrastructureRuntimeIntrospectionAdapter",
     ),
+    "broker_ea_installer_port": (
+        "monika.infrastructure.brokers.ea_bridge.ea_installer",
+        "EaInstallerAdapter",
+    ),
+    "remote_tunnel_port": (
+        "monika.infrastructure.network.remote_tunnel_manager",
+        "RemoteTunnelAdapter",
+    ),
+    "tier_migration_port": (
+        "monika.infrastructure.database.tier_migration_engine",
+        "SqlAlchemyTierMigrationEngine",
+    ),
 }
 
 

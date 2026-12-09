@@ -226,6 +226,21 @@ export interface AntigravityProfilesResponse {
   timestamp?: string;
 }
 
+/** Request to preview (`dry_run=True`) or apply an incoming node sync bundle. */
+export interface ApplyConfigSyncRequest {
+  bundle: ConfigSyncBundleResponse;
+  dry_run?: boolean;
+}
+
+/** Verification report of accepted vs strictly rejected sync keys. */
+export interface ApplyConfigSyncResponse {
+  applied?: boolean;
+  backup_path?: string | null;
+  changed_keys?: string[];
+  dry_run?: boolean;
+  rejected_keys?: string[];
+}
+
 export interface AuthStatusResponse {
   auth_mode?: "api_key" | "device_token" | "local_session" | "none";
   auth_required?: boolean;
@@ -733,6 +748,12 @@ export interface ClosePositionRequest {
   volume?: number | null;
 }
 
+/** Request to finalize onboarding and optionally promote standby TradingAgent. */
+export interface CompleteOnboardingRequest {
+  mark_tour_completed?: boolean;
+  promote_engine?: boolean;
+}
+
 export interface ConfigSettingsResponse {
   active_profile?: string | null;
   file_path?: string | null;
@@ -740,6 +761,15 @@ export interface ConfigSettingsResponse {
   settings?: Record<string, unknown>;
   status?: string;
   updated_at?: string | null;
+}
+
+/** Allowlist-filtered configuration & strategy sync bundle (`G45`). */
+export interface ConfigSyncBundleResponse {
+  exported_at: string;
+  markdown_files?: Record<string, string>;
+  settings_patch?: Record<string, unknown>;
+  source_label: string;
+  source_node_id: string;
 }
 
 export interface ConfigUpdateRequest {
@@ -1223,10 +1253,29 @@ export interface DeprecateSkillRequest {
   reason?: string | null;
 }
 
+/** Outcome of atomic EA copy, SHA-256 check, and live heartbeat check. */
+export interface EaInstallResponse {
+  ea_heartbeat_alive?: boolean;
+  ea_magic_match?: boolean;
+  installed?: boolean;
+  message?: string;
+  sha256?: string;
+  target_path?: string;
+}
+
 export interface EdgeMetricsResponse {
   alert?: boolean;
   edge_metrics?: Record<string, unknown>;
   timestamp: string;
+}
+
+/** Shared broker account execution lease diagnostics. */
+export interface ExecutionLeaseStatusResponse {
+  account_key?: string | null;
+  expires_at?: string | null;
+  holder_node_id?: string | null;
+  holder_node_tag?: string | null;
+  holding_live_lease?: boolean;
 }
 
 export interface FVGItem {
@@ -1401,6 +1450,12 @@ export interface IndicatorCatalogItem {
 
 export interface IndicatorCatalogResponse {
   indicators?: IndicatorCatalogItem[];
+}
+
+/** Request to atomically install `AIAgent_EA.ex5` into a MetaTrader data directory. */
+export interface InstallEaRequest {
+  magic_number?: number | null;
+  terminal_data_dir: string;
 }
 
 export interface LLMQuotaPoolSummary {
@@ -1882,6 +1937,32 @@ export interface ModifyPositionRequest {
   tp?: number | null;
 }
 
+/** Structured MetaTrader 5 broker login and AlgoTrading verification result. */
+export interface Mt5ProbeResponse {
+  account_name?: string | null;
+  algo_trading_enabled?: boolean;
+  balance?: number | null;
+  currency?: string | null;
+  ea_installed?: boolean;
+  message?: string;
+  ok?: boolean;
+}
+
+/** Detected MetaTrader 5 installation directory and EA checksum verification state. */
+export interface Mt5TerminalCandidate {
+  data_dir: string;
+  ea_installed?: boolean;
+  ea_sha256_match?: boolean;
+  experts_dir?: string;
+  install_dir?: string;
+  terminal_exe?: string;
+}
+
+/** List of locally discovered MetaTrader 5 data folders. */
+export interface Mt5TerminalsResponse {
+  terminals?: Mt5TerminalCandidate[];
+}
+
 export interface NewsFeedItem {
   currency_tags?: string | null;
   fetched_at?: string | null;
@@ -1917,6 +1998,19 @@ export interface NewsFetchFullResponse {
   title?: string | null;
 }
 
+/** Immutable node identity and operational posture for multi-node switching. */
+export interface NodeIdentityResponse {
+  app_version: string;
+  deployment_mode: "local" | "vps" | "remote_only";
+  installation_tier: "trial" | "full";
+  label: string;
+  node_id: string;
+  node_tag: string;
+  os_name: string;
+  paper_trading_enabled?: boolean;
+  standby_mode?: boolean;
+}
+
 export interface OhlcvCandleItem {
   close: number;
   high: number;
@@ -1924,6 +2018,33 @@ export interface OhlcvCandleItem {
   open: number;
   time: number;
   volume?: number;
+}
+
+/** Response confirming onboarding persistence and standby-to-active promotion. */
+export interface OnboardingCompleteResponse {
+  promoted?: boolean;
+  standby_mode?: boolean;
+  startup_warnings?: string[];
+}
+
+/** Full readiness snapshot driving the post-install guided Onboarding Hub. */
+export interface OnboardingStatusResponse {
+  active_providers?: string[];
+  ai_ready?: boolean;
+  algo_trading_enabled?: boolean;
+  deployment_mode?: "local" | "vps" | "remote_only";
+  ea_heartbeat_alive?: boolean;
+  ea_installed?: boolean;
+  ea_magic_match?: boolean;
+  installation_tier?: "trial" | "full";
+  mt5_connected?: boolean;
+  mt5_terminals?: Mt5TerminalCandidate[];
+  paired_devices_count?: number;
+  paper_trading_enabled?: boolean;
+  standby_mode?: boolean;
+  telegram_ready?: boolean;
+  tour_completed?: boolean;
+  trader_profile_ready?: boolean;
 }
 
 export interface OperatorFeedbackListResponse {
@@ -2010,6 +2131,47 @@ export interface OverviewResponse {
   trading_paused?: boolean;
   vix?: number | null;
   vix_date?: string | null;
+}
+
+/** Single-use OTP challenge, ECDSA certificate pin, and <=200B compact QR URI. */
+export interface PairChallengeResponse {
+  cert_pin_sha256: string;
+  challenge_id: string;
+  endpoints?: string[];
+  expires_at: string;
+  otp_code: string;
+  qr_uri: string;
+}
+
+/** Unauthenticated single-use OTP exchange request protected by IP lockout. */
+export interface PairExchangeRequest {
+  device_name: string;
+  otp_code: string;
+  platform: "android" | "windows" | "linux";
+  public_key_b64?: string | null;
+}
+
+/** Paired device credential issuance response returning raw `mkd_*` token once. */
+export interface PairExchangeResponse {
+  device_id: string;
+  device_token: string;
+  node_identity: NodeIdentityResponse;
+}
+
+/** Single paired remote device record. */
+export interface PairedDeviceItem {
+  active_ws_count?: number;
+  created_at: string;
+  device_name: string;
+  id: string;
+  last_ip?: string | null;
+  last_seen_at?: string | null;
+  platform: string;
+}
+
+/** List of active paired remote devices. */
+export interface PairedDevicesListResponse {
+  devices?: PairedDeviceItem[];
 }
 
 export interface PaperTradingStatsResponse {
@@ -2221,6 +2383,39 @@ export interface PositionItem {
   volume: number;
 }
 
+/** Request to test an LLM API key and optionally reconcile `config/models.yaml`. */
+export interface ProbeLlmRequest {
+  api_key?: string;
+  model?: string | null;
+  provider: string;
+  save?: boolean;
+}
+
+/** Request to verify MetaTrader 5 terminal connectivity and credentials. */
+export interface ProbeMt5Request {
+  auto_install_ea?: boolean;
+  login: number;
+  password: string;
+  save?: boolean;
+  server: string;
+  terminal_exe?: string | null;
+}
+
+/** Unified probe response for LLM provider and Telegram connectivity checks. */
+export interface ProbeResultResponse {
+  latency_ms?: number;
+  message?: string;
+  ok?: boolean;
+  reconciled_disabled_providers?: string[];
+}
+
+/** Request to test Telegram bot token and admin chat ID. */
+export interface ProbeTelegramRequest {
+  admin_chat_id: string;
+  bot_token: string;
+  save?: boolean;
+}
+
 export interface PromptCacheMetricsResponse {
   cycles?: Record<string, unknown>[];
   overall_hit_rate_pct?: number;
@@ -2354,6 +2549,11 @@ export interface ProviderUpsertRequest {
   timeout_seconds?: number | null;
   transport?: string | null;
   zdr_only?: boolean | null;
+}
+
+/** FCM / device push registration payload. */
+export interface PushTokenRequest {
+  push_token: string;
 }
 
 export interface QuantTearsheetResponse {
@@ -2885,6 +3085,14 @@ export interface TradeTriggersResponse {
   total?: number;
 }
 
+/** Request to save onboarding risk profile and `TRADING_SOUL.md` preferences. */
+export interface TraderProfileRequest {
+  notes?: string;
+  risk_per_trade_pct: number;
+  risk_preset: "conservative" | "balanced" | "growth";
+  trading_style: string;
+}
+
 export interface TradingActionResponse {
   cleared?: string[] | null;
   closed_count?: number | null;
@@ -2927,6 +3135,27 @@ export interface TriggerCycleRequest {
   forced?: boolean;
   reason?: string;
   symbol?: string | null;
+}
+
+/** Request to configure LAN TLS, Tailscale Serve, or Cloudflare Named Tunnel token. */
+export interface TunnelConfigureRequest {
+  cloudflare_tunnel_token?: string | null;
+  enable_lan_tls?: boolean | null;
+  enable_tailscale_serve?: boolean | null;
+}
+
+/** Current status across local pinned TLS, Tailscale, and Cloudflare transports. */
+export interface TunnelStatusResponse {
+  cloudflare_enabled?: boolean;
+  cloudflare_url?: string | null;
+  lan_cert_pin?: string | null;
+  lan_enabled?: boolean;
+  lan_network_profile?: "private" | "public" | "unknown";
+  lan_url?: string | null;
+  tailscale_connected?: boolean;
+  tailscale_https_url?: string | null;
+  tailscale_installed?: boolean;
+  tailscale_ip?: string | null;
 }
 
 export interface TwitterFeedItem {
@@ -3025,6 +3254,24 @@ export interface UnifiedSignalsSummary {
   quant_suppressed_or_held?: number;
   quant_total?: number;
   standalone_mt5_count?: number;
+}
+
+/** Request to run deterministic Trial (SQLite) to Full (PostgreSQL 16) upgrade. */
+export interface UpgradeTierRequest {
+  dry_run?: boolean;
+  target_database_url?: string | null;
+}
+
+/** Deterministic verification summary for Trial-to-Full database migration. */
+export interface UpgradeTierResponse {
+  backup_path?: string;
+  backup_sha256?: string;
+  rows_migrated?: number;
+  sequences_reset?: number;
+  tables_migrated?: number;
+  tsvectors_recomputed?: number;
+  upgraded?: boolean;
+  warnings?: string[];
 }
 
 export interface UploadRefResponse {
@@ -3994,6 +4241,40 @@ export interface ApiOperations {
     };
     response: TrajectoriesResponse;
   };
+  'POST /api/v1/onboarding/complete': {
+    request: CompleteOnboardingRequest;
+    response: OnboardingCompleteResponse;
+  };
+  'POST /api/v1/onboarding/install-ea': {
+    request: InstallEaRequest;
+    response: EaInstallResponse;
+  };
+  'GET /api/v1/onboarding/mt5-terminals': {
+    response: Mt5TerminalsResponse;
+  };
+  'POST /api/v1/onboarding/probe-llm': {
+    request: ProbeLlmRequest;
+    response: ProbeResultResponse;
+  };
+  'POST /api/v1/onboarding/probe-mt5': {
+    request: ProbeMt5Request;
+    response: Mt5ProbeResponse;
+  };
+  'POST /api/v1/onboarding/probe-telegram': {
+    request: ProbeTelegramRequest;
+    response: ProbeResultResponse;
+  };
+  'GET /api/v1/onboarding/status': {
+    response: OnboardingStatusResponse;
+  };
+  'POST /api/v1/onboarding/trader-profile': {
+    request: TraderProfileRequest;
+    response: ActionStatusResponse;
+  };
+  'POST /api/v1/onboarding/upgrade-tier': {
+    request: UpgradeTierRequest;
+    response: UpgradeTierResponse;
+  };
   'GET /api/v1/orders': {
     query?: {
       action?: string | null;
@@ -4088,6 +4369,52 @@ export interface ApiOperations {
     };
     request: TrailingOverrideRequest;
     response: TradingActionResponse;
+  };
+  'POST /api/v1/remote/config/apply-sync': {
+    request: ApplyConfigSyncRequest;
+    response: ApplyConfigSyncResponse;
+  };
+  'POST /api/v1/remote/config/export-sync': {
+    response: ConfigSyncBundleResponse;
+  };
+  'GET /api/v1/remote/devices': {
+    response: PairedDevicesListResponse;
+  };
+  'POST /api/v1/remote/devices/push-token': {
+    request: PushTokenRequest;
+    response: ActionStatusResponse;
+  };
+  'DELETE /api/v1/remote/devices/{device_id}': {
+    params: {
+      device_id: string;
+    };
+    response: ActionStatusResponse;
+  };
+  'GET /api/v1/remote/node/execution-lease': {
+    query?: {
+      account_key?: string | null;
+    };
+    response: ExecutionLeaseStatusResponse;
+  };
+  'GET /api/v1/remote/node/identity': {
+    response: NodeIdentityResponse;
+  };
+  'POST /api/v1/remote/pair/challenge': {
+    query?: {
+      ttl_seconds?: number;
+    };
+    response: PairChallengeResponse;
+  };
+  'POST /api/v1/remote/pair/exchange': {
+    request: PairExchangeRequest;
+    response: PairExchangeResponse;
+  };
+  'POST /api/v1/remote/tunnel/configure': {
+    request: TunnelConfigureRequest;
+    response: TunnelStatusResponse;
+  };
+  'GET /api/v1/remote/tunnel/status': {
+    response: TunnelStatusResponse;
   };
   'GET /api/v1/reports/tearsheet/latest': {
     response: QuantTearsheetResponse;
@@ -5081,6 +5408,42 @@ export interface ApiEndpoints {
     summary: 'Get Trade Trajectories';
     response: TrajectoriesResponse;
   };
+  'POST /api/v1/onboarding/complete': {
+    summary: 'Post Complete Onboarding';
+    response: OnboardingCompleteResponse;
+  };
+  'POST /api/v1/onboarding/install-ea': {
+    summary: 'Post Install Ea';
+    response: EaInstallResponse;
+  };
+  'GET /api/v1/onboarding/mt5-terminals': {
+    summary: 'Get Mt5 Terminals';
+    response: Mt5TerminalsResponse;
+  };
+  'POST /api/v1/onboarding/probe-llm': {
+    summary: 'Post Probe Llm';
+    response: ProbeResultResponse;
+  };
+  'POST /api/v1/onboarding/probe-mt5': {
+    summary: 'Post Probe Mt5';
+    response: Mt5ProbeResponse;
+  };
+  'POST /api/v1/onboarding/probe-telegram': {
+    summary: 'Post Probe Telegram';
+    response: ProbeResultResponse;
+  };
+  'GET /api/v1/onboarding/status': {
+    summary: 'Get Onboarding Status';
+    response: OnboardingStatusResponse;
+  };
+  'POST /api/v1/onboarding/trader-profile': {
+    summary: 'Post Trader Profile';
+    response: ActionStatusResponse;
+  };
+  'POST /api/v1/onboarding/upgrade-tier': {
+    summary: 'Post Upgrade Tier';
+    response: UpgradeTierResponse;
+  };
   'GET /api/v1/orders': {
     summary: 'Get Orders';
     response: OrderLogItem[];
@@ -5156,6 +5519,50 @@ export interface ApiEndpoints {
   'POST /api/v1/positions/{ticket}/trailing': {
     summary: 'Action Trailing Override';
     response: TradingActionResponse;
+  };
+  'POST /api/v1/remote/config/apply-sync': {
+    summary: 'Post Apply Config Sync';
+    response: ApplyConfigSyncResponse;
+  };
+  'POST /api/v1/remote/config/export-sync': {
+    summary: 'Post Export Config Sync';
+    response: ConfigSyncBundleResponse;
+  };
+  'GET /api/v1/remote/devices': {
+    summary: 'Get Paired Devices';
+    response: PairedDevicesListResponse;
+  };
+  'POST /api/v1/remote/devices/push-token': {
+    summary: 'Post Device Push Token';
+    response: ActionStatusResponse;
+  };
+  'DELETE /api/v1/remote/devices/{device_id}': {
+    summary: 'Delete Paired Device';
+    response: ActionStatusResponse;
+  };
+  'GET /api/v1/remote/node/execution-lease': {
+    summary: 'Get Execution Lease Status';
+    response: ExecutionLeaseStatusResponse;
+  };
+  'GET /api/v1/remote/node/identity': {
+    summary: 'Get Node Identity';
+    response: NodeIdentityResponse;
+  };
+  'POST /api/v1/remote/pair/challenge': {
+    summary: 'Post Pair Challenge';
+    response: PairChallengeResponse;
+  };
+  'POST /api/v1/remote/pair/exchange': {
+    summary: 'Post Pair Exchange';
+    response: PairExchangeResponse;
+  };
+  'POST /api/v1/remote/tunnel/configure': {
+    summary: 'Post Tunnel Configure';
+    response: TunnelStatusResponse;
+  };
+  'GET /api/v1/remote/tunnel/status': {
+    summary: 'Get Tunnel Status';
+    response: TunnelStatusResponse;
   };
   'GET /api/v1/reports/tearsheet/latest': {
     summary: 'Get Latest Tearsheet';

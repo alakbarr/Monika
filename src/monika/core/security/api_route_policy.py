@@ -67,6 +67,8 @@ DANGEROUS_SEGMENTS: frozenset[str] = frozenset(
         "approve-trade",
         "install",
         "uninstall",
+        "onboarding",
+        "remote",
     }
 )
 

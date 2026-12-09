@@ -191,25 +191,45 @@ class UpgradeSubcommand(Subcommand):
                 else Confirm.ask("Continue with database migration (alembic upgrade head)?", default=True)
             )
             if run_mig:
+                migrated_via_engine = False
                 try:
-                    console.print(f"  {stamp_info('ALEMBIC')} Running database migrations...")
-                    mig_env = {**os.environ, "DATABASE_URL": pg_url}
-                    m_res = await asyncio.to_thread(
-                        subprocess.run,
-                        [sys.executable, "-m", "alembic", "upgrade", "head"],
-                        cwd=base_dir,
-                        env=mig_env,
-                        capture_output=True,
-                        text=True,
-                        timeout=60,
-                    )
-                    if m_res.returncode == 0:
-                        console.print(f"  {stamp_ok('MIGRATION')} PostgreSQL schema initialized to latest revision.")
-                    else:
-                        m_err = escape((m_res.stderr or m_res.stdout or "")[:200])
-                        console.print(f"  {stamp_warn('MIGRATION')} Alembic warning: {m_err}")
-                except Exception as m_err:
-                    console.print(f"  {stamp_warn('MIGRATION')} Failed to run alembic: {escape(str(m_err))}")
+                    from monika.application.services.onboarding_wizard_service import OnboardingWizardService
+                    from monika.core.paths import get_data_dir
+
+                    trial_db = get_data_dir() / "monika.db"
+                    if "sqlite" in curr_db.lower() or trial_db.is_file():
+                        console.print(f"  {stamp_info('MIGRATION')} Running Trial-to-Full data migration...")
+                        upg_res = await OnboardingWizardService.upgrade_trial_to_full(target_database_url=pg_url)
+                        console.print(
+                            f"  {stamp_ok('MIGRATION')} Migrated {upg_res['rows_migrated']} rows across "
+                            f"{upg_res['tables_migrated']} tables (backup sha256={upg_res['backup_sha256'][:12]}...)."
+                        )
+                        migrated_via_engine = True
+                except Exception as eng_err:
+                    console.print(f"  {stamp_warn('MIGRATION')} Trial-to-Full engine note: {escape(str(eng_err))}")
+
+                if not migrated_via_engine:
+                    try:
+                        console.print(f"  {stamp_info('ALEMBIC')} Running database migrations...")
+                        mig_env = {**os.environ, "DATABASE_URL": pg_url}
+                        m_res = await asyncio.to_thread(
+                            subprocess.run,
+                            [sys.executable, "-m", "alembic", "upgrade", "head"],
+                            cwd=base_dir,
+                            env=mig_env,
+                            capture_output=True,
+                            text=True,
+                            timeout=60,
+                        )
+                        if m_res.returncode == 0:
+                            console.print(
+                                f"  {stamp_ok('MIGRATION')} PostgreSQL schema initialized to latest revision."
+                            )
+                        else:
+                            m_err = escape((m_res.stderr or m_res.stdout or "")[:200])
+                            console.print(f"  {stamp_warn('MIGRATION')} Alembic warning: {m_err}")
+                    except Exception as m_err:
+                        console.print(f"  {stamp_warn('MIGRATION')} Failed to run alembic: {escape(str(m_err))}")
         else:
             parsed_db = urlparse(curr_db)
             masked_host = f"{parsed_db.scheme}://***@{parsed_db.hostname or 'localhost'}{parsed_db.path}"

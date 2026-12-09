@@ -1483,6 +1483,31 @@
   - `resolve_opaque_handle(handle: str) -> str | None`: Resolve opaque handle to plaintext secret.
   - `reset_redaction_state_for_testing() -> None`: Reset volatile global/vault redaction state cleanly between tests.
 
+#### `device_tokens.py` - *Device token cryptography, OTP pairing, node identity persistence, and comment tagging.*
+- **Path**: [`src/monika/core/security/device_tokens.py`](src/monika/core/security/device_tokens.py)
+- **Classes**:
+  - `class NodeIdentity`: Stable per-node cryptographic identity persisted under `MONIKA_HOME/data/`.
+  - `class PairingIpRateLimiter`: Per-IP OTP exchange attempt limiter (3 wrong tries -> 5 minute fail-closed lockout).
+    - `__init__() -> None`
+    - `is_locked_out(client_ip: str) -> tuple[bool, float]` - *Return `(locked, retry_after_seconds)` for the given client IP.*
+    - `record_failure(client_ip: str) -> tuple[bool, int]` - *Increment failure count for `client_ip`; return `(locked_now, remaining_tries)`.*
+    - `record_success(client_ip: str) -> None` - *Reset failure tracking after a valid OTP exchange.*
+    - `clear() -> None` - *Clear all IP lockout entries.*
+- **Top-Level Functions**:
+  - `generate_device_token() -> str`: Mint a cryptographically random binary-owner remote device token (`mkd_...`).
+  - `is_device_token(candidate: Optional[str]) -> bool`: Return True when candidate resembles an issued `mkd_*` device token.
+  - `generate_salt() -> str`: Return a 32-hex-char per-credential salt.
+  - `hash_device_token(token: str, salt: str) -> str`: Hash a raw device token with a per-device SHA-256 salt.
+  - `verify_device_token_hash(candidate: str, salt: str, expected_hash: str) -> bool`: Verify a candidate device token in constant time using `hmac.compare_digest`.
+  - `generate_pairing_otp() -> str`: Generate an 8-character single-use pairing code formatted as `XXXX-XXXX`.
+  - `normalize_otp(otp_code: str) -> str`: Normalize OTP code for comparison by removing spaces/hyphens and uppercasing.
+  - `hash_otp(otp_code: str, salt: str) -> str`: Hash a normalized single-use OTP code with its challenge salt.
+  - `verify_otp_hash(candidate: str, salt: str, expected_hash: str) -> bool`: Verify a candidate OTP code against salted hash in constant time.
+  - `get_or_create_node_identity() -> NodeIdentity`: Load, validate, or atomically mint this host's persistent `NodeIdentity`.
+  - `format_node_order_comment(node_tag: str, base_comment: str) -> str`: Format broker order comment with `N:<4-hex>|` tag within MT5's 31-character limit.
+  - `parse_node_tag_from_comment(comment: Optional[str]) -> Optional[str]`: Extract normalized 4-hex `N:<tag>|` identifier from broker order/position comment.
+  - `get_pairing_ip_limiter() -> PairingIpRateLimiter`: Return the process-wide thread-safe pairing IP lockout limiter.
+
 #### `env_sanitizer.py` - *Strict environment variable scrubbing for programmatic tool execution and subprocesses.*
 - **Path**: [`src/monika/core/security/env_sanitizer.py`](src/monika/core/security/env_sanitizer.py)
 - **Top-Level Functions**:
@@ -4673,6 +4698,27 @@
   - `html_to_plain_summary(raw_text: str) -> tuple[str, str]`: Strip HTML tags/entities and return `(title_line, plain_text)` for ledger indexing.
   - `classify_outbound_category(plain_text: str) -> str`: Deterministically categorize an outbound system message for recall filtering.
 
+#### `device_pairing_port.py` - *Pure Domain Ports and Frozen DTOs for Remote Device Auth & Onboarding State.*
+- **Path**: [`src/monika/domain/ports/device_pairing_port.py`](src/monika/domain/ports/device_pairing_port.py)
+- **Classes**:
+  - `class PairedDeviceDTO`: Domain DTO representing an authenticated single-owner companion device.
+  - `class PairingChallengeDTO`: Domain DTO representing a single-use pairing OTP challenge.
+  - `class OnboardingStateDTO`: Domain DTO representing persistent node onboarding and tier progress.
+  - `class DevicePairingStorePort(Protocol)`: Typed store port for remote device pairing, mkd_* verification, and onboarding state.
+    - `async create_challenge() -> PairingChallengeDTO`
+    - `async consume_challenge() -> tuple[bool, Optional[str], str]`
+    - `async create_device() -> PairedDeviceDTO`
+    - `async verify_device_token(token: str) -> Optional[str]`
+    - `async list_devices() -> list[PairedDeviceDTO]`
+    - `async revoke_device(device_id: str) -> bool`
+    - `async update_push_token() -> bool`
+    - `async touch_device_seen() -> None`
+    - `async get_onboarding_state() -> OnboardingStateDTO`
+    - `async upsert_onboarding_state() -> OnboardingStateDTO`
+  - `class DeviceWsSessionPort(Protocol)`: Port for immediate 4-channel WebSocket session revocation per device_id.
+    - `async close_device_sockets(device_id: str) -> int`
+    - `count_device_sockets(device_id: str) -> int`
+
 #### `diagnostics_runtime_port.py` - *Domain port for system diagnostics probes and plugin runtime infrastructure bridges.*
 - **Path**: [`src/monika/domain/ports/diagnostics_runtime_port.py`](src/monika/domain/ports/diagnostics_runtime_port.py)
 - **Classes**:
@@ -5095,6 +5141,16 @@
   - `class MonikaApiGatewayPort(Protocol)`: Domain gateway port bridging `application` tools to the FastAPI ASGI app.
     - `get_openapi_spec() -> dict[str, Any]` - *Return live in-process OpenAPI 3.1 schema dict from the FastAPI app.*
     - `async invoke() -> ApiInvocationResult` - *Execute an ASGI HTTP request against the live FastAPI app.*
+
+#### `node_lease_port.py` - *Pure Domain Port and DTO for Shared Account Execution Lease Coordination.*
+- **Path**: [`src/monika/domain/ports/node_lease_port.py`](src/monika/domain/ports/node_lease_port.py)
+- **Classes**:
+  - `class AccountLeaseDTO`: Domain DTO representing an exclusive broker account execution lease.
+  - `class AccountLeasePort(Protocol)`: Typed port managing shared DB execution leases for anti-double-order safety.
+    - `async acquire_lease() -> tuple[bool, Optional[AccountLeaseDTO]]`
+    - `async renew_lease() -> tuple[bool, Optional[AccountLeaseDTO]]`
+    - `async release_lease() -> bool`
+    - `async inspect_lease() -> Optional[AccountLeaseDTO]`
 
 #### `notification_port.py` - *Canonical Domain Port #4: Notification & Outbound Alerting Port.*
 - **Path**: [`src/monika/domain/ports/notification_port.py`](src/monika/domain/ports/notification_port.py)
@@ -17260,6 +17316,14 @@
   - `enrich_numeric_mirror_dict(model: type, row: dict[str, Any]) -> dict[str, Any]`: Return a shallow copy of ``row`` with mirrored ``*_num`` / float columns populated
   - `mirrored_update_columns(model: type, cols: list[str]) -> list[str]`: Extend explicit upsert update column list with any mirrored float/*_num peers.
 
+#### `remote_nodes.py` - *ORM models for paired single-owner devices, pairing challenges, execution leases, and onboarding state.*
+- **Path**: [`src/monika/infrastructure/database/domain_models/remote_nodes.py`](src/monika/infrastructure/database/domain_models/remote_nodes.py)
+- **Classes**:
+  - `class PairedDevice(Base)`: Paired owner device (Android/Windows/Linux) — Binary Single-Owner (no role column).
+  - `class PairingChallenge(Base)`: Short-lived single-use OTP challenge for QR companion pairing.
+  - `class AccountExecutionLease(Base)`: Exclusive live execution lease per broker account key (`server:login`).
+  - `class OnboardingState(Base)`: Persistent installation tier, deployment mode, and setup wizard progress.
+
 #### `system.py` - *System, session lineage, telemetry, scheduler, and operational state models.*
 - **Path**: [`src/monika/infrastructure/database/domain_models/system.py`](src/monika/infrastructure/database/domain_models/system.py)
 - **Classes**:
@@ -17398,6 +17462,12 @@
 - **Top-Level Functions**:
   - `upgrade() -> None`: Widen model and provider columns idempotently for long router/harness IDs.
   - `downgrade() -> None`: Revert widened model/provider columns back to v0008 widths idempotently.
+
+#### `0010_paired_devices_and_node_leases.py` - *Add paired_devices, pairing_challenges, account_execution_leases, and onboarding_state tables.*
+- **Path**: [`src/monika/infrastructure/database/migrations/versions/0010_paired_devices_and_node_leases.py`](src/monika/infrastructure/database/migrations/versions/0010_paired_devices_and_node_leases.py)
+- **Top-Level Functions**:
+  - `upgrade() -> None`: Create remote device pairing, execution lease, and onboarding state tables idempotently.
+  - `downgrade() -> None`: Drop remote device pairing, execution lease, and onboarding state tables idempotently.
 
 ### Folder: `src/monika/infrastructure/database/repositories` <a id="folder-srcmonikainfrastructuredatabaserepositories"></a>
 
@@ -17793,6 +17863,28 @@
     - `async count_dead_letters() -> int`
     - `async record_delivered_message() -> str` - *Persist a redacted delivered system outbound message/artifact/command output.*
     - `async list_recent_delivered() -> list[OutboundRecord]` - *Return newest-first delivered outbound records scoped strictly to `recipient_ids`.*
+
+#### `device_pairing_repository.py` - *SQLAlchemy persistence repositories for DevicePairingStorePort and AccountLeasePort.*
+- **Path**: [`src/monika/infrastructure/database/repositories/device_pairing_repository.py`](src/monika/infrastructure/database/repositories/device_pairing_repository.py)
+- **Classes**:
+  - `class SqlAlchemyDevicePairingRepository`: SQLAlchemy repository backing `DevicePairingStorePort`.
+    - `__init__() -> None`
+    - `async create_challenge() -> PairingChallengeDTO`
+    - `async consume_challenge() -> tuple[bool, Optional[str], str]`
+    - `async create_device() -> PairedDeviceDTO`
+    - `async verify_device_token(token: str) -> Optional[str]`
+    - `async list_devices() -> list[PairedDeviceDTO]`
+    - `async revoke_device(device_id: str) -> bool`
+    - `async update_push_token() -> bool`
+    - `async touch_device_seen() -> None`
+    - `async get_onboarding_state() -> OnboardingStateDTO`
+    - `async upsert_onboarding_state() -> OnboardingStateDTO`
+  - `class SqlAlchemyAccountLeaseRepository`: SQLAlchemy repository backing `AccountLeasePort` for exclusive live broker leases.
+    - `__init__() -> None`
+    - `async acquire_lease() -> tuple[bool, Optional[AccountLeaseDTO]]`
+    - `async renew_lease() -> tuple[bool, Optional[AccountLeaseDTO]]`
+    - `async release_lease() -> bool`
+    - `async inspect_lease() -> Optional[AccountLeaseDTO]`
 
 #### `execution_order_store_repository.py` - *Concrete SQLAlchemy implementation of `ExecutionOrderStorePort` (PR R3.2 Wave A).*
 - **Path**: [`src/monika/infrastructure/database/repositories/execution_order_store_repository.py`](src/monika/infrastructure/database/repositories/execution_order_store_repository.py)

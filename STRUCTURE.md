@@ -1181,6 +1181,7 @@ Monika/
 │       │   │   ├── _url_ip_rules.py
 │       │   │   ├── api_route_policy.py
 │       │   │   ├── credential_vault.py
+│       │   │   ├── device_tokens.py
 │       │   │   ├── env_sanitizer.py
 │       │   │   ├── estop.py
 │       │   │   ├── http_auth.py
@@ -1626,6 +1627,7 @@ Monika/
 │       │   │   ├── calibration_validation_store_port.py
 │       │   │   ├── custom_indicator_store_port.py
 │       │   │   ├── delivery_ledger_port.py
+│       │   │   ├── device_pairing_port.py
 │       │   │   ├── diagnostics_runtime_port.py
 │       │   │   ├── execution.py
 │       │   │   ├── execution_store_port.py
@@ -1644,6 +1646,7 @@ Monika/
 │       │   │   ├── model_discovery_port.py
 │       │   │   ├── model_provider_port.py
 │       │   │   ├── monika_api_port.py
+│       │   │   ├── node_lease_port.py
 │       │   │   ├── notification_port.py
 │       │   │   ├── notifier.py
 │       │   │   ├── orchestrator_store_port.py
@@ -1905,6 +1908,7 @@ Monika/
 │       │   │   │   ├── memory.py
 │       │   │   │   ├── news.py
 │       │   │   │   ├── numeric_sync.py
+│       │   │   │   ├── remote_nodes.py
 │       │   │   │   ├── system.py
 │       │   │   │   ├── trading.py
 │       │   │   │   └── workspace.py
@@ -1919,6 +1923,7 @@ Monika/
 │       │   │   │   │   ├── 0007_custom_strategies.py
 │       │   │   │   │   ├── 0008_custom_indicators.py
 │       │   │   │   │   ├── 0009_widen_model_provider_columns.py
+│       │   │   │   │   ├── 0010_paired_devices_and_node_leases.py
 │       │   │   │   │   └── __init__.py
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── env.py
@@ -1953,6 +1958,7 @@ Monika/
 │       │   │   │   ├── calibration_validation_repository.py
 │       │   │   │   ├── custom_indicator_store_repository.py
 │       │   │   │   ├── delivery_ledger_repo.py
+│       │   │   │   ├── device_pairing_repository.py
 │       │   │   │   ├── execution_order_store_repository.py
 │       │   │   │   ├── execution_sync_store_repository.py
 │       │   │   │   ├── graph_repository.py
@@ -3587,6 +3593,7 @@ Monika/
 │   │   │   │   ├── test_event_driven_harness.py
 │   │   │   │   ├── test_execution_broker_routing.py
 │   │   │   │   ├── test_execution_orchestration.py
+│   │   │   │   ├── test_foreign_node_reconciler_guard.py
 │   │   │   │   ├── test_friday_gap_protection.py
 │   │   │   │   ├── test_macro_data_scheduler.py
 │   │   │   │   ├── test_market_data_scheduler.py
@@ -3753,6 +3760,7 @@ Monika/
 │   │   │   │   ├── test_codebase_hygiene_and_consolidation.py
 │   │   │   │   ├── test_consolidation_audit.py
 │   │   │   │   ├── test_credential_vault.py
+│   │   │   │   ├── test_device_tokens_and_node_identity.py
 │   │   │   │   ├── test_estop.py
 │   │   │   │   ├── test_log_redactor_and_container.py
 │   │   │   │   ├── test_log_streamer.py
@@ -4015,6 +4023,7 @@ Monika/
 │   │   │   │   ├── test_memory_and_cleanup.py
 │   │   │   │   ├── test_memory_skills_and_traps.py
 │   │   │   │   ├── test_migration_0009_widen_model_columns.py
+│   │   │   │   ├── test_migration_0010_and_device_repo.py
 │   │   │   │   ├── test_migration_0010_downgrade.py
 │   │   │   │   ├── test_mission_store_and_data_provisioner.py
 │   │   │   │   ├── test_models.py
@@ -4232,6 +4241,7 @@ Monika/
 │   │   │   │   ├── test_dashboard_core_and_admin_coverage.py
 │   │   │   │   ├── test_dashboard_trading_routes_coverage.py
 │   │   │   │   ├── test_dashboard_ws_routes_coverage.py
+│   │   │   │   ├── test_device_auth_409_and_ws_revoke.py
 │   │   │   │   ├── test_fase2a_models_and_sessions_routes.py
 │   │   │   │   ├── test_fase2b_routes.py
 │   │   │   │   ├── test_fase6_settings_vault_and_safe_mode.py
@@ -4268,6 +4278,7 @@ Monika/
 │   │   │   │   ├── test_telegram_message_formatter.py
 │   │   │   │   ├── test_telegram_model_catalog.py
 │   │   │   │   ├── test_telegram_pairing.py
+│   │   │   │   ├── test_telegram_polling_enabled_guard.py
 │   │   │   │   ├── test_telegram_streaming_tools.py
 │   │   │   │   └── test_voice_handler.py
 │   │   │   ├── test_chat_session_reset_regressions.py
@@ -4540,4 +4551,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 459 | **Total Tracked Files**: 4050
+**Total Tracked Directories**: 459 | **Total Tracked Files**: 4061

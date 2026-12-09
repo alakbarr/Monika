@@ -55,6 +55,16 @@ from monika.domain.ports.node_lease_port import (
     AccountLeaseDTO,
     AccountLeasePort,
 )
+from monika.domain.ports.onboarding_infra_port import (
+    BrokerEaInstallerPort,
+    EaInstallResultDTO,
+    NetworkProfileType,
+    RemoteTunnelPort,
+    TerminalCandidateDTO,
+    TierMigrationPort,
+    TierUpgradeResultDTO,
+    TunnelStatusDTO,
+)
 from monika.domain.ports.execution import BrokerPort, ExecutionPort
 from monika.domain.ports.llm import LlmPort, ModelProviderPort
 from monika.domain.ports.llm_runtime_port import (
@@ -377,6 +387,14 @@ __all__ = [
     "ProviderDiscoveryResult",
     "MonikaApiGatewayPort",
     "ApiInvocationResult",
+    "BrokerEaInstallerPort",
+    "EaInstallResultDTO",
+    "NetworkProfileType",
+    "RemoteTunnelPort",
+    "TerminalCandidateDTO",
+    "TierMigrationPort",
+    "TierUpgradeResultDTO",
+    "TunnelStatusDTO",
     "NeuralForecastSummary",
     "NotificationDeliveryResult",
     "NotificationPort",
