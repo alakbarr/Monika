@@ -583,7 +583,7 @@ async def test_api_routes_security_policy_and_agent_tool_lifecycle(
     monkeypatch.setattr(common_mod, "_get_settings_path", lambda: cfg_path)
     monkeypatch.setenv("MONIKA_CONFIG_PATH", str(cfg_path))
     settings_mod.reset_lkg_settings_cache()
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "viewer:vw-key-1,operator:op-key-1")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "op-key-1")
 
     db_file = tmp_path / "p4b_api.db"
     engine = create_async_engine(f"sqlite+aiosqlite:///{db_file.as_posix()}")
@@ -627,17 +627,16 @@ async def test_api_routes_security_policy_and_agent_tool_lifecycle(
 
         rows = _make_ohlcv_rows(200, trend=True)
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-            vw_hdr = {"Authorization": "Bearer vw-key-1"}
             op_hdr = {"Authorization": "Bearer op-key-1"}
 
-            assert (await ac.get("/api/v1/market/custom-indicators", headers=vw_hdr)).json() == {"indicators": []}
+            assert (await ac.get("/api/v1/market/custom-indicators")).status_code == 401
+            assert (await ac.get("/api/v1/market/custom-indicators", headers=op_hdr)).json() == {"indicators": []}
             assert (
                 await ac.post(
                     "/api/v1/market/custom-indicators",
-                    headers=vw_hdr,
                     json={"name": "X", "python_code": "def compute(df): return df['close']"},
                 )
-            ).status_code in (401, 403)
+            ).status_code == 401
 
             val_resp = await ac.post(
                 "/api/v1/market/custom-indicators/validate",
@@ -670,8 +669,8 @@ async def test_api_routes_security_policy_and_agent_tool_lifecycle(
             assert good_create.status_code == 200
             ind_id = good_create.json()["indicator"]["id"]
 
-            assert (await ac.get(f"/api/v1/market/custom-indicators/{ind_id}", headers=vw_hdr)).status_code == 200
-            assert (await ac.get("/api/v1/market/custom-indicators/missing", headers=vw_hdr)).status_code == 404
+            assert (await ac.get(f"/api/v1/market/custom-indicators/{ind_id}", headers=op_hdr)).status_code == 200
+            assert (await ac.get("/api/v1/market/custom-indicators/missing", headers=op_hdr)).status_code == 404
 
             assert (
                 await ac.put(
@@ -711,10 +710,10 @@ async def test_api_routes_security_policy_and_agent_tool_lifecycle(
                 )
             ).status_code == 404
 
-            exp_ok = await ac.get(f"/api/v1/market/custom-indicators/{ind_id}/export-mql5", headers=vw_hdr)
+            exp_ok = await ac.get(f"/api/v1/market/custom-indicators/{ind_id}/export-mql5", headers=op_hdr)
             assert exp_ok.status_code == 200 and exp_ok.json()["filename"] == "api_causal_osc.mq5"
             assert (
-                await ac.get("/api/v1/market/custom-indicators/missing/export-mql5", headers=vw_hdr)
+                await ac.get("/api/v1/market/custom-indicators/missing/export-mql5", headers=op_hdr)
             ).status_code == 404
 
             assert (await ac.delete(f"/api/v1/market/custom-indicators/{ind_id}", headers=op_hdr)).status_code == 200

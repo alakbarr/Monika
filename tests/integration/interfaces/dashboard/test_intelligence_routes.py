@@ -25,7 +25,7 @@ from monika.interfaces.dashboard.routes.intelligence import intelligence_router
 
 @pytest.fixture
 async def client(real_db_factory, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:test_adm_key")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "test_adm_key")
     transport = ASGITransport(app=app, client=("127.0.0.1", 50000))
     async with AsyncClient(
         transport=transport,

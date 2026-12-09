@@ -32,7 +32,7 @@ def test_ws_ticket_lifecycle_and_single_use():
     mgr = WsTicketManager(default_ttl=10.0)
 
     # 1. Create ticket
-    ticket = mgr.create_ticket(user_id="trader_bob", role="admin")
+    ticket = mgr.create_ticket(user_id="trader_bob", device_id="dev-1", fingerprint="fp-bob")
     assert ticket
     assert len(ticket) > 20
     assert mgr.active_ticket_count() == 1
@@ -41,7 +41,8 @@ def test_ws_ticket_lifecycle_and_single_use():
     payload = mgr.validate_and_consume(ticket)
     assert payload is not None
     assert payload.user_id == "trader_bob"
-    assert payload.role == "admin"
+    assert payload.device_id == "dev-1"
+    assert payload.fingerprint == "fp-bob"
 
     # 3. Consume ticket second time -> Rejected (Single-use enforcement)
     payload_repeat = mgr.validate_and_consume(ticket)
@@ -56,7 +57,7 @@ def test_ws_ticket_expiration(monkeypatch):
     monkeypatch.setattr(auth_mod.time, "monotonic", lambda: now[0])
     mgr = WsTicketManager(default_ttl=0.05)
 
-    ticket = mgr.create_ticket(user_id="trader_alice", role="viewer")
+    ticket = mgr.create_ticket(user_id="trader_alice")
     now[0] += 1.0
 
     payload = mgr.validate_and_consume(ticket)

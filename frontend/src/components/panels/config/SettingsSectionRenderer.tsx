@@ -5,7 +5,7 @@ import { FieldControlRenderer } from './FieldControlRenderer';
 
 interface SettingsSectionRendererProps {
   section: SettingsSectionDef;
-  isAdmin: boolean;
+  canEdit: boolean;
   getFieldValue: (path: string[], fallback?: unknown) => unknown;
   updateField: (path: string[], val: unknown, syncPaths?: string[][]) => void;
   dirtyPathSet: Set<string>;
@@ -17,7 +17,7 @@ interface SettingsSectionRendererProps {
 
 export const SettingsSectionRenderer: React.FC<SettingsSectionRendererProps> = ({
   section,
-  isAdmin,
+  canEdit,
   getFieldValue,
   updateField,
   dirtyPathSet,
@@ -67,7 +67,7 @@ export const SettingsSectionRenderer: React.FC<SettingsSectionRendererProps> = (
                   key={field.id}
                   field={field}
                   value={getFieldValue(field.path, field.defaultVal)}
-                  isAdmin={isAdmin}
+                  canEdit={canEdit}
                   isDirty={dirtyPathSet.has(dotPath)}
                   isHighlighted={highlightedFieldId === field.id}
                   errorText={validationErrors[dotPath]}

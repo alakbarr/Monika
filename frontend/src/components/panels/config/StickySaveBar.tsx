@@ -3,7 +3,7 @@ import { RotateCcw, Save } from 'lucide-react';
 
 interface StickySaveBarProps {
   changeCount: number;
-  isAdmin: boolean;
+  canEdit: boolean;
   saving: boolean;
   onReset: () => void;
   onOpenReview: () => void;
@@ -11,7 +11,7 @@ interface StickySaveBarProps {
 
 export const StickySaveBar: React.FC<StickySaveBarProps> = ({
   changeCount,
-  isAdmin,
+  canEdit,
   saving,
   onReset,
   onOpenReview,
@@ -30,7 +30,7 @@ export const StickySaveBar: React.FC<StickySaveBarProps> = ({
         <button type="button" className="ws-btn-subtle" disabled={saving} onClick={onReset}>
           <RotateCcw size={12} /> Discard
         </button>
-        <button type="button" className="ws-btn-primary" disabled={!isAdmin || saving} onClick={onOpenReview}>
+        <button type="button" className="ws-btn-primary" disabled={!canEdit || saving} onClick={onOpenReview}>
           <Save size={12} /> {saving ? 'Saving...' : 'Review & Save'}
         </button>
       </div>

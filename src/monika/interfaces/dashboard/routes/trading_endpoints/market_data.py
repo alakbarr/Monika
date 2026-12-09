@@ -15,7 +15,7 @@ from monika.application.services.market_workspace_service import MarketWorkspace
 from monika.application.services.onboarding_service import OnboardingService
 from monika.application.services.terminal_workspace_service import TerminalWorkspaceService
 from monika.core.container import ServiceContainer
-from monika.interfaces.dashboard.rbac import Role, require_role
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.routes.common import (
     _CONTAINER_DEP,
     ChartDrawingCreateRequest,
@@ -39,7 +39,7 @@ from monika.interfaces.dashboard.schemas import (
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Trading.Market_data")
 
-market_data_router = APIRouter()
+market_data_router = APIRouter(dependencies=[Depends(require_owner_dep)])
 
 
 async def get_db_session() -> AsyncGenerator[Any, None]:
@@ -56,7 +56,6 @@ _DB_SESSION = Depends(get_db_session)
     response_model=TechnicalIndicatorsResponse,
     tags=["Market Data"],
 )
-@require_role(Role.VIEWER)
 async def get_technical_indicators_snapshot(
     symbol: str,
     timeframe: str = Query(default="H1", description="Timeframe e.g. M15, H1, H4, D1"),
@@ -70,7 +69,6 @@ async def get_technical_indicators_snapshot(
     response_model=MarketStructureResponse,
     tags=["Market Data"],
 )
-@require_role(Role.VIEWER)
 async def get_market_structure_levels(
     symbol: str,
     timeframe: str = Query(default="H4", description="Timeframe e.g. H1, H4, D1"),
@@ -84,7 +82,6 @@ async def get_market_structure_levels(
     response_model=MarketCandlesResponse,
     tags=["Market Data"],
 )
-@require_role(Role.VIEWER)
 async def get_market_candles(
     symbol: str,
     timeframe: str = Query(default="H4", description="Timeframe e.g. M15, H1, H4, D1"),
@@ -107,7 +104,6 @@ async def get_market_candles(
     response_model=ChartConfigBundleResponse,
     tags=["Market Data"],
 )
-@require_role(Role.VIEWER)
 async def get_chart_workspace_config_bundle(
     request: Request,
     session: Any = _DB_SESSION,
@@ -121,7 +117,6 @@ async def get_chart_workspace_config_bundle(
     response_model=ChartConfigSaveResponse,
     tags=["Market Data"],
 )
-@require_role(Role.OPERATOR)
 async def save_chart_workspace_config(
     payload: ChartConfigSaveRequest,
     request: Request,
@@ -141,7 +136,6 @@ async def save_chart_workspace_config(
     response_model=ChartConfigDeleteResponse,
     tags=["Market Data"],
 )
-@require_role(Role.OPERATOR)
 async def delete_chart_workspace_override(
     symbol: str,
     request: Request,
@@ -156,7 +150,6 @@ async def delete_chart_workspace_override(
     response_model=ChartWorkspaceResponse,
     tags=["Market Data"],
 )
-@require_role(Role.VIEWER)
 async def get_chart_workspace(
     symbol: str,
     request: Request,
@@ -190,7 +183,6 @@ async def get_chart_workspace(
     response_model=ChartDrawingListResponse,
     tags=["Market Data"],
 )
-@require_role(Role.VIEWER)
 async def list_chart_drawings(
     symbol: str,
     request: Request,
@@ -206,7 +198,6 @@ async def list_chart_drawings(
     response_model=ChartDrawingMutationResponse,
     tags=["Market Data"],
 )
-@require_role(Role.OPERATOR)
 async def create_chart_drawing(
     symbol: str,
     payload: ChartDrawingCreateRequest,
@@ -235,7 +226,6 @@ async def create_chart_drawing(
     response_model=ChartDrawingMutationResponse,
     tags=["Market Data"],
 )
-@require_role(Role.OPERATOR)
 async def update_chart_drawing(
     drawing_id: str,
     payload: ChartDrawingUpdateRequest,
@@ -265,7 +255,6 @@ async def update_chart_drawing(
     response_model=ChartDrawingMutationResponse,
     tags=["Market Data"],
 )
-@require_role(Role.OPERATOR)
 async def delete_chart_drawing(
     drawing_id: str,
     request: Request,

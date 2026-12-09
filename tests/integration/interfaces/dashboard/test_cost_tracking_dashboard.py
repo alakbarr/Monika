@@ -83,7 +83,8 @@ async def test_token_auditor_get_cycle_cost_breakdown():
         assert "fundamental_analyst" in c1["by_role"]
 
 
-def test_dashboard_routes_tokens_cycles_endpoint():
+def test_dashboard_routes_tokens_cycles_endpoint(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("DASHBOARD_API_KEY", "test_adm_key")
     mock_data = {
         "time_window_hours": 24,
         "total_cycles": 1,
@@ -106,7 +107,8 @@ def test_dashboard_routes_tokens_cycles_endpoint():
     with patch.object(TokenAuditor, "get_cycle_cost_breakdown", new_callable=AsyncMock) as mock_breakdown:
         mock_breakdown.return_value = mock_data
         client = TestClient(app)
-        resp = client.get("/api/v1/tokens/cycles?hours=12")
+        assert client.get("/api/v1/tokens/cycles?hours=12").status_code == 401
+        resp = client.get("/api/v1/tokens/cycles?hours=12", headers={"X-API-Key": "test_adm_key"})
 
         assert resp.status_code == 200
         data = resp.json()
@@ -116,7 +118,8 @@ def test_dashboard_routes_tokens_cycles_endpoint():
         assert data["cycles"][0]["cycle_id"] == "cycle-abc"
 
 
-def test_dashboard_routes_per_turn_cost_endpoint():
+def test_dashboard_routes_per_turn_cost_endpoint(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("DASHBOARD_API_KEY", "test_adm_key")
     mock_data = {
         "time_window_hours": 24,
         "total_cycles": 2,
@@ -130,7 +133,8 @@ def test_dashboard_routes_per_turn_cost_endpoint():
     with patch.object(TokenAuditor, "get_cycle_cost_breakdown", new_callable=AsyncMock) as mock_breakdown:
         mock_breakdown.return_value = mock_data
         client = TestClient(app)
-        resp = client.get("/api/v1/tokens/per-turn-cost?hours=24")
+        assert client.get("/api/v1/tokens/per-turn-cost?hours=24").status_code == 401
+        resp = client.get("/api/v1/tokens/per-turn-cost?hours=24", headers={"X-API-Key": "test_adm_key"})
 
         assert resp.status_code == 200
         data = resp.json()

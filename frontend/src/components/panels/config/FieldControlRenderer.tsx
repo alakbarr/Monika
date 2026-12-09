@@ -5,7 +5,7 @@ import type { SettingsFieldDef } from './settingsCatalogTypes';
 interface FieldControlRendererProps {
   field: SettingsFieldDef;
   value: unknown;
-  isAdmin: boolean;
+  canEdit: boolean;
   isDirty: boolean;
   isHighlighted?: boolean;
   errorText?: string;
@@ -16,7 +16,7 @@ interface FieldControlRendererProps {
 export const FieldControlRenderer: React.FC<FieldControlRendererProps> = ({
   field,
   value,
-  isAdmin,
+  canEdit,
   isDirty,
   isHighlighted = false,
   errorText,
@@ -37,7 +37,7 @@ export const FieldControlRenderer: React.FC<FieldControlRendererProps> = ({
     .filter(Boolean)
     .join(' ');
 
-  const canReset = isAdmin && isDirty && field.defaultVal !== undefined && field.kind !== 'secret_link' && field.kind !== 'readonly_guard';
+  const canReset = canEdit && isDirty && field.defaultVal !== undefined && field.kind !== 'secret_link' && field.kind !== 'readonly_guard';
 
   const renderControl = () => {
     if (field.kind === 'readonly_guard') {
@@ -83,7 +83,7 @@ export const FieldControlRenderer: React.FC<FieldControlRendererProps> = ({
           <input
             type="checkbox"
             aria-label={field.label}
-            disabled={!isAdmin}
+            disabled={!canEdit}
             checked={checked}
             onChange={(e) => onChange(e.target.checked)}
           />
@@ -103,7 +103,7 @@ export const FieldControlRenderer: React.FC<FieldControlRendererProps> = ({
               <button
                 key={opt.value}
                 type="button"
-                disabled={!isAdmin}
+                disabled={!canEdit}
                 className={`ws-seg-btn ${curr === opt.value ? 'ws-seg-btn--active' : ''}`}
                 onClick={() => onChange(opt.value)}
               >
@@ -116,7 +116,7 @@ export const FieldControlRenderer: React.FC<FieldControlRendererProps> = ({
       return (
         <select
           aria-label={field.label}
-          disabled={!isAdmin}
+          disabled={!canEdit}
           value={curr}
           onChange={(e) => onChange(e.target.value)}
           className="ws-field-control ws-field-control--full"
@@ -139,7 +139,7 @@ export const FieldControlRenderer: React.FC<FieldControlRendererProps> = ({
             <input
               type="checkbox"
               aria-label={`${field.label} uncapped`}
-              disabled={!isAdmin}
+              disabled={!canEdit}
               checked={isNull}
               onChange={(e) => onChange(e.target.checked ? null : fallbackNum)}
             />
@@ -151,7 +151,7 @@ export const FieldControlRenderer: React.FC<FieldControlRendererProps> = ({
               <input
                 type="number"
                 aria-label={field.label}
-                disabled={!isAdmin}
+                disabled={!canEdit}
                 min={field.min}
                 max={field.max}
                 step={field.step ?? 1}
@@ -178,7 +178,7 @@ export const FieldControlRenderer: React.FC<FieldControlRendererProps> = ({
           <input
             type="number"
             aria-label={field.label}
-            disabled={!isAdmin}
+            disabled={!canEdit}
             min={field.min}
             max={field.max}
             step={field.step ?? 1}
@@ -225,7 +225,7 @@ export const FieldControlRenderer: React.FC<FieldControlRendererProps> = ({
               items.map((item, idx) => (
                 <span key={`${String(item)}-${idx}`} className="ws-pill" style={{ fontFamily: 'var(--font-mono)' }}>
                   <span>{String(item)}</span>
-                  {isAdmin && (
+                  {canEdit && (
                     <button
                       type="button"
                       aria-label={`Remove ${String(item)} from ${field.label}`}
@@ -239,7 +239,7 @@ export const FieldControlRenderer: React.FC<FieldControlRendererProps> = ({
               ))
             )}
           </div>
-          {isAdmin && (
+          {canEdit && (
             <div style={{ display: 'flex', gap: '6px' }}>
               <input
                 type="text"
@@ -317,7 +317,7 @@ export const FieldControlRenderer: React.FC<FieldControlRendererProps> = ({
                         <input
                           type={field.mapValueType === 'number' || field.mapValueType === 'integer' ? 'number' : 'text'}
                           aria-label={`${field.label} value for ${k}`}
-                          disabled={!isAdmin}
+                          disabled={!canEdit}
                           defaultValue={displayVal}
                           key={`${k}-${displayVal}`}
                           onBlur={(e) => {
@@ -335,7 +335,7 @@ export const FieldControlRenderer: React.FC<FieldControlRendererProps> = ({
                           style={{ background: 'var(--color-canvas)', fontFamily: 'var(--font-mono)', fontSize: '11.5px' }}
                         />
                       </td>
-                      {isAdmin && (
+                      {canEdit && (
                         <td style={{ width: '32px', textAlign: 'right' }}>
                           <button
                             type="button"
@@ -361,7 +361,7 @@ export const FieldControlRenderer: React.FC<FieldControlRendererProps> = ({
             <span style={{ fontSize: '11.5px', color: 'var(--color-ink-muted)' }}>No custom entries configured.</span>
           )}
 
-          {isAdmin && (
+          {canEdit && (
             <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
               <input
                 type="text"
@@ -398,7 +398,7 @@ export const FieldControlRenderer: React.FC<FieldControlRendererProps> = ({
       <input
         type="text"
         aria-label={field.label}
-        disabled={!isAdmin}
+        disabled={!canEdit}
         placeholder={field.placeholder || ''}
         value={String(value ?? field.defaultVal ?? '')}
         onChange={(e) => onChange(e.target.value)}

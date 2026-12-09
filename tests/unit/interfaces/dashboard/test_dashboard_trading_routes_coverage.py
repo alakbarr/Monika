@@ -15,7 +15,7 @@ from monika.interfaces.dashboard.routes.trading_endpoints import market_data as 
 
 @pytest.fixture(autouse=True)
 def _isolate_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-    for var in ("DASHBOARD_API_KEY", "DASHBOARD_API_KEYS", "SETTINGS_PATH", "MONIKA_ORDER_SIGNING_SECRET"):
+    for var in ("DASHBOARD_API_KEY", "SETTINGS_PATH", "MONIKA_ORDER_SIGNING_SECRET"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("SETTINGS_PATH", str(tmp_path / "settings.yaml"))
     common_mod._dependencies.clear()
@@ -26,7 +26,7 @@ def _isolate_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
 
 
 async def test_trading_actions_all_branches(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_k,operator:ops_k")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_k")
     transport = ASGITransport(app=api_mod.app, client=("127.0.0.1", 50000))
     async with AsyncClient(transport=transport, base_url="http://test", headers={"X-API-Key": "adm_k"}) as client:
         # trigger-cycle with symbol/context (success & failing tactical directive)
@@ -149,7 +149,7 @@ async def test_trading_actions_all_branches(monkeypatch: pytest.MonkeyPatch):
 
 
 async def test_trading_analysis_overview_and_market_data(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_k")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_k")
 
     # Exercise get_db_session generator
     async def _fake_get_db():
@@ -255,7 +255,7 @@ async def test_trading_analysis_overview_and_market_data(monkeypatch: pytest.Mon
 
 
 async def test_trading_orders_positions_and_risk(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_k,operator:ops_k")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_k")
     transport = ASGITransport(app=api_mod.app, client=("127.0.0.1", 50000))
     async with AsyncClient(transport=transport, base_url="http://test", headers={"X-API-Key": "adm_k"}) as client:
         # GET /orders
@@ -334,13 +334,6 @@ async def test_trading_orders_positions_and_risk(monkeypatch: pytest.MonkeyPatch
             mt5_client=fake_mt5,
             settings={"paper_trading": {"enabled": False}, "trading": {"paper_trading": {"enabled": False}}},
         )
-        assert (
-            await client.post(
-                "/api/v1/orders/submit",
-                headers={"X-API-Key": "ops_k"},
-                json={"symbol": "EURUSD", "direction": "buy", "volume": 0.1, "is_paper": False},
-            )
-        ).status_code == 403
 
         # quote error -> 422, quote None -> 422
         assert (

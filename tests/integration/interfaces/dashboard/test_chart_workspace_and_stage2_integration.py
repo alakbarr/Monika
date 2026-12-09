@@ -56,7 +56,6 @@ from monika.infrastructure.database.repositories.user_preference_repository impo
     SqlAlchemyUserPreferenceRepository,
 )
 from monika.infrastructure.providers.openai_provider import OpenAIProvider
-from monika.interfaces.dashboard.rbac import Role
 from monika.interfaces.dashboard.routes.trading_endpoints.market_data import (
     delete_chart_workspace_override,
     get_chart_workspace,
@@ -745,18 +744,17 @@ async def test_fastapi_chart_config_and_workspace_endpoints() -> None:
     try:
         mock_req = MagicMock(spec=Request)
         mock_req.state = MagicMock()
-        mock_req.state.role = Role.VIEWER
+        mock_req.state.authenticated = True
         mock_req.state.is_localhost = False
 
-        # 1. GET /api/v1/market/chart-config (VIEWER allowed)
+        # 1. GET /api/v1/market/chart-config
         bundle_resp = await get_chart_workspace_config_bundle(request=mock_req, session=session)
         assert "global" in bundle_resp
         assert "symbols" in bundle_resp
         assert "presets" in bundle_resp
         assert "updated_at" in bundle_resp
 
-        # 2. PUT /api/v1/market/chart-config requires OPERATOR (save XAUUSD override)
-        mock_req.state.role = Role.OPERATOR
+        # 2. PUT /api/v1/market/chart-config (save XAUUSD override)
         save_req = ChartConfigSaveRequest(
             scope="symbol",
             symbol="XAUUSD",

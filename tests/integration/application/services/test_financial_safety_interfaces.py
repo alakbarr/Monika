@@ -73,7 +73,7 @@ async def test_orders_preview_parity_across_fx_metals_crypto_and_hmac_submit_enf
     try:
         monkeypatch.setattr(database_db, "AsyncSessionLocal", session_factory)
         monkeypatch.setattr(database_db, "get_sessionmaker", lambda: session_factory)
-        with patch.dict(os.environ, {"DASHBOARD_API_KEYS": "operator:ops_k", "DASHBOARD_API_KEY": ""}):
+        with patch.dict(os.environ, {"DASHBOARD_API_KEY": "ops_k"}):
             for sym, direction, vol, entry, sl, tp in cases:
                 async with session_factory() as session:
                     expected = await TradingService.preview_manual_order(
@@ -202,7 +202,7 @@ def test_put_config_settings_and_setup_submit_enforce_graduation_gate(tmp_path: 
 
     app = assemble_unified_dashboard_app()
     client = TestClient(app)
-    env = {"DASHBOARD_API_KEYS": "admin:adm_k", "DASHBOARD_API_KEY": "", "SETTINGS_PATH": str(settings_file)}
+    env = {"DASHBOARD_API_KEY": "adm_k", "SETTINGS_PATH": str(settings_file)}
 
     async def _fake_blocked(*args, **kwargs):
         raise PaperGraduationGateError(
@@ -286,7 +286,7 @@ async def test_modify_sl_blocks_widening_and_close_batch_filters_by_real_pnl(
     try:
         monkeypatch.setattr(database_db, "AsyncSessionLocal", session_factory)
         monkeypatch.setattr(database_db, "get_sessionmaker", lambda: session_factory)
-        with patch.dict(os.environ, {"DASHBOARD_API_KEYS": "operator:ops_k", "DASHBOARD_API_KEY": ""}):
+        with patch.dict(os.environ, {"DASHBOARD_API_KEY": "ops_k"}):
             # 1. Widening SL on BUY (1.0750 -> 1.0700) MUST be blocked fail-closed
             res_widen = client.post(
                 "/api/v1/positions/1001/modify",

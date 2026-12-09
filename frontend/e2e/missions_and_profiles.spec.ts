@@ -11,8 +11,8 @@ test.describe('Autonomous Missions & Custom Strategy Profiles E2E (Mocked API)',
       const url = route.request().url();
       const method = route.request().method();
 
-      if (url.endsWith('/api/v1/auth/role')) {
-        return route.fulfill({ json: { role: 'admin', effective_role: 'admin', authenticated: true } });
+      if (url.endsWith('/api/v1/auth/status')) {
+        return route.fulfill({ json: { authenticated: true, is_localhost: true, auth_required: false, auth_mode: 'local_session' } });
       }
       if (url.includes('/api/v1/agents/hierarchy')) {
         return route.fulfill({
@@ -160,8 +160,8 @@ test.describe('Autonomous Missions & Custom Strategy Profiles E2E (Mocked API)',
       const url = route.request().url();
       const method = route.request().method();
 
-      if (url.endsWith('/api/v1/auth/role')) {
-        return route.fulfill({ json: { role: 'admin', effective_role: 'admin', authenticated: true } });
+      if (url.endsWith('/api/v1/auth/status')) {
+        return route.fulfill({ json: { authenticated: true, is_localhost: true, auth_required: false, auth_mode: 'local_session' } });
       }
       if (url.endsWith('/api/v1/config/settings')) {
         return route.fulfill({

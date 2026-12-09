@@ -296,15 +296,15 @@ describe('ActivityFeed, AnalysisGrid, EdgeMetricsPanel, and MacroBriefPanel 100%
     useDashboardStore.setState({
       briefHistory: [],
       briefRefreshing: false,
-      userRole: 'viewer',
+      isAuthenticated: false,
       refreshBrief: refreshMock,
     });
     const { rerender } = render(<MacroBriefPanel brief={null} />);
     expect(screen.getByText('No daily brief generated yet.')).toBeInTheDocument();
 
-    // Admin null state renders Generate button + failed refresh notice
+    // Authenticated null state renders Generate button + failed refresh notice
     refreshMock.mockResolvedValueOnce(null);
-    useDashboardStore.setState({ userRole: 'admin', briefRefreshing: false });
+    useDashboardStore.setState({ isAuthenticated: true, briefRefreshing: false });
     rerender(<MacroBriefPanel brief={null} />);
     fireEvent.click(screen.getByText('Generate Global Brief'));
     await waitFor(() => {
@@ -312,7 +312,7 @@ describe('ActivityFeed, AnalysisGrid, EdgeMetricsPanel, and MacroBriefPanel 100%
     });
 
     // Null state while refreshing shows disabled Refreshing Brief...
-    useDashboardStore.setState({ userRole: 'admin', briefRefreshing: true });
+    useDashboardStore.setState({ isAuthenticated: true, briefRefreshing: true });
     rerender(<MacroBriefPanel brief={null} />);
     expect(screen.getByText('Refreshing Brief...')).toBeDisabled();
 
@@ -400,7 +400,7 @@ describe('ActivityFeed, AnalysisGrid, EdgeMetricsPanel, and MacroBriefPanel 100%
     };
 
     useDashboardStore.setState({
-      userRole: 'admin',
+      isAuthenticated: true,
       briefRefreshing: false,
       briefHistory: [richBrief, archiveBrief],
     });
@@ -457,7 +457,7 @@ describe('ActivityFeed, AnalysisGrid, EdgeMetricsPanel, and MacroBriefPanel 100%
     expect(screen.getByRole('button', { name: 'Refresh Global Brief' })).toBeDisabled();
 
     // Percentage > 1 confidence + risk-on sentiment + nullish yield_curve/liquidity fallbacks
-    useDashboardStore.setState({ briefHistory: [], briefRefreshing: false, userRole: 'viewer' });
+    useDashboardStore.setState({ briefHistory: [], briefRefreshing: false, isAuthenticated: false });
     rerender(
       <MacroBriefPanel
         brief={{

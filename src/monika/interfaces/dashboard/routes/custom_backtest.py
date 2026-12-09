@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from monika.application.services.custom_strategy_service import CustomStrategyService
-from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.schemas import (
     CustomBacktestAnalyticsResponse,
     CustomStrategiesListResponse,
@@ -28,7 +28,7 @@ from monika.interfaces.dashboard.schemas import (
 custom_backtest_router = APIRouter(
     prefix="/api/v1/backtest",
     tags=["Backtest"],
-    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+    dependencies=[Depends(require_owner_dep)],
 )
 
 
@@ -55,7 +55,6 @@ async def get_custom_strategy(strategy_id: str, request: Request) -> Any:
 
 
 @custom_backtest_router.post("/strategies", response_model=CustomStrategyMutationResponse)
-@require_role(Role.OPERATOR)
 async def create_custom_strategy(req: CustomStrategyUpsertRequest, request: Request) -> Any:
     """Create and validate a visual or sandboxed Python strategy."""
     created = await CustomStrategyService.create_strategy(req.model_dump())
@@ -63,7 +62,6 @@ async def create_custom_strategy(req: CustomStrategyUpsertRequest, request: Requ
 
 
 @custom_backtest_router.put("/strategies/{strategy_id}", response_model=CustomStrategyMutationResponse)
-@require_role(Role.OPERATOR)
 async def update_custom_strategy(strategy_id: str, req: CustomStrategyUpsertRequest, request: Request) -> Any:
     """Update and re-validate a custom strategy."""
     updated = await CustomStrategyService.update_strategy(strategy_id, req.model_dump())
@@ -73,7 +71,6 @@ async def update_custom_strategy(strategy_id: str, req: CustomStrategyUpsertRequ
 
 
 @custom_backtest_router.delete("/strategies/{strategy_id}", response_model=CustomStrategyDeleteResponse)
-@require_role(Role.OPERATOR)
 async def delete_custom_strategy(strategy_id: str, request: Request) -> Any:
     """Delete a custom strategy."""
     deleted = await CustomStrategyService.delete_strategy(strategy_id)
@@ -105,7 +102,6 @@ async def validate_custom_strategy(req: StrategyValidateRequest, request: Reques
 
 
 @custom_backtest_router.post("/strategies/ai-draft", response_model=StrategyAiDraftResponse)
-@require_role(Role.OPERATOR)
 async def ai_draft_custom_strategy(req: StrategyAiDraftRequest, request: Request) -> Any:
     """Generate an AST-validated strategy draft via strategy_discovery or deterministic template."""
     return await CustomStrategyService.draft_with_ai(
@@ -117,7 +113,6 @@ async def ai_draft_custom_strategy(req: StrategyAiDraftRequest, request: Request
 
 
 @custom_backtest_router.post("/strategies/{strategy_id}/export-python", response_model=StrategyValidateResponse)
-@require_role(Role.OPERATOR)
 async def export_visual_strategy_to_python(strategy_id: str, request: Request) -> Any:
     """Compile a saved visual strategy into editable sandboxed Python code."""
     item = await CustomStrategyService.get_strategy(strategy_id)

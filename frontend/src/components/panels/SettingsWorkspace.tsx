@@ -33,9 +33,9 @@ interface SettingsWorkspaceProps {
 
 const SettingsWorkspaceInner: React.FC<SettingsWorkspaceProps> = ({ initialTab, onOpenAuthModal }) => {
   const activeTab = useDashboardStore((s) => s.activeTab);
-  const fetchUserRole = useDashboardStore((s) => s.fetchUserRole);
+  const fetchAuthStatus = useDashboardStore((s) => s.fetchAuthStatus);
   const {
-    isAdmin,
+    isAuthenticated,
     saving,
     diffItems,
     showDiffModal,
@@ -60,8 +60,8 @@ const SettingsWorkspaceInner: React.FC<SettingsWorkspaceProps> = ({ initialTab, 
   }, [activeTab]);
 
   useEffect(() => {
-    fetchUserRole();
-  }, [fetchUserRole]);
+    fetchAuthStatus();
+  }, [fetchAuthStatus]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', fontFamily: 'var(--font-sans)' }}>
@@ -83,7 +83,7 @@ const SettingsWorkspaceInner: React.FC<SettingsWorkspaceProps> = ({ initialTab, 
 
       <StickySaveBar
         changeCount={diffItems.length}
-        isAdmin={isAdmin}
+        canEdit={isAuthenticated}
         saving={saving}
         onReset={resetChanges}
         onOpenReview={() => setShowDiffModal(true)}

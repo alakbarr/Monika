@@ -28,7 +28,6 @@ from monika.core.config.model_role_compatibility import (
 from monika.core.models.store import ModelCatalogStore
 from monika.core.security.tool_classification import HITL_TOOL_EXECUTION_ALLOWLIST, classify_extended_hitl_tool
 from monika.infrastructure.adapters.model_provider_adapter import InfrastructureModelProviderAdapter
-from monika.interfaces.dashboard.rbac import Role
 from monika.interfaces.dashboard.routes import config as config_mod
 from monika.interfaces.dashboard.routes import config_models as cm_mod
 
@@ -80,8 +79,8 @@ def _make_admin_app() -> FastAPI:
 
     @app.middleware("http")
     async def _inject_admin(request, call_next):
-        request.state.role = Role.ADMIN
-        request.state.user_id = "dash_admin"
+        request.state.authenticated = True
+        request.state.principal_id = "owner"
         return await call_next(request)
 
     app.include_router(config_mod.router)

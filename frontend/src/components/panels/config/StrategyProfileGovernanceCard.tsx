@@ -5,7 +5,7 @@ import { formatErrorMessage } from '../../../lib/safeCollection';
 import type { StrategyProfilesResponse, StrategyProfileSpec } from '../../../types/openapi';
 
 interface StrategyProfileGovernanceCardProps {
-  isAdmin: boolean;
+  canEdit: boolean;
   profilesInfo: StrategyProfilesResponse | null;
   getFieldValue: (path: string[], fallback?: unknown) => unknown;
   updateField: (path: string[], val: unknown) => void;
@@ -31,7 +31,7 @@ function compactMetric(raw: string | number | null | undefined, fallback = '—'
 }
 
 export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCardProps> = ({
-  isAdmin,
+  canEdit,
   profilesInfo,
   getFieldValue,
   updateField,
@@ -147,7 +147,7 @@ export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCa
           {previousProfile && (
             <button
               type="button"
-              disabled={!isAdmin || rollingBack}
+              disabled={!canEdit || rollingBack}
               onClick={() => void handleRollback()}
               className="ws-btn-subtle"
             >
@@ -187,13 +187,13 @@ export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCa
               <button
                 key={prof.profile_id}
                 type="button"
-                disabled={!isAdmin}
+                disabled={!canEdit}
                 title={fullNotes}
                 onClick={() => stageProfile(prof)}
                 className={`ws-mini-card ${selected ? 'ws-mini-card--active' : ''}`}
                 style={{
                   textAlign: 'left',
-                  cursor: isAdmin ? 'pointer' : 'not-allowed',
+                  cursor: canEdit ? 'pointer' : 'not-allowed',
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'space-between',
@@ -276,7 +276,7 @@ export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCa
                   justifyContent: 'space-between',
                   gap: '10px',
                   padding: '9px 12px',
-                  cursor: isAdmin ? 'pointer' : 'not-allowed',
+                  cursor: canEdit ? 'pointer' : 'not-allowed',
                 }}
               >
                 <div style={{ minWidth: 0 }}>
@@ -287,7 +287,7 @@ export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCa
                   <input
                     type="checkbox"
                     aria-label={st.title}
-                    disabled={!isAdmin}
+                    disabled={!canEdit}
                     checked={enabled}
                     onChange={(e) => updateField(['trading', 'edge_strategy', 'strategies', st.id, 'enabled'], e.target.checked)}
                   />

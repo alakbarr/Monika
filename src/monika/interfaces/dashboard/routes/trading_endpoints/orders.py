@@ -11,14 +11,14 @@ import math
 from datetime import datetime, timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
 from monika.application.services.config_management_service import is_paper_mode_enabled
 from monika.application.services.dashboard_trading_service import DashboardTradingService
 from monika.application.services.terminal_workspace_service import TerminalWorkspaceService
 from monika.core.container import ServiceContainer
-from monika.interfaces.dashboard.rbac import Role, require_role
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.routes.common import (
     _CONTAINER_DEP,
     ManualOrderPreviewRequest,
@@ -39,7 +39,7 @@ from monika.interfaces.dashboard.schemas import (
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Trading.Orders")
 
-orders_router = APIRouter()
+orders_router = APIRouter(dependencies=[Depends(require_owner_dep)])
 
 
 @orders_router.get("/api/v1/orders", response_model=List[OrderLogItem], tags=["Orders"])
@@ -52,7 +52,6 @@ async def get_orders(
 
 
 @orders_router.post("/api/v1/orders/preview", response_model=ManualOrderPreviewResponse, tags=["Trading"])
-@require_role(Role.OPERATOR)
 async def preview_manual_order(
     payload: ManualOrderPreviewRequest,
     request: Request,
@@ -122,7 +121,6 @@ async def preview_manual_order(
 
 
 @orders_router.post("/api/v1/orders/submit", response_model=ManualOrderSubmitResponse, tags=["Trading"])
-@require_role(Role.OPERATOR)
 async def submit_manual_order(
     payload: ManualOrderSubmitRequest,
     request: Request,
@@ -173,14 +171,6 @@ async def submit_manual_order(
             },
         )
     is_paper = payload.is_paper if payload.is_paper is not None else is_paper_setting
-    if not is_paper and getattr(request.state, "role", None) != Role.ADMIN:
-        return JSONResponse(
-            status_code=403,
-            content={
-                "status": "forbidden",
-                "message": "Live real-capital manual order submission requires Role.ADMIN privilege.",
-            },
-        )
 
     order_type = (payload.order_type or "market").strip().lower()
     is_pending = order_type in ("buy_limit", "sell_limit", "buy_stop", "sell_stop", "limit", "stop")
@@ -306,7 +296,6 @@ async def submit_manual_order(
 
 
 @orders_router.get("/api/v1/orders/pending", response_model=PendingOrdersResponse, tags=["Orders"])
-@require_role(Role.VIEWER)
 async def list_pending_orders(
     request: Request,
     symbol: Optional[str] = Query(default=None, description="Optional symbol filter"),
@@ -317,7 +306,6 @@ async def list_pending_orders(
 
 
 @orders_router.put("/api/v1/orders/pending/{ticket}", response_model=PendingOrderMutationResponse, tags=["Orders"])
-@require_role(Role.OPERATOR)
 async def modify_pending_order(
     ticket: str,
     payload: PendingOrderModifyRequest,
@@ -353,7 +341,6 @@ async def modify_pending_order(
 
 
 @orders_router.delete("/api/v1/orders/pending/{ticket}", response_model=PendingOrderMutationResponse, tags=["Orders"])
-@require_role(Role.OPERATOR)
 async def cancel_pending_order(
     ticket: str,
     request: Request,

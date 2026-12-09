@@ -276,7 +276,7 @@ async def test_action_close_batch_contract_synchronization(db_session, monkeypat
     monkeypatch.setattr(database_db, "AsyncSessionLocal", factory)
     monkeypatch.setattr(database_db, "get_sessionmaker", lambda: factory)
 
-    env = {"DASHBOARD_API_KEYS": "admin:test_adm_key"}
+    env = {"DASHBOARD_API_KEY": "test_adm_key"}
     transport = httpx.ASGITransport(app=app)
     with patch.dict(os.environ, env):
         async with httpx.AsyncClient(

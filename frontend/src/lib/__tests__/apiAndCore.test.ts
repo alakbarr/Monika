@@ -65,7 +65,7 @@ describe('api & coreAndTradingApi endpoint serialization', () => {
     await coreAndTradingApi.triggers('pending approval', 10);
     await coreAndTradingApi.debateOutcomes();
     await coreAndTradingApi.debateOutcomes(5);
-    await coreAndTradingApi.authRole();
+    await coreAndTradingApi.authStatus();
     await coreAndTradingApi.sessions();
     await coreAndTradingApi.sessions('web chat', 20);
     await coreAndTradingApi.sessionMessages('sess/1');
@@ -74,8 +74,7 @@ describe('api & coreAndTradingApi endpoint serialization', () => {
     await coreAndTradingApi.systemLogs('monika.log', 'ERROR', 100);
     await coreAndTradingApi.triggerCycle();
     await coreAndTradingApi.triggerCycle(false, 'Scheduled');
-    await coreAndTradingApi.enterSafeMode('operator');
-    await coreAndTradingApi.elevateFromSafeMode({ token: 'tok' });
+    await coreAndTradingApi.bootstrapLocalSession();
     await coreAndTradingApi.harnessTree();
     await coreAndTradingApi.harnessLibrary();
     await coreAndTradingApi.triggerHarnessCycle();

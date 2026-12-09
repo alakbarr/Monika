@@ -11,13 +11,13 @@ from datetime import datetime, timezone
 import io
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from monika.application.services.dashboard_trading_service import DashboardTradingService
 from monika.application.services.terminal_workspace_service import TerminalWorkspaceService
 from monika.core.container import ServiceContainer
-from monika.interfaces.dashboard.rbac import Role, require_role
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.routes.common import (
     _CONTAINER_DEP,
     BatchCloseRequest,
@@ -34,7 +34,7 @@ from monika.interfaces.dashboard.schemas import PositionItem, TradeHistoryRespon
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Trading.Positions")
 
-positions_router = APIRouter()
+positions_router = APIRouter(dependencies=[Depends(require_owner_dep)])
 
 
 @positions_router.get("/api/v1/positions", response_model=List[PositionItem], tags=["Positions"])
@@ -53,7 +53,6 @@ async def get_positions(
 
 
 @positions_router.post("/api/v1/actions/close-position", response_model=TradingActionResponse, tags=["Actions"])
-@require_role(Role.OPERATOR)
 async def action_close_position(
     payload: ClosePositionRequest,
     request: Request,
@@ -80,7 +79,6 @@ async def action_close_position(
 
 
 @positions_router.post("/api/v1/positions/{ticket}/breakeven", response_model=TradingActionResponse, tags=["Actions"])
-@require_role(Role.OPERATOR)
 async def action_position_breakeven(
     ticket: int,
     request: Request,
@@ -104,7 +102,6 @@ async def action_position_breakeven(
 
 
 @positions_router.post("/api/v1/actions/bulk-breakeven", response_model=TradingActionResponse, tags=["Actions"])
-@require_role(Role.OPERATOR)
 async def action_bulk_breakeven(
     payload: BulkBreakevenRequest,
     request: Request,
@@ -126,7 +123,6 @@ async def action_bulk_breakeven(
 
 
 @positions_router.post("/api/v1/positions/{ticket}/trailing", response_model=TradingActionResponse, tags=["Actions"])
-@require_role(Role.OPERATOR)
 async def action_trailing_override(ticket: int, payload: TrailingOverrideRequest, request: Request):
     """Set dynamic or static trailing stop override per position ticket."""
     override_data: Optional[Dict[str, Any]] = None
@@ -160,7 +156,6 @@ async def action_trailing_override(ticket: int, payload: TrailingOverrideRequest
 
 
 @positions_router.post("/api/v1/actions/close-batch", response_model=TradingActionResponse, tags=["Actions"])
-@require_role(Role.OPERATOR)
 async def action_close_batch(
     payload: BatchCloseRequest,
     request: Request,
@@ -200,7 +195,6 @@ async def action_close_batch(
 
 
 @positions_router.post("/api/v1/positions/{ticket}/modify", response_model=TradingActionResponse, tags=["Actions"])
-@require_role(Role.OPERATOR)
 async def modify_position(
     ticket: int,
     payload: ModifyPositionRequest,
@@ -240,7 +234,6 @@ async def modify_position(
 
 
 @positions_router.get("/api/v1/trades/history", response_model=TradeHistoryResponse, tags=["Positions"])
-@require_role(Role.VIEWER)
 async def get_closed_trade_history(
     request: Request,
     symbol: Optional[str] = Query(default=None),
@@ -269,7 +262,6 @@ async def get_closed_trade_history(
 
 
 @positions_router.get("/api/v1/trades/history/export", response_class=StreamingResponse, tags=["Positions"])
-@require_role(Role.VIEWER)
 async def export_closed_trade_history_csv(
     request: Request,
     symbol: Optional[str] = Query(default=None),

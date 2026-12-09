@@ -37,8 +37,8 @@ describe('AgentChatPanel, ChatApprovalCard, useCockpitEquity, and DecisionDossie
     clearStoredToken();
     Element.prototype.scrollIntoView = vi.fn();
     useDashboardStore.setState({
-      userRole: null,
-      fetchUserRole: vi.fn().mockResolvedValue(undefined),
+      isAuthenticated: false,
+      fetchAuthStatus: vi.fn().mockResolvedValue(undefined),
       overview: null,
       paperStats: null,
       riskState: null,
@@ -147,26 +147,26 @@ describe('AgentChatPanel, ChatApprovalCard, useCockpitEquity, and DecisionDossie
         pendingAction={validAction}
         msgTimestamp="invalid-date"
         nowMs={1_000_000}
-        isOperatorOrAdmin={false}
+        isAuthenticated={false}
         onApproval={onApproval}
         onExpandModal={onExpandModal}
       />,
     );
     expect(screen.getByText('EXPIRES 90S')).toBeInTheDocument();
-    expect(screen.getByText(/Operator or Admin privileges required/i)).toBeInTheDocument();
+    expect(screen.getByText(/Owner authentication required to authorize trade execution/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /AUTHORIZE ONCE/i })).toBeDisabled();
     expect(screen.getByRole('button', { name: /REJECT PROPOSAL/i })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: /EXPAND ORDER LADDER/i }));
     expect(onExpandModal).toHaveBeenCalledTimes(1);
 
-    // Operator active -> trigger all 3 decision buttons
+    // Owner authenticated -> trigger all 3 decision buttons
     const createdIso = new Date(1_000_000).toISOString();
     rerender(
       <ChatApprovalCard
         pendingAction={validAction}
         msgTimestamp={createdIso}
         nowMs={1_010_000}
-        isOperatorOrAdmin={true}
+        isAuthenticated={true}
         onApproval={onApproval}
         onExpandModal={onExpandModal}
       />,
@@ -185,7 +185,7 @@ describe('AgentChatPanel, ChatApprovalCard, useCockpitEquity, and DecisionDossie
         pendingAction={{ action_id: 'act-bad', action_type: 'place_order' }}
         msgTimestamp={createdIso}
         nowMs={1_100_000}
-        isOperatorOrAdmin={true}
+        isAuthenticated={true}
         onApproval={onApproval}
         onExpandModal={onExpandModal}
       />,
@@ -199,15 +199,14 @@ describe('AgentChatPanel, ChatApprovalCard, useCockpitEquity, and DecisionDossie
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-11-24T10:00:00Z'));
     vi.stubGlobal('WebSocket', MockAgentWs as unknown as typeof WebSocket);
-    vi.spyOn(api, 'createWsTicket').mockResolvedValue({ ticket: 'agent-tkt', role: 'admin' } as never);
-    const fetchRoleMock = vi.fn().mockResolvedValue(undefined);
-    useDashboardStore.setState({ userRole: null, fetchUserRole: fetchRoleMock });
+    vi.spyOn(api, 'createWsTicket').mockResolvedValue({ ticket: 'agent-tkt' } as never);
+    const fetchAuthMock = vi.fn().mockResolvedValue(undefined);
+    useDashboardStore.setState({ isAuthenticated: false, fetchAuthStatus: fetchAuthMock });
 
     render(<AgentChatPanel />);
-    expect(fetchRoleMock).toHaveBeenCalledTimes(1);
+    expect(fetchAuthMock).toHaveBeenCalledTimes(1);
     expect(screen.getByText('OFFLINE')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('Connecting...')).toBeDisabled();
-    expect(screen.queryByText(/^VIEWER$/i)).not.toBeInTheDocument();
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
@@ -339,9 +338,9 @@ describe('AgentChatPanel, ChatApprovalCard, useCockpitEquity, and DecisionDossie
     expect(screen.getByText('TOOL · risk_check')).toBeInTheDocument();
     expect(screen.getByText(/Transient note/)).toBeInTheDocument();
 
-    // Switch role to admin and dispatch approval_request
+    // Authenticate owner and dispatch approval_request
     act(() => {
-      useDashboardStore.setState({ userRole: 'admin' });
+      useDashboardStore.setState({ isAuthenticated: true });
       ws.onmessage?.({
         data: JSON.stringify({
           type: 'approval_request',
@@ -360,16 +359,16 @@ describe('AgentChatPanel, ChatApprovalCard, useCockpitEquity, and DecisionDossie
       vi.advanceTimersByTime(1000);
     });
 
-    // Open ApprovalModal via EXPAND ORDER LADDER, downgrade role -> hits !isOperatorOrAdmin guard inside handleApproval, then restore admin and approve/session/deny/close
+    // Open ApprovalModal via EXPAND ORDER LADDER, unauthenticate -> hits !isAuthenticated guard inside handleApproval, then restore auth
     fireEvent.click(screen.getByRole('button', { name: /EXPAND ORDER LADDER/i }));
     act(() => {
-      useDashboardStore.setState({ userRole: 'viewer' });
+      useDashboardStore.setState({ isAuthenticated: false });
     });
     fireEvent.click(screen.getByRole('button', { name: /\[1\] ALLOW ONCE/i }));
     expect(ws.send).not.toHaveBeenCalledWith(expect.stringContaining('approval_response'));
 
     act(() => {
-      useDashboardStore.setState({ userRole: 'operator' });
+      useDashboardStore.setState({ isAuthenticated: true });
     });
     fireEvent.click(screen.getByRole('button', { name: /EXPAND ORDER LADDER/i }));
     fireEvent.click(screen.getByRole('button', { name: /\[2\] ALLOW SESSION/i }));

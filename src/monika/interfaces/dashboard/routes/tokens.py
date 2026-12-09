@@ -7,7 +7,7 @@ import logging
 
 from fastapi import APIRouter, Depends, Query
 
-from monika.interfaces.dashboard.rbac import Role, require_role_dep
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.schemas import (
     ContextTrackerResponse,
     TokenCyclesResponse,
@@ -21,7 +21,7 @@ from monika.interfaces.dashboard.schemas import (
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Tokens")
 
-router = APIRouter(dependencies=[Depends(require_role_dep(Role.VIEWER))])
+router = APIRouter(dependencies=[Depends(require_owner_dep)])
 tokens_router = router
 
 

@@ -69,7 +69,7 @@ export const OrderTicketForm: React.FC<OrderTicketFormProps> = ({
   onSelectSymbol,
   onDraftChange,
 }) => {
-  const { marketQuotes, userRole } = useDashboardStore();
+  const { marketQuotes, isAuthenticated } = useDashboardStore();
   const [hasToken, setHasToken] = useState<boolean>(() => Boolean(getStoredToken()));
   const [symbol, setSymbol] = useState(initialSymbol);
   const [direction, setDirection] = useState<'BUY' | 'SELL'>('BUY');
@@ -88,7 +88,7 @@ export const OrderTicketForm: React.FC<OrderTicketFormProps> = ({
 
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previewAuthBlocked =
-    variant === 'docked' && !hasToken && userRole !== 'operator' && userRole !== 'admin';
+    variant === 'docked' && !hasToken && !isAuthenticated;
   const isMarket = executionMode === 'market';
 
   useEffect(() => {

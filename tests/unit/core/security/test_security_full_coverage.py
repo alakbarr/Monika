@@ -303,31 +303,79 @@ def test_http_auth_locality_permissions_tokens_roles_and_tickets(
     monkeypatch.undo()
     http_auth.LocalAdminTokenManager.reset_for_tests()
 
-    # resolve_role
-    monkeypatch.setenv("DASHBOARD_API_KEYS", " , malformed, admin:adm1, strange:str1, empty:")
-    assert http_auth.resolve_role("adm1") == http_auth.Role.ADMIN
-    assert http_auth.resolve_role("str1") == http_auth.Role.VIEWER
-    with pytest.raises(PermissionError):
-        http_auth.resolve_role("no-match")
+    # owner_fingerprint & verify_owner_credential (fail-closed single-owner auth)
+    assert http_auth.owner_fingerprint(None) == ""
+    assert http_auth.owner_fingerprint("   ") == ""
+    fp_secret = http_auth.owner_fingerprint("single-secret")
+    assert len(fp_secret) == 32
 
-    monkeypatch.delenv("DASHBOARD_API_KEYS", raising=False)
-    monkeypatch.setenv("DASHBOARD_API_KEY", "single-secret")
-    assert http_auth.resolve_role("single-secret") == http_auth.Role.ADMIN
-    with pytest.raises(PermissionError):
-        http_auth.resolve_role("bad-secret")
+    empty_res = http_auth.verify_owner_credential(
+        "   ",
+        is_localhost=True,
+        configured_api_key="single-secret",
+    )
+    assert empty_res.authenticated is False and empty_res.auth_mode == "none"
+
+    api_ok = http_auth.verify_owner_credential(
+        "single-secret",
+        is_localhost=False,
+        configured_api_key="single-secret",
+    )
+    assert api_ok.authenticated is True
+    assert api_ok.auth_mode == "api_key"
+    assert api_ok.fingerprint == fp_secret
+
+    api_bad = http_auth.verify_owner_credential(
+        "bad-secret",
+        is_localhost=True,
+        configured_api_key="single-secret",
+    )
+    assert api_bad.authenticated is False and api_bad.auth_mode == "none"
+
+    dev_ok = http_auth.verify_owner_credential(
+        "mkd_device_tok",
+        is_localhost=False,
+        configured_api_key="single-secret",
+        device_verifier=lambda tok: "dev-android-1" if tok == "mkd_device_tok" else None,
+    )
+    assert dev_ok.authenticated is True
+    assert dev_ok.auth_mode == "device_token"
+    assert dev_ok.device_id == "dev-android-1"
+
+    dev_bad = http_auth.verify_owner_credential(
+        "mkd_invalid",
+        is_localhost=False,
+        configured_api_key="single-secret",
+        device_verifier=lambda _tok: None,
+    )
+    assert dev_bad.authenticated is False
 
     monkeypatch.delenv("DASHBOARD_API_KEY", raising=False)
     monkeypatch.setattr(subprocess, "run", lambda *_a, **_kw: None)
     local_tok = http_auth.LocalAdminTokenManager.get_or_create_token()
-    assert http_auth.resolve_role(local_tok, is_localhost=True) == http_auth.Role.ADMIN
+    local_ok = http_auth.verify_owner_credential(
+        local_tok,
+        is_localhost=True,
+        configured_api_key=None,
+    )
+    assert local_ok.authenticated is True and local_ok.auth_mode == "local_session"
 
-    monkeypatch.setenv("MONIKA_ALLOW_LOCALHOST_VIEWER", "true")
-    assert http_auth.resolve_role("", is_localhost=True) == http_auth.Role.VIEWER
-    monkeypatch.setenv("MONIKA_ALLOW_LOCALHOST_VIEWER", "false")
-    with pytest.raises(PermissionError):
-        http_auth.resolve_role("", is_localhost=True)
-    with pytest.raises(PermissionError):
-        http_auth.resolve_role(local_tok, is_localhost=False)
+    assert (
+        http_auth.verify_owner_credential(
+            "wrong-local-tok",
+            is_localhost=True,
+            configured_api_key="",
+        ).authenticated
+        is False
+    )
+    assert (
+        http_auth.verify_owner_credential(
+            local_tok,
+            is_localhost=False,
+            configured_api_key=None,
+        ).authenticated
+        is False
+    )
     http_auth.LocalAdminTokenManager.reset_for_tests()
 
     # WsTicketManager
@@ -337,28 +385,36 @@ def test_http_auth_locality_permissions_tokens_roles_and_tickets(
 
     now = [1000.0]
     monkeypatch.setattr(http_auth.time, "monotonic", lambda: now[0])
-    t1 = mgr.create_ticket("u1", "operator")
-    t2 = mgr.create_ticket("u2", "viewer")
-    t3 = mgr.create_ticket("u3", "admin")  # evicts t1 due to max_tickets=2
+    t1 = mgr.create_ticket("u1", device_id="d1", fingerprint="fp1")
+    t2 = mgr.create_ticket("u2", device_id="d2", fingerprint="fp2")
+    t3 = mgr.create_ticket("u3")  # evicts t1 due to max_tickets=2
     assert mgr.validate_and_consume(t1) is None
     assert mgr.active_ticket_count() == 2
-    assert mgr.validate_and_consume(t2) is not None
+    p2 = mgr.validate_and_consume(t2)
+    assert p2 is not None and p2.device_id == "d2" and p2.fingerprint == "fp2"
+    assert mgr.validate_and_consume(t3) is not None
 
     # Expired ticket eviction
-    t_exp = mgr.create_ticket("u4", "operator", ttl_seconds=1.0)
+    t_exp = mgr.create_ticket("u4", ttl_seconds=1.0)
     now[0] += 15.0
     assert mgr.validate_and_consume(t_exp) is None
     assert mgr.active_ticket_count() == 0
 
-    # issue_ticket + consume_ticket (including unknown role fallback to VIEWER)
-    t_op, ttl_val, uid = mgr.issue_ticket(http_auth.Role.OPERATOR, user_id="op1", ttl_seconds=30)
+    # issue_ticket + consume_ticket
+    t_op, ttl_val, uid = mgr.issue_ticket(
+        user_id="op1",
+        ttl_seconds=30,
+        device_id="dev-1",
+        fingerprint="fp-op",
+    )
     assert ttl_val == 30 and uid == "op1"
-    assert mgr.consume_ticket(t_op) == (http_auth.Role.OPERATOR, "op1")
+    assert mgr.consume_ticket(t_op) == "op1"
 
-    t_custom = mgr.create_ticket("u5", "custom_unknown_role")
-    assert mgr.consume_ticket(t_custom) == (http_auth.Role.VIEWER, "u5")
+    t_default, ttl_clamped, uid_default = mgr.issue_ticket(user_id="   ", ttl_seconds=999)
+    assert ttl_clamped == 60 and uid_default == "owner"
+    assert mgr.consume_ticket(t_default) == "owner"
 
-    mgr.create_ticket("u6", "viewer")
+    mgr.create_ticket("u6")
     mgr.clear()
     assert mgr.active_ticket_count() == 0
     assert isinstance(http_auth.get_ws_ticket_manager(), http_auth.WsTicketManager)

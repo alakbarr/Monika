@@ -21,7 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
-from monika.core.security.http_auth import ROLE_HIERARCHY, Role, resolve_client_locality, resolve_role
+from monika.core.security.http_auth import resolve_client_locality, verify_owner_credential
 from monika.core.streaming.bot_loop_guard import BotLoopGuard
 from monika.core.streaming.session_keys import SessionSource, build_session_key
 from monika.core.streaming.streaming_lease import get_stream_lease_coordinator, keepalive_stream_lease
@@ -113,17 +113,16 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
     bearer_key = auth_header.replace("Bearer ", "").strip() if auth_header.startswith("Bearer ") else ""
     client_key = request.headers.get("X-API-Key") or bearer_key or ""
 
-    try:
-        role = resolve_role(str(client_key), is_localhost=is_localhost)
-        request.state.role = role
-    except PermissionError:
+    configured_api_key = os.getenv("DASHBOARD_API_KEY", "").strip() or None
+    auth_res = verify_owner_credential(
+        str(client_key),
+        is_localhost=is_localhost,
+        configured_api_key=configured_api_key,
+    )
+    if not auth_res.authenticated:
         raise HTTPException(status_code=401, detail="Unauthorized: Invalid or missing API key.")
-
-    if ROLE_HIERARCHY.get(role, 0) < ROLE_HIERARCHY[Role.OPERATOR]:
-        raise HTTPException(
-            status_code=403,
-            detail=f"Forbidden: /v1/chat/completions requires Operator or Admin role, current role is '{role.value}'.",
-        )
+    request.state.authenticated = True
+    principal_id = auth_res.principal_id
     if not req.messages:
         raise HTTPException(status_code=400, detail="Messages array cannot be empty.")
 
@@ -139,9 +138,9 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
 
     raw_session_hdr = (request.headers.get("X-Session-ID") or "default").strip()
     session_id = build_session_key(
-        SessionSource(platform="api", chat_id=raw_session_hdr, chat_type="dm", user_id=role.value)
+        SessionSource(platform="api", chat_id=raw_session_hdr, chat_type="dm", user_id=principal_id)
     )
-    guard_ok, guard_reason = _api_loop_guard.check_and_record("api", session_id, role.value, last_user_msg)
+    guard_ok, guard_reason = _api_loop_guard.check_and_record("api", session_id, principal_id, last_user_msg)
     if not guard_ok:
         raise HTTPException(status_code=429, detail=f"LoopGuard blocked repeated request: {guard_reason}")
 
@@ -153,7 +152,7 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
         "tool_choice": req.tool_choice,
         "messages": [{"role": m.role, "content": m.content} for m in req.messages],
         "ip": client_ip,
-        "is_admin": role == Role.ADMIN,
+        "is_admin": True,
     }
     req_meta = req.metadata if isinstance(req.metadata, dict) else {}
     for safe_key in ("explicit_domain", "plan_mode", "requested_tier"):
@@ -172,9 +171,7 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
 
     if req.stream:
         runner_active = GatewayAgentRuntime.get_runner() is not None
-        agent_candidate = (
-            None if runner_active else get_default_chat_agent(is_admin=(role == Role.ADMIN), session_id=session_id)
-        )
+        agent_candidate = None if runner_active else get_default_chat_agent(is_admin=True, session_id=session_id)
         is_stub_agent = agent_candidate is None or hasattr(agent_candidate, "_mock_children")
         if not is_stub_agent and hasattr(type(agent_candidate), "_resolve_domain_intent"):
             delta_queue: asyncio.Queue[Optional[str]] = asyncio.Queue()
@@ -212,7 +209,7 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
             return StreamingResponse(_stream_with_task(), media_type="text/event-stream")
 
         async with get_stream_lease_coordinator().acquire_lease(
-            session_id, owner=f"gateway_api:{role.value}", timeout_sec=10.0, duration_sec=180.0
+            session_id, owner=f"gateway_api:{principal_id}", timeout_sec=10.0, duration_sec=180.0
         ) as stream_lease:
             async with keepalive_stream_lease(stream_lease, interval_sec=30.0):
                 response_text = await execute_query(session_id, clean_user_msg, metadata)
@@ -220,7 +217,7 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
         return StreamingResponse(_generate_stream_chunks(req_id, req.model, chunks), media_type="text/event-stream")
 
     async with get_stream_lease_coordinator().acquire_lease(
-        session_id, owner=f"gateway_api:{role.value}", timeout_sec=10.0, duration_sec=180.0
+        session_id, owner=f"gateway_api:{principal_id}", timeout_sec=10.0, duration_sec=180.0
     ) as stream_lease:
         async with keepalive_stream_lease(stream_lease, interval_sec=30.0):
             response_text = await execute_query(session_id, clean_user_msg, metadata)

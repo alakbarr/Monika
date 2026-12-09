@@ -50,7 +50,7 @@ export const PluginConfigDrawer: React.FC<PluginConfigDrawerProps> = ({
 }) => {
   const cfgCtx = useOptionalSettingsConfig();
   const basePath = resolvePluginConfigPath(plugin.category, plugin.id);
-  const canEdit = Boolean(cfgCtx?.isAdmin);
+  const canEdit = Boolean(cfgCtx?.isAuthenticated);
   const rawProps = schema?.properties;
   const entries =
     rawProps && typeof rawProps === 'object' && !Array.isArray(rawProps)

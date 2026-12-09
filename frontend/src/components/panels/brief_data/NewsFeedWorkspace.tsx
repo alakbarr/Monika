@@ -15,7 +15,7 @@ function isMeaningfulTag(raw?: string | null): boolean {
 }
 
 export const NewsFeedWorkspace: React.FC = () => {
-  const userRole = useDashboardStore((s) => s.userRole);
+  const isAuthenticated = useDashboardStore((s) => s.isAuthenticated);
   const [items, setItems] = useState<NewsFeedItem[]>([]);
   const [sources, setSources] = useState<string[]>([]);
   const [total, setTotal] = useState(0);
@@ -303,7 +303,7 @@ export const NewsFeedWorkspace: React.FC = () => {
 
           <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-              {userRole !== 'viewer' && (
+              {isAuthenticated && (
                 <button
                   type="button"
                   className="ws-btn-subtle"

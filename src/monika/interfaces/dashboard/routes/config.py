@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field, ValidationError
 from monika.core.config.file_lock import config_file_lock
 from monika.core.container import ServiceContainer
 from monika.core.models.store import ModelCatalogStore
-from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.routes.common import (
     _get_settings_path as default_get_settings_path,
 )
@@ -63,7 +63,7 @@ logger = logging.getLogger("TradingAgent.DashboardAPI.Config")
 router = APIRouter(
     prefix="/api/v1/config",
     tags=["Config"],
-    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+    dependencies=[Depends(require_owner_dep)],
 )
 config_router = router
 
@@ -141,7 +141,6 @@ def reload_runtime_components(
 
 
 @router.get("/settings", response_model=ConfigSettingsResponse, tags=["Config"])
-@require_role(Role.VIEWER)
 async def get_config_settings(request: Request):
     """Return full settings.yaml as structured JSON along with raw YAML text with secrets masked."""
     from monika.core.config.settings import load_settings
@@ -164,7 +163,6 @@ async def get_config_settings(request: Request):
 
 
 @router.get("/schema", response_model=Dict[str, Any], tags=["Config"])
-@require_role(Role.VIEWER)
 async def get_config_schema(request: Request):
     """Return Pydantic TradingAgentConfig as JSON Schema for form rendering."""
     try:
@@ -180,7 +178,6 @@ async def get_config_schema(request: Request):
 
 
 @router.get("/plugins/schemas", response_model=Dict[str, Any], tags=["Config"])
-@require_role(Role.VIEWER)
 async def get_all_plugin_config_schemas(request: Request):
     """Return dictionary of plugin_id -> JSON Schema for registered plugins."""
     from monika.application.plugins.engine.engine import get_plugin_engine
@@ -207,7 +204,6 @@ async def get_all_plugin_config_schemas(request: Request):
 
 
 @router.get("/plugins/{plugin_id}/schema", response_model=Dict[str, Any], tags=["Config"])
-@require_role(Role.VIEWER)
 async def get_plugin_config_schema(plugin_id: str, request: Request):
     """Return JSON Schema for a specific plugin configuration if available."""
     from monika.application.plugins.engine.engine import get_plugin_engine
@@ -230,7 +226,6 @@ async def get_plugin_config_schema(plugin_id: str, request: Request):
 
 
 @router.put("/settings", response_model=ConfigUpdateResponse, tags=["Config"])
-@require_role(Role.ADMIN)
 async def update_config_settings(
     payload: ConfigUpdateRequest,
     request: Request,
@@ -334,7 +329,6 @@ async def update_config_settings(
 
 
 @router.get("/strategy-profiles", response_model=StrategyProfilesResponse, tags=["Config"])
-@require_role(Role.VIEWER)
 async def list_strategy_profiles(
     request: Request,
     container: ServiceContainer = _CONTAINER_DEP,
@@ -345,7 +339,6 @@ async def list_strategy_profiles(
 
 
 @router.post("/strategy-profile", response_model=StrategyProfileSelectResponse, tags=["Config"])
-@require_role(Role.ADMIN)
 async def select_strategy_profile(
     payload: StrategyProfileSelectRequest,
     request: Request,
@@ -361,7 +354,6 @@ async def select_strategy_profile(
 
 
 @router.post("/strategy-profile/rollback", response_model=StrategyProfileRollbackResponse, tags=["Config"])
-@require_role(Role.ADMIN)
 async def rollback_strategy_profile(
     request: Request,
     container: ServiceContainer = _CONTAINER_DEP,
@@ -375,7 +367,6 @@ async def rollback_strategy_profile(
 
 
 @router.post("/strategy-toggle", response_model=StrategyToggleResponse, tags=["Config"])
-@require_role(Role.ADMIN)
 async def toggle_strategy_state(
     payload: StrategyToggleRequest,
     request: Request,
@@ -391,7 +382,6 @@ async def toggle_strategy_state(
 
 
 @router.get("/ui-preferences", response_model=UiPreferencesResponse, tags=["Config"])
-@require_role(Role.VIEWER)
 async def get_ui_preferences(request: Request):
     """Return persisted dashboard UI preferences (theme, active tab, chart view, indicators)."""
     from monika.interfaces.dashboard.ui_bridge_adapter import load_persisted_ui_preferences
@@ -401,7 +391,6 @@ async def get_ui_preferences(request: Request):
 
 
 @router.put("/ui-preferences", response_model=UiPreferencesResponse, tags=["Config"])
-@require_role(Role.ADMIN)
 async def update_ui_preferences(payload: UiPreferencesUpdateRequest, request: Request):
     """Persist dashboard UI preferences atomically and broadcast real-time sync to active browser WS."""
     from monika.interfaces.dashboard.routes.ws.agent_chat import dispatch_ui_command_to_ws

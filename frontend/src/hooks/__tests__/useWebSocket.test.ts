@@ -34,7 +34,6 @@ describe('useWebSocket', () => {
   let setWsConnectedMock: ReturnType<typeof vi.fn>;
   let fetchQuickMock: ReturnType<typeof vi.fn>;
   let fetchAllMock: ReturnType<typeof vi.fn>;
-  let fetchUserRoleMock: ReturnType<typeof vi.fn>;
   let updateTickPriceMock: ReturnType<typeof vi.fn>;
   let addActivityMock: ReturnType<typeof vi.fn>;
 
@@ -44,11 +43,16 @@ describe('useWebSocket', () => {
     MockWebSocket.throwOnConstruct = false;
     vi.stubGlobal('WebSocket', MockWebSocket as unknown as typeof WebSocket);
     clearStoredToken();
+    vi.spyOn(api, 'authStatus').mockResolvedValue({
+      authenticated: true,
+      is_localhost: true,
+      auth_required: false,
+      auth_mode: 'local_session',
+    } as never);
 
     setWsConnectedMock = vi.fn();
     fetchQuickMock = vi.fn().mockResolvedValue(undefined);
     fetchAllMock = vi.fn().mockResolvedValue(undefined);
-    fetchUserRoleMock = vi.fn().mockResolvedValue(undefined);
     updateTickPriceMock = vi.fn();
     addActivityMock = vi.fn();
 
@@ -56,7 +60,6 @@ describe('useWebSocket', () => {
       setWsConnected: setWsConnectedMock as unknown as (c: boolean) => void,
       fetchQuick: fetchQuickMock as unknown as () => Promise<void>,
       fetchAll: fetchAllMock as unknown as () => Promise<void>,
-      fetchUserRole: fetchUserRoleMock as unknown as () => Promise<void>,
       updateTickPrice: updateTickPriceMock as unknown as (t: Record<string, unknown>) => void,
       addActivity: addActivityMock as unknown as (e: Record<string, unknown>) => void,
     });
@@ -70,7 +73,7 @@ describe('useWebSocket', () => {
   });
 
   it('connects with ephemeral ticket, sends 25s pings, handles all event types, tracks since_seq, and cleans up', async () => {
-    vi.spyOn(api, 'createWsTicket').mockResolvedValue({ ticket: 'ws-tkt-1', role: 'admin' } as never);
+    vi.spyOn(api, 'createWsTicket').mockResolvedValue({ ticket: 'ws-tkt-1' } as never);
     vi.spyOn(Math, 'random').mockReturnValue(0);
 
     const { unmount } = renderHook(() => useWebSocket());
@@ -107,7 +110,6 @@ describe('useWebSocket', () => {
     ws1.onmessage?.({ data: JSON.stringify({ type: 'manual_order_submitted' }) });
     ws1.onmessage?.({ data: JSON.stringify({ type: 'risk_override_updated' }) });
     ws1.onmessage?.({ data: JSON.stringify({ type: 'config_updated' }) });
-    ws1.onmessage?.({ data: JSON.stringify({ type: 'safe_mode_changed' }) });
     ws1.onmessage?.({ data: JSON.stringify({ type: 'kill_switch_activated', payload: { desc: 'kill' } }) });
     ws1.onmessage?.({ data: JSON.stringify({ type: 'circuit_breaker' }) });
     ws1.onmessage?.({ data: JSON.stringify({ type: 'risk_breach', payload: { desc: 'dd' } }) });
@@ -234,7 +236,7 @@ describe('useWebSocket', () => {
     const ticketSpy = vi
       .spyOn(api, 'createWsTicket')
       .mockRejectedValueOnce(new ApiError('Unauthorized', 401))
-      .mockResolvedValueOnce({ ticket: 'after-login-tkt', role: 'admin' } as never);
+      .mockResolvedValueOnce({ ticket: 'after-login-tkt' } as never);
 
     const { unmount } = renderHook(() => useWebSocket());
     await vi.advanceTimersByTimeAsync(0);
@@ -268,7 +270,7 @@ describe('useWebSocket', () => {
     ticketSpy
       .mockResolvedValueOnce({ ticket: '' } as never)
       .mockRejectedValueOnce(new Error('network blip'))
-      .mockResolvedValueOnce({ ticket: 'recovered-tkt', role: 'viewer' } as never);
+      .mockResolvedValueOnce({ ticket: 'recovered-tkt' } as never);
     const { unmount: unmountRetry } = renderHook(() => useWebSocket());
     await vi.advanceTimersByTimeAsync(0);
     expect(MockWebSocket.instances).toHaveLength(0);
@@ -364,5 +366,64 @@ describe('useWebSocket', () => {
     savedOnMsg?.({ data: JSON.stringify({ type: 'tick' }) });
     savedOnErr?.();
     savedOnClose?.({ code: 1006 });
+  });
+
+  it('wsAuth covers localhost auto-bootstrap, auth_required pause, and authStatus 401 pause', async () => {
+    const authStatusSpy = vi.spyOn(api, 'authStatus');
+    const ticketSpy = vi.spyOn(api, 'createWsTicket').mockResolvedValue({ ticket: 'boot-tkt' } as never);
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+
+    // 1. Localhost auto-bootstrap succeeds -> opens WS with ticket
+    authStatusSpy.mockResolvedValueOnce({
+      authenticated: false,
+      is_localhost: true,
+      auth_required: false,
+      auth_mode: 'none',
+    } as never);
+    const { unmount: unmount1 } = renderHook(() => useWebSocket());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/auth/local-session', {
+      method: 'POST',
+      credentials: 'same-origin',
+    });
+    expect(MockWebSocket.instances).toHaveLength(1);
+    unmount1();
+
+    // 2. Localhost bootstrap fails (!res.ok) -> retry_backoff without opening WS
+    MockWebSocket.instances = [];
+    fetchMock.mockResolvedValueOnce({ ok: false });
+    authStatusSpy.mockResolvedValueOnce({
+      authenticated: false,
+      is_localhost: true,
+      auth_required: false,
+      auth_mode: 'none',
+    } as never);
+    const { unmount: unmount2 } = renderHook(() => useWebSocket());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(MockWebSocket.instances).toHaveLength(0);
+    expect(ticketSpy).toHaveBeenCalledTimes(1);
+    unmount2();
+
+    // 3. auth_required=true and unauthenticated -> pause_auth immediately
+    authStatusSpy.mockResolvedValueOnce({
+      authenticated: false,
+      is_localhost: false,
+      auth_required: true,
+      auth_mode: 'none',
+    } as never);
+    const { unmount: unmount3 } = renderHook(() => useWebSocket());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(MockWebSocket.instances).toHaveLength(0);
+    expect(ticketSpy).toHaveBeenCalledTimes(1);
+    unmount3();
+
+    // 4. authStatus throws 401 ApiError -> pause_auth immediately
+    authStatusSpy.mockRejectedValueOnce(new ApiError('Unauthorized', 401));
+    const { unmount: unmount4 } = renderHook(() => useWebSocket());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(MockWebSocket.instances).toHaveLength(0);
+    expect(ticketSpy).toHaveBeenCalledTimes(1);
+    unmount4();
   });
 });

@@ -8,7 +8,8 @@ from __future__ import annotations
 import logging
 from typing import List, Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
+from monika.interfaces.dashboard.auth import require_owner_dep
 
 from monika.application.services.dashboard_query_service import DashboardQueryService
 from monika.core.container import ServiceContainer
@@ -30,7 +31,7 @@ from monika.interfaces.dashboard.schemas import (
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Trading.Overview")
 
-overview_router = APIRouter()
+overview_router = APIRouter(dependencies=[Depends(require_owner_dep)])
 
 
 @overview_router.get("/api/v1/overview", response_model=OverviewResponse, tags=["Dashboard"])

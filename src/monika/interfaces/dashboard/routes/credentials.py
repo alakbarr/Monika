@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from monika.application.services.cookie_vault_service import CookieVaultService
 from monika.application.services.settings_vault_service import SettingsVaultService
 from monika.core.container import ServiceContainer
-from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.routes.common import (
     _CONTAINER_DEP,
     get_dashboard_dependency,
@@ -37,13 +37,12 @@ logger = logging.getLogger("TradingAgent.DashboardAPI.Credentials")
 router = APIRouter(
     prefix="/api/v1/credentials",
     tags=["Credentials"],
-    dependencies=[Depends(require_role_dep(Role.ADMIN))],
+    dependencies=[Depends(require_owner_dep)],
 )
 credentials_router = router
 
 
 @router.get("/env", response_model=CredentialEnvListResponse)
-@require_role(Role.ADMIN)
 async def list_env_credentials(
     request: Request,
     container: ServiceContainer = _CONTAINER_DEP,
@@ -63,7 +62,6 @@ async def list_env_credentials(
 
 
 @router.put("/env", response_model=CredentialEnvMutationResponse)
-@require_role(Role.ADMIN)
 async def upsert_env_credentials(
     payload: CredentialEnvUpdateRequest,
     request: Request,
@@ -91,7 +89,6 @@ async def upsert_env_credentials(
 
 
 @router.delete("/env/{key}", response_model=CredentialEnvMutationResponse)
-@require_role(Role.ADMIN)
 async def delete_env_credential(
     key: str,
     request: Request,
@@ -119,7 +116,6 @@ async def delete_env_credential(
 
 
 @router.get("/sessions", response_model=CookieSessionsListResponse)
-@require_role(Role.ADMIN)
 async def list_cookie_sessions(
     request: Request, container: ServiceContainer = _CONTAINER_DEP
 ) -> CookieSessionsListResponse:
@@ -132,7 +128,6 @@ async def list_cookie_sessions(
 
 
 @router.post("/sessions", response_model=CookieSessionActionResponse)
-@require_role(Role.ADMIN)
 async def upload_cookie_session(
     payload: CookieSessionUploadRequest,
     request: Request,
@@ -153,7 +148,6 @@ async def upload_cookie_session(
 
 
 @router.delete("/sessions/{name}", response_model=CookieSessionActionResponse)
-@require_role(Role.ADMIN)
 async def delete_cookie_session(name: str, request: Request) -> Any:
     """Delete a stored cookie session file under data/sessions and prune its quarantine entry."""
     try:
@@ -169,7 +163,6 @@ async def delete_cookie_session(name: str, request: Request) -> Any:
 
 
 @router.post("/sessions/clear-quarantine", response_model=CookieSessionActionResponse)
-@require_role(Role.ADMIN)
 async def clear_twitter_session_quarantine(
     request: Request,
     name: Optional[str] = Query(default=None, description="Optional specific Twitter session filename/slug"),
@@ -183,7 +176,6 @@ async def clear_twitter_session_quarantine(
 
 
 @router.post("/sessions/{name}/test", response_model=CookieSessionTestResponse)
-@require_role(Role.ADMIN)
 async def test_cookie_session(
     name: str,
     request: Request,

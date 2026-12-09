@@ -4,12 +4,13 @@
 # ==============================================================================
 
 import inspect
+from typing import Any
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 from fastapi import HTTPException, Request
 
 from monika.interfaces.telegram.voice_safety_gate import VoiceSafetyGate
-from monika.interfaces.dashboard.rbac import require_role, Role
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.telegram.chat_agent import ChatAgent
 
 
@@ -49,62 +50,41 @@ def test_voice_safety_gate_valid_lot_parsing():
     assert prop4.error is not None
 
 
-@pytest.mark.asyncio
-async def test_rbac_fails_closed_when_request_missing():
-    """Verify require_role raises 403 instead of bypassing when Request is missing."""
-
-    @require_role(Role.OPERATOR)
-    async def dummy_endpoint():
-        return {"ok": True}
-
-    with pytest.raises(HTTPException) as exc_info:
-        await dummy_endpoint()
-    assert exc_info.value.status_code == 403
-    assert "Request context missing" in exc_info.value.detail
-
-
-@pytest.mark.asyncio
-async def test_rbac_enforces_role_hierarchy():
-    """Verify require_role correctly blocks VIEWER from OPERATOR endpoint."""
-
-    @require_role(Role.OPERATOR)
-    async def restricted_action(request: Request):
-        return {"action": "executed"}
-
-    # Mock viewer request
+def test_require_owner_dep_fails_closed_without_request_auth():
+    """Verify require_owner_dep raises 401 when request.state.authenticated is missing or False."""
     mock_request = MagicMock(spec=Request)
     mock_request.state = MagicMock()
-    mock_request.state.role = Role.VIEWER
-    mock_request.state.is_localhost = False
-
-    with pytest.raises(HTTPException) as exc_info:
-        await restricted_action(request=mock_request)
-    assert exc_info.value.status_code == 403
-    assert "Action requires 'operator' role" in exc_info.value.detail
-
-    # Mock operator request
-    mock_request.state.role = Role.OPERATOR
-    res = await restricted_action(request=mock_request)
-    assert res == {"action": "executed"}
-
-
-@pytest.mark.asyncio
-async def test_rbac_rejects_unauthenticated_localhost():
-    """Verify unauthenticated localhost requests (role is None) are rejected with 401."""
-
-    @require_role(Role.ADMIN)
-    async def admin_action(request: Request):
-        return {"action": "admin_granted"}
-
-    mock_request = MagicMock(spec=Request)
-    mock_request.state = MagicMock()
-    mock_request.state.role = None
+    mock_request.state.authenticated = False
     mock_request.state.is_localhost = True
 
     with pytest.raises(HTTPException) as exc_info:
-        await admin_action(request=mock_request)
+        require_owner_dep(mock_request)
     assert exc_info.value.status_code == 401
-    assert "Unauthorized" in exc_info.value.detail
+
+
+def test_require_owner_dep_allows_authenticated_owner():
+    """Verify require_owner_dep permits requests with request.state.authenticated=True."""
+    mock_request = MagicMock(spec=Request)
+    mock_request.state = MagicMock()
+    mock_request.state.authenticated = True
+    mock_request.state.is_localhost = False
+
+    assert require_owner_dep(mock_request) is None
+
+
+def test_require_owner_dep_fails_closed_when_state_attribute_absent():
+    """Verify missing authenticated attribute on request.state fails closed with 401."""
+
+    class _BareState:
+        pass
+
+    class _BareRequest:
+        state = _BareState()
+
+    bare_req: Any = _BareRequest()
+    with pytest.raises(HTTPException) as exc_info:
+        require_owner_dep(bare_req)
+    assert exc_info.value.status_code == 401
 
 
 def test_chat_agent_last_streamed_tracking():

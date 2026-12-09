@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from monika.application.services.observability_query_service import ObservabilityQueryService
-from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.schemas import McpMessageResponse, McpToolsResponse
 
 logger = logging.getLogger("TradingAgent.Dashboard.MCP")
@@ -25,7 +25,7 @@ MAX_ACTIVE_MCP_SESSIONS = 32
 mcp_router = APIRouter(
     prefix="/api/v1/mcp",
     tags=["Model Context Protocol"],
-    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+    dependencies=[Depends(require_owner_dep)],
 )
 
 # Session queue store for active SSE client connections
@@ -49,7 +49,6 @@ def get_dispatcher() -> Any:
 
 
 @mcp_router.get("/tools", response_model=McpToolsResponse)
-@require_role(Role.OPERATOR)
 async def list_mcp_tools(request: Request):
     """List all MCP tools exposed by Monika."""
     dispatcher = get_dispatcher()
@@ -58,7 +57,6 @@ async def list_mcp_tools(request: Request):
 
 
 @mcp_router.get("/sse", response_class=StreamingResponse)
-@require_role(Role.OPERATOR)
 async def mcp_sse_endpoint(request: Request):
     """Server-Sent Events (SSE) endpoint for standard MCP client connections."""
     if len(_active_mcp_sessions) >= MAX_ACTIVE_MCP_SESSIONS:
@@ -100,7 +98,6 @@ async def mcp_sse_endpoint(request: Request):
 
 
 @mcp_router.post("/messages", response_model=McpMessageResponse)
-@require_role(Role.ADMIN)
 async def mcp_post_message(request: Request, sessionId: Optional[str] = Query(None)):
     """Receives JSON-RPC requests from MCP clients and returns response."""
     try:

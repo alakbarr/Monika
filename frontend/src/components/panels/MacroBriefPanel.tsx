@@ -23,7 +23,7 @@ function sentimentColor(sentiment: string | null): string {
 export const MacroBriefPanel: React.FC<{ brief: BriefItem | null }> = ({ brief }) => {
   const briefHistory = useDashboardStore((s) => s.briefHistory);
   const briefRefreshing = useDashboardStore((s) => s.briefRefreshing);
-  const userRole = useDashboardStore((s) => s.userRole);
+  const isAuthenticated = useDashboardStore((s) => s.isAuthenticated);
   const refreshBrief = useDashboardStore((s) => s.refreshBrief);
 
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -64,7 +64,7 @@ export const MacroBriefPanel: React.FC<{ brief: BriefItem | null }> = ({ brief }
     return (
       <div className="ws-surface" style={{ textAlign: 'center', color: 'var(--color-ink-muted)', padding: '48px 24px' }}>
         <p style={{ margin: 0, fontSize: '13px' }}>No daily brief generated yet.</p>
-        {userRole === 'admin' && (
+        {isAuthenticated && (
           <button
             type="button"
             className="ws-btn-subtle"
@@ -138,7 +138,7 @@ export const MacroBriefPanel: React.FC<{ brief: BriefItem | null }> = ({ brief }
             </span>
           )}
 
-          {userRole === 'admin' && (
+          {isAuthenticated && (
             <button
               type="button"
               className="ws-icon-btn monika-tooltip"

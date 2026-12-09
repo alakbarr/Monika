@@ -28,7 +28,7 @@ from monika.core.config.strategy_profiles import StrategyProfileService
 from monika.core.container import ServiceContainer
 from monika.domain.ports.mission_store_port import MissionStatus, MissionStorePort
 from monika.domain.ports.risk_ports import get_default_evidence_store
-from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.routes.common import (
     _CONTAINER_DEP,
     broadcast_live_event,
@@ -51,7 +51,7 @@ logger = logging.getLogger("TradingAgent.DashboardAPI.Missions")
 missions_router = APIRouter(
     prefix="/api/v1/missions",
     tags=["Missions"],
-    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+    dependencies=[Depends(require_owner_dep)],
 )
 
 
@@ -93,7 +93,6 @@ def _validation_error(message: str, *, status_key: str = "validation_error") -> 
 
 
 @missions_router.get("", response_model=MissionListResponse)
-@require_role(Role.VIEWER)
 async def list_missions(
     request: Request,
     status: Optional[str] = None,
@@ -117,7 +116,6 @@ async def list_missions(
 
 
 @missions_router.get("/{mission_id}", response_model=MissionDetailResponse)
-@require_role(Role.VIEWER)
 async def get_mission_detail(
     mission_id: str,
     request: Request,
@@ -147,7 +145,6 @@ async def get_mission_detail(
 
 
 @missions_router.post("/{mission_id}/steer", response_model=MissionSteerResponse)
-@require_role(Role.ADMIN)
 async def steer_mission(
     mission_id: str,
     payload: MissionSteerRequest,
@@ -175,7 +172,6 @@ async def steer_mission(
 
 
 @missions_router.post("/{mission_id}/pause", response_model=MissionActionResponse)
-@require_role(Role.ADMIN)
 async def pause_mission(
     mission_id: str,
     request: Request,
@@ -196,7 +192,6 @@ async def pause_mission(
 
 
 @missions_router.post("/{mission_id}/resume", response_model=MissionActionResponse)
-@require_role(Role.ADMIN)
 async def resume_mission(
     mission_id: str,
     request: Request,
@@ -217,7 +212,6 @@ async def resume_mission(
 
 
 @missions_router.post("/{mission_id}/extend", response_model=MissionActionResponse)
-@require_role(Role.ADMIN)
 async def extend_mission(
     mission_id: str,
     payload: MissionExtendRequest,
@@ -244,7 +238,6 @@ async def extend_mission(
 
 
 @missions_router.post("/{mission_id}/cancel", response_model=MissionActionResponse)
-@require_role(Role.ADMIN)
 async def cancel_mission(
     mission_id: str,
     request: Request,
@@ -265,7 +258,6 @@ async def cancel_mission(
 
 
 @missions_router.post("/{mission_id}/approve-profile", response_model=MissionApprovalActionResponse)
-@require_role(Role.ADMIN)
 async def approve_mission_profile(
     mission_id: str,
     payload: MissionApprovalActionRequest,
@@ -387,7 +379,6 @@ async def approve_mission_profile(
 
 
 @missions_router.post("/{mission_id}/reject-profile", response_model=MissionApprovalActionResponse)
-@require_role(Role.ADMIN)
 async def reject_mission_profile(
     mission_id: str,
     payload: MissionApprovalActionRequest,
@@ -423,7 +414,6 @@ async def reject_mission_profile(
 
 
 @missions_router.get("/{mission_id}/deliverables", response_model=MissionDeliverablesResponse)
-@require_role(Role.VIEWER)
 async def list_mission_deliverables(
     mission_id: str,
     request: Request,

@@ -19,6 +19,7 @@ describe('SystemPanel fail-closed SSVP telemetry and read-only redacted logs reg
       llmQuota: null,
       antigravityProfiles: null,
       analysisQuality: null,
+      isAuthenticated: true,
     });
   });
 
@@ -51,11 +52,11 @@ describe('SystemPanel fail-closed SSVP telemetry and read-only redacted logs reg
       expect(screen.getByText(/\*\*\*REDACTED\*\*\*/)).toBeInTheDocument();
     });
 
-    // Viewer role skips /system/logs requests cleanly
+    // Unauthenticated owner session skips /system/logs requests cleanly
     act(() => {
-      useDashboardStore.setState({ userRole: 'viewer' });
+      useDashboardStore.setState({ isAuthenticated: false });
     });
-    expect(screen.getByText(/Logs viewer paused in Viewer \/ Safe Mode/i)).toBeInTheDocument();
+    expect(screen.getByText(/Logs viewer paused until owner session is authenticated/i)).toBeInTheDocument();
     expect(logsSpy).toHaveBeenCalledTimes(1);
   });
 });

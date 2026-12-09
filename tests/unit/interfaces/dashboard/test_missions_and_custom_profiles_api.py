@@ -37,19 +37,18 @@ from monika.domain.ports.mission_store_port import (
     MissionWaveRecord,
 )
 from monika.domain.risk._approval_models import configure_mandate_secret
-from monika.interfaces.dashboard.rbac import Role
 from monika.interfaces.dashboard.routes import config as config_mod
 from monika.interfaces.dashboard.routes import config_profiles as profiles_mod
 from monika.interfaces.dashboard.routes import missions as missions_mod
 
 
-def _make_app(role: Role = Role.ADMIN) -> FastAPI:
+def _make_app(authenticated: bool = True) -> FastAPI:
     app = FastAPI()
 
     @app.middleware("http")
-    async def _inject_role(request: Any, call_next: Any) -> Any:
-        request.state.role = role
-        request.state.user_id = f"dash_{role.value}"
+    async def _inject_owner(request: Any, call_next: Any) -> Any:
+        request.state.authenticated = authenticated
+        request.state.principal_id = "owner" if authenticated else None
         return await call_next(request)
 
     app.include_router(missions_mod.missions_router)
@@ -284,10 +283,10 @@ def test_missions_rbac_and_lifecycle_endpoints(mission_env: SimpleNamespace) -> 
         )
     ]
 
-    viewer_client = TestClient(_make_app(Role.VIEWER))
-    assert viewer_client.post(f"/api/v1/missions/{rec.mission_id}/pause").status_code == 403
+    unauth_client = TestClient(_make_app(False))
+    assert unauth_client.post(f"/api/v1/missions/{rec.mission_id}/pause").status_code == 401
 
-    admin_client = TestClient(_make_app(Role.ADMIN))
+    admin_client = TestClient(_make_app())
 
     # List missions: all, blank status, valid status, invalid status
     assert admin_client.get("/api/v1/missions").json()["count"] == 1
@@ -341,7 +340,7 @@ def test_mission_approve_and_reject_profile_branches(
         origin_chat_id="default",
     )
     store.missions[rec.mission_id] = rec
-    admin_client = TestClient(_make_app(Role.ADMIN))
+    admin_client = TestClient(_make_app())
 
     # Not found / wrong mission / non-pending
     assert (
@@ -561,7 +560,7 @@ def test_mission_approve_and_reject_profile_branches(
 def test_config_profiles_list_select_toggle_and_rollback(
     mission_env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    admin_client = TestClient(_make_app(Role.ADMIN))
+    admin_client = TestClient(_make_app())
 
     # _read_text_sync helper
     assert "ai_only" in profiles_mod._read_text_sync(str(mission_env.settings_file))

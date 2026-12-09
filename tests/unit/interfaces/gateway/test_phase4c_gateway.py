@@ -362,13 +362,12 @@ def test_api_server_endpoints_and_streaming(tmp_path: Path, monkeypatch: pytest.
 
     # 3. Chat completions auth & validation failures
     env = {
-        "DASHBOARD_API_KEYS": "viewer:view_k,operator:ops_k,admin:adm_k",
-        "DASHBOARD_API_KEY": "",
+        "DASHBOARD_API_KEY": "ops_k",
     }
     with patch.dict("os.environ", env):
         assert (
             client.post(
-                "/v1/chat/completions?token=adm_k",
+                "/v1/chat/completions?token=ops_k",
                 json={"messages": [{"role": "user", "content": "hi"}]},
             ).status_code
             == 401
@@ -384,10 +383,9 @@ def test_api_server_endpoints_and_streaming(tmp_path: Path, monkeypatch: pytest.
         assert (
             client.post(
                 "/v1/chat/completions",
-                headers={"X-API-Key": "view_k"},
                 json={"messages": [{"role": "user", "content": "hi"}]},
             ).status_code
-            == 403
+            == 401
         )
         assert (
             client.post(
@@ -464,7 +462,7 @@ def test_api_server_endpoints_and_streaming(tmp_path: Path, monkeypatch: pytest.
 
             r_claude = client.post(
                 "/v1/chat/completions",
-                headers={"X-API-Key": "adm_k"},
+                headers={"X-API-Key": "ops_k"},
                 json={"model": "claude-sonnet", "messages": [{"role": "user", "content": "no_usage"}]},
             )
             assert r_claude.status_code == 200
@@ -643,7 +641,7 @@ async def test_api_server_webhook_body_read_error_and_stream_cancel(monkeypatch:
     mock_http_req.state = SimpleNamespace()
 
     with (
-        patch.dict("os.environ", {"DASHBOARD_API_KEYS": "operator:ops_k", "DASHBOARD_API_KEY": ""}),
+        patch.dict("os.environ", {"DASHBOARD_API_KEY": "ops_k"}),
         patch.object(api_server._api_loop_guard, "check_and_record", return_value=(True, "ok")),
         patch.object(api_server, "get_default_chat_agent", return_value=LiveUnifiedAgent()),
         patch.object(api_server, "execute_query", side_effect=_slow_exec),

@@ -841,7 +841,7 @@ async def test_brief_data_hub_repo_service_and_routes_full_flow(
 
     # Restore container resolution & test HTTP routes end-to-end
     monkeypatch.undo()
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:test_adm_key,viewer:test_view_key")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "test_adm_key")
 
     @asynccontextmanager
     async def _db_ctx():
@@ -852,27 +852,26 @@ async def test_brief_data_hub_repo_service_and_routes_full_flow(
 
     transport = ASGITransport(app=app, client=("127.0.0.1", 50000))
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
-        res_news = await ac.get("/api/v1/news/feed", headers={"X-API-Key": "test_view_key"})
+        res_news = await ac.get("/api/v1/news/feed", headers={"X-API-Key": "test_adm_key"})
         assert res_news.status_code == 200
         assert res_news.json()["total"] == 15  # 3 seeded + 12 bulk articles (excludes twitter)
 
-        res_tw = await ac.get("/api/v1/twitter/feed", headers={"X-API-Key": "test_view_key"})
+        res_tw = await ac.get("/api/v1/twitter/feed", headers={"X-API-Key": "test_adm_key"})
         assert res_tw.status_code == 200
         assert res_tw.json()["total"] == 2
         assert "session_health" in res_tw.json()
 
-        res_uni = await ac.get("/api/v1/signals/unified", headers={"X-API-Key": "test_view_key"})
+        res_uni = await ac.get("/api/v1/signals/unified", headers={"X-API-Key": "test_adm_key"})
         assert res_uni.status_code == 200
         assert len(res_uni.json()["quant_signals"]) == 1
 
-        # RBAC check: viewer cannot POST fetch-full
+        # Fail-closed auth check: unauthenticated POST rejected with 401
         res_forbid = await ac.post(
             f"/api/v1/news/{rss_fetchable.id}/fetch-full",
-            headers={"X-API-Key": "test_view_key"},
         )
-        assert res_forbid.status_code == 403
+        assert res_forbid.status_code == 401
 
-        # Admin cached hit -> 200 OK
+        # Authenticated owner cached hit -> 200 OK
         res_ok = await ac.post(
             f"/api/v1/news/{rss_fetchable.id}/fetch-full",
             headers={"X-API-Key": "test_adm_key"},

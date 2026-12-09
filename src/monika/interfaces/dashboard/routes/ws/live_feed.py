@@ -7,16 +7,17 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 import logging
-from typing import Any, Optional
+import os
+from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
 
 from monika.core.security.http_auth import (
     get_ws_ticket_manager,
     resolve_client_locality,
+    verify_owner_credential,
 )
 from monika.core.serialization import fast_json
-from monika.interfaces.dashboard.rbac import ROLE_HIERARCHY, Role, resolve_role
 from monika.interfaces.dashboard.routes.common import (
     _active_websockets,
     _client_queues,
@@ -55,7 +56,7 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
         return
 
     ticket_mgr = get_ws_ticket_manager()
-    should_abort, role, _, authenticated = await resolve_ws_pre_accept_auth(
+    should_abort, _principal_uid, _device_id, authenticated = await resolve_ws_pre_accept_auth(
         websocket,
         client_host=client_host,
         is_localhost=is_localhost,
@@ -80,16 +81,20 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
                 if auth_msg.get("ticket"):
                     ticket_payload = ticket_mgr.validate_and_consume(auth_msg["ticket"])
                     if ticket_payload:
-                        role = (
-                            Role(ticket_payload.role) if ticket_payload.role in [r.value for r in Role] else Role.VIEWER
-                        )
                         authenticated = True
                     else:
                         await websocket.close(code=1008, reason="Unauthorized: Expired or invalid ticket")
                         return
                 else:
                     token = auth_msg.get("token") or auth_msg.get("api_key") or ""
-                    role = resolve_role(str(token), is_localhost=is_localhost)
+                    configured_api_key = os.getenv("DASHBOARD_API_KEY", "").strip() or None
+                    auth_res = verify_owner_credential(
+                        str(token),
+                        is_localhost=is_localhost,
+                        configured_api_key=configured_api_key,
+                    )
+                    if not auth_res.authenticated:
+                        raise PermissionError("Invalid or missing API key")
                     authenticated = True
             else:
                 await websocket.close(code=1008, reason="Unauthorized: Expected authenticate message")
@@ -178,7 +183,7 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
                 try:
                     msg = fast_json.loads(data)
                     if msg.get("type") == "authenticate":
-                        await queue.put({"type": "authenticated", "role": role.value if role else "viewer"})
+                        await queue.put({"type": "authenticated", "authenticated": True})
                     elif msg.get("type") in ("replay", "catch_up", "sync"):
                         since_seq = msg.get("since_seq") or msg.get("last_seq") or 0
                         missed = get_buffered_events_since(int(since_seq))
@@ -191,9 +196,6 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
                             }
                         )
                     elif msg.get("type") == "steer":
-                        if not role or ROLE_HIERARCHY.get(role, -1) < ROLE_HIERARCHY.get(Role.OPERATOR, 1):
-                            await queue.put({"type": "error", "message": "Forbidden: Requires OPERATOR role or above"})
-                            continue
                         text = msg.get("message") or (
                             msg.get("payload", {}).get("message") if isinstance(msg.get("payload"), dict) else None
                         )
@@ -201,33 +203,23 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
                         if text:
                             from monika.domain.risk.approval_hub import ApprovalHub
 
-                            steer_res = await ApprovalHub.get_instance().steer(
-                                symbol, str(text), operator=f"ws:{role.value if role else 'client'}"
-                            )
+                            steer_res = await ApprovalHub.get_instance().steer(symbol, str(text), operator="ws:owner")
                             await queue.put({"type": "steer_acknowledged", **steer_res})
                     elif msg.get("type") in ("approve", "approval_approve"):
-                        if not role or ROLE_HIERARCHY.get(role, -1) < ROLE_HIERARCHY.get(Role.OPERATOR, 1):
-                            await queue.put({"type": "error", "message": "Forbidden: Requires OPERATOR role or above"})
-                            continue
                         req_id = msg.get("request_id") or msg.get("action_id")
                         from monika.domain.risk.approval_hub import ApprovalHub
 
-                        ok, res_str = await ApprovalHub.get_instance().approve(
-                            str(req_id), operator=f"ws:{role.value if role else 'client'}"
-                        )
+                        ok, res_str = await ApprovalHub.get_instance().approve(str(req_id), operator="ws:owner")
                         await queue.put(
                             {"type": "approval_result", "request_id": req_id, "success": ok, "message": res_str}
                         )
                     elif msg.get("type") in ("reject", "approval_reject"):
-                        if not role or ROLE_HIERARCHY.get(role, -1) < ROLE_HIERARCHY.get(Role.OPERATOR, 1):
-                            await queue.put({"type": "error", "message": "Forbidden: Requires OPERATOR role or above"})
-                            continue
                         req_id = msg.get("request_id") or msg.get("action_id")
                         reason = msg.get("reason", "")
                         from monika.domain.risk.approval_hub import ApprovalHub
 
                         ok, res_str = await ApprovalHub.get_instance().reject(
-                            str(req_id), operator=f"ws:{role.value if role else 'client'}", reason=reason
+                            str(req_id), operator="ws:owner", reason=reason
                         )
                         await queue.put(
                             {"type": "approval_result", "request_id": req_id, "success": ok, "message": res_str}

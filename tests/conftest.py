@@ -282,7 +282,6 @@ def isolate_runtime_environment_and_state(monkeypatch, request):
     """Hermetic isolation for env vars, settings.yaml, DATA_DIR/ESTOP, vault, container, logs, and caches."""
     orig_env = dict(os.environ)
     monkeypatch.setenv("DASHBOARD_API_KEY", "")
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "")
 
     nodeid = request.node.nodeid
     if "test_paths.py" not in nodeid and not os.environ.get("MONIKA_CONFIG_DIR"):

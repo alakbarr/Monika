@@ -9,10 +9,15 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import monika.infrastructure.database.db as database_db
+from monika.core.security.http_auth import verify_owner_credential
 from monika.interfaces.dashboard.api import _dependencies, _safe_json, app, set_dashboard_dependencies
-from monika.interfaces.dashboard.rbac import Role, resolve_role
 
-client = TestClient(app)
+client = TestClient(app, headers={"X-API-Key": "test_default_owner_key"})
+
+
+@pytest.fixture(autouse=True)
+def _default_dashboard_owner_key(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("DASHBOARD_API_KEY", "test_default_owner_key")
 
 
 @pytest.fixture
@@ -29,7 +34,11 @@ def real_db_factory(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch):
 @pytest_asyncio.fixture
 async def async_client(real_db_factory):
     transport = ASGITransport(app=app, client=("127.0.0.1", 50000))
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+    async with AsyncClient(
+        transport=transport,
+        base_url="http://test",
+        headers={"X-API-Key": "test_default_owner_key"},
+    ) as ac:
         yield ac
 
 
@@ -255,34 +264,33 @@ class TestDashboardAPI:
         assert _safe_json("invalid json") == "invalid json"
 
     def test_websocket_auth(self):
-        # 1a. Without DASHBOARD_API_KEY and default MONIKA_ALLOW_LOCALHOST_VIEWER=false -> fails closed (1008)
+        # 1. Without DASHBOARD_API_KEY and without cookie/ticket -> fails closed (1008)
         import starlette.websockets
 
-        with patch.dict("os.environ", {"DASHBOARD_API_KEY": "", "MONIKA_ALLOW_LOCALHOST_VIEWER": "false"}):
+        unauth_ws_client = TestClient(app)
+        with patch.dict("os.environ", {"DASHBOARD_API_KEY": ""}):
             with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc:
-                with client.websocket_connect("/ws/live-feed") as ws:
+                with unauth_ws_client.websocket_connect("/ws/live-feed") as ws:
                     ws.receive_json()
             assert exc.value.code == 1008
 
-        # 1b. Without DASHBOARD_API_KEY and explicit MONIKA_ALLOW_LOCALHOST_VIEWER=true (localhost allowed)
-        with patch.dict("os.environ", {"DASHBOARD_API_KEY": "", "MONIKA_ALLOW_LOCALHOST_VIEWER": "true"}):
-            with client.websocket_connect("/ws/live-feed") as ws:
+            # After acquiring local-session cookie on localhost -> allowed
+            sess_res = unauth_ws_client.post("/api/v1/auth/local-session")
+            assert sess_res.status_code == 200
+            with unauth_ws_client.websocket_connect("/ws/live-feed") as ws:
                 init_msg = ws.receive_json()
                 assert init_msg["type"] == "connection_established"
 
         # 2. With DASHBOARD_API_KEY set
         with patch.dict("os.environ", {"DASHBOARD_API_KEY": "secret123"}):
-            # Missing / invalid token -> connection closed with 1008
-            import starlette.websockets
-
             # Query parameter token auth is explicitly rejected (1008)
             with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc_qp:
-                with client.websocket_connect("/ws/live-feed?token=secret123"):
+                with unauth_ws_client.websocket_connect("/ws/live-feed?token=secret123"):
                     pass
             assert exc_qp.value.code == 1008
 
             # Valid key via header -> connection accepted
-            with client.websocket_connect("/ws/live-feed", headers={"X-API-Key": "secret123"}) as ws:
+            with unauth_ws_client.websocket_connect("/ws/live-feed", headers={"X-API-Key": "secret123"}) as ws:
                 init_msg = ws.receive_json()
                 assert init_msg["type"] == "connection_established"
 
@@ -445,71 +453,39 @@ class TestDashboardAPI:
         assert res5.json()["total"] == 1
 
     # -----------------------------------------------------------------------
-    # Phase 2: RBAC Tests
+    # Phase 2: Binary Owner Auth Tests
     # -----------------------------------------------------------------------
-    def test_resolve_role_multi_keys(self):
-        env = {
-            "DASHBOARD_API_KEYS": "admin:adm_key_123,operator:ops_key_456,viewer:view_key_789",
-            "DASHBOARD_API_KEY": "",
-        }
+    def test_verify_owner_credential_api_key_and_fail_closed(self):
+        assert verify_owner_credential("adm_key_123", is_localhost=True, configured_api_key="adm_key_123").authenticated
+        assert not verify_owner_credential(
+            "wrong_key", is_localhost=True, configured_api_key="adm_key_123"
+        ).authenticated
+        assert not verify_owner_credential("", is_localhost=True, configured_api_key="adm_key_123").authenticated
+        assert not verify_owner_credential("adm_key_123", is_localhost=False, configured_api_key=None).authenticated
+
+    def test_owner_auth_endpoint_enforcement(self):
+        unauth_client = TestClient(app)
+        env = {"DASHBOARD_API_KEY": "adm_key"}
         with patch.dict(os.environ, env):
-            assert resolve_role("adm_key_123") == Role.ADMIN
-            assert resolve_role("ops_key_456") == Role.OPERATOR
-            assert resolve_role("view_key_789") == Role.VIEWER
-            with pytest.raises(PermissionError):
-                resolve_role("wrong_key")
+            res_unauth = unauth_client.post("/api/v1/actions/trigger-cycle", json={"forced": True})
+            assert res_unauth.status_code == 401
 
-    def test_resolve_role_single_key_backward_compat(self):
-        env = {
-            "DASHBOARD_API_KEYS": "",
-            "DASHBOARD_API_KEY": "legacy_admin_key",
-        }
-        with patch.dict(os.environ, env):
-            assert resolve_role("legacy_admin_key") == Role.ADMIN
-            with pytest.raises(PermissionError):
-                resolve_role("bad_key")
-
-    def test_resolve_role_localhost_fallback(self):
-        env_closed = {
-            "DASHBOARD_API_KEYS": "",
-            "DASHBOARD_API_KEY": "",
-            "MONIKA_ALLOW_LOCALHOST_VIEWER": "false",
-        }
-        with patch.dict(os.environ, env_closed):
-            with pytest.raises(PermissionError):
-                resolve_role("", is_localhost=True)
-
-        env_open = {
-            "DASHBOARD_API_KEYS": "",
-            "DASHBOARD_API_KEY": "",
-            "MONIKA_ALLOW_LOCALHOST_VIEWER": "true",
-        }
-        with patch.dict(os.environ, env_open):
-            assert resolve_role("", is_localhost=True) == Role.VIEWER
-            with pytest.raises(PermissionError):
-                resolve_role("", is_localhost=False)
-
-    def test_rbac_endpoint_enforcement(self):
-        env = {
-            "DASHBOARD_API_KEYS": "admin:adm_key,operator:ops_key,viewer:view_key",
-            "DASHBOARD_API_KEY": "",
-        }
-        with patch.dict(os.environ, env):
-            # 1. Viewer trying operator action (trigger-cycle) -> 403
-            res = client.post("/api/v1/actions/trigger-cycle", headers={"X-API-Key": "view_key"}, json={"forced": True})
-            assert res.status_code == 403
-            assert "operator" in res.json()["detail"].lower()
-
-            # 2. Operator trying operator action (trigger-cycle) -> allowed through RBAC
-            res = client.post("/api/v1/actions/trigger-cycle", headers={"X-API-Key": "ops_key"}, json={"forced": True})
-            assert res.status_code != 403
-
-            # 3. Operator trying admin action (override-risk) -> 403
-            res = client.post(
-                "/api/v1/actions/override-risk", headers={"X-API-Key": "ops_key"}, json={"risk_percent_per_trade": 1.5}
+            res_bad = unauth_client.post(
+                "/api/v1/actions/trigger-cycle", headers={"X-API-Key": "wrong_key"}, json={"forced": True}
             )
-            assert res.status_code == 403
-            assert "admin" in res.json()["detail"].lower()
+            assert res_bad.status_code == 401
+
+            res_ok = unauth_client.post(
+                "/api/v1/actions/trigger-cycle", headers={"X-API-Key": "adm_key"}, json={"forced": True}
+            )
+            assert res_ok.status_code not in (401, 403)
+
+            res_ovr = unauth_client.post(
+                "/api/v1/actions/override-risk",
+                headers={"X-API-Key": "adm_key"},
+                json={"risk_percent_per_trade": 1.5},
+            )
+            assert res_ovr.status_code != 403
 
     # -----------------------------------------------------------------------
     # Phase 2: Config Management Tests
@@ -534,7 +510,7 @@ class TestDashboardAPI:
         assert "trading" in data["properties"] or "risk" in data["properties"]
 
     def test_put_config_settings_validation_failure(self):
-        env = {"DASHBOARD_API_KEYS": "admin:adm_key", "DASHBOARD_API_KEY": ""}
+        env = {"DASHBOARD_API_KEY": "adm_key"}
         with patch.dict(os.environ, env):
             invalid_payload = {
                 "settings": {
@@ -584,18 +560,20 @@ class TestDashboardAPI:
             assert data["reloaded"] is True
             assert os.path.exists(str(dummy_yaml) + ".bak")
 
-    def test_put_config_settings_role_forbidden(self):
-        env = {"DASHBOARD_API_KEYS": "admin:adm_key,operator:ops_key,viewer:view_key"}
+    def test_put_config_settings_unauthenticated_rejected(self):
+        unauth_client = TestClient(app)
+        env = {"DASHBOARD_API_KEY": "adm_key"}
         with patch.dict(os.environ, env):
-            res = client.put("/api/v1/config/settings", headers={"X-API-Key": "ops_key"}, json={"settings": {}})
-            assert res.status_code == 403
+            res = unauth_client.put("/api/v1/config/settings", json={"settings": {}})
+            assert res.status_code == 401
 
-    def test_spoofed_forwarded_for_cannot_bypass_rbac(self):
-        """Verify that sending X-Forwarded-For: 127.0.0.1 does NOT grant localhost/admin privileges."""
-        env = {"DASHBOARD_API_KEYS": "", "DASHBOARD_API_KEY": ""}
+    def test_spoofed_forwarded_for_cannot_bypass_auth(self):
+        """Verify that sending X-Forwarded-For: 127.0.0.1 does NOT grant localhost/owner privileges."""
+        unauth_client = TestClient(app)
+        env = {"DASHBOARD_API_KEY": ""}
         with patch.dict(os.environ, env):
             # Remote client sending spoofed loopback header without API key
-            res = client.get("/api/v1/overview", headers={"X-Forwarded-For": "127.0.0.1"})
+            res = unauth_client.get("/api/v1/overview", headers={"X-Forwarded-For": "127.0.0.1"})
             assert res.status_code == 403
             assert "DASHBOARD_API_KEY must be configured for remote network access" in res.json().get("detail", "")
 
@@ -649,38 +627,44 @@ class TestDashboardAPI:
         assert msgs[0]["message"] == "cek status"
         assert msgs[0]["role"] == "user"
 
-    def test_get_auth_role(self):
-        env = {"DASHBOARD_API_KEYS": "operator:ops_123"}
+    def test_get_auth_status(self):
+        unauth_client = TestClient(app)
+        env = {"DASHBOARD_API_KEY": "ops_123"}
         with patch.dict(os.environ, env):
-            res = client.get("/api/v1/auth/role", headers={"X-API-Key": "ops_123"})
+            res_anon = unauth_client.get("/api/v1/auth/status")
+            assert res_anon.status_code == 200
+            assert res_anon.json()["authenticated"] is False
+
+            res = unauth_client.get("/api/v1/auth/status", headers={"X-API-Key": "ops_123"})
             assert res.status_code == 200
-            assert res.json()["role"] == "operator"
+            assert res.json()["authenticated"] is True
 
     # -----------------------------------------------------------------------
     # Phase 2: WebSocket Agent Chat Tests
     # -----------------------------------------------------------------------
     def test_websocket_agent_chat_auth_and_messaging(self):
-        env = {"DASHBOARD_API_KEYS": "operator:ops_key", "DASHBOARD_API_KEY": ""}
+        unauth_client = TestClient(app)
+        env = {"DASHBOARD_API_KEY": "ops_key"}
         with patch.dict(os.environ, env):
             import starlette.websockets
 
             with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc:
-                with client.websocket_connect("/ws/agent-chat", headers={"X-API-Key": "bad_key"}):
+                with unauth_client.websocket_connect("/ws/agent-chat", headers={"X-API-Key": "bad_key"}):
                     pass
             assert exc.value.code == 1008
 
             with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc_qp:
-                with client.websocket_connect("/ws/agent-chat?token=ops_key&session_id=dash:custom_session"):
+                with unauth_client.websocket_connect("/ws/agent-chat?token=ops_key&session_id=dash:custom_session"):
                     pass
             assert exc_qp.value.code == 1008
 
-            with client.websocket_connect(
+            with unauth_client.websocket_connect(
                 "/ws/agent-chat?session_id=dash:custom_session",
                 headers={"X-API-Key": "ops_key"},
             ) as ws:
                 init_msg = ws.receive_json()
                 assert init_msg["type"] == "connection_established"
-                assert init_msg["role"] == "operator"
+                assert init_msg["authenticated"] is True
                 assert init_msg["session_id"] == "dash:custom_session"
 
                 ws.send_text("ping")
@@ -724,19 +708,11 @@ class TestDashboardAPI:
                 assert saved_data.get("custom_metadata", {}).get("cluster_id") == "prod-01"
                 assert saved_data["trading"]["risk"]["max_daily_drawdown_percent"] == 3.5
 
-    def test_resolve_role_none_and_whitespace(self):
-        """Verify resolve_role handles None, whitespace, and empty strings safely."""
-        env = {
-            "DASHBOARD_API_KEYS": "admin:adm_key",
-            "DASHBOARD_API_KEY": "",
-        }
-        with patch.dict(os.environ, env):
-            with pytest.raises(PermissionError):
-                resolve_role(None)
-            with pytest.raises(PermissionError):
-                resolve_role("   ")
-            with pytest.raises(PermissionError):
-                resolve_role("")
+    def test_verify_owner_credential_none_and_whitespace(self):
+        """Verify verify_owner_credential handles None, whitespace, and empty strings safely."""
+        assert not verify_owner_credential(None, is_localhost=True, configured_api_key="adm_key").authenticated
+        assert not verify_owner_credential("   ", is_localhost=True, configured_api_key="adm_key").authenticated
+        assert not verify_owner_credential("", is_localhost=False, configured_api_key="adm_key").authenticated
 
     # -----------------------------------------------------------------------
     # Phase 5: LangGraph DAG Visualizer Graph State Tests

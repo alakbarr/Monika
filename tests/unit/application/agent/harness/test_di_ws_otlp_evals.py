@@ -13,13 +13,12 @@ from monika.interfaces.gateway.acp_server import AcpServer
 
 
 def test_ws_ticket_and_since_seq_buffer() -> None:
-    from monika.interfaces.dashboard.rbac import Role
-
     app = FastAPI()
 
     @app.middleware("http")
-    async def _inject_viewer_role(request, call_next):
-        request.state.role = Role.VIEWER
+    async def _inject_owner_auth(request, call_next):
+        request.state.authenticated = True
+        request.state.principal_id = "owner"
         return await call_next(request)
 
     app.include_router(websocket_router)

@@ -9,7 +9,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query
 
 from monika.core.telemetry.tracing.exporters import global_trace_store
-from monika.interfaces.dashboard.rbac import Role, require_role_dep
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.schemas import SlowLlmResponse, TraceSearchResponse
 
 logger = logging.getLogger("TradingAgent.Dashboard.TraceSearch")
@@ -17,7 +17,7 @@ logger = logging.getLogger("TradingAgent.Dashboard.TraceSearch")
 trace_search_router = APIRouter(
     prefix="/api/v1/traces",
     tags=["trace-search"],
-    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+    dependencies=[Depends(require_owner_dep)],
 )
 
 

@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.core.paths import get_repo_root
 from monika.interfaces.dashboard.routes.observability_graph import (
     build_graph_state_for_cycle as _build_graph_state_for_cycle,
@@ -36,7 +36,7 @@ logger = logging.getLogger("TradingAgent.DashboardAPI.Observability")
 observability_router = APIRouter(
     prefix="/api/v1",
     tags=["Observability"],
-    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+    dependencies=[Depends(require_owner_dep)],
 )
 
 
@@ -203,7 +203,6 @@ class OperatorFeedbackRequest(BaseModel):
     response_model=OperatorFeedbackSubmitResponse,
     tags=["Observability"],
 )
-@require_role(Role.OPERATOR)
 async def submit_cycle_operator_feedback(cycle_id: str, payload: OperatorFeedbackRequest, request: Request):
     """Record operator feedback for a trading cycle and append it to cryptographic cycle log."""
     from monika.core.telemetry.operator_feedback import get_operator_feedback_manager
@@ -230,7 +229,6 @@ async def submit_cycle_operator_feedback(cycle_id: str, payload: OperatorFeedbac
     response_model=OperatorFeedbackListResponse,
     tags=["Observability"],
 )
-@require_role(Role.VIEWER)
 async def list_cycle_operator_feedback(cycle_id: str, request: Request):
     """Retrieve recorded operator feedback items for a trading cycle."""
     from monika.core.telemetry.operator_feedback import get_operator_feedback_manager
@@ -244,7 +242,6 @@ async def list_cycle_operator_feedback(cycle_id: str, request: Request):
     response_model=DecisionQualityTelemetryResponse,
     tags=["Observability"],
 )
-@require_role(Role.VIEWER)
 async def get_decision_quality_and_behavioral_telemetry(
     request: Request,
     days_back: int = 30,

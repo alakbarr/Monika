@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
 from monika.application.services.config_management_service import ConfigManagementService
@@ -16,7 +16,7 @@ from monika.application.services.dashboard_trading_service import DashboardTradi
 from monika.application.services.onboarding_service import OnboardingService
 from monika.application.services.risk_control_service import RiskControlService
 from monika.core.container import ServiceContainer
-from monika.interfaces.dashboard.rbac import Role, require_role
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.routes.common import (
     _CONTAINER_DEP,
     OverrideRiskRequest,
@@ -34,7 +34,7 @@ from monika.interfaces.dashboard.schemas import (
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Trading.Risk")
 
-risk_router = APIRouter()
+risk_router = APIRouter(dependencies=[Depends(require_owner_dep)])
 
 
 @risk_router.get("/api/v1/risk", response_model=RiskStateResponse, tags=["Risk"])
@@ -48,7 +48,6 @@ async def get_risk(container: ServiceContainer = _CONTAINER_DEP):
 
 
 @risk_router.get("/api/v1/risk/scorecard", response_model=RiskScorecardResponse, tags=["Risk"])
-@require_role(Role.VIEWER)
 async def get_risk_scorecard(
     symbol: str | None = Query(
         default=None,
@@ -66,7 +65,6 @@ async def get_risk_scorecard(
 
 
 @risk_router.get("/api/v1/risk/correlation-matrix", response_model=CorrelationMatrixResponse, tags=["Risk"])
-@require_role(Role.VIEWER)
 async def get_risk_correlation_matrix(container: ServiceContainer = _CONTAINER_DEP):
     """Compute rolling cross-asset correlation matrix and aggregate portfolio heat score."""
     eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
@@ -76,7 +74,6 @@ async def get_risk_correlation_matrix(container: ServiceContainer = _CONTAINER_D
 
 
 @risk_router.post("/api/v1/actions/override-risk", response_model=RiskOverrideResponse, tags=["Actions"])
-@require_role(Role.ADMIN)
 async def action_override_risk(
     payload: OverrideRiskRequest,
     request: Request,

@@ -28,8 +28,7 @@ function statusPillClass(status: string): string {
 }
 
 export const AutonomousMissionsTab: React.FC = () => {
-  const { userRole, fetchUserRole } = useDashboardStore();
-  const isOperatorOrAdmin = userRole === 'operator' || userRole === 'admin';
+  const { isAuthenticated, fetchAuthStatus } = useDashboardStore();
 
   const [missions, setMissions] = useState<MissionRecordLike[]>([]);
   const [selectedMissionId, setSelectedMissionId] = useState<string | null>(null);
@@ -75,9 +74,9 @@ export const AutonomousMissionsTab: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    void fetchUserRole();
+    void fetchAuthStatus();
     void loadMissions();
-  }, [fetchUserRole, loadMissions]);
+  }, [fetchAuthStatus, loadMissions]);
 
   useEffect(() => {
     if (selectedMissionId) {
@@ -213,7 +212,7 @@ export const AutonomousMissionsTab: React.FC = () => {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                   <button
                     type="button"
-                    disabled={!isOperatorOrAdmin || actionBusy}
+                    disabled={!isAuthenticated || actionBusy}
                     onClick={() => void runAction(missionIdStr, async () => (await api.pauseMission(missionIdStr)).message || 'Mission paused')}
                     className="editorial-btn editorial-btn--ghost"
                     style={{ height: '28px', padding: '0 9px', fontSize: '11.5px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
@@ -222,7 +221,7 @@ export const AutonomousMissionsTab: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    disabled={!isOperatorOrAdmin || actionBusy}
+                    disabled={!isAuthenticated || actionBusy}
                     onClick={() => void runAction(missionIdStr, async () => (await api.resumeMission(missionIdStr)).message || 'Mission resumed')}
                     className="editorial-btn editorial-btn--ghost"
                     style={{ height: '28px', padding: '0 9px', fontSize: '11.5px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
@@ -231,7 +230,7 @@ export const AutonomousMissionsTab: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    disabled={!isOperatorOrAdmin || actionBusy}
+                    disabled={!isAuthenticated || actionBusy}
                     onClick={() => void runAction(missionIdStr, async () => (await api.extendMission(missionIdStr, { extra_waves: 12 })).message || 'Extended +12 waves')}
                     className="editorial-btn editorial-btn--ghost"
                     style={{ height: '28px', padding: '0 9px', fontSize: '11.5px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
@@ -240,7 +239,7 @@ export const AutonomousMissionsTab: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    disabled={!isOperatorOrAdmin || actionBusy}
+                    disabled={!isAuthenticated || actionBusy}
                     onClick={() => void runAction(missionIdStr, async () => (await api.cancelMission(missionIdStr)).message || 'Mission cancelled')}
                     className="editorial-btn editorial-btn-danger"
                     style={{ height: '28px', padding: '0 9px', fontSize: '11.5px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
@@ -256,14 +255,14 @@ export const AutonomousMissionsTab: React.FC = () => {
                   aria-label="Steer mission"
                   value={steerInput}
                   onChange={(e) => setSteerInput(e.target.value)}
-                  disabled={!isOperatorOrAdmin || actionBusy}
+                  disabled={!isAuthenticated || actionBusy}
                   placeholder="Steer mission (e.g., focus on XAUUSD M15 breakout)..."
                   className="ws-field-control"
                   style={{ flex: 1, height: '32px', fontSize: '12.5px' }}
                 />
                 <button
                   type="submit"
-                  disabled={!isOperatorOrAdmin || actionBusy || !steerInput.trim()}
+                  disabled={!isAuthenticated || actionBusy || !steerInput.trim()}
                   className="editorial-btn editorial-btn-primary"
                   style={{ height: '32px', padding: '0 12px', fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
                 >
@@ -292,7 +291,7 @@ export const AutonomousMissionsTab: React.FC = () => {
                           <div style={{ display: 'flex', gap: '6px' }}>
                             <button
                               type="button"
-                              disabled={!isOperatorOrAdmin || actionBusy}
+                              disabled={!isAuthenticated || actionBusy}
                               onClick={() =>
                                 void runAction(missionIdStr, async () =>
                                   (await api.approveMissionProfile(missionIdStr, { approval_id: approvalId })).message ||
@@ -306,7 +305,7 @@ export const AutonomousMissionsTab: React.FC = () => {
                             </button>
                             <button
                               type="button"
-                              disabled={!isOperatorOrAdmin || actionBusy}
+                              disabled={!isAuthenticated || actionBusy}
                               onClick={() =>
                                 void runAction(missionIdStr, async () =>
                                   (await api.rejectMissionProfile(missionIdStr, { approval_id: approvalId })).message ||

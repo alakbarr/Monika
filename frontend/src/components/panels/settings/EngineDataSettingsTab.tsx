@@ -32,8 +32,7 @@ const EngineDataSettingsInner: React.FC<{ standalone: boolean }> = ({ standalone
   const {
     loading,
     saving,
-    isAdmin,
-    userRole,
+    isAuthenticated,
     hasChanges,
     diffItems,
     dirtyPathSet,
@@ -96,8 +95,7 @@ const EngineDataSettingsInner: React.FC<{ standalone: boolean }> = ({ standalone
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <ConfigEditorMasthead
-        userRole={userRole}
-        isAdmin={isAdmin}
+        isAuthenticated={isAuthenticated}
         hasChanges={hasChanges}
         changeCount={diffItems.length}
         saving={saving}
@@ -175,7 +173,7 @@ const EngineDataSettingsInner: React.FC<{ standalone: boolean }> = ({ standalone
           <div className="ws-section-body" style={{ padding: '20px 22px' }}>
             <SettingsSectionRenderer
               section={activeSection}
-              isAdmin={isAdmin}
+              canEdit={isAuthenticated}
               getFieldValue={getFieldValue}
               updateField={updateField}
               dirtyPathSet={dirtyPathSet}
@@ -191,7 +189,7 @@ const EngineDataSettingsInner: React.FC<{ standalone: boolean }> = ({ standalone
         <>
           <StickySaveBar
             changeCount={diffItems.length}
-            isAdmin={isAdmin}
+            canEdit={isAuthenticated}
             saving={saving}
             onReset={resetChanges}
             onOpenReview={() => setShowDiffModal(true)}

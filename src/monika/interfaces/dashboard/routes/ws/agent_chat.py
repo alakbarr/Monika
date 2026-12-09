@@ -8,19 +8,18 @@ import asyncio
 from datetime import datetime, timezone
 import copy
 import logging
+import os
 from typing import Any, Optional
 
 from fastapi import WebSocket, WebSocketDisconnect
 
 from monika.core.container import ServiceContainer
 from monika.core.security.http_auth import (
-    LOCAL_SESSION_COOKIE_NAME,
-    SafeModeManager,
     get_ws_ticket_manager,
     resolve_client_locality,
+    verify_owner_credential,
 )
 from monika.core.serialization import fast_json
-from monika.interfaces.dashboard.rbac import ROLE_HIERARCHY, Role, resolve_role
 from monika.interfaces.dashboard.routes.common import (
     _active_websockets,
     _CONTAINER_DEP,
@@ -47,7 +46,7 @@ from monika.interfaces.dashboard.routes.ws.common import (
 logger = logging.getLogger("TradingAgent.DashboardAPI.WebSocket.AgentChat")
 
 _active_chat_agents: set[Any] = set()
-_active_chat_sessions: dict[WebSocket, tuple[Any, str, Role]] = {}
+_active_chat_sessions: dict[WebSocket, tuple[Any, str, Optional[str]]] = {}
 _pending_ui_acks: dict[str, asyncio.Future[dict[str, Any]]] = {}
 _latest_ui_state: dict[str, Any] = {}
 
@@ -99,27 +98,6 @@ async def dispatch_ui_command_to_ws(
         return sent, None
     finally:
         _pending_ui_acks.pop(cmd_id, None)
-
-
-async def downgrade_agent_chat_sessions_for_fingerprint(fingerprint: str, target_role: Role) -> int:
-    """Apply Safe-Mode role downgrade live onto active AgentChat WebSockets."""
-    downgraded = 0
-    for ws, (chat_agent, ws_fp, _) in list(_active_chat_sessions.items()):
-        if ws_fp == fingerprint:
-            chat_agent.is_admin = target_role == Role.ADMIN
-            try:
-                await ws.send_json(
-                    {
-                        "type": "role_changed",
-                        "role": target_role.value,
-                        "safe_mode": True,
-                        "timestamp": datetime.now(timezone.utc).isoformat(),
-                    }
-                )
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
-            downgraded += 1
-    return downgraded
 
 
 def extract_tier_models(cfg: dict[str, Any]) -> dict[str, str]:
@@ -192,7 +170,7 @@ async def websocket_agent_chat(
         return
 
     ticket_mgr = get_ws_ticket_manager()
-    should_abort, role, principal_uid, authenticated = await resolve_ws_pre_accept_auth(
+    should_abort, principal_uid, _device_id, authenticated = await resolve_ws_pre_accept_auth(
         websocket,
         client_host=client_host,
         is_localhost=is_localhost,
@@ -209,7 +187,7 @@ async def websocket_agent_chat(
     requested_sid_param = websocket.query_params.get("session_id")
     session_id = ""
     if authenticated:
-        ok_sid, session_id, sid_err = authorize_ws_chat_session(requested_sid_param, role, principal_uid)
+        ok_sid, session_id, sid_err = authorize_ws_chat_session(requested_sid_param, principal_uid)
         if not ok_sid:
             await websocket.close(code=1008, reason=sid_err)
             return
@@ -224,12 +202,11 @@ async def websocket_agent_chat(
                 if auth_msg.get("ticket"):
                     ticket_payload = ticket_mgr.validate_and_consume(auth_msg["ticket"])
                     if ticket_payload:
-                        base_r = (
-                            Role(ticket_payload.role) if ticket_payload.role in [r.value for r in Role] else Role.VIEWER
+                        attach_ws_security_state(
+                            websocket,
+                            fingerprint=ticket_payload.fingerprint,
+                            device_id=ticket_payload.device_id,
                         )
-                        fp_t = ticket_payload.fingerprint or SafeModeManager.principal_fingerprint("")
-                        role = SafeModeManager.resolve_effective_role(base_r, fp_t)
-                        attach_ws_security_state(websocket, fingerprint=fp_t, base_role=base_r)
                         principal_uid = ticket_payload.user_id
                         authenticated = True
                     else:
@@ -237,10 +214,20 @@ async def websocket_agent_chat(
                         return
                 else:
                     token = auth_msg.get("token") or auth_msg.get("api_key") or ""
-                    base_r = resolve_role(str(token), is_localhost=is_localhost)
-                    fp_h = SafeModeManager.principal_fingerprint(str(token))
-                    role = SafeModeManager.resolve_effective_role(base_r, fp_h)
-                    attach_ws_security_state(websocket, fingerprint=fp_h, base_role=base_r)
+                    configured_api_key = os.getenv("DASHBOARD_API_KEY", "").strip() or None
+                    auth_res = verify_owner_credential(
+                        str(token),
+                        is_localhost=is_localhost,
+                        configured_api_key=configured_api_key,
+                    )
+                    if not auth_res.authenticated:
+                        raise PermissionError("Invalid authentication token")
+                    attach_ws_security_state(
+                        websocket,
+                        fingerprint=auth_res.fingerprint,
+                        device_id=auth_res.device_id,
+                    )
+                    principal_uid = auth_res.principal_id
                     authenticated = True
             else:
                 await websocket.close(code=1008, reason="Unauthorized: Expected authenticate message")
@@ -254,7 +241,7 @@ async def websocket_agent_chat(
                 logging.getLogger("monika.suppressed").debug("suppressed")
             return
 
-        ok_sid, session_id, sid_err = authorize_ws_chat_session(requested_sid_param, role, principal_uid)
+        ok_sid, session_id, sid_err = authorize_ws_chat_session(requested_sid_param, principal_uid)
         if not ok_sid:
             await websocket.close(code=1008, reason=sid_err)
             return
@@ -279,7 +266,7 @@ async def websocket_agent_chat(
         await websocket.send_json(
             {
                 "type": "connection_established",
-                "role": role.value if role else "viewer",
+                "authenticated": True,
                 "session_id": session_id,
                 "current_seq": get_current_stream_seq(),
                 "tier_models": tier_models,
@@ -310,11 +297,10 @@ async def websocket_agent_chat(
                 if aid:
                     seen_aids.add(aid)
                 merged_approvals.append(item_dict)
-            if (ROLE_HIERARCHY.get(role, 0) if role is not None else 0) >= ROLE_HIERARCHY.get(Role.OPERATOR, 1):
-                for persisted in await list_active_persisted_pending_actions():
-                    if persisted.action_id not in seen_aids:
-                        seen_aids.add(persisted.action_id)
-                        merged_approvals.append(serialize_open_approval_item(persisted))
+            for persisted in await list_active_persisted_pending_actions():
+                if persisted.action_id not in seen_aids:
+                    seen_aids.add(persisted.action_id)
+                    merged_approvals.append(serialize_open_approval_item(persisted))
             if merged_approvals:
                 await websocket.send_json({"type": "open_approvals", "requests": merged_approvals})
         except Exception:
@@ -328,18 +314,18 @@ async def websocket_agent_chat(
         owner_pid = resolve_owner_principal_id(
             principal_uid,
             settings=settings,
-            is_admin=(role == Role.ADMIN),
+            is_admin=True,
             interface="web",
         )
-        agent = ChatAgent(settings=settings, user_id=session_id, is_admin=(role == Role.ADMIN), interface="interactive")
+        agent = ChatAgent(settings=settings, user_id=session_id, is_admin=True, interface="interactive")
         try:
             agent.principal_id = owner_pid
         except Exception as _pid_err:
             logger.debug(f"[AgentChat WS] Could not bind principal_id on ChatAgent: {_pid_err}")
         active_agent = agent
         _active_chat_agents.add(agent)
-        ws_fp, ws_base_role = read_ws_security_state(websocket, default_role=role)
-        _active_chat_sessions[websocket] = (agent, ws_fp, ws_base_role)
+        ws_fp, ws_dev_id = read_ws_security_state(websocket)
+        _active_chat_sessions[websocket] = (agent, ws_fp, ws_dev_id)
         tools_used: list[str] = []
 
         async def tool_event_hook(event_type: str, data: dict[str, Any]) -> None:
@@ -393,27 +379,26 @@ async def websocket_agent_chat(
 
             if event_type == "authenticate":
                 token = msg.get("token") or msg.get("api_key") or ""
-                try:
-                    ws_base_role = resolve_role(str(token), is_localhost=is_localhost)
-                    ws_fp = SafeModeManager.principal_fingerprint(str(token))
-                    role = SafeModeManager.resolve_effective_role(ws_base_role, ws_fp)
-                    attach_ws_security_state(websocket, fingerprint=ws_fp, base_role=ws_base_role)
-                    _active_chat_sessions[websocket] = (agent, ws_fp, ws_base_role)
-                    agent.is_admin = role == Role.ADMIN
-                    await websocket.send_json({"type": "authenticated", "role": role.value})
-                except PermissionError:
+                configured_api_key = os.getenv("DASHBOARD_API_KEY", "").strip() or None
+                auth_res = verify_owner_credential(
+                    str(token),
+                    is_localhost=is_localhost,
+                    configured_api_key=configured_api_key,
+                )
+                if auth_res.authenticated:
+                    attach_ws_security_state(
+                        websocket,
+                        fingerprint=auth_res.fingerprint,
+                        device_id=auth_res.device_id,
+                    )
+                    _active_chat_sessions[websocket] = (agent, auth_res.fingerprint, auth_res.device_id)
+                    agent.is_admin = True
+                    await websocket.send_json({"type": "authenticated", "authenticated": True})
+                else:
                     await websocket.send_json({"type": "error", "message": "Invalid authentication token"})
                 continue
 
             if event_type == "interrupt":
-                if (ROLE_HIERARCHY.get(role, 0) if role is not None else 0) < ROLE_HIERARCHY.get(Role.OPERATOR, 1):
-                    await websocket.send_json(
-                        {
-                            "type": "error",
-                            "message": "Forbidden: Interrupting the agent requires Operator or Admin role.",
-                        }
-                    )
-                    continue
                 interrupted = agent.interrupt("Turn interrupted by dashboard user.")
                 if turn_task and not turn_task.done():
                     turn_task.cancel()
@@ -423,16 +408,7 @@ async def websocket_agent_chat(
                 continue
 
             if event_type in ("reset_session", "clear_session", "clear"):
-                role = SafeModeManager.resolve_effective_role(ws_base_role, ws_fp)
-                agent.is_admin = role == Role.ADMIN
-                if (ROLE_HIERARCHY.get(role, 0) if role is not None else 0) < ROLE_HIERARCHY.get(Role.OPERATOR, 1):
-                    await websocket.send_json(
-                        {
-                            "type": "error",
-                            "message": "Forbidden: Resetting chat session requires Operator or Admin role.",
-                        }
-                    )
-                    continue
+                agent.is_admin = True
                 if turn_task and not turn_task.done():
                     turn_task.cancel()
                 deleted_count = await agent.reset(session_id=session_id)
@@ -447,19 +423,10 @@ async def websocket_agent_chat(
                 continue
 
             if event_type == "approval_response":
-                role = SafeModeManager.resolve_effective_role(ws_base_role, ws_fp)
-                agent.is_admin = role == Role.ADMIN
-                if (ROLE_HIERARCHY.get(role, 0) if role is not None else 0) < ROLE_HIERARCHY.get(Role.OPERATOR, 1):
-                    await websocket.send_json(
-                        {
-                            "type": "error",
-                            "message": "Forbidden: Approving or denying actions requires Operator or Admin role.",
-                        }
-                    )
-                    continue
+                agent.is_admin = True
                 action_id = msg.get("action_id", "")
                 decision = str(msg.get("decision", "")).lower()
-                operator_tag = f"ws:{role.value if role else 'client'}"
+                operator_tag = "ws:owner"
                 try:
                     from monika.domain.risk.approval_hub import ApprovalHub
 
@@ -514,16 +481,7 @@ async def websocket_agent_chat(
                 continue
 
             if event_type == "message":
-                role = SafeModeManager.resolve_effective_role(ws_base_role, ws_fp)
-                agent.is_admin = role == Role.ADMIN
-                if (ROLE_HIERARCHY.get(role, 0) if role is not None else 0) < ROLE_HIERARCHY.get(Role.OPERATOR, 1):
-                    await websocket.send_json(
-                        {
-                            "type": "error",
-                            "message": "Forbidden: Sending messages to the chat agent requires Operator or Admin role.",
-                        }
-                    )
-                    continue
+                agent.is_admin = True
                 if turn_task and not turn_task.done():
                     await websocket.send_json(
                         {

@@ -11,7 +11,6 @@ import yaml
 from monika.application.agent.chat.coordinator import ChatAgent
 from monika.core.config.schemas import LLMConfig
 from monika.core.models.schema import CapabilitiesSpec, ModelCatalogDocument, ModelSpec, ProviderSpec
-from monika.interfaces.dashboard.rbac import Role
 from monika.interfaces.dashboard.routes import config as config_mod
 from monika.interfaces.dashboard.routes import config_models as cm_mod
 from monika.interfaces.dashboard.routes.ws import agent_chat as ac_mod
@@ -75,13 +74,13 @@ def _seed_settings_yaml(path: Path) -> Path:
     return path
 
 
-def _make_app(role: Role = Role.ADMIN, user_id: str = "dash_admin") -> FastAPI:
+def _make_app(authenticated: bool = True, principal_id: str = "owner") -> FastAPI:
     app = FastAPI()
 
     @app.middleware("http")
-    async def _inject_role(request, call_next):
-        request.state.role = role
-        request.state.user_id = user_id
+    async def _inject_owner(request, call_next):
+        request.state.authenticated = authenticated
+        request.state.principal_id = principal_id if authenticated else None
         return await call_next(request)
 
     app.include_router(config_mod.router)
@@ -161,7 +160,7 @@ def test_config_models_crud_and_live_task_role_patch(tmp_path: Path, monkeypatch
     broadcast_mock = AsyncMock()
     refresh_mock = MagicMock(return_value=1)
     reload_mock = MagicMock(return_value=True)
-    app = _make_app(role=Role.ADMIN)
+    app = _make_app()
 
     with (
         patch.object(cm_mod, "broadcast_live_event", broadcast_mock),
@@ -334,7 +333,7 @@ def test_config_models_crud_and_live_task_role_patch(tmp_path: Path, monkeypatch
 
 
 def test_session_routes_crud_and_ownership_enforcement() -> None:
-    app_op = _make_app(role=Role.OPERATOR, user_id="dash_operator")
+    app_op = _make_app()
     client_op = TestClient(app_op)
 
     with (
@@ -384,9 +383,12 @@ def test_session_routes_crud_and_ownership_enforcement() -> None:
         assert res_msgs.status_code == 200
         assert res_msgs.json()[0]["message"] == "hi"
 
-        # Non-admin cross-owner rename/delete -> 403
-        assert client_op.patch("/api/v1/sessions/dash:admin:secret", json={"title": "Hijack"}).status_code == 403
-        assert client_op.delete("/api/v1/sessions/dash:admin:secret").status_code == 403
+        # Invalid session_id format -> 403; unauthenticated caller -> 401
+        assert client_op.patch("/api/v1/sessions/bad!sid", json={"title": "Hijack"}).status_code == 403
+        assert client_op.delete("/api/v1/sessions/bad!sid").status_code == 403
+        unauth_client = TestClient(_make_app(authenticated=False))
+        assert unauth_client.patch("/api/v1/sessions/dash:operator:abc", json={"title": "Hijack"}).status_code == 401
+        assert unauth_client.delete("/api/v1/sessions/dash:operator:abc").status_code == 401
 
         # Whitespace title -> 422
         assert client_op.patch("/api/v1/sessions/dash:operator:abc", json={"title": "   "}).status_code == 422

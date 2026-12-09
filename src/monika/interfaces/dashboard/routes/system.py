@@ -17,21 +17,19 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
 
-from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
-from monika.interfaces.dashboard.routes.common import _start_time, broadcast_live_event, get_dashboard_dependency
+from monika.interfaces.dashboard.auth import require_owner_dep
+from monika.interfaces.dashboard.routes.common import _start_time, get_dashboard_dependency
 from monika.interfaces.dashboard.schemas import (
     ActionStatusResponse,
     AntigravityProfilesResponse,
-    AuthRoleResponse,
+    AuthStatusResponse,
     BriefHistoryResponse,
     BriefRefreshResponse,
     BriefResponse,
-    ElevateRoleRequest,
     HealthStatusResponse,
     LLMQuotaResponse,
     LocalSessionResponse,
     PingResponse,
-    SafeModeRequest,
     SystemLogsResponse,
     VixDataPoint,
 )
@@ -69,7 +67,7 @@ async def ping():
     "/metrics",
     response_class=PlainTextResponse,
     tags=["Observability"],
-    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+    dependencies=[Depends(require_owner_dep)],
 )
 async def get_metrics():
     """Prometheus metrics scrape endpoint."""
@@ -94,7 +92,7 @@ async def get_health():
     "/health/diagnostics",
     response_model=HealthStatusResponse,
     tags=["System"],
-    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+    dependencies=[Depends(require_owner_dep)],
 )
 async def get_health_diagnostics():
     """Diagnostik internal mendalam: kuota LLM, freshness data, heartbeat, biaya API."""
@@ -103,8 +101,12 @@ async def get_health_diagnostics():
     return await DashboardQueryService.get_health_diagnostics(start_time=_start_time)
 
 
-@router.get("/system/logs", response_model=SystemLogsResponse, tags=["System"])
-@require_role(Role.OPERATOR)
+@router.get(
+    "/system/logs",
+    response_model=SystemLogsResponse,
+    tags=["System"],
+    dependencies=[Depends(require_owner_dep)],
+)
 async def get_system_logs(
     request: Request,
     file: Optional[str] = Query(default=None, description="Log filename inside logs/"),
@@ -126,7 +128,7 @@ async def get_system_logs(
     "/llm-quota",
     response_model=LLMQuotaResponse,
     tags=["System"],
-    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+    dependencies=[Depends(require_owner_dep)],
 )
 async def get_llm_quota():
     """Return provider-agnostic daily quota and rate-limit usage across active LLM providers."""
@@ -144,7 +146,7 @@ async def get_llm_quota():
     "/antigravity/profiles",
     response_model=AntigravityProfilesResponse,
     tags=["System"],
-    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+    dependencies=[Depends(require_owner_dep)],
 )
 async def get_antigravity_profiles():
     """Read-only status summary of isolated Antigravity ACP profiles."""
@@ -157,7 +159,7 @@ async def get_antigravity_profiles():
     "/vix",
     response_model=List[VixDataPoint],
     tags=["Market Data"],
-    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+    dependencies=[Depends(require_owner_dep)],
 )
 async def get_vix(limit: int = Query(default=30, ge=1, le=90)):
     """Data historis VIX untuk chart sparkline."""
@@ -170,7 +172,7 @@ async def get_vix(limit: int = Query(default=30, ge=1, le=90)):
     "/brief",
     response_model=BriefResponse,
     tags=["Analysis"],
-    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+    dependencies=[Depends(require_owner_dep)],
 )
 async def get_brief():
     """Ringkasan Stage 1 (Fundamental Brief) paling baru."""
@@ -183,7 +185,7 @@ async def get_brief():
     "/briefs",
     response_model=BriefHistoryResponse,
     tags=["Analysis"],
-    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+    dependencies=[Depends(require_owner_dep)],
 )
 async def list_briefs(limit: int = Query(default=20, ge=1, le=50)):
     """Archive of recent Stage 1 Global Macro Fundamental Briefs."""
@@ -196,8 +198,8 @@ async def list_briefs(limit: int = Query(default=20, ge=1, le=50)):
     "/brief/refresh",
     response_model=BriefRefreshResponse,
     tags=["Analysis"],
+    dependencies=[Depends(require_owner_dep)],
 )
-@require_role(Role.ADMIN)
 async def refresh_brief(request: Request):
     """Manually trigger an Institutional Global Macro Brief refresh (Admin only)."""
     _ = request
@@ -230,117 +232,26 @@ async def refresh_brief(request: Request):
     )
 
 
-@router.get(
-    "/auth/role", response_model=AuthRoleResponse, tags=["Auth"], dependencies=[Depends(require_role_dep(Role.VIEWER))]
-)
-async def get_auth_role(request: Request):
-    """Retrieve authenticated caller's effective and underlying roles plus Safe-Mode flag."""
-    role = getattr(request.state, "role", Role.VIEWER) if request else Role.ADMIN
-    auth_role = getattr(request.state, "authenticated_role", role) if request else Role.ADMIN
-    role_val = role.value if isinstance(role, Role) else str(role)
-    auth_val = auth_role.value if isinstance(auth_role, Role) else str(auth_role)
-    is_localhost = getattr(request.state, "is_localhost", False) if request else True
-    return {
-        "role": role_val,
-        "authenticated_role": auth_val,
-        "safe_mode": bool(getattr(request.state, "safe_mode", role_val != auth_val)),
-        "authenticated": bool(getattr(request.state, "role", None)),
-        "is_localhost": is_localhost,
-    }
-
-
-@router.post("/auth/safe-mode", response_model=AuthRoleResponse, tags=["Auth"])
-@require_role(Role.VIEWER, allow_safe_mode_override=True)
-async def enter_safe_mode(payload: SafeModeRequest, request: Request):
-    """Apply server-enforced downgrade-only Safe-Mode cap and sever privileged WS channels."""
-    from monika.core.security.http_auth import SafeModeManager
-    from monika.interfaces.dashboard.routes.ws.agent_chat import downgrade_agent_chat_sessions_for_fingerprint
-    from monika.interfaces.dashboard.routes.ws.terminal_pty import close_pty_sessions_for_fingerprint
-
-    auth_role_raw = getattr(request.state, "authenticated_role", None) or getattr(request.state, "role", Role.VIEWER)
-    auth_role = auth_role_raw if isinstance(auth_role_raw, Role) else Role(str(auth_role_raw))
-    target = Role(payload.target_role)
-    fp = str(getattr(request.state, "auth_fingerprint", "") or SafeModeManager.principal_fingerprint(""))
-
-    try:
-        effective = SafeModeManager.set_cap_by_fingerprint(fp, target, authenticated_role=auth_role)
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-
-    await close_pty_sessions_for_fingerprint(fp)
-    await downgrade_agent_chat_sessions_for_fingerprint(fp, effective)
-    await broadcast_live_event(
-        "safe_mode_changed",
-        {
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            "role": effective.value,
-            "authenticated_role": auth_role.value,
-            "safe_mode": effective != auth_role,
-        },
-    )
+@router.get("/auth/status", response_model=AuthStatusResponse, tags=["Auth"])
+async def get_auth_status(request: Request):
+    """Retrieve binary single-owner authentication status for current caller."""
+    api_key_configured = bool(os.getenv("DASHBOARD_API_KEY", "").strip())
     is_localhost = bool(getattr(request.state, "is_localhost", False))
+    authenticated = getattr(request.state, "authenticated", False) is True
+    auth_mode = str(getattr(request.state, "auth_mode", "none") or "none")
+    if not authenticated:
+        auth_mode = "none"
     return {
-        "role": effective.value,
-        "authenticated_role": auth_role.value,
-        "safe_mode": effective != auth_role,
-        "authenticated": True,
+        "authenticated": authenticated,
         "is_localhost": is_localhost,
-    }
-
-
-@router.post("/auth/elevate", response_model=AuthRoleResponse, tags=["Auth"])
-@require_role(Role.VIEWER, allow_safe_mode_override=True)
-async def elevate_from_safe_mode(payload: ElevateRoleRequest, request: Request):
-    """Clear active Safe-Mode session cap after strict Admin token or PIN verification."""
-    from monika.core.security.http_auth import SafeModeManager, resolve_role
-
-    auth_role_raw = getattr(request.state, "authenticated_role", None) or getattr(request.state, "role", Role.VIEWER)
-    auth_role = auth_role_raw if isinstance(auth_role_raw, Role) else Role(str(auth_role_raw))
-    if auth_role != Role.ADMIN:
-        raise HTTPException(
-            status_code=403,
-            detail="Forbidden: Session principal is not an authenticated Admin.",
-        )
-
-    is_localhost = bool(getattr(request.state, "is_localhost", False))
-    token_ok = False
-    if payload.token and payload.token.strip():
-        try:
-            token_ok = resolve_role(payload.token.strip(), is_localhost=is_localhost) == Role.ADMIN
-        except PermissionError:
-            token_ok = False
-
-    pin_env = os.getenv("DASHBOARD_ELEVATE_PIN", "").strip()
-    pin_ok = bool(pin_env and payload.pin and secrets.compare_digest(payload.pin.strip(), pin_env))
-    if not token_ok and not pin_ok:
-        raise HTTPException(
-            status_code=403,
-            detail="Forbidden: Valid Admin token or configured elevation PIN required.",
-        )
-
-    fp = str(getattr(request.state, "auth_fingerprint", "") or SafeModeManager.principal_fingerprint(""))
-    SafeModeManager.clear_cap_by_fingerprint(fp)
-    await broadcast_live_event(
-        "safe_mode_changed",
-        {
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            "role": Role.ADMIN.value,
-            "authenticated_role": Role.ADMIN.value,
-            "safe_mode": False,
-        },
-    )
-    return {
-        "role": Role.ADMIN.value,
-        "authenticated_role": Role.ADMIN.value,
-        "safe_mode": False,
-        "authenticated": True,
-        "is_localhost": is_localhost,
+        "auth_required": api_key_configured or not is_localhost,
+        "auth_mode": auth_mode,
     }
 
 
 @router.post("/auth/local-session", response_model=LocalSessionResponse, tags=["Auth"])
 async def create_local_admin_session(request: Request):
-    """Issue an HttpOnly; SameSite=Strict local admin session cookie when unconfigured on localhost."""
+    """Issue an HttpOnly; SameSite=Strict local owner session cookie when unconfigured on localhost."""
     from fastapi.responses import JSONResponse
 
     from monika.core.security.http_auth import (
@@ -354,7 +265,7 @@ async def create_local_admin_session(request: Request):
     if not is_localhost:
         raise HTTPException(status_code=403, detail="Forbidden: Local session issuance restricted to localhost.")
 
-    if os.getenv("DASHBOARD_API_KEY", "").strip() or os.getenv("DASHBOARD_API_KEYS", "").strip():
+    if os.getenv("DASHBOARD_API_KEY", "").strip():
         raise HTTPException(
             status_code=403,
             detail="Forbidden: Static API key authentication is enabled; authenticate via AuthModal.",
@@ -370,7 +281,7 @@ async def create_local_admin_session(request: Request):
 
     token = LocalAdminTokenManager.get_or_create_token()
     resp = JSONResponse(
-        content={"status": "ok", "role": "admin", "mode": "local_boot_token"},
+        content={"status": "ok", "mode": "local_boot_token"},
     )
     resp.set_cookie(
         key=LOCAL_SESSION_COOKIE_NAME,
@@ -383,8 +294,12 @@ async def create_local_admin_session(request: Request):
     return resp
 
 
-@router.post("/actions/shutdown", response_model=ActionStatusResponse, tags=["System"])
-@require_role(Role.ADMIN)
+@router.post(
+    "/actions/shutdown",
+    response_model=ActionStatusResponse,
+    tags=["System"],
+    dependencies=[Depends(require_owner_dep)],
+)
 async def shutdown_system(request: Request):
     """Gracefully request system/daemon shutdown."""
     import asyncio

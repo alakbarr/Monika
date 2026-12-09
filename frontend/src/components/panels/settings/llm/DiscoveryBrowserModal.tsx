@@ -6,7 +6,7 @@ import type { ModelDiscoveryEntryItem, ProviderDiscoveryStatusItem } from '../..
 
 interface DiscoveryBrowserModalProps {
   isOpen: boolean;
-  isAdmin: boolean;
+  canEdit: boolean;
   initialProvider?: string;
   onClose: () => void;
   onImported: (msg: string) => Promise<void>;
@@ -15,7 +15,7 @@ interface DiscoveryBrowserModalProps {
 
 export const DiscoveryBrowserModal: React.FC<DiscoveryBrowserModalProps> = ({
   isOpen,
-  isAdmin,
+  canEdit,
   initialProvider,
   onClose,
   onImported,
@@ -150,7 +150,7 @@ export const DiscoveryBrowserModal: React.FC<DiscoveryBrowserModalProps> = ({
           <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}>
             <input type="checkbox" checked={onlyNew} onChange={(e) => setOnlyNew(e.target.checked)} /> Hide in-catalog
           </label>
-          {isAdmin && (
+          {canEdit && (
             <button type="button" className="ws-btn-subtle" disabled={syncing} onClick={handleSyncLive}>
               <RefreshCw size={11} /> {syncing ? 'SYNCING...' : 'SYNC LIVE'}
             </button>
@@ -172,7 +172,7 @@ export const DiscoveryBrowserModal: React.FC<DiscoveryBrowserModalProps> = ({
                 style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', gap: '8px' }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-                  {isAdmin && (
+                  {canEdit && (
                     <input
                       type="checkbox"
                       aria-label={`Select ${entry.id}`}
@@ -197,7 +197,7 @@ export const DiscoveryBrowserModal: React.FC<DiscoveryBrowserModalProps> = ({
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
           <button type="button" className="ws-btn-subtle" onClick={onClose}>CLOSE</button>
-          {isAdmin && (
+          {canEdit && (
             <button
               type="button"
               className="ws-btn-primary"

@@ -29,7 +29,7 @@ from monika.core.config.settings import load_settings
 from monika.core.container import ServiceContainer
 from monika.core.models.schema import RESERVED_MODEL_IDS, VALID_PROVIDER_ID_RE
 from monika.core.models.store import ModelCatalogStore
-from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.routes._config_models_ops import (
     build_discovery_response,
     build_model_spec_from_discovered,
@@ -84,7 +84,7 @@ logger = logging.getLogger("TradingAgent.DashboardAPI.ConfigModels")
 router = APIRouter(
     prefix="/api/v1/config",
     tags=["Config"],
-    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+    dependencies=[Depends(require_owner_dep)],
 )
 config_models_router = router
 
@@ -123,7 +123,6 @@ async def _reload_and_broadcast(
 
 
 @router.get("/models", response_model=ModelCatalogResponse, tags=["Config"])
-@require_role(Role.VIEWER)
 async def list_model_catalog(
     request: Request,
     provider: Optional[str] = None,
@@ -212,7 +211,6 @@ async def list_model_catalog(
 
 
 @router.get("/models/discovery", response_model=ModelDiscoveryResponse, tags=["Config"])
-@require_role(Role.VIEWER)
 async def list_model_discovery(request: Request) -> ModelDiscoveryResponse:
     """Return latest upstream discovered model snapshot across providers, routers & harnesses."""
     from monika.interfaces.dashboard.routes import config as config_mod
@@ -223,7 +221,6 @@ async def list_model_discovery(request: Request) -> ModelDiscoveryResponse:
 
 
 @router.post("/models/discover", response_model=ModelDiscoveryResponse, tags=["Config"])
-@require_role(Role.ADMIN)
 async def discover_models(
     request: Request,
     payload: Optional[ModelDiscoverTriggerRequest] = _OPTIONAL_BODY_DEP,
@@ -247,7 +244,6 @@ async def discover_models(
 
 
 @router.post("/models/import", response_model=ModelImportResponse, tags=["Config"])
-@require_role(Role.ADMIN)
 async def import_models(
     payload: ModelImportRequest,
     request: Request,
@@ -318,7 +314,6 @@ async def import_models(
 
 
 @router.post("/models/test", response_model=ModelTestResponse, tags=["Config"])
-@require_role(Role.ADMIN)
 async def test_model_connection(
     payload: ModelTestRequest,
     request: Request,
@@ -392,7 +387,6 @@ async def _upsert_model_route_impl(
 
 
 @router.post("/models", response_model=ModelCatalogMutationResponse, tags=["Config"])
-@require_role(Role.ADMIN)
 async def upsert_custom_model(
     payload: CustomModelCreateRequest,
     request: Request,
@@ -412,7 +406,6 @@ async def upsert_custom_model(
 
 
 @router.put("/models/{model_id:path}", response_model=ModelCatalogMutationResponse, tags=["Config"])
-@require_role(Role.ADMIN)
 async def update_custom_model(
     model_id: str,
     payload: ModelUpdateRequest,
@@ -433,7 +426,6 @@ async def update_custom_model(
 
 
 @router.delete("/models/{model_id:path}", response_model=ModelCatalogMutationResponse, tags=["Config"])
-@require_role(Role.ADMIN)
 async def delete_custom_model(
     model_id: str,
     request: Request,
@@ -495,7 +487,6 @@ async def delete_custom_model(
 
 
 @router.get("/providers", response_model=ProviderListResponse, tags=["Config"])
-@require_role(Role.VIEWER)
 async def list_providers(
     request: Request,
     include_disabled: bool = True,
@@ -516,7 +507,6 @@ async def list_providers(
 
 
 @router.get("/providers/{provider_id}", response_model=ProviderDetailResponse, tags=["Config"])
-@require_role(Role.VIEWER)
 async def get_provider_detail(
     provider_id: str,
     request: Request,
@@ -587,7 +577,6 @@ async def _upsert_provider_impl(
 
 
 @router.post("/providers", response_model=ProviderMutationResponse, tags=["Config"])
-@require_role(Role.ADMIN)
 async def create_or_upsert_provider(
     payload: ProviderUpsertRequest,
     request: Request,
@@ -612,7 +601,6 @@ async def create_or_upsert_provider(
 
 
 @router.put("/providers/{provider_id}", response_model=ProviderMutationResponse, tags=["Config"])
-@require_role(Role.ADMIN)
 async def update_provider(
     provider_id: str,
     payload: ProviderUpsertRequest,
@@ -633,7 +621,6 @@ async def update_provider(
 
 
 @router.delete("/providers/{provider_id}", response_model=ProviderMutationResponse, tags=["Config"])
-@require_role(Role.ADMIN)
 async def delete_provider_route(
     provider_id: str,
     request: Request,
@@ -688,7 +675,6 @@ async def delete_provider_route(
 
 
 @router.post("/providers/{provider_id}/test", response_model=ProviderProbeResponse, tags=["Config"])
-@require_role(Role.ADMIN)
 async def test_provider_connection(
     provider_id: str,
     request: Request,
@@ -733,7 +719,6 @@ async def test_provider_connection(
 
 
 @router.patch("/task-roles/{role}", response_model=TaskRoleUpdateResponse, tags=["Config"])
-@require_role(Role.ADMIN)
 async def patch_task_role_config(
     role: str,
     payload: TaskRolePatchRequest,

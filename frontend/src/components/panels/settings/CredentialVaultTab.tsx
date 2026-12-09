@@ -30,7 +30,7 @@ const CATEGORY_TABS: Array<{ id: string; label: string }> = [
 ];
 
 export const CredentialVaultTab: React.FC = () => {
-  const isAdmin = useDashboardStore((s) => s.userRole) === 'admin';
+  const isAuthenticated = useDashboardStore((s) => s.isAuthenticated);
   const cfgCtx = useOptionalSettingsConfig();
 
   const [envItems, setEnvItems] = useState<CredentialEnvItem[]>([]);
@@ -56,7 +56,7 @@ export const CredentialVaultTab: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const loadVault = useCallback(async () => {
-    if (!isAdmin) return;
+    if (!isAuthenticated) return;
     try {
       const [eRes, sRes] = await Promise.all([api.credentialEnvs(), api.cookieSessions()]);
       setEnvItems(eRes.items || []);
@@ -68,7 +68,7 @@ export const CredentialVaultTab: React.FC = () => {
     } finally {
       setVaultLoaded(true);
     }
-  }, [isAdmin]);
+  }, [isAuthenticated]);
 
   useEffect(() => {
     void loadVault();
@@ -150,11 +150,11 @@ export const CredentialVaultTab: React.FC = () => {
     return Array.from(groups.entries());
   }, [envItems, protectedItems, catFilter, normalizedEnvSearch]);
 
-  if (!isAdmin) {
+  if (!isAuthenticated) {
     return (
       <div className="ws-surface">
         <div className="ws-section-body" style={{ fontSize: '13px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)' }}>
-          Credential &amp; Cookie Vault is restricted to authenticated Admin sessions (blocked during Operator/Viewer Safe Mode).
+          Credential &amp; Cookie Vault is restricted to authenticated owner sessions.
         </div>
       </div>
     );

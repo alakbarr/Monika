@@ -15,7 +15,7 @@ from pathlib import Path
 import secrets
 from typing import Any, Optional
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -29,7 +29,7 @@ from monika.interfaces.dashboard.middleware import (
     resolve_frontend_dist,
     verify_api_key_request,
 )
-from monika.interfaces.dashboard.rbac import Role, require_role
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.routes import (
     ClosePositionRequest,
     OverrideRiskRequest,
@@ -71,7 +71,7 @@ from monika.interfaces.dashboard.routes.observability import (
     get_traces,
 )
 from monika.interfaces.dashboard.routes.system import (
-    get_auth_role,
+    get_auth_status,
     get_brief,
     get_health,
     get_health_diagnostics,
@@ -246,8 +246,7 @@ async def serve_setup_page():
     raise HTTPException(status_code=404, detail="Setup page template not found")
 
 
-@app.post("/api/v1/setup/submit", response_model=SetupSubmitResponse)
-@require_role(Role.ADMIN)
+@app.post("/api/v1/setup/submit", response_model=SetupSubmitResponse, dependencies=[Depends(require_owner_dep)])
 async def submit_setup_configuration(request: Request):
     """Receive and persist configuration submitted from Web Onboarding Wizard."""
     try:

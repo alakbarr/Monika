@@ -10,7 +10,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from pydantic import BaseModel, Field
 
 from monika.application.services.benchmark_query_service import BenchmarkQueryService
-from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.schemas import (
     BenchmarkCompareResponse,
     BenchmarkLeaderboardResponse,
@@ -27,7 +27,7 @@ logger = logging.getLogger("TradingAgent.Dashboard.Benchmark")
 benchmark_router = APIRouter(
     prefix="/api/v1/benchmark",
     tags=["Benchmark"],
-    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+    dependencies=[Depends(require_owner_dep)],
 )
 
 
@@ -54,21 +54,18 @@ class BenchmarkRunRequest(BaseModel):
 
 
 @benchmark_router.get("/tasks", response_model=BenchmarkTasksResponse)
-@require_role(Role.VIEWER)
 async def list_benchmark_tasks(request: Request):
     """List all available benchmark evaluation tasks."""
     return BenchmarkQueryService.list_tasks()
 
 
 @benchmark_router.get("/models", response_model=BenchmarkModelsResponse)
-@require_role(Role.VIEWER)
 async def list_benchmark_models(request: Request):
     """List model registry candidates, tiers, and router matrices."""
     return BenchmarkQueryService.list_models()
 
 
 @benchmark_router.get("/runs", response_model=BenchmarkRunsResponse)
-@require_role(Role.VIEWER)
 async def list_benchmark_runs(
     request: Request,
     limit: int = Query(default=20, ge=1, le=100),
@@ -89,7 +86,6 @@ async def list_benchmark_runs(
 
 
 @benchmark_router.get("/runs/{run_id}", response_model=BenchmarkRunDetailResponse)
-@require_role(Role.VIEWER)
 async def get_benchmark_run_detail(
     run_id: int,
     request: Request,
@@ -102,7 +98,6 @@ async def get_benchmark_run_detail(
 
 
 @benchmark_router.get("/compare", response_model=BenchmarkCompareResponse)
-@require_role(Role.VIEWER)
 async def compare_task_benchmarks(
     request: Request,
     task_id: str = Query(..., description="Target task role ID to compare"),
@@ -120,7 +115,6 @@ async def compare_task_benchmarks(
 
 
 @benchmark_router.get("/quadrant/{run_id}", response_model=BenchmarkQuadrantResponse)
-@require_role(Role.VIEWER)
 async def get_benchmark_quadrant_chart_data(
     run_id: int,
     request: Request,
@@ -130,7 +124,6 @@ async def get_benchmark_quadrant_chart_data(
 
 
 @benchmark_router.get("/leaderboard", response_model=BenchmarkLeaderboardResponse)
-@require_role(Role.VIEWER)
 async def get_benchmark_leaderboard(
     request: Request,
     run_id: Optional[int] = Query(None, description="Specific run ID (defaults to latest run)"),
@@ -167,7 +160,6 @@ async def _execute_background_benchmark(
 
 
 @benchmark_router.post("/run", response_model=BenchmarkTriggerResponse)
-@require_role(Role.OPERATOR)
 async def trigger_benchmark_run(
     req: BenchmarkRunRequest,
     background_tasks: BackgroundTasks,

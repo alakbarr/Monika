@@ -22,11 +22,10 @@ from monika.interfaces.telegram.handlers.trading_commands import TelegramTrading
 from monika.interfaces.telegram.voice_safety_gate import VoiceSafetyGate
 
 
-def test_setup_submit_requires_admin_role() -> None:
-    """POST /api/v1/setup/submit must reject VIEWER and OPERATOR with 403 and allow ADMIN past RBAC."""
+def test_setup_submit_requires_owner_auth() -> None:
+    """POST /api/v1/setup/submit must reject unauthenticated/bad-key requests with 401 and allow valid owner key."""
     env = {
-        "DASHBOARD_API_KEYS": "admin:sk-admin-0a,operator:sk-op-0a,viewer:sk-view-0a",
-        "DASHBOARD_API_KEY": "",
+        "DASHBOARD_API_KEY": "sk-owner-0a",
     }
     with (
         patch.dict(os.environ, env, clear=False),
@@ -38,26 +37,25 @@ def test_setup_submit_requires_admin_role() -> None:
     ):
         client = TestClient(app)
 
-        viewer_resp = client.post(
+        unauth_resp = client.post(
             "/api/v1/setup/submit",
-            headers={"X-API-Key": "sk-view-0a"},
             json={"mode": "paper"},
         )
-        assert viewer_resp.status_code == 403
+        assert unauth_resp.status_code == 401
 
-        operator_resp = client.post(
+        bad_key_resp = client.post(
             "/api/v1/setup/submit",
-            headers={"X-API-Key": "sk-op-0a"},
+            headers={"X-API-Key": "sk-wrong-0a"},
             json={"mode": "paper"},
         )
-        assert operator_resp.status_code == 403
+        assert bad_key_resp.status_code == 401
 
-        admin_resp = client.post(
+        owner_resp = client.post(
             "/api/v1/setup/submit",
-            headers={"X-API-Key": "sk-admin-0a"},
+            headers={"X-API-Key": "sk-owner-0a"},
             json={},
         )
-        assert admin_resp.status_code not in (401, 403)
+        assert owner_resp.status_code not in (401, 403)
 
 
 class _DummyAdminGuardBot(TelegramAdminCommandsMixin):

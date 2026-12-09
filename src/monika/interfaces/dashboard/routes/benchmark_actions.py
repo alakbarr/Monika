@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from monika.core.config.role_profiles import ALL_TASK_ROLES, resolve_canonical_task_role
 from monika.core.container import ServiceContainer
-from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.routes.common import _CONTAINER_DEP, resolve_dashboard_container
 from monika.interfaces.dashboard.routes.config_models import patch_task_role_config
 from monika.interfaces.dashboard.schemas import (
@@ -23,12 +23,11 @@ from monika.interfaces.dashboard.schemas import (
 benchmark_actions_router = APIRouter(
     prefix="/api/v1/benchmark",
     tags=["Benchmark"],
-    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+    dependencies=[Depends(require_owner_dep)],
 )
 
 
 @benchmark_actions_router.post("/apply-winner", response_model=TaskRoleUpdateResponse)
-@require_role(Role.ADMIN)
 async def apply_benchmark_winner(
     req: BenchmarkApplyWinnerRequest,
     request: Request,

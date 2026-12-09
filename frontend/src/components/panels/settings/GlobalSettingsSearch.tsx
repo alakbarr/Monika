@@ -24,7 +24,7 @@ const QUICK_DESTINATION_ITEMS: SearchResultItem[] = [
   { key: 'dest:budget', title: 'Budget Ceilings & Provider Rate Limiters', subtitle: 'Daily/weekly/monthly spend limits, buckets, and concurrency controls', location: 'Budget', badge: 'tab', target: { tab: 'settings_budget' } },
   { key: 'dest:plugins_mcp', title: 'Plugins & MCP Client Servers', subtitle: 'Manage outbound MCP tool servers and installed harness plugins', location: 'Plugins & MCP', badge: 'tab', target: { tab: 'settings_plugins_mcp' } },
   { key: 'dest:cookies', title: 'Playwright Cookie Sessions (Twitter / TradingView)', subtitle: 'Upload, test, or clear quarantine on browser session cookies', location: 'Credential', badge: 'credential', target: { tab: 'settings_credential', sectionId: 'cookies' } },
-  { key: 'dest:app_safe', title: 'Theme, Audio Cues & Safe Mode', subtitle: 'Alabaster Light / Graphite Dark, clock timezone, audio, and RBAC safe mode', location: 'App', badge: 'tab', target: { tab: 'settings_app' } },
+  { key: 'dest:app_safe', title: 'Theme, Audio Cues & Session Access', subtitle: 'Alabaster Light / Graphite Dark, clock timezone, audio, and owner API key access', location: 'App', badge: 'tab', target: { tab: 'settings_app' } },
 ];
 
 const COMMON_CREDENTIAL_KEYWORDS: Array<{ key: string; label: string; desc: string }> = [

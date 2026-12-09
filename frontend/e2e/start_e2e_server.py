@@ -50,14 +50,12 @@ def _configure_isolated_env() -> tuple[Path, bool]:
     os.environ["SETTINGS_PATH"] = str(settings_path)
     os.environ["DATABASE_URL"] = db_url
     os.environ["MONIKA_DISABLE_CONFIG_LKG_WRITE"] = "1"
-    os.environ["MONIKA_ALLOW_LOCALHOST_VIEWER"] = "true"
     os.environ["MONIKA_AUDIT_SECRET"] = "e2e_hmac_audit_secret_for_browser_tests"
     os.environ["MONIKA_ORDER_SIGNING_SECRET"] = "e2e_order_signing_secret_for_browser_tests"
     os.environ["MT5_COMMON_FILES_PATH"] = str(mt5_common_dir)
     os.environ["DASHBOARD_ALLOWED_ORIGINS"] = f"http://127.0.0.1:{port},http://localhost:{port}"
     # Keep secret keys present (empty) so python-dotenv load_dotenv(override=False) cannot import host .env keys
     os.environ["DASHBOARD_API_KEY"] = ""
-    os.environ["DASHBOARD_API_KEYS"] = ""
     os.environ["TELEGRAM_BOT_TOKEN"] = ""
     os.environ["TELEGRAM_ADMIN_CHAT_ID"] = ""
     os.environ["TELEGRAM_CHAT_ID"] = ""

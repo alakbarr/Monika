@@ -16,7 +16,8 @@ from unittest.mock import MagicMock, AsyncMock, patch
 from monika.core.telemetry.metrics_exporter import metrics
 from monika.core.telemetry.token_budgeter import TokenBudgetManager
 from monika.infrastructure.sandboxes.pty_bridge import PtySession
-from monika.interfaces.dashboard.rbac import ENDPOINT_ROLES, Role
+from monika.interfaces.dashboard.auth import require_owner_dep
+from monika.interfaces.dashboard.routes.trading_endpoints.actions import actions_router
 
 
 def test_pty_environment_whitelisting_blocks_secrets():
@@ -59,11 +60,13 @@ def test_pty_environment_whitelisting_blocks_secrets():
 
 
 def test_rbac_endpoint_rules_include_new_actions():
-    """Verify RBAC rules enforce Role.ADMIN on pause, resume, and unsuspend endpoints."""
-    assert ENDPOINT_ROLES.get("POST:/api/actions/pause") == Role.ADMIN
-    assert ENDPOINT_ROLES.get("POST:/api/actions/resume") == Role.ADMIN
-    assert ENDPOINT_ROLES.get("POST:/api/actions/unsuspend") == Role.ADMIN
-    assert ENDPOINT_ROLES.get("POST:/api/actions/emergency-kill") == Role.ADMIN
+    """Verify binary owner auth enforces require_owner_dep on pause, resume, unsuspend, and emergency-kill."""
+    assert any(dep.dependency is require_owner_dep for dep in actions_router.dependencies)
+    paths = {route.path for route in actions_router.routes}
+    assert "/api/v1/actions/pause" in paths
+    assert "/api/v1/actions/resume" in paths
+    assert "/api/v1/actions/unsuspend" in paths
+    assert "/api/v1/actions/emergency-kill" in paths
 
 
 def test_token_budget_records_prometheus_metrics():

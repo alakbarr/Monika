@@ -69,7 +69,7 @@ async def test_lab_strategy_routes_and_benchmark_winner_workflow(
     common_mod._dependencies.clear()
     _seed_settings(tmp_path, monkeypatch)
 
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "operator:op-key-1,admin:admin-key-1")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "op-key-1")
 
     db_file = tmp_path / "routes_lab.db"
     engine = create_async_engine(f"sqlite+aiosqlite:///{db_file.as_posix()}")
@@ -408,25 +408,23 @@ async def test_lab_strategy_routes_and_benchmark_winner_workflow(
             deleted = await ac.delete(f"/api/v1/backtest/strategies/{strat_id}", headers=op_hdr)
             assert deleted.status_code == 200
 
-            # 4) Apply Winner requires Admin (Operator -> 403, Admin -> 200 & atomic YAML patch, unknown role -> 400)
-            op_apply = await ac.post(
+            # 4) Apply Winner (unauthenticated -> 401, unknown role -> 400, owner -> 200 & atomic YAML patch)
+            unauth_apply = await ac.post(
                 "/api/v1/benchmark/apply-winner",
-                headers=op_hdr,
                 json={"task_role": "stage1_fundamental", "model_id": "openai/custom-bench-pro"},
             )
-            assert op_apply.status_code == 403
+            assert unauth_apply.status_code == 401
 
-            adm_hdr = {"Authorization": "Bearer admin-key-1"}
             bad_role = await ac.post(
                 "/api/v1/benchmark/apply-winner",
-                headers=adm_hdr,
+                headers=op_hdr,
                 json={"task_role": "totally_unknown_role", "model_id": "openai/custom-bench-pro"},
             )
             assert bad_role.status_code == 400
 
             adm_apply = await ac.post(
                 "/api/v1/benchmark/apply-winner",
-                headers=adm_hdr,
+                headers=op_hdr,
                 json={"task_role": "stage1_fundamental", "model_id": "openai/custom-bench-pro"},
             )
             assert adm_apply.status_code == 200

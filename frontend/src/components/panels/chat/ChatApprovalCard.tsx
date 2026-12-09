@@ -9,7 +9,7 @@ interface ChatApprovalCardProps {
   pendingAction: { action_id: string; action_type: string; params?: Record<string, unknown> };
   msgTimestamp: string;
   nowMs: number;
-  isOperatorOrAdmin: boolean;
+  isAuthenticated: boolean;
   onApproval: (actionId: string, decision: 'allow_once' | 'allow_session' | 'deny') => void;
   onExpandModal: (req: TradeApprovalRequest) => void;
 }
@@ -18,7 +18,7 @@ export const ChatApprovalCard: React.FC<ChatApprovalCardProps> = ({
   pendingAction,
   msgTimestamp,
   nowMs,
-  isOperatorOrAdmin,
+  isAuthenticated,
   onApproval,
   onExpandModal,
 }) => {
@@ -27,7 +27,7 @@ export const ChatApprovalCard: React.FC<ChatApprovalCardProps> = ({
   const elapsedSec = Number.isFinite(createdMs) ? Math.max(0, Math.floor((nowMs - createdMs) / 1000)) : 0;
   const remainingSec = Math.max(0, 90 - elapsedSec);
   const isExpired = remainingSec === 0;
-  const canAuthorize = isOperatorOrAdmin && !isExpired && approvalReq !== null;
+  const canAuthorize = isAuthenticated && !isExpired && approvalReq !== null;
 
   return (
     <div style={{ marginTop: '14px', padding: '14px', background: 'var(--color-paper)', border: '1px solid var(--color-rule-strong)', color: 'var(--color-ink)', fontFamily: 'var(--font-precision)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -64,14 +64,14 @@ export const ChatApprovalCard: React.FC<ChatApprovalCardProps> = ({
         <TypewriterButton size="sm" onClick={() => { if (approvalReq) onExpandModal(approvalReq); }} disabled={!approvalReq} title="Open interactive R:R ladder and order review modal">
           <Maximize2 size={12} /> EXPAND ORDER LADDER
         </TypewriterButton>
-        <TypewriterButton size="sm" variant="danger" onClick={() => onApproval(pendingAction.action_id, 'deny')} disabled={!isOperatorOrAdmin}>
+        <TypewriterButton size="sm" variant="danger" onClick={() => onApproval(pendingAction.action_id, 'deny')} disabled={!isAuthenticated}>
           <X size={12} /> REJECT PROPOSAL
         </TypewriterButton>
       </div>
 
-      {!isOperatorOrAdmin && (
+      {!isAuthenticated && (
         <span style={{ fontSize: '11px', color: 'var(--color-ledger-red)' }}>
-          * Operator or Admin privileges required to authorize trade execution.
+          * Owner authentication required to authorize trade execution.
         </span>
       )}
     </div>

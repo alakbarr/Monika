@@ -259,7 +259,7 @@ describe('ObservabilityPanel & observability subcomponents', () => {
     expect(errSpy).toHaveBeenCalledWith('Failed to load observability data:', expect.any(Error));
 
     act(() => {
-      useDashboardStore.setState({ userRole: 'admin' });
+      useDashboardStore.setState({ isAuthenticated: true });
     });
     const runHarnessBtn = screen.getByRole('button', { name: /RUN HARNESS CYCLE/i });
     await waitFor(() => expect(runHarnessBtn).toBeEnabled());
@@ -270,7 +270,7 @@ describe('ObservabilityPanel & observability subcomponents', () => {
     fireEvent.click(runHarnessBtn);
     await waitFor(() => expect(api.triggerHarnessCycle).toHaveBeenCalledTimes(3));
     act(() => {
-      useDashboardStore.setState({ userRole: null });
+      useDashboardStore.setState({ isAuthenticated: false });
     });
   });
 

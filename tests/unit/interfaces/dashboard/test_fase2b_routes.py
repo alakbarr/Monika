@@ -14,7 +14,6 @@ from monika.application.services.agent_interrupt_registry import CriticalExecuti
 from monika.application.services.agent_memory_service import AgentMemoryValidationError
 from monika.application.services.skill_workspace_service import SkillWorkspaceError
 from monika.domain.agents.hierarchy import FastReflexChatBlockedError, HierarchyViolationError
-from monika.interfaces.dashboard.rbac import Role
 from monika.interfaces.dashboard.routes import agents as agents_mod
 from monika.interfaces.dashboard.routes import common as common_mod
 from monika.interfaces.dashboard.routes import config as config_mod
@@ -22,13 +21,13 @@ from monika.interfaces.dashboard.routes import intelligence as intel_mod
 from monika.interfaces.dashboard.routes import memory as mem_mod
 
 
-def _make_app(role: Role = Role.ADMIN) -> FastAPI:
+def _make_app(authenticated: bool = True) -> FastAPI:
     app = FastAPI()
 
     @app.middleware("http")
-    async def _inject_role(request, call_next):
-        request.state.role = role
-        request.state.user_id = f"dash_{role.value}"
+    async def _inject_owner(request, call_next):
+        request.state.authenticated = authenticated
+        request.state.principal_id = "owner" if authenticated else None
         return await call_next(request)
 
     app.include_router(agents_mod.agents_router)
@@ -40,7 +39,7 @@ def _make_app(role: Role = Role.ADMIN) -> FastAPI:
 def test_agents_rest_routes_hierarchy_chat_reports_and_interrupts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app = _make_app(Role.OPERATOR)
+    app = _make_app()
     client = TestClient(app)
 
     # Test both missing settings file fallback and existing settings file path
@@ -183,6 +182,17 @@ async def test_agents_websocket_endpoint_lifecycle() -> None:
             await agents_mod.websocket_agents_room(ws_abort)
             assert ws_abort.accepted is False
 
+        # Unauthenticated after pre-accept check -> closed with 1008
+        ws_unauth: Any = _FakeWS()
+        with patch.object(
+            agents_mod,
+            "resolve_ws_pre_accept_auth",
+            new_callable=AsyncMock,
+            return_value=(False, None, None, False),
+        ):
+            await agents_mod.websocket_agents_room(ws_unauth)
+            assert ws_unauth.closed[0][0] == 1008
+
         # Connection limit reached
         ws_limit: Any = _FakeWS()
         with (
@@ -190,7 +200,7 @@ async def test_agents_websocket_endpoint_lifecycle() -> None:
                 agents_mod,
                 "resolve_ws_pre_accept_auth",
                 new_callable=AsyncMock,
-                return_value=(False, Role.ADMIN, "u1", True),
+                return_value=(False, "owner", None, True),
             ),
             patch.object(agents_mod, "MAX_ACTIVE_WEBSOCKETS", 0),
         ):
@@ -203,11 +213,12 @@ async def test_agents_websocket_endpoint_lifecycle() -> None:
             agents_mod,
             "resolve_ws_pre_accept_auth",
             new_callable=AsyncMock,
-            return_value=(False, Role.OPERATOR, "u1", True),
+            return_value=(False, "owner", None, True),
         ):
             await agents_mod.websocket_agents_room(ws_ok)
             assert ws_ok.accepted is True
             assert ws_ok.sent_json[0]["type"] == "agents_connected"
+            assert ws_ok.sent_json[0]["authenticated"] is True
             assert ws_ok.sent_text == ["pong"]
 
         # CancelledError propagates
@@ -216,7 +227,7 @@ async def test_agents_websocket_endpoint_lifecycle() -> None:
             agents_mod,
             "resolve_ws_pre_accept_auth",
             new_callable=AsyncMock,
-            return_value=(False, Role.OPERATOR, "u1", True),
+            return_value=(False, "owner", None, True),
         ):
             with pytest.raises(asyncio.CancelledError):
                 await agents_mod.websocket_agents_room(ws_cancel)
@@ -225,7 +236,7 @@ async def test_agents_websocket_endpoint_lifecycle() -> None:
 
 
 def test_memory_agent_and_core_layers_routes() -> None:
-    app = _make_app(Role.OPERATOR)
+    app = _make_app()
     client = TestClient(app)
 
     with (
@@ -266,7 +277,7 @@ def test_memory_agent_and_core_layers_routes() -> None:
 
 
 def test_intelligence_skills_crud_and_static_route_precedence() -> None:
-    app = _make_app(Role.OPERATOR)
+    app = _make_app()
     client = TestClient(app)
 
     detail_payload = {

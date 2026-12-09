@@ -1,5 +1,5 @@
 import { api } from './api';
-import { getStoredToken, isAuthStatusError } from './apiClient';
+import { ensureLocalSessionToken, getStoredToken, isAuthStatusError } from './apiClient';
 
 export type WsConnectPlan =
   | { kind: 'connect'; authQueryParam: string; hasTicket: boolean; inBandToken: string }
@@ -11,6 +11,26 @@ export type WsConnectPlan =
  * Never permits opening an unauthenticated socket without a ticket or stored API key.
  */
 export async function resolveWsConnectPlan(): Promise<WsConnectPlan> {
+  if (!getStoredToken()) {
+    try {
+      const status = await api.authStatus();
+      if (!status.authenticated) {
+        if (status.is_localhost && !status.auth_required) {
+          const bootstrapped = await ensureLocalSessionToken();
+          if (!bootstrapped) {
+            return { kind: 'retry_backoff' };
+          }
+        } else {
+          return { kind: 'pause_auth' };
+        }
+      }
+    } catch (err) {
+      if (isAuthStatusError(err)) {
+        return { kind: 'pause_auth' };
+      }
+    }
+  }
+
   try {
     const ticketRes = await api.createWsTicket();
     if (ticketRes?.ticket) {

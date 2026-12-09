@@ -8,12 +8,12 @@ from __future__ import annotations
 import logging
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
 from monika.application.services.brief_data_hub_service import BriefDataHubService
 from monika.application.services.dashboard_analysis_service import DashboardAnalysisService
-from monika.interfaces.dashboard.rbac import Role, require_role
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.schemas import (
     AnalysisItem,
     DebateOutcomesResponse,
@@ -26,7 +26,7 @@ from monika.interfaces.dashboard.schemas import (
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Trading.Analysis")
 
-analysis_router = APIRouter()
+analysis_router = APIRouter(dependencies=[Depends(require_owner_dep)])
 
 
 @analysis_router.get("/api/v1/analysis", response_model=List[AnalysisItem], tags=["Analysis"])
@@ -92,7 +92,6 @@ async def get_trade_triggers(status: Optional[str] = None, limit: int = Query(de
 
 
 @analysis_router.get("/api/v1/signals/unified", response_model=UnifiedSignalsResponse, tags=["Analysis"])
-@require_role(Role.VIEWER)
 async def get_unified_signals(
     request: Request,
     symbol: Optional[str] = Query(default=None, description="Optional symbol filter, e.g. EURUSD"),

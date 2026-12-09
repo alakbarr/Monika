@@ -29,7 +29,7 @@ describe('Catalog & Ops panels: PluginManagerPanel, SessionBrowserPanel, SkillMa
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.spyOn(sounds, 'playClick').mockImplementation(() => {});
-    useDashboardStore.setState({ userRole: 'admin' });
+    useDashboardStore.setState({ isAuthenticated: true });
   });
 
   afterEach(() => {
@@ -220,9 +220,9 @@ describe('Catalog & Ops panels: PluginManagerPanel, SessionBrowserPanel, SkillMa
       render(<PluginManagerPanel />);
       expect(await screen.findByText('Macro Extension')).toBeInTheDocument();
 
-      // Non-admin blocks install buttons in Marketplace and Custom Local
+      // Unauthenticated blocks install buttons in Marketplace and Custom Local
       act(() => {
-        useDashboardStore.setState({ userRole: 'viewer' });
+        useDashboardStore.setState({ isAuthenticated: false });
       });
       fireEvent.click(screen.getByRole('button', { name: /Marketplace Catalog/i }));
       expect(screen.getByRole('button', { name: '✓ Reinstall / Update' })).toBeDisabled();
@@ -233,21 +233,21 @@ describe('Catalog & Ops panels: PluginManagerPanel, SessionBrowserPanel, SkillMa
       fireEvent.change(pipInput, { target: { value: 'monika-plugin-custom' } });
       expect(screen.getByRole('button', { name: 'Install via pip' })).toBeDisabled();
 
-      // Switch back to Admin, install from Marketplace: Cancel -> Confirm (pending modal -> resolve)
+      // Re-authenticate, install from Marketplace: Cancel -> Confirm (pending modal -> resolve)
       act(() => {
-        useDashboardStore.setState({ userRole: 'admin' });
+        useDashboardStore.setState({ isAuthenticated: true });
       });
       fireEvent.click(screen.getByRole('button', { name: /Marketplace Catalog/i }));
       fireEvent.click(screen.getByRole('button', { name: '1-Click Install' }));
       expect(screen.getByText('CONFIRM PIP PLUGIN INSTALLATION')).toBeInTheDocument();
-      // Downgrade role while confirmation modal is open -> runtime RBAC guard blocks install
+      // Drop auth while confirmation modal is open -> runtime guard blocks install
       act(() => {
-        useDashboardStore.setState({ userRole: 'viewer' });
+        useDashboardStore.setState({ isAuthenticated: false });
       });
       fireEvent.click(screen.getByRole('button', { name: 'INSTALL PACKAGE' }));
-      expect(screen.getByText('Forbidden: Installing plugins requires Role.ADMIN privileges.')).toBeInTheDocument();
+      expect(screen.getByText('Authentication required: Installing plugins requires an authenticated owner session.')).toBeInTheDocument();
       act(() => {
-        useDashboardStore.setState({ userRole: 'admin' });
+        useDashboardStore.setState({ isAuthenticated: true });
       });
 
       fireEvent.click(screen.getByRole('button', { name: '1-Click Install' }));

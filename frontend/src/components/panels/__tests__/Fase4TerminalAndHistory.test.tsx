@@ -38,7 +38,7 @@ describe('Fase 4B Terminal Workspace, Pending Orders, Closed Trade History & Qua
     vi.spyOn(sounds, 'playClick').mockImplementation(() => {});
     useDashboardStore.setState({
       loading: false,
-      userRole: 'operator',
+      isAuthenticated: true,
       selectedSymbol: 'EURUSD',
       positions: [],
       marketQuotes: { EURUSD: { price: 1.085, changePct: 0.1 } },
@@ -210,9 +210,9 @@ describe('Fase 4B Terminal Workspace, Pending Orders, Closed Trade History & Qua
     expect(onDraftChange).toHaveBeenLastCalledWith(null);
     unmount();
 
-    // Docked mode without operator role/token suppresses unauthenticated 403 preview until UNLOCK / token set
+    // Docked mode without authenticated session/token suppresses unauthenticated 403 preview until UNLOCK / token set
     clearStoredToken();
-    useDashboardStore.setState({ userRole: 'viewer' });
+    useDashboardStore.setState({ isAuthenticated: false });
     const authEventSpy = vi.fn();
     window.addEventListener('monika:auth-error', authEventSpy);
     const prevCalls = previewSpy.mock.calls.length;

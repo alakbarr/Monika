@@ -11,8 +11,7 @@ import type { AgentGroupItem, SkillCatalogItem, SkillDetailResponse } from '../.
 import { Check, Copy, Plus, Save, Search, Shield, Trash2 } from 'lucide-react';
 
 export const SkillStudioTab: React.FC = () => {
-  const { userRole } = useDashboardStore();
-  const isOperatorOrAdmin = userRole === 'operator' || userRole === 'admin';
+  const isAuthenticated = useDashboardStore((s) => s.isAuthenticated);
 
   const [catalog, setCatalog] = useState<SkillCatalogItem[]>([]);
   const [groups, setGroups] = useState<AgentGroupItem[]>([]);
@@ -201,7 +200,7 @@ export const SkillStudioTab: React.FC = () => {
                 style={{ width: '100%' }}
               />
             </div>
-            {isOperatorOrAdmin && (
+            {isAuthenticated && (
               <button
                 type="button"
                 onClick={startNewSkill}
@@ -309,7 +308,7 @@ export const SkillStudioTab: React.FC = () => {
             </div>
 
             <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
-              {!creating && detail?.is_protected && isOperatorOrAdmin && (
+              {!creating && detail?.is_protected && isAuthenticated && (
                 <button
                   type="button"
                   onClick={() => handleCloneProtected(detail)}
@@ -319,7 +318,7 @@ export const SkillStudioTab: React.FC = () => {
                   <Copy size={12} /> Clone to Custom
                 </button>
               )}
-              {isOperatorOrAdmin && (creating || (detail && !detail.is_protected && detail.is_runtime)) && (
+              {isAuthenticated && (creating || (detail && !detail.is_protected && detail.is_runtime)) && (
                 <button
                   type="button"
                   onClick={() => void handleSaveSkill()}
@@ -330,7 +329,7 @@ export const SkillStudioTab: React.FC = () => {
                   <Save size={12} /> {saving ? 'Saving...' : 'Save Skill'}
                 </button>
               )}
-              {!creating && detail && isOperatorOrAdmin && (
+              {!creating && detail && isAuthenticated && (
                 <button
                   type="button"
                   onClick={() => void handleSaveConsumers(detail)}
@@ -341,7 +340,7 @@ export const SkillStudioTab: React.FC = () => {
                   Save Consumers
                 </button>
               )}
-              {isOperatorOrAdmin && !creating && detail && !detail.is_protected && detail.is_runtime && (
+              {isAuthenticated && !creating && detail && !detail.is_protected && detail.is_runtime && (
                 <button
                   type="button"
                   onClick={() => void handleDelete(detail)}
@@ -388,7 +387,7 @@ export const SkillStudioTab: React.FC = () => {
               aria-label="Skill markdown content"
               value={contentInput}
               onChange={(e) => setContentInput(e.target.value)}
-              readOnly={!creating && (!detail?.is_runtime || Boolean(detail?.is_protected) || !isOperatorOrAdmin)}
+              readOnly={!creating && (!detail?.is_runtime || Boolean(detail?.is_protected) || !isAuthenticated)}
               rows={10}
               style={{
                 width: '100%',
@@ -425,7 +424,7 @@ export const SkillStudioTab: React.FC = () => {
                       <input
                         type="checkbox"
                         checked={consumersInput.includes('monika')}
-                        disabled={!isOperatorOrAdmin}
+                        disabled={!isAuthenticated}
                         onChange={() => toggleConsumer('monika')}
                       />
                       {consumersInput.includes('monika') && <Check size={11} aria-hidden="true" />}
@@ -447,7 +446,7 @@ export const SkillStudioTab: React.FC = () => {
                             <input
                               type="checkbox"
                               checked={checked}
-                              disabled={!isOperatorOrAdmin}
+                              disabled={!isAuthenticated}
                               onChange={() => toggleConsumer(m.role)}
                             />
                             {checked && <Check size={11} aria-hidden="true" />}

@@ -37,7 +37,7 @@ def _freeze_weekday_market_clock():
 
 @pytest.fixture
 async def operator_client(real_db_factory, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "operator:op-key,viewer:view-key,admin:admin-key")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "op-key")
     monkeypatch.setenv("MONIKA_ORDER_SIGNING_SECRET", "fase4-route-signing-secret")
     settings = {
         "paper_trading": {"enabled": True, "initial_balance": 10000.0},
@@ -65,13 +65,13 @@ async def operator_client(real_db_factory, monkeypatch: pytest.MonkeyPatch):
 
 @pytest.mark.asyncio
 async def test_chart_drawings_routes_crud_and_rbac(operator_client: AsyncClient) -> None:
-    # Viewer cannot mutate drawings
+    # Wrong key cannot mutate drawings
     resp_forbidden = await operator_client.post(
         "/api/v1/market/drawings/EURUSD",
         json={"timeframe": "H1", "drawing_type": "trendline", "points": [{"time": 1700000000, "price": 1.09}]},
-        headers={"X-API-Key": "view-key"},
+        headers={"X-API-Key": "wrong-key"},
     )
-    assert resp_forbidden.status_code == 403
+    assert resp_forbidden.status_code == 401
 
     # Validation error returns 422
     resp_bad = await operator_client.post(
@@ -94,10 +94,8 @@ async def test_chart_drawings_routes_crud_and_rbac(operator_client: AsyncClient)
     assert resp_create.status_code == 200
     drawing_id = resp_create.json()["drawing"]["id"]
 
-    # List as viewer
-    resp_list = await operator_client.get(
-        "/api/v1/market/drawings/EURUSD?timeframe=H1", headers={"X-API-Key": "view-key"}
-    )
+    # List as owner
+    resp_list = await operator_client.get("/api/v1/market/drawings/EURUSD?timeframe=H1")
     assert resp_list.status_code == 200
     assert len(resp_list.json()["items"]) == 1
 
@@ -232,7 +230,7 @@ async def test_pending_orders_routes_e2e(operator_client: AsyncClient, db_sessio
     await db_session.rollback()
 
     # List active pending orders
-    listed = await operator_client.get("/api/v1/orders/pending?symbol=EURUSD", headers={"X-API-Key": "view-key"})
+    listed = await operator_client.get("/api/v1/orders/pending?symbol=EURUSD")
     assert listed.status_code == 200 and listed.json()["total"] == 1
 
     # Modify valid
@@ -285,7 +283,6 @@ async def test_trade_history_routes_and_csv_export(operator_client: AsyncClient,
 
     resp = await operator_client.get(
         "/api/v1/trades/history?mode=paper&source=manual&limit=10&offset=0",
-        headers={"X-API-Key": "view-key"},
     )
     assert resp.status_code == 200 and resp.json()["total"] == 1
 

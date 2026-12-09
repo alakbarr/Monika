@@ -117,12 +117,25 @@ class TestTimesFMAlphaCalculator:
 
 class TestDashboardWebSocketLiveFeed:
     def test_websocket_connect_and_ping_pong(self):
-        """Verify client connects to /ws/live-feed, receives greeting, and answers ping."""
+        """Verify authenticated owner connects to /ws/live-feed, receives greeting, and answers ping."""
         import os
 
+        from fastapi import WebSocketDisconnect
+
         client = TestClient(app)
-        with patch.dict(os.environ, {"DASHBOARD_API_KEY": "", "MONIKA_ALLOW_LOCALHOST_VIEWER": "true"}):
-            with client.websocket_connect("/ws/live-feed") as websocket:
+        with patch.dict(os.environ, {"DASHBOARD_API_KEY": "ws-live-key"}):
+            with pytest.raises(WebSocketDisconnect) as exc_ws:
+                with client.websocket_connect("/ws/live-feed", headers={"X-API-Key": "wrong-key"}):
+                    pass
+            assert exc_ws.value.code == 1008
+
+            with pytest.raises(WebSocketDisconnect) as exc_hs:
+                with client.websocket_connect("/ws/live-feed") as ws_bad:
+                    ws_bad.send_json({"type": "hello"})
+                    ws_bad.receive_json()
+            assert exc_hs.value.code == 1008
+
+            with client.websocket_connect("/ws/live-feed", headers={"X-API-Key": "ws-live-key"}) as websocket:
                 init_msg = websocket.receive_json()
                 assert init_msg["type"] == "connection_established"
                 assert init_msg["status"] == "connected"

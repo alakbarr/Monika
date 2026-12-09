@@ -12,7 +12,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 
-from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.schemas import UploadRefResponse
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Uploads")
@@ -41,12 +41,11 @@ def _get_store_validated_document() -> Any:
 uploads_router = APIRouter(
     prefix="/api/v1",
     tags=["Uploads"],
-    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+    dependencies=[Depends(require_owner_dep)],
 )
 
 
 @uploads_router.post("/uploads", response_model=UploadRefResponse)
-@require_role(Role.OPERATOR)
 async def upload_image(
     request: Request,
     file: Annotated[UploadFile, File(...)],

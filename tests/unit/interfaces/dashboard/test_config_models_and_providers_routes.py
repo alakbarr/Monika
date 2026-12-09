@@ -33,7 +33,6 @@ from monika.domain.ports.model_discovery_port import (
     ModelDiscoveryPort,
     ProviderDiscoveryResult,
 )
-from monika.interfaces.dashboard.rbac import Role
 from monika.interfaces.dashboard.routes import config as config_mod
 from monika.interfaces.dashboard.routes import config_models as cm_mod
 
@@ -43,7 +42,7 @@ def _make_admin_app(settings_path: Path) -> tuple[FastAPI, ModelCatalogStore]:
 
     @app.middleware("http")
     async def _inject_admin_role(request, call_next):
-        request.state.role = Role.ADMIN
+        request.state.authenticated = True
         return await call_next(request)
 
     app.include_router(cm_mod.config_models_router)

@@ -89,8 +89,7 @@ def test_dashboard_strategy_profile_and_override_endpoints_and_rbac(tmp_path, db
         yield db_session
 
     env = {
-        "DASHBOARD_API_KEYS": "admin:adm_k,operator:ops_k,viewer:view_k",
-        "DASHBOARD_API_KEY": "",
+        "DASHBOARD_API_KEY": "adm_k",
         "SETTINGS_PATH": str(cfg_file),
     }
     mock_gate = MagicMock()
@@ -113,8 +112,8 @@ def test_dashboard_strategy_profile_and_override_endpoints_and_rbac(tmp_path, db
     ):
         client = TestClient(app)
 
-        # Viewer can read profiles
-        r_list = client.get("/api/v1/config/strategy-profiles", headers={"X-API-Key": "view_k"})
+        # Owner can read profiles
+        r_list = client.get("/api/v1/config/strategy-profiles", headers={"X-API-Key": "adm_k"})
         assert r_list.status_code == 200
         body = r_list.json()
         assert len(body["profiles"]) == 6
@@ -126,15 +125,14 @@ def test_dashboard_strategy_profile_and_override_endpoints_and_rbac(tmp_path, db
         assert profile_map["hybrid_optimal"]["auto_execute_min_confluence"] == 12
         assert body["paper_trading_enabled"] is True
 
-        # Operator forbidden from switching strategy profile (Admin only)
+        # Unauthenticated rejected fail-closed (401)
         r_forbid = client.post(
             "/api/v1/config/strategy-profile",
-            headers={"X-API-Key": "ops_k"},
             json={"profile_id": "profile_b_optimal"},
         )
-        assert r_forbid.status_code == 403
+        assert r_forbid.status_code == 401
 
-        # Admin applies Profil B in hybrid mode, clearing USD cap while preserving paper_trading
+        # Owner applies Profil B in hybrid mode, clearing USD cap while preserving paper_trading
         r_ok = client.post(
             "/api/v1/config/strategy-profile",
             headers={"X-API-Key": "adm_k"},
@@ -172,7 +170,7 @@ def test_dashboard_setup_submit_syncs_both_paper_trading_keys(tmp_path):
     cfg_file = tmp_path / "settings.yaml"
     _write_temp_settings(cfg_file, paper_enabled=True)
 
-    env = {"DASHBOARD_API_KEYS": "admin:adm_k", "DASHBOARD_API_KEY": "", "SETTINGS_PATH": str(cfg_file)}
+    env = {"DASHBOARD_API_KEY": "adm_k", "SETTINGS_PATH": str(cfg_file)}
     with (
         patch.dict(os.environ, env),
         patch("monika.core.config.env_file_manager.EnvFileManager.update_env_values"),

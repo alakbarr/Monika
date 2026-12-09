@@ -32,8 +32,8 @@ from monika.domain.risk.approval_hub import ApprovalHub, BoundedMandate
 from monika.infrastructure.data_ingestion.sources.web_reader import WebReader
 from monika.infrastructure.mcp.client import _scrub_inherited_secrets
 from monika.infrastructure.mcp.dispatcher import MonikaMcpDispatcher
+from monika.core.security.http_auth import verify_owner_credential
 from monika.infrastructure.mcp.servers.filesystem_server import FilesystemMcpServer
-from monika.interfaces.dashboard.rbac import Role, resolve_role
 from monika.interfaces.gateway.acp_server import AcpServer
 from monika.interfaces.gateway.api_server import GatewayAgentRuntime
 from monika.interfaces.gateway.webhook_ingress import (
@@ -194,16 +194,23 @@ async def test_mcp_dispatcher_blocks_admin_only_tools() -> None:
     assert "Guardrail blocked" in resp["error"]["message"]
 
 
-def test_rbac_localhost_fails_closed_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("DASHBOARD_API_KEYS", raising=False)
+def test_owner_auth_localhost_fails_closed_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DASHBOARD_API_KEY", raising=False)
-    monkeypatch.delenv("MONIKA_ALLOW_LOCALHOST_VIEWER", raising=False)
 
-    with pytest.raises(PermissionError):
-        resolve_role("", is_localhost=True)
+    res = verify_owner_credential(
+        "",
+        is_localhost=True,
+        configured_api_key=None,
+    )
+    assert res.authenticated is False
+    assert res.auth_mode == "none"
 
-    monkeypatch.setenv("MONIKA_ALLOW_LOCALHOST_VIEWER", "true")
-    assert resolve_role("", is_localhost=True) == Role.VIEWER
+    remote_res = verify_owner_credential(
+        "some-token",
+        is_localhost=False,
+        configured_api_key="expected-secret",
+    )
+    assert remote_res.authenticated is False
 
 
 def test_gateway_agent_runtime_isolates_admin_flag() -> None:

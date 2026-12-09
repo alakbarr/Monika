@@ -28,17 +28,12 @@ from monika.core import paths as core_paths
 from monika.core.config.env_file_manager import EnvFileManager
 from monika.core.config.security import BLOCKED_ENV_VARS, MUTABLE_CREDENTIAL_ENV_KEYS, validate_env_mutation
 from monika.core.config.strategy_profiles import StrategyProfileService
-from monika.core.security.http_auth import Role, SafeModeManager, get_ws_ticket_manager
+from monika.core.security.http_auth import get_ws_ticket_manager, owner_fingerprint
 from monika.domain.market.instrument_identity import filter_unrestricted_symbols, is_symbol_restricted
 from monika.domain.risk.risk_gate import RiskGate
 from monika.infrastructure.adapters.settings_runtime_adapter import InfrastructureSettingsRuntimeAdapter
 from monika.interfaces.dashboard.api import set_dashboard_dependencies
 from monika.interfaces.dashboard.routes import config as config_route_mod
-from monika.interfaces.dashboard.routes.ws.agent_chat import downgrade_agent_chat_sessions_for_fingerprint
-from monika.interfaces.dashboard.routes.ws.terminal_pty import (
-    _active_pty_sockets,
-    close_pty_sessions_for_fingerprint,
-)
 from monika.interfaces.runtime_wiring import assemble_unified_dashboard_app
 
 
@@ -47,14 +42,10 @@ def _isolated_fase6_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(core_paths, "DATA_DIR", tmp_path)
     monkeypatch.setattr("monika.application.services.cookie_vault_service.DATA_DIR", tmp_path)
     monkeypatch.setattr("monika.application.services.brief_data_hub_service.DATA_DIR", tmp_path)
-    SafeModeManager.clear_for_tests()
     get_ws_ticket_manager().clear()
-    _active_pty_sockets.clear()
     disarm_estop()
     yield
-    SafeModeManager.clear_for_tests()
     get_ws_ticket_manager().clear()
-    _active_pty_sockets.clear()
     disarm_estop()
 
 
@@ -193,8 +184,6 @@ def test_env_security_blocks_and_env_file_manager_crud(tmp_path: Path, monkeypat
         "PAPER_TRADING_MODE",
         "MONIKA_ENABLE_WEB_PTY",
         "DASHBOARD_API_KEY",
-        "DASHBOARD_API_KEYS",
-        "DASHBOARD_ELEVATE_PIN",
         "SETTINGS_PATH",
     ):
         assert key in BLOCKED_ENV_VARS
@@ -424,7 +413,7 @@ def test_cookie_vault_and_coercers(tmp_path: Path):
 
 
 # ---------------------------------------------------------------------------
-# 5. SafeMode RBAC, Kill Bypass, Elevate & Settings/Vault/MCP API Routes
+# 5. Single-Owner Binary Auth, Kill Reachability & Settings/Vault/MCP API Routes
 # ---------------------------------------------------------------------------
 
 
@@ -434,8 +423,7 @@ async def test_safe_mode_and_settings_vault_routes(tmp_path: Path, monkeypatch: 
     env_file = tmp_path / ".env"
     env_file.write_text("GEMINI_API_KEY=AIzaOriginal123456\n", encoding="utf-8")
 
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_key_99,operator:ops_key_55,viewer:view_key_11")
-    monkeypatch.setenv("DASHBOARD_ELEVATE_PIN", "9988")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_key_99")
     monkeypatch.setattr(config_route_mod, "_resolve_settings_path", lambda: str(settings_path))
     monkeypatch.setattr(EnvFileManager, "get_default_env_path", staticmethod(lambda: str(env_file)))
 
@@ -444,11 +432,7 @@ async def test_safe_mode_and_settings_vault_routes(tmp_path: Path, monkeypatch: 
     fake_exec.kill_switch = AsyncMock(return_value={"status": "killed", "closed_positions": 0})
     set_dashboard_dependencies(execution_service=fake_exec)
 
-    # Track PTY and WS downgrade hooks for Safe Mode
-    fake_pty_ws = MagicMock()
-    fake_pty_ws.close = AsyncMock()
-    admin_fp = SafeModeManager.principal_fingerprint("adm_key_99")
-    _active_pty_sockets[fake_pty_ws] = admin_fp
+    assert len(owner_fingerprint("adm_key_99")) == 32
 
     fake_ops = MagicMock()
     fake_ops.refresh_llm_runtime_on_credential_change = MagicMock()
@@ -492,49 +476,24 @@ async def test_safe_mode_and_settings_vault_routes(tmp_path: Path, monkeypatch: 
 
     transport = ASGITransport(app=app, client=("127.0.0.1", 50000))
     async with AsyncClient(transport=transport, base_url="http://127.0.0.1:8000") as client:
-        # Viewer cannot access admin settings/vault endpoints
-        r_view = await client.get("/api/v1/credentials/env", headers={"X-API-Key": "view_key_11"})
-        assert r_view.status_code == 403
+        # Unauthenticated requests fail closed (401), while /auth/status reports status
+        r_unauth = await client.get("/api/v1/credentials/env")
+        assert r_unauth.status_code == 401
+        r_status_anon = await client.get("/api/v1/auth/status")
+        assert r_status_anon.status_code == 200 and r_status_anon.json()["authenticated"] is False
 
-        # Viewer cannot escalate above authenticated role
-        r_view_sm = await client.post(
-            "/api/v1/auth/safe-mode",
-            headers={"X-API-Key": "view_key_11"},
-            json={"target_role": "operator"},
-        )
-        assert r_view_sm.status_code == 403
+        # Removed RBAC endpoints stay absent (404)
+        for gone_path in ("/api/v1/auth/role", "/api/v1/auth/safe-mode", "/api/v1/auth/elevate"):
+            assert (await client.get(gone_path, headers={"X-API-Key": "adm_key_99"})).status_code in (404, 405)
 
-        # Admin enters Safe Mode -> viewer
-        r_sm = await client.post(
-            "/api/v1/auth/safe-mode",
-            headers={"X-API-Key": "adm_key_99"},
-            json={"target_role": "viewer"},
-        )
-        assert r_sm.status_code == 200
-        assert r_sm.json()["role"] == "viewer"
-        assert r_sm.json()["authenticated_role"] == "admin"
-        assert r_sm.json()["safe_mode"] is True
-        fake_pty_ws.close.assert_awaited_once()
+        r_status_ok = await client.get("/api/v1/auth/status", headers={"X-API-Key": "adm_key_99"})
+        assert r_status_ok.status_code == 200 and r_status_ok.json()["authenticated"] is True
 
-        # In Safe Mode, /credentials/env is blocked (403)
-        assert (await client.get("/api/v1/credentials/env", headers={"X-API-Key": "adm_key_99"})).status_code == 403
-
-        # Yet emergency /kill MUST remain reachable during Safe Mode
+        # Owner /kill reachable cleanly
         r_kill = await client.post("/api/v1/kill", headers={"X-API-Key": "adm_key_99"})
         assert r_kill.status_code == 200
         assert fake_exec.kill_switch.await_count == 1
         disarm_estop()
-
-        # Elevate fails with bad PIN, succeeds with valid PIN
-        assert (
-            await client.post("/api/v1/auth/elevate", headers={"X-API-Key": "adm_key_99"}, json={"pin": "0000"})
-        ).status_code == 403
-        r_elev = await client.post(
-            "/api/v1/auth/elevate",
-            headers={"X-API-Key": "adm_key_99"},
-            json={"pin": "9988"},
-        )
-        assert r_elev.status_code == 200 and r_elev.json()["safe_mode"] is False
 
         # Test Model Probe
         r_mtest = await client.post(
@@ -661,8 +620,6 @@ async def test_safe_mode_and_settings_vault_routes(tmp_path: Path, monkeypatch: 
             )
         ).status_code == 200
 
-    await close_pty_sessions_for_fingerprint("nonexistent_fp")
-    await downgrade_agent_chat_sessions_for_fingerprint("nonexistent_fp", Role.VIEWER)
     assert "OPENAI_API_KEY" in MUTABLE_CREDENTIAL_ENV_KEYS
 
 
@@ -823,7 +780,7 @@ async def test_fase6_edge_and_error_branches_for_full_coverage(tmp_path: Path, m
     env_file = tmp_path / ".edge_env"
     env_file.write_text("GEMINI_API_KEY=AIzaOriginal123456\n", encoding="utf-8")
 
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_key_99")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_key_99")
     monkeypatch.setattr(config_route_mod, "_resolve_settings_path", lambda: str(settings_path))
     monkeypatch.setattr(EnvFileManager, "get_default_env_path", staticmethod(lambda: str(env_file)))
 

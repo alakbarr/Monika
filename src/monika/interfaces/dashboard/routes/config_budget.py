@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 
 from monika.application.services.settings_vault_service import SettingsVaultService
 from monika.core.container import ServiceContainer
-from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.routes.common import (
     _CONTAINER_DEP,
     broadcast_live_event,
@@ -35,13 +35,12 @@ logger = logging.getLogger("TradingAgent.DashboardAPI.ConfigBudget")
 router = APIRouter(
     prefix="/api/v1/config",
     tags=["Config"],
-    dependencies=[Depends(require_role_dep(Role.ADMIN))],
+    dependencies=[Depends(require_owner_dep)],
 )
 config_budget_router = router
 
 
 @router.get("/budget-and-limits", response_model=BudgetAndLimitsResponse, tags=["Config"])
-@require_role(Role.ADMIN)
 async def get_budget_and_limits(
     request: Request,
     container: ServiceContainer = _CONTAINER_DEP,
@@ -62,7 +61,6 @@ async def get_budget_and_limits(
 
 
 @router.put("/budget-and-limits", response_model=BudgetAndLimitsResponse, tags=["Config"])
-@require_role(Role.ADMIN)
 async def update_budget_and_limits(
     payload: BudgetAndLimitsUpdateRequest,
     request: Request,
@@ -103,7 +101,6 @@ async def update_budget_and_limits(
 
 
 @router.post("/budget/clear-pause", response_model=ActionStatusResponse, tags=["Config"])
-@require_role(Role.ADMIN)
 async def clear_budget_pause(
     request: Request,
     payload: BudgetClearPauseRequest | None = None,

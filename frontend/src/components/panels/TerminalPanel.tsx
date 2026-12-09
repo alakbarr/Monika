@@ -104,11 +104,6 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
       let authParam = '';
       try {
         const ticketRes = await api.createWsTicket();
-        if (ticketRes?.role && ticketRes.role.toLowerCase() !== 'admin') {
-          setSafeState('blocked');
-          term.writeln('\x1b[33m[RBAC] Terminal shell requires ADMIN role (configure DASHBOARD_API_KEY).\x1b[0m\r\n');
-          return;
-        }
         if (ticketRes?.web_pty_enabled === false) {
           setSafeState('disabled');
           term.writeln(
@@ -168,7 +163,7 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
           term.writeln('\x1b[33mUse System -> Live Logs or CLI for read-only diagnostics.\x1b[0m');
         } else if (event.code === 1008) {
           setSafeState('blocked');
-          term.writeln('\r\n\x1b[1;31m[ACCESS DENIED] Admin role required to access terminal shell.\x1b[0m');
+          term.writeln('\r\n\x1b[1;31m[ACCESS DENIED] Owner authentication required to access terminal shell.\x1b[0m');
         } else {
           setSafeState('disconnected');
           term.writeln('\r\n\x1b[1;33m[DISCONNECTED] Terminal session closed.\x1b[0m');

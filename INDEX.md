@@ -1496,32 +1496,27 @@
 #### `http_auth.py`
 - **Path**: [`src/monika/core/security/http_auth.py`](src/monika/core/security/http_auth.py)
 - **Classes**:
-  - `class Role(str, Enum)`
-  - `class LocalAdminTokenManager`: Per-boot ephemeral localhost admin token stored in ``data/runtime_admin_token``.
+  - `class LocalAdminTokenManager`: Per-boot ephemeral localhost owner token stored in ``data/runtime_admin_token``.
     - `get_token_path() -> Path`
     - `get_or_create_token() -> str`
     - `read_token() -> Optional[str]`
     - `verify_token(candidate: str) -> bool`
     - `reset_for_tests() -> None`
+  - `class OwnerAuthResult`: Fail-closed binary authentication result for single-owner access.
   - `class TicketPayload`
-  - `class WsTicketManager`: Single-use, short-lived WebSocket ticket store bound to (user_id, role).
+  - `class WsTicketManager`: Single-use, short-lived WebSocket ticket store bound to authenticated owner identity.
     - `__init__(default_ttl: float, max_tickets: int) -> None`
-    - `create_ticket(user_id: str, role: str, ttl_seconds: Optional[float], ...) -> str` - *Issue a single-use cryptographic ticket bound to user_id and role.*
+    - `create_ticket(user_id: str, ttl_seconds: Optional[float], device_id: Optional[str], ...) -> str` - *Issue a single-use cryptographic ticket bound to owner/device identity.*
     - `validate_and_consume(ticket_id: str) -> Optional[TicketPayload]` - *Validate and atomically consume a ticket (single-use invariant).*
     - `active_ticket_count() -> int`
-    - `issue_ticket(role: Role, user_id: Optional[str], ttl_seconds: int) -> tuple[str, int, str]`
-    - `consume_ticket(ticket: str) -> Optional[tuple[Role, str]]`
+    - `issue_ticket(user_id: Optional[str], ttl_seconds: int) -> tuple[str, int, str]`
+    - `consume_ticket(ticket: str) -> Optional[str]`
     - `clear() -> None`
-  - `class SafeModeManager`: Server-side downgrade-only RBAC session cap keyed by principal key fingerprint.
-    - `principal_fingerprint(candidate_key: str) -> str`
-    - `set_cap_by_fingerprint(fingerprint: str, target_role: Role) -> Role`
-    - `clear_cap_by_fingerprint(fingerprint: str) -> bool`
-    - `resolve_effective_role(authenticated_role: Role, fingerprint: str) -> Role`
-    - `clear_for_tests() -> None`
 - **Top-Level Functions**:
+  - `owner_fingerprint(candidate_token: Optional[str]) -> str`: Compute bounded SHA-256 fingerprint prefix for an owner credential.
   - `resolve_client_locality(direct_ip: Optional[str], headers: Optional[Mapping[str, str]]) -> tuple[str, bool]`: Resolve effective client IP and whether the request is genuinely direct localhost.
   - `is_localhost_url(url: Optional[str]) -> bool`: Return True only when URL explicitly targets loopback host.
-  - `resolve_role(api_key: str, is_localhost: bool) -> Role`: Resolve client API key to a Role.
+  - `verify_owner_credential(candidate_token: Optional[str]) -> OwnerAuthResult`: Fail-closed binary owner auth: API key, mkd_* device token, or local boot token.
   - `get_ws_ticket_manager() -> WsTicketManager`
 
 #### `log_redactor.py` - *Log Redaction Utility (H7).*
@@ -21143,15 +21138,9 @@
 #### `middleware.py` - *Dashboard API Authentication Middleware & Static Frontend Mount Helpers.*
 - **Path**: [`src/monika/interfaces/dashboard/middleware.py`](src/monika/interfaces/dashboard/middleware.py)
 - **Top-Level Functions**:
-  - `async verify_api_key_request(request: Request, call_next: Callable[[Request], Any]) -> Any`: Enforce IP allowlist, API key / Bearer / local cookie auth, and CSRF guards.
+  - `async verify_api_key_request(request: Request, call_next: Callable[[Request], Any]) -> Any`: Enforce IP allowlist, binary single-owner auth, and CSRF guards.
   - `resolve_frontend_dist(base_file: Path) -> Path`: Resolve frontend dist path favoring root monorepo frontend/dist.
   - `mount_frontend_spa(app: FastAPI, frontend_dist: Path) -> None`: Mount static React build with strict SPA path-traversal containment.
-
-#### `rbac.py` - *Role-Based Access Control (RBAC) middleware and utilities for Dashboard API.*
-- **Path**: [`src/monika/interfaces/dashboard/rbac.py`](src/monika/interfaces/dashboard/rbac.py)
-- **Top-Level Functions**:
-  - `require_role(minimum: Role)`: Decorator for FastAPI endpoint handlers.
-  - `require_role_dep(minimum: Role) -> Callable[[Request], Awaitable[Role]]`: FastAPI router-level dependency enforcing minimum RBAC role.
 
 #### `ui_bridge_adapter.py` - *Structured AI-to-Dashboard UI Bridge with WS Real-Time Relay & Atomic Persistence.*
 - **Path**: [`src/monika/interfaces/dashboard/ui_bridge_adapter.py`](src/monika/interfaces/dashboard/ui_bridge_adapter.py)
@@ -21485,10 +21474,8 @@
   - `async get_brief()`: Ringkasan Stage 1 (Fundamental Brief) paling baru.
   - `async list_briefs(limit: int)`: Archive of recent Stage 1 Global Macro Fundamental Briefs.
   - `async refresh_brief(request: Request)`: Manually trigger an Institutional Global Macro Brief refresh (Admin only).
-  - `async get_auth_role(request: Request)`: Retrieve authenticated caller's effective and underlying roles plus Safe-Mode flag.
-  - `async enter_safe_mode(payload: SafeModeRequest, request: Request)`: Apply server-enforced downgrade-only Safe-Mode cap and sever privileged WS channels.
-  - `async elevate_from_safe_mode(payload: ElevateRoleRequest, request: Request)`: Clear active Safe-Mode session cap after strict Admin token or PIN verification.
-  - `async create_local_admin_session(request: Request)`: Issue an HttpOnly; SameSite=Strict local admin session cookie when unconfigured on localhost.
+  - `async get_auth_status(request: Request)`: Retrieve binary single-owner authentication status for current caller.
+  - `async create_local_admin_session(request: Request)`: Issue an HttpOnly; SameSite=Strict local owner session cookie when unconfigured on localhost.
   - `async shutdown_system(request: Request)`: Gracefully request system/daemon shutdown.
 
 #### `tokens.py`
@@ -21616,7 +21603,6 @@
 - **Top-Level Functions**:
   - `get_latest_live_ui_state() -> dict[str, Any]`: Return latest reported live UI state snapshot from connected AgentChat WebSocket.
   - `async dispatch_ui_command_to_ws(command: dict[str, Any]) -> tuple[int, Optional[dict[str, Any]]]`: Broadcast a structured `ui_command` over active AgentChat sockets and optionally await ACK.
-  - `async downgrade_agent_chat_sessions_for_fingerprint(fingerprint: str, target_role: Role) -> int`: Apply Safe-Mode role downgrade live onto active AgentChat WebSockets.
   - `extract_tier_models(cfg: dict[str, Any]) -> dict[str, str]`: Extract live 4-tier chat + deep_research primary models from settings.
   - `refresh_active_chat_agents_settings(new_settings: dict[str, Any]) -> int`: Hot-refresh LLM tier clients on all active WebSocket ChatAgent instances.
   - `async websocket_agent_chat(websocket: WebSocket, container: ServiceContainer) -> None`: Bidirectional streaming chat with Trading Agent for dashboard.
@@ -21635,16 +21621,16 @@
     - `async flush(final: bool) -> None`
     - `async stream_text(text: str) -> None` - *Streams text smoothly through the coalescing buffer at ~30 FPS.*
 - **Top-Level Functions**:
-  - `attach_ws_security_state(websocket: WebSocket) -> None`: Bind principal fingerprint & base role onto websocket.state (or WeakKeyDictionary on mocks).
-  - `read_ws_security_state(websocket: WebSocket) -> tuple[str, Role]`: Read principal fingerprint & base role from websocket.state or fallback store safely.
+  - `attach_ws_security_state(websocket: WebSocket) -> None`: Bind principal fingerprint and optional device_id onto websocket.state (or fallback map).
+  - `read_ws_security_state(websocket: WebSocket) -> tuple[str, Optional[str]]`: Read principal fingerprint and optional device_id from websocket.state or fallback store safely.
   - `is_origin_allowed(websocket: WebSocket, is_localhost: bool) -> bool`
   - `async close_ws_safely(websocket: WebSocket, code: int, reason: str) -> None`: Close a WebSocket best-effort while suppressing already-disconnected errors.
-  - `async resolve_ws_pre_accept_auth(websocket: WebSocket) -> tuple[bool, Optional[Role], Optional[str], bool]`: Authenticate WS upgrade via ?ticket= or headers/cookie; reject failed ?ticket= immediately.
-  - `authorize_ws_chat_session(requested_sid: Optional[str], role: Optional[Role], principal_uid: Optional[str]) -> tuple[bool, str, str]`: Validate and authorize WebSocket agent-chat session_id (anti-IDOR) via session_keys.
+  - `async resolve_ws_pre_accept_auth(websocket: WebSocket) -> tuple[bool, Optional[str], Optional[str], bool]`: Authenticate WS upgrade via ?ticket= or headers/cookie; reject failed ?ticket= immediately.
+  - `authorize_ws_chat_session(requested_sid: Optional[str], principal_uid: Optional[str]) -> tuple[bool, str, str]`: Validate WebSocket agent-chat session_id format and owner continuity.
   - `async create_ws_ticket(request: Request) -> dict[str, Any]`: Generate an ephemeral, single-use ticket for secure WebSocket connection.
   - `async list_sessions(request: Request, source: Optional[str], channel: Optional[str], ...) -> list[dict[str, Any]]`: List conversation sessions with message counts, activity times, title, and preview.
   - `async get_session_messages(session_id: str, request: Request, limit: int) -> list[dict[str, Any]]`: Retrieve conversation transcript for a given session.
-  - `async rename_session(session_id: str, payload: SessionRenameRequest, request: Request) -> Any`: Rename a conversation session (enforces session ownership unless Admin).
+  - `async rename_session(session_id: str, payload: SessionRenameRequest, request: Request) -> Any`: Rename a conversation session.
   - `async delete_session(session_id: str, request: Request) -> Any`: Delete a conversation session from canonical AgentSession and legacy TelegramConversation tables.
 
 #### `live_feed.py` - *Live Feed WebSocket Endpoint (/ws/live-feed).*
@@ -21655,12 +21641,11 @@
 #### `logs.py` - *Read-Only Redacted System Log Streamer WebSocket Endpoint (/ws/logs).*
 - **Path**: [`src/monika/interfaces/dashboard/routes/ws/logs.py`](src/monika/interfaces/dashboard/routes/ws/logs.py)
 - **Top-Level Functions**:
-  - `async websocket_system_logs(websocket: WebSocket) -> None`: Read-only redacted live log streamer (requires Role.OPERATOR + strict Origin + logs/ confinement).
+  - `async websocket_system_logs(websocket: WebSocket) -> None`: Read-only redacted live log streamer (requires Owner Auth + strict Origin + logs/ confinement).
 
 #### `terminal_pty.py` - *Bidirectional PTY Terminal WebSocket Endpoints (/ws/terminal, /ws/pty/{session_id}).*
 - **Path**: [`src/monika/interfaces/dashboard/routes/ws/terminal_pty.py`](src/monika/interfaces/dashboard/routes/ws/terminal_pty.py)
 - **Top-Level Functions**:
-  - `async close_pty_sessions_for_fingerprint(fingerprint: str) -> int`: Immediately terminate active PTY WebSocket sessions bound to a downgraded principal.
   - `async websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str]) -> None`: Interactive bidirectional PTY terminal console streaming via PtyBridgeManager (opt-in only).
 
 ### Folder: `src/monika/interfaces/dashboard/schemas` <a id="folder-srcmonikainterfacesdashboardschemas"></a>
@@ -21924,9 +21909,7 @@
   - `class ResponseSchema(BaseSchema)`: Defensive response schema for API outputs.
   - `class PingResponse(ResponseSchema)`
   - `class ActionStatusResponse(ResponseSchema)`
-  - `class AuthRoleResponse(ResponseSchema)`
-  - `class SafeModeRequest(BaseSchema)`
-  - `class ElevateRoleRequest(BaseSchema)`
+  - `class AuthStatusResponse(ResponseSchema)`
   - `class LocalSessionResponse(ResponseSchema)`
   - `class HealthDiagnostics(ResponseSchema)`
   - `class LLMQuotaSlot(ResponseSchema)`

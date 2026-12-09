@@ -116,8 +116,7 @@ async def test_uploads_endpoint_strips_exif_and_enforces_limits(
     img.save(buf, format="JPEG", exif=exif)
     raw_jpg = buf.getvalue()
 
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "operator:ops_upload_key")
-    monkeypatch.setenv("DASHBOARD_API_KEY", "")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "ops_upload_key")
 
     app = assemble_unified_dashboard_app()
     client = TestClient(app)

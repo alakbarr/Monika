@@ -24,8 +24,7 @@ const DEFAULT_AGENTS = [
 ];
 
 export const AgentMemoriesTab: React.FC = () => {
-  const { userRole } = useDashboardStore();
-  const isOperatorOrAdmin = userRole === 'operator' || userRole === 'admin';
+  const isAuthenticated = useDashboardStore((s) => s.isAuthenticated);
 
   const [agentId, setAgentId] = useState<string>('monika');
   const [agentOptions, setAgentOptions] = useState<string[]>(DEFAULT_AGENTS);
@@ -174,7 +173,7 @@ export const AgentMemoriesTab: React.FC = () => {
               value={category}
               onChange={(e) => setCategory(e.target.value)}
               placeholder="Category"
-              disabled={!isOperatorOrAdmin}
+              disabled={!isAuthenticated}
               style={{ width: '100%' }}
             />
           </div>
@@ -185,7 +184,7 @@ export const AgentMemoriesTab: React.FC = () => {
               value={memKey}
               onChange={(e) => setMemKey(e.target.value)}
               placeholder="Key (e.g. boj_focus)"
-              disabled={!isOperatorOrAdmin}
+              disabled={!isAuthenticated}
               style={{ width: '100%' }}
             />
           </div>
@@ -196,13 +195,13 @@ export const AgentMemoriesTab: React.FC = () => {
               value={memValue}
               onChange={(e) => setMemValue(e.target.value)}
               placeholder="Curated factual note for this agent..."
-              disabled={!isOperatorOrAdmin}
+              disabled={!isAuthenticated}
               style={{ width: '100%' }}
             />
           </div>
           <button
             type="submit"
-            disabled={!isOperatorOrAdmin || !memKey.trim() || !memValue.trim()}
+            disabled={!isAuthenticated || !memKey.trim() || !memValue.trim()}
             className="editorial-btn editorial-btn-primary"
             style={{
               display: 'inline-flex',
@@ -257,7 +256,7 @@ export const AgentMemoriesTab: React.FC = () => {
                     <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>
                       {fmt.utc(item.updated_at ?? null)}
                     </span>
-                    {isOperatorOrAdmin && (
+                    {isAuthenticated && (
                       <>
                         {editingId === item.id ? (
                           <button

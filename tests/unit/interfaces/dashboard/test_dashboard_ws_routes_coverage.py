@@ -5,13 +5,13 @@ import io
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import WebSocketDisconnect
 
 from monika.core.security.http_auth import get_ws_ticket_manager
-from monika.interfaces.dashboard.rbac import Role
 from monika.interfaces.dashboard.routes import common as common_mod
 from monika.interfaces.dashboard.routes.ws import agent_chat as ac_mod
 from monika.interfaces.dashboard.routes.ws import agent_chat_turn as turn_mod
@@ -78,9 +78,7 @@ class _FakeWebSocket:
 def _isolate_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     for var in (
         "DASHBOARD_API_KEY",
-        "DASHBOARD_API_KEYS",
         "DASHBOARD_ALLOWED_ORIGINS",
-        "MONIKA_ALLOW_LOCALHOST_VIEWER",
         "MONIKA_ENABLE_WEB_PTY",
         "SETTINGS_PATH",
     ):
@@ -109,10 +107,10 @@ async def test_ws_common_and_turn_impl(monkeypatch: pytest.MonkeyPatch):
     assert ws_common.is_origin_allowed(_FakeWebSocket(headers={"origin": "https://dash.example"}), False) is True
     assert ws_common.is_origin_allowed(_FakeWebSocket(headers={"origin": "https://evil.example"}), False) is False
 
-    assert ws_common.authorize_ws_chat_session(None, Role.ADMIN, None)[0] is True
-    assert ws_common.authorize_ws_chat_session("bad!sid", Role.OPERATOR, "u1")[0] is False
-    assert ws_common.authorize_ws_chat_session("telegram:999", Role.OPERATOR, "u1")[0] is False
-    assert ws_common.authorize_ws_chat_session("dash:ops_1:abc", Role.OPERATOR, "ops_1")[0] is True
+    assert ws_common.authorize_ws_chat_session(None, None)[0] is True
+    assert ws_common.authorize_ws_chat_session("bad!sid", "u1")[0] is False
+    assert ws_common.authorize_ws_chat_session("telegram:999", "u1")[0] is True
+    assert ws_common.authorize_ws_chat_session("dash:ops_1:abc", "ops_1")[0] is True
 
     # TokenCoalescingBuffer branches
     mock_ws = MagicMock()
@@ -188,7 +186,7 @@ async def test_ws_common_and_turn_impl(monkeypatch: pytest.MonkeyPatch):
 
 
 async def test_ws_agent_chat_all_branches(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_k,operator:ops_k,viewer:view_k")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_k")
 
     # 1. Disallowed origin
     ws_bad_orig = _FakeWebSocket(headers={"origin": "https://evil.example"})
@@ -217,7 +215,7 @@ async def test_ws_agent_chat_all_branches(monkeypatch: pytest.MonkeyPatch):
         assert ws_busy.closed_codes[0][0] == 1013
 
     # 5. Authenticated invalid session_id
-    ws_bad_sid = _FakeWebSocket(headers={"x-api-key": "ops_k"}, query_params={"session_id": "bad!sid"})
+    ws_bad_sid = _FakeWebSocket(headers={"x-api-key": "adm_k"}, query_params={"session_id": "bad!sid"})
     await ac_mod.websocket_agent_chat(ws_bad_sid)
     assert ws_bad_sid.closed_codes[0][0] == 1008
 
@@ -228,21 +226,65 @@ async def test_ws_agent_chat_all_branches(monkeypatch: pytest.MonkeyPatch):
         ["{not json"],  # JSONDecodeError
         [json.dumps({"type": "hello"})],  # expected authenticate
         [json.dumps({"type": "authenticate", "ticket": "bad_tkt"})],  # invalid ticket
-        [json.dumps({"type": "authenticate", "token": "ops_k"})],  # idor session_id after handshake
+        [json.dumps({"type": "authenticate", "token": "bad_k"})],  # invalid token
     ]:
-        qp = {"session_id": "telegram:999"} if bad_msg and "ops_k" in str(bad_msg[0]) else {}
-        ws_hs = _FakeWebSocket(incoming=bad_msg, query_params=qp)
+        ws_hs = _FakeWebSocket(incoming=bad_msg)
         ws_hs.close_side_effect = RuntimeError("close fail") if bad_msg == ["{not json"] else None
         await ac_mod.websocket_agent_chat(ws_hs)
 
-    # Handshake with valid ticket (unknown role fallback -> viewer)
-    t_unk = mgr.create_ticket(user_id="u_unk", role="custom_unknown")
+    # Post-handshake invalid session_id -> 1008
+    ws_hs_bad_sid = _FakeWebSocket(
+        incoming=[json.dumps({"type": "authenticate", "token": "adm_k"})],
+        query_params={"session_id": "bad!sid"},
+    )
+    await ac_mod.websocket_agent_chat(ws_hs_bad_sid)
+    assert ws_hs_bad_sid.closed_codes[0][0] == 1008
+
+    # dispatch_ui_command_to_ws with dead socket & await_ack=False (sent == 0, ack_future is None)
+    dead_ws = MagicMock()
+    dead_ws.send_json = AsyncMock(side_effect=RuntimeError("ws dead"))
+    ac_mod._active_chat_sessions[dead_ws] = (MagicMock(), "fp", None)
+    try:
+        sent_cnt, ack_res = await ac_mod.dispatch_ui_command_to_ws({"action": "noop"}, await_ack=False)
+        assert sent_cnt == 0 and ack_res is None
+    finally:
+        ac_mod._active_chat_sessions.pop(dead_ws, None)
+
+    # Read-only principal_id property on agent exercises debug fallback cleanly
+    class _ReadOnlyPrincipalAgent:
+        is_admin = True
+        principal_id = property(lambda self: "ro", lambda self, v: (_ for _ in ()).throw(RuntimeError("ro")))
+
+        def set_tool_event_listener(self, _fn):
+            return None
+
+    ws_ro = _FakeWebSocket(headers={"x-api-key": "adm_k"}, incoming=[])
+    with (
+        patch("monika.core.config.settings.load_settings", return_value={"llm": {"task_roles": {}}}),
+        patch(
+            "monika.domain.risk.approval_hub.ApprovalHub.get_instance",
+            return_value=MagicMock(get_open_requests=MagicMock(return_value=[{"summary": "no_aid"}])),
+        ),
+        patch("monika.application.agent.chat_agent.ChatAgent", return_value=_ReadOnlyPrincipalAgent()),
+    ):
+        await ac_mod.websocket_agent_chat(ws_ro)
+
+    # Verify attach/read fallback map hit when websocket lacks .state
+    class _NoStateWs:
+        pass
+
+    no_state_ws: Any = _NoStateWs()
+    ws_common.attach_ws_security_state(no_state_ws, fingerprint="fp-1", device_id="dev-1")
+    assert ws_common.read_ws_security_state(no_state_ws) == ("fp-1", "dev-1")
+
+    # Handshake with valid ticket
+    t_unk = mgr.create_ticket(user_id="u_unk")
     ws_tkt_hs = _FakeWebSocket(incoming=[json.dumps({"type": "authenticate", "ticket": t_unk})])
     await ac_mod.websocket_agent_chat(ws_tkt_hs)
-    assert ws_tkt_hs.sent_json[0]["role"] == "viewer"
+    assert ws_tkt_hs.sent_json[0]["authenticated"] is True
 
     # 7. Full authenticated interactive session covering all message types, model prefs, tool hooks, approvals, replay, reset, interrupt
-    t_adm = mgr.create_ticket(user_id="adm_1", role="admin")
+    t_adm = mgr.create_ticket(user_id="adm_1")
 
     class _PydanticCfg:
         def model_dump(self):
@@ -265,10 +307,16 @@ async def test_ws_agent_chat_all_branches(monkeypatch: pytest.MonkeyPatch):
 
     fake_agent.set_tool_event_listener.side_effect = _set_hook
 
+    done_fut: asyncio.Future[dict[str, object]] = asyncio.get_running_loop().create_future()
+    done_fut.set_result({"ok": True})
+    ac_mod._pending_ui_acks["cmd_done"] = done_fut
+
     msgs = [
         "ping",
         "{bad_json",
         json.dumps({"type": "unknown_evt"}),
+        json.dumps({"type": "ui_state", "command_id": "cmd_done", "state": "not_a_dict"}),
+        json.dumps({"type": "ui_state", "command_id": "cmd_miss", "state": {"tab": "live"}}),
         json.dumps({"type": "interrupt"}),
         json.dumps({"type": "reset_session"}),
         json.dumps({"type": "authenticate", "token": "bad_tok"}),
@@ -280,6 +328,7 @@ async def test_ws_agent_chat_all_branches(monkeypatch: pytest.MonkeyPatch):
         json.dumps({"type": "authenticate", "token": "adm_k"}),
         json.dumps({"type": "approval_response", "action_id": "a1", "decision": "allow_once"}),
         json.dumps({"type": "approval_response", "action_id": "a2", "decision": "allow_session"}),
+        json.dumps({"type": "approval_response", "action_id": "a2b", "decision": "allow_session"}),
         json.dumps({"type": "approval_response", "action_id": "a3", "decision": "deny"}),
         json.dumps({"type": "approval_response", "action_id": "a4", "decision": "mystery"}),
         json.dumps({"type": "message", "text": "   "}),
@@ -387,7 +436,7 @@ async def test_ws_agent_chat_all_branches(monkeypatch: pytest.MonkeyPatch):
 
 
 async def test_ws_live_feed_all_branches(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_k,operator:ops_k,viewer:view_k")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_k")
 
     # Early rejections with close raising
     for ws_obj in (
@@ -411,6 +460,8 @@ async def test_ws_live_feed_all_branches(monkeypatch: pytest.MonkeyPatch):
         [],
         [json.dumps({"type": "bad"})],
         [json.dumps({"type": "authenticate", "ticket": "bad_t"})],
+        [json.dumps({"type": "authenticate", "token": "bad_t_tok"})],
+        [json.dumps({"type": "authenticate", "token": "adm_k"})],
     ):
         ws_hs = _FakeWebSocket(incoming=hs_in)
         await lf_mod.websocket_live_feed(ws_hs)
@@ -419,14 +470,14 @@ async def test_ws_live_feed_all_branches(monkeypatch: pytest.MonkeyPatch):
     ws_hs_err.close_side_effect = RuntimeError("close fail")
     await lf_mod.websocket_live_feed(ws_hs_err)
 
-    t_hs = mgr.create_ticket(user_id="u1", role="unknown_role")
+    t_hs = mgr.create_ticket(user_id="u1")
     ws_hs_tkt = _FakeWebSocket(incoming=[json.dumps({"type": "authenticate", "ticket": t_hs})])
     await lf_mod.websocket_live_feed(ws_hs_tkt)
 
-    # Full loop: since_seq, open_approvals, ping, authenticate, replay, steer/approve/reject (viewer & operator), invalid json
-    t_adm = mgr.create_ticket(user_id="u2", role="admin")
+    # Full loop: since_seq, open_approvals, ping, authenticate, replay, steer/approve/reject, invalid json
+    t_adm = mgr.create_ticket(user_id="u2")
     ws_view = _FakeWebSocket(
-        headers={"x-api-key": "view_k"},
+        headers={"x-api-key": "adm_k"},
         query_params={"since_seq": "0"},
         incoming=[
             "ping",
@@ -510,16 +561,16 @@ async def test_ws_live_feed_all_branches(monkeypatch: pytest.MonkeyPatch):
 
 
 async def test_ws_logs_and_pty_all_branches(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_k,operator:ops_k,viewer:view_k")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_k")
     mgr = get_ws_ticket_manager()
 
     # ws/logs early gates
     await logs_mod.websocket_system_logs(_FakeWebSocket(headers={"origin": "https://evil.example"}))
-    await logs_mod.websocket_system_logs(_FakeWebSocket(query_params={"token": "ops_k"}))
+    await logs_mod.websocket_system_logs(_FakeWebSocket(query_params={"token": "adm_k"}))
     await logs_mod.websocket_system_logs(_FakeWebSocket(headers={"x-api-key": "bad"}))
-    await logs_mod.websocket_system_logs(_FakeWebSocket(headers={"x-api-key": "view_k"}))
+    await logs_mod.websocket_system_logs(_FakeWebSocket())
 
-    t_ops = mgr.create_ticket(user_id="ops1", role="operator")
+    t_ops = mgr.create_ticket(user_id="ops1")
     with patch(
         "monika.application.services.log_stream_service.LogStreamService.create_streamer",
         side_effect=ValueError("bad file"),
@@ -554,7 +605,7 @@ async def test_ws_logs_and_pty_all_branches(monkeypatch: pytest.MonkeyPatch):
                 return_value={"lines": []},
             ),
         ):
-            ws_l = _FakeWebSocket(headers={"x-api-key": "ops_k"}, query_params={"ticket": "expired_tkt"})
+            ws_l = _FakeWebSocket(headers={"x-api-key": "adm_k"}, query_params={"ticket": "expired_tkt"})
             if mode == "cancel":
                 with pytest.raises(asyncio.CancelledError):
                     await logs_mod.websocket_system_logs(ws_l)
@@ -572,10 +623,10 @@ async def test_ws_logs_and_pty_all_branches(monkeypatch: pytest.MonkeyPatch):
     await pty_mod.websocket_terminal_pty(_FakeWebSocket(query_params={"token": "adm_k"}))
     await pty_mod.websocket_terminal_pty(_FakeWebSocket())
     await pty_mod.websocket_terminal_pty(_FakeWebSocket(headers={"x-api-key": "bad"}))
-    await pty_mod.websocket_terminal_pty(_FakeWebSocket(headers={"x-api-key": "ops_k"}))
+    await pty_mod.websocket_terminal_pty(_FakeWebSocket(headers={"x-forwarded-for": "198.51.100.7"}))
 
     # PTY interactive session (no process -> drain_output + echo bytes + resize/input/empty/disconnect)
-    t_pty = mgr.create_ticket(user_id="adm1", role="admin")
+    t_pty = mgr.create_ticket(user_id="adm1")
 
     class _FakePtyNoProc:
         def __init__(self):
@@ -787,5 +838,6 @@ async def test_ws_logs_and_pty_all_branches(monkeypatch: pytest.MonkeyPatch):
         with patch("asyncio.wait", side_effect=_wait_no_pending):
             await pty_mod.websocket_terminal_pty(ws_pty4)
 
-    fp_unreg, role_unreg = ws_common.read_ws_security_state(_FakeWebSocket(), default_role=Role.ADMIN)
-    assert len(fp_unreg) > 0 and role_unreg == Role.ADMIN
+    ws_common.attach_ws_security_state(_FakeWebSocket(), fingerprint="fp-1", device_id="dev-1")
+    fp_unreg, dev_unreg = ws_common.read_ws_security_state(_FakeWebSocket())
+    assert fp_unreg == "" and dev_unreg is None

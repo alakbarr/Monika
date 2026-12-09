@@ -12,13 +12,17 @@ import uuid
 from typing import Any, List, Optional
 from weakref import WeakKeyDictionary
 
-from fastapi import APIRouter, Query, Request, WebSocket
+from fastapi import APIRouter, Depends, Query, Request, WebSocket
 from fastapi.responses import JSONResponse
 
-from monika.core.security.http_auth import LOCAL_SESSION_COOKIE_NAME, SafeModeManager, get_ws_ticket_manager
+from monika.core.security.http_auth import (
+    LOCAL_SESSION_COOKIE_NAME,
+    get_ws_ticket_manager,
+    verify_owner_credential,
+)
 from monika.core.streaming.session_keys import assert_session_owner
 from monika.core.streaming.stream_scrubber import StatefulStreamScrubber
-from monika.interfaces.dashboard.rbac import Role, require_role, resolve_role
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.schemas import (
     ConversationMessageItem,
     ConversationSessionItem,
@@ -34,30 +38,35 @@ websocket_router = router
 
 MAX_ACTIVE_WEBSOCKETS = 100
 _VALID_SESSION_ID_RE = re.compile(r"^[a-zA-Z0-9:_-]{1,96}$")
-_FALLBACK_WS_SECURITY: WeakKeyDictionary[object, tuple[str, Role]] = WeakKeyDictionary()
+_FALLBACK_WS_SECURITY: WeakKeyDictionary[object, tuple[str, Optional[str]]] = WeakKeyDictionary()
 
 
-def attach_ws_security_state(websocket: WebSocket, *, fingerprint: str, base_role: Role) -> None:
-    """Bind principal fingerprint & base role onto websocket.state (or WeakKeyDictionary on mocks)."""
+def attach_ws_security_state(
+    websocket: WebSocket,
+    *,
+    fingerprint: str,
+    device_id: Optional[str] = None,
+) -> None:
+    """Bind principal fingerprint and optional device_id onto websocket.state (or fallback map)."""
     state = getattr(websocket, "state", None)
     if state is not None:
         state.auth_fingerprint = fingerprint
-        state.base_role = base_role
+        state.device_id = device_id
         return
-    _FALLBACK_WS_SECURITY[websocket] = (fingerprint, base_role)
+    _FALLBACK_WS_SECURITY[websocket] = (fingerprint, device_id)
 
 
-def read_ws_security_state(websocket: WebSocket, *, default_role: Optional[Role]) -> tuple[str, Role]:
-    """Read principal fingerprint & base role from websocket.state or fallback store safely."""
+def read_ws_security_state(websocket: WebSocket) -> tuple[str, Optional[str]]:
+    """Read principal fingerprint and optional device_id from websocket.state or fallback store safely."""
     state = getattr(websocket, "state", None)
     if state is not None:
-        fp = str(getattr(state, "auth_fingerprint", "") or SafeModeManager.principal_fingerprint(""))
-        base_r = getattr(state, "base_role", None) or default_role or Role.VIEWER
-        return fp, base_r
+        fp = str(getattr(state, "auth_fingerprint", "") or "")
+        dev_id = getattr(state, "device_id", None)
+        return fp, (str(dev_id) if dev_id else None)
     cached = _FALLBACK_WS_SECURITY.get(websocket)
     if cached is not None:
         return cached
-    return SafeModeManager.principal_fingerprint(""), default_role or Role.VIEWER
+    return "", None
 
 
 def is_origin_allowed(websocket: WebSocket, is_localhost: bool) -> bool:
@@ -93,22 +102,24 @@ async def resolve_ws_pre_accept_auth(
     is_localhost: bool,
     ws_logger: logging.Logger,
     log_prefix: str,
-) -> tuple[bool, Optional[Role], Optional[str], bool]:
+) -> tuple[bool, Optional[str], Optional[str], bool]:
     """Authenticate WS upgrade via ?ticket= or headers/cookie; reject failed ?ticket= immediately."""
     ticket_mgr = get_ws_ticket_manager()
-    role: Optional[Role] = None
     principal_uid: Optional[str] = None
+    device_id: Optional[str] = None
     authenticated = False
 
     ticket_param = websocket.query_params.get("ticket")
     if ticket_param:
         ticket_payload = ticket_mgr.validate_and_consume(ticket_param)
         if ticket_payload:
-            base_role = Role(ticket_payload.role) if ticket_payload.role in [r.value for r in Role] else Role.VIEWER
-            fp = ticket_payload.fingerprint or SafeModeManager.principal_fingerprint("")
-            role = SafeModeManager.resolve_effective_role(base_role, fp)
-            attach_ws_security_state(websocket, fingerprint=fp, base_role=base_role)
+            attach_ws_security_state(
+                websocket,
+                fingerprint=ticket_payload.fingerprint,
+                device_id=ticket_payload.device_id,
+            )
             principal_uid = ticket_payload.user_id
+            device_id = ticket_payload.device_id
             authenticated = True
 
     if not authenticated:
@@ -116,44 +127,46 @@ async def resolve_ws_pre_accept_auth(
         bearer_key = auth_header.replace("Bearer ", "").strip() if auth_header.startswith("Bearer ") else ""
         cookie_key = websocket.cookies.get(LOCAL_SESSION_COOKIE_NAME, "").strip() if is_localhost else ""
         client_key = websocket.headers.get("x-api-key") or bearer_key or cookie_key or ""
-        try:
-            base_role = resolve_role(str(client_key), is_localhost=is_localhost)
-            fp = SafeModeManager.principal_fingerprint(str(client_key))
-            role = SafeModeManager.resolve_effective_role(base_role, fp)
-            attach_ws_security_state(websocket, fingerprint=fp, base_role=base_role)
+        configured_api_key = os.getenv("DASHBOARD_API_KEY", "").strip() or None
+        auth_res = verify_owner_credential(
+            str(client_key),
+            is_localhost=is_localhost,
+            configured_api_key=configured_api_key,
+        )
+        if auth_res.authenticated:
+            attach_ws_security_state(
+                websocket,
+                fingerprint=auth_res.fingerprint,
+                device_id=auth_res.device_id,
+            )
+            principal_uid = auth_res.principal_id
+            device_id = auth_res.device_id
             authenticated = True
-        except PermissionError:
-            if client_key or ticket_param:
-                reason = (
-                    "Unauthorized: Expired or invalid ticket"
-                    if (ticket_param and not client_key)
-                    else "Unauthorized: Invalid API key"
-                )
-                ws_logger.warning(f"{log_prefix} Unauthorized connection attempt from {client_host}: {reason}")
-                await close_ws_safely(websocket, code=1008, reason=reason)
-                return True, None, None, False
-            authenticated = False
+        elif client_key or ticket_param:
+            reason = (
+                "Unauthorized: Expired or invalid ticket"
+                if (ticket_param and not client_key)
+                else "Unauthorized: Invalid API key"
+            )
+            ws_logger.warning(f"{log_prefix} Unauthorized connection attempt from {client_host}: {reason}")
+            await close_ws_safely(websocket, code=1008, reason=reason)
+            return True, None, None, False
 
-    return False, role, principal_uid, authenticated
+    return False, principal_uid, device_id, authenticated
 
 
 def authorize_ws_chat_session(
     requested_sid: Optional[str],
-    role: Optional[Role],
     principal_uid: Optional[str],
 ) -> tuple[bool, str, str]:
-    """Validate and authorize WebSocket agent-chat session_id (anti-IDOR) via session_keys."""
-    role_val = role.value if role else "viewer"
-    caller_uid = (principal_uid or f"dash_{role_val}").strip() or f"dash_{role_val}"
+    """Validate WebSocket agent-chat session_id format and owner continuity."""
+    caller_uid = (principal_uid or "owner").strip() or "owner"
     if not requested_sid:
-        return True, f"dash:{role_val}:{uuid.uuid4().hex[:8]}", ""
+        return True, f"dash:owner:{uuid.uuid4().hex[:8]}", ""
     clean_sid = requested_sid.strip()
     if not _VALID_SESSION_ID_RE.match(clean_sid):
         return False, "", "Forbidden: Invalid session_id format"
-    try:
-        assert_session_owner(clean_sid, caller_user_id=caller_uid, is_admin=(role == Role.ADMIN))
-    except PermissionError as exc:
-        return False, "", str(exc)
+    assert_session_owner(clean_sid, caller_user_id=caller_uid, is_admin=True)
     return True, clean_sid, ""
 
 
@@ -244,36 +257,36 @@ class TokenCoalescingBuffer:
         await self.flush(final=True)
 
 
-@router.post("/api/v1/ws/ticket", response_model=WsTicketResponse, tags=["WebSocket"])
-@require_role(Role.VIEWER)
+@router.post(
+    "/api/v1/ws/ticket", response_model=WsTicketResponse, tags=["WebSocket"], dependencies=[Depends(require_owner_dep)]
+)
 async def create_ws_ticket(request: Request) -> dict[str, Any]:
     """Generate an ephemeral, single-use ticket for secure WebSocket connection."""
     manager = get_ws_ticket_manager()
-    role_val = getattr(request.state, "role", Role.VIEWER)
-    role_str = role_val.value if isinstance(role_val, Role) else str(role_val)
-    raw_uid = getattr(request.state, "user_id", None) or request.headers.get("X-User-Id") or f"dash_{role_str}"
-    user_id = re.sub(r"[^a-zA-Z0-9_-]", "", str(raw_uid))[:48] or f"dash_{role_str}"
+    raw_uid = getattr(request.state, "principal_id", None) or request.headers.get("X-User-Id") or "owner"
+    user_id = re.sub(r"[^a-zA-Z0-9_-]", "", str(raw_uid))[:48] or "owner"
+    device_id = getattr(request.state, "device_id", None)
     fp = getattr(request.state, "auth_fingerprint", "") or ""
-    ticket = manager.create_ticket(user_id=user_id, role=role_str, fingerprint=str(fp))
+    ticket = manager.create_ticket(user_id=user_id, device_id=device_id, fingerprint=str(fp))
     return {
         "status": "success",
         "ticket": ticket,
-        "expires_in_seconds": 30,
-        "role": role_str,
+        "expires_in_seconds": 60,
         "web_pty_enabled": os.getenv("MONIKA_ENABLE_WEB_PTY", "false").strip().lower() == "true",
     }
 
 
-def _extract_request_principal(request: Request) -> tuple[Role, str]:
-    role_val = getattr(request.state, "role", Role.VIEWER)
-    role = role_val if isinstance(role_val, Role) else Role.VIEWER
-    raw_uid = getattr(request.state, "user_id", None) or request.headers.get("X-User-Id") or f"dash_{role.value}"
-    user_id = re.sub(r"[^a-zA-Z0-9_-]", "", str(raw_uid))[:48] or f"dash_{role.value}"
-    return role, user_id
+def _extract_request_principal(request: Request) -> str:
+    raw_uid = getattr(request.state, "principal_id", None) or request.headers.get("X-User-Id") or "owner"
+    return re.sub(r"[^a-zA-Z0-9_-]", "", str(raw_uid))[:48] or "owner"
 
 
-@router.get("/api/v1/sessions", response_model=List[ConversationSessionItem], tags=["Sessions"])
-@require_role(Role.VIEWER)
+@router.get(
+    "/api/v1/sessions",
+    response_model=List[ConversationSessionItem],
+    tags=["Sessions"],
+    dependencies=[Depends(require_owner_dep)],
+)
 async def list_sessions(
     request: Request,
     source: Optional[str] = Query(default=None, description="'telegram', 'dashboard', 'web', or 'cli'"),
@@ -289,8 +302,12 @@ async def list_sessions(
     return await SessionHistoryService.list_sessions(source=source, channel=channel, search=search, limit=limit)
 
 
-@router.get("/api/v1/sessions/{session_id}/messages", response_model=List[ConversationMessageItem], tags=["Sessions"])
-@require_role(Role.VIEWER)
+@router.get(
+    "/api/v1/sessions/{session_id}/messages",
+    response_model=List[ConversationMessageItem],
+    tags=["Sessions"],
+    dependencies=[Depends(require_owner_dep)],
+)
 async def get_session_messages(
     session_id: str,
     request: Request,
@@ -302,18 +319,22 @@ async def get_session_messages(
     return await SessionHistoryService.get_session_messages(session_id=session_id, limit=limit)
 
 
-@router.patch("/api/v1/sessions/{session_id}", response_model=SessionMutationResponse, tags=["Sessions"])
-@require_role(Role.OPERATOR)
+@router.patch(
+    "/api/v1/sessions/{session_id}",
+    response_model=SessionMutationResponse,
+    tags=["Sessions"],
+    dependencies=[Depends(require_owner_dep)],
+)
 async def rename_session(
     session_id: str,
     payload: SessionRenameRequest,
     request: Request,
 ) -> Any:
-    """Rename a conversation session (enforces session ownership unless Admin)."""
+    """Rename a conversation session."""
     from monika.application.services.session_history_service import SessionHistoryService
 
-    role, principal_uid = _extract_request_principal(request)
-    ok_sid, clean_sid, sid_err = authorize_ws_chat_session(session_id, role, principal_uid)
+    principal_uid = _extract_request_principal(request)
+    ok_sid, clean_sid, sid_err = authorize_ws_chat_session(session_id, principal_uid)
     if not ok_sid:
         return JSONResponse(status_code=403, content={"status": "forbidden", "message": sid_err})
 
@@ -337,8 +358,12 @@ async def rename_session(
     )
 
 
-@router.delete("/api/v1/sessions/{session_id}", response_model=SessionMutationResponse, tags=["Sessions"])
-@require_role(Role.OPERATOR)
+@router.delete(
+    "/api/v1/sessions/{session_id}",
+    response_model=SessionMutationResponse,
+    tags=["Sessions"],
+    dependencies=[Depends(require_owner_dep)],
+)
 async def delete_session(
     session_id: str,
     request: Request,
@@ -346,8 +371,8 @@ async def delete_session(
     """Delete a conversation session from canonical AgentSession and legacy TelegramConversation tables."""
     from monika.application.services.session_history_service import SessionHistoryService
 
-    role, principal_uid = _extract_request_principal(request)
-    ok_sid, clean_sid, sid_err = authorize_ws_chat_session(session_id, role, principal_uid)
+    principal_uid = _extract_request_principal(request)
+    ok_sid, clean_sid, sid_err = authorize_ws_chat_session(session_id, principal_uid)
     if not ok_sid:
         return JSONResponse(status_code=403, content={"status": "forbidden", "message": sid_err})
 

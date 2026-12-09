@@ -76,8 +76,6 @@ BLOCKED_ENV_VARS: frozenset[str] = frozenset(
         "MT5_EXPECTED_TRADE_MODE",
         "MONIKA_ENABLE_WEB_PTY",
         "DASHBOARD_API_KEY",
-        "DASHBOARD_API_KEYS",
-        "DASHBOARD_ELEVATE_PIN",
         "SETTINGS_PATH",
         "MONIKA_ORDER_SIGNING_SECRET",
         "MONIKA_MANDATE_SECRET",

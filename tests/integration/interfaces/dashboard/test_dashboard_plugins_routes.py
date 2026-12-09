@@ -16,7 +16,7 @@ from monika.interfaces.dashboard.api import app
 
 @pytest_asyncio.fixture
 async def client(monkeypatch, tmp_path: Path):
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:test_adm_key")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "test_adm_key")
     settings_file = tmp_path / "settings.yaml"
     settings_file.write_text(
         "plugins:\n"

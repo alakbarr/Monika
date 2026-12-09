@@ -49,6 +49,14 @@ from monika.interfaces.dashboard.routes import (
 from monika.interfaces.dashboard.routes.system import _parse_iso_datetime, get_health_diagnostics
 
 
+_OWNER_HEADERS = {"X-API-Key": "test_adm_key"}
+
+
+@pytest.fixture(autouse=True)
+def _owner_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DASHBOARD_API_KEY", "test_adm_key")
+
+
 def test_modular_routers_exported_and_mounted():
     """Verify all 23 routers are properly populated and included in all_routers."""
     assert len(all_routers) == 23
@@ -124,7 +132,8 @@ async def test_ping_endpoint_via_async_client(dashboard_async_client: AsyncClien
 
 async def test_context_tracker_endpoint(dashboard_async_client: AsyncClient):
     """Verify /api/v1/tokens/context-tracker responds with accumulator metrics."""
-    response = await dashboard_async_client.get("/api/v1/tokens/context-tracker")
+    assert (await dashboard_async_client.get("/api/v1/tokens/context-tracker")).status_code == 401
+    response = await dashboard_async_client.get("/api/v1/tokens/context-tracker", headers=_OWNER_HEADERS)
     assert response.status_code == 200
     data = response.json()
     assert "used_tokens" in data
@@ -134,7 +143,7 @@ async def test_context_tracker_endpoint(dashboard_async_client: AsyncClient):
 
 async def test_steer_endpoint(dashboard_async_client: AsyncClient, monkeypatch: pytest.MonkeyPatch):
     """Verify /api/actions/steer accepts SteerRequest and persists directive to real DB."""
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:test_adm_key")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "test_adm_key")
     response = await dashboard_async_client.post(
         "/api/v1/actions/steer",
         headers={"X-API-Key": "test_adm_key"},
@@ -148,7 +157,7 @@ async def test_steer_endpoint(dashboard_async_client: AsyncClient, monkeypatch: 
 
 async def test_calendar_upcoming_endpoint(dashboard_async_client: AsyncClient):
     """Verify /api/calendar/upcoming responds with event list."""
-    response = await dashboard_async_client.get("/api/v1/calendar/upcoming")
+    response = await dashboard_async_client.get("/api/v1/calendar/upcoming", headers=_OWNER_HEADERS)
     assert response.status_code == 200
     assert isinstance(response.json(), list)
 
@@ -161,7 +170,7 @@ async def test_skills_catalog_endpoint(dashboard_async_client: AsyncClient):
             "monika.interfaces.dashboard.routes.intelligence.get_skill_metadata", return_value={"description": "Test"}
         ),
     ):
-        response = await dashboard_async_client.get("/api/v1/skills")
+        response = await dashboard_async_client.get("/api/v1/skills", headers=_OWNER_HEADERS)
         assert response.status_code == 200
         data = response.json()
         assert "skills" in data
@@ -182,7 +191,7 @@ async def test_modify_position_endpoint(
     dashboard_async_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ):
     """Verify POST /api/positions/{ticket}/modify updates real Position SL/TP in SQLite."""
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:test_adm_key")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "test_adm_key")
     pos = Position(
         mt5_ticket=99999,
         symbol="EURUSD",
@@ -216,7 +225,9 @@ async def test_market_indicators_endpoint(dashboard_async_client: AsyncClient):
         "monika.application.services.technical_indicator_service.TechnicalIndicatorService.get_snapshot",
         return_value={"RSI_14": 55.4},
     ):
-        response = await dashboard_async_client.get("/api/v1/market/indicators/EURUSD?timeframe=H1")
+        response = await dashboard_async_client.get(
+            "/api/v1/market/indicators/EURUSD?timeframe=H1", headers=_OWNER_HEADERS
+        )
         assert response.status_code == 200
         data = response.json()
         assert data["symbol"] == "EURUSD"
@@ -226,7 +237,7 @@ async def test_market_indicators_endpoint(dashboard_async_client: AsyncClient):
 
 async def test_market_structure_endpoint(dashboard_async_client: AsyncClient):
     """Verify GET /api/market/structure/{symbol} returns structure levels."""
-    response = await dashboard_async_client.get("/api/v1/market/structure/EURUSD?timeframe=H4")
+    response = await dashboard_async_client.get("/api/v1/market/structure/EURUSD?timeframe=H4", headers=_OWNER_HEADERS)
     assert response.status_code == 200
     data = response.json()
     assert data["symbol"] == "EURUSD"
@@ -242,7 +253,9 @@ async def test_trade_trajectories_endpoint(dashboard_async_client: AsyncClient):
         "monika.application.benchmark.trade_trajectory_logger.TradeTrajectoryLogger.load_recent_trajectories",
         return_value=[{"symbol": "EURUSD", "decision": "BUY", "ticket": 12345, "timestamp": "2026-09-24T00:00:00Z"}],
     ):
-        response = await dashboard_async_client.get("/api/v1/observability/trajectories?limit=10")
+        response = await dashboard_async_client.get(
+            "/api/v1/observability/trajectories?limit=10", headers=_OWNER_HEADERS
+        )
         assert response.status_code == 200
         data = response.json()
         assert data["total"] == 1
@@ -267,7 +280,9 @@ async def test_cycle_decision_lineage_endpoint(dashboard_async_client: AsyncClie
     mock_event_log.trace_decision_lineage.return_value = []
 
     with patch("monika.core.telemetry.trading_cycle_event_log.get_cycle_event_log", return_value=mock_event_log):
-        response = await dashboard_async_client.get("/api/v1/observability/cycles/cycle-test-1/lineage?target_seq=2")
+        response = await dashboard_async_client.get(
+            "/api/v1/observability/cycles/cycle-test-1/lineage?target_seq=2", headers=_OWNER_HEADERS
+        )
         assert response.status_code == 200
         data = response.json()
         assert data["cycle_id"] == "cycle-test-1"

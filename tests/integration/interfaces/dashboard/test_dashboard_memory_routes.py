@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from httpx import AsyncClient
+import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.infrastructure.database.models import (
@@ -15,6 +16,14 @@ from monika.infrastructure.database.models import (
     DecisionReflection,
     PlaybookRuleAttribution,
 )
+
+
+@pytest.fixture(autouse=True)
+def _owner_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DASHBOARD_API_KEY", "test_adm_key")
+
+
+_OWNER_HEADERS = {"X-API-Key": "test_adm_key"}
 
 
 class TestDashboardMemoryRoutes:
@@ -47,7 +56,12 @@ class TestDashboardMemoryRoutes:
         )
         await db_session.commit()
 
-        res = await dashboard_async_client.get("/api/v1/memory/reflections?symbol=XAUUSD&limit=10")
+        assert (
+            await dashboard_async_client.get("/api/v1/memory/reflections?symbol=XAUUSD&limit=10")
+        ).status_code == 401
+        res = await dashboard_async_client.get(
+            "/api/v1/memory/reflections?symbol=XAUUSD&limit=10", headers=_OWNER_HEADERS
+        )
         assert res.status_code == 200
         data = res.json()
         assert isinstance(data, list)
@@ -70,7 +84,7 @@ class TestDashboardMemoryRoutes:
         )
         await db_session.commit()
 
-        res = await dashboard_async_client.get("/api/v1/memory/lessons?status=shadow")
+        res = await dashboard_async_client.get("/api/v1/memory/lessons?status=shadow", headers=_OWNER_HEADERS)
         assert res.status_code == 200
         data = res.json()
         assert isinstance(data, list)
@@ -96,7 +110,7 @@ class TestDashboardMemoryRoutes:
         )
         await db_session.commit()
 
-        res = await dashboard_async_client.get("/api/v1/memory/playbooks")
+        res = await dashboard_async_client.get("/api/v1/memory/playbooks", headers=_OWNER_HEADERS)
         assert res.status_code == 200
         data = res.json()
         assert isinstance(data, list)
@@ -127,7 +141,9 @@ class TestDashboardMemoryRoutes:
         )
         await db_session.commit()
 
-        res = await dashboard_async_client.post("/api/v1/memory/search", json={"query": "BOE", "limit": 10})
+        res = await dashboard_async_client.post(
+            "/api/v1/memory/search", json={"query": "BOE", "limit": 10}, headers=_OWNER_HEADERS
+        )
         assert res.status_code == 200
         data = res.json()
         assert data["query"] == "BOE"

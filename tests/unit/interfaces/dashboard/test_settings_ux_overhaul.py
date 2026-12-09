@@ -289,7 +289,7 @@ async def test_put_config_settings_returns_redacted_validation_errors(
 ) -> None:
     from monika.interfaces.dashboard.api import app
 
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_test_k")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_test_k")
     monkeypatch.chdir(tmp_path)
     settings_path = tmp_path / "settings.yaml"
     settings_path.write_text(yaml.safe_dump({"paper_trading": {"enabled": True}}), encoding="utf-8")

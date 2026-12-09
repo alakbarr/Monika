@@ -21,9 +21,7 @@ const cleanPreview = (text: string): string =>
     .trim();
 
 export const SessionBrowserPanel: React.FC = () => {
-  const { userRole, setActiveTab } = useDashboardStore();
-  const isAdmin = userRole === 'admin';
-  const isOperatorOrAdmin = userRole === 'operator' || userRole === 'admin';
+  const { isAuthenticated, setActiveTab } = useDashboardStore();
 
   const [sessions, setSessions] = useState<ConversationSessionItem[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
@@ -105,16 +103,7 @@ export const SessionBrowserPanel: React.FC = () => {
   const selectedSession = sessions.find((s) => s.session_id === selectedSessionId);
   const formatTimestamp = (ts: string | null) => fmt.utc(ts);
 
-  const isCrossChannelOrAdminOnly = Boolean(
-    selectedSession &&
-      !isAdmin &&
-      (selectedSession.source !== 'dashboard' || selectedSession.session_id.startsWith('dash:admin:'))
-  );
-  const resumeBlockedReason = isCrossChannelOrAdminOnly
-    ? 'Admin only'
-    : !isOperatorOrAdmin
-      ? 'Operator+ required'
-      : null;
+  const resumeBlockedReason = isAuthenticated ? null : 'Owner auth required';
 
   const handleResumeChat = (sid: string) => {
     requestResumeChatSession(sid);
@@ -307,9 +296,9 @@ export const SessionBrowserPanel: React.FC = () => {
           messages={messages}
           loadingMessages={loadingMessages}
           formatTimestamp={formatTimestamp}
-          canResume={!resumeBlockedReason}
+          canResume={isAuthenticated}
           resumeBlockedReason={resumeBlockedReason}
-          canMutate={isOperatorOrAdmin && !isCrossChannelOrAdminOnly}
+          canMutate={isAuthenticated}
           onResumeChat={handleResumeChat}
           onRenameSession={handleRenameSession}
           onDeleteSession={handleDeleteSession}

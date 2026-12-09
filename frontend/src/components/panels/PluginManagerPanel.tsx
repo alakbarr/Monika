@@ -13,8 +13,7 @@ import {
 } from './plugins/MarketplaceAndPipViews';
 
 export const PluginManagerPanel: React.FC = () => {
-  const userRole = useDashboardStore((s) => s.userRole);
-  const isAdmin = userRole === 'admin';
+  const isAuthenticated = useDashboardStore((s) => s.isAuthenticated);
   const [activeSubView, setActiveSubView] = useState<'installed' | 'marketplace' | 'custom'>('installed');
   const [plugins, setPlugins] = useState<PluginItem[]>([]);
   const [catalog, setCatalog] = useState<PluginCatalogItem[]>([]);
@@ -94,8 +93,8 @@ export const PluginManagerPanel: React.FC = () => {
 
   const executeInstall = async (packageName: string) => {
     setInstallTarget(null);
-    if (!isAdmin) {
-      setStatusBanner({ type: 'err', message: 'Forbidden: Installing plugins requires Role.ADMIN privileges.' });
+    if (!isAuthenticated) {
+      setStatusBanner({ type: 'err', message: 'Authentication required: Installing plugins requires an authenticated owner session.' });
       return;
     }
     sounds.playClick('toggle');
@@ -233,11 +232,11 @@ export const PluginManagerPanel: React.FC = () => {
       )}
 
       {activeSubView === 'marketplace' && (
-        <MarketplacePluginsView catalog={catalog} plugins={plugins} installing={installing} isAdmin={isAdmin} onInstall={handleInstall} />
+        <MarketplacePluginsView catalog={catalog} plugins={plugins} installing={installing} canEdit={isAuthenticated} onInstall={handleInstall} />
       )}
 
       {activeSubView === 'custom' && (
-        <CustomPipInstallerView customPackage={customPackage} setCustomPackage={setCustomPackage} installing={installing} isAdmin={isAdmin} onInstall={handleInstall} />
+        <CustomPipInstallerView customPackage={customPackage} setCustomPackage={setCustomPackage} installing={installing} canEdit={isAuthenticated} onInstall={handleInstall} />
       )}
 
       {showConsoleModal && (

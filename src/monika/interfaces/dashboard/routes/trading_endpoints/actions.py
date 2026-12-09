@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from monika.application.services.dashboard_query_service import DashboardQueryService
@@ -19,7 +19,7 @@ from monika.application.services.dashboard_trading_service import DashboardTradi
 from monika.application.services.onboarding_service import OnboardingService
 from monika.application.services.risk_control_service import RiskControlService
 from monika.core.container import ServiceContainer
-from monika.interfaces.dashboard.rbac import Role, require_role
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.routes.common import (
     _CONTAINER_DEP,
     SteerRequest,
@@ -34,11 +34,10 @@ from monika.interfaces.dashboard.schemas import TradingActionResponse
 logger = logging.getLogger("TradingAgent.DashboardAPI.Trading.Actions")
 _background_tasks: set[asyncio.Task[Any]] = set()
 
-actions_router = APIRouter()
+actions_router = APIRouter(dependencies=[Depends(require_owner_dep)])
 
 
 @actions_router.post("/api/v1/actions/trigger-cycle", response_model=TradingActionResponse, tags=["Actions"])
-@require_role(Role.OPERATOR)
 async def action_trigger_cycle(
     request: Request,
     body: Optional[TriggerCycleRequest] = None,
@@ -100,7 +99,6 @@ async def action_trigger_cycle(
 
 
 @actions_router.post("/api/v1/actions/steer", response_model=TradingActionResponse, tags=["Actions"])
-@require_role(Role.OPERATOR)
 async def action_steer(body: SteerRequest, request: Request):
     """Inject operator steering instruction / directive into active or next cycle."""
     symbols_str = ",".join(body.symbols) if body.symbols else "ALL"
@@ -141,7 +139,6 @@ async def action_steer(body: SteerRequest, request: Request):
 
 
 @actions_router.post("/api/v1/actions/kill-symbol/{symbol}", response_model=TradingActionResponse, tags=["Actions"])
-@require_role(Role.ADMIN)
 async def action_kill_symbol(
     symbol: str,
     request: Request,
@@ -179,7 +176,6 @@ async def action_kill_symbol(
 
 @actions_router.post("/api/v1/actions/emergency-kill", response_model=TradingActionResponse, tags=["Actions"])
 @actions_router.post("/api/v1/kill", response_model=TradingActionResponse, tags=["Actions"])
-@require_role(Role.ADMIN, allow_safe_mode_override=True)
 async def action_emergency_kill(request: Request, container: ServiceContainer = _CONTAINER_DEP):
     """Latch ESTOP, disk kill_switch.flag, and DB state FIRST (<10ms), then trigger broker liquidation."""
     eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
@@ -234,7 +230,6 @@ async def action_emergency_kill(request: Request, container: ServiceContainer = 
 @actions_router.post("/api/v1/actions/resume", response_model=TradingActionResponse, tags=["Actions"])
 @actions_router.post("/api/v1/actions/resume-trading", response_model=TradingActionResponse, tags=["Actions"])
 @actions_router.post("/api/v1/resume", response_model=TradingActionResponse, tags=["Actions"])
-@require_role(Role.ADMIN)
 async def action_resume_trading(request: Request, container: ServiceContainer = _CONTAINER_DEP):
     """Resume system trading operations, clearing kill switch, pause flags, and resetting EffectGate."""
     eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
@@ -268,7 +263,6 @@ async def action_resume_trading(request: Request, container: ServiceContainer = 
 
 @actions_router.post("/api/v1/actions/pause", response_model=TradingActionResponse, tags=["Actions"])
 @actions_router.post("/api/v1/actions/pause-trading", response_model=TradingActionResponse, tags=["Actions"])
-@require_role(Role.ADMIN, allow_safe_mode_override=True)
 async def action_pause_trading(request: Request):
     """Pause system trading operations."""
     session_factory = OnboardingService.get_async_session_factory()
@@ -287,7 +281,6 @@ async def action_pause_trading(request: Request):
 
 
 @actions_router.post("/api/v1/actions/unsuspend", response_model=TradingActionResponse, tags=["Actions"])
-@require_role(Role.ADMIN)
 async def action_unsuspend_symbols(request: Request):
     """Lift trading suspension on all instruments or specific symbol."""
     try:
@@ -310,7 +303,6 @@ async def action_unsuspend_symbols(request: Request):
     tags=["Actions"],
     include_in_schema=False,
 )
-@require_role(Role.OPERATOR)
 async def action_approve_trade(
     trade_id: int,
     request: Request,

@@ -2,8 +2,7 @@ import React from 'react';
 import { RotateCcw, Save } from 'lucide-react';
 
 interface ConfigEditorMastheadProps {
-  userRole: string | null;
-  isAdmin: boolean;
+  isAuthenticated: boolean;
   hasChanges: boolean;
   changeCount?: number;
   saving: boolean;
@@ -14,8 +13,7 @@ interface ConfigEditorMastheadProps {
 }
 
 export const ConfigEditorMasthead: React.FC<ConfigEditorMastheadProps> = ({
-  userRole,
-  isAdmin,
+  isAuthenticated,
   hasChanges,
   changeCount = 0,
   saving,
@@ -26,8 +24,8 @@ export const ConfigEditorMasthead: React.FC<ConfigEditorMastheadProps> = ({
 }) => (
   <div className="ws-toolbar">
     <div className="ws-toolbar-group" style={{ flexWrap: 'wrap' }}>
-      <span className={`ws-pill ${isAdmin ? 'ws-pill--gain' : ''}`} style={{ fontFamily: 'var(--font-mono)' }}>
-        ROLE: {(userRole || 'VIEWER').toUpperCase()}
+      <span className={`ws-pill ${isAuthenticated ? 'ws-pill--gain' : ''}`} style={{ fontFamily: 'var(--font-mono)' }}>
+        {isAuthenticated ? 'SESSION: OWNER' : 'AUTH REQUIRED'}
       </span>
       <span
         className={`ws-pill ${paperEnabled ? '' : 'ws-pill--loss'}`}
@@ -64,7 +62,7 @@ export const ConfigEditorMasthead: React.FC<ConfigEditorMastheadProps> = ({
       <button
         type="button"
         onClick={onOpenDiffModal}
-        disabled={!hasChanges || !isAdmin || saving}
+        disabled={!hasChanges || !isAuthenticated || saving}
         className="ws-btn-primary"
       >
         <Save size={12} />

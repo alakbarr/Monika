@@ -40,7 +40,7 @@ test.describe('Unified Dynamic Model & Provider Studio E2E', () => {
     const dockNav = page.getByRole('navigation', { name: 'Workspace Navigation', exact: true });
     const subNav = page.getByRole('navigation', { name: 'Sub-workspace Navigation' });
     await dockNav.getByRole('button', { name: 'Settings' }).click();
-    await expect(page.getByText(/ROLE: ADMIN/i)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/SESSION: OWNER/i)).toBeVisible({ timeout: 10_000 });
 
     await subNav.getByRole('button', { name: 'LLM', exact: true }).click();
     await expect(page.getByText(/PROVIDER, ROUTER & HARNESS STUDIO/i)).toBeVisible({ timeout: 10_000 });

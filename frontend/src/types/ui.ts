@@ -3,8 +3,6 @@
 // Description: Frontend-Only UI & View-Model Types (Not Backed by OpenAPI SSOT)
 // ==============================================================================
 
-export type UserRole = 'viewer' | 'operator' | 'admin';
-
 export type GraphNodeStatus = 'done' | 'running' | 'pending' | 'failed' | 'skipped';
 
 export interface ChatProposedAction {

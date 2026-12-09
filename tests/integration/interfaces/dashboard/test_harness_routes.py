@@ -11,7 +11,7 @@ from monika.interfaces.dashboard.api import app
 
 @pytest.fixture
 def client(monkeypatch):
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:test_adm_key")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "test_adm_key")
     return TestClient(app, headers={"X-API-Key": "test_adm_key"})
 
 

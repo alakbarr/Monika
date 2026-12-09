@@ -5,8 +5,7 @@ import { useDashboardStore } from '../../../store/dashboardStore';
 import { Terminal } from 'lucide-react';
 
 export const LiveLogsViewerCard: React.FC = () => {
-  const userRole = useDashboardStore((s) => s.userRole);
-  const isViewerOnly = userRole === 'viewer';
+  const isAuthenticated = useDashboardStore((s) => s.isAuthenticated);
   const [logsOpen, setLogsOpen] = useState(false);
   const [logLevel, setLogLevel] = useState('INFO');
   const [logLines, setLogLines] = useState<{ level: string; line: string }[]>([]);
@@ -15,7 +14,7 @@ export const LiveLogsViewerCard: React.FC = () => {
   const [logError, setLogError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!logsOpen || isViewerOnly) return;
+    if (!logsOpen || !isAuthenticated) return;
     let active = true;
     api
       .systemLogs(undefined, logLevel, 150)
@@ -27,15 +26,15 @@ export const LiveLogsViewerCard: React.FC = () => {
       })
       .catch((err) => {
         if (!active) return;
-        setLogError(err instanceof Error ? err.message : 'Unable to load system logs (Operator+ role required).');
+        setLogError(err instanceof Error ? err.message : 'Unable to load system logs (owner authentication required).');
       });
     return () => {
       active = false;
     };
-  }, [logsOpen, logLevel, isViewerOnly]);
+  }, [logsOpen, logLevel, isAuthenticated]);
 
   useEffect(() => {
-    if (!logsOpen || !logStreamActive || isViewerOnly) return;
+    if (!logsOpen || !logStreamActive || !isAuthenticated) return;
     let ws: WebSocket | null = null;
     let cancelled = false;
     api
@@ -64,7 +63,7 @@ export const LiveLogsViewerCard: React.FC = () => {
       cancelled = true;
       if (ws && ws.readyState < WebSocket.CLOSING) ws.close();
     };
-  }, [logsOpen, logStreamActive, logLevel, isViewerOnly]);
+  }, [logsOpen, logStreamActive, logLevel, isAuthenticated]);
 
   return (
     <section className="ws-surface">
@@ -105,7 +104,7 @@ export const LiveLogsViewerCard: React.FC = () => {
           )}
           <button
             type="button"
-            disabled={isViewerOnly}
+            disabled={!isAuthenticated}
             className="ws-btn-subtle"
             onClick={() => setLogsOpen((v) => !v)}
           >
@@ -115,9 +114,9 @@ export const LiveLogsViewerCard: React.FC = () => {
       </div>
 
       <div className="ws-section-body">
-        {isViewerOnly ? (
+        {!isAuthenticated ? (
           <div style={{ fontSize: '12px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>
-            Logs viewer paused in Viewer / Safe Mode (Operator+ role required; /system/logs requests skipped).
+            Logs viewer paused until owner session is authenticated (/system/logs requests skipped).
           </div>
         ) : !logsOpen ? (
           <div style={{ fontSize: '12px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>

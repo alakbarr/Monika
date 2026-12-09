@@ -12,7 +12,12 @@ from unittest.mock import AsyncMock, patch, MagicMock
 from monika.interfaces.dashboard.api import app
 from monika.infrastructure.database.models import BacktestRun, BacktestTrade
 
-client = TestClient(app)
+client = TestClient(app, headers={"X-API-Key": "test_adm_key"})
+
+
+@pytest.fixture(autouse=True)
+def _owner_api_key(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("DASHBOARD_API_KEY", "test_adm_key")
 
 
 def test_list_backtest_runs():
@@ -106,7 +111,7 @@ def test_get_backtest_run_details():
 
 def test_trigger_backtest_run():
     """Verify POST /api/backtest/run queues a background backtest execution."""
-    with patch.dict(os.environ, {"DASHBOARD_API_KEYS": "admin:test_adm_key"}):
+    with patch.dict(os.environ, {"DASHBOARD_API_KEY": "test_adm_key"}):
         with patch("fastapi.BackgroundTasks.add_task"):
             resp = client.post(
                 "/api/v1/backtest/run",

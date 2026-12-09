@@ -260,13 +260,9 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     const adminToken = readLocalAdminToken();
     await page.goto('/?tab=trading_terminal');
 
-    // Unlock docked Order Desk via AuthModal button
-    const unlockBtn = page.getByRole('button', { name: 'UNLOCK ORDER DESK' });
-    await expect(unlockBtn).toBeVisible({ timeout: 10_000 });
-    await unlockBtn.click();
-    const authDialog = page.getByRole('dialog', { name: /DASHBOARD AUTHENTICATION/i });
-    await authDialog.locator('#dashboard-api-key-input').fill(adminToken);
-    await authDialog.getByRole('button', { name: 'Authenticate & Connect' }).click();
+    // Single-owner localhost session unlocks the docked Order Desk automatically
+    await expect(page.getByLabel('Order Execution Type')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('button', { name: 'UNLOCK ORDER DESK' })).toHaveCount(0);
 
     // 1. Verify Pro Chart 1 / 2 / 3 pane buttons and persisted Drawing API roundtrip
     await page.getByRole('button', { name: /1 · FULL CHART/i }).click();
@@ -381,7 +377,7 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     expect(pageErrors).toEqual([]);
   });
 
-  test('Journey 8: 7-tab Settings, Engine & Data, Global Search, Restricted Assets, Safe-Mode Downgrade + Kill Reachability + Elevate, Vault & Harness Telemetry', async ({
+  test('Journey 8: 7-tab Settings, Engine & Data, Global Search, Restricted Assets, Owner Session Access + Kill Reachability, Vault & Harness Telemetry', async ({
     page,
   }) => {
     const consoleErrors: string[] = [];
@@ -408,7 +404,7 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     const dockNav = page.getByRole('navigation', { name: 'Workspace Navigation', exact: true });
     const subNav = page.getByRole('navigation', { name: 'Sub-workspace Navigation' });
     await dockNav.getByRole('button', { name: 'Settings' }).click();
-    await expect(page.getByText(/ROLE: ADMIN/i)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/SESSION: OWNER/i)).toBeVisible({ timeout: 10_000 });
 
     // Confirm removed clutter (Raw YAML Viewer & LLM Task Roles Snapshot) is absent
     await expect(page.getByText(/Raw YAML Viewer/i)).toHaveCount(0);
@@ -432,19 +428,14 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     await subNav.getByRole('button', { name: 'Engine & Data', exact: true }).click();
     await expect(page.getByText(/AI Pipeline & Quality/i)).toBeVisible({ timeout: 10_000 });
 
-    // Tab 3: App (Audio toggle, Safe-Mode downgrade keeping Emergency Halt enabled, Elevate with Admin token)
+    // Tab 3: App (Audio toggle, Single-Owner Session Access keeping Emergency Halt enabled)
     await subNav.getByRole('button', { name: 'App', exact: true }).click();
     await expect(page.getByText(/TACTILE AUDIO ENGINE/i)).toBeVisible();
     await page.getByRole('button', { name: /^(ACTIVE|MUTED)$/i }).click();
 
-    await page.getByRole('button', { name: 'SWITCH TO READ-ONLY VIEWER SAFE MODE' }).click();
-    await expect(page.getByText(/EFFECTIVE: VIEWER/i)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/OWNER SESSION ACCESS/i)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/OWNER: AUTHENTICATED/i)).toBeVisible({ timeout: 10_000 });
     await expect(header.getByRole('button', { name: /emergency halt/i })).toBeEnabled();
-
-    await page.getByLabel('Admin token or elevation PIN').fill(adminToken);
-    await page.getByRole('button', { name: 'ELEVATE TO ADMIN' }).click();
-    await expect(page.getByText('Admin session restored.')).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText(/EFFECTIVE: ADMIN/i)).toBeVisible({ timeout: 10_000 });
 
     // Tab 4: LLM
     await subNav.getByRole('button', { name: 'LLM', exact: true }).click();

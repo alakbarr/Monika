@@ -6,8 +6,7 @@ import type { HarnessCycleResponse, HarnessLibraryResponse, HarnessTreeResponse 
 import { Cpu, RotateCw } from 'lucide-react';
 
 export const HarnessTelemetryCard: React.FC = () => {
-  const userRole = useDashboardStore((s) => s.userRole);
-  const canRunCycle = userRole === 'operator' || userRole === 'admin';
+  const isAuthenticated = useDashboardStore((s) => s.isAuthenticated);
   const [tree, setTree] = useState<HarnessTreeResponse | null>(null);
   const [library, setLibrary] = useState<HarnessLibraryResponse | null>(null);
   const [lastCycle, setLastCycle] = useState<HarnessCycleResponse | null>(null);
@@ -50,7 +49,7 @@ export const HarnessTelemetryCard: React.FC = () => {
           <Badge variant={tree?.status === 'ok' ? 'profit' : 'neutral'} dot={false}>
             {tree?.total_components ?? 0} COMPONENTS · {library?.total_domains ?? 0} DOMAINS
           </Badge>
-          <button type="button" className="ws-btn-subtle" disabled={!canRunCycle || busy} onClick={handleRunCycle}>
+          <button type="button" className="ws-btn-subtle" disabled={!isAuthenticated || busy} onClick={handleRunCycle}>
             <RotateCw size={12} className={busy ? 'animate-spin' : ''} />
             <span>{busy ? 'RUNNING...' : 'RUN HARNESS CYCLE'}</span>
           </button>

@@ -13,26 +13,28 @@ from typing import Any, Callable
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 
-from monika.core.security.http_auth import LOCAL_SESSION_COOKIE_NAME, SafeModeManager, resolve_client_locality
-from monika.interfaces.dashboard.rbac import Role, resolve_role
+from monika.core.security.http_auth import (
+    LOCAL_SESSION_COOKIE_NAME,
+    OwnerAuthResult,
+    resolve_client_locality,
+    verify_owner_credential,
+)
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Middleware")
 
 
-def _apply_safe_mode_state(request: Request, auth_role: Role, raw_key: str, *, is_localhost: bool) -> None:
-    fp = SafeModeManager.principal_fingerprint(raw_key)
-    eff_role = SafeModeManager.resolve_effective_role(auth_role, fp)
-    request.state.authenticated_role = auth_role
-    request.state.role = eff_role
-    request.state.auth_fingerprint = fp
-    request.state.safe_mode = eff_role != auth_role
+def _apply_owner_auth_state(request: Request, auth_res: OwnerAuthResult, *, is_localhost: bool) -> None:
+    request.state.authenticated = auth_res.authenticated
+    request.state.auth_mode = auth_res.auth_mode
+    request.state.principal_id = auth_res.principal_id
+    request.state.device_id = auth_res.device_id
+    request.state.auth_fingerprint = auth_res.fingerprint
     request.state.is_localhost = is_localhost
 
 
 async def verify_api_key_request(request: Request, call_next: Callable[[Request], Any]) -> Any:
-    """Enforce IP allowlist, API key / Bearer / local cookie auth, and CSRF guards."""
+    """Enforce IP allowlist, binary single-owner auth, and CSRF guards."""
     api_key = os.getenv("DASHBOARD_API_KEY", "").strip()
-    multi_keys = os.getenv("DASHBOARD_API_KEYS", "").strip()
     allowed_ips_raw = os.getenv("DASHBOARD_ALLOWED_IPS", "")
     allowed_ips = [ip.strip() for ip in allowed_ips_raw.split(",") if ip.strip()]
 
@@ -95,41 +97,51 @@ async def verify_api_key_request(request: Request, call_next: Callable[[Request]
                 status_code=403, content={"detail": f"Forbidden: IP address {client_host} is not authorized."}
             )
 
+    if not api_key and not is_localhost:
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "Forbidden: DASHBOARD_API_KEY must be configured for remote network access."},
+        )
+
     auth_header = request.headers.get("Authorization", "")
     bearer_key = auth_header.replace("Bearer ", "").strip() if auth_header.startswith("Bearer ") else ""
     header_key = (request.headers.get("X-API-Key") or bearer_key or "").strip()
+    cookie_key = (
+        (request.cookies.get(LOCAL_SESSION_COOKIE_NAME) or "").strip() if (is_localhost and not api_key) else ""
+    )
 
-    if not api_key and not multi_keys:
-        if not is_localhost:
-            return JSONResponse(
-                status_code=403,
-                content={"detail": "Forbidden: DASHBOARD_API_KEY must be configured for remote network access."},
-            )
-        cookie_key = (request.cookies.get(LOCAL_SESSION_COOKIE_NAME) or "").strip()
-        candidate_key = header_key or cookie_key
-        if candidate_key:
-            if not header_key and cookie_key and request.method in ("POST", "PUT", "DELETE", "PATCH"):
-                sec_fetch_site = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
-                if sec_fetch_site and sec_fetch_site not in ("same-origin", "same-site", "none"):
-                    return JSONResponse(status_code=403, content={"detail": "Forbidden: Cross-site request blocked."})
-                origin = (request.headers.get("Origin") or "").strip()
-                if origin and not any(origin.startswith(p) for p in ("http://localhost", "http://127.0.0.1")):
-                    return JSONResponse(status_code=403, content={"detail": "Forbidden: Untrusted origin."})
-            try:
-                auth_role = resolve_role(candidate_key, is_localhost=True)
-                _apply_safe_mode_state(request, auth_role, candidate_key, is_localhost=True)
-                return await call_next(request)
-            except PermissionError:
-                if header_key:
-                    return JSONResponse(status_code=401, content={"detail": "Unauthorized: Invalid local admin token"})
-        _apply_safe_mode_state(request, Role.VIEWER, "", is_localhost=True)
+    if not header_key and cookie_key and request.method in ("POST", "PUT", "DELETE", "PATCH"):
+        sec_fetch_site = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if sec_fetch_site and sec_fetch_site not in ("same-origin", "same-site", "none"):
+            return JSONResponse(status_code=403, content={"detail": "Forbidden: Cross-site request blocked."})
+        origin = (request.headers.get("Origin") or "").strip()
+        if origin and not any(origin.startswith(p) for p in ("http://localhost", "http://127.0.0.1")):
+            return JSONResponse(status_code=403, content={"detail": "Forbidden: Untrusted origin."})
+
+    candidate_key = header_key or cookie_key
+    auth_res = verify_owner_credential(
+        candidate_key,
+        is_localhost=is_localhost,
+        configured_api_key=api_key or None,
+    )
+    _apply_owner_auth_state(request, auth_res, is_localhost=is_localhost)
+
+    if header_key and not auth_res.authenticated:
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "Unauthorized: Invalid API key or local owner token"},
+        )
+
+    is_auth_status = request.method == "GET" and norm_path == "/api/v1/auth/status"
+    is_local_session_bootstrap = request.method == "POST" and norm_path == "/api/v1/auth/local-session"
+    if is_auth_status or is_local_session_bootstrap:
         return await call_next(request)
 
-    try:
-        auth_role = resolve_role(header_key, is_localhost=is_localhost)
-        _apply_safe_mode_state(request, auth_role, header_key, is_localhost=is_localhost)
-    except PermissionError:
-        return JSONResponse(status_code=401, content={"detail": "Unauthorized: Invalid or missing API key in headers"})
+    if not auth_res.authenticated:
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "Unauthorized: Owner authentication required"},
+        )
 
     return await call_next(request)
 

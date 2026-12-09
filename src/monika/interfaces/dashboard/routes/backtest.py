@@ -10,7 +10,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from pydantic import BaseModel, Field
 
 from monika.application.services.backtest_service import BacktestService
-from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.schemas import (
     BacktestRunDetailsResponse,
     BacktestRunsResponse,
@@ -22,7 +22,7 @@ logger = logging.getLogger("TradingAgent.Dashboard.Backtest")
 backtest_router = APIRouter(
     prefix="/api/v1/backtest",
     tags=["Backtest"],
-    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+    dependencies=[Depends(require_owner_dep)],
 )
 
 
@@ -44,7 +44,6 @@ class BacktestRunRequest(BaseModel):
 
 
 @backtest_router.get("/runs", response_model=BacktestRunsResponse)
-@require_role(Role.VIEWER)
 async def list_backtest_runs(
     request: Request,
     limit: int = Query(default=20, ge=1, le=100),
@@ -55,7 +54,6 @@ async def list_backtest_runs(
 
 
 @backtest_router.get("/runs/{run_id}", response_model=BacktestRunDetailsResponse)
-@require_role(Role.VIEWER)
 async def get_backtest_run_details(
     run_id: int,
     request: Request,
@@ -118,7 +116,6 @@ async def _execute_background_backtest(
 
 
 @backtest_router.post("/run", response_model=BacktestTriggerResponse)
-@require_role(Role.OPERATOR)
 async def trigger_backtest_run(
     req: BacktestRunRequest,
     background_tasks: BackgroundTasks,

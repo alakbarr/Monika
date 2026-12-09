@@ -3,7 +3,7 @@ import { Plus, Search, ShieldAlert, TrendingUp } from 'lucide-react';
 
 interface SymbolsConfigSectionProps {
   getFieldValue: (path: string[], fallback?: unknown) => unknown;
-  isAdmin?: boolean;
+  canEdit?: boolean;
   updateField?: (path: string[], val: unknown) => void;
 }
 
@@ -34,7 +34,7 @@ const CLASS_ORDER: AssetClassKey[] = ['Indices', 'Metals', 'Energy', 'Crypto', '
 
 export const SymbolsConfigSection: React.FC<SymbolsConfigSectionProps> = ({
   getFieldValue,
-  isAdmin = false,
+  canEdit: canEditProp = false,
   updateField = NOOP_UPDATE,
 }) => {
   const [newPermitted, setNewPermitted] = useState('');
@@ -53,7 +53,7 @@ export const SymbolsConfigSection: React.FC<SymbolsConfigSectionProps> = ({
       ? (rawSpread as Record<string, number>)
       : {};
 
-  const canEdit = Boolean(isAdmin);
+  const canEdit = Boolean(canEditProp);
   const filterQ = assetFilter.trim().toUpperCase();
 
   const groupedSyms = useMemo(() => {

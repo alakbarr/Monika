@@ -22,7 +22,7 @@ from monika.interfaces.dashboard.schemas import (
     BriefItem,
     BriefStructuredPayload,
     ResponseSchema,
-    SafeModeRequest,
+    SessionRenameRequest,
     SkillCatalogItem,
     TimesFMConeItem,
     TimesFMQuantiles,
@@ -235,4 +235,4 @@ def test_all_dashboard_response_schemas_inherit_and_fuzz_clean() -> None:
 
     assert checked_responses >= 230
     with pytest.raises(ValidationError):
-        SafeModeRequest.model_validate({"target_role": None})
+        SessionRenameRequest.model_validate({"title": None})

@@ -29,7 +29,7 @@ def test_static_extension_bypass_and_query_token_blocked() -> None:
     from monika.interfaces.runtime_wiring import assemble_unified_dashboard_app
 
     client = TestClient(assemble_unified_dashboard_app())
-    with patch.dict("os.environ", {"DASHBOARD_API_KEY": "adm_secret", "DASHBOARD_API_KEYS": ""}):
+    with patch.dict("os.environ", {"DASHBOARD_API_KEY": "adm_secret"}):
         res_bypass = client.get("/api/v1/overview.js")
         assert res_bypass.status_code == 401
 
@@ -47,34 +47,23 @@ def test_resolve_client_locality_rejects_forwarded_localhost() -> None:
     assert is_local_ok is True
 
 
-def test_ws_agent_chat_rbac_and_idor_enforced() -> None:
+def test_ws_agent_chat_owner_auth_enforced() -> None:
     from monika.interfaces.runtime_wiring import assemble_unified_dashboard_app
 
     client = TestClient(assemble_unified_dashboard_app())
-    env = {"DASHBOARD_API_KEYS": "viewer:view_k,operator:ops_k,admin:adm_k", "DASHBOARD_API_KEY": ""}
+    env = {"DASHBOARD_API_KEY": "adm_k"}
     with patch.dict("os.environ", env):
-        # 1. VIEWER cannot reset_session or interrupt
-        with client.websocket_connect("/ws/agent-chat", headers={"X-API-Key": "view_k"}) as ws:
-            init_msg = ws.receive_json()
-            assert init_msg["role"] == "viewer"
-            ws.send_json({"type": "reset_session"})
-            err = ws.receive_json()
-            assert err["type"] == "error"
-            assert "Forbidden" in err["message"]
-
-            ws.send_json({"type": "interrupt"})
-            err2 = ws.receive_json()
-            assert err2["type"] == "error"
-            assert "Forbidden" in err2["message"]
-
-        # 2. Non-ADMIN cannot access telegram:* cross-channel session_id
-        with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc_idor:
-            with client.websocket_connect(
-                "/ws/agent-chat?session_id=telegram:12345",
-                headers={"X-API-Key": "ops_k"},
-            ):
+        # 1. Invalid key rejected with 1008
+        with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc_bad:
+            with client.websocket_connect("/ws/agent-chat", headers={"X-API-Key": "wrong_k"}):
                 pass
-        assert exc_idor.value.code == 1008
+        assert exc_bad.value.code == 1008
+
+        # 2. Valid owner key connects and receives authenticated=True
+        with client.websocket_connect("/ws/agent-chat", headers={"X-API-Key": "adm_k"}) as ws:
+            init_msg = ws.receive_json()
+            assert init_msg["type"] == "connection_established"
+            assert init_msg["authenticated"] is True
 
 
 def test_ws_terminal_disabled_by_default_and_no_task_leak(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -133,24 +122,22 @@ async def test_uploads_chart_config_and_memory_rbac(db_session) -> None:
     from monika.interfaces.runtime_wiring import assemble_unified_dashboard_app
 
     transport = httpx.ASGITransport(app=assemble_unified_dashboard_app())
-    env = {"DASHBOARD_API_KEYS": "viewer:view_k,operator:ops_k", "DASHBOARD_API_KEY": ""}
+    env = {"DASHBOARD_API_KEY": "ops_k"}
     with patch.dict("os.environ", env):
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            # VIEWER blocked on POST /uploads
+            # Unauthenticated blocked on POST /uploads
             res_up = await client.post(
                 "/api/v1/uploads",
-                headers={"X-API-Key": "view_k"},
                 files={"file": ("test.png", b"\x89PNG\r\n\x1a\n", "image/png")},
             )
-            assert res_up.status_code == 403
+            assert res_up.status_code == 401
 
-            # VIEWER blocked on PUT /market/chart-config
+            # Unauthenticated blocked on PUT /market/chart-config
             res_cc = await client.put(
                 "/api/v1/market/chart-config",
-                headers={"X-API-Key": "view_k"},
                 json={"scope": "global", "config": {}},
             )
-            assert res_cc.status_code == 403
+            assert res_cc.status_code == 401
 
             # Unauthenticated blocked on GET /memory/reflections and POST /memory/search
             res_get = await client.get("/api/v1/memory/reflections")
@@ -212,14 +199,13 @@ def test_gateway_chat_completions_rbac_and_webhook_status() -> None:
     from monika.interfaces.runtime_wiring import assemble_unified_dashboard_app
 
     client = TestClient(assemble_unified_dashboard_app())
-    env = {"DASHBOARD_API_KEYS": "viewer:view_k,operator:ops_k", "DASHBOARD_API_KEY": ""}
+    env = {"DASHBOARD_API_KEY": "ops_k"}
     with patch.dict("os.environ", env):
-        res_viewer = client.post(
+        res_unauth = client.post(
             "/v1/chat/completions",
-            headers={"X-API-Key": "view_k"},
             json={"model": "monika-trader", "messages": [{"role": "user", "content": "hi"}]},
         )
-        assert res_viewer.status_code == 403
+        assert res_unauth.status_code == 401
 
 
 @pytest.mark.asyncio

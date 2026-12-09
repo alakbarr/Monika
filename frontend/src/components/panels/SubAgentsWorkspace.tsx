@@ -28,9 +28,7 @@ import {
 } from 'lucide-react';
 
 export const SubAgentsWorkspace: React.FC = () => {
-  const { userRole } = useDashboardStore();
-  const isAdmin = userRole === 'admin';
-  const isOperatorOrAdmin = userRole === 'operator' || userRole === 'admin';
+  const { isAuthenticated } = useDashboardStore();
 
   const [workspaceTab, setWorkspaceTab] = useState<'agents' | 'missions'>('agents');
   const [groups, setGroups] = useState<AgentGroupItem[]>([]);
@@ -404,7 +402,7 @@ export const SubAgentsWorkspace: React.FC = () => {
                       <select
                         aria-label={`Model for ${member.role}`}
                         value={member.primary_model || ''}
-                        disabled={!isAdmin || savingRole === member.role}
+                        disabled={!isAuthenticated || savingRole === member.role}
                         onChange={(e) => void handleModelChange(member, e.target.value)}
                         style={{
                           maxWidth: '148px',
@@ -556,7 +554,7 @@ export const SubAgentsWorkspace: React.FC = () => {
                       type="text"
                       value={interruptReason}
                       onChange={(e) => setInterruptReason(e.target.value)}
-                      disabled={!isOperatorOrAdmin}
+                      disabled={!isAuthenticated}
                       placeholder="Optional interrupt reason (takes effect at next LLM stage boundary)..."
                       style={{
                         flex: 1,
@@ -573,7 +571,7 @@ export const SubAgentsWorkspace: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => void handleInterrupt()}
-                      disabled={!isOperatorOrAdmin}
+                      disabled={!isAuthenticated}
                       className="editorial-btn editorial-btn-danger"
                       style={{ height: '30px', padding: '0 12px', borderRadius: '8px', fontSize: '11.5px', fontFamily: 'var(--font-sans)', fontWeight: 600 }}
                     >
@@ -622,7 +620,7 @@ export const SubAgentsWorkspace: React.FC = () => {
                     type="text"
                     value={inputText}
                     onChange={(e) => setInputText(e.target.value)}
-                    disabled={!isOperatorOrAdmin || isTargetFastReflex || sending}
+                    disabled={!isAuthenticated || isTargetFastReflex || sending}
                     placeholder={
                       isTargetFastReflex
                         ? 'FAST-REFLEX classifier does not accept free-form chat (configure model above)'
@@ -645,7 +643,7 @@ export const SubAgentsWorkspace: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setInterruptOpen((v) => !v)}
-                    disabled={!isOperatorOrAdmin || criticalLocked}
+                    disabled={!isAuthenticated || criticalLocked}
                     aria-label="Cooperative interrupt"
                     data-tooltip={
                       criticalLocked
@@ -659,7 +657,7 @@ export const SubAgentsWorkspace: React.FC = () => {
 
                   <button
                     type="submit"
-                    disabled={!isOperatorOrAdmin || isTargetFastReflex || sending || !inputText.trim()}
+                    disabled={!isAuthenticated || isTargetFastReflex || sending || !inputText.trim()}
                     aria-label="Send message"
                     data-tooltip="Send (Enter)"
                     className="editorial-btn editorial-btn-primary header-icon-btn monika-tooltip monika-tooltip--top monika-tooltip--right"

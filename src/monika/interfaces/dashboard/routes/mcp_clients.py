@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 
 from monika.application.services.settings_vault_service import SettingsVaultService
 from monika.core.container import ServiceContainer
-from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.routes.common import (
     _CONTAINER_DEP,
     broadcast_live_event,
@@ -35,13 +35,12 @@ logger = logging.getLogger("TradingAgent.DashboardAPI.McpClients")
 router = APIRouter(
     prefix="/api/v1/mcp/clients",
     tags=["Model Context Protocol"],
-    dependencies=[Depends(require_role_dep(Role.ADMIN))],
+    dependencies=[Depends(require_owner_dep)],
 )
 mcp_clients_router = router
 
 
 @router.get("", response_model=McpClientsListResponse)
-@require_role(Role.ADMIN)
 async def list_mcp_clients(
     request: Request,
     container: ServiceContainer = _CONTAINER_DEP,
@@ -99,7 +98,6 @@ async def _handle_upsert(
 
 
 @router.post("", response_model=McpClientMutationResponse)
-@require_role(Role.ADMIN)
 async def create_or_update_mcp_client(
     payload: McpClientServerUpsertRequest,
     request: Request,
@@ -110,7 +108,6 @@ async def create_or_update_mcp_client(
 
 
 @router.put("/{name}", response_model=McpClientMutationResponse)
-@require_role(Role.ADMIN)
 async def put_mcp_client(
     name: str,
     payload: McpClientServerUpsertRequest,
@@ -122,7 +119,6 @@ async def put_mcp_client(
 
 
 @router.delete("/{name}", response_model=McpClientMutationResponse)
-@require_role(Role.ADMIN)
 async def delete_mcp_client(
     name: str,
     request: Request,
@@ -165,7 +161,6 @@ async def delete_mcp_client(
 
 
 @router.post("/{name}/test", response_model=McpClientTestResponse)
-@require_role(Role.ADMIN)
 async def test_mcp_client(
     name: str,
     request: Request,

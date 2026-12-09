@@ -118,14 +118,13 @@ async def test_kill_endpoint_latches_estop_and_flag_before_broker_timeout(
 
     import monika.infrastructure.database.db as database_db
     from monika.infrastructure.database.models import SystemConfig
-    from monika.interfaces.dashboard.rbac import Role
     from monika.interfaces.dashboard.routes.trading_endpoints.actions import actions_router
 
     app = FastAPI()
 
     @app.middleware("http")
     async def inject_admin(request, call_next):
-        request.state.role = Role.ADMIN
+        request.state.authenticated = True
         return await call_next(request)
 
     app.include_router(actions_router)

@@ -16,6 +16,7 @@ import { formatLatency, isSignalExpired, parseTriggerCondition } from '../signal
 import { LiveLogsViewerCard } from '../system/LiveLogsViewerCard';
 import { SsvpHealthCard, SystemQualityCard } from '../system/SystemQualityAndTelemetryCards';
 import { api } from '../../../lib/api';
+import { useDashboardStore } from '../../../store/dashboardStore';
 
 class MockLogsWs {
   static CONNECTING = 0;
@@ -196,8 +197,7 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
   it('closes Config sub-modules (Masthead, StrategyProfile, Symbols, Paper)', () => {
     const masthead = render(
       <ConfigEditorMasthead
-        userRole={null}
-        isAdmin={false}
+        isAuthenticated={false}
         hasChanges={true}
         changeCount={0}
         saving={false}
@@ -207,14 +207,13 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
         onOpenDiffModal={vi.fn()}
       />,
     );
-    expect(screen.getByText('ROLE: VIEWER')).toBeInTheDocument();
+    expect(screen.getByText('AUTH REQUIRED')).toBeInTheDocument();
     expect(screen.getByText('MODE: LIVE BROKER')).toBeInTheDocument();
     expect(screen.getByText('PROFILE: Hybrid Optimal')).toBeInTheDocument();
     expect(screen.getByText('UNSAVED CHANGES')).toBeInTheDocument();
     masthead.rerender(
       <ConfigEditorMasthead
-        userRole="admin"
-        isAdmin={true}
+        isAuthenticated={true}
         hasChanges={true}
         changeCount={3}
         saving={true}
@@ -281,7 +280,7 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
     ];
     const { rerender: rerenderStrat } = render(
       <StrategyProfileGovernanceCard
-        isAdmin={true}
+        canEdit={true}
         profilesInfo={{ active_profile: 'hybrid_optimal', decision_mode: 'hybrid', profiles } as never}
         getFieldValue={(path, fb) => {
           let cur: unknown = configState;
@@ -316,7 +315,7 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
 
     rerenderStrat(
       <StrategyProfileGovernanceCard
-        isAdmin={false}
+        canEdit={false}
         profilesInfo={{ active_profile: 'hybrid_optimal', decision_mode: 'hybrid', profiles } as never}
         getFieldValue={(_p, fb) => fb}
         updateField={updateField}
@@ -331,7 +330,7 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
     const paperUpd = vi.fn();
     const paperView = render(
       <PaperConfigSection
-        isAdmin={true}
+        canEdit={true}
         getFieldValue={(p, fb) => {
           if (p.join('.') === 'paper_trading.min_win_rate_for_live') return 0.55;
           if (p.includes('enabled')) return false;
@@ -346,7 +345,7 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
 
     paperView.rerender(
       <PaperConfigSection
-        isAdmin={true}
+        canEdit={true}
         getFieldValue={(p, fb) => {
           if (p.join('.') === 'paper_trading.min_win_rate_for_live') return 62;
           if (p.includes('enabled')) return true;
@@ -980,6 +979,7 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
       .mockResolvedValueOnce({ ticket: 'logs-tkt' } as never)
       .mockRejectedValueOnce(new Error('ws ticket rejected'));
 
+    useDashboardStore.setState({ isAuthenticated: true });
     const { unmount } = render(<LiveLogsViewerCard />);
     expect(screen.getByText(/Collapsed\. Expand to view secret-redacted runtime logs/i)).toBeInTheDocument();
 
@@ -993,7 +993,7 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
     expect(await screen.findByText('Role forbidden')).toBeInTheDocument();
 
     fireEvent.change(levelSelect, { target: { value: 'ERROR' } });
-    expect(await screen.findByText('Unable to load system logs (Operator+ role required).')).toBeInTheDocument();
+    expect(await screen.findByText('Unable to load system logs (owner authentication required).')).toBeInTheDocument();
 
     // Recover logs (with lines: undefined), then toggle TAIL LIVE -> WebSocket snapshot, log_line, malformed JSON, other type, onerror, and unmount cleanup
     fireEvent.change(levelSelect, { target: { value: 'DEBUG' } });

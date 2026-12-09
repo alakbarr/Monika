@@ -18,29 +18,26 @@ from monika.interfaces.dashboard.api import set_dashboard_dependencies
 from monika.interfaces.telegram.bot import TelegramBot
 
 
-async def test_backtest_rbac_protection(dashboard_async_client: AsyncClient, monkeypatch: pytest.MonkeyPatch):
-    """Verify that backtest routes enforce RBAC Role permissions."""
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_key,operator:ops_key,viewer:view_key")
-    monkeypatch.setenv("DASHBOARD_API_KEY", "")
+async def test_backtest_owner_auth_protection(dashboard_async_client: AsyncClient, monkeypatch: pytest.MonkeyPatch):
+    """Verify that backtest routes enforce binary single-owner authentication."""
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_key")
 
     res = await dashboard_async_client.post(
         "/api/v1/backtest/run",
-        headers={"X-API-Key": "view_key"},
         json={"days": 7, "mode": "full", "initial_equity": 10000.0, "step_hours": 6},
     )
-    assert res.status_code == 403
-    assert "operator" in res.json()["detail"].lower()
+    assert res.status_code == 401
 
     with patch("fastapi.BackgroundTasks.add_task"):
         res_post_ok = await dashboard_async_client.post(
             "/api/v1/backtest/run",
-            headers={"X-API-Key": "ops_key"},
+            headers={"X-API-Key": "adm_key"},
             json={"days": 7, "mode": "full", "initial_equity": 10000.0, "step_hours": 6},
         )
         assert res_post_ok.status_code == 200
         assert res_post_ok.json()["status"] == "queued"
 
-    res_get = await dashboard_async_client.get("/api/v1/backtest/runs", headers={"X-API-Key": "view_key"})
+    res_get = await dashboard_async_client.get("/api/v1/backtest/runs", headers={"X-API-Key": "adm_key"})
     assert res_get.status_code == 200
 
 
@@ -98,7 +95,7 @@ async def test_get_risk_enriched_fields(
     dashboard_async_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ):
     """Verify that /api/risk returns enriched metrics from real SQLite DB."""
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "viewer:view_key")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "view_key")
     db_session.add(
         RiskState(
             date=datetime.now(timezone.utc),

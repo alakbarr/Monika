@@ -416,7 +416,7 @@ async def test_omnichannel_web_upload_ws_and_durable_approvals(
     db_session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ApprovalHub.reset_instance()
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_k")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_k")
     monkeypatch.setattr("monika.application.agent.harness.spill_store.get_data_dir", lambda: tmp_path, raising=False)
     monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
 

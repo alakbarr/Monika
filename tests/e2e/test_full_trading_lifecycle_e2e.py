@@ -307,7 +307,6 @@ async def _e2e_harness(
     monkeypatch.setenv("MONIKA_RUNTIME_DATA_DIR", str(rt_dir))
     monkeypatch.setenv("MONIKA_AUDIT_SECRET", "e2e_hmac_audit_secret_2026")
     monkeypatch.setenv("DASHBOARD_API_KEY", "sk-e2e-admin")
-    monkeypatch.delenv("DASHBOARD_API_KEYS", raising=False)
     monkeypatch.setattr(core_paths, "DATA_DIR", rt_dir)
     monkeypatch.setattr(core_paths, "get_data_dir", lambda: rt_dir)
 

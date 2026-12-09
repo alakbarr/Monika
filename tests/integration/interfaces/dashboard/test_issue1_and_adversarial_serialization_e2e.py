@@ -261,7 +261,7 @@ async def test_adversarial_dashboard_endpoints_end_to_end(
     """Verify /api/v1/briefs and all 7 sibling endpoints return 200 JSON on poisoned DB records."""
     ensure_infra_ports_registered()
     register_db_session_scope_factory(real_db_factory)
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_test_key")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_test_key")
     set_dashboard_dependencies(settings={"trading": {"paper_trading": {"enabled": True}}})
 
     transport = ASGITransport(app=app, client=("127.0.0.1", 50000))
@@ -485,7 +485,7 @@ async def test_adversarial_dashboard_endpoints_end_to_end(
 
         # Strict 422 preserved on Request schemas
         for ep_req, body in (
-            ("/api/v1/auth/safe-mode", {"target_role": None}),
+            ("/api/v1/actions/steer", {"message": 123, "mode": "invalid_mode"}),
             ("/api/v1/market/custom-indicators", {"name": None, "python_code": "def compute(): pass"}),
             ("/api/v1/backtest/strategies", {"name": None}),
         ):

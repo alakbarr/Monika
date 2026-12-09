@@ -5,7 +5,7 @@ import type {
   AnalysisItem,
   AnalysisQualityRealtimeResponse,
   AntigravityProfilesResponse,
-  AuthRoleResponse,
+  AuthStatusResponse,
   BriefHistoryResponse,
   BriefRefreshResponse,
   BriefResponse,
@@ -21,6 +21,7 @@ import type {
   HarnessTreeResponse,
   HealthStatusResponse,
   LLMQuotaResponse,
+  LocalSessionResponse,
   MT5SignalsResponse,
   OverviewResponse,
   PaperTradingStatsResponse,
@@ -80,11 +81,8 @@ export const coreAndTradingApi = {
     apiGet<TradeTriggersResponse>(`/triggers?limit=${limit}${status ? `&status=${encodeURIComponent(status)}` : ''}`),
   debateOutcomes: (limit = 20) => apiGet<DebateOutcomesResponse>(`/debate-outcomes?limit=${limit}`),
 
-  authRole: () => apiGet<AuthRoleResponse>('/auth/role'),
-  enterSafeMode: (targetRole: 'viewer' | 'operator') =>
-    apiPost<AuthRoleResponse>('/auth/safe-mode', { target_role: targetRole }),
-  elevateFromSafeMode: (payload: { token?: string; pin?: string }) =>
-    apiPost<AuthRoleResponse>('/auth/elevate', payload),
+  authStatus: () => apiGet<AuthStatusResponse>('/auth/status'),
+  bootstrapLocalSession: () => apiPost<LocalSessionResponse>('/auth/local-session', {}),
   harnessTree: () => apiGet<HarnessTreeResponse>('/harness/tree'),
   harnessLibrary: () => apiGet<HarnessLibraryResponse>('/harness/library'),
   triggerHarnessCycle: (domain?: string, kCandidates?: number) =>

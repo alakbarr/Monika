@@ -381,7 +381,7 @@ describe('SignalsTriggersPanel, BacktestPanel, and TerminalPanel full coverage',
     });
   });
 
-  it('TerminalPanel covers RBAC, ticket errors, wss open/msg/err/close variants, resize, theme switch, and unmount', async () => {
+  it('TerminalPanel covers ticket errors, wss open/msg/err/close variants, resize, theme switch, and unmount', async () => {
     class MockTermWs {
       static CONNECTING = 0;
       static OPEN = 1;
@@ -415,17 +415,9 @@ describe('SignalsTriggersPanel, BacktestPanel, and TerminalPanel full coverage',
     const ticketSpy = vi.spyOn(api, 'createWsTicket');
     useDashboardStore.setState({ theme: 'light' });
 
-    // 1. Non-admin role blocked
-    ticketSpy.mockResolvedValueOnce({ role: 'viewer', ticket: 't1' } as never);
-    const { unmount: u1 } = render(<TerminalPanel className="custom-term" />);
-    await waitFor(() =>
-      expect(terminalMocks.lastTerm?.writeln).toHaveBeenCalledWith(expect.stringContaining('[RBAC]')),
-    );
-    u1();
-
     // 2. Missing ticket
-    ticketSpy.mockResolvedValueOnce({ role: 'admin' } as never);
-    const { unmount: u2 } = render(<TerminalPanel />);
+    ticketSpy.mockResolvedValueOnce({ status: 'ok' } as never);
+    const { unmount: u2 } = render(<TerminalPanel className="custom-term" />);
     await waitFor(() =>
       expect(terminalMocks.lastTerm?.writeln).toHaveBeenCalledWith(expect.stringContaining('[AUTH] Ephemeral')),
     );
@@ -440,7 +432,7 @@ describe('SignalsTriggersPanel, BacktestPanel, and TerminalPanel full coverage',
     u3();
 
     // 3b. Web PTY disabled capability flag skips WebSocket connection cleanly
-    ticketSpy.mockResolvedValueOnce({ role: 'admin', ticket: 't-dis', web_pty_enabled: false } as never);
+    ticketSpy.mockResolvedValueOnce({ ticket: 't-dis', web_pty_enabled: false } as never);
     const { unmount: u3b } = render(<TerminalPanel />);
     await waitFor(() =>
       expect(terminalMocks.lastTerm?.writeln).toHaveBeenCalledWith(expect.stringContaining('[WEB PTY DISABLED]')),
@@ -460,7 +452,7 @@ describe('SignalsTriggersPanel, BacktestPanel, and TerminalPanel full coverage',
     const { unmount: u4 } = render(<TerminalPanel />);
     u4();
     await act(async () => {
-      resolvePending({ role: 'admin', ticket: 'late' });
+      resolvePending({ ticket: 'late' });
       await Promise.resolve();
     });
 
@@ -473,7 +465,7 @@ describe('SignalsTriggersPanel, BacktestPanel, and TerminalPanel full coverage',
 
     try {
       terminalMocks.fitShouldThrow = true;
-      ticketSpy.mockResolvedValueOnce({ role: 'admin', ticket: 'term-tkt-1' } as never);
+      ticketSpy.mockResolvedValueOnce({ ticket: 'term-tkt-1' } as never);
       const { unmount } = render(<TerminalPanel />);
 
       await waitFor(() => expect(MockTermWs.instances).toHaveLength(1));

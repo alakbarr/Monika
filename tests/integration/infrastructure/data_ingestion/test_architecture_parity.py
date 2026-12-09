@@ -379,11 +379,17 @@ def test_interface_layer_identity_and_parity():
 
     assert shim_dash.app is canon_dash.app
 
-    import monika.interfaces.dashboard.rbac as shim_rbac
-    import monika.interfaces.dashboard.rbac as canon_rbac
+    import monika.core.security.http_auth as shim_auth
+    import monika.interfaces.dashboard.auth as dash_auth
+    import monika.interfaces.dashboard.middleware as dash_mw
 
-    assert shim_rbac.Role is canon_rbac.Role
-    assert shim_rbac.resolve_role is canon_rbac.resolve_role
+    assert (
+        dash_mw.require_owner_dep is dash_auth.require_owner_dep
+        if hasattr(dash_mw, "require_owner_dep")
+        else callable(dash_auth.require_owner_dep)
+    )
+    assert callable(shim_auth.verify_owner_credential)
+    assert shim_auth.OwnerAuthResult is not None
 
     # 4. Gateway identity
     import monika.interfaces.gateway.api_server as shim_gw_api

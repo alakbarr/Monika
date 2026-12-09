@@ -64,9 +64,10 @@ describe('SettingsWorkspace & All 7 Modular Tabs', () => {
     sounds.setCueEnabled('alert', true);
     sounds.setCueEnabled('trade', true);
     useDashboardStore.setState({
-      userRole: 'admin',
-      authenticatedRole: 'admin',
-      safeMode: false,
+      isAuthenticated: true,
+      authMode: 'local_session',
+      authRequired: false,
+      isLocalhost: true,
       activeTab: 'settings_trade_risk',
       theme: 'light',
       timeZoneDisplay: 'UTC',
@@ -77,7 +78,7 @@ describe('SettingsWorkspace & All 7 Modular Tabs', () => {
           low_slot: { provider: 'groq', remaining: 10, max_rpd: 100 },
         },
       } as never,
-      fetchUserRole: vi.fn().mockResolvedValue(undefined),
+      fetchAuthStatus: vi.fn().mockResolvedValue(undefined),
     });
   });
 
@@ -103,7 +104,7 @@ describe('SettingsWorkspace & All 7 Modular Tabs', () => {
     expect(await screen.findByText(/Failed to load config: Config API offline/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(cfgSpy).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText(/ROLE: ADMIN/i)).toBeInTheDocument();
+    expect(await screen.findByText(/SESSION: OWNER/i)).toBeInTheDocument();
 
     // Explicitly removed clutter MUST NOT exist anywhere in Trade & Risk
     expect(screen.queryByText(/Raw YAML Viewer/i)).not.toBeInTheDocument();
@@ -164,7 +165,7 @@ describe('SettingsWorkspace & All 7 Modular Tabs', () => {
     const upd = vi.fn();
     render(
       <SymbolsConfigSection
-        isAdmin={true}
+        canEdit={true}
         updateField={upd}
         getFieldValue={(path, fb) => {
           const joined = path.join('.');
@@ -206,7 +207,7 @@ describe('SettingsWorkspace & All 7 Modular Tabs', () => {
     fireEvent.click(screen.getByLabelText('Remove spread rule EURUSD'));
 
     // Without updateField callback + empty/duplicate inputs
-    const symNoCb = render(<SymbolsConfigSection isAdmin={true} getFieldValue={(_p, fb) => fb} />);
+    const symNoCb = render(<SymbolsConfigSection canEdit={true} getFieldValue={(_p, fb) => fb} />);
     fireEvent.click(screen.getAllByRole('button', { name: 'ADD PERMITTED' })[1]);
     fireEvent.click(screen.getAllByRole('button', { name: 'RESTRICT ASSET' })[1]);
     fireEvent.click(screen.getAllByRole('button', { name: 'SET SPREAD LIMIT' })[1]);
@@ -223,15 +224,6 @@ describe('SettingsWorkspace & All 7 Modular Tabs', () => {
   it('navigates all 7 Settings tabs end-to-end including Global Search jump, App, Engine & Data, LLM, Budget, Plugins/MCP & Credential Vault', async () => {
     vi.spyOn(api, 'configSettings').mockResolvedValue({ settings: baseSettings } as never);
     vi.spyOn(api, 'strategyProfiles').mockResolvedValue({ active_profile: 'hybrid_optimal', profiles: [] } as never);
-
-    vi.spyOn(api, 'enterSafeMode').mockResolvedValue({
-      role: 'operator',
-      authenticated_role: 'admin',
-      safe_mode: true,
-    } as never);
-    vi.spyOn(api, 'elevateFromSafeMode')
-      .mockRejectedValueOnce(new Error('Invalid PIN'))
-      .mockResolvedValueOnce({ role: 'admin', authenticated_role: 'admin', safe_mode: false } as never);
 
     vi.spyOn(api, 'configModels').mockResolvedValue({
       providers: ['openai', 'gemini'],
@@ -391,7 +383,7 @@ describe('SettingsWorkspace & All 7 Modular Tabs', () => {
 
     const onOpenAuthModal = vi.fn();
     render(<SettingsWorkspace onOpenAuthModal={onOpenAuthModal} />);
-    await screen.findByText(/ROLE: ADMIN/i);
+    await screen.findByText(/SESSION: OWNER/i);
 
     // Global Search jump directly to Engine & Data -> TimesFM
     const globalSearch = screen.getByLabelText('Search all settings and credentials');
@@ -400,10 +392,12 @@ describe('SettingsWorkspace & All 7 Modular Tabs', () => {
     fireEvent.click(screen.getAllByRole('option')[0]);
     expect(await screen.findByText(/Sidecar Runtime & Model Parameters/i)).toBeInTheDocument();
 
-    // Tab: App (Alabaster/Graphite cards, Clock, Sound, Auth Modal, Safe Mode Downgrade & Elevate, Identity section)
+    // Tab: App (Alabaster/Graphite cards, Clock, Sound, Owner Session Access, Identity section)
     act(() => {
       useDashboardStore.getState().setActiveTab('settings_app');
     });
+    expect(screen.getByText(/OWNER: AUTHENTICATED/i)).toBeInTheDocument();
+    expect(screen.getByText(/MODE: LOCAL_SESSION/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Configure API Key/i }));
     expect(onOpenAuthModal).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: /Graphite Dark/i }));
@@ -419,19 +413,6 @@ describe('SettingsWorkspace & All 7 Modular Tabs', () => {
     fireEvent.click(screen.getByRole('button', { name: 'TEST ALERT' }));
     fireEvent.click(screen.getByRole('button', { name: 'TEST CHIME' }));
     fireEvent.click(screen.getByRole('button', { name: 'ACTIVE' }));
-
-    fireEvent.click(screen.getByRole('button', { name: 'SWITCH TO OPERATOR SAFE MODE' }));
-    expect(await screen.findByText(/EFFECTIVE: OPERATOR/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'ELEVATE TO ADMIN' }));
-    expect(await screen.findByText(/Enter your Admin Token or Elevation PIN/i)).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Elevation method'), { target: { value: 'pin' } });
-    fireEvent.change(screen.getByLabelText('Admin token or elevation PIN'), { target: { value: '0000' } });
-    fireEvent.click(screen.getByRole('button', { name: 'ELEVATE TO ADMIN' }));
-    expect(await screen.findByText('Invalid PIN')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Elevation method'), { target: { value: 'token' } });
-    fireEvent.change(screen.getByLabelText('Admin token or elevation PIN'), { target: { value: 'adm_tok' } });
-    fireEvent.click(screen.getByRole('button', { name: 'ELEVATE TO ADMIN' }));
-    expect(await screen.findByText('Admin session restored.')).toBeInTheDocument();
 
     // Tab: LLM (hydrated fallback_1, Thinking dropdown, dirty batch Apply, Quick Add, Runtime & Cache view)
     act(() => {
@@ -579,24 +560,24 @@ describe('SettingsWorkspace & All 7 Modular Tabs', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Delete' }));
   }, 20_000);
 
-  it('enforces read-only Viewer / Safe-Mode UI guards across Budget, MCP & Credential tabs', async () => {
+  it('enforces unauthenticated owner guards across Budget, MCP & Credential tabs', async () => {
     vi.spyOn(api, 'configSettings').mockResolvedValue({ settings: baseSettings } as never);
     vi.spyOn(api, 'strategyProfiles').mockResolvedValue({ active_profile: 'hybrid_optimal', profiles: [] } as never);
     mockMinimalTelemetryAndPlugins();
 
-    useDashboardStore.setState({ userRole: 'viewer', authenticatedRole: 'viewer', safeMode: true });
+    useDashboardStore.setState({ isAuthenticated: false, authMode: 'none' });
     render(<SettingsWorkspace initialTab="settings_budget" />);
-    expect(screen.getByText(/Budget & Rate-Limiter editing requires Admin privileges/i)).toBeInTheDocument();
+    expect(screen.getByText(/Budget & Rate-Limiter editing requires an authenticated owner session/i)).toBeInTheDocument();
 
     act(() => {
       useDashboardStore.getState().setActiveTab('settings_plugins_mcp');
     });
-    expect(screen.getByText(/MCP Client Server management requires Admin role/i)).toBeInTheDocument();
+    expect(screen.getByText(/MCP Client Server management requires owner authentication/i)).toBeInTheDocument();
 
     act(() => {
       useDashboardStore.getState().setActiveTab('settings_credential');
     });
-    expect(screen.getByText(/Credential & Cookie Vault is restricted to authenticated Admin sessions/i)).toBeInTheDocument();
+    expect(screen.getByText(/Credential & Cookie Vault is restricted to authenticated owner sessions/i)).toBeInTheDocument();
   });
 
   it('covers remaining error catches, edge branches, search/cap toggles, and ConfigDiffModal invariants', async () => {
@@ -606,47 +587,24 @@ describe('SettingsWorkspace & All 7 Modular Tabs', () => {
 
     // 1. SettingsWorkspace fallback from non-settings activeTab
     act(() => {
-      useDashboardStore.setState({ userRole: 'admin', authenticatedRole: 'admin', safeMode: false, activeTab: 'chat_main' });
+      useDashboardStore.setState({ isAuthenticated: true, authMode: 'local_session', activeTab: 'chat_main' });
     });
     const wsFallback = render(<SettingsWorkspace />);
-    await screen.findByText(/ROLE: ADMIN/i);
+    await screen.findByText(/SESSION: OWNER/i);
     wsFallback.unmount();
 
-    // 2. AppPreferencesTab null & operator role branches + SafeMode/Elevate error catches
-    vi.spyOn(api, 'enterSafeMode')
-      .mockRejectedValueOnce(new Error('SafeMode blocked'))
-      .mockRejectedValueOnce('string safe fail');
-    vi.spyOn(api, 'elevateFromSafeMode').mockRejectedValueOnce('string elev err');
+    // 2. AppPreferencesTab unauthenticated + fallback authMode badge branch
+    act(() => {
+      useDashboardStore.setState({ isAuthenticated: false, authMode: '' });
+    });
+    const vUnauth = render(<SettingsWorkspace initialTab="settings_app" />);
+    expect(screen.getByText(/AUTH REQUIRED/i)).toBeInTheDocument();
+    expect(screen.getByText(/MODE: NONE/i)).toBeInTheDocument();
+    vUnauth.unmount();
 
     act(() => {
-      useDashboardStore.setState({ userRole: null, authenticatedRole: null, safeMode: false });
+      useDashboardStore.setState({ isAuthenticated: true, authMode: 'local_session' });
     });
-    const vNull = render(<SettingsWorkspace initialTab="settings_app" />);
-    expect(screen.getByText(/EFFECTIVE: VIEWER/i)).toBeInTheDocument();
-    vNull.unmount();
-
-    act(() => {
-      useDashboardStore.setState({ userRole: 'operator', authenticatedRole: 'operator', safeMode: false });
-    });
-    const vOp = render(<SettingsWorkspace initialTab="settings_app" />);
-    expect(screen.getByText(/EFFECTIVE: OPERATOR/i)).toBeInTheDocument();
-    vOp.unmount();
-
-    act(() => {
-      useDashboardStore.setState({ userRole: 'admin', authenticatedRole: 'admin', safeMode: false });
-    });
-    const appErr = render(<SettingsWorkspace initialTab="settings_app" />);
-    fireEvent.click(screen.getByRole('button', { name: 'SWITCH TO OPERATOR SAFE MODE' }));
-    expect(await screen.findByText('SafeMode blocked')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'SWITCH TO READ-ONLY VIEWER SAFE MODE' }));
-    expect(await screen.findByText('Failed to enter Safe Mode.')).toBeInTheDocument();
-    act(() => {
-      useDashboardStore.setState({ userRole: 'operator', authenticatedRole: 'admin', safeMode: true });
-    });
-    fireEvent.change(screen.getByLabelText('Admin token or elevation PIN'), { target: { value: 'badtok' } });
-    fireEvent.click(screen.getByRole('button', { name: 'ELEVATE TO ADMIN' }));
-    expect(await screen.findByText('Elevation denied.')).toBeInTheDocument();
-    appErr.unmount();
 
     // 3. ConfigDiffModal backdrop close, close button, empty state, and scroll invariants
     const closeDiff = vi.fn();
@@ -705,7 +663,7 @@ describe('SettingsWorkspace & All 7 Modular Tabs', () => {
       .mockRejectedValueOnce('probe raw fail');
 
     act(() => {
-      useDashboardStore.setState({ userRole: 'admin', authenticatedRole: 'admin', safeMode: false });
+      useDashboardStore.setState({ isAuthenticated: true, authMode: 'local_session' });
     });
     const lErr1 = render(<LlmSettingsTab />);
     expect(await screen.findByText('Models load failed')).toBeInTheDocument();
@@ -958,7 +916,7 @@ describe('SettingsWorkspace & All 7 Modular Tabs', () => {
 
     // 3. Standalone TradeRiskSettingsTab: Strategy & Profiles section, dirty symbols & strategy dots, StickySaveBar Review
     const tr = render(<TradeRiskSettingsTab />);
-    expect(await screen.findByText(/ROLE: ADMIN/i)).toBeInTheDocument();
+    expect(await screen.findByText(/SESSION: OWNER/i)).toBeInTheDocument();
     fireEvent.click(screen.getByText('Strategy & Profiles'));
     expect(screen.getByText(/Calibrated Strategy Profiles/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Hybrid Optimal/i }));
@@ -1020,9 +978,8 @@ describe('SettingsWorkspace & All 7 Modular Tabs', () => {
     vi.spyOn(api, 'deleteCookieSession').mockRejectedValueOnce('raw del cookie');
 
     useDashboardStore.setState({
-      userRole: 'admin',
-      authenticatedRole: 'admin',
-      safeMode: false,
+      isAuthenticated: true,
+      authMode: 'local_session',
       activeTab: 'settings_trade_risk',
       llmQuota: {
         timestamp: '2026-12-04T00:00:00Z',
@@ -1034,7 +991,7 @@ describe('SettingsWorkspace & All 7 Modular Tabs', () => {
     });
 
     const ws = render(<SettingsWorkspace initialTab="settings_trade_risk" />);
-    await screen.findByText(/ROLE: ADMIN/i);
+    await screen.findByText(/SESSION: OWNER/i);
 
     // Trigger Workspace StickySaveBar -> DiffModal close -> reopen -> confirm
     fireEvent.click(screen.getByText('Risk Management'));
@@ -1063,7 +1020,7 @@ describe('SettingsWorkspace & All 7 Modular Tabs', () => {
 
     // Jump to App with fieldId & without fieldId
     jump('Instance Name');
-    jump('Theme, Audio Cues & Safe Mode');
+    jump('Theme, Audio Cues & Session Access');
 
     // Jump to LLM routing, providers, and runtime fieldId
     jump('LLM Task Role Routing');

@@ -230,7 +230,10 @@ def test_env_example_has_no_dead_keys() -> None:
 def test_env_example_critical_format_invariants() -> None:
     """Verify critical format/default invariants in .env.example never regress."""
     docs = _collect_documented_vars()
-    assert ":" in docs.get("DASHBOARD_API_KEYS", ""), "DASHBOARD_API_KEYS must document role:key format"
+    assert "DASHBOARD_API_KEY" in docs, "DASHBOARD_API_KEY must be documented in .env.example"
+    assert "DASHBOARD_API_KEYS" not in docs
+    assert "DASHBOARD_ELEVATE_PIN" not in docs
+    assert "MONIKA_ALLOW_LOCALHOST_VIEWER" not in docs
     assert docs.get("MONIKA_MAINTENANCE_MODE") in {"0", "1"}, "MONIKA_MAINTENANCE_MODE must use 0/1"
     assert docs.get("GEMINI_EMBEDDING_MODEL") == "gemini-embedding-2"
     raw = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")

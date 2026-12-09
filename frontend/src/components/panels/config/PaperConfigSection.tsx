@@ -3,13 +3,13 @@ import { Lock, ShieldCheck, ShieldAlert } from 'lucide-react';
 import { ConfirmModal } from '../../ui/ConfirmModal';
 
 interface PaperConfigSectionProps {
-  isAdmin: boolean;
+  canEdit: boolean;
   getFieldValue: (path: string[], fallback?: unknown) => unknown;
   updateField: (path: string[], val: unknown, syncPaths?: string[][]) => void;
 }
 
 export const PaperConfigSection: React.FC<PaperConfigSectionProps> = ({
-  isAdmin,
+  canEdit,
   getFieldValue,
   updateField,
 }) => {
@@ -66,7 +66,7 @@ export const PaperConfigSection: React.FC<PaperConfigSectionProps> = ({
           <input
             type="checkbox"
             id="paper_enabled"
-            disabled={!isAdmin}
+            disabled={!canEdit}
             checked={isEnabled}
             onChange={(e) => {
               if (!e.target.checked && isEnabled) {

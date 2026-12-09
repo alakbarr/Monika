@@ -16,7 +16,7 @@ describe('Fase 3 Brief & Data Hub workspaces 100% V8 coverage', () => {
     vi.restoreAllMocks();
     useDashboardStore.setState({
       selectedSymbol: 'EURUSD',
-      userRole: 'admin',
+      isAuthenticated: true,
       vixHistory: [{ date: '2026-12-04', close: 17.4 }],
       marketQuotes: {
         EURUSD: { bid: 1.085, ask: 1.0852, changePct: 0.25 },

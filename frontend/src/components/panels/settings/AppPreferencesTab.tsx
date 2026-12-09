@@ -16,19 +16,12 @@ export const AppPreferencesTab: React.FC<AppPreferencesTabProps> = ({ onOpenAuth
     setTheme,
     timeZoneDisplay,
     setTimeZoneDisplay,
-    userRole,
-    authenticatedRole,
-    safeMode,
-    enterSafeMode,
-    elevateFromSafeMode,
+    isAuthenticated,
+    authMode,
   } = useDashboardStore();
   const cfgCtx = useOptionalSettingsConfig();
 
   const [audio, setAudio] = useState<SoundSettings>(() => sounds.getSettings());
-  const [elevateSecret, setElevateSecret] = useState('');
-  const [elevateMode, setElevateMode] = useState<'token' | 'pin'>('token');
-  const [roleBusy, setRoleBusy] = useState(false);
-  const [roleFeedback, setRoleFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
   const [highlightedFieldId, setHighlightedFieldId] = useState<string | null>(null);
 
   useEffect(() => sounds.subscribe(setAudio), []);
@@ -43,49 +36,6 @@ export const AppPreferencesTab: React.FC<AppPreferencesTabProps> = ({ onOpenAuth
     }
     cfgCtx.clearFocusTarget();
   }, [cfgCtx]);
-
-  const currentRole = userRole || 'viewer';
-  const underlyingRole = authenticatedRole || currentRole;
-  const canDowngradeToOperator = underlyingRole === 'admin' && currentRole === 'admin';
-  const canDowngradeToViewer = (underlyingRole === 'admin' || underlyingRole === 'operator') && currentRole !== 'viewer';
-
-  const handleDowngrade = async (target: 'operator' | 'viewer') => {
-    setRoleBusy(true);
-    setRoleFeedback(null);
-    try {
-      await enterSafeMode(target);
-      sounds.playClick('toggle');
-      setRoleFeedback({
-        type: 'ok',
-        msg: `Safe Mode active: role downgraded to ${target.toUpperCase()}. Emergency Kill & Pause remain accessible.`,
-      });
-    } catch (err) {
-      setRoleFeedback({ type: 'err', msg: err instanceof Error ? err.message : 'Failed to enter Safe Mode.' });
-    } finally {
-      setRoleBusy(false);
-    }
-  };
-
-  const handleElevate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const secret = elevateSecret.trim();
-    if (!secret) {
-      setRoleFeedback({ type: 'err', msg: 'Enter your Admin Token or Elevation PIN to restore Admin privileges.' });
-      return;
-    }
-    setRoleBusy(true);
-    setRoleFeedback(null);
-    try {
-      await elevateFromSafeMode(elevateMode === 'pin' ? { pin: secret } : { token: secret });
-      setElevateSecret('');
-      sounds.playTradeChime();
-      setRoleFeedback({ type: 'ok', msg: 'Admin session restored.' });
-    } catch (err) {
-      setRoleFeedback({ type: 'err', msg: err instanceof Error ? err.message : 'Elevation denied.' });
-    } finally {
-      setRoleBusy(false);
-    }
-  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
@@ -212,88 +162,33 @@ export const AppPreferencesTab: React.FC<AppPreferencesTabProps> = ({ onOpenAuth
         </div>
       </div>
 
-      {/* Session Access & Safe Mode */}
+      {/* Single-Owner Session Access */}
       <div className="ws-surface">
         <div className="ws-section-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Shield size={14} color="var(--color-warn)" />
-            <span className="ws-section-title">SESSION ACCESS &amp; SAFE MODE</span>
+            <Shield size={14} color="var(--color-gain)" />
+            <span className="ws-section-title">OWNER SESSION ACCESS</span>
           </div>
           <div className="ws-toolbar-group">
-            <span className={`ws-pill ${safeMode ? 'ws-pill--warn' : 'ws-pill--gain'}`} style={{ fontFamily: 'var(--font-mono)' }}>
-              EFFECTIVE: {currentRole.toUpperCase()}
+            <span className={`ws-pill ${isAuthenticated ? 'ws-pill--gain' : 'ws-pill--warn'}`} style={{ fontFamily: 'var(--font-mono)' }}>
+              {isAuthenticated ? 'OWNER: AUTHENTICATED' : 'AUTH REQUIRED'}
             </span>
             <span className="ws-pill" style={{ fontFamily: 'var(--font-mono)' }}>
-              AUTH: {underlyingRole.toUpperCase()}
+              MODE: {(authMode || 'none').toUpperCase()}
             </span>
           </div>
         </div>
 
         <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <p style={{ margin: 0, fontSize: '12px', color: 'var(--color-ink-muted)', lineHeight: 1.5 }}>
-            Temporarily step this browser session down to Operator or Read-Only Viewer to prevent accidental edits. Your Emergency Kill &amp; Pause safety controls always stay active; restoring Admin requires your Admin Token or Elevation PIN.
+            Single-owner session security is active. Localhost desktop access establishes an automatic HttpOnly session when no static API key is configured; remote connections require a paired device token or dashboard API key. Emergency Kill &amp; Pause controls always stay reachable.
           </p>
 
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            {onOpenAuthModal && (
+          {onOpenAuthModal && (
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
               <button type="button" className="ws-btn-subtle" onClick={onOpenAuthModal}>
                 <KeyRound size={12} /> CONFIGURE API KEY
               </button>
-            )}
-            {canDowngradeToOperator && (
-              <button type="button" className="ws-btn-subtle" disabled={roleBusy} onClick={() => void handleDowngrade('operator')}>
-                SWITCH TO OPERATOR SAFE MODE
-              </button>
-            )}
-            {canDowngradeToViewer && (
-              <button type="button" className="ws-btn-subtle" disabled={roleBusy} onClick={() => void handleDowngrade('viewer')}>
-                SWITCH TO READ-ONLY VIEWER SAFE MODE
-              </button>
-            )}
-          </div>
-
-          {safeMode && underlyingRole === 'admin' && (
-            <form onSubmit={handleElevate} style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', paddingTop: '10px', borderTop: '1px solid var(--color-rule-soft)' }}>
-              <select
-                aria-label="Elevation method"
-                value={elevateMode}
-                onChange={(e) => setElevateMode(e.target.value as 'token' | 'pin')}
-                className="ws-field-control"
-                style={{ fontFamily: 'var(--font-mono)' }}
-              >
-                <option value="token">Admin Token</option>
-                <option value="pin">Elevation PIN</option>
-              </select>
-              <input
-                aria-label="Admin token or elevation PIN"
-                type="password"
-                autoComplete="off"
-                placeholder={elevateMode === 'pin' ? 'Enter PIN' : 'Paste Admin Token'}
-                value={elevateSecret}
-                onChange={(e) => setElevateSecret(e.target.value)}
-                className="ws-field-control"
-                style={{ minWidth: '220px', fontFamily: 'var(--font-mono)' }}
-              />
-              <button type="submit" className="ws-btn-primary" disabled={roleBusy}>
-                ELEVATE TO ADMIN
-              </button>
-            </form>
-          )}
-
-          {roleFeedback && (
-            <div
-              role="status"
-              style={{
-                padding: '8px 12px',
-                borderRadius: '8px',
-                fontSize: '12px',
-                fontFamily: 'var(--font-mono)',
-                background: roleFeedback.type === 'ok' ? 'var(--color-gain-bg)' : 'var(--color-loss-bg)',
-                border: `1px solid ${roleFeedback.type === 'ok' ? 'var(--color-gain-border)' : 'var(--color-loss-border)'}`,
-                color: roleFeedback.type === 'ok' ? 'var(--color-gain)' : 'var(--color-loss)',
-              }}
-            >
-              {roleFeedback.msg}
             </div>
           )}
         </div>
@@ -305,7 +200,7 @@ export const AppPreferencesTab: React.FC<AppPreferencesTabProps> = ({ onOpenAuth
           <div className="ws-section-body" style={{ padding: '20px 22px' }}>
             <SettingsSectionRenderer
               section={APP_IDENTITY_SECTION}
-              isAdmin={cfgCtx.isAdmin}
+              canEdit={cfgCtx.isAuthenticated}
               getFieldValue={cfgCtx.getFieldValue}
               updateField={cfgCtx.updateField}
               dirtyPathSet={cfgCtx.dirtyPathSet}

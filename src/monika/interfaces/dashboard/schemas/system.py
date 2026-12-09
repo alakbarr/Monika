@@ -86,28 +86,16 @@ class ActionStatusResponse(ResponseSchema):
     details: Optional[Dict[str, Any]] = Field(default=None, description="Optional extra execution details")
 
 
-class AuthRoleResponse(ResponseSchema):
-    role: str = Field(default="viewer", description="Effective RBAC role (including Safe-Mode cap)")
-    authenticated_role: Optional[str] = Field(default=None, description="Underlying authenticated role")
-    safe_mode: bool = Field(default=False, description="True when server-side Safe-Mode cap is active")
+class AuthStatusResponse(ResponseSchema):
     authenticated: bool = Field(default=False)
     is_localhost: bool = Field(default=False)
-    username: Optional[str] = Field(default=None)
-
-
-class SafeModeRequest(BaseSchema):
-    target_role: Literal["viewer", "operator"] = Field(..., description="Downgrade-only session role cap")
-
-
-class ElevateRoleRequest(BaseSchema):
-    token: Optional[str] = Field(default=None, description="Admin API key or local boot token")
-    pin: Optional[str] = Field(default=None, description="Optional configured DASHBOARD_ELEVATE_PIN")
+    auth_required: bool = Field(default=True)
+    auth_mode: Literal["api_key", "device_token", "local_session", "none"] = Field(default="none")
 
 
 class LocalSessionResponse(ResponseSchema):
     status: str = Field(default="ok")
-    role: str = Field(default="admin")
-    mode: str = Field(default="local_boot_token")
+    mode: Literal["local_boot_token"] = Field(default="local_boot_token")
 
 
 class HealthDiagnostics(ResponseSchema):
@@ -286,8 +274,7 @@ class BriefRefreshResponse(ResponseSchema):
 class WsTicketResponse(ResponseSchema):
     status: str = "success"
     ticket: str
-    expires_in_seconds: int = 30
-    role: str = "viewer"
+    expires_in_seconds: int = 60
     web_pty_enabled: bool = False
 
 

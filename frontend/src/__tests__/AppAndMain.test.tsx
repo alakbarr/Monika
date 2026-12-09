@@ -175,7 +175,7 @@ describe('App & main.tsx', () => {
       health: { status: 'ok', db_connected: true, mt5_connected: true } as never,
       riskState: { trading_paused: false } as never,
       paperStats: { total_trades: 0 } as never,
-      userRole: 'admin',
+      isAuthenticated: true,
       fetchAll: fetchAllSpy as unknown as () => Promise<void>,
     });
   });

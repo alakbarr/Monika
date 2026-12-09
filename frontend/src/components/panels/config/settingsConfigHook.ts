@@ -14,8 +14,8 @@ export interface SettingsFocusTarget {
 export interface SettingsConfigContextValue {
   loading: boolean;
   saving: boolean;
-  isAdmin: boolean;
-  userRole: string | null;
+  isAuthenticated: boolean;
+  authMode: string;
   config: Record<string, unknown>;
   initialConfig: Record<string, unknown>;
   profilesInfo: StrategyProfilesResponse | null;

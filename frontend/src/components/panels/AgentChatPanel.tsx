@@ -10,7 +10,7 @@ import { Paperclip, Plus, Send, Square, Wrench, X } from 'lucide-react';
 import { ChatApprovalCard } from './chat/ChatApprovalCard';
 
 export const AgentChatPanel: React.FC = () => {
-  const { userRole, fetchUserRole } = useDashboardStore();
+  const { isAuthenticated, fetchAuthStatus } = useDashboardStore();
   const {
     messages,
     wsConnected,
@@ -35,7 +35,6 @@ export const AgentChatPanel: React.FC = () => {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const isOperatorOrAdmin = userRole === 'operator' || userRole === 'admin';
   const hasPendingApprovals = messages.some((m) => Boolean(m.pendingAction));
 
   const lightModel = tierModels.fast || '';
@@ -62,8 +61,8 @@ export const AgentChatPanel: React.FC = () => {
   }, [inputText]);
 
   useEffect(() => {
-    fetchUserRole();
-  }, [fetchUserRole]);
+    fetchAuthStatus();
+  }, [fetchAuthStatus]);
 
   const handleSendMessage = () => {
     const cleanText = inputText.trim();
@@ -95,7 +94,7 @@ export const AgentChatPanel: React.FC = () => {
   };
 
   const handleApproval = (actionId: string, decision: 'allow_once' | 'allow_session' | 'deny') => {
-    if (!isOperatorOrAdmin) return;
+    if (!isAuthenticated) return;
     respondApproval(actionId, decision);
   };
 
@@ -316,7 +315,7 @@ export const AgentChatPanel: React.FC = () => {
                   pendingAction={msg.pendingAction}
                   msgTimestamp={msg.timestamp}
                   nowMs={nowMs}
-                  isOperatorOrAdmin={isOperatorOrAdmin}
+                  isAuthenticated={isAuthenticated}
                   onApproval={handleApproval}
                   onExpandModal={setModalRequest}
                 />

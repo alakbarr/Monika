@@ -42,7 +42,7 @@ const mockMission2 = {
 describe('Missions & Custom Strategy Profiles', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    useDashboardStore.setState({ userRole: 'admin', fetchUserRole: vi.fn().mockResolvedValue(undefined) });
+    useDashboardStore.setState({ isAuthenticated: true, fetchAuthStatus: vi.fn().mockResolvedValue(undefined) });
   });
 
   it('api.ts exposes all typed mission and strategy profile rollback endpoints', async () => {
@@ -231,8 +231,8 @@ describe('Missions & Custom Strategy Profiles', () => {
     await waitFor(() => expect(api.listMissions).toHaveBeenCalled());
   });
 
-  it('AutonomousMissionsTab handles API errors and viewer role cleanly', async () => {
-    useDashboardStore.setState({ userRole: 'viewer' });
+  it('AutonomousMissionsTab handles API errors and unauthenticated owner state cleanly', async () => {
+    useDashboardStore.setState({ isAuthenticated: false });
     vi.spyOn(api, 'listMissions').mockRejectedValueOnce(new Error('missions offline'));
 
     const { rerender } = render(<AutonomousMissionsTab />);
@@ -247,8 +247,8 @@ describe('Missions & Custom Strategy Profiles', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Refresh missions' }));
     await waitFor(() => expect(screen.getByText('detail error')).toBeInTheDocument());
 
-    // Action error when operator
-    useDashboardStore.setState({ userRole: 'admin' });
+    // Action error when authenticated
+    useDashboardStore.setState({ isAuthenticated: true });
     rerender(<AutonomousMissionsTab />);
     vi.spyOn(api, 'pauseMission').mockRejectedValueOnce(new Error('pause failed'));
     fireEvent.click(screen.getByRole('button', { name: /Pause/i }));
@@ -323,7 +323,7 @@ describe('Missions & Custom Strategy Profiles', () => {
 
     render(
       <StrategyProfileGovernanceCard
-        isAdmin={true}
+        canEdit={true}
         profilesInfo={profilesInfo as never}
         getFieldValue={(path, fb) => {
           let cur: unknown = configState;
@@ -370,7 +370,7 @@ describe('Missions & Custom Strategy Profiles', () => {
     const profilesWithPrev = { ...profilesInfo, previous_strategy_profile: 'pure_quant' };
     render(
       <StrategyProfileGovernanceCard
-        isAdmin={true}
+        canEdit={true}
         profilesInfo={profilesWithPrev as never}
         getFieldValue={(_p, fb) => fb}
         updateField={updateField}
@@ -383,7 +383,7 @@ describe('Missions & Custom Strategy Profiles', () => {
     // Null profilesInfo fallback & non-array stagedCustomIds
     render(
       <StrategyProfileGovernanceCard
-        isAdmin={false}
+        canEdit={false}
         profilesInfo={null}
         getFieldValue={() => null}
         updateField={updateField}

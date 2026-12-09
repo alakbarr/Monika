@@ -21,7 +21,7 @@ from monika.interfaces.dashboard.routes import observability_graph as graph_mod
 
 @pytest.fixture(autouse=True)
 def _isolate_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-    for var in ("DASHBOARD_API_KEY", "DASHBOARD_API_KEYS", "SETTINGS_PATH"):
+    for var in ("DASHBOARD_API_KEY", "SETTINGS_PATH"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("SETTINGS_PATH", str(tmp_path / "settings.yaml"))
     common_mod._dependencies.clear()
@@ -35,7 +35,7 @@ def _isolate_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
 
 
 async def test_config_routes_and_reload_helpers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_k")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_k")
     cfg_file = tmp_path / "settings.yaml"
     cfg_file.write_text("paper_trading:\n  enabled: true\n", encoding="utf-8")
 
@@ -349,7 +349,7 @@ def test_config_redaction_all_branches(monkeypatch: pytest.MonkeyPatch):
 
 
 async def test_intelligence_memory_observability_and_trace_search(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_k")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_k")
     transport = ASGITransport(app=api_mod.app, client=("127.0.0.1", 50000))
     async with AsyncClient(transport=transport, base_url="http://test", headers={"X-API-Key": "adm_k"}) as client:
         # intelligence invalid skill names & harness library non-empty

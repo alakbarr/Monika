@@ -44,7 +44,7 @@ describe('Header safety and execution mode regressions', () => {
       paperStats: { total_trades: 12 } as unknown as ReturnType<typeof useDashboardStore.getState>['paperStats'],
       positions: [],
       wsConnected: true,
-      userRole: 'admin',
+      isAuthenticated: true,
       fetchAll: vi.fn().mockResolvedValue(undefined),
     });
   });

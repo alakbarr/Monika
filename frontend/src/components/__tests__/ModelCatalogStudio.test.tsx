@@ -75,7 +75,7 @@ const SAMPLE_MODELS: ModelCatalogEntryItem[] = [
 describe('UDMC Model & Provider Studio Full Coverage', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    useDashboardStore.setState({ userRole: 'admin' });
+    useDashboardStore.setState({ isAuthenticated: true });
   });
 
   afterEach(() => {
@@ -274,7 +274,7 @@ describe('UDMC Model & Provider Studio Full Coverage', () => {
     const onNavigateCredential = vi.fn();
     const { rerender: rrProv } = render(
       <ProvidersManagerSection
-        isAdmin={true}
+        canEdit={true}
         providers={[
           {
             ...SAMPLE_PROVIDERS[0],
@@ -364,9 +364,9 @@ describe('UDMC Model & Provider Studio Full Coverage', () => {
     fireEvent.click(screen.getByLabelText('Edit provider opencode'));
     fireEvent.click(screen.getByRole('button', { name: 'CANCEL' }));
 
-    // Viewer mode renders no Admin controls
+    // Unauthenticated owner renders no mutating controls
     rrProv(
-      <ProvidersManagerSection isAdmin={false} providers={[SAMPLE_PROVIDERS[0]]} onChanged={onChanged} onFeedback={onFeedback} onOpenDiscovery={onOpenDiscovery} />,
+      <ProvidersManagerSection canEdit={false} providers={[SAMPLE_PROVIDERS[0]]} onChanged={onChanged} onFeedback={onFeedback} onOpenDiscovery={onOpenDiscovery} />,
     );
     expect(screen.queryByRole('button', { name: /ADD PROVIDER/i })).not.toBeInTheDocument();
   });
@@ -401,14 +401,14 @@ describe('UDMC Model & Provider Studio Full Coverage', () => {
       .mockResolvedValueOnce({} as never);
 
     const discRender = render(
-      <DiscoveryBrowserModal isOpen={true} isAdmin={true} onClose={vi.fn()} onImported={onImported} onError={onError} />,
+      <DiscoveryBrowserModal isOpen={true} canEdit={true} onClose={vi.fn()} onImported={onImported} onError={onError} />,
     );
     await waitFor(() => expect(onError).toHaveBeenCalledWith('disc fail'));
-    discRender.rerender(<DiscoveryBrowserModal isOpen={false} isAdmin={true} onClose={vi.fn()} onImported={onImported} onError={onError} />);
-    discRender.rerender(<DiscoveryBrowserModal isOpen={true} isAdmin={true} onClose={vi.fn()} onImported={onImported} onError={onError} />);
+    discRender.rerender(<DiscoveryBrowserModal isOpen={false} canEdit={true} onClose={vi.fn()} onImported={onImported} onError={onError} />);
+    discRender.rerender(<DiscoveryBrowserModal isOpen={true} canEdit={true} onClose={vi.fn()} onImported={onImported} onError={onError} />);
     await waitFor(() => expect(screen.getByText(/No discovered entries match/i)).toBeInTheDocument());
-    discRender.rerender(<DiscoveryBrowserModal isOpen={false} isAdmin={true} onClose={vi.fn()} onImported={onImported} onError={onError} />);
-    discRender.rerender(<DiscoveryBrowserModal isOpen={true} isAdmin={true} initialProvider="gemini" onClose={vi.fn()} onImported={onImported} onError={onError} />);
+    discRender.rerender(<DiscoveryBrowserModal isOpen={false} canEdit={true} onClose={vi.fn()} onImported={onImported} onError={onError} />);
+    discRender.rerender(<DiscoveryBrowserModal isOpen={true} canEdit={true} initialProvider="gemini" onClose={vi.fn()} onImported={onImported} onError={onError} />);
 
     expect(await screen.findByText('gemini-new')).toBeInTheDocument();
     // Sync live while providerFilter === 'gemini', then while 'all'
@@ -416,8 +416,8 @@ describe('UDMC Model & Provider Studio Full Coverage', () => {
     await waitFor(() => expect(onError).toHaveBeenCalledWith('live sync fail'));
 
     // Re-load populated entries after failed sync, select & fail import, switch to all + sync all, import with undefined count
-    discRender.rerender(<DiscoveryBrowserModal isOpen={false} isAdmin={true} onClose={vi.fn()} onImported={onImported} onError={onError} />);
-    discRender.rerender(<DiscoveryBrowserModal isOpen={true} isAdmin={true} initialProvider="gemini" onClose={vi.fn()} onImported={onImported} onError={onError} />);
+    discRender.rerender(<DiscoveryBrowserModal isOpen={false} canEdit={true} onClose={vi.fn()} onImported={onImported} onError={onError} />);
+    discRender.rerender(<DiscoveryBrowserModal isOpen={true} canEdit={true} initialProvider="gemini" onClose={vi.fn()} onImported={onImported} onError={onError} />);
     expect(await screen.findByText('gemini-new')).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText(/Hide in-catalog/i));
     expect(screen.getByText('gemini-old')).toBeInTheDocument();
@@ -435,7 +435,7 @@ describe('UDMC Model & Provider Studio Full Coverage', () => {
     await waitFor(() => expect(onImported).toHaveBeenCalled());
     fireEvent.click(screen.getByRole('button', { name: /SYNC LIVE/i }));
     await waitFor(() => expect(api.discoverModels).toHaveBeenCalled());
-    discRender.rerender(<DiscoveryBrowserModal isOpen={true} isAdmin={false} onClose={vi.fn()} onImported={onImported} onError={onError} />);
+    discRender.rerender(<DiscoveryBrowserModal isOpen={true} canEdit={false} onClose={vi.fn()} onImported={onImported} onError={onError} />);
     expect(screen.queryByRole('button', { name: /SYNC LIVE/i })).not.toBeInTheDocument();
 
     // ModelEditorModal create mode with providers=[] fallback + edit sparse model

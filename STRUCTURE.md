@@ -2378,7 +2378,6 @@ Monika/
 │       │   │   ├── api.py
 │       │   │   ├── api_gateway_adapter.py
 │       │   │   ├── middleware.py
-│       │   │   ├── rbac.py
 │       │   │   └── ui_bridge_adapter.py
 │       │   ├── gateway/
 │       │   │   ├── __init__.py
@@ -4535,4 +4534,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 459 | **Total Tracked Files**: 4045
+**Total Tracked Directories**: 459 | **Total Tracked Files**: 4044

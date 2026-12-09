@@ -41,7 +41,7 @@ class PairedUserRecord:
     user_id: str
     username: Optional[str] = None
     paired_at: float = field(default_factory=time.time)
-    role: str = "operator"
+    role: str = "owner"
     metadata: Dict[str, Any] = field(default_factory=dict)
 
 

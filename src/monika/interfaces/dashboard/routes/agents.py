@@ -20,7 +20,7 @@ from monika.core.config.settings import load_settings
 from monika.core.container import ServiceContainer
 from monika.core.security.http_auth import resolve_client_locality
 from monika.domain.agents.hierarchy import FastReflexChatBlockedError, HierarchyViolationError
-from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.routes.common import (
     _CONTAINER_DEP,
     _active_websockets,
@@ -31,6 +31,7 @@ from monika.interfaces.dashboard.routes.common import (
 )
 from monika.interfaces.dashboard.routes.ws.common import (
     MAX_ACTIVE_WEBSOCKETS,
+    close_ws_safely,
     is_origin_allowed,
     resolve_ws_pre_accept_auth,
 )
@@ -63,9 +64,8 @@ async def _load_effective_settings(container: Optional[ServiceContainer]) -> dic
 @agents_router.get(
     "/api/v1/agents/hierarchy",
     response_model=AgentHierarchyResponse,
-    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+    dependencies=[Depends(require_owner_dep)],
 )
-@require_role(Role.VIEWER)
 async def get_agents_hierarchy(
     request: Request,
     container: ServiceContainer = _CONTAINER_DEP,
@@ -78,9 +78,8 @@ async def get_agents_hierarchy(
 @agents_router.get(
     "/api/v1/agents/groups/{group_id}/messages",
     response_model=AgentGroupMessagesResponse,
-    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+    dependencies=[Depends(require_owner_dep)],
 )
-@require_role(Role.VIEWER)
 async def get_agent_group_messages(
     group_id: str,
     request: Request,
@@ -98,9 +97,8 @@ async def get_agent_group_messages(
 @agents_router.get(
     "/api/v1/agents/groups/{group_id}/reports",
     response_model=AgentTaskReportsResponse,
-    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+    dependencies=[Depends(require_owner_dep)],
 )
-@require_role(Role.VIEWER)
 async def get_agent_group_reports(
     group_id: str,
     request: Request,
@@ -117,9 +115,8 @@ async def get_agent_group_reports(
 @agents_router.post(
     "/api/v1/agents/groups/{group_id}/chat",
     response_model=AgentGroupChatResponse,
-    dependencies=[Depends(require_role_dep(Role.OPERATOR))],
+    dependencies=[Depends(require_owner_dep)],
 )
-@require_role(Role.OPERATOR)
 async def post_agent_group_chat(
     group_id: str,
     payload: AgentGroupChatRequest,
@@ -147,17 +144,15 @@ async def post_agent_group_chat(
 @agents_router.post(
     "/api/v1/agents/groups/{group_id}/interrupt",
     response_model=AgentInterruptResponse,
-    dependencies=[Depends(require_role_dep(Role.OPERATOR))],
+    dependencies=[Depends(require_owner_dep)],
 )
-@require_role(Role.OPERATOR)
 async def post_agent_group_interrupt(
     group_id: str,
     request: Request,
     payload: Optional[AgentInterruptRequest] = None,
 ) -> Any:
     """Issue a cooperative stage-boundary interrupt for a group (HTTP 409 if active order execution is locked)."""
-    role_val = getattr(request.state, "role", Role.OPERATOR)
-    actor = role_val.value if isinstance(role_val, Role) else str(role_val)
+    actor = str(getattr(request.state, "principal_id", "owner") or "owner")
     reason = payload.reason if payload is not None else "Operator requested cooperative interrupt"
     try:
         return await AgentRoomService.interrupt_group(
@@ -182,7 +177,7 @@ async def websocket_agents_room(websocket: WebSocket) -> None:
         await websocket.close(code=1008, reason="Forbidden: Origin not allowed")
         return
 
-    should_abort, role, _principal_uid, _authenticated = await resolve_ws_pre_accept_auth(
+    should_abort, _principal_uid, _device_id, authenticated = await resolve_ws_pre_accept_auth(
         websocket,
         client_host=client_host,
         is_localhost=is_localhost,
@@ -190,6 +185,9 @@ async def websocket_agents_room(websocket: WebSocket) -> None:
         log_prefix="[Agents WS]",
     )
     if should_abort:
+        return
+    if not authenticated:
+        await close_ws_safely(websocket, code=1008, reason="Unauthorized: Owner authentication required")
         return
 
     if len(_active_websockets) >= MAX_ACTIVE_WEBSOCKETS:
@@ -202,7 +200,7 @@ async def websocket_agents_room(websocket: WebSocket) -> None:
         await websocket.send_json(
             {
                 "type": "agents_connected",
-                "role": role.value if role else "viewer",
+                "authenticated": True,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
         )

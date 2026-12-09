@@ -10,8 +10,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from fastapi.testclient import TestClient
+
 from monika.application.agent.chat.pending_actions import PendingAction
-from monika.interfaces.dashboard.rbac import ENDPOINT_ROLES, Role
+from monika.interfaces.runtime_wiring import assemble_unified_dashboard_app
 from monika.interfaces.telegram.bot import TelegramBot
 from monika.interfaces.telegram.chat_agent import ChatAgent
 from monika.interfaces.telegram.bot import TelegramBot as TelegramAdminCommandsMixin
@@ -91,10 +93,12 @@ async def test_telegram_cmd_cron_registers_and_removes_live_unified_cron_engine(
 
 
 def test_rbac_and_cli_tui_use_v1_api_paths() -> None:
-    # RBAC keeps legacy keys and includes canonical /api/v1/ routes
+    app = assemble_unified_dashboard_app()
+    openapi_paths = app.openapi().get("paths", {})
+    client = TestClient(app)
     for required_v1 in (
         "POST:/api/v1/actions/trigger-cycle",
-        "POST:/api/v1/actions/approve-trade",
+        "POST:/api/v1/actions/approve-trade/{trade_id}",
         "POST:/api/v1/actions/close-position",
         "POST:/api/v1/actions/override-risk",
         "PUT:/api/v1/config/settings",
@@ -105,8 +109,11 @@ def test_rbac_and_cli_tui_use_v1_api_paths() -> None:
         "POST:/api/v1/actions/unsuspend",
         "POST:/api/v1/actions/shutdown",
     ):
-        assert required_v1 in ENDPOINT_ROLES
-        assert ENDPOINT_ROLES[required_v1] in (Role.OPERATOR, Role.ADMIN)
+        method, path = required_v1.split(":", 1)
+        assert path in openapi_paths
+        assert method.lower() in openapi_paths[path]
+        req_path = path.replace("{trade_id}", "1")
+        assert client.request(method, req_path, json={}).status_code == 401
 
     # CLI & TUI API consumers must target /api/v1/ endpoints, not unversioned /api/ 404 paths
     files_to_check = [

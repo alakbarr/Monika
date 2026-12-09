@@ -156,7 +156,7 @@ def test_dashboard_ws_terminal_security_and_gateway_isolation(monkeypatch: pytes
 
     client = TestClient(dashboard_app)
     monkeypatch.delenv("MONIKA_ENABLE_WEB_PTY", raising=False)
-    ticket_disabled = get_ws_ticket_manager().create_ticket(role="admin")
+    ticket_disabled = get_ws_ticket_manager().create_ticket(user_id="owner")
     with pytest.raises(WebSocketDisconnect) as exc_disabled:
         with client.websocket_connect("/ws/terminal", headers={"X-WS-Ticket": ticket_disabled}):
             pass

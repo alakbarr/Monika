@@ -138,7 +138,7 @@ async def test_gateway_preserves_user_message_and_forwards_requested_tier_withou
         captured_calls.append({"session_id": session_id, "user_message": user_message, "metadata": dict(metadata)})
         return "Gateway clean response"
 
-    monkeypatch.setattr(api_server, "resolve_role", lambda key, is_localhost=False: api_server.Role.ADMIN)
+    monkeypatch.setenv("DASHBOARD_API_KEY", "test-admin-key")
     api_server.set_agent_runner(_fake_exec)
     try:
         client = TestClient(api_server.app)

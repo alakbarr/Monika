@@ -23,10 +23,8 @@ const EMPTY_MCP_FORM = {
 };
 
 export const PluginsMcpSettingsTab: React.FC = () => {
-  const userRole = useDashboardStore((s) => s.userRole);
+  const isAuthenticated = useDashboardStore((s) => s.isAuthenticated);
   const cfgCtx = useOptionalSettingsConfig();
-  const isAdmin = userRole === 'admin';
-  const canReadServerTools = userRole === 'admin' || userRole === 'operator';
 
   const [servers, setServers] = useState<McpClientServerItem[]>([]);
   const [inboundToolsCount, setInboundToolsCount] = useState<number>(0);
@@ -38,23 +36,20 @@ export const PluginsMcpSettingsTab: React.FC = () => {
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
 
   const loadMcp = useCallback(async () => {
-    if (isAdmin) {
-      try {
-        const res = await api.mcpClients();
-        setServers(res.servers || []);
-      } catch (err) {
-        setFeedback({ type: 'err', msg: err instanceof Error ? err.message : 'Failed loading MCP clients.' });
-      }
+    if (!isAuthenticated) return;
+    try {
+      const res = await api.mcpClients();
+      setServers(res.servers || []);
+    } catch (err) {
+      setFeedback({ type: 'err', msg: err instanceof Error ? err.message : 'Failed loading MCP clients.' });
     }
-    if (canReadServerTools) {
-      try {
-        const toolsRes = await api.mcpTools();
-        setInboundToolsCount(Number(toolsRes.count ?? 0));
-      } catch {
-        setInboundToolsCount(0);
-      }
+    try {
+      const toolsRes = await api.mcpTools();
+      setInboundToolsCount(Number(toolsRes.count ?? 0));
+    } catch {
+      setInboundToolsCount(0);
     }
-  }, [isAdmin, canReadServerTools]);
+  }, [isAuthenticated]);
 
   useEffect(() => {
     void loadMcp();
@@ -143,7 +138,7 @@ export const PluginsMcpSettingsTab: React.FC = () => {
           <div className="ws-section-body" style={{ padding: '16px 20px' }}>
             <SettingsSectionRenderer
               section={MCP_GLOBAL_SECTION}
-              isAdmin={cfgCtx.isAdmin}
+              canEdit={cfgCtx.isAuthenticated}
               getFieldValue={cfgCtx.getFieldValue}
               updateField={cfgCtx.updateField}
               dirtyPathSet={cfgCtx.dirtyPathSet}
@@ -161,7 +156,7 @@ export const PluginsMcpSettingsTab: React.FC = () => {
           </div>
           <div className="ws-toolbar-group">
             <span className="ws-pill" style={{ fontFamily: 'var(--font-mono)' }}>INBOUND TOOLS: {inboundToolsCount}</span>
-            {isAdmin && (
+            {isAuthenticated && (
               <button type="button" className="ws-btn-primary" onClick={openCreateModal}>
                 <Plus size={12} /> ADD MCP SERVER
               </button>
@@ -170,9 +165,9 @@ export const PluginsMcpSettingsTab: React.FC = () => {
         </div>
 
         <div className="ws-section-body">
-          {!isAdmin ? (
+          {!isAuthenticated ? (
             <div style={{ fontSize: '12px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)' }}>
-              MCP Client Server management requires Admin role.
+              MCP Client Server management requires owner authentication.
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -284,7 +279,7 @@ export const PluginsMcpSettingsTab: React.FC = () => {
         </div>
       </div>
 
-      {modalOpen && isAdmin && (
+      {modalOpen && isAuthenticated && (
         <div
           role="dialog"
           aria-modal="true"

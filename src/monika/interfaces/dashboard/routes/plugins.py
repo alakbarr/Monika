@@ -19,7 +19,7 @@ from monika.application.plugins.engine.installer import (
     toggle_plugin_state,
     validate_package_spec,
 )
-from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.routes.common import (
     _get_settings_path,
     broadcast_live_event,
@@ -36,7 +36,7 @@ logger = logging.getLogger("TradingAgent.DashboardAPI.Plugins")
 router = APIRouter(
     prefix="/api/v1/plugins",
     tags=["Plugins"],
-    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+    dependencies=[Depends(require_owner_dep)],
 )
 plugins_router = router
 
@@ -57,7 +57,6 @@ class PluginUninstallRequest(BaseModel):
 
 @router.get("", response_model=PluginsResponse)
 @router.get("/", response_model=PluginsResponse)
-@require_role(Role.VIEWER)
 async def get_plugins(request: Request) -> Dict[str, Any]:
     """Retrieve full list of registered, installed, and discovered plugins with current status."""
     try:
@@ -75,7 +74,6 @@ async def get_plugins(request: Request) -> Dict[str, Any]:
 
 
 @router.get("/catalog", response_model=PluginCatalogResponse)
-@require_role(Role.VIEWER)
 async def get_plugin_catalog(request: Request) -> Dict[str, Any]:
     """Retrieve curated marketplace catalog of official and community plugins."""
     try:
@@ -92,7 +90,6 @@ async def get_plugin_catalog(request: Request) -> Dict[str, Any]:
 
 
 @router.post("/toggle", response_model=PluginToggleResponse)
-@require_role(Role.ADMIN)
 async def toggle_plugin(request: Request, body: PluginToggleRequest) -> Dict[str, Any]:
     """Dynamically enable or disable a plugin in settings.yaml and runtime."""
     success, msg = toggle_plugin_state(body.plugin_id, body.category, body.enabled)
@@ -122,7 +119,6 @@ async def toggle_plugin(request: Request, body: PluginToggleRequest) -> Dict[str
 
 
 @router.post("/install", response_model=PluginInstallResponse)
-@require_role(Role.ADMIN)
 async def install_plugin(request: Request, body: PluginInstallRequest) -> Dict[str, Any]:
     """Execute asynchronous pip install inside Monika's virtualenv."""
     is_valid, err_msg = validate_package_spec(body.package_name)
@@ -153,7 +149,6 @@ async def install_plugin(request: Request, body: PluginInstallRequest) -> Dict[s
 
 
 @router.post("/uninstall", response_model=PluginInstallResponse)
-@require_role(Role.ADMIN)
 async def uninstall_plugin(request: Request, body: PluginUninstallRequest) -> Dict[str, Any]:
     """Execute asynchronous pip uninstall."""
     is_valid, err_msg = validate_package_spec(body.package_name, require_catalog=False, require_integrity=False)

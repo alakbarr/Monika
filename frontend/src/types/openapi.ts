@@ -226,13 +226,11 @@ export interface AntigravityProfilesResponse {
   timestamp?: string;
 }
 
-export interface AuthRoleResponse {
+export interface AuthStatusResponse {
+  auth_mode?: "api_key" | "device_token" | "local_session" | "none";
+  auth_required?: boolean;
   authenticated?: boolean;
-  authenticated_role?: string | null;
   is_localhost?: boolean;
-  role?: string;
-  safe_mode?: boolean;
-  username?: string | null;
 }
 
 export interface BacktestRunDetailsResponse {
@@ -1231,11 +1229,6 @@ export interface EdgeMetricsResponse {
   timestamp: string;
 }
 
-export interface ElevateRoleRequest {
-  pin?: string | null;
-  token?: string | null;
-}
-
 export interface FVGItem {
   bottom?: number | null;
   bottom_price?: number | null;
@@ -1454,8 +1447,7 @@ export interface LiquidityZoneItem {
 }
 
 export interface LocalSessionResponse {
-  mode?: string;
-  role?: string;
+  mode?: "local_boot_token";
   status?: string;
 }
 
@@ -2441,10 +2433,6 @@ export interface SSVPHealthResponse {
   timestamp: string;
 }
 
-export interface SafeModeRequest {
-  target_role: "viewer" | "operator";
-}
-
 export interface SentimentCompositeResponse {
   crypto?: unknown | null;
   forex_fxssi?: unknown | null;
@@ -3091,7 +3079,6 @@ export interface WebhookSignalSummary {
 
 export interface WsTicketResponse {
   expires_in_seconds?: number;
-  role?: string;
   status?: string;
   ticket: string;
   web_pty_enabled?: boolean;
@@ -3229,19 +3216,11 @@ export interface ApiOperations {
   'GET /api/v1/antigravity/profiles': {
     response: AntigravityProfilesResponse;
   };
-  'POST /api/v1/auth/elevate': {
-    request: ElevateRoleRequest;
-    response: AuthRoleResponse;
-  };
   'POST /api/v1/auth/local-session': {
     response: LocalSessionResponse;
   };
-  'GET /api/v1/auth/role': {
-    response: AuthRoleResponse;
-  };
-  'POST /api/v1/auth/safe-mode': {
-    request: SafeModeRequest;
-    response: AuthRoleResponse;
+  'GET /api/v1/auth/status': {
+    response: AuthStatusResponse;
   };
   'GET /api/v1/backtest/indicators': {
     response: IndicatorCatalogResponse;
@@ -4530,21 +4509,13 @@ export interface ApiEndpoints {
     summary: 'Get Antigravity Profiles';
     response: AntigravityProfilesResponse;
   };
-  'POST /api/v1/auth/elevate': {
-    summary: 'Elevate From Safe Mode';
-    response: AuthRoleResponse;
-  };
   'POST /api/v1/auth/local-session': {
     summary: 'Create Local Admin Session';
     response: LocalSessionResponse;
   };
-  'GET /api/v1/auth/role': {
-    summary: 'Get Auth Role';
-    response: AuthRoleResponse;
-  };
-  'POST /api/v1/auth/safe-mode': {
-    summary: 'Enter Safe Mode';
-    response: AuthRoleResponse;
+  'GET /api/v1/auth/status': {
+    summary: 'Get Auth Status';
+    response: AuthStatusResponse;
   };
   'GET /api/v1/backtest/indicators': {
     summary: 'List Backtest Indicators';

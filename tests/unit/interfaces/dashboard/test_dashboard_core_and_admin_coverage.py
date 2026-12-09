@@ -18,9 +18,9 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from monika.application.services.config_management_service import PaperGraduationGateError
 from monika.core.security.http_auth import LOCAL_SESSION_COOKIE_NAME, LocalAdminTokenManager
 from monika.interfaces.dashboard import api as api_mod
+from monika.interfaces.dashboard import auth as auth_mod
 from monika.interfaces.dashboard import middleware as mw_mod
-from monika.interfaces.dashboard import rbac as rbac_mod
-from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.routes import backtest as backtest_mod
 from monika.interfaces.dashboard.routes import benchmark as benchmark_mod
 from monika.interfaces.dashboard.routes import common as common_mod
@@ -32,13 +32,11 @@ from monika.interfaces.dashboard.routes import uploads as uploads_mod
 def _isolate_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     for var in (
         "DASHBOARD_API_KEY",
-        "DASHBOARD_API_KEYS",
         "DASHBOARD_AUTH_TOKEN",
         "DASHBOARD_PORT",
         "DASHBOARD_HOST",
         "DASHBOARD_ALLOWED_IPS",
         "DASHBOARD_ALLOWED_ORIGINS",
-        "MONIKA_ALLOW_LOCALHOST_VIEWER",
         "SETTINGS_PATH",
     ):
         monkeypatch.delenv(var, raising=False)
@@ -90,7 +88,7 @@ async def test_api_lifespan_and_exception_handlers(tmp_path: Path, monkeypatch: 
 
 
 async def test_api_setup_page_and_submit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_k")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_k")
     html_file = tmp_path / "static_setup.html"
     html_file.write_text("<html>setup</html>", encoding="utf-8")
 
@@ -204,26 +202,26 @@ async def test_api_run_dashboard_and_async(monkeypatch: pytest.MonkeyPatch):
 
 
 # ---------------------------------------------------------------------------
-# middleware.py & rbac.py
+# middleware.py & auth.py
 # ---------------------------------------------------------------------------
 
 
 async def test_middleware_branches_and_spa(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_k")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_k")
     transport = ASGITransport(app=api_mod.app, client=("127.0.0.1", 50000))
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        r_qp = await client.get("/api/v1/auth/role?token=adm_k")
+        r_qp = await client.get("/api/v1/auth/status?token=adm_k")
         assert r_qp.status_code == 401
 
     monkeypatch.setenv("DASHBOARD_ALLOWED_IPS", "10.0.0.0/24,192.168.1.5,bad_cidr/99,weird_host")
     remote_transport = ASGITransport(app=api_mod.app, client=("10.0.0.5", 50000))
     async with AsyncClient(transport=remote_transport, base_url="http://test") as client:
-        assert (await client.get("/api/v1/auth/role", headers={"X-API-Key": "adm_k"})).status_code == 200
+        assert (await client.get("/api/v1/auth/status", headers={"X-API-Key": "adm_k"})).status_code == 200
         assert (await client.get("/static/test.js")).status_code in (200, 404)
 
     exact_transport = ASGITransport(app=api_mod.app, client=("192.168.1.5", 50000))
     async with AsyncClient(transport=exact_transport, base_url="http://test") as client:
-        assert (await client.get("/api/v1/auth/role", headers={"X-API-Key": "adm_k"})).status_code == 200
+        assert (await client.get("/api/v1/auth/status", headers={"X-API-Key": "adm_k"})).status_code == 200
 
     bad_cidr_transport = ASGITransport(app=api_mod.app, client=("bad_cidr/99", 50000))
     assert mw_mod.verify_api_key_request
@@ -231,7 +229,7 @@ async def test_middleware_branches_and_spa(tmp_path: Path, monkeypatch: pytest.M
     req_bad_cidr = MagicMock(spec=Request)
     req_bad_cidr.client = SimpleNamespace(host="198.51.100.7")
     req_bad_cidr.headers = {"X-API-Key": "adm_k"}
-    req_bad_cidr.url = SimpleNamespace(path="/api/v1/auth/role")
+    req_bad_cidr.url = SimpleNamespace(path="/api/v1/auth/status")
     req_bad_cidr.method = "GET"
     req_bad_cidr.query_params = {}
     req_bad_cidr.cookies = {}
@@ -246,40 +244,41 @@ async def test_middleware_branches_and_spa(tmp_path: Path, monkeypatch: pytest.M
 
     blocked_transport = ASGITransport(app=api_mod.app, client=("203.0.113.10", 50000))
     async with AsyncClient(transport=blocked_transport, base_url="http://test") as client:
-        assert (await client.get("/api/v1/auth/role", headers={"X-API-Key": "adm_k"})).status_code == 403
+        assert (await client.get("/api/v1/auth/status", headers={"X-API-Key": "adm_k"})).status_code == 403
 
     monkeypatch.delenv("DASHBOARD_ALLOWED_IPS", raising=False)
-    monkeypatch.delenv("DASHBOARD_API_KEYS", raising=False)
+    monkeypatch.delenv("DASHBOARD_API_KEY", raising=False)
     async with AsyncClient(transport=blocked_transport, base_url="http://test") as client:
-        assert (await client.get("/api/v1/auth/role")).status_code == 403
+        assert (await client.get("/api/v1/auth/status")).status_code == 403
 
     fake_req = MagicMock(spec=Request)
     fake_req.client = SimpleNamespace(host="weird_host")
     fake_req.headers = {"X-API-Key": "adm_k"}
-    fake_req.url = SimpleNamespace(path="/api/v1/auth/role")
+    fake_req.url = SimpleNamespace(path="/api/v1/auth/status")
     fake_req.method = "GET"
     fake_req.query_params = {}
     fake_req.cookies = {}
     fake_req.state = SimpleNamespace()
     monkeypatch.setenv("DASHBOARD_ALLOWED_IPS", "weird_host")
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_k")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_k")
     resp = await mw_mod.verify_api_key_request(fake_req, AsyncMock(return_value=JSONResponse({"ok": True})))
     assert resp.status_code == 200
 
     monkeypatch.delenv("DASHBOARD_ALLOWED_IPS", raising=False)
-    monkeypatch.delenv("DASHBOARD_API_KEYS", raising=False)
+    monkeypatch.delenv("DASHBOARD_API_KEY", raising=False)
     local_token = LocalAdminTokenManager.get_or_create_token()
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        r_bad_hdr = await client.get("/api/v1/auth/role", headers={"X-API-Key": "wrong_local"})
+        r_bad_hdr = await client.get("/api/v1/auth/status", headers={"X-API-Key": "wrong_local"})
         assert r_bad_hdr.status_code == 401
 
-        r_bad_cookie = await client.get("/api/v1/auth/role", cookies={LOCAL_SESSION_COOKIE_NAME: "wrong_cookie"})
+        r_bad_cookie = await client.get("/api/v1/auth/status", cookies={LOCAL_SESSION_COOKIE_NAME: "wrong_cookie"})
         assert r_bad_cookie.status_code == 200
-        assert r_bad_cookie.json()["role"] == "viewer"
+        assert r_bad_cookie.json()["authenticated"] is False
 
-        r_good_cookie = await client.get("/api/v1/auth/role", cookies={LOCAL_SESSION_COOKIE_NAME: local_token})
+        r_good_cookie = await client.get("/api/v1/auth/status", cookies={LOCAL_SESSION_COOKIE_NAME: local_token})
         assert r_good_cookie.status_code == 200
-        assert r_good_cookie.json()["role"] == "admin"
+        assert r_good_cookie.json()["authenticated"] is True
+        assert r_good_cookie.json()["auth_mode"] == "local_session"
 
         r_csrf_sfs = await client.post(
             "/api/v1/actions/unsuspend",
@@ -308,9 +307,12 @@ async def test_middleware_branches_and_spa(tmp_path: Path, monkeypatch: pytest.M
             )
             assert r_cookie_ok_post.status_code == 200
 
-        r_no_cred = await client.get("/api/v1/auth/role")
+        r_no_cred = await client.get("/api/v1/auth/status")
         assert r_no_cred.status_code == 200
-        assert r_no_cred.json()["role"] == "viewer"
+        assert r_no_cred.json()["authenticated"] is False
+
+        r_unauth_protected = await client.get("/api/v1/overview")
+        assert r_unauth_protected.status_code == 401
 
     repo_sim = tmp_path / "repo"
     (repo_sim / "pyproject.toml").parent.mkdir(parents=True, exist_ok=True)
@@ -337,47 +339,15 @@ async def test_middleware_branches_and_spa(tmp_path: Path, monkeypatch: pytest.M
         assert (await spa_client.get("/api/missing")).status_code == 404
 
 
-async def test_rbac_edge_cases():
-    @require_role(Role.ADMIN)
-    async def pos_handler(val: int, req: Request) -> int:
-        return val + 1
+async def test_require_owner_dep_branches():
+    assert auth_mod.require_owner_dep is require_owner_dep
+    req_ok = SimpleNamespace(state=SimpleNamespace(authenticated=True))
+    assert require_owner_dep(req_ok) is None
 
-    req_ok = SimpleNamespace(state=SimpleNamespace(role="admin"))
-    assert await pos_handler(1, req_ok) == 2
-    assert await pos_handler(1, SimpleNamespace(state=SimpleNamespace(role=Role.ADMIN))) == 2
-
-    @require_role(Role.ADMIN)
-    async def no_req_handler(val: int) -> int:
-        return val + 2
-
-    assert await no_req_handler(1, request=req_ok) == 3
-
-    with pytest.raises(Exception) as exc_missing:
-        await pos_handler(1, "not_a_request")
-    assert exc_missing.value.status_code == 403
-
-    req_none = SimpleNamespace(state=SimpleNamespace(role=None))
-    with pytest.raises(Exception) as exc_none:
-        await pos_handler(1, req_none)
-    assert exc_none.value.status_code == 401
-
-    req_bad = SimpleNamespace(state=SimpleNamespace(role="superuser"))
-    with pytest.raises(Exception) as exc_bad:
-        await pos_handler(1, req_bad)
-    assert exc_bad.value.status_code == 403
-
-    dep = require_role_dep(Role.ADMIN)
-    assert await dep(SimpleNamespace(state=SimpleNamespace(role="admin"))) == Role.ADMIN
-    assert await dep(SimpleNamespace(state=SimpleNamespace(role=Role.ADMIN))) == Role.ADMIN
-    with pytest.raises(Exception) as e1:
-        await dep(SimpleNamespace(state=SimpleNamespace(role=None)))
-    assert e1.value.status_code == 401
-    with pytest.raises(Exception) as e2:
-        await dep(SimpleNamespace(state=SimpleNamespace(role="bogus")))
-    assert e2.value.status_code == 403
-    with pytest.raises(Exception) as e3:
-        await dep(SimpleNamespace(state=SimpleNamespace(role=Role.VIEWER)))
-    assert e3.value.status_code == 403
+    for bad_state in (SimpleNamespace(), SimpleNamespace(authenticated=False), SimpleNamespace(authenticated=None)):
+        with pytest.raises(Exception) as exc_unauth:
+            require_owner_dep(SimpleNamespace(state=bad_state))
+        assert exc_unauth.value.status_code == 401
 
 
 # ---------------------------------------------------------------------------
@@ -491,7 +461,7 @@ async def test_system_tokens_and_uploads(tmp_path: Path, monkeypatch: pytest.Mon
     from monika.interfaces.dashboard.routes.system import _parse_iso_datetime
 
     assert _parse_iso_datetime(12345) is None
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_k,operator:ops_k")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_k")
 
     transport = ASGITransport(app=api_mod.app, client=("127.0.0.1", 50000))
     async with AsyncClient(transport=transport, base_url="http://test", headers={"X-API-Key": "adm_k"}) as client:
@@ -537,7 +507,7 @@ async def test_system_tokens_and_uploads(tmp_path: Path, monkeypatch: pytest.Mon
 
         # local-session branches
         assert (await client.post("/api/v1/auth/local-session")).status_code == 403
-        monkeypatch.delenv("DASHBOARD_API_KEYS", raising=False)
+        monkeypatch.delenv("DASHBOARD_API_KEY", raising=False)
         async with AsyncClient(transport=transport, base_url="http://test") as anon_c:
             assert (
                 await anon_c.post("/api/v1/auth/local-session", headers={"Sec-Fetch-Site": "cross-site"})
@@ -563,7 +533,7 @@ async def test_system_tokens_and_uploads(tmp_path: Path, monkeypatch: pytest.Mon
         assert exc_rem.value.status_code == 403
 
         # shutdown fallback os.kill path & mark_clean_shutdown error path
-        monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_k")
+        monkeypatch.setenv("DASHBOARD_API_KEY", "adm_k")
         api_mod.app.state.shutdown_event = None
         api_mod.app.state.server = None
         with (
@@ -577,6 +547,18 @@ async def test_system_tokens_and_uploads(tmp_path: Path, monkeypatch: pytest.Mon
             assert r_sd.status_code == 200
             await asyncio.sleep(0.55)
             mock_kill.assert_called_once()
+
+        ev_sd = asyncio.Event()
+        srv_sd = SimpleNamespace(should_exit=False)
+        api_mod.app.state.shutdown_event = ev_sd
+        api_mod.app.state.server = srv_sd
+        r_sd_ev = await client.post("/api/v1/actions/shutdown", headers={"X-API-Key": "adm_k"})
+        assert r_sd_ev.status_code == 200
+        await asyncio.sleep(0.55)
+        assert ev_sd.is_set() is True
+        assert srv_sd.should_exit is True
+        api_mod.app.state.shutdown_event = None
+        api_mod.app.state.server = None
 
         # tokens endpoints
         with (
@@ -653,7 +635,7 @@ async def test_system_tokens_and_uploads(tmp_path: Path, monkeypatch: pytest.Mon
 
 
 async def test_mcp_plugins_backtest_benchmark(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_k")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_k")
     transport = ASGITransport(app=api_mod.app, client=("127.0.0.1", 50000))
     async with AsyncClient(transport=transport, base_url="http://test", headers={"X-API-Key": "adm_k"}) as client:
         # mcp_server
@@ -713,7 +695,7 @@ async def test_mcp_plugins_backtest_benchmark(monkeypatch: pytest.MonkeyPatch):
 
             # SSE event generator direct exercise (message -> timeout keepalive -> disconnect)
             fake_req = MagicMock(spec=Request)
-            fake_req.state = SimpleNamespace(role=Role.OPERATOR)
+            fake_req.state = SimpleNamespace(authenticated=True)
             fake_req.is_disconnected = AsyncMock(side_effect=[False, False, True])
             sse_resp = await mcp_mod.mcp_sse_endpoint(fake_req)
             sid = next(iter(mcp_mod._active_mcp_sessions))
@@ -882,7 +864,7 @@ async def test_mcp_plugins_backtest_benchmark(monkeypatch: pytest.MonkeyPatch):
             assert (await client.get("/api/v1/benchmark/leaderboard")).json() == {"run_id": None, "leaderboard": []}
             await benchmark_mod._execute_background_benchmark(["t1"], ["m1"], None, "j", "r", 2, None, True)
             # Direct calls hitting non-int Query defaults
-            fake_req = SimpleNamespace(state=SimpleNamespace(role=Role.VIEWER))
+            fake_req = SimpleNamespace(state=SimpleNamespace(authenticated=True))
             list_runs_fn = benchmark_mod.list_benchmark_runs
             compare_fn = benchmark_mod.compare_task_benchmarks
             with patch(
@@ -904,14 +886,14 @@ async def test_antigravity_profiles_endpoint_rbac_and_status(monkeypatch: pytest
     from httpx import ASGITransport, AsyncClient
     from monika.interfaces.dashboard import api as api_mod
 
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "viewer:vw_k,admin:adm_k")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_k")
     transport = ASGITransport(app=api_mod.app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        # Unauthenticated blocked when API keys configured
+        # Unauthenticated blocked when API key configured
         r_unauth = await client.get("/api/v1/antigravity/profiles")
         assert r_unauth.status_code == 401
 
-        # VIEWER allowed (read-only)
+        # Authenticated owner allowed
         with patch(
             "monika.application.services.dashboard_query_service.DashboardQueryService.get_antigravity_profiles_summary",
             new_callable=AsyncMock,
@@ -939,7 +921,7 @@ async def test_antigravity_profiles_endpoint_rbac_and_status(monkeypatch: pytest
                 "timestamp": "2026-11-25T00:00:00+00:00",
             },
         ):
-            r_vw = await client.get("/api/v1/antigravity/profiles", headers={"X-API-Key": "vw_k"})
+            r_vw = await client.get("/api/v1/antigravity/profiles", headers={"X-API-Key": "adm_k"})
             assert r_vw.status_code == 200
             body = r_vw.json()
             assert body["bridge_running"] is True

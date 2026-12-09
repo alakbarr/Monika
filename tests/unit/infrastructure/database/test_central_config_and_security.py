@@ -14,7 +14,7 @@ from monika.core.security.credential_vault import vault
 from monika.infrastructure.credentials.credential_pool import CredentialPool
 from monika.core.security.log_redactor import redact_sensitive_text
 from monika.interfaces.dashboard.routes.config import _mask_yaml_text
-from monika.interfaces.dashboard.rbac import Role, resolve_role
+from monika.core.security.http_auth import verify_owner_credential
 
 
 def test_get_database_url_lazy_resolution():
@@ -134,21 +134,16 @@ token_budget: 100000
     assert "token_budget: 100000" in masked
 
 
-def test_rbac_localhost_viewer_default():
-    """Verify unconfigured localhost access fails closed by default and respects MONIKA_ALLOW_LOCALHOST_VIEWER."""
-    with patch.dict(
-        os.environ,
-        {"DASHBOARD_API_KEYS": "", "DASHBOARD_API_KEY": "", "MONIKA_ALLOW_LOCALHOST_VIEWER": "false"},
-    ):
-        with pytest.raises(PermissionError):
-            resolve_role("", is_localhost=True)
-        with pytest.raises(PermissionError):
-            resolve_role("", is_localhost=False)
+def test_owner_auth_localhost_fail_closed_default():
+    """Verify unauthenticated localhost and remote requests fail closed without valid credential."""
+    res_local = verify_owner_credential("", is_localhost=True, configured_api_key=None)
+    assert res_local.authenticated is False
+    assert res_local.auth_mode == "none"
 
-    with patch.dict(
-        os.environ,
-        {"DASHBOARD_API_KEYS": "", "DASHBOARD_API_KEY": "", "MONIKA_ALLOW_LOCALHOST_VIEWER": "true"},
-    ):
-        assert resolve_role("", is_localhost=True) == Role.VIEWER
-        with pytest.raises(PermissionError):
-            resolve_role("", is_localhost=False)
+    res_remote = verify_owner_credential("", is_localhost=False, configured_api_key="secret")
+    assert res_remote.authenticated is False
+    assert res_remote.auth_mode == "none"
+
+    res_remote_ok = verify_owner_credential("secret", is_localhost=False, configured_api_key="secret")
+    assert res_remote_ok.authenticated is True
+    assert res_remote_ok.auth_mode == "api_key"

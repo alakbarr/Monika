@@ -26,7 +26,7 @@ from monika.core.config.settings import (
     DEFAULT_GRADUATION_MIN_WIN_RATE_PCT,
     get_paper_graduation_thresholds,
 )
-from monika.core.security.http_auth import LocalAdminTokenManager, Role, resolve_role
+from monika.core.security.http_auth import LocalAdminTokenManager, verify_owner_credential
 from monika.interfaces.dashboard.api import _dependencies, app, set_dashboard_dependencies
 from monika.interfaces.telegram.voice_safety_gate import VoiceSafetyGate
 from tests.conftest import create_mock_async_session
@@ -184,7 +184,7 @@ def test_localhost_per_boot_admin_token_kill_switch_and_db_timeout(tmp_path: Pat
 
     monkeypatch.setattr(database_db, "AsyncSessionLocal", lambda: mock_session)
     with (
-        patch.dict(os.environ, {"DASHBOARD_API_KEY": "", "DASHBOARD_API_KEYS": ""}),
+        patch.dict(os.environ, {"DASHBOARD_API_KEY": ""}),
         patch("monika.core.paths.DATA_DIR", tmp_path),
         patch(
             "monika.interfaces.dashboard.routes.trading_endpoints.actions.broadcast_live_event",
@@ -192,20 +192,19 @@ def test_localhost_per_boot_admin_token_kill_switch_and_db_timeout(tmp_path: Pat
         ),
     ):
         client = TestClient(app)
-        # Unauthenticated localhost gets Role.VIEWER -> 403 on kill
+        # Unauthenticated localhost fails closed -> 401 on kill
         r_unauth = client.post("/api/v1/kill")
-        assert r_unauth.status_code == 403
+        assert r_unauth.status_code == 401
 
         # Localhost acquires HttpOnly; SameSite=Strict session cookie -> 200 on kill!
         r_sess = client.post("/api/v1/auth/local-session")
         assert r_sess.status_code == 200
         assert (tmp_path / "runtime_admin_token").exists()
 
-        # Verify remote X-Forwarded-For is blocked even with runtime_admin_token
+        # Verify remote connection is blocked even with runtime_admin_token
         token_val = (tmp_path / "runtime_admin_token").read_text(encoding="utf-8").strip()
-        assert resolve_role(token_val, is_localhost=True) == Role.ADMIN
-        with pytest.raises(PermissionError):
-            resolve_role(token_val, is_localhost=False)
+        assert verify_owner_credential(token_val, is_localhost=True, configured_api_key=None).authenticated is True
+        assert verify_owner_credential(token_val, is_localhost=False, configured_api_key=None).authenticated is False
 
         # With local session cookie + DB locked/slow, kill must still disarm/latch within timeout and liquidate
         r_kill = client.post("/api/v1/kill")

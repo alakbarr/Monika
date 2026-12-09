@@ -16,7 +16,7 @@ from monika.application.services.agent_memory_service import (
 )
 from monika.application.services.memory_query_service import MemoryQueryService
 from monika.core.container import ServiceContainer
-from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.routes.common import (
     _CONTAINER_DEP,
     get_dashboard_dependency,
@@ -42,7 +42,7 @@ logger = logging.getLogger("TradingAgent.DashboardAPI.Memory")
 memory_router = APIRouter(
     prefix="/api/v1/memory",
     tags=["Memory"],
-    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+    dependencies=[Depends(require_owner_dep)],
 )
 
 
@@ -132,7 +132,6 @@ async def get_playbook_history(name: str):
 
 
 @memory_router.post("/playbooks/{name}/rollback", response_model=PlaybookRollbackResponse)
-@require_role(Role.ADMIN)
 async def rollback_playbook(name: str, request: Request, payload: Optional[PlaybookRollbackRequest] = None):
     """Roll back a playbook rule to an immediate prior or specified SHA-256 target blob."""
     target_hash = payload.target_hash if payload else None
@@ -143,7 +142,6 @@ async def rollback_playbook(name: str, request: Request, payload: Optional[Playb
 
 
 @memory_router.get("/core-layers", response_model=CoreMemoryLayersResponse)
-@require_role(Role.VIEWER)
 async def get_core_memory_layers(
     request: Request,
     chronicle_limit: int = Query(30, ge=1, le=100),
@@ -153,7 +151,6 @@ async def get_core_memory_layers(
 
 
 @memory_router.get("/agents/{agent_id}", response_model=AgentMemoriesResponse)
-@require_role(Role.VIEWER)
 async def list_agent_memories(
     agent_id: str,
     request: Request,
@@ -174,7 +171,6 @@ async def list_agent_memories(
 
 
 @memory_router.post("/agents/{agent_id}", response_model=AgentMemoryMutationResponse)
-@require_role(Role.OPERATOR)
 async def upsert_agent_memory(
     agent_id: str,
     payload: AgentMemoryUpsertRequest,
@@ -204,7 +200,6 @@ async def upsert_agent_memory(
 
 
 @memory_router.put("/agents/{agent_id}/{memory_id}", response_model=AgentMemoryMutationResponse)
-@require_role(Role.OPERATOR)
 async def update_agent_memory(
     agent_id: str,
     memory_id: int,
@@ -237,7 +232,6 @@ async def update_agent_memory(
 
 
 @memory_router.delete("/agents/{agent_id}/{memory_id}", response_model=AgentMemoryMutationResponse)
-@require_role(Role.OPERATOR)
 async def delete_agent_memory(
     agent_id: str,
     memory_id: int,

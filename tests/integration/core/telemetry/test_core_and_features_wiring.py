@@ -428,7 +428,7 @@ def test_feature2_operator_feedback_api_endpoints(monkeypatch, tmp_path):
     from monika.interfaces.dashboard.api import app
 
     monkeypatch.setenv("MONIKA_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "operator:ops-secret,viewer:view-secret")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "ops-secret")
     OperatorFeedbackManager.reset()
     TradingCycleEventLog.reset()
 
@@ -440,12 +440,11 @@ def test_feature2_operator_feedback_api_endpoints(monkeypatch, tmp_path):
         "operator_id": "qa_op",
         "symbol": "XAUUSD",
     }
-    resp_viewer = client.post(
+    resp_unauth = client.post(
         "/api/v1/observability/cycles/cyc_api_1/feedback",
         json=payload,
-        headers={"X-API-Key": "view-secret"},
     )
-    assert resp_viewer.status_code == 403
+    assert resp_unauth.status_code == 401
 
     resp_op = client.post(
         "/api/v1/observability/cycles/cyc_api_1/feedback",
@@ -457,7 +456,7 @@ def test_feature2_operator_feedback_api_endpoints(monkeypatch, tmp_path):
 
     resp_get = client.get(
         "/api/v1/observability/cycles/cyc_api_1/feedback",
-        headers={"X-API-Key": "view-secret"},
+        headers={"X-API-Key": "ops-secret"},
     )
     assert resp_get.status_code == 200
     body = resp_get.json()

@@ -62,7 +62,7 @@ const mockCatalogModels = {
 describe('Fase 2C Workspace 1 Panels & API Contracts', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    useDashboardStore.setState({ userRole: 'admin', activeTab: 'sessions' });
+    useDashboardStore.setState({ isAuthenticated: true, activeTab: 'sessions' });
   });
 
   it('exercises all new Fase 2 API client wrappers and safeCollection helpers cleanly', async () => {
@@ -208,7 +208,7 @@ describe('Fase 2C Workspace 1 Panels & API Contracts', () => {
     const renameSpy = vi.spyOn(api, 'renameSession').mockResolvedValue({ status: 'success', session_id: 'dash:operator:s1', title: 'Gold Plan v2', deleted_messages: 0, message: 'ok' } as never);
     const delSpy = vi.spyOn(api, 'deleteSession').mockResolvedValue({ status: 'success', session_id: 'dash:operator:s1', deleted_messages: 2, message: 'ok' } as never);
 
-    useDashboardStore.setState({ userRole: 'operator', activeTab: 'sessions' });
+    useDashboardStore.setState({ isAuthenticated: true, activeTab: 'sessions' });
     const resumeEvents: string[] = [];
     const listener = (ev: Event) => resumeEvents.push((ev as CustomEvent<{ sessionId: string }>).detail.sessionId);
     window.addEventListener(RESUME_CHAT_SESSION_EVENT, listener);
@@ -233,10 +233,9 @@ describe('Fase 2C Workspace 1 Panels & API Contracts', () => {
     fireEvent.click(screen.getByText('TG Thread'));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Resume' })).not.toBeInTheDocument());
 
-    // CLI session shows Resume button, guarded as Admin only for non-admin operator
+    // CLI session shows Resume button enabled for authenticated owner
     fireEvent.click(screen.getByText('CLI Thread'));
-    await waitFor(() => expect(screen.getByText('Admin only')).toBeInTheDocument());
-    expect(screen.getByRole('button', { name: 'Resume' })).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Resume' })).toBeEnabled());
 
     // Switch back to own dashboard session and delete via Trash icon button
     fireEvent.click(screen.getByText('Gold Plan'));
@@ -372,17 +371,17 @@ describe('Fase 2C Workspace 1 Panels & API Contracts', () => {
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('int fail'));
     u2();
 
-    // 2. SessionBrowserPanel: viewer role, rename cancel, rename error, delete error, cli filter, search by title
-    useDashboardStore.setState({ userRole: 'viewer', activeTab: 'sessions' });
+    // 2. SessionBrowserPanel: unauthenticated state, rename cancel, rename error, delete error, cli filter, search by title
+    useDashboardStore.setState({ isAuthenticated: false, activeTab: 'sessions' });
     vi.spyOn(api, 'sessions').mockResolvedValue([
       { session_id: 'dash:viewer:x1', source: 'dashboard', title: null, message_count: 1, last_active: '2026-12-04T00:00:00Z', first_active: '2026-12-04T00:00:00Z', last_message: 'hi', last_role: 'user' },
     ] as never);
     vi.spyOn(api, 'sessionMessages').mockResolvedValue([] as never);
     const { unmount: u3v } = render(<SessionBrowserPanel />);
-    await waitFor(() => expect(screen.getByText('Operator+ required')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Owner auth required')).toBeInTheDocument());
     u3v();
 
-    useDashboardStore.setState({ userRole: 'admin', activeTab: 'sessions' });
+    useDashboardStore.setState({ isAuthenticated: true, activeTab: 'sessions' });
     vi.spyOn(api, 'sessions').mockResolvedValue([
       { session_id: 'dash:admin:x1', source: 'dashboard', title: null, message_count: 1, last_active: '2026-12-04T00:00:00Z', first_active: '2026-12-04T00:00:00Z', last_message: 'hi', last_role: 'user' },
       { session_id: 'dash:admin:x2', source: 'dashboard', title: 'Alpha Title', message_count: 1, last_active: '2026-12-04T00:00:00Z', first_active: '2026-12-04T00:00:00Z', last_message: 'other', last_role: 'user' },

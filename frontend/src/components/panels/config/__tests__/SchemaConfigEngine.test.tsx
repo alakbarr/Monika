@@ -29,9 +29,8 @@ describe('Declarative Settings Engine, Global Search & PluginConfigDrawer', () =
   beforeEach(() => {
     vi.restoreAllMocks();
     useDashboardStore.setState({
-      userRole: 'admin',
-      authenticatedRole: 'admin',
-      safeMode: false,
+      isAuthenticated: true,
+      authMode: 'local_session',
       activeTab: 'settings_trade_risk',
     });
   });
@@ -200,15 +199,15 @@ describe('Declarative Settings Engine, Global Search & PluginConfigDrawer', () =
     window.dispatchEvent(unloadEv);
     expect(unloadEv.defaultPrevented).toBe(true);
 
-    // Non-admin guard
+    // Unauthenticated guard
     act(() => {
-      useDashboardStore.setState({ userRole: 'viewer' });
+      useDashboardStore.setState({ isAuthenticated: false });
     });
     fireEvent.click(screen.getByText('save'));
-    expect(await screen.findByText('Forbidden: Saving settings requires Admin privileges.')).toBeInTheDocument();
+    expect(await screen.findByText('Authentication required: Saving settings requires an authenticated owner session.')).toBeInTheDocument();
 
     act(() => {
-      useDashboardStore.setState({ userRole: 'admin' });
+      useDashboardStore.setState({ isAuthenticated: true });
     });
     // 422 field-level validation error, then editing the field clears its validation error
     fireEvent.click(screen.getByText('save'));
@@ -308,7 +307,7 @@ describe('Declarative Settings Engine, Global Search & PluginConfigDrawer', () =
     const { rerender } = render(
       <SettingsSectionRenderer
         section={section}
-        isAdmin={true}
+        canEdit={true}
         getFieldValue={(p, fb) => (values[p[0]] !== undefined ? values[p[0]] : fb)}
         updateField={(p, v) => onChange(p, v)}
         dirtyPathSet={new Set(['b', 'tx'])}
@@ -418,11 +417,11 @@ describe('Declarative Settings Engine, Global Search & PluginConfigDrawer', () =
     expect(onChange).toHaveBeenCalledWith(['tx'], 'hello');
     fireEvent.click(screen.getByRole('button', { name: /Advanced Group/i }));
 
-    // Re-render hideHeader + non-admin + standalone FieldControlRenderer edge cases
+    // Re-render hideHeader + non-editable + standalone FieldControlRenderer edge cases
     rerender(
       <SettingsSectionRenderer
         section={section}
-        isAdmin={false}
+        canEdit={false}
         hideHeader={true}
         getFieldValue={() => undefined}
         updateField={onChange}
@@ -434,35 +433,35 @@ describe('Declarative Settings Engine, Global Search & PluginConfigDrawer', () =
         <FieldControlRenderer
           field={{ id: 'nn_bad', path: ['nn_bad'], label: 'Bad Null Num', description: 'd', kind: 'nullable_number' }}
           value="NaN"
-          isAdmin={true}
+          canEdit={true}
           isDirty={false}
           onChange={onChange}
         />
         <FieldControlRenderer
           field={{ id: 'sel_empty', path: ['se'], label: 'Empty Select', description: 'd', kind: 'select' }}
           value={undefined}
-          isAdmin={true}
+          canEdit={true}
           isDirty={false}
           onChange={onChange}
         />
         <FieldControlRenderer
           field={{ id: 'tags_def', path: ['td'], label: 'Tags Default', description: 'd', kind: 'tags', defaultVal: ['X'] }}
           value={undefined}
-          isAdmin={true}
+          canEdit={true}
           isDirty={false}
           onChange={onChange}
         />
         <FieldControlRenderer
           field={{ id: 'map_null', path: ['mnu'], label: 'Map Null', description: 'd', kind: 'kv_map', mapValueType: 'string' }}
           value={{ k: null }}
-          isAdmin={true}
+          canEdit={true}
           isDirty={false}
           onChange={onChange}
         />
         <FieldControlRenderer
           field={{ id: 'txt_undef', path: ['tu'], label: 'Text Undef', description: 'd', kind: 'text' }}
           value={undefined}
-          isAdmin={true}
+          canEdit={true}
           isDirty={false}
           onChange={onChange}
         />
@@ -476,11 +475,11 @@ describe('Declarative Settings Engine, Global Search & PluginConfigDrawer', () =
     const onReset = vi.fn();
     const onReview = vi.fn();
     const bar = render(
-      <StickySaveBar changeCount={0} isAdmin={true} saving={false} onReset={onReset} onOpenReview={onReview} />,
+      <StickySaveBar changeCount={0} canEdit={true} saving={false} onReset={onReset} onOpenReview={onReview} />,
     );
     expect(screen.queryByRole('region')).toBeNull();
     bar.rerender(
-      <StickySaveBar changeCount={1} isAdmin={true} saving={false} onReset={onReset} onOpenReview={onReview} />,
+      <StickySaveBar changeCount={1} canEdit={true} saving={false} onReset={onReset} onOpenReview={onReview} />,
     );
     expect(screen.getByText('1 unsaved change')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Discard/i }));
@@ -488,7 +487,7 @@ describe('Declarative Settings Engine, Global Search & PluginConfigDrawer', () =
     expect(onReset).toHaveBeenCalled();
     expect(onReview).toHaveBeenCalled();
     bar.rerender(
-      <StickySaveBar changeCount={2} isAdmin={true} saving={true} onReset={onReset} onOpenReview={onReview} />,
+      <StickySaveBar changeCount={2} canEdit={true} saving={true} onReset={onReset} onOpenReview={onReview} />,
     );
     expect(screen.getByText('2 unsaved changes')).toBeInTheDocument();
     expect(screen.getByText('Saving...')).toBeInTheDocument();

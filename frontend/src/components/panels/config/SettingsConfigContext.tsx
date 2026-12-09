@@ -15,8 +15,9 @@ import {
 import { FIELD_LABEL_BY_PATH } from './settingsFieldCatalog';
 
 export const SettingsConfigProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const userRole = useDashboardStore((s) => s.userRole);
-  const fetchUserRole = useDashboardStore((s) => s.fetchUserRole);
+  const isAuthenticated = useDashboardStore((s) => s.isAuthenticated);
+  const authMode = useDashboardStore((s) => s.authMode);
+  const fetchAuthStatus = useDashboardStore((s) => s.fetchAuthStatus);
   const setActiveTab = useDashboardStore((s) => s.setActiveTab);
 
   const [loading, setLoading] = useState<boolean>(true);
@@ -30,14 +31,12 @@ export const SettingsConfigProvider: React.FC<{ children: React.ReactNode }> = (
   const [showDiffModal, setShowDiffModal] = useState<boolean>(false);
   const [focusTarget, setFocusTarget] = useState<SettingsFocusTarget | null>(null);
 
-  const isAdmin = userRole === 'admin';
-
   const loadConfig = useCallback(async () => {
     if (!hasLoadedRef.current) setLoading(true);
     setFeedback(null);
     setValidationErrors({});
     try {
-      await fetchUserRole();
+      await fetchAuthStatus();
       const [res, profRes] = await Promise.all([
         api.configSettings(),
         api.strategyProfiles().catch(() => null),
@@ -55,7 +54,7 @@ export const SettingsConfigProvider: React.FC<{ children: React.ReactNode }> = (
     } finally {
       setLoading(false);
     }
-  }, [fetchUserRole]);
+  }, [fetchAuthStatus]);
 
   useEffect(() => {
     void loadConfig();
@@ -111,8 +110,8 @@ export const SettingsConfigProvider: React.FC<{ children: React.ReactNode }> = (
   }, [initialConfig]);
 
   const saveChanges = useCallback(async () => {
-    if (useDashboardStore.getState().userRole !== 'admin') {
-      setFeedback({ type: 'error', message: 'Forbidden: Saving settings requires Admin privileges.' });
+    if (!useDashboardStore.getState().isAuthenticated) {
+      setFeedback({ type: 'error', message: 'Authentication required: Saving settings requires an authenticated owner session.' });
       setShowDiffModal(false);
       return;
     }
@@ -168,8 +167,8 @@ export const SettingsConfigProvider: React.FC<{ children: React.ReactNode }> = (
     () => ({
       loading,
       saving,
-      isAdmin,
-      userRole,
+      isAuthenticated,
+      authMode,
       config,
       initialConfig,
       profilesInfo,
@@ -194,8 +193,8 @@ export const SettingsConfigProvider: React.FC<{ children: React.ReactNode }> = (
     [
       loading,
       saving,
-      isAdmin,
-      userRole,
+      isAuthenticated,
+      authMode,
       config,
       initialConfig,
       profilesInfo,

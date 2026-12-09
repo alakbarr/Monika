@@ -14,10 +14,10 @@ import subprocess
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass
-from enum import Enum
 from pathlib import Path
-from typing import Mapping, Optional
+from typing import Literal, Mapping, Optional
 from urllib.parse import urlparse
 
 from monika.core import paths as core_paths
@@ -28,17 +28,12 @@ TRUSTED_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost", "testclient
 LOCAL_SESSION_COOKIE_NAME = "monika_local_session"
 
 
-class Role(str, Enum):
-    VIEWER = "viewer"
-    OPERATOR = "operator"
-    ADMIN = "admin"
-
-
-ROLE_HIERARCHY: dict[Role, int] = {
-    Role.VIEWER: 0,
-    Role.OPERATOR: 1,
-    Role.ADMIN: 2,
-}
+def owner_fingerprint(candidate_token: Optional[str]) -> str:
+    """Compute bounded SHA-256 fingerprint prefix for an owner credential."""
+    raw = (candidate_token or "").strip()
+    if not raw:
+        return ""
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
 
 def resolve_client_locality(
@@ -110,10 +105,10 @@ def _restrict_file_permissions(path: Path) -> None:
 
 
 class LocalAdminTokenManager:
-    """Per-boot ephemeral localhost admin token stored in ``data/runtime_admin_token``.
+    """Per-boot ephemeral localhost owner token stored in ``data/runtime_admin_token``.
 
-    Only valid on genuine direct localhost connections when neither ``DASHBOARD_API_KEY``
-    nor ``DASHBOARD_API_KEYS`` is configured. Never accepted over remote/forwarded hops.
+    Only valid on genuine direct localhost connections when ``DASHBOARD_API_KEY``
+    is not configured. Never accepted over remote/forwarded hops.
     """
 
     _lock = threading.Lock()
@@ -196,56 +191,72 @@ class LocalAdminTokenManager:
             cls._boot_path = None
 
 
-def resolve_role(api_key: str, is_localhost: bool = False) -> Role:
-    """Resolve client API key to a Role.
+@dataclass(frozen=True)
+class OwnerAuthResult:
+    """Fail-closed binary authentication result for single-owner access."""
 
-    Priority:
-    1. ``DASHBOARD_API_KEYS`` (``role:key`` comma-separated)
-    2. ``DASHBOARD_API_KEY`` (legacy single key mapped to ``Role.ADMIN``)
-    3. Unconfigured localhost per-boot ``LocalAdminTokenManager`` token -> ``Role.ADMIN``
-    4. Unconfigured localhost opt-in ``MONIKA_ALLOW_LOCALHOST_VIEWER=true`` (empty key) -> ``Role.VIEWER``
-    """
-    clean_key = (api_key or "").strip()
-    multi_keys = os.getenv("DASHBOARD_API_KEYS", "").strip()
-    single_key = os.getenv("DASHBOARD_API_KEY", "").strip()
-
-    if multi_keys and clean_key:
-        for entry in multi_keys.split(","):
-            entry = entry.strip()
-            if not entry or ":" not in entry:
-                continue
-            role_part, key_part = entry.split(":", 1)
-            role_part = role_part.strip().lower()
-            key_part = key_part.strip()
-            if key_part and secrets.compare_digest(key_part, clean_key):
-                try:
-                    return Role(role_part)
-                except ValueError:
-                    logger.warning("Unknown role '%s' in DASHBOARD_API_KEYS, defaulting to VIEWER", role_part)
-                    return Role.VIEWER
-
-    if single_key and clean_key:
-        if secrets.compare_digest(single_key, clean_key):
-            return Role.ADMIN
-
-    if not multi_keys and not single_key and is_localhost:
-        if clean_key and LocalAdminTokenManager.verify_token(clean_key):
-            return Role.ADMIN
-        if not clean_key and os.getenv("MONIKA_ALLOW_LOCALHOST_VIEWER", "false").lower() == "true":
-            return Role.VIEWER
-
-    raise PermissionError("Invalid or missing API key")
+    authenticated: bool
+    auth_mode: Literal["api_key", "device_token", "local_session", "none"]
+    principal_id: str = "owner"
+    device_id: Optional[str] = None
+    fingerprint: str = ""
 
 
-DEFAULT_TICKET_TTL_SECONDS = 30.0
+def verify_owner_credential(
+    candidate_token: Optional[str],
+    *,
+    is_localhost: bool,
+    configured_api_key: Optional[str],
+    local_token_verifier: Optional[Callable[[str], bool]] = None,
+    device_verifier: Optional[Callable[[str], Optional[str]]] = None,
+) -> OwnerAuthResult:
+    """Fail-closed binary owner auth: API key, mkd_* device token, or local boot token."""
+    clean_token = (candidate_token or "").strip()
+    clean_api_key = (configured_api_key or "").strip()
+    if not clean_token:
+        return OwnerAuthResult(authenticated=False, auth_mode="none")
+
+    if clean_api_key and secrets.compare_digest(clean_api_key, clean_token):
+        return OwnerAuthResult(
+            authenticated=True,
+            auth_mode="api_key",
+            principal_id="owner",
+            fingerprint=owner_fingerprint(clean_token),
+        )
+
+    if device_verifier is not None and clean_token.startswith("mkd_"):
+        dev_id = device_verifier(clean_token)
+        if dev_id:
+            return OwnerAuthResult(
+                authenticated=True,
+                auth_mode="device_token",
+                principal_id="owner",
+                device_id=dev_id,
+                fingerprint=owner_fingerprint(clean_token),
+            )
+
+    if not clean_api_key and is_localhost:
+        verifier = local_token_verifier or LocalAdminTokenManager.verify_token
+        if verifier(clean_token):
+            return OwnerAuthResult(
+                authenticated=True,
+                auth_mode="local_session",
+                principal_id="owner",
+                fingerprint=owner_fingerprint(clean_token),
+            )
+
+    return OwnerAuthResult(authenticated=False, auth_mode="none")
+
+
+DEFAULT_TICKET_TTL_SECONDS = 60.0
 
 
 @dataclass(frozen=True)
 class TicketPayload:
-    role: str
     user_id: str
     created_at: float
     expires_at: float
+    device_id: Optional[str] = None
     fingerprint: str = ""
 
 
@@ -253,7 +264,7 @@ WsTicketPayload = TicketPayload
 
 
 class WsTicketManager:
-    """Single-use, short-lived WebSocket ticket store bound to (user_id, role)."""
+    """Single-use, short-lived WebSocket ticket store bound to authenticated owner identity."""
 
     MAX_TICKETS = 1000
     DEFAULT_TTL_SECONDS = DEFAULT_TICKET_TTL_SECONDS
@@ -275,15 +286,15 @@ class WsTicketManager:
 
     def create_ticket(
         self,
-        user_id: str = "operator",
-        role: str = "viewer",
+        user_id: str = "owner",
         ttl_seconds: Optional[float] = None,
+        device_id: Optional[str] = None,
         fingerprint: str = "",
     ) -> str:
-        """Issue a single-use cryptographic ticket bound to user_id and role."""
+        """Issue a single-use cryptographic ticket bound to owner/device identity."""
         ttl = float(ttl_seconds) if ttl_seconds is not None else self.default_ttl
         ttl = max(0.01, min(ttl, 300.0))
-        resolved_uid = (user_id or f"dash_{role}").strip() or f"dash_{role}"
+        resolved_uid = (user_id or "owner").strip() or "owner"
         ticket = secrets.token_urlsafe(32)
         now = time.monotonic()
         with self._lock:
@@ -291,10 +302,10 @@ class WsTicketManager:
             while len(self._tickets) >= self.max_tickets:
                 self._tickets.popitem(last=False)
             self._tickets[ticket] = TicketPayload(
-                role=role,
                 user_id=resolved_uid,
                 created_at=now,
                 expires_at=now + ttl,
+                device_id=device_id,
                 fingerprint=fingerprint,
             )
         return ticket
@@ -320,24 +331,27 @@ class WsTicketManager:
 
     def issue_ticket(
         self,
-        role: Role,
         user_id: Optional[str] = None,
-        ttl_seconds: int = 30,
+        ttl_seconds: int = 60,
+        *,
+        device_id: Optional[str] = None,
+        fingerprint: str = "",
     ) -> tuple[str, int, str]:
-        resolved_uid = (user_id or f"dash_{role.value}").strip() or f"dash_{role.value}"
+        resolved_uid = (user_id or "owner").strip() or "owner"
         ttl = max(5, min(int(ttl_seconds), 60))
-        ticket = self.create_ticket(user_id=resolved_uid, role=role.value, ttl_seconds=float(ttl))
+        ticket = self.create_ticket(
+            user_id=resolved_uid,
+            ttl_seconds=float(ttl),
+            device_id=device_id,
+            fingerprint=fingerprint,
+        )
         return ticket, ttl, resolved_uid
 
-    def consume_ticket(self, ticket: str) -> Optional[tuple[Role, str]]:
+    def consume_ticket(self, ticket: str) -> Optional[str]:
         payload = self.validate_and_consume(ticket)
         if payload is None:
             return None
-        try:
-            role = Role(payload.role)
-        except ValueError:
-            role = Role.VIEWER
-        return role, payload.user_id
+        return payload.user_id
 
     def clear(self) -> None:
         with self._lock:
@@ -351,63 +365,18 @@ def get_ws_ticket_manager() -> WsTicketManager:
     return _ws_ticket_manager
 
 
-class SafeModeManager:
-    """Server-side downgrade-only RBAC session cap keyed by principal key fingerprint."""
-
-    _lock = threading.RLock()
-    _caps: dict[str, Role] = {}
-
-    @staticmethod
-    def principal_fingerprint(candidate_key: str) -> str:
-        raw = (candidate_key or "").strip() or "__anon_local__"
-        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
-
-    @classmethod
-    def set_cap_by_fingerprint(cls, fingerprint: str, target_role: Role, *, authenticated_role: Role) -> Role:
-        if target_role not in (Role.VIEWER, Role.OPERATOR):
-            raise ValueError("Safe mode only supports downgrading to 'viewer' or 'operator'.")
-        if ROLE_HIERARCHY.get(target_role, -1) > ROLE_HIERARCHY.get(authenticated_role, -1):
-            raise PermissionError(
-                f"Cannot switch to '{target_role.value}' above authenticated role '{authenticated_role.value}'."
-            )
-        with cls._lock:
-            cls._caps[fingerprint] = target_role
-        return target_role
-
-    @classmethod
-    def clear_cap_by_fingerprint(cls, fingerprint: str) -> bool:
-        with cls._lock:
-            return cls._caps.pop(fingerprint, None) is not None
-
-    @classmethod
-    def resolve_effective_role(cls, authenticated_role: Role, fingerprint: str) -> Role:
-        with cls._lock:
-            cap = cls._caps.get(fingerprint)
-        if cap is None:
-            return authenticated_role
-        if ROLE_HIERARCHY.get(cap, 0) < ROLE_HIERARCHY.get(authenticated_role, 0):
-            return cap
-        return authenticated_role
-
-    @classmethod
-    def clear_for_tests(cls) -> None:
-        with cls._lock:
-            cls._caps.clear()
-
-
 __all__ = [
     "DEFAULT_TICKET_TTL_SECONDS",
     "LOCAL_SESSION_COOKIE_NAME",
     "LocalAdminTokenManager",
-    "ROLE_HIERARCHY",
-    "Role",
-    "SafeModeManager",
+    "OwnerAuthResult",
     "TRUSTED_LOOPBACK_HOSTS",
     "TicketPayload",
     "WsTicketManager",
     "WsTicketPayload",
     "get_ws_ticket_manager",
     "is_localhost_url",
+    "owner_fingerprint",
     "resolve_client_locality",
-    "resolve_role",
+    "verify_owner_credential",
 ]

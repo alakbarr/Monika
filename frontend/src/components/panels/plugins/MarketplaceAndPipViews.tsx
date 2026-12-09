@@ -5,7 +5,7 @@ interface MarketplacePluginsViewProps {
   catalog: PluginCatalogItem[];
   plugins: PluginItem[];
   installing: boolean;
-  isAdmin: boolean;
+  canEdit: boolean;
   onInstall: (pkg: string) => void;
 }
 
@@ -13,7 +13,7 @@ export const MarketplacePluginsView: React.FC<MarketplacePluginsViewProps> = ({
   catalog,
   plugins,
   installing,
-  isAdmin,
+  canEdit,
   onInstall,
 }) => (
   <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -58,8 +58,8 @@ export const MarketplacePluginsView: React.FC<MarketplacePluginsViewProps> = ({
               <button
                 type="button"
                 onClick={() => onInstall(item.package)}
-                disabled={installing || !isAdmin}
-                title={!isAdmin ? 'Admin role required to install plugins' : undefined}
+                disabled={installing || !canEdit}
+                title={!canEdit ? 'Owner authentication required to install plugins' : undefined}
                 className={isInstalled ? 'ws-btn-subtle' : 'ws-btn-primary'}
               >
                 {isInstalled ? '✓ Reinstall / Update' : '1-Click Install'}
@@ -76,7 +76,7 @@ interface CustomPipInstallerViewProps {
   customPackage: string;
   setCustomPackage: (v: string) => void;
   installing: boolean;
-  isAdmin: boolean;
+  canEdit: boolean;
   onInstall: (pkg: string) => void;
 }
 
@@ -84,7 +84,7 @@ export const CustomPipInstallerView: React.FC<CustomPipInstallerViewProps> = ({
   customPackage,
   setCustomPackage,
   installing,
-  isAdmin,
+  canEdit,
   onInstall,
 }) => (
   <div className="ws-surface" style={{ padding: '18px 20px', maxWidth: '680px' }}>
@@ -108,8 +108,8 @@ export const CustomPipInstallerView: React.FC<CustomPipInstallerViewProps> = ({
       <button
         type="button"
         onClick={() => onInstall(customPackage)}
-        disabled={installing || !customPackage.trim() || !isAdmin}
-        title={!isAdmin ? 'Admin role required to install plugins' : undefined}
+        disabled={installing || !customPackage.trim() || !canEdit}
+        title={!canEdit ? 'Owner authentication required to install plugins' : undefined}
         className="ws-btn-primary"
       >
         {installing ? 'Installing...' : 'Install via pip'}

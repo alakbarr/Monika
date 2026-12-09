@@ -13,7 +13,12 @@ from monika.core.telemetry.tracing.exporters import global_trace_store
 from monika.infrastructure.database.models import PlaybookRuleAttribution, TokenUsageLog
 from monika.interfaces.dashboard.api import app
 
-client = TestClient(app)
+client = TestClient(app, headers={"X-API-Key": "test_default_owner_key"})
+
+
+@pytest.fixture(autouse=True)
+def _default_dashboard_owner_key(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("DASHBOARD_API_KEY", "test_default_owner_key")
 
 
 @pytest.fixture
@@ -30,7 +35,11 @@ def real_db_factory(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch):
 @pytest_asyncio.fixture
 async def async_client(real_db_factory):
     transport = ASGITransport(app=app, client=("127.0.0.1", 50000))
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+    async with AsyncClient(
+        transport=transport,
+        base_url="http://test",
+        headers={"X-API-Key": "test_default_owner_key"},
+    ) as ac:
         yield ac
 
 

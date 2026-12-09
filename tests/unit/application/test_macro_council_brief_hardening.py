@@ -942,7 +942,7 @@ async def test_audit_trail_brief_history_routes_and_telegram(
     assert dossier["stage2_tactical"]["specialist_biases"]["specialists"]["specialist_macro"]["stance"] == "bearish"
 
     # 4. Dashboard API GET /briefs and POST /brief/refresh
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_k,viewer:vw_k")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_k")
     transport = ASGITransport(app=api_mod.app)
     routes_common.set_dashboard_dependencies(macro_brief_scheduler=None, agent=None)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -951,12 +951,14 @@ async def test_audit_trail_brief_history_routes_and_telegram(
             "get_brief_history",
             AsyncMock(return_value={"total": 1, "items": [{"id": 1, "content_markdown": "Ok"}]}),
         ):
-            r_list = await client.get("/api/v1/briefs?limit=10", headers={"X-API-Key": "vw_k"})
+            r_unauth = await client.get("/api/v1/briefs?limit=10")
+            assert r_unauth.status_code == 401
+            r_list = await client.get("/api/v1/briefs?limit=10", headers={"X-API-Key": "adm_k"})
             assert r_list.status_code == 200 and r_list.json()["total"] == 1
 
-        # Viewer forbidden (403)
-        r_forb = await client.post("/api/v1/brief/refresh", headers={"X-API-Key": "vw_k"})
-        assert r_forb.status_code == 403
+        # Unauthenticated POST rejected fail-closed (401)
+        r_forb = await client.post("/api/v1/brief/refresh")
+        assert r_forb.status_code == 401
 
         # Unavailable scheduler (503)
         r_503 = await client.post("/api/v1/brief/refresh", headers={"X-API-Key": "adm_k"})

@@ -1228,55 +1228,36 @@
         "title": "AntigravityProfilesResponse",
         "type": "object"
       },
-      "AuthRoleResponse": {
+      "AuthStatusResponse": {
         "properties": {
+          "auth_mode": {
+            "default": "none",
+            "enum": [
+              "api_key",
+              "device_token",
+              "local_session",
+              "none"
+            ],
+            "title": "Auth Mode",
+            "type": "string"
+          },
+          "auth_required": {
+            "default": true,
+            "title": "Auth Required",
+            "type": "boolean"
+          },
           "authenticated": {
             "default": false,
             "title": "Authenticated",
             "type": "boolean"
           },
-          "authenticated_role": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Underlying authenticated role",
-            "title": "Authenticated Role"
-          },
           "is_localhost": {
             "default": false,
             "title": "Is Localhost",
             "type": "boolean"
-          },
-          "role": {
-            "default": "viewer",
-            "description": "Effective RBAC role (including Safe-Mode cap)",
-            "title": "Role",
-            "type": "string"
-          },
-          "safe_mode": {
-            "default": false,
-            "description": "True when server-side Safe-Mode cap is active",
-            "title": "Safe Mode",
-            "type": "boolean"
-          },
-          "username": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Username"
           }
         },
-        "title": "AuthRoleResponse",
+        "title": "AuthStatusResponse",
         "type": "object"
       },
       "BacktestRunDetailsResponse": {
@@ -7625,36 +7606,6 @@
         "title": "EdgeMetricsResponse",
         "type": "object"
       },
-      "ElevateRoleRequest": {
-        "properties": {
-          "pin": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Optional configured DASHBOARD_ELEVATE_PIN",
-            "title": "Pin"
-          },
-          "token": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Admin API key or local boot token",
-            "title": "Token"
-          }
-        },
-        "title": "ElevateRoleRequest",
-        "type": "object"
-      },
       "FVGItem": {
         "properties": {
           "bottom": {
@@ -8895,13 +8846,9 @@
       "LocalSessionResponse": {
         "properties": {
           "mode": {
+            "const": "local_boot_token",
             "default": "local_boot_token",
             "title": "Mode",
-            "type": "string"
-          },
-          "role": {
-            "default": "admin",
-            "title": "Role",
             "type": "string"
           },
           "status": {
@@ -15271,24 +15218,6 @@
         "title": "SSVPHealthResponse",
         "type": "object"
       },
-      "SafeModeRequest": {
-        "properties": {
-          "target_role": {
-            "description": "Downgrade-only session role cap",
-            "enum": [
-              "viewer",
-              "operator"
-            ],
-            "title": "Target Role",
-            "type": "string"
-          }
-        },
-        "required": [
-          "target_role"
-        ],
-        "title": "SafeModeRequest",
-        "type": "object"
-      },
       "SentimentCompositeResponse": {
         "properties": {
           "crypto": {
@@ -19235,14 +19164,9 @@
       "WsTicketResponse": {
         "properties": {
           "expires_in_seconds": {
-            "default": 30,
+            "default": 60,
             "title": "Expires In Seconds",
             "type": "integer"
-          },
-          "role": {
-            "default": "viewer",
-            "title": "Role",
-            "type": "string"
           },
           "status": {
             "default": "success",
@@ -20325,52 +20249,9 @@
         ]
       }
     },
-    "/api/v1/auth/elevate": {
-      "post": {
-        "description": "Clear active Safe-Mode session cap after strict Admin token or PIN verification.",
-        "operationId": "elevate_from_safe_mode_api_v1_auth_elevate_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ElevateRoleRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthRoleResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Elevate From Safe Mode",
-        "tags": [
-          "System",
-          "Auth"
-        ]
-      }
-    },
     "/api/v1/auth/local-session": {
       "post": {
-        "description": "Issue an HttpOnly; SameSite=Strict local admin session cookie when unconfigured on localhost.",
+        "description": "Issue an HttpOnly; SameSite=Strict local owner session cookie when unconfigured on localhost.",
         "operationId": "create_local_admin_session_api_v1_auth_local_session_post",
         "responses": {
           "200": {
@@ -20391,66 +20272,23 @@
         ]
       }
     },
-    "/api/v1/auth/role": {
+    "/api/v1/auth/status": {
       "get": {
-        "description": "Retrieve authenticated caller's effective and underlying roles plus Safe-Mode flag.",
-        "operationId": "get_auth_role_api_v1_auth_role_get",
+        "description": "Retrieve binary single-owner authentication status for current caller.",
+        "operationId": "get_auth_status_api_v1_auth_status_get",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuthRoleResponse"
+                  "$ref": "#/components/schemas/AuthStatusResponse"
                 }
               }
             },
             "description": "Successful Response"
           }
         },
-        "summary": "Get Auth Role",
-        "tags": [
-          "System",
-          "Auth"
-        ]
-      }
-    },
-    "/api/v1/auth/safe-mode": {
-      "post": {
-        "description": "Apply server-enforced downgrade-only Safe-Mode cap and sever privileged WS channels.",
-        "operationId": "enter_safe_mode_api_v1_auth_safe_mode_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SafeModeRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthRoleResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Enter Safe Mode",
+        "summary": "Get Auth Status",
         "tags": [
           "System",
           "Auth"
@@ -27873,7 +27711,7 @@
         ]
       },
       "patch": {
-        "description": "Rename a conversation session (enforces session ownership unless Admin).",
+        "description": "Rename a conversation session.",
         "operationId": "rename_session_api_v1_sessions__session_id__patch",
         "parameters": [
           {

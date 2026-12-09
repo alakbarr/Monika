@@ -18,9 +18,9 @@ describe('Layout components coverage (BreadcrumbBar, GlobalStatusBar, MobileNavD
       paperStats: null,
       riskState: null,
       marketQuotes: {},
-      userRole: 'operator',
+      isAuthenticated: true,
       fetchAll: vi.fn().mockResolvedValue(undefined),
-      fetchUserRole: vi.fn().mockResolvedValue('operator'),
+      fetchAuthStatus: vi.fn().mockResolvedValue(undefined),
     });
   });
 

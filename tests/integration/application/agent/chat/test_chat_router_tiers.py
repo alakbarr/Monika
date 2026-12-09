@@ -46,7 +46,7 @@ def test_websocket_connection_established_includes_tier_models():
     """Verify that WebSocket handshake connection_established payload includes tier_models mapping."""
     client = TestClient(app)
 
-    env = {"DASHBOARD_API_KEYS": "operator:ops_key", "DASHBOARD_API_KEY": ""}
+    env = {"DASHBOARD_API_KEY": "ops_key"}
     with patch.dict(os.environ, env):
         with client.websocket_connect(
             "/ws/agent-chat?session_id=dash:test_tier_models",
@@ -54,7 +54,7 @@ def test_websocket_connection_established_includes_tier_models():
         ) as ws:
             init_msg = ws.receive_json()
             assert init_msg["type"] == "connection_established"
-            assert init_msg["role"] == "operator"
+            assert init_msg["authenticated"] is True
             assert "tier_models" in init_msg
             tier_models = init_msg["tier_models"]
             assert isinstance(tier_models, dict)

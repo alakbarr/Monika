@@ -182,7 +182,6 @@ async def _crash_env(
     monkeypatch.setenv("MONIKA_RUNTIME_DATA_DIR", str(rt_dir))
     monkeypatch.setenv("MONIKA_AUDIT_SECRET", "crash_e2e_secret")
     monkeypatch.setenv("DASHBOARD_API_KEY", "sk-e2e-admin")
-    monkeypatch.delenv("DASHBOARD_API_KEYS", raising=False)
     monkeypatch.setattr(core_paths, "DATA_DIR", rt_dir)
     monkeypatch.setattr(core_paths, "get_data_dir", lambda: rt_dir)
 

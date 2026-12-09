@@ -59,7 +59,6 @@ async def test_kill_switch_succeeds_under_100ms_with_locked_db_and_rejects_remot
         return _LockedSessionCtx()
 
     monkeypatch.setenv("DASHBOARD_API_KEY", "")
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "")
     with patch(
         "monika.application.services.onboarding_service.OnboardingService.get_async_session_factory",
         return_value=_locked_session_factory,
@@ -76,14 +75,11 @@ async def test_kill_switch_succeeds_under_100ms_with_locked_db_and_rejects_remot
     from monika.application.agent.estop import disarm_estop
 
     disarm_estop()
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "viewer:view_k")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_k")
     transport = ASGITransport(app=app, client=("127.0.0.1", 50000))
     async with AsyncClient(transport=transport, base_url="http://127.0.0.1:8000") as client:
-        res_viewer = await client.post(
-            "/api/v1/kill",
-            headers={"X-API-Key": "view_k", "X-Forwarded-For": "203.0.113.55"},
-        )
-        assert res_viewer.status_code == 403
+        res_unauth = await client.post("/api/v1/kill")
+        assert res_unauth.status_code == 401
         assert is_estop_active() is False
 
 
@@ -120,7 +116,6 @@ async def test_kill_switch_db_timeout_path_completes_within_fast_budget():
 async def test_static_extension_bypass_blocked_without_api_key(real_db_factory, monkeypatch: pytest.MonkeyPatch):
     app = assemble_unified_dashboard_app()
     monkeypatch.setenv("DASHBOARD_API_KEY", "secret_admin_123")
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "")
     transport = ASGITransport(app=app, client=("127.0.0.1", 50000))
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         for path in ("/api/v1/sessions/foo.js", "/api/v1/traces/x.png", "/api/v1/overview.css"):
@@ -130,52 +125,52 @@ async def test_static_extension_bypass_blocked_without_api_key(real_db_factory, 
 
 async def test_viewer_blocked_from_mutative_routes_and_ws_idor(real_db_factory, monkeypatch: pytest.MonkeyPatch):
     app = assemble_unified_dashboard_app()
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "viewer:view_k,operator:ops_k,admin:adm_k")
-    monkeypatch.setenv("DASHBOARD_API_KEY", "")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_k")
 
     transport = ASGITransport(app=app, client=("127.0.0.1", 50000))
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         up_res = await client.post(
             "/api/v1/uploads",
-            headers={"X-API-Key": "view_k"},
             files={"file": ("note.txt", BytesIO(b"hello"), "text/plain")},
         )
-        assert up_res.status_code == 403
+        assert up_res.status_code == 401
 
         chat_res = await client.post(
             "/v1/chat/completions",
-            headers={"X-API-Key": "view_k"},
             json={"model": "monika", "messages": [{"role": "user", "content": "status"}]},
         )
-        assert chat_res.status_code == 403
+        assert chat_res.status_code == 401
 
         put_res = await client.put(
             "/api/v1/market/chart-config",
-            headers={"X-API-Key": "view_k"},
             json={"symbol": "EURUSD", "overlays": {}},
         )
-        assert put_res.status_code == 403
+        assert put_res.status_code == 401
         del_res = await client.delete(
             "/api/v1/market/chart-config/EURUSD",
-            headers={"X-API-Key": "view_k"},
         )
-        assert del_res.status_code == 403
+        assert del_res.status_code == 401
 
     ws_client = TestClient(app)
-    with ws_client.websocket_connect("/ws/agent-chat", headers={"X-API-Key": "view_k"}) as ws:
+    with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc_unauth:
+        with ws_client.websocket_connect("/ws/agent-chat", headers={"X-API-Key": "wrong_k"}):
+            pass
+    assert exc_unauth.value.code == 1008
+
+    with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc_hs:
+        with ws_client.websocket_connect("/ws/agent-chat") as ws_bad:
+            ws_bad.send_json({"type": "message", "text": "hi"})
+            ws_bad.receive_json()
+    assert exc_hs.value.code == 1008
+
+    with ws_client.websocket_connect("/ws/agent-chat", headers={"X-API-Key": "adm_k"}) as ws:
         hello = ws.receive_json()
-        assert hello["role"] == "viewer"
-        ws.send_json({"type": "reset_session"})
-        err1 = ws.receive_json()
-        assert err1["type"] == "error" and "Forbidden" in err1["message"]
-        ws.send_json({"type": "interrupt"})
-        err2 = ws.receive_json()
-        assert err2["type"] == "error" and "Forbidden" in err2["message"]
+        assert hello["authenticated"] is True
 
     with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc_idor:
         with ws_client.websocket_connect(
-            "/ws/agent-chat?session_id=telegram:999999",
-            headers={"X-API-Key": "ops_k"},
+            "/ws/agent-chat?session_id=bad!sid",
+            headers={"X-API-Key": "adm_k"},
         ):
             pass
     assert exc_idor.value.code == 1008
@@ -210,13 +205,12 @@ async def test_config_settings_masks_plural_secrets_including_lists(
     settings_file = tmp_path / "settings.yaml"
     settings_file.write_text("paper_trading:\n  enabled: true\n", encoding="utf-8")
     app = assemble_unified_dashboard_app()
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "viewer:view_k")
-    monkeypatch.setenv("DASHBOARD_API_KEY", "")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_k")
     monkeypatch.setenv("SETTINGS_PATH", str(settings_file))
     transport = ASGITransport(app=app, client=("127.0.0.1", 50000))
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         with patch("monika.core.config.settings.load_settings", return_value=sample):
-            res = await client.get("/api/v1/config/settings", headers={"X-API-Key": "view_k"})
+            res = await client.get("/api/v1/config/settings", headers={"X-API-Key": "adm_k"})
             assert res.status_code == 200
             body = res.json()
             assert body["settings"]["llm"]["api_keys"] == ["********", "********"]
@@ -239,7 +233,7 @@ async def test_webhooks_tradingview_and_ingress_return_401_and_409_on_replay_eve
     good_sig = "sha256=" + hmac.new(secret.encode(), payload_bytes, hashlib.sha256).hexdigest()
 
     monkeypatch.setenv("WEBHOOK_SECRET", secret)
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_k")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_k")
     transport = ASGITransport(app=app, client=("127.0.0.1", 50000))
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         with patch("monika.interfaces.gateway.webhook_ingress.get_webhook_router", return_value=router):
@@ -288,7 +282,7 @@ def test_ws_terminal_disabled_by_default_blocks_forwarded_ip_and_leaks_zero_pty_
     client = TestClient(app)
 
     monkeypatch.setenv("MONIKA_ENABLE_WEB_PTY", "false")
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:adm_k")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_k")
     ticket_off = client.post("/api/v1/ws/ticket", headers={"X-API-Key": "adm_k"})
     assert ticket_off.status_code == 200 and ticket_off.json()["web_pty_enabled"] is False
     with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc_off:
@@ -358,13 +352,12 @@ async def test_system_logs_rest_and_ws_enforce_path_confinement_and_secret_redac
     monkeypatch.setattr(core_paths, "get_logs_dir", lambda: logs_dir)
 
     app = assemble_unified_dashboard_app()
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "viewer:view_k,operator:ops_k")
-    monkeypatch.setenv("DASHBOARD_API_KEY", "")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "ops_k")
 
     transport = ASGITransport(app=app, client=("127.0.0.1", 50000))
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        res_v = await client.get("/api/v1/system/logs", headers={"X-API-Key": "view_k"})
-        assert res_v.status_code == 403
+        res_v = await client.get("/api/v1/system/logs")
+        assert res_v.status_code == 401
 
         res_trav = await client.get("/api/v1/system/logs?file=../secret.txt", headers={"X-API-Key": "ops_k"})
         assert res_trav.status_code in (400, 403)

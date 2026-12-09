@@ -56,7 +56,7 @@ const ROLE_HINTS: Record<string, string> = {
 };
 
 export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded }) => {
-  const isAdmin = useDashboardStore((s) => s.userRole) === 'admin';
+  const isAuthenticated = useDashboardStore((s) => s.isAuthenticated);
   const cfgCtx = useOptionalSettingsConfig();
 
   const [subView, setSubView] = useState<LlmSubView>('all');
@@ -349,7 +349,7 @@ export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded
           ))}
         </div>
 
-        {isAdmin && dirtyRoleKeys.length > 0 && (
+        {isAuthenticated && dirtyRoleKeys.length > 0 && (
           <button
             type="button"
             className="ws-btn-primary"
@@ -396,7 +396,7 @@ export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded
 
       {showProviders && (
         <ProvidersManagerSection
-          isAdmin={isAdmin}
+          canEdit={isAuthenticated}
           providers={providerDetails}
           onChanged={loadData}
           onFeedback={setFeedback}
@@ -501,7 +501,7 @@ export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded
                               </div>
                               <select
                                 aria-label={`Primary model for ${rKey}`}
-                                disabled={!isAdmin}
+                                disabled={!isAuthenticated}
                                 value={draft.primary}
                                 onChange={(e) => updateDraft(rKey, { primary: e.target.value })}
                                 className="ws-field-control ws-field-control--full"
@@ -517,7 +517,7 @@ export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded
                               </select>
                               <select
                                 aria-label={`Fallback 1 for ${rKey}`}
-                                disabled={!isAdmin}
+                                disabled={!isAuthenticated}
                                 value={draft.fallback_1}
                                 onChange={(e) => updateDraft(rKey, { fallback_1: e.target.value })}
                                 className="ws-field-control ws-field-control--full"
@@ -533,7 +533,7 @@ export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded
                               </select>
                               <input
                                 aria-label={`Temp for ${rKey}`}
-                                disabled={!isAdmin}
+                                disabled={!isAuthenticated}
                                 type="number"
                                 step={0.1}
                                 value={draft.temperature}
@@ -543,7 +543,7 @@ export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded
                               />
                               <input
                                 aria-label={`Max tokens for ${rKey}`}
-                                disabled={!isAdmin}
+                                disabled={!isAuthenticated}
                                 type="number"
                                 step={512}
                                 value={draft.max_tokens}
@@ -553,7 +553,7 @@ export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded
                               />
                               <select
                                 aria-label={`Thinking for ${rKey}`}
-                                disabled={!isAdmin}
+                                disabled={!isAuthenticated}
                                 value={draft.thinking}
                                 onChange={(e) => updateDraft(rKey, { thinking: e.target.value })}
                                 className="ws-field-control ws-field-control--full"
@@ -566,7 +566,7 @@ export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded
                               <button
                                 type="button"
                                 className={isDirty ? 'ws-btn-primary' : 'ws-btn-subtle'}
-                                disabled={!isAdmin || busyRole === rKey}
+                                disabled={!isAuthenticated || busyRole === rKey}
                                 onClick={() => void handleSaveRole(rKey)}
                                 style={{ justifyContent: 'center' }}
                               >
@@ -587,7 +587,7 @@ export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded
 
       {showCatalog && (
         <ModelCatalogSection
-          isAdmin={isAdmin}
+          canEdit={isAuthenticated}
           models={models}
           displayedCatalog={displayedCatalog}
           filteredCount={filteredCatalog.length}
@@ -628,7 +628,7 @@ export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded
           <div className="ws-section-body" style={{ padding: '20px 22px' }}>
             <SettingsSectionRenderer
               section={LLM_RUNTIME_SECTION}
-              isAdmin={cfgCtx.isAdmin}
+              canEdit={cfgCtx.isAuthenticated}
               getFieldValue={cfgCtx.getFieldValue}
               updateField={cfgCtx.updateField}
               dirtyPathSet={cfgCtx.dirtyPathSet}
@@ -651,7 +651,7 @@ export const LlmSettingsTab: React.FC<LlmSettingsTabProps> = ({ onConfigReloaded
 
       <DiscoveryBrowserModal
         isOpen={discoveryOpen}
-        isAdmin={isAdmin}
+        canEdit={isAuthenticated}
         initialProvider={discoveryProvider}
         onClose={() => setDiscoveryOpen(false)}
         onImported={handleRefreshWithFeedback}

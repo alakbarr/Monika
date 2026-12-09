@@ -10,8 +10,6 @@ from unittest.mock import AsyncMock, patch, MagicMock
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
-from monika.interfaces.dashboard.rbac import Role
-
 from monika.application.benchmark.fixture_loader import (
     load_fixture_json,
     get_synthetic_market_snapshot,
@@ -298,7 +296,7 @@ def benchmark_api_client():
 
     @app.middleware("http")
     async def auth_middleware(request: Request, call_next):
-        request.state.role = Role.ADMIN
+        request.state.authenticated = True
         request.state.is_localhost = True
         return await call_next(request)
 

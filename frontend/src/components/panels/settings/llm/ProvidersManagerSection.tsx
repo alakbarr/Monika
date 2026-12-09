@@ -5,7 +5,7 @@ import { formatErrorMessage } from '../../../../lib/safeCollection';
 import type { ProviderSpecItem } from '../../../../types/openapi';
 
 interface ProvidersManagerSectionProps {
-  isAdmin: boolean;
+  canEdit: boolean;
   providers: ProviderSpecItem[];
   onChanged: () => Promise<void>;
   onFeedback: (fb: { type: 'ok' | 'err'; msg: string } | null) => void;
@@ -29,7 +29,7 @@ const EMPTY_FORM = {
 type ProviderFilter = 'all' | 'active' | 'disabled';
 
 export const ProvidersManagerSection: React.FC<ProvidersManagerSectionProps> = ({
-  isAdmin,
+  canEdit,
   providers,
   onChanged,
   onFeedback,
@@ -186,7 +186,7 @@ export const ProvidersManagerSection: React.FC<ProvidersManagerSectionProps> = (
           <button type="button" className="ws-btn-subtle" onClick={() => onOpenDiscovery()}>
             DISCOVERY BROWSER
           </button>
-          {isAdmin && (
+          {canEdit && (
             <>
               <button type="button" className="ws-btn-subtle" disabled={syncingAll} onClick={handleSyncAll}>
                 <RefreshCw size={11} /> {syncingAll ? 'SYNCING...' : 'SYNC ALL'}
@@ -238,7 +238,7 @@ export const ProvidersManagerSection: React.FC<ProvidersManagerSectionProps> = (
                   <button type="button" className="ws-btn-subtle" onClick={() => onOpenDiscovery(p.id)}>
                     BROWSE
                   </button>
-                  {isAdmin && (
+                  {canEdit && (
                     <>
                       <button
                         type="button"
@@ -286,7 +286,7 @@ export const ProvidersManagerSection: React.FC<ProvidersManagerSectionProps> = (
         </div>
       </div>
 
-      {showForm && isAdmin && (
+      {showForm && canEdit && (
         <div
           role="dialog"
           aria-modal="true"

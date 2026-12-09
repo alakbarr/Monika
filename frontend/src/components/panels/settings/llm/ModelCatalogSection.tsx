@@ -13,7 +13,7 @@ interface NewModelQuickDraft {
 }
 
 interface ModelCatalogSectionProps {
-  isAdmin: boolean;
+  canEdit: boolean;
   models: ModelCatalogEntryItem[];
   displayedCatalog: ModelCatalogEntryItem[];
   filteredCount: number;
@@ -47,7 +47,7 @@ function fmtTokens(n: number | null | undefined): string {
 }
 
 export const ModelCatalogSection: React.FC<ModelCatalogSectionProps> = ({
-  isAdmin,
+  canEdit,
   models,
   displayedCatalog,
   filteredCount,
@@ -83,7 +83,7 @@ export const ModelCatalogSection: React.FC<ModelCatalogSectionProps> = ({
         </div>
         <div className="ws-toolbar-group" style={{ flexWrap: 'wrap' }}>
           <button type="button" className="ws-btn-subtle" onClick={onOpenDiscovery}>DISCOVERY</button>
-          {isAdmin && (
+          {canEdit && (
             <>
               <button type="button" className="ws-btn-subtle" onClick={() => setShowQuickAdd((v) => !v)}>
                 {showQuickAdd ? 'HIDE QUICK ADD' : '+ QUICK ADD'}
@@ -122,7 +122,7 @@ export const ModelCatalogSection: React.FC<ModelCatalogSectionProps> = ({
       </div>
 
       <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-        {isAdmin && showQuickAdd && (
+        {canEdit && showQuickAdd && (
           <form
             onSubmit={onAddModel}
             style={{
@@ -230,12 +230,12 @@ export const ModelCatalogSection: React.FC<ModelCatalogSectionProps> = ({
                           <button
                             type="button"
                             className="ws-btn-subtle"
-                            disabled={!isAdmin || probingModel === m.model_id}
+                            disabled={!canEdit || probingModel === m.model_id}
                             onClick={() => onProbeModel(m.model_id)}
                           >
                             <Zap size={11} /> TEST
                           </button>
-                          {isAdmin && (
+                          {canEdit && (
                             <>
                               <button
                                 type="button"

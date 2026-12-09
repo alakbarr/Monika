@@ -362,23 +362,22 @@ def test_cli_registration_and_width_budget():
 
 @pytest.mark.asyncio
 async def test_dashboard_logs_http_and_ws_rbac(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("DASHBOARD_API_KEYS", "admin:admin-test-key,operator:op-test-key,viewer:view-test-key")
+    monkeypatch.setenv("DASHBOARD_API_KEY", "op-test-key")
     monkeypatch.setattr("monika.application.services.log_stream_service.get_logs_dir", lambda: tmp_path)
     (tmp_path / "monika.log").write_text("2026-11-22 [INFO] line ok\n", encoding="utf-8")
 
     transport = ASGITransport(app=dashboard_app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        res_viewer = await client.get("/api/v1/system/logs", headers={"X-API-Key": "view-test-key"})
-        assert res_viewer.status_code == 403
+        res_unauth = await client.get("/api/v1/system/logs")
+        assert res_unauth.status_code == 401
 
         res_op = await client.get("/api/v1/system/logs", headers={"X-API-Key": "op-test-key"})
         assert res_op.status_code == 200
         assert res_op.json()["file"] == "monika.log"
 
     client_ws = TestClient(dashboard_app)
-    viewer_ticket = get_ws_ticket_manager().create_ticket(user_id="v1", role="viewer")
     with pytest.raises(WebSocketDisconnect) as exc_ws:
-        with client_ws.websocket_connect("/ws/logs", headers={"X-WS-Ticket": viewer_ticket}):
+        with client_ws.websocket_connect("/ws/logs", headers={"X-WS-Ticket": "invalid-ticket"}):
             pass
     assert exc_ws.value.code == 1008
 

@@ -76,12 +76,13 @@ def test_f2_2_prometheus_metrics_export():
     assert "trading_agent_test_analysis_latency_sum 3.4000" in prom_text
 
 
-def test_f2_2_dashboard_api_metrics_endpoint():
+def test_f2_2_dashboard_api_metrics_endpoint(monkeypatch: pytest.MonkeyPatch):
     """Verify FastAPI /api/metrics endpoint returns Prometheus formatted text."""
     from fastapi.testclient import TestClient
     from monika.interfaces.dashboard.api import app
 
-    client = TestClient(app)
+    monkeypatch.setenv("DASHBOARD_API_KEY", "test_default_owner_key")
+    client = TestClient(app, headers={"X-API-Key": "test_default_owner_key"})
     resp = client.get("/api/v1/metrics")
     assert resp.status_code == 200
     assert "text/plain" in resp.headers["content-type"]

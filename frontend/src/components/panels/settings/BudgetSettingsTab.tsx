@@ -35,9 +35,8 @@ interface BucketDraft {
 type BudgetViewMode = 'controls' | 'analytics';
 
 export const BudgetSettingsTab: React.FC = () => {
-  const userRole = useDashboardStore((s) => s.userRole);
+  const isAuthenticated = useDashboardStore((s) => s.isAuthenticated);
   const llmQuota = useDashboardStore((s) => s.llmQuota);
-  const isAdmin = userRole === 'admin';
 
   const [viewMode, setViewMode] = useState<BudgetViewMode>('controls');
   const [budget, setBudget] = useState<BudgetAndLimitsResponse | null>(null);
@@ -75,7 +74,7 @@ export const BudgetSettingsTab: React.FC = () => {
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
 
   const loadBudget = useCallback(async () => {
-    if (!isAdmin) return;
+    if (!isAuthenticated) return;
     try {
       const res = await api.budgetAndLimits();
       setBudget(res);
@@ -129,7 +128,7 @@ export const BudgetSettingsTab: React.FC = () => {
     } catch (err) {
       setFeedback({ type: 'err', msg: err instanceof Error ? err.message : 'Unable to load budget controls.' });
     }
-  }, [isAdmin]);
+  }, [isAuthenticated]);
 
   useEffect(() => {
     void loadBudget();
@@ -262,7 +261,7 @@ export const BudgetSettingsTab: React.FC = () => {
 
       {viewMode === 'controls' ? (
         <>
-          {isAdmin ? (
+          {isAuthenticated ? (
             <div className="ws-surface">
               <div className="ws-section-head">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -465,7 +464,7 @@ export const BudgetSettingsTab: React.FC = () => {
           ) : (
             <div className="ws-surface">
               <div className="ws-section-body" style={{ fontSize: '12px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)' }}>
-                Budget &amp; Rate-Limiter editing requires Admin privileges. Switch to Usage &amp; Cost Ledger for read-only telemetry.
+                Budget &amp; Rate-Limiter editing requires an authenticated owner session. Switch to Usage &amp; Cost Ledger for read-only telemetry.
               </div>
             </div>
           )}

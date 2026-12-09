@@ -14,7 +14,7 @@ from monika.application.services.custom_indicator_service import (
     generate_mql5_indicator_source,
     normalize_indicator_slug,
 )
-from monika.interfaces.dashboard.rbac import Role, require_role, require_role_dep
+from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.schemas import (
     CustomIndicatorDeleteResponse,
     CustomIndicatorExportMql5Response,
@@ -29,7 +29,7 @@ from monika.interfaces.dashboard.schemas import (
 custom_indicators_router = APIRouter(
     prefix="/api/v1/market/custom-indicators",
     tags=["Market Data"],
-    dependencies=[Depends(require_role_dep(Role.VIEWER))],
+    dependencies=[Depends(require_owner_dep)],
 )
 
 
@@ -41,7 +41,6 @@ async def list_custom_indicators(request: Request, active_only: bool = False) ->
 
 
 @custom_indicators_router.post("/validate", response_model=CustomIndicatorValidateResponse)
-@require_role(Role.OPERATOR)
 async def validate_custom_indicator_code(req: CustomIndicatorValidateRequest, request: Request) -> Any:
     """Run AST sandbox, Win32-Job confined check, Dual Invariance & statistical Fortress scoring."""
     report = await CustomIndicatorService.validate_indicator(
@@ -58,7 +57,6 @@ async def validate_custom_indicator_code(req: CustomIndicatorValidateRequest, re
 
 
 @custom_indicators_router.post("", response_model=CustomIndicatorMutationResponse)
-@require_role(Role.OPERATOR)
 async def create_custom_indicator(req: CustomIndicatorUpsertRequest, request: Request) -> Any:
     """Create and persist a validated custom quantitative indicator."""
     try:
@@ -78,7 +76,6 @@ async def get_custom_indicator(indicator_id: str, request: Request) -> Any:
 
 
 @custom_indicators_router.put("/{indicator_id}", response_model=CustomIndicatorMutationResponse)
-@require_role(Role.OPERATOR)
 async def update_custom_indicator(indicator_id: str, req: CustomIndicatorUpsertRequest, request: Request) -> Any:
     """Update and re-validate an existing custom indicator."""
     try:
@@ -91,7 +88,6 @@ async def update_custom_indicator(indicator_id: str, req: CustomIndicatorUpsertR
 
 
 @custom_indicators_router.delete("/{indicator_id}", response_model=CustomIndicatorDeleteResponse)
-@require_role(Role.OPERATOR)
 async def delete_custom_indicator(indicator_id: str, request: Request) -> Any:
     """Delete a custom indicator by ID."""
     deleted = await CustomIndicatorService.delete_indicator(indicator_id)

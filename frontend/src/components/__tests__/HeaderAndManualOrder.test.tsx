@@ -39,7 +39,7 @@ describe('Header & ManualOrderDrawer comprehensive coverage', () => {
       paperStats: null,
       positions: undefined as unknown as [],
       wsConnected: false,
-      userRole: null,
+      isAuthenticated: false,
       timeZoneDisplay: 'UTC',
       fetchAll: fetchAllMock as unknown as () => Promise<void>,
     });

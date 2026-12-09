@@ -39,8 +39,7 @@ const TradeRiskSettingsInner: React.FC<{ standalone: boolean }> = ({ standalone 
   const {
     loading,
     saving,
-    isAdmin,
-    userRole,
+    isAuthenticated,
     profilesInfo,
     hasChanges,
     diffItems,
@@ -132,8 +131,7 @@ const TradeRiskSettingsInner: React.FC<{ standalone: boolean }> = ({ standalone 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <ConfigEditorMasthead
-        userRole={userRole}
-        isAdmin={isAdmin}
+        isAuthenticated={isAuthenticated}
         hasChanges={hasChanges}
         changeCount={diffItems.length}
         saving={saving}
@@ -219,7 +217,7 @@ const TradeRiskSettingsInner: React.FC<{ standalone: boolean }> = ({ standalone 
                   <p style={{ fontSize: '12px', color: 'var(--color-ink-muted)', margin: 0 }}>{activeSection.subtitle}</p>
                 </div>
                 <StrategyProfileGovernanceCard
-                  isAdmin={isAdmin}
+                  canEdit={isAuthenticated}
                   profilesInfo={profilesInfo}
                   getFieldValue={getFieldValue}
                   updateField={updateField}
@@ -228,7 +226,7 @@ const TradeRiskSettingsInner: React.FC<{ standalone: boolean }> = ({ standalone 
                 />
                 <SettingsSectionRenderer
                   section={activeSection}
-                  isAdmin={isAdmin}
+                  canEdit={isAuthenticated}
                   getFieldValue={getFieldValue}
                   updateField={updateField}
                   dirtyPathSet={dirtyPathSet}
@@ -243,13 +241,13 @@ const TradeRiskSettingsInner: React.FC<{ standalone: boolean }> = ({ standalone 
             {activeSection.id === 'symbols' && (
               <>
                 <SymbolsConfigSection
-                  isAdmin={isAdmin}
+                  canEdit={isAuthenticated}
                   getFieldValue={getFieldValue}
                   updateField={updateField}
                 />
                 <SettingsSectionRenderer
                   section={activeSection}
-                  isAdmin={isAdmin}
+                  canEdit={isAuthenticated}
                   getFieldValue={getFieldValue}
                   updateField={updateField}
                   dirtyPathSet={dirtyPathSet}
@@ -270,13 +268,13 @@ const TradeRiskSettingsInner: React.FC<{ standalone: boolean }> = ({ standalone 
                   <p style={{ fontSize: '12px', color: 'var(--color-ink-muted)', margin: 0 }}>{activeSection.subtitle}</p>
                 </div>
                 <PaperConfigSection
-                  isAdmin={isAdmin}
+                  canEdit={isAuthenticated}
                   getFieldValue={getFieldValue}
                   updateField={updateField}
                 />
                 <SettingsSectionRenderer
                   section={activeSection}
-                  isAdmin={isAdmin}
+                  canEdit={isAuthenticated}
                   getFieldValue={getFieldValue}
                   updateField={updateField}
                   dirtyPathSet={dirtyPathSet}
@@ -291,7 +289,7 @@ const TradeRiskSettingsInner: React.FC<{ standalone: boolean }> = ({ standalone 
             {activeSection.id !== 'strategy' && activeSection.id !== 'symbols' && activeSection.id !== 'paper' && (
               <SettingsSectionRenderer
                 section={activeSection}
-                isAdmin={isAdmin}
+                canEdit={isAuthenticated}
                 getFieldValue={getFieldValue}
                 updateField={updateField}
                 dirtyPathSet={dirtyPathSet}
@@ -308,7 +306,7 @@ const TradeRiskSettingsInner: React.FC<{ standalone: boolean }> = ({ standalone 
         <>
           <StickySaveBar
             changeCount={diffItems.length}
-            isAdmin={isAdmin}
+            canEdit={isAuthenticated}
             saving={saving}
             onReset={resetChanges}
             onOpenReview={() => setShowDiffModal(true)}
