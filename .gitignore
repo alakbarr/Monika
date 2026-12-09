@@ -160,3 +160,7 @@ benchmark_report*.md
 *.lib
 *.exp
 *.pdb
+
+# Tauri v2 Native App Build & Generated Schemas (G49)
+apps/monika-native/src-tauri/target/
+apps/monika-native/src-tauri/gen/

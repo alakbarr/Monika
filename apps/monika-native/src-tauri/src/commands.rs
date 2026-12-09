@@ -1,0 +1,121 @@
+//! Tauri IPC commands matching `frontend/src/lib/nativeBridge.ts` verbatim.
+
+use crate::keystore::KeystoreService;
+use crate::pinned_transport::{execute_pinned_fetch, PinnedFetchRequest, PinnedFetchResponse};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::{Arc, RwLock};
+use tauri::State;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalEngineBootstrap {
+    pub base_url: String,
+    pub local_api_key: String,
+    pub node_id: String,
+}
+
+#[derive(Debug, Default)]
+pub struct AppBootstrapState {
+    local_engine: RwLock<Option<LocalEngineBootstrap>>,
+}
+
+impl AppBootstrapState {
+    pub fn get(&self) -> Option<LocalEngineBootstrap> {
+        self.local_engine
+            .read()
+            .ok()
+            .and_then(|guard| guard.clone())
+    }
+
+    pub fn set(&self, next: Option<LocalEngineBootstrap>) {
+        if let Ok(mut guard) = self.local_engine.write() {
+            *guard = next;
+        }
+    }
+}
+
+#[tauri::command]
+pub fn keystore_get(
+    keystore: State<'_, Arc<KeystoreService>>,
+    key: String,
+) -> Result<Option<String>, String> {
+    keystore.get(&key).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn keystore_set(
+    keystore: State<'_, Arc<KeystoreService>>,
+    key: String,
+    value: String,
+) -> Result<(), String> {
+    keystore.set(&key, &value).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn keystore_delete(
+    keystore: State<'_, Arc<KeystoreService>>,
+    key: String,
+) -> Result<(), String> {
+    keystore.delete(&key).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn get_local_engine_bootstrap(
+    bootstrap: State<'_, Arc<AppBootstrapState>>,
+) -> Result<Option<LocalEngineBootstrap>, String> {
+    Ok(bootstrap.get())
+}
+
+#[tauri::command]
+pub async fn pinned_fetch(
+    url: String,
+    method: Option<String>,
+    headers: Option<HashMap<String, String>>,
+    body: Option<String>,
+    cert_pin_sha256: Option<String>,
+) -> Result<PinnedFetchResponse, String> {
+    let req = PinnedFetchRequest {
+        url,
+        method: method.unwrap_or_else(|| "GET".to_string()),
+        headers: headers.unwrap_or_default(),
+        body,
+        cert_pin_sha256,
+    };
+    execute_pinned_fetch(req)
+        .await
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn share_or_save_file(
+    filename: String,
+    mime_type: String,
+    content: String,
+) -> Result<(), String> {
+    let _ = (filename, mime_type, content);
+    Err("Native share intent is only available on mobile targets; use dialog+fs save on desktop.".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_engine_bootstrap_serializes_with_exact_camel_case_keys() {
+        let state = AppBootstrapState::default();
+        assert_eq!(state.get(), None);
+
+        state.set(Some(LocalEngineBootstrap {
+            base_url: "http://127.0.0.1:8000".to_string(),
+            local_api_key: "mkl_abc".to_string(),
+            node_id: "nd_0123456789ab".to_string(),
+        }));
+
+        let val = state.get().unwrap();
+        let json = serde_json::to_value(&val).unwrap();
+        assert_eq!(json["baseUrl"], "http://127.0.0.1:8000");
+        assert_eq!(json["localApiKey"], "mkl_abc");
+        assert_eq!(json["nodeId"], "nd_0123456789ab");
+    }
+}

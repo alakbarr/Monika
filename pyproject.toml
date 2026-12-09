@@ -130,6 +130,8 @@ exclude = [
     "data",
     "build",
     "dist",
+    "apps/monika-native/src-tauri/target",
+    "apps/monika-native/src-tauri/gen",
 ]
 
 [tool.ruff.lint]

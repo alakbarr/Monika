@@ -1,0 +1,19 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "mobile-capability",
+  "description": "Least-privilege capability grant for Monika Android remote companion",
+  "windows": ["main"],
+  "platforms": ["android", "iOS"],
+  "permissions": [
+    "core:default",
+    "opener:default",
+    "clipboard-manager:allow-write-text",
+    "os:default",
+    "notification:default",
+    "store:default",
+    "websocket:default",
+    "http:default",
+    "biometric:default",
+    "barcode-scanner:default"
+  ]
+}
