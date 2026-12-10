@@ -174,10 +174,11 @@ class MacroCouncilRunner:
         self._stage1_cache: dict[str, dict[str, Any]] = stage1_cache if stage1_cache is not None else {}
 
     @staticmethod
-    def _stage1_bucket_key(ts_utc: datetime) -> str:
+    def _stage1_bucket_key(ts_utc: datetime, asset_class: str = "GLOBAL") -> str:
         aware = ts_utc if ts_utc.tzinfo is not None else ts_utc.replace(tzinfo=UTC)
         bucket = aware.hour // _STAGE1_CACHE_HOURS
-        return f"{aware.strftime('%Y-%m-%d')}:B{bucket}"
+        clean_ac = str(asset_class or "GLOBAL").strip().upper() or "GLOBAL"
+        return f"{aware.strftime('%Y-%m-%d')}:B{bucket}:{clean_ac}"
 
     def _resolve_role_timeout(self, task_role: str) -> float:
         if self._explicit_timeout_seconds is not None:
@@ -241,7 +242,9 @@ class MacroCouncilRunner:
         grounding: Mapping[str, Any],
         decision_time_utc: datetime,
     ) -> Optional[dict[str, Any]]:
-        bucket_key = self._stage1_bucket_key(decision_time_utc)
+        asset_class = str(grounding.get("asset_class") or "GLOBAL")
+        bucket_key = self._stage1_bucket_key(decision_time_utc, asset_class)
+        bucket_prefix = bucket_key.rsplit(":", 1)[0] + ":"
         cached = self._stage1_cache.get(bucket_key)
         if cached is not None:
             ok, _, _, _ = validate_zero_hallucination_payload(
@@ -257,7 +260,7 @@ class MacroCouncilRunner:
         if not ok or raw is None:
             logger.warning(f"[MacroCouncil] Stage 1 failed zero-hallucination check ({reason}); failing closed.")
             return None
-        for stale_key in [k for k in self._stage1_cache if k != bucket_key]:
+        for stale_key in [k for k in self._stage1_cache if not str(k).startswith(bucket_prefix)]:
             del self._stage1_cache[stale_key]
         self._stage1_cache[bucket_key] = raw
         return raw
@@ -520,9 +523,12 @@ class MacroCouncilRunner:
         for pkt in grounded:
             if pkt.get("hard_veto"):
                 continue
+            psym = str(pkt["symbol"])
+            pkt_cluster = GLOBAL_SUB_CLUSTER_MAP.get(canonical_symbol(psym))
+            if pkt_cluster and occupied_clusters.get(pkt_cluster, 0) >= cluster_cap:
+                continue
             if len(zoma_batch_inputs) >= _MAX_TOP_K_PER_CYCLE:
                 break
-            psym = str(pkt["symbol"])
             try:
                 h1_bars = await self.analysis_data.get_ohlcv_bars(psym, "H1", limit=80, as_of=decision_time_utc)
             except Exception:
@@ -535,6 +541,7 @@ class MacroCouncilRunner:
                         "entry_price": pkt.get("entry_price"),
                         "stop_loss": pkt.get("stop_loss"),
                         "take_profit": pkt.get("take_profit"),
+                        "blocking_sr_level": pkt.get("blocking_sr_level"),
                         "bars": h1_bars,
                     }
                 )

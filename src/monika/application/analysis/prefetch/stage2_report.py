@@ -124,7 +124,7 @@ async def _stage2_report__format_bundle_report(
         raw_drc["target_tp_max_distance"] = round(eff_tp_max, 6)
 
     for key, value in data.items():
-        if key in ("timesfm_forecast", "user_chart_workspace", "user_chart_vision_image"):
+        if key in ("timesfm_forecast", "user_chart_workspace", "user_chart_vision_image", "multi_tf_vision_image"):
             continue  # Formatted cleanly in dedicated blocks or multimodal image pipeline
         label = key.upper().replace("_", " ")
         lines.append(f"── {label} ──")

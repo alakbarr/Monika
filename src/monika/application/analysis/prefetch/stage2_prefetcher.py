@@ -428,6 +428,30 @@ class Stage2DataBundler(_Stage2FormattersComponent):
                             "data": b64_data,
                             "timeframe": primary_tf,
                         }
+
+                from monika.application.analysis.validators.multi_tf_chart_renderer import render_multi_tf_chart_png
+
+                multi_bars: dict[str, Any] = {}
+                for tf_key in ("D1", "H4", "H1", "M15"):
+                    tf_df = (
+                        df if (df is not None and tf_key == primary_tf) else await tech_svc._load_ohlcv(symbol, tf_key)
+                    )
+                    if tf_df is not None and len(tf_df) >= 2:
+                        multi_bars[tf_key] = tf_df
+                if multi_bars:
+                    b64_mtf, meta_mtf = await asyncio.to_thread(
+                        render_multi_tf_chart_png, symbol, bars_by_tf=multi_bars
+                    )
+                    if b64_mtf:
+                        clamped_mtf, mime_mtf = await asyncio.to_thread(
+                            VisionImageProcessor.clamp_image_to_budget, base64.b64decode(b64_mtf)
+                        )
+                        data["multi_tf_vision_image"] = {
+                            "media_type": mime_mtf,
+                            "data": base64.b64encode(clamped_mtf).decode("ascii"),
+                            "timeframe": meta_mtf.get("timeframe", "D1+H4+H1+M15"),
+                            "manifest": meta_mtf,
+                        }
         except Exception as exc:
             logger.warning(f"[{symbol}] User chart workspace prefetch failed (non-fatal): {exc}")
 

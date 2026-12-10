@@ -2858,6 +2858,7 @@ Monika/
 │   │   ├── test_langgraph_backtest_parity.py
 │   │   ├── test_layer_contracts.py
 │   │   ├── test_p2c_monika_api_route_contract.py
+│   │   ├── test_prompt_tool_stubs_exist_in_registry.py
 │   │   ├── test_provider_resilience_contracts.py
 │   │   ├── test_regime_and_factor_parity.py
 │   │   ├── test_risk_contract_sync.py
@@ -3300,6 +3301,7 @@ Monika/
 │   │   │   │   │   ├── test_summary_fallback.py
 │   │   │   │   │   └── test_tool_deadlock_prevention.py
 │   │   │   │   ├── prompt/
+│   │   │   │   │   ├── test_phase2_prompt_and_tools_contract.py
 │   │   │   │   │   ├── test_prompt_assembler.py
 │   │   │   │   │   └── test_prompt_full_coverage.py
 │   │   │   │   ├── recursive_harness/
@@ -4614,4 +4616,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 467 | **Total Tracked Files**: 4116
+**Total Tracked Directories**: 467 | **Total Tracked Files**: 4118

@@ -17,6 +17,7 @@ from monika.application.analysis.validators._decision_validator_helpers import (
     extract_binary_prob,
     resolve_native_decision_client,
 )
+from monika.application.analysis.validators.multi_tf_chart_renderer import render_multi_tf_chart_png
 from monika.application.analytics._institutional_chart_renderer import (
     TV_DARK_STYLE,
     _normalize_ohlcv_df,
@@ -74,6 +75,27 @@ def compute_zoma_structural_telemetry(
     return telemetry, sl_pierce_bars
 
 
+def _derive_blocking_sr_level(
+    df: pd.DataFrame,
+    *,
+    direction: str,
+    entry_price: float,
+    explicit_sr: Optional[float],
+) -> Optional[float]:
+    """Derive nearest structural S/R wall when blocking_sr_level is omitted."""
+    if explicit_sr is not None and explicit_sr > 0.0:
+        return explicit_sr
+    if len(df) < 5:
+        return None
+    window = df.iloc[max(0, len(df) - 40) : len(df) - 1]
+    dir_up = direction.strip().upper()
+    if dir_up == "BUY":
+        cands = [float(h) for h in window["High"].tolist() if float(h) > entry_price]
+        return min(cands) if cands else None
+    cands = [float(lo) for lo in window["Low"].tolist() if float(lo) < entry_price]
+    return max(cands) if cands else None
+
+
 def render_zoma_chart_png(
     ohlcv_rows: list[dict[str, Any]] | pd.DataFrame,
     *,
@@ -91,7 +113,7 @@ def render_zoma_chart_png(
     entry = _finite_float(entry_price)
     sl = _finite_float(stop_loss)
     tp = _finite_float(take_profit)
-    sr_wall = _finite_float(blocking_sr_level)
+    explicit_sr = _finite_float(blocking_sr_level)
 
     if entry is None or sl is None or tp is None or entry <= 0 or sl <= 0 or tp <= 0 or dir_up not in ("BUY", "SELL"):
         return None, {"symbol": symbol, "direction": dir_up, "error": "invalid_trade_geometry"}
@@ -105,6 +127,8 @@ def render_zoma_chart_png(
         return None, {"symbol": symbol, "direction": dir_up, "error": "insufficient_ohlcv_bars"}
     if len(df) > max_bars:
         df = df.iloc[-max_bars:]
+
+    sr_wall = _derive_blocking_sr_level(df, direction=dir_up, entry_price=entry, explicit_sr=explicit_sr)
 
     telemetry, sl_pierce_bars = compute_zoma_structural_telemetry(
         df,
@@ -256,6 +280,10 @@ def _resolve_zoma_config(settings: Optional[Mapping[str, Any]]) -> dict[str, Any
     analysis_cfg = settings.get("analysis") if isinstance(settings, Mapping) else None
     raw = analysis_cfg.get("zoma_visual_auditor") if isinstance(analysis_cfg, Mapping) else None
     cfg = raw if isinstance(raw, Mapping) else {}
+    mode_raw = str(cfg.get("visual_conviction_sizing_mode", "shadow_telemetry") or "shadow_telemetry").strip().lower()
+    sizing_mode = "soft_sizing" if mode_raw == "soft_sizing" else "shadow_telemetry"
+    raw_rpm = _finite_float(cfg.get("max_calls_per_minute"))
+    max_rpm = raw_rpm if raw_rpm is not None and raw_rpm > 0.0 else None
     return {
         "enabled": bool(cfg.get("enabled", True)),
         "batch_size": max(1, min(4, int(cfg.get("batch_size", 4)))),
@@ -263,6 +291,8 @@ def _resolve_zoma_config(settings: Optional[Mapping[str, Any]]) -> dict[str, Any
         "advisory_mode": str(cfg.get("advisory_mode", "veto")).strip().lower() or "veto",
         "down_weight_multiplier": float(cfg.get("down_weight_multiplier", 0.50)),
         "single_chart_qps_seconds": max(0.0, float(cfg.get("single_chart_qps_seconds", 1.5))),
+        "visual_conviction_sizing_mode": sizing_mode,
+        "max_calls_per_minute": max_rpm,
     }
 
 
@@ -290,6 +320,7 @@ def _score_chart_answers(
     advisory_mode: str,
     down_weight_mult: float,
     telemetry: Mapping[str, Any],
+    visual_conviction_sizing_mode: str = "shadow_telemetry",
 ) -> dict[str, Any]:
     if not isinstance(raw, Mapping):
         return {
@@ -297,6 +328,8 @@ def _score_chart_answers(
             "visual_defect_flagged": False,
             "advisory_action": "pass",
             "recommended_risk_multiplier": 1.0,
+            "shadow_visual_conviction_multiplier": 1.0,
+            "visual_conviction_sizing_mode": visual_conviction_sizing_mode,
             "p_max": 0.0,
             "scores": {},
             "telemetry": dict(telemetry),
@@ -308,18 +341,22 @@ def _score_chart_answers(
     p_max = max(p_sr, p_sl, p_chop)
     flagged = p_max >= threshold
 
+    shadow_mult = 1.15 if p_max < 0.20 else (0.85 if p_max >= 0.45 else 1.0)
     if flagged:
         advisory_action = "veto" if advisory_mode == "veto" else "down_weight"
         rec_mult = 0.0 if advisory_action == "veto" else min(1.0, max(0.0, down_weight_mult))
+        shadow_mult = rec_mult
     else:
         advisory_action = "pass"
-        rec_mult = 1.0
+        rec_mult = shadow_mult if visual_conviction_sizing_mode == "soft_sizing" else 1.0
 
     return {
         "status": "audited",
         "visual_defect_flagged": flagged,
         "advisory_action": advisory_action,
         "recommended_risk_multiplier": rec_mult,
+        "shadow_visual_conviction_multiplier": shadow_mult,
+        "visual_conviction_sizing_mode": visual_conviction_sizing_mode,
         "p_max": round(p_max, 4),
         "scores": {
             "sr_wall": round(p_sr, 4),
@@ -347,18 +384,32 @@ async def audit_charts_batch(
 
     for item in candidates:
         sym = str(item.get("symbol") or "UNKNOWN")
-        raw_bars = item.get("bars")
-        bars_input: list[dict[str, Any]] | pd.DataFrame = raw_bars if isinstance(raw_bars, (list, pd.DataFrame)) else []
-        b64, meta = render_zoma_chart_png(
-            bars_input,
-            symbol=sym,
-            direction=str(item.get("direction") or ""),
-            entry_price=item.get("entry_price"),
-            stop_loss=item.get("stop_loss"),
-            take_profit=item.get("take_profit"),
-            blocking_sr_level=item.get("blocking_sr_level"),
-            timeframe=str(item.get("timeframe") or "H1"),
-        )
+        raw_mtf = item.get("bars_by_tf")
+        if isinstance(raw_mtf, Mapping) and raw_mtf:
+            b64, meta = render_multi_tf_chart_png(
+                sym,
+                bars_by_tf=raw_mtf,
+                direction=str(item.get("direction") or ""),
+                entry_price=item.get("entry_price"),
+                stop_loss=item.get("stop_loss"),
+                take_profit=item.get("take_profit"),
+                blocking_sr_level=item.get("blocking_sr_level"),
+            )
+        else:
+            raw_bars = item.get("bars")
+            bars_input: list[dict[str, Any]] | pd.DataFrame = (
+                raw_bars if isinstance(raw_bars, (list, pd.DataFrame)) else []
+            )
+            b64, meta = render_zoma_chart_png(
+                bars_input,
+                symbol=sym,
+                direction=str(item.get("direction") or ""),
+                entry_price=item.get("entry_price"),
+                stop_loss=item.get("stop_loss"),
+                take_profit=item.get("take_profit"),
+                blocking_sr_level=item.get("blocking_sr_level"),
+                timeframe=str(item.get("timeframe") or "H1"),
+            )
         if b64 is None:
             outcomes[sym] = {
                 "status": f"skipped_{meta.get('error', 'render_failed')}",
@@ -391,7 +442,11 @@ async def audit_charts_batch(
         return outcomes
 
     batch_size = cfg["batch_size"]
+    rpm_val = cfg["max_calls_per_minute"]
+    rpm_delay = (60.0 / rpm_val) if rpm_val else 0.0
     for idx_start in range(0, len(rendered), batch_size):
+        if idx_start > 0 and rpm_delay > 0.0:
+            await asyncio.sleep(rpm_delay)
         batch = rendered[idx_start : idx_start + batch_size]
         blocks: list[dict[str, Any]] = []
         questions: dict[str, Any] = {}
@@ -448,6 +503,7 @@ async def audit_charts_batch(
                     advisory_mode=cfg["advisory_mode"],
                     down_weight_mult=cfg["down_weight_multiplier"],
                     telemetry=meta,
+                    visual_conviction_sizing_mode=cfg["visual_conviction_sizing_mode"],
                 )
                 outcomes[sym]["mode"] = "packed_batch" if len(batch) > 1 else "single"
             continue
@@ -456,8 +512,9 @@ async def audit_charts_batch(
         for single_idx, (item, b64, meta) in enumerate(batch):
             sym = str(item["symbol"])
             direction = str(meta.get("direction") or "")
-            if single_idx > 0 and cfg["single_chart_qps_seconds"] > 0:
-                await asyncio.sleep(cfg["single_chart_qps_seconds"])
+            eff_wait = max(cfg["single_chart_qps_seconds"], rpm_delay)
+            if single_idx > 0 and eff_wait > 0:
+                await asyncio.sleep(eff_wait)
             suffix = f"{sym}_{idx_start + single_idx}_"
             s_blocks = [
                 {
@@ -502,6 +559,7 @@ async def audit_charts_batch(
                 advisory_mode=cfg["advisory_mode"],
                 down_weight_mult=cfg["down_weight_multiplier"],
                 telemetry=meta,
+                visual_conviction_sizing_mode=cfg["visual_conviction_sizing_mode"],
             )
             scored["mode"] = "single_paced_fallback"
             outcomes[sym] = scored

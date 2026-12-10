@@ -629,9 +629,11 @@ class SingleAssetAnalysisComponent(_RunnerComponentBase):
         except Exception as e:
             logger.debug(f"[{symbol}] Adaptive thinking budget allocation error (non-fatal): {e}")
 
-        # Multimodal Vision Chart Snapshot (Wave 2)
+        # Multimodal Vision Chart Snapshot (Wave 2 + Multi-TF D1+H4+H1+M15 Cockpit)
         vision_image = raw_bundle_data.get("user_chart_vision_image") if isinstance(raw_bundle_data, dict) else None
-        multimodal_images = [vision_image] if isinstance(vision_image, dict) and vision_image.get("data") else None
+        multi_tf_image = raw_bundle_data.get("multi_tf_vision_image") if isinstance(raw_bundle_data, dict) else None
+        imgs = [img for img in (multi_tf_image, vision_image) if isinstance(img, dict) and img.get("data")]
+        multimodal_images = imgs or None
 
         # Pre-inject deterministic Volatility Regime Gate status
         edge_cfg = (self.settings.get("trading") or {}).get("edge_strategy") or {}
@@ -671,12 +673,7 @@ class SingleAssetAnalysisComponent(_RunnerComponentBase):
             logging.getLogger("monika.suppressed").debug("suppressed")
 
         ref_px_str = f"{float(curr_px):.5f}" if curr_px is not None else "N/A"
-        user_message += (
-            f"\n\n[EXECUTION_METADATA]: Current date/time is {current_utc_str}. "
-            f"Active Trading Session: {active_sess_str}. "
-            f"Reference Spot Price: {ref_px_str}. "
-            f"Ground all price reasoning in these live coordinates."
-        )
+        user_message += f"\n\n[EXECUTION_METADATA]: Current date/time is {current_utc_str}. Active Trading Session: {active_sess_str}. Reference Spot Price: {ref_px_str}. Ground all price reasoning in these live coordinates."
 
         stage2_max_turns = (
             self.settings.get("analysis", {}).get("agentic", {}).get("max_turns", 30)
@@ -770,11 +767,7 @@ class SingleAssetAnalysisComponent(_RunnerComponentBase):
             specialist_trust=specialist_trust,
         )
 
-        msg = (
-            f"Per-asset analysis complete: {symbol} → {decision} "
-            f"(conf={confidence:.2f}, {result['tool_calls_made']} tools, "
-            f"{result['turns']} turns, {elapsed:.1f}s)"
-        )
+        msg = f"Per-asset analysis complete: {symbol} → {decision} (conf={confidence:.2f}, {result['tool_calls_made']} tools, {result['turns']} turns, {elapsed:.1f}s)"
         logger.info(msg)
         await self._log(session, msg)
 
