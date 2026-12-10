@@ -397,9 +397,9 @@ async def build_grounding_packet(
         pip_sz = float(spec.pip_size) if spec is not None and spec.pip_size > 0 else 0.0001
         eff_spread = float(fric.get("spread_pips", 1.5)) * pip_sz
     tp_dist = abs(setup["take_profit"] - setup["entry_price"])
-    max_ratio_raw = (
-        settings.get("trading", {}).get("risk", {}).get("max_spread_to_tp_ratio", DEFAULT_MAX_SPREAD_TO_TP_RATIO)
-    )
+    max_ratio_raw = settings.get("trading", {}).get("risk", {}).get("max_spread_to_tp_ratio")
+    if max_ratio_raw is None:
+        max_ratio_raw = DEFAULT_MAX_SPREAD_TO_TP_RATIO
     spread_ok, _ = validate_spread_to_tp_ratio(
         spread_cost=eff_spread,
         tp_distance=tp_dist,

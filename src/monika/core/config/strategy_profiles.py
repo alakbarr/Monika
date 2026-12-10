@@ -19,6 +19,7 @@ from typing import Any, Literal
 import yaml
 
 from monika.core.config.risk_defaults import (
+    DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
     DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT,
     DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT,
     DEFAULT_MIN_RR_RATIO,
@@ -346,6 +347,7 @@ STRATEGY_PROFILES: dict[str, StrategyProfileSpec] = {
         asset_universe=list(PENTA_MULTI_ASSET_UNIVERSE),
         quant_universe_file=US_EQUITIES_303_UNIVERSE_FILE,
         aliases=("default", "penta", "multi_asset", "core", "recommended"),
+        auto_execute_min_confluence=DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
         ai_engine="macro_regime_council",
     ),
 }

@@ -86,7 +86,9 @@ class IndexIbsPullbackStrategy(EdgeStrategy):
         if not ((9 * 60 + 30) <= et_mins <= window_end_mins):
             return self._invalid(symbol, f"Outside NYSE cash open 09:30-09:40 ET ({et_now.strftime('%H:%M')} ET)")
 
-        d1_bars = await self.get_historical_candles(session, sym_up, "D1", 220, as_of=utc_now, closed_only=True)
+        # Fetch up to as_of (closed_only=False) so today's forming D1 open is visible via today_bar.open;
+        # _bar_et_date() below strictly isolates prior closed D1 bars (< et_now.date()) for all indicators.
+        d1_bars = await self.get_historical_candles(session, sym_up, "D1", 220, as_of=utc_now, closed_only=False)
         today_bar: Optional[CandleDict] = None
         closed_d1: list[CandleDict] = []
         for b in d1_bars:

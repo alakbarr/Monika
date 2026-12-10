@@ -123,48 +123,18 @@ def resolve_effective_min_rr(
     live_losses: int = 0,
     prior_prob: Decimal | None = None,
 ) -> Decimal:
-    """Resolve effective minimum R:R ratio as Decimal (reverts to global 1.50 on Bayesian live EV decay)."""
+    """Resolve effective minimum R:R ratio as Decimal (Zero-Exception >= 1.50 across every strategy)."""
+    _ = (source_strategy_id, live_wins, live_losses, prior_prob)
     risk_cfg = (settings or {}).get("trading", {}).get("risk", {}) if isinstance(settings, dict) else {}
     if not isinstance(risk_cfg, dict):
         risk_cfg = {}
 
+    floor = Decimal(str(DEFAULT_MIN_RR_RATIO))
     base_raw = risk_cfg.get("min_rr_ratio", DEFAULT_MIN_RR_RATIO)
     base_min = to_positive_decimal(base_raw)
-    if base_min is None:
-        base_min = Decimal(str(DEFAULT_MIN_RR_RATIO))
-
-    strat = str(source_strategy_id or "").strip().lower()
-    if strat not in EV_RR_ALLOWED_STRATEGIES:
-        return base_min
-
-    overrides = risk_cfg.get("strategy_min_rr_overrides")
-    if not isinstance(overrides, dict) or strat not in overrides:
-        return base_min
-
-    scoped = to_positive_decimal(overrides.get(strat))
-    if scoped is None or scoped < MIN_SCOPED_RR_FLOOR or scoped > MAX_SCOPED_RR_CEILING:
-        return base_min
-
-    if (
-        isinstance(live_wins, bool)
-        or isinstance(live_losses, bool)
-        or not isinstance(live_wins, int)
-        or not isinstance(live_losses, int)
-        or live_wins < 0
-        or live_losses < 0
-    ):
-        return base_min
-    if (live_wins + live_losses) >= MIN_LIVE_TRADES_FOR_DECAY:
-        eff_prior = prior_prob if prior_prob is not None else Decimal("0.50")
-        posterior = compute_bayesian_live_win_prob(
-            eff_prior,
-            live_wins=live_wins,
-            live_losses=live_losses,
-        )
-        if posterior < MIN_CALIBRATED_WIN_PROB:
-            return base_min
-
-    return scoped
+    if base_min is None or base_min < floor:
+        return floor
+    return base_min
 
 
 def resolve_effective_min_rr_float(
@@ -221,7 +191,7 @@ def validate_ev_positive_rr(
 ) -> tuple[bool, str]:
     """Fail-closed validation of strategy-scoped EV-positive R:R contract with Bayesian live decay."""
     strat = str(source_strategy_id or "").strip().lower()
-    if strat not in EV_RR_ALLOWED_STRATEGIES:
+    if strat != MACRO_COUNCIL_STRATEGY_ID:
         return False, f"strategy '{strat or 'unknown'}' is not eligible for EV-positive R:R override"
 
     entry = to_positive_decimal(entry_price)

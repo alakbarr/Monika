@@ -406,9 +406,9 @@ def _apply_v5_to_v6(cfg: dict[str, Any]) -> dict[str, Any]:
 
     # Fail-closed paper_trading preservation
     pt_sec = settings.get("paper_trading")
-    if not isinstance(pt_sec, dict):
+    if pt_sec is None:
         settings["paper_trading"] = {"enabled": True}
-    elif "enabled" not in pt_sec:
+    elif isinstance(pt_sec, dict) and "enabled" not in pt_sec:
         pt_sec["enabled"] = True
 
     settings["_config_version"] = 6

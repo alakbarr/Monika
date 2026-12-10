@@ -1393,7 +1393,7 @@
   - `to_non_negative_decimal(value: Any) -> Decimal | None`: Parse a finite non-negative Decimal; fail closed on bool/NaN/<0.
   - `compute_bayesian_live_win_prob(prior_prob: Any) -> Decimal`: Compute Beta-Binomial posterior win probability using pure Decimal arithmetic; fail closed on invalid args.
   - `lookup_server_win_prob(asset_class: str | None, archetype_id: str | None) -> Decimal | None`: Return server-derived calibrated win probability for ``(asset_class, archetype_id)``.
-  - `resolve_effective_min_rr(settings: dict[str, Any] | None) -> Decimal`: Resolve effective minimum R:R ratio as Decimal (reverts to global 1.50 on Bayesian live EV decay).
+  - `resolve_effective_min_rr(settings: dict[str, Any] | None) -> Decimal`: Resolve effective minimum R:R ratio as Decimal (Zero-Exception >= 1.50 across every strategy).
   - `resolve_effective_min_rr_float(settings: dict[str, Any] | None) -> float`: Float convenience wrapper around :func:`resolve_effective_min_rr`.
   - `validate_spread_to_tp_ratio() -> tuple[bool, str]`: Fail-closed check enforcing ``spread_cost / tp_distance <= max_ratio``.
   - `validate_ev_positive_rr() -> tuple[bool, str]`: Fail-closed validation of strategy-scoped EV-positive R:R contract with Bayesian live decay.
