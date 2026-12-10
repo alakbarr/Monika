@@ -25,8 +25,8 @@ def test_build_risk_contract_defaults():
     assert contract.min_rr_ratio == 1.5
     assert contract.min_sl_atr_multiplier == 1.0
     assert contract.max_sl_adr_pct == 0.75
-    assert contract.target_tp_min_adr_pct == 0.50
-    assert contract.target_tp_max_adr_pct == 0.80
+    assert contract.target_tp_min_adr_pct == 0.40
+    assert contract.target_tp_max_adr_pct == 0.90
 
     rendered = contract.render_prompt_contract()
     assert "CANONICAL RISK CONTRACT (EURUSD)" in rendered

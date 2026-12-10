@@ -74,8 +74,10 @@ def test_p3_ssot_prompt_parameters_and_settings_override() -> None:
     assert defaults.min_verifiable_confluence == DEFAULT_MIN_VERIFIABLE_CONFLUENCE
     assert defaults.auto_execute_min_confidence == pytest.approx(DEFAULT_AUTO_EXECUTE_MIN_CONFIDENCE)
     assert defaults.impulse_atr_threshold == pytest.approx(1.25)
-    assert defaults.discount_zone_max_pos == pytest.approx(0.35)
-    assert defaults.premium_zone_min_pos == pytest.approx(0.65)
+    assert defaults.discount_zone_max_pos == pytest.approx(0.38)
+    assert defaults.deep_discount_max_pos == pytest.approx(0.35)
+    assert defaults.premium_zone_min_pos == pytest.approx(0.62)
+    assert defaults.deep_premium_min_pos == pytest.approx(0.65)
 
     custom = PromptCompiler(
         {"trading": {"risk": {"min_rr_ratio": 2.25, "max_daily_drawdown_percent": 3.5}}}
