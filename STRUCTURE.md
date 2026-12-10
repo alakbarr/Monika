@@ -1768,6 +1768,8 @@ Monika/
 │       │   ├── brokers/
 │       │   │   ├── ea_bridge/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _ea_compiler_and_restart.py
+│       │   │   │   ├── _mt5_probe.py
 │       │   │   │   ├── AIAgent_EA.ex5
 │       │   │   │   ├── AIAgent_EA.mq5
 │       │   │   │   ├── ea_installer.py
@@ -3972,6 +3974,7 @@ Monika/
 │   │   │   │   └── test_oauth_store.py
 │   │   │   ├── brokers/
 │   │   │   │   ├── ea_bridge/
+│   │   │   │   │   ├── test_ea_compile_sync_restart.py
 │   │   │   │   │   └── test_ea_installer.py
 │   │   │   │   ├── mt5/
 │   │   │   │   │   ├── test_equity_cfd_and_mt5_fixes.py
@@ -4489,6 +4492,7 @@ Monika/
 │   │   ├── database_architecture_modernization.md
 │   │   ├── decision_intent_routing_and_pg_savepoint.md
 │   │   ├── decision_model_holistic_optimization.md
+│   │   ├── ea_auto_compile_sync_and_restart.md
 │   │   ├── edge_optimization_and_fortress_parity.md
 │   │   ├── gemini_decision_and_cloud_antigravity.md
 │   │   ├── gemini_decision_qps_burst_hardening.md
@@ -4626,4 +4630,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 467 | **Total Tracked Files**: 4128
+**Total Tracked Directories**: 467 | **Total Tracked Files**: 4132

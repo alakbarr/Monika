@@ -16171,6 +16171,24 @@
 
 ### Folder: `src/monika/infrastructure/brokers/ea_bridge` <a id="folder-srcmonikainfrastructurebrokerseabridge"></a>
 
+#### `_ea_compiler_and_restart.py` - *Headless MQL5 compilation, text decoding, and exposure-guarded MT5 restart helpers.*
+- **Path**: [`src/monika/infrastructure/brokers/ea_bridge/_ea_compiler_and_restart.py`](src/monika/infrastructure/brokers/ea_bridge/_ea_compiler_and_restart.py)
+- **Top-Level Functions**:
+  - `decode_mql5_text_file(path: Path) -> str`: Decode UTF-16LE/BE BOM, NUL-padded UTF-16LE, or UTF-8 MetaQuotes files without mojibake.
+  - `compute_file_sha256(path: Path) -> str`: Compute lowercase hexadecimal SHA-256 digest of a file.
+  - `find_default_ea_source(override: Optional[Path]) -> Optional[Path]`: Locate canonical `AIAgent_EA.mq5` source file cleanly across dev and packaged roots.
+  - `find_metaeditor_binary() -> Optional[Path]`: Locate `MetaEditor64.exe` / `metaeditor64.exe` from MT5 path, terminal origins, or defaults.
+  - `compile_mql5_source() -> EaCompileResultDTO`: Compile MQL5 `.mq5` -> `.ex5` with fail-closed zero-error verification and backup restoration.
+  - `find_running_terminal_processes(terminal_exe: Path) -> tuple[list[Any], list[str], str, Optional[str]]`: Find running `terminal64.exe`/`terminal.exe` processes matching `terminal_exe`, preserving args.
+  - `probe_terminal_exposure_isolated(terminal_exe: Path) -> dict[str, Any]`: Probe target terminal exposure & account state inside an isolated child process.
+  - `restart_mt5_terminal_safely() -> tuple[bool, str, bool, bool]`: Safely restart running MT5 terminal after EA update and verify re-auth + fresh heartbeat.
+
+#### `_mt5_probe.py` - *Isolated subprocess MetaTrader 5 terminal exposure & authorization probe.*
+- **Path**: [`src/monika/infrastructure/brokers/ea_bridge/_mt5_probe.py`](src/monika/infrastructure/brokers/ea_bridge/_mt5_probe.py)
+- **Top-Level Functions**:
+  - `probe_terminal_state() -> dict[str, Any]`: Connect to a specific `terminal64.exe` path, query open exposure, and shut down IPC.
+  - `main(argv: Optional[list[str]]) -> int`
+
 #### `ea_installer.py` - *Zero-guess MT5 terminal discovery (`origin.txt` UTF-16 BOM) and atomic EA installer.*
 - **Path**: [`src/monika/infrastructure/brokers/ea_bridge/ea_installer.py`](src/monika/infrastructure/brokers/ea_bridge/ea_installer.py)
 - **Classes**:
