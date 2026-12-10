@@ -34,6 +34,7 @@ dist/
 build/
 *.egg-info/
 *.ex5
+!src/monika/infrastructure/brokers/ea_bridge/AIAgent_EA.ex5
 
 # Node / Frontend
 node_modules/

@@ -178,7 +178,12 @@ async def test_order_reconciler_foreign_node_detected_fail_closed_and_manual_saf
         )
         assert stats_pos["foreign_node_detected"] == 1
         assert stats_pos["delta_classification"][ReconciliationDeltaType.FOREIGN_NODE_DETECTED.value] == 1
-        assert all(row["broker_ticket"] != 9001 for row in stub_store.adopted)
+        adopted_tickets = {row["broker_ticket"] for row in stub_store.adopted}
+        assert 9001 not in adopted_tickets
+        assert 9002 not in adopted_tickets  # manual trade (magic=0) must never be adopted
+        assert 9003 not in adopted_tickets  # foreign EA (magic=777) must never be adopted
+        assert 9005 not in adopted_tickets  # malformed magic must never be adopted
+        assert 9004 in adopted_tickets  # same local node recovery trade IS adopted safely
         assert reconciler._foreign_node_halted is True
         assert len(reconcile_calls) == 1
         assert len(stub_store.activity_logs) == 1

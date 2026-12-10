@@ -230,6 +230,27 @@ def get_monika_env_file() -> Path:
     return (get_base_dir() / ".env").resolve()
 
 
+def load_monika_dotenv(
+    *,
+    override: bool = False,
+    fallback_paths: tuple[Union[str, os.PathLike[str]], ...] = (),
+) -> bool:
+    """Load `.env` isolated to `MONIKA_HOME` when packaged/isolated, else CWD + fallbacks."""
+    import dotenv
+
+    if _is_isolated_runtime():
+        env_path = get_monika_env_file()
+        if env_path.is_file():
+            return bool(dotenv.load_dotenv(dotenv_path=env_path, override=override))
+        return False
+
+    loaded = bool(dotenv.load_dotenv(override=override))
+    for path_item in fallback_paths:
+        if dotenv.load_dotenv(path_item, override=override):
+            loaded = True
+    return loaded
+
+
 def get_tier_marker_path() -> Path:
     """Return canonical .monika_tier marker file anchored to MONIKA_HOME / BASE_DIR."""
     return (get_base_dir() / ".monika_tier").resolve()

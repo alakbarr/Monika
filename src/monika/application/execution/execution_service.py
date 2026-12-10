@@ -85,8 +85,26 @@ class ExecutionService(
         self.settings = settings
         gateway = _bootstrap.resolve_port("broker_gateway_port", BrokerGatewayPort, broker_gateway)
         self._broker_gateway = gateway
+        self.dry_run = resolve_paper_trading_enabled(self.settings, dry_run=dry_run)
+        self._execution_lock = asyncio.Lock()
+
+        chosen_adapter = broker_adapter
+        if chosen_adapter is None:
+            adapter_key = resolve_execution_adapter_type(
+                self.settings if isinstance(self.settings, dict) else {}, default=""
+            )
+            chosen_adapter = (
+                BrokerAdapterRegistry.get(adapter_key)
+                if adapter_key and adapter_key not in ("live", "mt5", "mt5_live")
+                else None
+            )
+
         if mt5_client is not None:
             self.mt5 = mt5_client
+        elif chosen_adapter is not None and not gateway.is_live_terminal_broker(chosen_adapter):
+            # Non-terminal adapters (SimulatedBrokerAdapter, RemoteMT5GatewayAdapter, etc.) must not
+            # spawn a local MetaTrader5 terminal worker during sizing or kill-switch handling.
+            self.mt5 = getattr(chosen_adapter, "mt5_client", None) or chosen_adapter
         else:
             self.mt5 = gateway.create_terminal_client(self.settings)
         self.mt5_client = self.mt5  # Parity attribute alias
@@ -99,29 +117,16 @@ class ExecutionService(
             risk_gate if risk_gate is not None else resolve_shared_risk_gate(settings=settings, mt5_client=self.mt5)
         )
         self.risk_gate = self.gate  # Backward-compatible alias
-        self.dry_run = resolve_paper_trading_enabled(self.settings, dry_run=dry_run)
-        self._execution_lock = asyncio.Lock()
 
-        if broker_adapter is not None:
-            self.broker_adapter = broker_adapter
+        if chosen_adapter is not None:
+            self.broker_adapter = chosen_adapter
         else:
-            adapter_key = resolve_execution_adapter_type(
-                self.settings if isinstance(self.settings, dict) else {}, default=""
+            self.broker_adapter = gateway.create_live_broker(
+                self.mt5,
+                settings=self.settings,
+                dry_run=self.dry_run,
+                service=self,
             )
-            registered_adapter = (
-                BrokerAdapterRegistry.get(adapter_key)
-                if adapter_key and adapter_key not in ("live", "mt5", "mt5_live")
-                else None
-            )
-            if registered_adapter is not None:
-                self.broker_adapter = registered_adapter
-            else:
-                self.broker_adapter = gateway.create_live_broker(
-                    self.mt5,
-                    settings=self.settings,
-                    dry_run=self.dry_run,
-                    service=self,
-                )
 
         from monika.application.benchmark.trade_trajectory_logger import TradeTrajectoryLogger
         from monika.application.execution.effect_gate import EffectGate

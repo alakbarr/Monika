@@ -1,0 +1,622 @@
+name: Release Native Apps ($0 Pipeline)
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag or SemVer (e.g. v1.0.0; defaults to tauri.conf.json version on dispatch)'
+        required: false
+        default: ''
+      pg_version:
+        description: 'EDB Portable PostgreSQL 16 version-build string'
+        required: false
+        default: '16.8-1'
+      pgvector_ref:
+        description: 'Git tag/ref of pgvector compiled against PG16 headers'
+        required: false
+        default: 'v0.8.6'
+      publish_release:
+        description: 'Publish assets to GitHub Releases on manual dispatch'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-native-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  windows-native-build:
+    name: Windows NSIS Installers (Full + Remote) & Optional SignPath OSS
+    runs-on: windows-latest
+    timeout-minutes: 45
+    outputs:
+      release_version: ${{ steps.meta.outputs.release_version }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      has_updater_sig: ${{ steps.build_full.outputs.has_updater_sig }}
+      signpath_submitted: ${{ steps.signpath_flag.outputs.submitted }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Resolve Release Version & Tag (Fail-Closed SemVer)
+        id: meta
+        shell: pwsh
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $rawInput = "$($env:INPUT_RELEASE_TAG)".Trim()
+          $conf = Get-Content "apps/monika-native/src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json
+          if ($rawInput) {
+            $tag = $rawInput
+          } elseif ($env:REF_TYPE -eq "tag") {
+            $tag = $env:REF_NAME
+          } else {
+            $tag = "v$($conf.version)"
+          }
+          $ver = $tag.TrimStart('v')
+          if ($ver -notmatch '^\d+\.\d+\.\d+([-.][0-9A-Za-z.]+)?$') {
+            throw "Invalid SemVer release version resolved from '$tag'"
+          }
+          "release_tag=$tag" >> $env:GITHUB_OUTPUT
+          "release_version=$ver" >> $env:GITHUB_OUTPUT
+
+      - name: Set up Node.js 24 & Build Frontend Bundle
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build Production Frontend Dist
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Set up Rust Toolchain (Stable + Windows MSVC)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo Crates & Targets
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src/monika/core/native/monika_core_rs/target
+            apps/monika-native/src-tauri/target
+          key: ${{ runner.os }}-native-cargo-${{ hashFiles('src/monika/core/native/monika_core_rs/Cargo.lock', 'apps/monika-native/src-tauri/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-native-cargo-
+
+      - name: Verify & Build Native Rust Kernel (monika_core_rs.dll)
+        working-directory: src/monika/core/native/monika_core_rs
+        run: |
+          cargo test --verbose
+          cargo build --release
+          Copy-Item "target/release/monika_core_rs.dll" "../monika_core_rs.dll" -Force
+
+      - name: Run Tauri Rust Unit Tests
+        working-directory: apps/monika-native/src-tauri
+        run: |
+          cargo test --verbose
+
+      - name: Set up Host Python 3.14 for Bundle Tooling
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: Download & SHA-256 Verify Astral python-build-standalone 3.14
+        id: py_dist
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $stage = Join-Path $env:RUNNER_TEMP "monika-dl"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+
+          $meta = Invoke-RestMethod -Uri "https://raw.githubusercontent.com/astral-sh/python-build-standalone/latest-release/latest-release.json"
+          $relTag = $meta.tag
+          $releaseInfo = Invoke-RestMethod -Uri "https://api.github.com/repos/astral-sh/python-build-standalone/releases/tags/$relTag"
+          $asset = $releaseInfo.assets | Where-Object {
+            $_.name -match '^cpython-3\.14\.\d+\+\d+-x86_64-pc-windows-msvc-install_only_stripped\.tar\.gz$'
+          } | Select-Object -First 1
+          if (-not $asset) {
+            throw "Could not resolve Astral CPython 3.14 Windows install_only_stripped asset in release $relTag"
+          }
+          $shaAsset = $releaseInfo.assets | Where-Object { $_.name -eq "$($asset.name).sha256" } | Select-Object -First 1
+          if (-not $shaAsset) {
+            throw "Missing official .sha256 sidecar for $($asset.name)"
+          }
+
+          $pyArchive = Join-Path $stage $asset.name
+          $pyShaFile = Join-Path $stage $shaAsset.name
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $pyArchive
+          Invoke-WebRequest -Uri $shaAsset.browser_download_url -OutFile $pyShaFile
+          $expectedSha = ((Get-Content $pyShaFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          if ($expectedSha.Length -ne 64) {
+            throw "Malformed Astral SHA-256 digest: '$expectedSha'"
+          }
+          "python_archive=$pyArchive" >> $env:GITHUB_OUTPUT
+          "python_sha256=$expectedSha" >> $env:GITHUB_OUTPUT
+
+      - name: Download EDB Portable PostgreSQL 16 & Official VC_redist.x64
+        id: pg_vc
+        shell: pwsh
+        env:
+          INPUT_PG_VERSION: ${{ inputs.pg_version }}
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $stage = Join-Path $env:RUNNER_TEMP "monika-dl"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+
+          $pgVer = if ($env:INPUT_PG_VERSION) { $env:INPUT_PG_VERSION.Trim() } else { "16.8-1" }
+          if ($pgVer -notmatch '^[0-9]+(\.[0-9]+)+-[0-9]+$') {
+            throw "Invalid pg_version format: '$pgVer'"
+          }
+          $pgZip = Join-Path $stage "postgresql-$pgVer-windows-x64-binaries.zip"
+          $pgUrl = "https://get.enterprisedb.com/postgresql/postgresql-$pgVer-windows-x64-binaries.zip"
+          Invoke-WebRequest -Uri $pgUrl -OutFile $pgZip
+
+          $pgSha = ""
+          try {
+            $shaRaw = (Invoke-WebRequest -Uri "$pgUrl.sha256" -UseBasicParsing).Content
+            $cand = ($shaRaw.Trim() -split '\s+')[0].ToLowerInvariant()
+            if ($cand -match '^[0-9a-f]{64}$') {
+              $pgSha = $cand
+              $actual = (Get-FileHash -Path $pgZip -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($actual -ne $pgSha) {
+                throw "EDB PostgreSQL SHA-256 mismatch: expected=$pgSha actual=$actual"
+              }
+            }
+          } catch {
+            Write-Warning "EDB .sha256 sidecar unavailable for $pgVer; continuing with TLS-verified download."
+          }
+
+          $vcExe = Join-Path $stage "VC_redist.x64.exe"
+          Invoke-WebRequest -Uri "https://aka.ms/vs/17/release/vc_redist.x64.exe" -OutFile $vcExe
+
+          $pgCompileRoot = Join-Path $env:RUNNER_TEMP "pg16-compile"
+          if (Test-Path $pgCompileRoot) { Remove-Item -Recurse -Force $pgCompileRoot }
+          Expand-Archive -Path $pgZip -DestinationPath $pgCompileRoot -Force
+          $pgRoot = Join-Path $pgCompileRoot "pgsql"
+          if (-not (Test-Path (Join-Path $pgRoot "include\server\postgres.h"))) {
+            throw "Extracted PostgreSQL 16 archive missing include\server\postgres.h at $pgRoot"
+          }
+
+          "pg_archive=$pgZip" >> $env:GITHUB_OUTPUT
+          "pg_sha256=$pgSha" >> $env:GITHUB_OUTPUT
+          "pg_root=$pgRoot" >> $env:GITHUB_OUTPUT
+          "vcredist_path=$vcExe" >> $env:GITHUB_OUTPUT
+
+      - name: Initialize MSVC x64 Developer Environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Compile pgvector (MSVC Makefile.win) Against PG16 Headers
+        id: pgvector_build
+        shell: cmd
+        env:
+          PGVECTOR_REF: ${{ inputs.pgvector_ref }}
+        run: |
+          if "%PGVECTOR_REF%"=="" set "PGVECTOR_REF=v0.8.6"
+          set "PGROOT=${{ steps.pg_vc.outputs.pg_root }}"
+          set "PV_SRC=%RUNNER_TEMP%\pgvector-src"
+          set "PV_OUT=%RUNNER_TEMP%\pgvector-staged"
+          if exist "%PV_SRC%" rmdir /s /q "%PV_SRC%"
+          if exist "%PV_OUT%" rmdir /s /q "%PV_OUT%"
+          git clone --depth 1 --branch "%PGVECTOR_REF%" https://github.com/pgvector/pgvector.git "%PV_SRC%"
+          if errorlevel 1 exit /b 1
+          cd /d "%PV_SRC%"
+          nmake /NOLOGO /F Makefile.win
+          if errorlevel 1 exit /b 1
+          nmake /NOLOGO /F Makefile.win install
+          if errorlevel 1 exit /b 1
+          mkdir "%PV_OUT%\lib" "%PV_OUT%\share\extension"
+          copy /Y "%PGROOT%\lib\vector.dll" "%PV_OUT%\lib\vector.dll"
+          if errorlevel 1 exit /b 1
+          copy /Y "%PGROOT%\share\extension\vector.control" "%PV_OUT%\share\extension\vector.control"
+          if errorlevel 1 exit /b 1
+          copy /Y "%PGROOT%\share\extension\vector--*.sql" "%PV_OUT%\share\extension\"
+          if errorlevel 1 exit /b 1
+          echo pgvector_dir=%PV_OUT%>> "%GITHUB_OUTPUT%"
+
+      - name: Install Tauri CLI v2
+        uses: taiki-e/install-action@cargo-tauri
+
+      - name: Stage & Verify Lean Full Runtime Bundle + Build Monika-Setup.exe
+        id: build_full
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+        run: |
+          $ver = "${{ steps.meta.outputs.release_version }}"
+          $bundleCfg = "apps/monika-native/src-tauri/tauri.bundle.full.json"
+          $pgArgs = @()
+          if ("${{ steps.pg_vc.outputs.pg_sha256 }}") {
+            $pgArgs = @("--pg-sha256", "${{ steps.pg_vc.outputs.pg_sha256 }}")
+          }
+
+          python installer/windows/build_runtime_bundle.py `
+            --mode full `
+            --output-dir apps/monika-native/src-tauri/runtime `
+            --python-archive "${{ steps.py_dist.outputs.python_archive }}" `
+            --python-sha256 "${{ steps.py_dist.outputs.python_sha256 }}" `
+            --pg-archive "${{ steps.pg_vc.outputs.pg_archive }}" `
+            @pgArgs `
+            --pgvector-dir "${{ steps.pgvector_build.outputs.pgvector_dir }}" `
+            --vcredist-path "${{ steps.pg_vc.outputs.vcredist_path }}" `
+            --rust-dll-path src/monika/core/native/monika_core_rs.dll `
+            --ea-binary-path src/monika/infrastructure/brokers/ea_bridge/AIAgent_EA.ex5 `
+            --size-budget-mb 1500 `
+            --write-tauri-config $bundleCfg
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          python installer/windows/build_runtime_bundle.py `
+            --output-dir apps/monika-native/src-tauri/runtime `
+            --verify-only
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $overlayObj = @{
+            version = $ver
+            bundle = @{
+              resources = @("runtime/**/*")
+              createUpdaterArtifacts = $false
+            }
+          }
+          $pubKey = "$($env:TAURI_UPDATER_PUBKEY)".Trim()
+          $hasUpdater = (-not [string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) -and (-not [string]::IsNullOrWhiteSpace($pubKey))
+          if ($hasUpdater) {
+            $overlayObj.bundle.createUpdaterArtifacts = $true
+            $overlayObj.plugins = @{
+              updater = @{
+                endpoints = @("https://github.com/${{ github.repository }}/releases/latest/download/latest.json")
+                pubkey = $pubKey
+              }
+            }
+          }
+          $fullOverlay = "apps/monika-native/src-tauri/tauri.release.full.json"
+          $overlayObj | ConvertTo-Json -Depth 6 | Set-Content -Path $fullOverlay -Encoding UTF8
+
+          $nsisDir = "apps/monika-native/src-tauri/target/release/bundle/nsis"
+          if (Test-Path $nsisDir) { Remove-Item -Recurse -Force $nsisDir }
+
+          cargo tauri build --manifest-path apps/monika-native/src-tauri/Cargo.toml --bundles nsis --config $fullOverlay
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $setupFiles = @(Get-ChildItem -Path $nsisDir -Filter "*-setup.exe")
+          if ($setupFiles.Count -ne 1) {
+            throw "Expected exactly 1 NSIS setup binary in $nsisDir, found $($setupFiles.Count)"
+          }
+
+          $outDir = Join-Path $env:RUNNER_TEMP "release-assets/windows"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $destExe = Join-Path $outDir "Monika-Setup.exe"
+          Copy-Item -Path $setupFiles[0].FullName -Destination $destExe -Force
+
+          $sigFound = "false"
+          $sigPath = "$($setupFiles[0].FullName).sig"
+          if ($hasUpdater -and (Test-Path $sigPath)) {
+            Copy-Item -Path $sigPath -Destination "$destExe.sig" -Force
+            $sigFound = "true"
+          }
+          "has_updater_sig=$sigFound" >> $env:GITHUB_OUTPUT
+
+      - name: Stage Remote-Only Config & Build Monika-Remote-Setup.exe
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.meta.outputs.release_version }}"
+          $remoteCfg = "apps/monika-native/src-tauri/tauri.bundle.remote.json"
+          python installer/windows/build_runtime_bundle.py `
+            --mode remote_only `
+            --output-dir apps/monika-native/src-tauri/runtime `
+            --size-budget-mb 50 `
+            --write-tauri-config $remoteCfg
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $remoteOverlay = "apps/monika-native/src-tauri/tauri.release.remote.json"
+          @{
+            productName = "Monika Remote"
+            version = $ver
+            bundle = @{
+              resources = @()
+              createUpdaterArtifacts = $false
+            }
+          } | ConvertTo-Json -Depth 5 | Set-Content -Path $remoteOverlay -Encoding UTF8
+
+          $nsisDir = "apps/monika-native/src-tauri/target/release/bundle/nsis"
+          if (Test-Path $nsisDir) { Remove-Item -Recurse -Force $nsisDir }
+
+          cargo tauri build --manifest-path apps/monika-native/src-tauri/Cargo.toml --bundles nsis --config $remoteOverlay
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $setupFiles = @(Get-ChildItem -Path $nsisDir -Filter "*-setup.exe")
+          if ($setupFiles.Count -ne 1) {
+            throw "Expected exactly 1 remote NSIS setup binary in $nsisDir, found $($setupFiles.Count)"
+          }
+          $outDir = Join-Path $env:RUNNER_TEMP "release-assets/windows"
+          Copy-Item -Path $setupFiles[0].FullName -Destination (Join-Path $outDir "Monika-Remote-Setup.exe") -Force
+
+      - name: Upload Unsigned Windows Installers
+        id: upload_unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: monika-windows-unsigned
+          path: ${{ runner.temp }}/release-assets/windows/*
+          if-no-files-found: error
+
+      - name: Submit Free SignPath OSS Code Signing (Public Repo + Configured Secrets Only)
+        id: signpath
+        if: >-
+          github.event.repository.private == false &&
+          vars.SIGNPATH_ORGANIZATION_ID != '' &&
+          vars.SIGNPATH_PROJECT_SLUG != '' &&
+          secrets.SIGNPATH_API_TOKEN != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: windows-installer
+          github-artifact-id: ${{ steps.upload_unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: ${{ runner.temp }}/release-assets/windows-signed
+
+      - name: Record SignPath Signing Output Flag
+        id: signpath_flag
+        shell: pwsh
+        run: |
+          $signedDir = Join-Path $env:RUNNER_TEMP "release-assets/windows-signed"
+          $hasSigned = (Test-Path $signedDir) -and (@(Get-ChildItem -Path $signedDir -File).Count -gt 0)
+          "submitted=$($hasSigned.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+
+      - name: Upload Signed Windows Installers (When SignPath Active)
+        if: steps.signpath_flag.outputs.submitted == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: monika-windows-signed
+          path: ${{ runner.temp }}/release-assets/windows-signed/*
+          if-no-files-found: error
+
+  android-native-build:
+    name: Android APK & AAB Remote Companion
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24 & Build Frontend Bundle
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build Production Frontend Dist
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Set up Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK Platform 34 & NDK r27
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-34" "platform-tools" "build-tools;34.0.0" "ndk;27.2.12479018"
+          echo "NDK_HOME=${ANDROID_HOME}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Set up Rust Toolchain with Android Targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Cache Cargo & Gradle Dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.gradle/caches
+            apps/monika-native/src-tauri/target
+          key: linux-android-${{ hashFiles('apps/monika-native/src-tauri/Cargo.lock') }}
+          restore-keys: |
+            linux-android-
+
+      - name: Install Tauri CLI v2
+        uses: taiki-e/install-action@cargo-tauri
+
+      - name: Sync & Audit Hardened Android Overlay (4 Least-Privilege Permissions)
+        shell: bash
+        run: |
+          python3 installer/android/prepare_android_project.py --sync-after-init
+
+      - name: Configure Optional Android Release Signing Keystore
+        if: secrets.ANDROID_KEYSTORE_BASE64 != ''
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          KS_PATH="${RUNNER_TEMP}/monika-upload.keystore"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KS_PATH"
+          cat > apps/monika-native/src-tauri/gen/android/keystore.properties <<EOF
+          storeFile=${KS_PATH}
+          storePassword=${ANDROID_KEYSTORE_PASSWORD}
+          keyAlias=${ANDROID_KEY_ALIAS}
+          keyPassword=${ANDROID_KEY_PASSWORD}
+          EOF
+
+      - name: Build Android APK & AAB (aarch64 + armv7)
+        shell: bash
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          raw_input="${INPUT_RELEASE_TAG}"
+          if [[ -n "$raw_input" ]]; then
+            ver="${raw_input#v}"
+          elif [[ "${REF_TYPE}" == "tag" ]]; then
+            ver="${REF_NAME#v}"
+          else
+            ver="$(python3 -c 'import json; print(json.load(open("apps/monika-native/src-tauri/tauri.conf.json"))["version"])')"
+          fi
+          python3 - <<PY
+          import json
+          with open("apps/monika-native/src-tauri/tauri.release.android.json", "w", encoding="utf-8") as fh:
+              json.dump({"version": "${ver}"}, fh, indent=2)
+          PY
+
+          cargo tauri android build \
+            --manifest-path apps/monika-native/src-tauri/Cargo.toml \
+            --apk --aab \
+            --target aarch64 --target armv7 \
+            --config apps/monika-native/src-tauri/tauri.release.android.json
+
+          OUT_DIR="${RUNNER_TEMP}/release-assets/android"
+          mkdir -p "$OUT_DIR"
+          APK_SRC="$(find apps/monika-native/src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' | head -n 1)"
+          AAB_SRC="$(find apps/monika-native/src-tauri/gen/android/app/build/outputs/bundle -type f -name '*.aab' | head -n 1)"
+          test -n "$APK_SRC" && cp "$APK_SRC" "${OUT_DIR}/Monika-Remote.apk"
+          test -n "$AAB_SRC" && cp "$AAB_SRC" "${OUT_DIR}/Monika-Remote.aab"
+
+      - name: Clean Up Ephemeral Android Signing Keystore
+        if: always()
+        shell: bash
+        run: |
+          rm -f "${RUNNER_TEMP}/monika-upload.keystore" \
+                apps/monika-native/src-tauri/gen/android/keystore.properties
+
+      - name: Upload Android Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: monika-android-artifacts
+          path: ${{ runner.temp }}/release-assets/android/*
+          if-no-files-found: error
+
+  release:
+    name: Assemble SHA-256 Checksums, latest.json & GitHub Release
+    needs: [windows-native-build, android-native-build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 15
+    steps:
+      - name: Download Unsigned Windows Installers
+        if: needs.windows-native-build.outputs.signpath_submitted != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: monika-windows-unsigned
+          path: release-dist
+
+      - name: Download SignPath Signed Windows Installers
+        if: needs.windows-native-build.outputs.signpath_submitted == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: monika-windows-signed
+          path: release-dist
+
+      - name: Download Android APK & AAB Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: monika-android-artifacts
+          path: release-dist
+
+      - name: Install Tauri CLI v2 When Re-Signing Authenticode Updater Payload
+        if: needs.windows-native-build.outputs.signpath_submitted == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY != ''
+        uses: taiki-e/install-action@cargo-tauri
+
+      - name: Generate Deterministic SHA256SUMS.txt & Tauri Updater latest.json
+        id: dist
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          SIGNPATH_SUBMITTED: ${{ needs.windows-native-build.outputs.signpath_submitted }}
+          HAS_UPDATER_SIG: ${{ needs.windows-native-build.outputs.has_updater_sig }}
+          RELEASE_VER: ${{ needs.windows-native-build.outputs.release_version }}
+          RELEASE_TAG: ${{ needs.windows-native-build.outputs.release_tag }}
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd release-dist
+
+          if [[ "${SIGNPATH_SUBMITTED}" == "true" ]]; then
+            rm -f Monika-Setup.exe.sig
+            if [[ -n "${TAURI_SIGNING_PRIVATE_KEY}" ]]; then
+              cargo tauri signer sign Monika-Setup.exe
+            fi
+          fi
+
+          RELEASE_FILES=$'release-dist/Monika-Setup.exe\nrelease-dist/Monika-Remote-Setup.exe\nrelease-dist/Monika-Remote.apk\nrelease-dist/Monika-Remote.aab\nrelease-dist/SHA256SUMS.txt'
+
+          if [[ -s "Monika-Setup.exe.sig" && ( "${SIGNPATH_SUBMITTED}" == "true" || "${HAS_UPDATER_SIG}" == "true" ) ]]; then
+            python3 - <<'PY'
+          import json
+          import os
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          ver = os.environ["RELEASE_VER"]
+          tag = os.environ["RELEASE_TAG"]
+          repo = os.environ["REPO_SLUG"]
+          sig = Path("Monika-Setup.exe.sig").read_text(encoding="utf-8").strip()
+          if not sig:
+              raise SystemExit("Fail-closed: Monika-Setup.exe.sig is empty")
+          payload = {
+              "version": ver,
+              "notes": f"Monika Trading {tag} native Windows & Android release.",
+              "pub_date": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "platforms": {
+                  "windows-x86_64": {
+                      "url": f"https://github.com/{repo}/releases/download/{tag}/Monika-Setup.exe",
+                      "signature": sig,
+                  }
+              },
+          }
+          Path("latest.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+          PY
+            RELEASE_FILES+=$'\nrelease-dist/latest.json'
+          else
+            echo "Updater signature absent; skipping latest.json generation fail-closed."
+          fi
+
+          LC_ALL=C sha256sum Monika-Setup.exe Monika-Remote-Setup.exe Monika-Remote.apk Monika-Remote.aab > SHA256SUMS.txt
+          {
+            echo "release_files<<EOF"
+            printf '%s\n' "$RELEASE_FILES"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release ($0 Free Hosting)
+        if: github.event_name == 'push' || inputs.publish_release == true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.windows-native-build.outputs.release_tag }}
+          name: Monika ${{ needs.windows-native-build.outputs.release_tag }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: ${{ steps.dist.outputs.release_files }}

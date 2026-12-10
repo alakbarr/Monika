@@ -18,15 +18,14 @@ import queue
 from datetime import datetime, timezone, UTC
 from typing import Optional
 
-from dotenv import load_dotenv
-
 from monika.core.container import (
     ContainerSingletonMeta,
     clear_container_singleton,
     resolve_container_singleton,
 )
+from monika.core.paths import load_monika_dotenv
 
-load_dotenv()
+load_monika_dotenv()
 
 # ---------------------------------------------------------------------------
 # Constants

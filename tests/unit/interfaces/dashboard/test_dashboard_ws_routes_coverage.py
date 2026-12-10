@@ -841,3 +841,96 @@ async def test_ws_logs_and_pty_all_branches(monkeypatch: pytest.MonkeyPatch):
     ws_common.attach_ws_security_state(_FakeWebSocket(), fingerprint="fp-1", device_id="dev-1")
     fp_unreg, dev_unreg = ws_common.read_ws_security_state(_FakeWebSocket())
     assert fp_unreg == "" and dev_unreg is None
+
+
+async def test_ws_logs_disconnect_watcher_stops_idle_streamer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify idle /ws/logs exits promptly on websocket.disconnect, non-dict frames, or no-receive mocks."""
+    monkeypatch.setenv("DASHBOARD_API_KEY", "adm_k")
+
+    class _IdleStreamer:
+        log_path = Path("monika.log")
+
+        def __init__(self) -> None:
+            self.stopped = False
+
+        async def tail(self, poll_interval_seconds: float = 0.5):
+            while not self.stopped:
+                await asyncio.sleep(poll_interval_seconds)
+                yield "tick"
+
+        def stop(self) -> None:
+            self.stopped = True
+
+    class _AsgiReceiveWebSocket(_FakeWebSocket):
+        def __init__(self, frames: list[dict[str, str]]) -> None:
+            super().__init__(headers={"x-api-key": "adm_k"})
+            self._frames = list(frames)
+
+        async def receive(self) -> dict[str, str]:
+            await asyncio.sleep(0.01)
+            return self._frames.pop(0) if self._frames else {"type": "websocket.disconnect"}
+
+    with patch(
+        "monika.application.services.log_stream_service.LogStreamService.read_recent_lines",
+        new_callable=AsyncMock,
+        return_value={"lines": []},
+    ):
+        # 1. ASGI receive() gets a non-disconnect dict followed by websocket.disconnect while tail() is idle
+        st_idle = _IdleStreamer()
+        with patch(
+            "monika.application.services.log_stream_service.LogStreamService.create_streamer", return_value=st_idle
+        ):
+            ws_asgi = _AsgiReceiveWebSocket([{"type": "websocket.receive"}, {"type": "websocket.disconnect"}])
+            await asyncio.wait_for(logs_mod.websocket_system_logs(ws_asgi), timeout=2.0)
+        assert st_idle.stopped is True
+
+        # 2. receive_text() emits a non-dict string frame then raises WebSocketDisconnect
+        st_txt = _IdleStreamer()
+        with patch(
+            "monika.application.services.log_stream_service.LogStreamService.create_streamer", return_value=st_txt
+        ):
+            ws_txt = _FakeWebSocket(headers={"x-api-key": "adm_k"}, incoming=["ping"])
+            await asyncio.wait_for(logs_mod.websocket_system_logs(ws_txt), timeout=2.0)
+        assert st_txt.stopped is True
+
+        # 3. Minimal mock without receive or receive_text falls back directly to _pump_logs()
+        class _QuickEndStreamer:
+            log_path = Path("monika.log")
+
+            def __init__(self) -> None:
+                self.stopped = False
+
+            async def tail(self, poll_interval_seconds: float = 0.5):
+                yield "only line"
+
+            def stop(self) -> None:
+                self.stopped = True
+
+        st_min = _QuickEndStreamer()
+        ws_no_rx = _FakeWebSocket(headers={"x-api-key": "adm_k"})
+        monkeypatch.setattr(ws_no_rx, "receive_text", None)
+        with patch(
+            "monika.application.services.log_stream_service.LogStreamService.create_streamer", return_value=st_min
+        ):
+            await logs_mod.websocket_system_logs(ws_no_rx)
+        assert st_min.stopped is True
+        assert any(m.get("line") == "only line" for m in ws_no_rx.sent_json)
+
+        # 4. Pending tail task that returns normally upon cancel covers finished_task.exception() retrieval
+        class _GracefulCancelStreamer(_IdleStreamer):
+            async def tail(self, poll_interval_seconds: float = 0.5):
+                try:
+                    await asyncio.sleep(poll_interval_seconds)
+                except asyncio.CancelledError:
+                    return
+                if self.stopped:
+                    return
+                yield "unreachable_graceful"
+
+        st_grace = _GracefulCancelStreamer()
+        with patch(
+            "monika.application.services.log_stream_service.LogStreamService.create_streamer", return_value=st_grace
+        ):
+            ws_grace = _AsgiReceiveWebSocket([{"type": "websocket.disconnect"}])
+            await asyncio.wait_for(logs_mod.websocket_system_logs(ws_grace), timeout=2.0)
+        assert st_grace.stopped is True

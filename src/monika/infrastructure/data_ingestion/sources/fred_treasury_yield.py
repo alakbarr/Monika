@@ -501,11 +501,10 @@ class FREDDataFetcher:
 async def _test():
     import os
 
-    from dotenv import load_dotenv
-
+    from monika.core.paths import load_monika_dotenv
     from monika.infrastructure.database.db import get_session, init_db
 
-    load_dotenv()
+    load_monika_dotenv()
     await init_db()
 
     from monika.core.config.settings import load_settings

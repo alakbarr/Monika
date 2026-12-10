@@ -449,11 +449,10 @@ class VIXFetcher:
 
 
 async def _test():
-    from dotenv import load_dotenv
-
+    from monika.core.paths import load_monika_dotenv
     from monika.infrastructure.database.db import get_session, init_db
 
-    load_dotenv()
+    load_monika_dotenv()
     await init_db()
 
     async with get_session() as session:

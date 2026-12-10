@@ -1762,6 +1762,7 @@ Monika/
 │       │   ├── brokers/
 │       │   │   ├── ea_bridge/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── AIAgent_EA.ex5
 │       │   │   │   ├── AIAgent_EA.mq5
 │       │   │   │   ├── ea_installer.py
 │       │   │   │   ├── heartbeat_writer.py
@@ -3573,7 +3574,8 @@ Monika/
 │   │   │   │   │   ├── test_self_healing_executor.py
 │   │   │   │   │   ├── test_service_base.py
 │   │   │   │   │   └── test_tranche_execution.py
-│   │   │   │   └── test_execution_100pct_coverage.py
+│   │   │   │   ├── test_execution_100pct_coverage.py
+│   │   │   │   └── test_execution_service_adapter_wiring.py
 │   │   │   ├── governance/
 │   │   │   │   └── test_run_manifest_full_coverage.py
 │   │   │   ├── graph/
@@ -4253,7 +4255,8 @@ Monika/
 │   │   │   └── test_data_integrity_infra_remediation.py
 │   │   ├── installer/
 │   │   │   ├── test_build_runtime_bundle.py
-│   │   │   └── test_prepare_android_project.py
+│   │   │   ├── test_prepare_android_project.py
+│   │   │   └── test_release_native_workflow.py
 │   │   ├── interfaces/
 │   │   │   ├── cli/
 │   │   │   │   ├── test_analysis_tree.py
@@ -4608,4 +4611,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 467 | **Total Tracked Files**: 4110
+**Total Tracked Directories**: 467 | **Total Tracked Files**: 4113

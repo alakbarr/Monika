@@ -267,6 +267,7 @@
   - `get_runtime_playbooks_dir() -> Path`: Return dynamic runtime playbooks directory inside runtime skills.
   - `get_runtime_models_dir() -> Path`: Return dynamic runtime models directory inside DATA_DIR (respecting MONIKA_RUNTIME_DATA_DIR).
   - `get_monika_env_file() -> Path`: Return canonical active .env path anchored to MONIKA_HOME / BASE_DIR.
+  - `load_monika_dotenv() -> bool`: Load `.env` isolated to `MONIKA_HOME` when packaged/isolated, else CWD + fallbacks.
   - `get_tier_marker_path() -> Path`: Return canonical .monika_tier marker file anchored to MONIKA_HOME / BASE_DIR.
   - `get_alembic_migrations_dir() -> Path`: Return packaged Alembic migrations directory inside PACKAGE_ROOT.
   - `get_quarantine_dir() -> Path`: Return runtime strategy quarantine directory inside active data directory.

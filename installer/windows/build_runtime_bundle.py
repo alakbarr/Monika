@@ -477,7 +477,7 @@ def _install_lean_python_deps(
     wheelhouse_dir: Optional[Path],
 ) -> None:
     req_file = repo_root / "requirements.txt"
-    cmd: list[str] = [
+    base_cmd: list[str] = [
         str(python_exe),
         "-m",
         "pip",
@@ -487,13 +487,18 @@ def _install_lean_python_deps(
         str(site_packages_dir),
     ]
     if wheelhouse_dir is not None:
-        cmd.extend(["--no-index", "--find-links", str(wheelhouse_dir)])
-    cmd.extend(["-r", str(req_file), str(repo_root), "--no-deps"])
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if proc.returncode != 0:
-        raise BundleBuildError(
-            f"pip install into runtime failed (exit={proc.returncode}): {proc.stderr or proc.stdout}"
-        )
+        base_cmd.extend(["--no-index", "--find-links", str(wheelhouse_dir)])
+
+    install_steps = (
+        ("requirements", [*base_cmd, "-r", str(req_file)]),
+        ("monika package", [*base_cmd, "--no-deps", str(repo_root)]),
+    )
+    for label, cmd in install_steps:
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if proc.returncode != 0:
+            raise BundleBuildError(
+                f"pip install into runtime failed during {label} (exit={proc.returncode}): {proc.stderr or proc.stdout}"
+            )
 
 
 def _resolve_python_layout(python_dir: Path, archive: Path, expected_sha256: Optional[str]) -> tuple[Path, Path]:

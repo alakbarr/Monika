@@ -335,7 +335,10 @@ def test_stage_postgres_vcredist_manifest_and_full_bundle_build(
         skip_pip_install=False,
     )
     assert trial_res["manifest"]["bundle_mode"] == "trial"
-    assert pip_calls and "--find-links" in pip_calls[0]
+    assert len(pip_calls) == 2
+    assert "--find-links" in pip_calls[0]
+    assert "-r" in pip_calls[0] and "--no-deps" not in pip_calls[0]
+    assert "--no-deps" in pip_calls[1] and str(repo) in pip_calls[1]
     assert not (tmp_path / "bundle_trial" / "python" / "Lib" / "site-packages" / "monika" / "tests").exists()
     assert (
         tmp_path / "bundle_trial" / "python" / "Lib" / "site-packages" / "monika" / "sub" / "tests" / "keep.py"
@@ -345,9 +348,24 @@ def test_stage_postgres_vcredist_manifest_and_full_bundle_build(
         return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="wheel error")
 
     monkeypatch.setattr(subprocess, "run", _fail_pip)
-    with pytest.raises(brb.BundleBuildError, match="pip install into runtime failed"):
+    with pytest.raises(brb.BundleBuildError, match="pip install into runtime failed during requirements"):
         brb.build_runtime_bundle(
             output_dir=tmp_path / "bundle_pip_fail",
+            mode="trial",
+            repo_root=repo,
+            python_archive=py_zip,
+            skip_pip_install=False,
+        )
+
+    def _fail_second_pip(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if "--no-deps" in cmd:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="pkg install error")
+        return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", _fail_second_pip)
+    with pytest.raises(brb.BundleBuildError, match="pip install into runtime failed during monika package"):
+        brb.build_runtime_bundle(
+            output_dir=tmp_path / "bundle_pip_fail_pkg",
             mode="trial",
             repo_root=repo,
             python_archive=py_zip,

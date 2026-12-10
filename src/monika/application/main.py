@@ -34,7 +34,7 @@ if (
 
     arm_startup_watchdog(timeout_s=180.0)
 
-from dotenv import load_dotenv
+from monika.core.paths import load_monika_dotenv
 
 # ---------------------------------------------------------------------------
 # Environment Variable Security Fence (Phase 6.3)
@@ -43,9 +43,13 @@ from dotenv import load_dotenv
 FORBIDDEN_ENV_OVERRIDES = {"PATH", "PYTHONPATH", "SYSTEMROOT", "COMSPEC"}
 _initial_host_env = {k: os.environ[k] for k in FORBIDDEN_ENV_OVERRIDES if k in os.environ}
 
-load_dotenv(override=False)
-load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"), override=False)
-load_dotenv(os.path.join(os.path.dirname(__file__), ".env"), override=False)
+load_monika_dotenv(
+    override=False,
+    fallback_paths=(
+        os.path.join(os.path.dirname(__file__), "..", ".env"),
+        os.path.join(os.path.dirname(__file__), ".env"),
+    ),
+)
 
 for _fence_key, _fence_val in _initial_host_env.items():
     if os.environ.get(_fence_key) != _fence_val:

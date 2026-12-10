@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import ExitStack
 import importlib
 import json
+import os
 import runpy
 import sqlite3
 import sys
@@ -419,3 +420,36 @@ async def test_repo_alembic_and_migrations_env_non_isolated(
         patch("asyncio.run", side_effect=lambda coro, **kw: coro.close()),
     ):
         runpy.run_path(str(env_py), run_name="__main__")
+
+
+def test_load_monika_dotenv_isolates_monika_home_and_falls_back_in_dev(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _reset_monika_path_env(monkeypatch)
+    mhome = tmp_path / "isolated_dotenv_home"
+    mhome.mkdir()
+    monkeypatch.setenv("MONIKA_HOME", str(mhome))
+    monkeypatch.delenv("MONIKA_DEMO_VAR_X", raising=False)
+
+    # Absent MONIKA_HOME/.env returns False without touching repo/CWD .env
+    assert core_paths.load_monika_dotenv() is False
+    assert "MONIKA_DEMO_VAR_X" not in os.environ
+
+    # Present MONIKA_HOME/.env loads cleanly
+    (mhome / ".env").write_text("MONIKA_DEMO_VAR_X=isolated_ok\n", encoding="utf-8")
+    assert core_paths.load_monika_dotenv() is True
+    assert os.environ.get("MONIKA_DEMO_VAR_X") == "isolated_ok"
+
+    # Dev fallback mode (no MONIKA_HOME): invokes fallback_paths
+    _reset_monika_path_env(monkeypatch)
+    monkeypatch.setenv("MONIKA_PACKAGED", "0")
+    monkeypatch.delenv("MONIKA_DEV_FALLBACK_VAR", raising=False)
+    fb_env = tmp_path / "fallback.env"
+    fb_env.write_text("MONIKA_DEV_FALLBACK_VAR=dev_fb_ok\n", encoding="utf-8")
+    missing_fb = tmp_path / "missing_fb.env"
+    dev_cwd = tmp_path / "empty_dev_cwd"
+    dev_cwd.mkdir()
+    monkeypatch.chdir(dev_cwd)
+    assert core_paths.load_monika_dotenv(fallback_paths=(missing_fb, fb_env)) is True
+    assert os.environ.get("MONIKA_DEV_FALLBACK_VAR") == "dev_fb_ok"

@@ -461,6 +461,8 @@ async def reconcile_positions(
                     stats=stats,
                 )
                 continue
+            if _is_external_magic(reconciler, t_pos):
+                continue
             existing_any = await store.find_position_by_ticket(broker_ticket=t_ticket, tx=session)
 
             if existing_any is None:
@@ -504,6 +506,18 @@ async def reconcile_positions(
                 )
 
     return stats
+
+
+def _is_external_magic(reconciler: Any, item: Mapping[str, Any]) -> bool:
+    """Return True when a broker item explicitly carries a manual (`magic=0`), foreign-EA, or invalid magic."""
+    raw_magic = item.get("magic")
+    if raw_magic is None:
+        return False
+    try:
+        magic_val = int(raw_magic)
+    except TypeError, ValueError:
+        return True
+    return magic_val != int(getattr(reconciler, "expected_magic", 20250101))
 
 
 def detect_foreign_node_tag(reconciler: Any, item: Mapping[str, Any]) -> Optional[str]:

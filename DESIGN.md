@@ -1,20 +1,23 @@
 ---
 name: monika-design-system
-description: Authoritative unified design specification for the Monika Autonomous Quantitative Trading Desk across Web Dashboard (React 19 + Vite) and Terminal UI / TUI (Textual + Rich). Reference whenever editing UI components, layouts, or stylesheets.
+description: Authoritative unified design specification for the Monika Autonomous Quantitative Trading Desk across Web Dashboard (React 19 + Vite), Windows Desktop Native App (Tauri v2), Android Remote Companion (Tauri v2 Mobile), 1-Screen Windows Installer (NSIS), and Terminal UI / TUI (Textual + Rich). Reference whenever editing UI components, layouts, or stylesheets.
 ---
 
-# DESIGN.md — Monika Unified Design System Specification (v5.0)
-### Monika Swiss Precision · Unified Web & Terminal UI Architecture · Dual Mode
+# DESIGN.md — Monika Unified Design System Specification (v6.0)
+### Monika Swiss Precision · 4 Canonical Surfaces + Terminal UI · Dual Mode
 
-> "Where autonomous quantitative rigor meets optical architectural clarity — one unified visual identity across Web and Terminal, zero decorative noise, zero fail-open fallbacks, and 100% typographic and numerical truth."
+> "Where autonomous quantitative rigor meets optical architectural clarity — one unified visual identity across Web, Windows Desktop, Android Remote, 1-Screen Installer, and Terminal, zero decorative noise, zero fail-open fallbacks, and 100% typographic and numerical truth."
 
 ---
 
 ## 1. Unified Design Philosophy ("Monika Swiss Precision")
 
-Monika is a single product experienced across two first-class surfaces:
-- **Web Dashboard**: React 19 + Vite (`frontend/`)
-- **Terminal UI (TUI) & CLI**: Textual + Rich (`src/monika/interfaces/cli/`)
+Monika is a single product experienced across **4 first-class visual surfaces** alongside the headless/SSH Terminal UI:
+- **Surface 1 — Web Dashboard**: React 19 + Vite (`frontend/`) with locally bundled `@fontsource` fonts (`Plus Jakarta Sans`, `JetBrains Mono`, `Instrument Serif` — zero external CDN calls) and DI-tested `nativeBridge.ts` link/blob/clipboard containment.
+- **Surface 2 — Windows Desktop Native App**: Tauri v2 WebView2 (`apps/monika-native/`) featuring OS DPAPI Keystore auto-auth, Close-to-Tray lifecycle, `NodeSwitcher` with atomic fail-closed reset (`UNVERIFIED` + `AbortController` + `X-Monika-Target-Node-Id` `409` guard), and the 4-Step Guided Onboarding Hub + Spotlight Tour.
+- **Surface 3 — Android Native Remote Companion**: Tauri v2 Android (`apps/monika-native/src-tauri/gen/android/` + `frontend/src/components/mobile/`) implementing a Mobile-First 5-Tab Bottom Shell (`Cockpit` | `Positions` | `Chat AI` | `Risk` | `Control`), `BiometricPrompt` HITL trade approval, `onResume` >5-minute biometric re-lock, high-contrast red `Slide-to-Kill` trigger, Web PTY hidden on mobile, and concise bilingual (`ID` / `EN`, 1-1-1) microcopy.
+- **Surface 4 — 1-Screen Native Installer**: NSIS custom page (`apps/monika-native/src-tauri/nsis/hooks.nsh`) unifying package (`Trial` / `Full`) and deployment mode (`PC Lokal` / `VPS 24/7` / `Remote Saja`) onto one clean screen while keeping user trading data in `%LOCALAPPDATA%\Monika` intact on uninstall by default.
+- **Terminal UI (TUI) & CLI**: Textual + Rich (`src/monika/interfaces/cli/`) sharing identical semantic colors, glyphs, and formatting contracts.
 
 Operators switching between browser and terminal experience **one unified design family**:
 1. **Single Source of Truth (`design/tokens/monika-tokens.json`)**:
@@ -78,14 +81,14 @@ Operators switching between browser and terminal experience **one unified design
 
 ---
 
-## 3. Cross-Medium Translation Matrix (Web ↔ TUI)
+## 3. Cross-Medium Translation Matrix (Web, Desktop/Android Native & TUI)
 
-| Design Dimension | Web Dashboard (CSS / Pixels) | Terminal UI (Textual / Cells) |
-|---|---|---|
-| **Spacing Scale** | `4px` (`xs`), `8px` (`sm`), `12px` (`md`), `16px` (`lg`), `24px` (`xl`), `32px` (`2xl`) | `0 1` (`xs`/`sm`), `1 1` (`md`), `1 2` (`lg`/`xl`), `2 3` (`2xl`) |
-| **Elevation & Borders** | `surface/0..3` + `1px solid var(--token-border-default)` + `border-radius: 4px..6px` | `surface/0..3` + `border: solid <border/default>` (focused/modal: `border: heavy <accent/primary>`) |
-| **Typography** | `--font-sans` (`Plus Jakarta Sans`), `--font-mono` (`JetBrains Mono`, `tabular-nums`), `--font-editorial` (`Instrument Serif`) | Terminal monospace with hierarchy via `bold`, `dim`, UPPERCASE tracking, and right-aligned tabular numeric columns |
-| **Motion** | `150ms cubic-bezier(0.16, 1, 0.3, 1)` (`0ms` under `prefers-reduced-motion: reduce`) | Flicker-free in-place cell updates (`update_cell`) and semantic highlight stamps |
+| Design Dimension | Web & Desktop Native (CSS / Pixels) | Android Remote Shell (`mobile/`) | Terminal UI (Textual / Cells) |
+|---|---|---|---|
+| **Spacing Scale** | `4px` (`xs`), `8px` (`sm`), `12px` (`md`), `16px` (`lg`), `24px` (`xl`), `32px` (`2xl`) | Min `44px` touch targets, `56px` 5-Tab bottom nav + safe-area insets | `0 1` (`xs`/`sm`), `1 1` (`md`), `1 2` (`lg`/`xl`), `2 3` (`2xl`) |
+| **Elevation & Borders** | `surface/0..3` + `1px solid var(--token-border-default)` + `border-radius: 4px..6px` | `surface/0..2` cards, high-contrast `status/loss` `Slide-to-Kill` rail, zero hover-only controls | `surface/0..3` + `border: solid <border/default>` (focused/modal: `border: heavy <accent/primary>`) |
+| **Typography** | `--font-sans` (`Plus Jakarta Sans`), `--font-mono` (`JetBrains Mono`, `tabular-nums`), `--font-editorial` (`Instrument Serif`) — 100% bundled offline | Same bundled local fonts, `tabular-nums` on compact balance/PnL monuments, Web PTY suppressed | Terminal monospace with hierarchy via `bold`, `dim`, UPPERCASE tracking, and right-aligned tabular numeric columns |
+| **Motion & Node State** | `150ms cubic-bezier(0.16, 1, 0.3, 1)` (`0ms` under `prefers-reduced-motion: reduce`); node switch resets metrics to `UNVERIFIED` until verified | Biometric re-lock on `onResume` >5 min; explicit `UNVERIFIED` state during node/transport failover | Flicker-free in-place cell updates (`update_cell`) and semantic highlight stamps |
 
 ---
 

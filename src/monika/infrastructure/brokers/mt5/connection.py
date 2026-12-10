@@ -11,7 +11,7 @@ import os
 import time
 from typing import Any, Optional
 
-from dotenv import load_dotenv
+from monika.core.paths import load_monika_dotenv
 
 from ._ipc_protocol import is_native_mt5_c_extension
 from ._process_worker import ALLOWLISTED_WORKER_OPS, MT5ProcessWorker
@@ -27,7 +27,7 @@ from .constants import (
 )
 from .primitives import _connect, _disconnect, _get_account_info, _is_connected
 
-load_dotenv()
+load_monika_dotenv()
 
 
 class MT5ConnectionComponent(MT5ClientBase):
