@@ -122,6 +122,7 @@ class RiskConfig(SubscriptableConfig):
     max_position_holding_hours_intraday: int | None = Field(default=30, ge=1, le=720)
     min_sl_atr_multiplier_by_symbol: dict[str, float] | None = None
     max_concurrent_positions: int | None = Field(default=5, ge=1, le=50)
+    max_concurrent_positions_per_cluster: int | None = Field(default=2, ge=1, le=20)
     us_equity_max_concurrent: int | None = Field(default=12, ge=0, le=30)
     metals_max_concurrent: int | None = Field(default=2, ge=1, le=6)
     metals_risk_multiplier: float | None = Field(default=1.5, ge=0.5, le=3.0)
@@ -586,6 +587,34 @@ class TrailingStopConfig(SubscriptableConfig):
     trail_atr_multiple: float = Field(default=1.8, ge=0.0)
     timeframe: str = "H1"
     check_interval_minutes: int = Field(default=5, ge=1)
+    partial_tp_enabled: bool = True
+    partial_tp1_fraction: float = Field(default=0.60, gt=0.0, lt=1.0)
+    partial_tp1_atr_multiple: float = Field(default=1.00, gt=0.0, le=10.0)
+    partial_tp1_be_buffer_atr: float = Field(default=0.05, ge=0.0, le=2.0)
+    runner_tp2_atr_multiple: float = Field(default=2.25, gt=0.5, le=20.0)
+
+    @model_validator(mode="after")
+    def _validate_partial_tp_geometry(self) -> TrailingStopConfig:
+        if self.runner_tp2_atr_multiple <= self.partial_tp1_atr_multiple:
+            raise ValueError("runner_tp2_atr_multiple must be strictly greater than partial_tp1_atr_multiple")
+        return self
+
+
+class ScannerConfig(SubscriptableConfig):
+    enabled: bool = True
+    profile: Literal["dual_tf_core", "all_4_multitf"] = "dual_tf_core"
+    universe_mode: Literal["mt5_liquid", "watchlist_only"] = "mt5_liquid"
+    max_spread_atr_ratio: float = Field(default=0.12, gt=0.0, le=0.50)
+    triage_enabled: bool = True
+    max_llm_candidates: int = Field(default=8, ge=1, le=25)
+    min_llm_candidates: int = Field(default=1, ge=1, le=15)
+    include_equities: bool = False
+
+    @model_validator(mode="after")
+    def _validate_candidate_bounds(self) -> ScannerConfig:
+        if self.max_llm_candidates < self.min_llm_candidates:
+            raise ValueError("max_llm_candidates must be >= min_llm_candidates")
+        return self
 
 
 class TimesFMExpectancyGateConfig(SubscriptableConfig):
@@ -666,6 +695,7 @@ class TradingConfig(SubscriptableConfig):
     schedule: TradingScheduleConfig | None = None
     trigger_checker: TriggerCheckerConfig | None = None
     trailing_stop: TrailingStopConfig | None = None
+    scanner: ScannerConfig | None = None
     timesfm: TimesFMConfig | None = None
     mt5: MT5Config | None = None
     indicators: IndicatorsConfig | None = None

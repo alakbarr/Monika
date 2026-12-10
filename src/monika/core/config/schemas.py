@@ -104,6 +104,7 @@ from monika.core.config._schemas_trading import (
     TradingScheduleConfig as TradingScheduleConfig,
     TriggerCheckerConfig as TriggerCheckerConfig,
     TrailingStopConfig as TrailingStopConfig,
+    ScannerConfig as ScannerConfig,
     TimesFMExpectancyGateConfig as TimesFMExpectancyGateConfig,
     TimesFMConfig as TimesFMConfig,
     MT5Config as MT5Config,

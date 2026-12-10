@@ -45,11 +45,18 @@ _COUNCIL_METRIC_TYPES: list[str] = [
     "FED_NET_LIQUIDITY",
     "ICE_BOFA_HY_OAS",
     "HY_OAS",
+    "OIL_IV",
     "YAHOO_VIX3M",
     "YAHOO_VVIX",
+    "YAHOO_MOVE",
     "YAHOO_SPY",
     "YAHOO_TLT",
     "YAHOO_SMH",
+    "YAHOO_GOLD_FUT",
+    "YAHOO_SILVER_FUT",
+    "YAHOO_COPPER_FUT",
+    "GOLD_SILVER_RATIO",
+    "COPPER_GOLD_RATIO",
 ]
 
 

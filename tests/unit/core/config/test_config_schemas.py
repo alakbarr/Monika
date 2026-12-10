@@ -277,3 +277,36 @@ def test_news_classification_config_decision_concurrency_bounds():
 
     with pytest.raises(ValidationError):
         NewsClassificationConfig.model_validate({"decision_max_concurrency": 11})
+
+
+def test_scanner_and_partial_trailing_stop_and_cluster_risk_schemas():
+    """Verify V7 ScannerConfig, TrailingStopConfig partial-TP geometry, and RiskConfig cluster limits."""
+    from monika.core.config.schemas import ScannerConfig, TrailingStopConfig
+
+    ts_default = TrailingStopConfig.model_validate({})
+    assert ts_default.partial_tp_enabled is True
+    assert ts_default.partial_tp1_fraction == 0.60
+    assert ts_default.partial_tp1_atr_multiple == 1.00
+    assert ts_default.runner_tp2_atr_multiple == 2.25
+
+    with pytest.raises(ValidationError):
+        TrailingStopConfig.model_validate({"partial_tp1_atr_multiple": 2.5, "runner_tp2_atr_multiple": 2.0})
+
+    sc_default = ScannerConfig.model_validate({})
+    assert sc_default.profile == "dual_tf_core"
+    assert sc_default.universe_mode == "mt5_liquid"
+    assert sc_default.max_spread_atr_ratio == 0.12
+
+    sc_custom = ScannerConfig.model_validate(
+        {"profile": "all_4_multitf", "min_llm_candidates": 2, "max_llm_candidates": 12}
+    )
+    assert sc_custom.profile == "all_4_multitf"
+
+    with pytest.raises(ValidationError):
+        ScannerConfig.model_validate({"min_llm_candidates": 8, "max_llm_candidates": 4})
+
+    risk_cfg = RiskConfig.model_validate({"max_concurrent_positions_per_cluster": 3})
+    assert risk_cfg.max_concurrent_positions_per_cluster == 3
+
+    validated = validate_config({"trading": {"scanner": {"profile": "dual_tf_core"}}})
+    assert validated.trading is not None and validated.trading.scanner is not None

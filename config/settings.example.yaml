@@ -100,6 +100,7 @@ trading:
     max_daily_drawdown_percent: 4.0
     daily_drawdown_limit: 4.0
     max_concurrent_positions: 20
+    max_concurrent_positions_per_cluster: 2
     us_equity_max_concurrent: 14
     index_ibs_max_concurrent: 3
     metals_max_concurrent: 3
@@ -316,6 +317,20 @@ trading:
     trail_atr_multiple: 1.8
     timeframe: H1
     check_interval_minutes: 5
+    partial_tp_enabled: true
+    partial_tp1_fraction: 0.60
+    partial_tp1_atr_multiple: 1.00
+    partial_tp1_be_buffer_atr: 0.05
+    runner_tp2_atr_multiple: 2.25
+  scanner:
+    enabled: true
+    profile: dual_tf_core
+    universe_mode: mt5_liquid
+    max_spread_atr_ratio: 0.12
+    triage_enabled: true
+    max_llm_candidates: 8
+    min_llm_candidates: 1
+    include_equities: false
   timesfm:
     enabled: true
     mode: sidecar
@@ -623,6 +638,7 @@ data_sources:
       eurozone_real_gdp: CLVMNACSCAB1GQEA19
       ecb_total_assets: ECBASSETSW
       gold_iv: GVZCLS
+      oil_iv: OVXCLS
     update_frequency: daily
   cftc_cot:
     api_url: https://publicreporting.cftc.gov/resource
