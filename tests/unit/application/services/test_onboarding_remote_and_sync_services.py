@@ -27,8 +27,11 @@ from monika.core.security.device_tokens import get_pairing_ip_limiter
 from monika.domain.ports.device_pairing_port import OnboardingStateDTO, PairedDeviceDTO, PairingChallengeDTO
 from monika.domain.ports.node_lease_port import AccountLeaseDTO
 from monika.domain.ports.onboarding_infra_port import (
+    EaCompileResultDTO,
     EaInstallResultDTO,
+    EaSyncResultDTO,
     TerminalCandidateDTO,
+    TerminalSyncItemDTO,
     TierUpgradeResultDTO,
     TunnelStatusDTO,
 )
@@ -59,6 +62,41 @@ class _StubEaPort:
 
     def check_ea_heartbeat(self, **_kw: object) -> tuple[bool, bool]:
         return True, True
+
+    def compile_ea_if_needed(self, **_kw: object) -> EaCompileResultDTO:
+        return EaCompileResultDTO(
+            compiled=True,
+            skipped_up_to_date=False,
+            source_path="AIAgent_EA.mq5",
+            output_binary="AIAgent_EA.ex5",
+            binary_sha256="abc123",
+            editor_path="MetaEditor64.exe",
+            log="0 errors",
+            message="Compiled",
+        )
+
+    def sync_and_deploy_ea(self, **kw: object) -> EaSyncResultDTO:
+        comp = self.compile_ea_if_needed() if kw.get("compile_if_needed", True) else None
+        return EaSyncResultDTO(
+            compile_result=comp,
+            terminals=(
+                TerminalSyncItemDTO(
+                    data_dir="C:/MT5/DataA",
+                    terminal_exe="C:/Program Files/MT5/terminal64.exe",
+                    ex5_updated=True,
+                    mq5_updated=True,
+                    sha256="abc123",
+                    restarted=bool(kw.get("auto_restart", True)),
+                    restart_skipped_reason="" if kw.get("auto_restart", True) else "auto_restart_disabled",
+                    ea_heartbeat_alive=True,
+                    ea_magic_match=True,
+                    message="EA synced",
+                ),
+            ),
+            any_updated=True,
+            any_restarted=bool(kw.get("auto_restart", True)),
+            message="EA sync completed cleanly",
+        )
 
 
 class _StubTunnelPort:
@@ -867,6 +905,10 @@ async def test_services_edge_and_fail_closed_branches(
         container.register_instance("broker_ea_installer_port", _StubEaPort())
         inst_ok_nostore = await OnboardingWizardService.install_ea(terminal_data_dir="C:/MT5/D1")
         assert inst_ok_nostore["installed"] is True
+        sync_full = await OnboardingWizardService.sync_ea(common_files_dir="C:/MT5/Common")
+        assert sync_full["any_updated"] is True and sync_full["compile_result"] is not None
+        sync_nocmp = await OnboardingWizardService.sync_ea(compile_if_needed=False, auto_restart=False)
+        assert sync_nocmp["compile_result"] is None and sync_nocmp["any_restarted"] is False
 
         class _TwoTermEaPort(_StubEaPort):
             def discover_terminals(self, **_kw: object) -> tuple[TerminalCandidateDTO, ...]:

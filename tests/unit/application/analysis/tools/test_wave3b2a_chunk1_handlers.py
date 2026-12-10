@@ -511,6 +511,50 @@ async def test_execution_handlers(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
         "status"
     ] == "error"
 
+    # deploy=True delegates cleanly to BrokerEaInstallerPort.sync_and_deploy_ea
+    from monika.domain.ports.onboarding_infra_port import EaCompileResultDTO, EaSyncResultDTO
+
+    class _FakeSyncPort:
+        def discover_terminals(self, **_kw: object) -> tuple[()]:
+            return ()
+
+        def install_ea(self, **_kw: object) -> None:
+            return None
+
+        def check_ea_heartbeat(self, **_kw: object) -> tuple[bool, bool]:
+            return True, True
+
+        def compile_ea_if_needed(self, **_kw: object) -> EaCompileResultDTO:
+            return EaCompileResultDTO(True, False, str(ea_src), None, "", None, "", "ok")
+
+        def sync_and_deploy_ea(self, **_kw: object) -> EaSyncResultDTO:
+            return EaSyncResultDTO(
+                compile_result=EaCompileResultDTO(True, False, str(ea_src), None, "abc", "ed", "0 errors", "ok"),
+                terminals=(),
+                any_updated=True,
+                any_restarted=False,
+                message="synced",
+            )
+
+    monkeypatch.setattr(execution_handlers, "resolve_port", lambda *_a: _FakeSyncPort())
+    res_deploy = await execution_handlers.CompileMql5EaHandler().execute(
+        {"deploy": True, "source_path": str(ea_src)}, None
+    )
+    assert res_deploy["status"] == "success" and res_deploy["any_updated"] is True
+    monkeypatch.setattr(
+        execution_handlers,
+        "resolve_port",
+        lambda *_a: SimpleNamespace(
+            discover_terminals=lambda **_k: (),
+            install_ea=lambda **_k: None,
+            check_ea_heartbeat=lambda **_k: (True, True),
+            compile_ea_if_needed=lambda **_k: EaCompileResultDTO(False, False, "", None, "", None, "", "fail"),
+            sync_and_deploy_ea=lambda **_k: EaSyncResultDTO(None, (), False, False, "sync failed"),
+        ),
+    )
+    res_deploy_none = await execution_handlers.CompileMql5EaHandler().execute({"deploy": True}, None)
+    assert res_deploy_none["status"] == "failed"
+
     # 2. MT5 broker logs
     res_not_found = await execution_handlers.GetMt5BrokerLogsHandler().execute({"date": "20261124"}, None)
     assert res_not_found["status"] == "not_found"

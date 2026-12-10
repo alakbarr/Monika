@@ -3136,21 +3136,73 @@ async def test_service_operator_and_token_audit_repositories(
     op_repo.configure_llm_rate_limiters({})
 
     import monika.infrastructure.auth.antigravity_bridge as agy_bridge_mod
+    import monika.infrastructure.brokers.ea_bridge.ea_installer as ea_inst_mod
     import monika.infrastructure.ml.timesfm_engine as tfm_mod
+    from monika.domain.ports.onboarding_infra_port import EaSyncResultDTO
 
     monkeypatch.setattr(agy_bridge_mod, "is_antigravity_needed_in_settings", lambda s: True)
     monkeypatch.setattr(agy_bridge_mod, "ensure_antigravity_bridge_running", lambda: True)
     monkeypatch.setattr(tfm_mod, "ensure_timesfm_sidecar_running", lambda **kw: True)
-    await op_repo.ensure_runtime_sidecars({"timesfm": {"enabled": True, "mode": "sidecar"}})
+    monkeypatch.setattr(
+        ea_inst_mod.EaInstallerAdapter,
+        "sync_and_deploy_ea",
+        lambda self, **kw: EaSyncResultDTO(
+            compile_result=None,
+            terminals=(),
+            any_updated=True,
+            any_restarted=False,
+            message="updated",
+        ),
+    )
+    await op_repo.ensure_runtime_sidecars(
+        {
+            "timesfm": {"enabled": True, "mode": "sidecar"},
+            "execution": {"auto_sync_ea": True, "mt5_common_dir": str(tmp_path)},
+        }
+    )
 
     monkeypatch.setattr(agy_bridge_mod, "is_antigravity_needed_in_settings", lambda s: False)
-    await op_repo.ensure_runtime_sidecars({"timesfm": {"enabled": False, "mode": "sidecar"}})
+    monkeypatch.setattr(
+        ea_inst_mod.EaInstallerAdapter,
+        "sync_and_deploy_ea",
+        lambda self, **kw: EaSyncResultDTO(
+            compile_result=None,
+            terminals=(),
+            any_updated=False,
+            any_restarted=False,
+            message="clean",
+        ),
+    )
+    await op_repo.ensure_runtime_sidecars(
+        {
+            "timesfm": {"enabled": False, "mode": "sidecar"},
+            "execution": {"auto_sync_ea": True},
+            "mt5": "invalid_not_dict",
+        }
+    )
+    await op_repo.ensure_runtime_sidecars(
+        {
+            "timesfm": {"enabled": False, "mode": "sidecar"},
+            "execution": "invalid_not_dict",
+        }
+    )
+    await op_repo.ensure_runtime_sidecars(
+        {
+            "timesfm": {"enabled": False, "mode": "sidecar"},
+            "execution": {"auto_sync_ea": False},
+        }
+    )
 
     monkeypatch.setattr(
         agy_bridge_mod, "is_antigravity_needed_in_settings", lambda s: (_ for _ in ()).throw(RuntimeError("agy err"))
     )
     monkeypatch.setattr(
         tfm_mod, "ensure_timesfm_sidecar_running", lambda **kw: (_ for _ in ()).throw(RuntimeError("tfm err"))
+    )
+    monkeypatch.setattr(
+        ea_inst_mod.EaInstallerAdapter,
+        "sync_and_deploy_ea",
+        lambda self, **kw: (_ for _ in ()).throw(RuntimeError("ea err")),
     )
     await op_repo.ensure_runtime_sidecars({"timesfm": {"enabled": True, "mode": "sidecar"}})
 
