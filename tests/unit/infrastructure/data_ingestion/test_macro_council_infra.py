@@ -76,27 +76,111 @@ async def test_cross_asset_macro_fetcher_persists_idempotently_and_handles_edge_
             return _make_yahoo_chart([d1, d1_dup, d2, d3], [19.5, 19.8, float("nan"), 21.25])
         if "%5EVVIX" in url or "^VVIX" in url:
             return None
+        if "%5EMOVE" in url or "^MOVE" in url:
+            return _make_yahoo_chart([d1, d2], [98.5, 102.0])
         if "/TLT" in url:
             return _make_yahoo_chart([d1, d2], [0.0, -5.0])
         if "/SPY" in url:
             return _make_yahoo_chart([d1, d1_dup, d2], [510.0, 511.0, 515.5])
         if "/HYG" in url:
             return _make_yahoo_chart([], [])
+        if "GC%3DF" in url or "GC=F" in url:
+            return _make_yahoo_chart([d1, d2], [2700.0, 2750.0])
+        if "SI%3DF" in url or "SI=F" in url:
+            return _make_yahoo_chart([d1, d2], [30.0, 31.25])
+        if "HG%3DF" in url or "HG=F" in url:
+            return _make_yahoo_chart([d1, d2], [4.15, 4.25])
         return _make_yahoo_chart([d1, d2], [220.0, 225.0])
 
     fetcher = CrossAssetMacroFetcher(db_session, fetch_fn=_fake_fetch)
-    assert len(CROSS_ASSET_YAHOO_SERIES) == 6
+    assert len(CROSS_ASSET_YAHOO_SERIES) == 10
     saved = await fetcher.fetch_all(range_param="4mo")
 
     assert saved["YAHOO_VIX3M"] == 1
     assert saved["YAHOO_VVIX"] == 0
+    assert saved["YAHOO_MOVE"] == 2
     assert saved["YAHOO_TLT"] == 0
     assert saved["YAHOO_SPY"] == 2
     assert saved["YAHOO_HYG"] == 0
     assert saved["YAHOO_SMH"] == 2
+    assert saved["YAHOO_GOLD_FUT"] == 2
+    assert saved["YAHOO_SILVER_FUT"] == 2
+    assert saved["YAHOO_COPPER_FUT"] == 2
+    assert saved["GOLD_SILVER_RATIO"] == 2
+    assert saved["COPPER_GOLD_RATIO"] == 2
 
     saved_again = await fetcher.fetch_all(range_param="4mo")
     assert sum(saved_again.values()) == 0
+
+    # Incremental follow-up day tests existing_map carry-over branch in _persist_derived_ratio
+    db_session.add_all(
+        [
+            MacroLiquidityCreditMetric(
+                metric_type="YAHOO_GOLD_FUT",
+                country="US",
+                record_date=datetime(2026, 4, 4, 0, 0, tzinfo=UTC),
+                value=2790.0,
+                unit="USD",
+                regime="NORMAL",
+            ),
+            MacroLiquidityCreditMetric(
+                metric_type="YAHOO_SILVER_FUT",
+                country="US",
+                record_date=datetime(2026, 4, 4, 0, 0, tzinfo=UTC),
+                value=31.0,
+                unit="USD",
+                regime="NORMAL",
+            ),
+        ]
+    )
+    await db_session.flush()
+    inc_saved = await fetcher._persist_derived_ratio(
+        ratio_metric="GOLD_SILVER_RATIO",
+        num_metric="YAHOO_GOLD_FUT",
+        den_metric="YAHOO_SILVER_FUT",
+        scale=1.0,
+        unit="RATIO",
+    )
+    assert inc_saved == 1
+
+    gs_rows = (
+        (
+            await db_session.execute(
+                select(MacroLiquidityCreditMetric)
+                .where(MacroLiquidityCreditMetric.metric_type == "GOLD_SILVER_RATIO")
+                .order_by(MacroLiquidityCreditMetric.record_date.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(gs_rows) == 3
+    assert gs_rows[0].value == pytest.approx(90.0, abs=1e-4)
+    assert gs_rows[1].value == pytest.approx(88.0, abs=1e-4)
+    assert gs_rows[2].value == pytest.approx(90.0, abs=1e-4)
+
+    # Edge cases: empty common days & non-positive stored numerator filtered cleanly
+    db_session.add(
+        MacroLiquidityCreditMetric(
+            metric_type="YAHOO_TEST_NUM",
+            country="US",
+            record_date=datetime(2026, 4, 5, 0, 0, tzinfo=UTC),
+            value=-10.0,
+            unit="USD",
+            regime="NORMAL",
+        )
+    )
+    await db_session.flush()
+    assert (
+        await fetcher._persist_derived_ratio(
+            ratio_metric="EMPTY_RATIO",
+            num_metric="YAHOO_TEST_NUM",
+            den_metric="YAHOO_SILVER_FUT",
+            scale=1.0,
+            unit="RATIO",
+        )
+        == 0
+    )
 
     rows = (
         (
