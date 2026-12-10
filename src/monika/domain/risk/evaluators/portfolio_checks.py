@@ -75,10 +75,11 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
             return int(default if raw_v is None else raw_v)
 
         family_defaults = {
-            "mean_reversion_equity": _cfg_int("us_equity_max_concurrent", 12),
+            "mean_reversion_equity": _cfg_int("us_equity_max_concurrent", 14),
             "mean_reversion_index": _cfg_int("index_ibs_max_concurrent", 3),
             "breakout_metals": _cfg_int("metals_breakout_max_concurrent", 1),
-            "trend_metals": _cfg_int("metals_trend_max_concurrent", 1),
+            "trend_metals": _cfg_int("metals_trend_max_concurrent", _cfg_int("metals_max_concurrent", 3)),
+            "trend_crypto": _cfg_int("crypto_max_concurrent", 2),
             "ai_discretionary": _cfg_int("max_concurrent_positions", 10),
             "ai_macro_council": _cfg_int("ai_council_max_concurrent", 8),
         }
@@ -434,7 +435,18 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
             cand_risk_unit = 1.0
 
         corr_limit_val = float(getattr(host, "correlation_limit", 3) or 3)
-        has_slot_decay_eq = is_equity_cfd_symbol(symbol) and bool(risk_cfg.get("slot_decay_weights"))
+        eff_slot_c = resolve_effective_strategy_slot(source_strategy_id, decision_source)
+        has_slot_decay_eq = (is_equity_cfd_symbol(symbol) and bool(risk_cfg.get("slot_decay_weights"))) or (
+            eff_slot_c
+            in (
+                "connors_rsi2_equity",
+                "index_ibs_pullback",
+                "metals_donchian_trend",
+                "crypto_donchian_h4",
+                "equity_intraday_gap_fade",
+            )
+            and bool(risk_cfg.get("group_slot_decay_weights"))
+        )
         eff_corr_limit = (
             max(corr_limit_val, float(risk_cfg.get("max_portfolio_heat_pct", corr_limit_val)))
             if has_slot_decay_eq

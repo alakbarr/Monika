@@ -20,7 +20,9 @@ from monika.core.risk.trailing_math import (
     FIXED_HORIZON_MODE,
     R_TRAILING_MODES,
     build_macro_council_exit_override,
+    compute_equity_profit_lock_sl,
     compute_r_ratchet_stop,
+    is_equity_intraday_eod_due,
 )
 from monika.domain.execution.market_friction import (
     ASSET_FRICTION_PROFILE,
@@ -272,9 +274,11 @@ class OutcomeEvaluator:
         if eff_exit_mode is None:
             if strat_id in ("connors_rsi2_equity", "index_ibs_pullback"):
                 eff_exit_mode = "equity_sma5_d1"
+            elif strat_id == "equity_intraday_gap_fade":
+                eff_exit_mode = "equity_intraday_eod"
             elif strat_id == "asia_brk_metals":
                 eff_exit_mode = "metals_m15_be65"
-            elif strat_id in ("metals_donchian_trend", "cta_d1_trend"):
+            elif strat_id in ("metals_donchian_trend", "crypto_donchian_h4", "cta_d1_trend"):
                 eff_exit_mode = "metals_h4_ema20_trail"
             elif is_macro_council_source(strat_id, dec_src):
                 eff_exit_mode = FIXED_HORIZON_MODE
@@ -285,7 +289,7 @@ class OutcomeEvaluator:
             req_tf = timeframe.upper()
         elif eff_exit_mode == "equity_sma5_d1" or strat_id == "cta_d1_trend":
             req_tf = "D1"
-        elif eff_exit_mode in R_TRAILING_MODES:
+        elif eff_exit_mode in R_TRAILING_MODES or eff_exit_mode == "equity_intraday_eod":
             req_tf = "M15"
         elif eff_exit_mode == "metals_h4_ema20_trail":
             req_tf = "H4"
@@ -298,7 +302,7 @@ class OutcomeEvaluator:
             eff_hold_hours = 24 * 60
         elif eff_exit_mode == "metals_h4_ema20_trail":
             eff_hold_hours = 192
-        elif eff_exit_mode == "metals_m15_be65":
+        elif eff_exit_mode in ("metals_m15_be65", "equity_intraday_eod"):
             eff_hold_hours = 12
         elif eff_exit_mode == "equity_sma5_d1":
             eff_hold_hours = 24 * 14
@@ -414,17 +418,20 @@ class OutcomeEvaluator:
         open_ny_date = trade_entry_time.astimezone(ny_tz).date()
         strats_cfg = self.settings.get("trading", {}).get("edge_strategy", {}).get("strategies", {})
         default_hold_days = 7 if strat_id == "index_ibs_pullback" else 8
-        max_hold_days = int(
-            (strats_cfg.get(strat_id) or strats_cfg.get("connors_rsi2_equity") or {}).get(
-                "max_hold_trading_days", default_hold_days
-            )
+        s1_cfg = strats_cfg.get(strat_id) or strats_cfg.get("connors_rsi2_equity") or {}
+        max_hold_days = int(s1_cfg.get("max_hold_trading_days", default_hold_days))
+        profit_lock_atr_mult = (
+            float(s1_cfg.get("profit_lock_atr_mult", 2.0) or 0.0) if strat_id == "connors_rsi2_equity" else 0.0
         )
+        entry_atr_s1 = (init_sl_dist / float(s1_cfg.get("atr_sl_mult", 3.0) or 3.0)) if init_sl_dist > 0 else 0.0
         is_24_7_asset = resolve_instrument_identity(trade.symbol).is_24_7
         exempt_friday_swing = strat_id in (
             "cta_d1_trend",
             "metals_donchian_trend",
+            "crypto_donchian_h4",
             "index_ibs_pullback",
             "connors_rsi2_equity",
+            "equity_intraday_gap_fade",
         )
 
         for bar in bars:
@@ -447,82 +454,33 @@ class OutcomeEvaluator:
                         break
 
             if is_buy:
-                sl_hit = bar.low <= cur_sl
-                tp_hit = bar.high >= trade.take_profit
-                if sl_hit and tp_hit:
+                sl_hit, tp_hit = bar.low <= cur_sl, bar.high >= trade.take_profit
+                if sl_hit or tp_hit:
                     outcome = self._calculate_outcome(
                         trade,
                         bar.timestamp,
-                        cur_sl,
-                        "be_sl_hit" if cur_sl != float(trade.stop_loss) else "sl_hit",
+                        cur_sl if sl_hit else trade.take_profit,
+                        ("be_sl_hit" if cur_sl != float(trade.stop_loss) else "sl_hit") if sl_hit else "tp_hit",
                         bar=bar,
                         apply_costs=apply_costs,
                         atr_pips=atr_pips,
-                        current_sl=cur_sl,
-                    )
-                    break
-                elif sl_hit:
-                    outcome = self._calculate_outcome(
-                        trade,
-                        bar.timestamp,
-                        cur_sl,
-                        "be_sl_hit" if cur_sl != float(trade.stop_loss) else "sl_hit",
-                        bar=bar,
-                        apply_costs=apply_costs,
-                        atr_pips=atr_pips,
-                        current_sl=cur_sl,
-                    )
-                    break
-                elif tp_hit:
-                    outcome = self._calculate_outcome(
-                        trade,
-                        bar.timestamp,
-                        trade.take_profit,
-                        "tp_hit",
-                        bar=bar,
-                        apply_costs=apply_costs,
-                        atr_pips=atr_pips,
+                        current_sl=cur_sl if sl_hit else None,
                     )
                     break
             else:
                 # Posisi SELL ditutup pada harga ASK (Bid + Spread)
-                ask_high = bar.high + spread_pip
-                ask_low = bar.low + spread_pip
-                sl_hit = ask_high >= cur_sl
-                tp_hit = ask_low <= trade.take_profit
-                if sl_hit and tp_hit:
+                ask_high, ask_low = bar.high + spread_pip, bar.low + spread_pip
+                sl_hit, tp_hit = ask_high >= cur_sl, ask_low <= trade.take_profit
+                if sl_hit or tp_hit:
                     outcome = self._calculate_outcome(
                         trade,
                         bar.timestamp,
-                        cur_sl,
-                        "be_sl_hit" if cur_sl != float(trade.stop_loss) else "sl_hit",
+                        cur_sl if sl_hit else trade.take_profit,
+                        ("be_sl_hit" if cur_sl != float(trade.stop_loss) else "sl_hit") if sl_hit else "tp_hit",
                         bar=bar,
                         apply_costs=apply_costs,
                         atr_pips=atr_pips,
-                        current_sl=cur_sl,
-                    )
-                    break
-                elif sl_hit:
-                    outcome = self._calculate_outcome(
-                        trade,
-                        bar.timestamp,
-                        cur_sl,
-                        "be_sl_hit" if cur_sl != float(trade.stop_loss) else "sl_hit",
-                        bar=bar,
-                        apply_costs=apply_costs,
-                        atr_pips=atr_pips,
-                        current_sl=cur_sl,
-                    )
-                    break
-                elif tp_hit:
-                    outcome = self._calculate_outcome(
-                        trade,
-                        bar.timestamp,
-                        trade.take_profit,
-                        "tp_hit",
-                        bar=bar,
-                        apply_costs=apply_costs,
-                        atr_pips=atr_pips,
+                        current_sl=cur_sl if sl_hit else None,
                     )
                     break
 
@@ -575,11 +533,36 @@ class OutcomeEvaluator:
                         cand = ema_val + 0.5 * h4_atr
                         if cand < cur_sl and cand > b_close:
                             cur_sl = cand
+            elif eff_exit_mode == "equity_intraday_eod":
+                if is_equity_intraday_eod_due(bar_dt, trade_entry_time):
+                    outcome = self._calculate_outcome(
+                        trade,
+                        bar.timestamp,
+                        float(bar.close),
+                        "equity_intraday_eod",
+                        bar=bar,
+                        apply_costs=apply_costs,
+                        atr_pips=atr_pips,
+                    )
+                    break
             elif eff_exit_mode == "equity_sma5_d1":
                 b_close = float(bar.close)
                 eq_closes.append(b_close)
                 if bar_dt.astimezone(ny_tz).date() > open_ny_date or bar_dt > trade_entry_time:
                     eq_days_held += 1
+                if profit_lock_atr_mult > 0.0 and entry_atr_s1 > 0.0:
+                    fav_px = float(bar.high) if is_buy else float(bar.low)
+                    lock_sl = compute_equity_profit_lock_sl(
+                        direction="buy" if is_buy else "sell",
+                        entry_price=float(trade.entry_price),
+                        current_sl=cur_sl,
+                        favorable_price=fav_px,
+                        atr_value=entry_atr_s1,
+                        trigger_atr_mult=profit_lock_atr_mult,
+                        lock_atr_mult=1.0,
+                    )
+                    if lock_sl is not None:
+                        cur_sl = lock_sl
                 sma5 = (sum(eq_closes[-5:]) / 5.0) if len(eq_closes) >= 5 else None
                 eq_reason: Optional[str] = None
                 if sma5 is not None and ((is_buy and b_close > sma5) or (not is_buy and b_close < sma5)):

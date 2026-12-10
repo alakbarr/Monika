@@ -16,7 +16,7 @@ from typing import Any
 from monika.core.config.risk_defaults import DEFAULT_MIN_RR_RATIO
 
 MACRO_COUNCIL_STRATEGY_ID = "macro_regime_council"
-EV_RR_ALLOWED_STRATEGIES: frozenset[str] = frozenset({MACRO_COUNCIL_STRATEGY_ID})
+EV_RR_ALLOWED_STRATEGIES: frozenset[str] = frozenset()
 
 MIN_SCOPED_RR_FLOOR = Decimal("0.20")
 MAX_SCOPED_RR_CEILING = Decimal("10.0")

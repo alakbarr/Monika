@@ -1,19 +1,21 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import logging
 import math
-from datetime import datetime, timezone
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
 import numpy as np
 
-import monika.core.primitives.clock as clock
+from monika.application.analysis.calculators.macro_regime_grounding import evaluate_macro_intermarket_gate
 from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.connors_rsi2_equity import _bar_et_date, _wilder_rsi
 from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.application.validation.data_validator import _is_nyse_holiday
+import monika.core.primitives.clock as clock
 from monika.domain.market.instrument_identity import resolve_instrument_identity
+from monika.domain.ports.macro_data_port import get_macro_data_port
 
 logger = logging.getLogger("TradingAgent.IndexIbsPullback")
 _NY_TZ = ZoneInfo("America/New_York")
@@ -22,9 +24,10 @@ _NY_TZ = ZoneInfo("America/New_York")
 @StrategyRegistry.register
 class IndexIbsPullbackStrategy(EdgeStrategy):
     """
-    US Index D1 Internal Bar Strength (IBS <= 0.20) Pullback Strategy on US100, US500 & US30.
-    Causal rules: Close > SMA(200), down day (Close < PrevClose), IBS = (Close - Low) / (High - Low) <= 0.20,
-    evaluated at NYSE Cash Open (09:30-09:40 ET), SL = 2.0*ATR14, TP = 3.0*SL, managed via D1 SMA(5) / max 7d exit.
+    S2 US Index D1 Internal Bar Strength (IBS <= 0.20) Pullback Strategy on US100, US500 & US30.
+    Causal rules: Close > SMA(200), down day (Close < PrevClose), IBS <= 0.20, RSI(2) <= 20,
+    OpenGap <= 0.50 ATR, VIX(D-1) <= 33, evaluated at NYSE Cash Open (09:30-09:40 ET),
+    SL = 3.0*ATR14, TP = 4.5*ATR14 (tp_rr_mult=1.50), managed via D1 SMA(5) / max 7 trading days exit.
     """
 
     strategy_id: str = "index_ibs_pullback"
@@ -37,8 +40,8 @@ class IndexIbsPullbackStrategy(EdgeStrategy):
     def __init__(self, settings: Optional[dict[str, Any]] = None, *args: Any, **kwargs: Any) -> None:
         super().__init__(settings or {}, *args, **kwargs)
         self.ibs_max: float = float(self.cfg.get("ibs_max", 0.20))
-        self.sl_atr_mult: float = float(self.cfg.get("sl_atr_mult", 2.0))
-        self.tp_rr_mult: float = float(self.cfg.get("tp_rr_mult", 3.0))
+        self.sl_atr_mult: float = float(self.cfg.get("sl_atr_mult", 3.0))
+        self.tp_rr_mult: float = float(self.cfg.get("tp_rr_mult", 1.5))
         self.max_hold_trading_days: int = int(self.cfg.get("max_hold_trading_days", 7))
 
     def _effective_symbols(self) -> set[str]:
@@ -119,7 +122,7 @@ class IndexIbsPullbackStrategy(EdgeStrategy):
         ibs_max = float(self.cfg.get("ibs_max", self.ibs_max))
         if ibs > ibs_max:
             return self._invalid(symbol, f"IBS={ibs:.3f} > threshold {ibs_max:.2f}")
-        rsi2_max = self.cfg.get("rsi2_max")
+        rsi2_max = self.cfg.get("rsi2_max", 20.0)
         if rsi2_max is not None:
             rsi2 = _wilder_rsi(closes[-60:], period=2)
             if rsi2 > float(rsi2_max):
@@ -133,13 +136,26 @@ class IndexIbsPullbackStrategy(EdgeStrategy):
         open_quote = float(today_bar.open) if (today_bar is not None and genuine_open) else prev_close
         if abs(open_quote - prev_close) > 1.5 * atr14:
             return self._invalid(symbol, f"Opening gap {abs(open_quote - prev_close):.2f} > 1.5*ATR14")
-        max_open_gap_atr = self.cfg.get("max_open_gap_atr")
+        max_open_gap_atr = self.cfg.get("max_open_gap_atr", 0.50)
         if max_open_gap_atr is not None:
             if not genuine_open:
                 return self._invalid(symbol, "Open-gap filter requires a genuine open quote (fail closed)")
             gap_atr = (open_quote - prev_close) / atr14
             if gap_atr > float(max_open_gap_atr):
                 return self._invalid(symbol, f"Open gap {gap_atr:+.2f} ATR > max {float(max_open_gap_atr):+.2f} ATR")
+
+        vix_max = self.cfg.get("vix_max", 33.0)
+        gate_ok, gate_reason, gate_telemetry = await evaluate_macro_intermarket_gate(
+            symbol=sym_up,
+            strategy_id=self.strategy_id,
+            as_of=utc_now,
+            macro_data=get_macro_data_port(session),
+            vix_max=float(vix_max) if vix_max is not None else None,
+            check_tier1_macro_blackout=True,
+            fail_closed_on_missing_port=bool(self.cfg.get("require_macro_intermarket_gate", True)),
+        )
+        if not gate_ok:
+            return self._invalid(symbol, f"Macro intermarket gate blocked: {gate_reason}")
 
         sl_atr_mult = float(self.cfg.get("sl_atr_mult", self.sl_atr_mult))
         tp_rr_mult = float(self.cfg.get("tp_rr_mult", self.tp_rr_mult))
@@ -174,11 +190,14 @@ class IndexIbsPullbackStrategy(EdgeStrategy):
             factor_family=self.factor_family,
             exit_style="equity_sma5_d1",
             rationale=(
-                f"Index D1 IBS={ibs:.3f}<={ibs_max:.2f} down-day pullback (Close {prev_close:.2f}>SMA200 {sma200:.2f})"
+                f"S2 Index D1 IBS={ibs:.3f}<={ibs_max:.2f} down-day pullback (Close {prev_close:.2f}>SMA200 {sma200:.2f})"
             ),
             tags=["mean_reversion", "indices", "d1_ibs"],
             meta={
+                "slot_decay_eligible": True,
                 "macro_gate_exempt": True,
+                "intermarket_macro_gate_passed": True,
+                "macro_gate_telemetry": gate_telemetry,
                 "pretrade_profile": "index_d1_ibs",
                 "atr": round(atr14, 4),
                 "ibs": round(ibs, 4),

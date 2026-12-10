@@ -114,6 +114,7 @@ class PositionExitReviewer:
                     ov.get("mode")
                     in (
                         "equity_sma5_d1",
+                        "equity_intraday_eod",
                         "metals_m15_be65",
                         "metals_h4_ema20_trail",
                         "ai_r_ratchet",
@@ -130,10 +131,12 @@ class PositionExitReviewer:
                 logging.getLogger("monika.suppressed").debug("suppressed")
         if getattr(position, "source_strategy_id", None) in (
             "connors_rsi2_equity",
+            "equity_intraday_gap_fade",
             "index_ibs_pullback",
             "cta_d1_trend",
             "asia_brk_metals",
             "metals_donchian_trend",
+            "crypto_donchian_h4",
             "london_gold_breakout",
             "macro_regime_council",
         ):

@@ -147,6 +147,7 @@ class PositionSizer:
         signal_mult: float | None = None,
         slot_decay_mult: float | None = None,
         enforce_ceiling: bool = False,
+        strategy_id: str | None = None,
     ) -> tuple[float, float | None]:
         return resolve_bounded_risk_percent(
             self,
@@ -156,6 +157,7 @@ class PositionSizer:
             signal_mult=signal_mult,
             slot_decay_mult=slot_decay_mult,
             enforce_ceiling=enforce_ceiling,
+            strategy_id=strategy_id,
         )
 
     def _resolve_ai_risk_multiplier(
@@ -380,6 +382,7 @@ class PositionSizer:
             signal_mult=kwargs.get("signal_risk_multiplier"),
             slot_decay_mult=kwargs.get("slot_decay_multiplier"),
             enforce_ceiling=enforce_ceiling,
+            strategy_id=kwargs.get("source_strategy_id") or kwargs.get("strategy_id"),
         )
         ai_mult = self._resolve_ai_risk_multiplier(
             risk_cfg=risk_cfg,
@@ -525,6 +528,7 @@ class PositionSizer:
             signal_mult=kwargs.get("signal_risk_multiplier"),
             slot_decay_mult=kwargs.get("slot_decay_multiplier"),
             enforce_ceiling=enforce_ceiling,
+            strategy_id=kwargs.get("source_strategy_id") or kwargs.get("strategy_id"),
         )
         ai_mult = self._resolve_ai_risk_multiplier(
             risk_cfg=risk_cfg,

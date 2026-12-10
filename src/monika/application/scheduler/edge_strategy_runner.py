@@ -207,6 +207,7 @@ class EdgeStrategyRunner:
         from monika.application.services.market_snapshot_service import MarketSnapshotService
 
         snap_svc = MarketSnapshotService.get_instance()
+        targets = ["US500", *symbols] if "US500" not in symbols else list(symbols)
         sem = asyncio.Semaphore(16)
         updated = 0
 
@@ -240,8 +241,39 @@ class EdgeStrategyRunner:
                 except Exception as exc:
                     logger.debug(f"[EdgeStrategyRunner] Open quote poll skipped for {sym}: {exc}")
 
-        await asyncio.gather(*(_fetch_one(s) for s in symbols))
+        await asyncio.gather(*(_fetch_one(s) for s in targets))
         return updated
+
+    @staticmethod
+    def _resolve_quant_universe_list(trading_cfg: dict[str, Any]) -> list[str]:
+        explicit_qu = trading_cfg.get("quant_universe")
+        if isinstance(explicit_qu, list) and explicit_qu:
+            return list(explicit_qu)
+        raw_file = str(trading_cfg.get("quant_universe_file") or "").strip()
+        if raw_file:
+            from pathlib import Path
+
+            from monika.core.paths import get_repo_root, resolve_config_path
+
+            cand_paths = [Path(raw_file)]
+            if not Path(raw_file).is_absolute():
+                rel_cfg = raw_file[7:] if raw_file.startswith("config/") else raw_file
+                cand_paths.extend([get_repo_root() / raw_file, resolve_config_path(rel_cfg)])
+            for cand in cand_paths:
+                if cand.is_file():
+                    try:
+                        parsed = json.loads(cand.read_text(encoding="utf-8"))
+                        items = parsed.get("symbols", parsed) if isinstance(parsed, dict) else parsed
+                        loaded = [
+                            str(it.get("symbol") if isinstance(it, dict) else it).strip()
+                            for it in (items or ())
+                            if (it.get("symbol") if isinstance(it, dict) else it)
+                        ]
+                        if loaded:
+                            return loaded
+                    except Exception as exc:
+                        logger.warning(f"[EdgeStrategyRunner] Failed loading quant_universe_file {cand}: {exc}")
+        return []
 
     async def run_once(self):
         trading_cfg = self.settings.get("trading", {}) if isinstance(self.settings, dict) else {}
@@ -251,7 +283,7 @@ class EdgeStrategyRunner:
             return
 
         tier1_universe = list(trading_cfg.get("asset_universe", []) or [])
-        quant_universe = list(trading_cfg.get("quant_universe", []) or [])
+        quant_universe = self._resolve_quant_universe_list(trading_cfg)
         universe: list[str] = []
         seen_u: set[str] = set()
         for raw_sym in [*tier1_universe, *quant_universe]:

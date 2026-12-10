@@ -28,7 +28,7 @@ from monika.domain.execution.market_friction import default_friction_for_symbol
 from monika.domain.indicators.classic import compute_adx, compute_atr, compute_moving_averages, compute_rsi
 from monika.domain.market._global_council_specs import GLOBAL_SUB_CLUSTER_MAP
 from monika.domain.market.currency_utils import get_symbol_currencies
-from monika.domain.market.instrument_identity import canonical_symbol
+from monika.domain.market.instrument_identity import canonical_symbol, is_equity_cfd_symbol
 from monika.domain.ports.analysis_repository import AnalysisDataPort
 from monika.domain.ports.macro_data_port import MacroDataPort
 from monika.domain.ports.memory_store_port import MemoryStorePort
@@ -37,13 +37,13 @@ from monika.domain.risk.position_sizing import get_instrument_spec
 _NY_TZ = ZoneInfo("America/New_York")
 US3_INDEX_SYMBOLS: frozenset[str] = frozenset({"US100", "US500", "US30", "USTEC"})
 
-# Canonical frozen bracket geometry by asset class: (atr_tf, sl_mult, tp_mult, max_hold_hours)
+# Canonical bracket geometry by asset class (all R:R >= 1.50; zero-exception policy)
 COUNCIL_BRACKET_SPECS: dict[str, tuple[str, float, float, int]] = {
-    "Indices": ("H4", 3.20, 0.70, 120),
-    "Metals": ("H4", 2.90, 0.75, 120),
-    "Energy": ("H4", 2.90, 0.75, 120),
-    "Crypto": ("H1", 3.20, 0.70, 72),
-    "FX_Crosses": ("H4", 3.20, 0.70, 120),
+    "Indices": ("H4", 3.00, 4.50, 120),
+    "Metals": ("H4", 1.50, 7.50, 120),
+    "Energy": ("H4", 1.50, 2.50, 120),
+    "Crypto": ("H1", 1.50, 7.50, 72),
+    "FX_Crosses": ("H4", 1.50, 2.50, 120),
 }
 
 # Frozen archetypes permitted per asset class (Indices/Metals/Energy/Crypto strictly LONG-only)
@@ -481,3 +481,145 @@ async def build_grounding_packet(
         "trailing_override": build_macro_council_exit_override(asset_class),
         "decision_time_utc": decision_time_utc.isoformat(),
     }
+
+
+def _extract_finite_series(rows: Any, keys: tuple[str, ...] = ("close", "value")) -> list[float]:
+    """Extract finite positive scalar floats preserving repository newest-first ordering."""
+    if not isinstance(rows, list):
+        return []
+    ordered = list(rows)
+    if len(ordered) >= 2 and isinstance(ordered[0], Mapping) and isinstance(ordered[-1], Mapping):
+        t0 = ordered[0].get("record_date") or ordered[0].get("date") or ordered[0].get("timestamp")
+        t1 = ordered[-1].get("record_date") or ordered[-1].get("date") or ordered[-1].get("timestamp")
+        if t0 is not None and t1 is not None and str(t0) < str(t1):
+            ordered.reverse()
+    out: list[float] = []
+    for row in ordered:
+        if not isinstance(row, Mapping):
+            continue
+        for key in keys:
+            raw = row.get(key)
+            if raw is None or isinstance(raw, bool):
+                continue
+            try:
+                val = float(raw)
+            except ValueError, TypeError:
+                continue
+            if math.isfinite(val) and val > 0.0:
+                out.append(val)
+                break
+    return out
+
+
+async def evaluate_macro_intermarket_gate(
+    *,
+    symbol: str,
+    strategy_id: str,
+    as_of: datetime,
+    macro_data: Optional[MacroDataPort],
+    vix_max: Optional[float] = None,
+    vix_strict_lt: bool = False,
+    spx_close: Optional[float] = None,
+    spx_sma50: Optional[float] = None,
+    spx_sma200: Optional[float] = None,
+    require_spx_above_sma50: bool = False,
+    require_spx_above_sma200: bool = False,
+    require_dxy_soft: bool = False,
+    dxy_sma50_ratio_max: float = 1.015,
+    check_earnings_blackout: bool = False,
+    earnings_window_hours: float = 24.0,
+    check_tier1_macro_blackout: bool = True,
+    macro_blackout_hours: float = 2.0,
+    fail_closed_on_missing_port: bool = True,
+) -> tuple[bool, str, dict[str, Any]]:
+    """Fail-closed intermarket macro & blackout gate shared across S1-S5 live and backtest paths."""
+    import asyncio
+
+    utc_dt = as_of.replace(tzinfo=UTC) if as_of.tzinfo is None else as_of.astimezone(UTC)
+    norm_sym = canonical_symbol(symbol)
+    telemetry: dict[str, Any] = {"symbol": norm_sym, "strategy_id": strategy_id, "as_of_utc": utc_dt.isoformat()}
+
+    if require_spx_above_sma50:
+        if (
+            spx_close is None
+            or spx_sma50 is None
+            or not (math.isfinite(spx_close) and math.isfinite(spx_sma50))
+            or spx_close <= 0.0
+            or spx_sma50 <= 0.0
+        ):
+            return False, "us500_sma50_unavailable_fail_closed", telemetry
+        telemetry["us500_close"] = round(spx_close, 2)
+        telemetry["us500_sma50"] = round(spx_sma50, 2)
+        if spx_close <= spx_sma50:
+            return False, f"us500_below_sma50:{spx_close:.2f}<={spx_sma50:.2f}", telemetry
+
+    if require_spx_above_sma200:
+        if (
+            spx_close is None
+            or spx_sma200 is None
+            or not (math.isfinite(spx_close) and math.isfinite(spx_sma200))
+            or spx_close <= 0.0
+            or spx_sma200 <= 0.0
+        ):
+            return False, "us500_sma200_unavailable_fail_closed", telemetry
+        telemetry["us500_close"] = round(spx_close, 2)
+        telemetry["us500_sma200"] = round(spx_sma200, 2)
+        if spx_close <= spx_sma200:
+            return False, f"us500_below_sma200:{spx_close:.2f}<={spx_sma200:.2f}", telemetry
+
+    if macro_data is None:
+        if fail_closed_on_missing_port:
+            return False, "macro_data_port_unavailable_fail_closed", telemetry
+        telemetry["macro_port"] = "bypassed"
+        return True, "ok:macro_port_bypassed", telemetry
+
+    try:
+        if check_earnings_blackout or is_equity_cfd_symbol(symbol) or is_equity_cfd_symbol(norm_sym):
+            earn_blk = await macro_data.has_active_earnings_blackout(
+                norm_sym, utc_dt, window_hours=earnings_window_hours
+            )
+            telemetry["eq_earn_blackout"] = bool(earn_blk)
+            if earn_blk:
+                return False, f"eq_earn_blackout:{norm_sym}", telemetry
+
+        if check_tier1_macro_blackout:
+            curs = list(dict.fromkeys([c for c in get_symbol_currencies(norm_sym) if c and c != "EQ_EARN"] or ["USD"]))
+            macro_blk = await macro_data.has_upcoming_high_impact_event(
+                curs, utc_dt, horizon_hours=macro_blackout_hours
+            )
+            telemetry["tier1_macro_blackout"] = bool(macro_blk)
+            if macro_blk:
+                return False, f"tier1_macro_blackout:{','.join(curs)}", telemetry
+
+        if vix_max is not None:
+            vix_rows = await macro_data.get_vix_series(limit=5, as_of=utc_dt)
+            vix_vals = _extract_finite_series(vix_rows)
+            if not vix_vals:
+                return False, "vix_unavailable_fail_closed", telemetry
+            vix_val = vix_vals[0]
+            telemetry["vix"] = round(vix_val, 3)
+            if (vix_val >= vix_max) if vix_strict_lt else (vix_val > vix_max):
+                op_str = ">=" if vix_strict_lt else ">"
+                return False, f"vix_blocked:{vix_val:.2f}{op_str}{vix_max:.2f}", telemetry
+
+        if require_dxy_soft and norm_sym.endswith("USD"):
+            dxy_rows = await macro_data.get_latest_dxy(limit=55, as_of=utc_dt)
+            dxy_vals = _extract_finite_series(dxy_rows)
+            if len(dxy_vals) < 50:
+                return False, f"dxy_sma50_insufficient_fail_closed:{len(dxy_vals)}", telemetry
+            dxy_last = dxy_vals[0]
+            dxy_sma50 = sum(dxy_vals[:50]) / 50.0
+            telemetry["dxy"] = round(dxy_last, 3)
+            telemetry["dxy_sma50"] = round(dxy_sma50, 3)
+            if dxy_last > dxy_sma50_ratio_max * dxy_sma50:
+                return (
+                    False,
+                    f"dxy_headwind:{dxy_last:.2f}>{dxy_sma50_ratio_max:.3f}*SMA50({dxy_sma50:.2f})",
+                    telemetry,
+                )
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        return False, f"macro_intermarket_gate_error_fail_closed:{type(exc).__name__}", telemetry
+
+    return True, "ok", telemetry

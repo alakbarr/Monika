@@ -12,10 +12,15 @@ import logging
 from datetime import datetime, timedelta, timezone, UTC
 from typing import Any, Optional, Protocol
 
+from monika.application.analytics._paper_equity_exits import apply_equity_custom_paper_exit
 from monika.application.analytics.paper_position_book import PaperPositionBook, get_paper_initial_balance
 from monika.core.config.settings import get_paper_trading_config
 from monika.core.container import get_container
-from monika.core.risk.trailing_math import FIXED_HORIZON_MODE, R_TRAILING_MODES, compute_r_ratchet_stop
+from monika.core.risk.trailing_math import (
+    FIXED_HORIZON_MODE,
+    R_TRAILING_MODES,
+    compute_r_ratchet_stop,
+)
 from monika.domain.execution.market_friction import default_friction_for_symbol
 from monika.domain.market.currency_utils import get_symbol_currencies
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol, symbol_query_aliases
@@ -450,7 +455,11 @@ class PaperFillEvaluator:
                 "exit_reason": trade.exit_reason,
                 "pnl_pct": trade.pnl_pct,
                 "accounting_status": trade.accounting_status,
-                "detection_tf": "D1" if mode == "equity_sma5_d1" else ("M15" if mode in R_TRAILING_MODES else "H4"),
+                "detection_tf": (
+                    "D1"
+                    if mode == "equity_sma5_d1"
+                    else ("M15" if (mode in R_TRAILING_MODES or mode == "equity_intraday_eod") else "H4")
+                ),
             }
 
         if mode in R_TRAILING_MODES:
@@ -550,48 +559,19 @@ class PaperFillEvaluator:
                         sl_modified = True
             return None, sl_modified
 
-        if mode == "equity_sma5_d1":
-            from zoneinfo import ZoneInfo
-
-            ny_tz = ZoneInfo("America/New_York")
-            max_days = int(override_cfg.get("max_hold_trading_days", 4))
-            d1_bars = await self._get_store().list_recent_bars(list(sym_aliases), "D1", as_of=now, limit=30, tx=session)
-            if not d1_bars:
-                return None, False
-            open_utc = (
-                trade.opened_at.replace(tzinfo=timezone.utc) if trade.opened_at.tzinfo is None else trade.opened_at
+        if mode in ("equity_intraday_eod", "equity_sma5_d1"):
+            return await apply_equity_custom_paper_exit(
+                evaluator=self,
+                session=session,
+                trade=trade,
+                override_cfg=override_cfg,
+                now=now,
+                mode=mode,
+                spread=spread,
+                sym_aliases=list(sym_aliases),
+                trail_fn=trail_fn,
+                finalize_bar_close=_finalize_bar_close,
             )
-            open_ny_date = open_utc.astimezone(ny_tz).date()
-            days_held = 0
-            for idx, bar in enumerate(d1_bars):
-                bt = bar.timestamp.replace(tzinfo=timezone.utc) if bar.timestamp.tzinfo is None else bar.timestamp
-                if bt <= open_utc or bt.astimezone(ny_tz).date() <= open_ny_date:
-                    continue
-                days_held += 1
-                if trade.direction == "buy" and (
-                    bar.low <= trade.stop_loss or (trade.take_profit and bar.high >= trade.take_profit)
-                ):
-                    return None, False
-                if trade.direction == "sell" and (
-                    (bar.high + spread) >= trade.stop_loss
-                    or (trade.take_profit and (bar.low + spread) <= trade.take_profit)
-                ):
-                    return None, False
-                sma5 = sum(float(b.close) for b in d1_bars[max(0, idx - 4) : idx + 1]) / float(min(5, idx + 1))
-                exit_reason = None
-                if idx >= 4 and (
-                    (trade.direction == "buy" and float(bar.close) > sma5)
-                    or (trade.direction == "sell" and float(bar.close) < sma5)
-                ):
-                    exit_reason = "equity_sma5_d1"
-                elif days_held >= max_days:
-                    exit_reason = "max_hold_trading_days"
-                if exit_reason:
-                    exit_px = (
-                        (float(bar.close) - spread / 2) if trade.direction == "buy" else (float(bar.close) + spread / 2)
-                    )
-                    return await _finalize_bar_close(bt, exit_px, exit_reason), False
-            return None, False
 
         if mode == FIXED_HORIZON_MODE:
             max_hold_hours = float(override_cfg.get("max_hold_hours", 120.0))
@@ -698,9 +678,7 @@ class PaperFillEvaluator:
         elif sl_dist is None or risk_pct is None:
             trade.accounting_status = "invalid_initial_stop"
             logger.error(
-                f"[PAPER] Force-close {trade.symbol} trade {trade.id}: invalid risk anchor "
-                f"(entry={trade.entry_price}, initial_sl={initial_stop}, risk_pct={risk_pct}); "
-                "PnL left unverified"
+                f"[PAPER] Force-close {trade.symbol} trade {trade.id}: invalid risk anchor (entry={trade.entry_price}, sl={initial_stop}, risk={risk_pct})"
             )
         else:
             move = exit_price - trade.entry_price if trade.direction == "buy" else trade.entry_price - exit_price
@@ -716,9 +694,7 @@ class PaperFillEvaluator:
             mt5_client=getattr(self._host or self, "_mt5", None),
         )
 
-        trade.status = "closed"
-        trade.closed_at = now
-        trade.exit_price = exit_price
+        trade.status, trade.closed_at, trade.exit_price = "closed", now, exit_price
         trade.exit_reason = "max_holding_time"
         trade.pnl_pct = round(pnl_pct, 4) if pnl_pct is not None else None
         trade.holding_hours = age_hours
@@ -731,8 +707,7 @@ class PaperFillEvaluator:
         if close_fn is not None:
             await close_fn(session, trade)
         logger.warning(
-            f"[PAPER] Force-closed {trade.symbol} after {age_hours:.0f}h (max holding time), "
-            f"accounting={trade.accounting_status}"
+            f"[PAPER] Force-closed {trade.symbol} after {age_hours:.0f}h (max holding time), accounting={trade.accounting_status}"
         )
         return {
             "symbol": trade.symbol,

@@ -4,6 +4,7 @@ Pydantic Schemas for strongly-typed configuration validation (H6, M-3, M-4, Wave
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any, Literal, Union
 
@@ -165,6 +166,8 @@ class RiskConfig(SubscriptableConfig):
     max_spread_to_tp_ratio: float | None = Field(default=None, gt=0.0, le=0.25)
     group_position_limits: dict[str, int] | None = None
     index_overlap_policy: Literal["quant_priority_exclusive", "symbol_exclusive", "slot_scoped"] | None = None
+    sleeve_vol_parity_multipliers: dict[str, float] | None = None
+    group_slot_decay_weights: dict[str, list[float]] | None = None
 
     @model_validator(mode="after")
     def validate_council_risk_overrides(self) -> RiskConfig:
@@ -193,6 +196,16 @@ class RiskConfig(SubscriptableConfig):
             for grp, cap in self.group_position_limits.items():
                 if cap < 0 or cap > 50:
                     raise ValueError(f"group_position_limits['{grp}'] must be int in [0, 50], got {cap!r}")
+        if self.sleeve_vol_parity_multipliers is not None:
+            for sid, mult in self.sleeve_vol_parity_multipliers.items():
+                if not math.isfinite(mult) or mult < 0.1 or mult > 3.0:
+                    raise ValueError(
+                        f"sleeve_vol_parity_multipliers['{sid}'] must be finite in [0.1, 3.0], got {mult!r}"
+                    )
+        if self.group_slot_decay_weights is not None:
+            for grp, w_list in self.group_slot_decay_weights.items():
+                if not w_list or any(not math.isfinite(w) or w <= 0.0 or w > 1.0 for w in w_list):
+                    raise ValueError(f"group_slot_decay_weights['{grp}'] must contain non-empty weights in (0.0, 1.0]")
         return self
 
     @field_validator("group_position_limits", mode="before")

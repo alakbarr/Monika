@@ -169,6 +169,7 @@ Monika/
 │       │   │   │   └── volume_profile.py
 │       │   │   ├── council/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── cognitive_strategy_auditor.py
 │       │   │   │   ├── macro_council_dispatch.py
 │       │   │   │   └── macro_council_runner.py
 │       │   │   ├── debate/
@@ -547,6 +548,7 @@ Monika/
 │       │   │   │   ├── fundamental_verifier.py
 │       │   │   │   ├── in_harness_grounding.py
 │       │   │   │   ├── market_snapshot.py
+│       │   │   │   ├── multi_tf_chart_renderer.py
 │       │   │   │   ├── output_verifier.py
 │       │   │   │   └── precommit_gate.py
 │       │   │   ├── __init__.py
@@ -3480,6 +3482,7 @@ Monika/
 │   │   │   │   │   ├── test_output_verifier.py
 │   │   │   │   │   ├── test_phase1_bugfixes_and_routing.py
 │   │   │   │   │   ├── test_phase2_debate_and_zoma_auditor.py
+│   │   │   │   │   ├── test_phase3_multi_tf_and_cognitive_auditor.py
 │   │   │   │   │   ├── test_precommit_gate.py
 │   │   │   │   │   ├── test_prompt_cache_invariance_all_roles.py
 │   │   │   │   │   └── test_validators_full_coverage.py
@@ -4616,4 +4619,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 467 | **Total Tracked Files**: 4118
+**Total Tracked Directories**: 467 | **Total Tracked Files**: 4121

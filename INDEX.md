@@ -1424,6 +1424,8 @@
   - `build_macro_council_exit_override(asset_class: str | None) -> dict[str, Any]`: Return canonical deterministic fixed-horizon exit contract for Macro-Regime Council.
   - `parse_trailing_override(raw: Any) -> dict[str, Any]`: Decode dict/JSON trailing override payload into a normalized dict.
   - `compute_r_ratchet_stop() -> tuple[float | None, str]`: Return a stricter ``(new_sl, reason)`` if an R-multiple BE or ratchet tier triggered.
+  - `compute_equity_profit_lock_sl() -> float | None`: Lock SL into profit (+lock_atr_mult ATR) once favorable price reaches +trigger_atr_mult ATR.
+  - `is_equity_intraday_eod_due(now_utc: Any, opened_at: Any) -> bool`: Return True when NYSE intraday EOD close window (15:55 ET) is reached on or after open session.
   - `is_exempt_news_sl_modification(trailing_override_raw: Any) -> bool`: Return True if breaking-news breakeven tightening must NOT modify this position's stop loss.
   - `is_exempt_friday_management(trailing_override_raw: Any) -> bool`: Return True if Friday weekend-close / BE maintenance must leave this position untouched.
 
@@ -8266,6 +8268,7 @@
   - `compute_macro_regime_pillars(macro_snapshot: Mapping[str, Any]) -> dict[str, Any]`: Compute 5 deterministic macro pillars + exact TW/RK grounding tags from causal data.
   - `detect_council_archetype(symbol: str, asset_class: str) -> Optional[dict[str, Any]]`: Detect the highest-priority frozen archetype on strictly closed H1/H4/D1 bars.
   - `async build_grounding_packet() -> Optional[dict[str, Any]]`: Assemble a strictly causal, fail-closed Macro-Regime Council grounding packet.
+  - `async evaluate_macro_intermarket_gate() -> tuple[bool, str, dict[str, Any]]`: Fail-closed intermarket macro & blackout gate shared across S1-S5 live and backtest paths.
 
 #### `quant_plateau_optimizer.py` - *Quant Plateau Optimizer: Anti-Overfitting Parameter Optimization Engine.*
 - **Path**: [`src/monika/application/analysis/calculators/quant_plateau_optimizer.py`](src/monika/application/analysis/calculators/quant_plateau_optimizer.py)
@@ -8348,6 +8351,12 @@
 
 #### `__init__.py` - *Macro-Regime Archetype Council orchestration package.*
 - **Path**: [`src/monika/application/analysis/council/__init__.py`](src/monika/application/analysis/council/__init__.py)
+
+#### `cognitive_strategy_auditor.py` - *Role-Calibrated Inline Cognitive & Multi-TF Visual Auditor for S1-S5 Alpha Sleeves.*
+- **Path**: [`src/monika/application/analysis/council/cognitive_strategy_auditor.py`](src/monika/application/analysis/council/cognitive_strategy_auditor.py)
+- **Top-Level Functions**:
+  - `resolve_cognitive_track(strategy_id: str) -> Literal['track1_text', 'track2_multimodal']`: Route S1/S2/S5 to Track 1 text-only audit and S3/S4 to Track 2 multimodal multi-TF audit.
+  - `async audit_edge_candidate(candidate: Mapping[str, Any]) -> dict[str, Any]`: Run full-role cognitive audit (Track 1 text or Track 2 Multi-TF visual) on an S1-S5 candidate.
 
 #### `macro_council_dispatch.py` - *GraphCycleScheduler dispatch bridge for Macro-Regime Archetype Council cycles.*
 - **Path**: [`src/monika/application/analysis/council/macro_council_dispatch.py`](src/monika/application/analysis/council/macro_council_dispatch.py)
@@ -9575,7 +9584,7 @@
 #### `connors_rsi2_equity.py`
 - **Path**: [`src/monika/application/analysis/strategies/connors_rsi2_equity.py`](src/monika/application/analysis/strategies/connors_rsi2_equity.py)
 - **Classes**:
-  - `class ConnorsRsi2EquityStrategy(EdgeStrategy)`: Connors RSI(2) D1 Mean-Reversion Pullback Strategy across 303 US Equity CFDs.
+  - `class ConnorsRsi2EquityStrategy(EdgeStrategy)`: S1 Connors RSI(2) D1 Mean-Reversion Pullback Strategy across 303 US Equity CFDs.
     - `__init__(settings: Optional[dict[str, Any]]) -> None`
     - `is_enabled(symbol: str) -> bool`
     - `async evaluate(session: Any, symbol: str, settings: Optional[dict[str, Any]], ...) -> EdgeSignal`
@@ -9682,7 +9691,7 @@
 #### `index_ibs_pullback.py`
 - **Path**: [`src/monika/application/analysis/strategies/index_ibs_pullback.py`](src/monika/application/analysis/strategies/index_ibs_pullback.py)
 - **Classes**:
-  - `class IndexIbsPullbackStrategy(EdgeStrategy)`: US Index D1 Internal Bar Strength (IBS <= 0.20) Pullback Strategy on US100, US500 & US30.
+  - `class IndexIbsPullbackStrategy(EdgeStrategy)`: S2 US Index D1 Internal Bar Strength (IBS <= 0.20) Pullback Strategy on US100, US500 & US30.
     - `__init__(settings: Optional[dict[str, Any]]) -> None`
     - `async evaluate(session: Any, symbol: str, settings: Optional[dict[str, Any]], ...) -> EdgeSignal`
 
@@ -9709,9 +9718,11 @@
 #### `metals_donchian_trend.py`
 - **Path**: [`src/monika/application/analysis/strategies/metals_donchian_trend.py`](src/monika/application/analysis/strategies/metals_donchian_trend.py)
 - **Classes**:
-  - `class MetalsDonchianTrendStrategy(EdgeStrategy)`: H4 Donchian(20) Breakout Trend-Following for XAUUSD and XAGUSD.
+  - `class MetalsDonchianTrendStrategy(EdgeStrategy)`: S3 H4 Donchian(20) Breakout Trend-Following across XAUUSD, XAGUSD, XAUEUR, XAUGBP & XAGEUR.
     - `__init__(settings: Optional[dict[str, Any]]) -> None`
     - `async evaluate(session: Any, symbol: str, settings: Optional[dict[str, Any]], ...) -> EdgeSignal`
+- **Top-Level Functions**:
+  - `check_h4_donchian_breakout(closed_h4: list[CandleDict]) -> tuple[bool, str, float, float]`: Shared pure H4 Donchian(20) shift(1) fresh BUY breakout check -> `(ok, reason, h4_atr, entry_close)`.
 
 #### `pretrade_gate.py`
 - **Path**: [`src/monika/application/analysis/strategies/pretrade_gate.py`](src/monika/application/analysis/strategies/pretrade_gate.py)
@@ -11879,6 +11890,11 @@
     - `async compute(symbol: str, session: Any, as_of: Optional[datetime], ...) -> Dict[str, Any]` - *Compute verified snapshot from raw DB data.*
     - `format_as_markdown(snapshot: Dict[str, Any]) -> str` - *Format snapshot menjadi block markdown terstruktur untuk prompt injeksi.*
     - `validate_plan_against_snapshot(plan: Dict[str, Any], snapshot: Dict[str, Any]) -> tuple[bool, list[str]]` - *Validasi matematis trade plan terhadap snapshot pasar.*
+
+#### `multi_tf_chart_renderer.py` - *Institutional 4-panel (D1 + H4 + H1 + M15) headless TradingView-dark chart renderer.*
+- **Path**: [`src/monika/application/analysis/validators/multi_tf_chart_renderer.py`](src/monika/application/analysis/validators/multi_tf_chart_renderer.py)
+- **Top-Level Functions**:
+  - `render_multi_tf_chart_png(symbol: str) -> tuple[Optional[str], dict[str, Any]]`: Render 4-panel (D1 + H4 + H1 + M15) causal TradingView-dark chart and return `(b64_png, manifest)`.
 
 #### `output_verifier.py` - *Post-Decision Output Verifier — Closed-loop verification & self-correction.*
 - **Path**: [`src/monika/application/analysis/validators/output_verifier.py`](src/monika/application/analysis/validators/output_verifier.py)

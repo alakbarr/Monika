@@ -149,6 +149,68 @@ def _is_macro_council_id(raw: str | None) -> bool:
     return str(raw or "").strip().lower() == "macro_regime_council"
 
 
+def compute_equity_profit_lock_sl(
+    *,
+    direction: str,
+    entry_price: float,
+    current_sl: float | None,
+    favorable_price: float,
+    atr_value: float,
+    trigger_atr_mult: float = 2.0,
+    lock_atr_mult: float = 1.0,
+) -> float | None:
+    """Lock SL into profit (+lock_atr_mult ATR) once favorable price reaches +trigger_atr_mult ATR."""
+    if trigger_atr_mult <= 0.0 or atr_value <= 0.0 or entry_price <= 0.0:
+        return None
+    if not (math.isfinite(entry_price) and math.isfinite(favorable_price) and math.isfinite(atr_value)):
+        return None
+    dir_low = direction.strip().lower()
+    if dir_low == "buy":
+        if (favorable_price - entry_price) < (trigger_atr_mult * atr_value):
+            return None
+        target = entry_price + (lock_atr_mult * atr_value)
+        if target >= favorable_price:
+            return None
+        if current_sl is not None and target <= float(current_sl) + 1e-12:
+            return None
+        return round(target, 2)
+    if dir_low == "sell":
+        if (entry_price - favorable_price) < (trigger_atr_mult * atr_value):
+            return None
+        target = entry_price - (lock_atr_mult * atr_value)
+        if target <= 0.0 or target <= favorable_price:
+            return None
+        if current_sl is not None and target >= float(current_sl) - 1e-12:
+            return None
+        return round(target, 2)
+    return None
+
+
+def is_equity_intraday_eod_due(
+    now_utc: Any,
+    opened_at: Any,
+    *,
+    eod_hour: int = 15,
+    eod_minute: int = 55,
+) -> bool:
+    """Return True when NYSE intraday EOD close window (15:55 ET) is reached on or after open session."""
+    from datetime import UTC, datetime
+    from zoneinfo import ZoneInfo
+
+    if not isinstance(now_utc, datetime) or not isinstance(opened_at, datetime):
+        return False
+    ny_tz = ZoneInfo("America/New_York")
+    cur_utc = now_utc if now_utc.tzinfo is not None else now_utc.replace(tzinfo=UTC)
+    open_utc = opened_at if opened_at.tzinfo is not None else opened_at.replace(tzinfo=UTC)
+    cur_ny = cur_utc.astimezone(ny_tz)
+    open_ny = open_utc.astimezone(ny_tz)
+    if cur_ny.date() > open_ny.date():
+        return True
+    if cur_ny.date() == open_ny.date():
+        return (cur_ny.hour > eod_hour) or (cur_ny.hour == eod_hour and cur_ny.minute >= eod_minute)
+    return False
+
+
 def is_exempt_news_sl_modification(
     trailing_override_raw: Any,
     *,
@@ -162,7 +224,7 @@ def is_exempt_news_sl_modification(
     if bool(ov.get("exempt_news_close")):
         return True
     mode = str(ov.get("mode") or "").strip().lower()
-    return mode in (FIXED_HORIZON_MODE, "equity_sma5_d1")
+    return mode in (FIXED_HORIZON_MODE, "equity_sma5_d1", "equity_intraday_eod")
 
 
 def is_exempt_friday_management(
@@ -178,7 +240,7 @@ def is_exempt_friday_management(
     if bool(ov.get("exempt_friday_close")):
         return True
     mode = str(ov.get("mode") or "").strip().lower()
-    return mode == FIXED_HORIZON_MODE
+    return mode in (FIXED_HORIZON_MODE, "equity_sma5_d1", "equity_intraday_eod")
 
 
 __all__ = [
@@ -187,7 +249,9 @@ __all__ = [
     "FIXED_HORIZON_MODE",
     "R_TRAILING_MODES",
     "build_macro_council_exit_override",
+    "compute_equity_profit_lock_sl",
     "compute_r_ratchet_stop",
+    "is_equity_intraday_eod_due",
     "is_exempt_friday_management",
     "is_exempt_news_sl_modification",
     "parse_trailing_override",

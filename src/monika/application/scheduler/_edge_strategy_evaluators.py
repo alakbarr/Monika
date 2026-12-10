@@ -91,13 +91,19 @@ async def arbitrate_and_route_candidates(
                 "asia_brk_metals",
                 "metals_donchian_trend",
                 "connors_rsi2_equity",
+                "index_ibs_pullback",
+                "crypto_donchian_h4",
+                "equity_intraday_gap_fade",
                 "london_gold_breakout",
                 "cta_d1_trend",
-                "index_ibs_pullback",
             )
             for c in candidates
         )
         if orthogonal_multi:
+            # S1 > S5 priority dedup on the same equity symbol
+            present_sids = {c.strategy_id for c in ranked}
+            if "connors_rsi2_equity" in present_sids and "equity_intraday_gap_fade" in present_sids:
+                ranked = [c for c in ranked if c.strategy_id != "equity_intraday_gap_fade"]
             seen_sids: set[str] = set()
             for sig_item in ranked:
                 if sig_item.strategy_id not in seen_sids:
@@ -270,6 +276,79 @@ async def materialize_and_route(
 
     from monika.application.analysis.arbitration.signal_arbitrator import SignalArbitrator
 
+    cognitive_audit_meta: Optional[dict[str, Any]] = None
+    penta_sleeves = (
+        "connors_rsi2_equity",
+        "index_ibs_pullback",
+        "metals_donchian_trend",
+        "crypto_donchian_h4",
+        "equity_intraday_gap_fade",
+    )
+    cog_cfg = (runner.settings or {}).get("analysis", {}).get("cognitive_auditor", {})
+    if sig.strategy_id in penta_sleeves and (not isinstance(cog_cfg, dict) or cog_cfg.get("enabled", True)):
+        from monika.application.analysis.council.cognitive_strategy_auditor import (
+            audit_edge_candidate,
+            resolve_cognitive_track,
+        )
+        from monika.domain.ports.analysis_repository import get_analysis_data_port
+        from monika.domain.ports.macro_data_port import get_macro_data_port
+
+        gw = getattr(runner, "model_gateway", None)
+        if gw is None:
+            try:
+                from monika.application.bootstrap import resolve_port
+                from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
+
+                gw = resolve_port("model_provider_port", ModelProviderGatewayPort)
+            except Exception:
+                gw = None
+
+        macro_brief_payload: Optional[dict[str, Any]] = None
+        macro_port = get_macro_data_port(session)
+        if macro_port is not None:
+            try:
+                macro_brief_payload = await macro_port.get_latest_fundamental_brief(as_of=_esr.clock.now())
+            except Exception:
+                macro_brief_payload = None
+
+        bars_by_tf: Optional[dict[str, Any]] = None
+        if resolve_cognitive_track(sig.strategy_id) == "track2_multimodal":
+            ana_port = get_analysis_data_port(session)
+            if ana_port is not None:
+                bars_by_tf = {}
+                for tf_n, lim_n in (("D1", 260), ("H4", 55), ("H1", 55), ("M15", 55)):
+                    try:
+                        tf_rows = await ana_port.get_ohlcv_bars(sig.symbol, tf_n, limit=lim_n, as_of=_esr.clock.now())
+                        if tf_rows:
+                            bars_by_tf[tf_n] = tf_rows
+                    except Exception:
+                        logging.getLogger("monika.suppressed").debug("suppressed")
+
+        cognitive_audit_meta = await audit_edge_candidate(
+            {
+                "symbol": sig.symbol,
+                "strategy_id": sig.strategy_id,
+                "direction": str(sig.direction or "").upper(),
+                "entry_price": vals["entry_price"],
+                "stop_loss": vals["stop_loss"],
+                "take_profit": vals["take_profit"],
+                "rationale": sig.rationale,
+            },
+            settings=runner.settings,
+            model_gateway=gw,
+            macro_brief=macro_brief_payload,
+            bars_by_tf=bars_by_tf,
+            telemetry=sig_meta,
+            as_of=_esr.clock.now(),
+        )
+        sig.meta["cognitive_audit"] = cognitive_audit_meta
+        if not cognitive_audit_meta.get("approved", True):
+            _esr.logger.info(
+                f"[{sig.strategy_id}] {sig.symbol} vetoed by cognitive auditor ({cognitive_audit_meta.get('track')}): "
+                f"{cognitive_audit_meta.get('rationale')}"
+            )
+            return
+
     store = _esr._risk_store()
     arbitrator = SignalArbitrator(runner.settings)
 
@@ -334,7 +413,12 @@ async def materialize_and_route(
         return
 
     sig.confidence = arb_res.confidence
-    sig.meta["size_multiplier"] = arb_res.risk_multiplier
+    cog_mult = (
+        float((sig.meta.get("cognitive_audit") or {}).get("sizing_multiplier", 1.0))
+        if isinstance(sig.meta.get("cognitive_audit"), dict)
+        else 1.0
+    )
+    sig.meta["size_multiplier"] = round(float(arb_res.risk_multiplier) * cog_mult, 4)
     sig.rationale = f"{sig.rationale} | [Arbitrator: {arb_res.selected_source}]"
 
     pair_group_id = None
@@ -376,6 +460,15 @@ async def materialize_and_route(
             evidence_status=_esr.StrategyRegistry.get_tier(leg.strategy_id).value,
         )
         _esr.attach_quant_scorecard(analysis, scorecard)
+        if isinstance(getattr(leg, "meta", None), dict) and leg.meta.get("cognitive_audit"):
+            try:
+                cur_ind = json.loads(getattr(analysis, "indicators_summary", None) or "{}")
+                if not isinstance(cur_ind, dict):
+                    cur_ind = {}
+            except Exception:
+                cur_ind = {}
+            cur_ind["cognitive_audit"] = leg.meta["cognitive_audit"]
+            analysis.indicators_summary = json.dumps(cur_ind, default=str)
         session.add(analysis)
 
         try:

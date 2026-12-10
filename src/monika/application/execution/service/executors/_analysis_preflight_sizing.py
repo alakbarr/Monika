@@ -361,7 +361,9 @@ async def run_preflight_entry_and_sizing(
         "metals_donchian_trend",
         "london_gold_breakout",
     )
-    is_slot_decay_eligible = bool(t_meta.get("slot_decay_eligible")) or ana_strat_id == "connors_rsi2_equity"
+    is_slot_decay_eligible = bool(t_meta.get("slot_decay_eligible")) or (
+        ana_strat_id in DETERMINISTIC_QUANT_PROFILE_STRATEGIES
+    )
 
     if is_council_signal:
         raw_council_risk = risk_cfg.get("ai_council_risk_percent_per_trade")
@@ -426,20 +428,42 @@ async def run_preflight_entry_and_sizing(
             slot_decay_mult: float | None = None
             if "slot_decay_multiplier" in t_meta and t_meta["slot_decay_multiplier"] is not None:
                 slot_decay_mult = float(t_meta["slot_decay_multiplier"])
-            elif ana_strat_id == "connors_rsi2_equity":
-                weights = [float(w) for w in (risk_cfg.get("slot_decay_weights") or [])]
-                if weights:
-                    open_eq_count = 0
+            elif ana_strat_id in (
+                "connors_rsi2_equity",
+                "equity_intraday_gap_fade",
+                "index_ibs_pullback",
+                "metals_donchian_trend",
+                "crypto_donchian_h4",
+            ):
+                from monika.domain.risk._sizing_core import resolve_quant_sleeve_multiplier
+
+                group_sids = (
+                    ("connors_rsi2_equity", "equity_intraday_gap_fade")
+                    if ana_strat_id in ("connors_rsi2_equity", "equity_intraday_gap_fade")
+                    else (str(ana_strat_id),)
+                )
+                has_legacy_s1 = ana_strat_id == "connors_rsi2_equity" and bool(risk_cfg.get("slot_decay_weights"))
+                has_vp_gd = bool(
+                    risk_cfg.get("sleeve_vol_parity_multipliers") or risk_cfg.get("group_slot_decay_weights")
+                )
+                if has_legacy_s1 or has_vp_gd:
+                    open_grp_count = 0
                     try:
-                        open_rows = await order_store.list_open_strategy_symbols(
-                            "connors_rsi2_equity",
-                            is_paper=eff_is_paper,
-                            tx=session,
-                        )
-                        open_eq_count = sum(1 for sym_s in open_rows if is_equity_cfd_symbol(str(sym_s or "")))
+                        for q_sid in group_sids:
+                            open_rows = await order_store.list_open_strategy_symbols(
+                                q_sid,
+                                is_paper=eff_is_paper,
+                                tx=session,
+                            )
+                            if ana_strat_id in ("connors_rsi2_equity", "equity_intraday_gap_fade"):
+                                open_grp_count += sum(
+                                    1 for sym_s in open_rows if is_equity_cfd_symbol(str(sym_s or ""))
+                                )
+                            else:
+                                open_grp_count += len(list(open_rows))
                     except Exception as eq_decay_err:
                         logger.error(
-                            f"Execution ABORTED for {symbol}: failed querying open equity slots for slot_decay (fail-closed): {eq_decay_err}"
+                            f"Execution ABORTED for {symbol}: failed querying open slots for slot_decay (fail-closed): {eq_decay_err}"
                         )
                         return ExecutionResult(
                             symbol=symbol,
@@ -450,7 +474,7 @@ async def run_preflight_entry_and_sizing(
                             risk_checks_passed=[],
                             risk_checks_failed=["slot_decay_query_error"],
                             risk_rejection_reasons=[
-                                f"Failed verifying open equity exposure for slot_decay (fail-closed): {eq_decay_err}"
+                                f"Failed verifying open exposure for slot_decay (fail-closed): {eq_decay_err}"
                             ],
                             executed=False,
                             mt5_ticket=None,
@@ -461,7 +485,14 @@ async def run_preflight_entry_and_sizing(
                             timestamp=start,
                             elapsed_ms=(clock.now() - start).total_seconds() * 1000,
                         ), None
-                    slot_decay_mult = weights[min(open_eq_count, len(weights) - 1)]
+                    slot_decay_mult = resolve_quant_sleeve_multiplier(
+                        risk_cfg, strategy_id=ana_strat_id, open_group_count=open_grp_count
+                    )
+                    if slot_decay_mult is None and has_legacy_s1:
+                        weights = [float(w) for w in (risk_cfg.get("slot_decay_weights") or [])]
+                        slot_decay_mult = weights[min(open_grp_count, len(weights) - 1)] if weights else None
+                elif is_metals_quant:
+                    slot_decay_mult = float(risk_cfg.get("metals_risk_multiplier", 0.85))
             elif is_metals_quant:
                 slot_decay_mult = float(risk_cfg.get("metals_risk_multiplier", 0.85))
             sizing_kwargs["deterministic_quant"] = True

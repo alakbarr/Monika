@@ -13,6 +13,10 @@ from zoneinfo import ZoneInfo
 
 from monika.application.validation.data_validator import _is_nyse_holiday
 from monika.core.config.settings import get_timesfm_config
+from monika.core.risk.trailing_math import (
+    compute_equity_profit_lock_sl,
+    is_equity_intraday_eod_due,
+)
 from monika.domain.market.currency_utils import get_symbol_currencies
 from monika.domain.market.instrument_identity import symbol_query_aliases
 
@@ -137,7 +141,7 @@ async def check_position(
 
     pref_atr_tfs = (
         ("D1", manager.check_timeframe, "H4", "H1", "M15")
-        if custom_mode == "equity_sma5_d1"
+        if custom_mode in ("equity_sma5_d1", "equity_intraday_eod")
         else ("H4", manager.check_timeframe, "D1", "H1", "M15")
         if custom_mode == "metals_h4_ema20_trail"
         else (manager.check_timeframe, "D1", "H4", "H1", "M15")
@@ -169,7 +173,7 @@ async def check_position(
             _tsm.logger.debug(f"Failed to parse trailing_override_json for ticket {pos.mt5_ticket}: {e}")
 
     custom_handled = False
-    if custom_mode in ("equity_sma5_d1", "metals_h4_ema20_trail", *_tsm.R_TRAILING_MODES):
+    if custom_mode in ("equity_sma5_d1", "equity_intraday_eod", "metals_h4_ema20_trail", *_tsm.R_TRAILING_MODES):
         custom_handled, custom_sl, custom_reason, early_close_res = await manager._evaluate_custom_exit_mode(
             session=session,
             pos=pos,
@@ -520,6 +524,20 @@ async def evaluate_custom_exit_mode(
                 return abs(entry - c_sl)
         return 0.0
 
+    if mode == "equity_intraday_eod":
+        eod_hour = int(override_cfg.get("eod_close_et_hour", 15))
+        eod_min = int(override_cfg.get("eod_close_et_minute", 55))
+        if is_equity_intraday_eod_due(now_utc, getattr(pos, "opened_at", None), eod_hour=eod_hour, eod_minute=eod_min):
+            ok = await manager._close_position_with_paper_sync(
+                session,
+                pos,
+                requested_by="trailing_stop_manager_equity_intraday_eod",
+                reason="equity_intraday_eod",
+                exit_price=current_price,
+            )
+            return _closed_res("equity_intraday_eod", ok)
+        return True, None, "", None
+
     if mode == "equity_sma5_d1":
         ny_tz = ZoneInfo("America/New_York")
         now_ny = now_utc.astimezone(ny_tz)
@@ -572,6 +590,20 @@ async def evaluate_custom_exit_mode(
                 exit_price=current_price,
             )
             return _closed_res(exit_reason, ok)
+
+        profit_lock_mult = float(override_cfg.get("profit_lock_atr_mult", 0.0) or 0.0)
+        entry_atr_val = float(override_cfg.get("entry_atr") or atr or 0.0)
+        lock_sl = compute_equity_profit_lock_sl(
+            direction=pos.direction,
+            entry_price=entry,
+            current_sl=current_sl,
+            favorable_price=current_price,
+            atr_value=entry_atr_val,
+            trigger_atr_mult=profit_lock_mult,
+            lock_atr_mult=1.0,
+        )
+        if lock_sl is not None:
+            return True, lock_sl, f"equity_profit_lock (+{profit_lock_mult:.1f} ATR)", None
         return True, None, "", None
 
     if mode in _tsm.R_TRAILING_MODES:

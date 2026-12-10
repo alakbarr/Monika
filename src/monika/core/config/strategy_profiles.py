@@ -150,6 +150,8 @@ _COUNCIL_RESET_RISK_KEYS: tuple[str, ...] = (
     "max_spread_to_tp_ratio",
     "group_position_limits",
     "index_overlap_policy",
+    "sleeve_vol_parity_multipliers",
+    "group_slot_decay_weights",
 )
 
 KNOWN_BUILTIN_STRATEGY_IDS: tuple[str, ...] = (
@@ -162,8 +164,10 @@ KNOWN_BUILTIN_STRATEGY_IDS: tuple[str, ...] = (
     "btcusd_dynamic_donchian",
     "connors_rsi2_equity",
     "crude_london_breakout",
+    "crypto_donchian_h4",
     "cta_d1_trend",
     "donchian_breakout",
+    "equity_intraday_gap_fade",
     "gap_fade",
     "gbpusd_trend_breakout",
     "index_ibs_pullback",
@@ -194,6 +198,8 @@ DETERMINISTIC_QUANT_PROFILE_STRATEGIES: frozenset[str] = frozenset(
         "metals_donchian_trend",
         "cta_d1_trend",
         "london_gold_breakout",
+        "crypto_donchian_h4",
+        "equity_intraday_gap_fade",
     }
 )
 

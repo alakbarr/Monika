@@ -88,6 +88,18 @@ PRETRADE_PROFILE_POLICIES: dict[str, dict[str, bool]] = {
         "require_adx": False,
         "require_microstructure": True,
     },
+    "crypto_h4_don20": {
+        "require_chop_block": True,
+        "require_volume_profile": False,
+        "require_adx": True,
+        "require_microstructure": True,
+    },
+    "equity_intraday_gap": {
+        "require_chop_block": False,
+        "require_volume_profile": False,
+        "require_adx": False,
+        "require_microstructure": True,
+    },
 }
 
 
@@ -176,8 +188,8 @@ async def evaluate_pretrade_gate(
         return True, "ok"
 
     fam = strategy_type or getattr(signal, "factor_family", "")
-    is_trend_like = fam in ("trend", "breakout", "tri_convergent")
-    is_mr_like = fam in ("mean_reversion", "stat_arb")
+    is_trend_like = fam in ("trend", "trend_metals", "trend_crypto", "breakout", "tri_convergent")
+    is_mr_like = fam in ("mean_reversion", "mean_reversion_equity", "mean_reversion_index", "stat_arb")
 
     # 3. Volatility Chop Gate
     check_chop = profile_policy.get("require_chop_block", True) if profile_policy is not None else True

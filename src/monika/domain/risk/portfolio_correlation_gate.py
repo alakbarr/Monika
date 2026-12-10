@@ -46,8 +46,14 @@ def resolve_group_position_limits(settings: dict[str, Any] | None = None) -> dic
     if not isinstance(risk_cfg, dict):
         risk_cfg = {}
     limits = dict(GROUP_POSITION_LIMITS)
-    limits["METALS"] = int(risk_cfg.get("metals_max_concurrent", GROUP_POSITION_LIMITS["METALS"]))
-    limits["US_EQUITIES"] = int(risk_cfg.get("us_equity_max_concurrent", GROUP_POSITION_LIMITS["US_EQUITIES"]))
+    if risk_cfg.get("metals_max_concurrent") is not None:
+        limits["METALS"] = int(risk_cfg["metals_max_concurrent"])
+    if risk_cfg.get("us_equity_max_concurrent") is not None:
+        limits["US_EQUITIES"] = int(risk_cfg["us_equity_max_concurrent"])
+    if risk_cfg.get("index_ibs_max_concurrent") is not None:
+        limits["INDICES"] = int(risk_cfg["index_ibs_max_concurrent"])
+    if risk_cfg.get("crypto_max_concurrent") is not None:
+        limits["CRYPTO"] = int(risk_cfg["crypto_max_concurrent"])
     raw_custom = risk_cfg.get("group_position_limits")
     if isinstance(raw_custom, dict):
         for grp_key, grp_cap in raw_custom.items():

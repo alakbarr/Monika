@@ -28,6 +28,8 @@ from monika.domain.market.instrument_identity import canonical_symbol, is_equity
 US_INDEX_OVERLAP_SYMBOLS: frozenset[str] = frozenset({"US100", "USTEC", "US500", "US30"})
 INDEX_IBS_STRATEGY_ID: str = "index_ibs_pullback"
 US_EQUITY_STRATEGY_ID: str = "connors_rsi2_equity"
+EQUITY_INTRADAY_STRATEGY_ID: str = "equity_intraday_gap_fade"
+CRYPTO_DONCHIAN_STRATEGY_ID: str = "crypto_donchian_h4"
 _ISOLATED_LEGS: frozenset[str] = frozenset({"ai_council", "index_ibs", "us_equity"})
 
 
@@ -59,8 +61,10 @@ def classify_engine_leg(
     slot = resolve_effective_strategy_slot(source_strategy_id, decision_source)
     if slot == INDEX_IBS_STRATEGY_ID:
         return "index_ibs"
-    if slot == US_EQUITY_STRATEGY_ID:
+    if slot in (US_EQUITY_STRATEGY_ID, EQUITY_INTRADAY_STRATEGY_ID):
         return "us_equity"
+    if slot == CRYPTO_DONCHIAN_STRATEGY_ID:
+        return "trend_crypto"
     if slot is None and symbol and is_equity_cfd_symbol(symbol):
         return "us_equity"
     return "default"
@@ -117,6 +121,12 @@ def check_per_leg_position_cap(
             return True, "per_leg_cap_not_configured"
         cap = int(raw_cap)
         leg_label = "us_equity"
+    elif req_leg == "trend_crypto":
+        raw_cap = cfg.get("crypto_max_concurrent")
+        if raw_cap is None:
+            return True, "per_leg_cap_not_configured"
+        cap = int(raw_cap)
+        leg_label = "trend_crypto"
     else:
         return True, "per_leg_cap_na"
 

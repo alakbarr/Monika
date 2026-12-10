@@ -284,7 +284,9 @@ class PaperTracker:
                         trade_age_h = (now_utc - opened_utc).total_seconds() / 3600 if opened_utc is not None else 0.0
                         if custom_mode == "equity_sma5_d1":
                             tfs_to_check = ["D1", "H4", "H1", "M15"]
-                        elif custom_mode in R_TRAILING_MODES or trade_age_h < 24:
+                        elif (
+                            custom_mode in R_TRAILING_MODES or custom_mode == "equity_intraday_eod" or trade_age_h < 24
+                        ):
                             tfs_to_check = ["M15", "H1", "H4", "D1"]
                         else:
                             tfs_to_check = ["H1", "H4", "D1"]

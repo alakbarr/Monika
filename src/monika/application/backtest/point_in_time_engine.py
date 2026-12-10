@@ -221,11 +221,13 @@ class PointInTimeBacktestEngine:
         dec_src = str(getattr(trade, "decision_source", "") or "").lower()
         if sid == "connors_rsi2_equity":
             return {"timeframe": "D1", "exit_mode": "equity_sma5_d1", "max_holding_hours": 24 * 14}
+        if sid == "equity_intraday_gap_fade":
+            return {"timeframe": "M15", "exit_mode": "equity_intraday_eod", "max_holding_hours": 12}
         if sid == "index_ibs_pullback":
             return {"timeframe": "D1", "exit_mode": "equity_sma5_d1", "max_holding_hours": 24 * 12}
         if sid == "asia_brk_metals":
             return {"timeframe": "M15", "exit_mode": "metals_m15_be65", "max_holding_hours": 12}
-        if sid == "metals_donchian_trend":
+        if sid in ("metals_donchian_trend", "crypto_donchian_h4"):
             return {"timeframe": "H4", "exit_mode": "metals_h4_ema20_trail", "max_holding_hours": 192}
         if sid == "cta_d1_trend":
             return {"timeframe": "D1", "exit_mode": "metals_h4_ema20_trail", "max_holding_hours": 24 * 60}

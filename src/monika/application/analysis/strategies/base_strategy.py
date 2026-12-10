@@ -195,6 +195,8 @@ class EdgeStrategy(ABC):
                 "london_gold_breakout",
                 "cta_d1_trend",
                 "index_ibs_pullback",
+                "crypto_donchian_h4",
+                "equity_intraday_gap_fade",
             ):
                 return False
         cfg_syms = self.cfg.get("applicable_symbols")

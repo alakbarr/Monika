@@ -433,7 +433,7 @@ class ClientOrderEmulator:
                 return None
 
             custom_mode = override_cfg.get("mode")
-            if custom_mode in ("equity_sma5_d1", "metals_h4_ema20_trail", FIXED_HORIZON_MODE):
+            if custom_mode in ("equity_sma5_d1", "equity_intraday_eod", "metals_h4_ema20_trail", FIXED_HORIZON_MODE):
                 return None
 
             atr = pos.atr

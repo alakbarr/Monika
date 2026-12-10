@@ -11,6 +11,10 @@ from typing import Any, Dict, Optional
 import monika.core.primitives.clock as clock
 from monika.core.risk.quant_scorecard import is_ai_discretionary_source
 
+_PANIC_DIP_CHOP_EXEMPT: frozenset[str] = frozenset(
+    {"connors_rsi2_equity", "index_ibs_pullback", "equity_intraday_gap_fade"}
+)
+
 logger = logging.getLogger("TradingAgent.SignalArbitrator")
 
 
@@ -115,10 +119,16 @@ class SignalArbitrator:
         q_pretrade_profile = q_meta_top.get("pretrade_profile") if isinstance(q_meta_top, dict) else None
         decision_mode = str(self.settings.get("trading", {}).get("decision_mode") or "").lower()
 
-        # Volatile Chop Protection: Proteksi modal holistik seragam di awal sebelum skenario concordant / conflict
+        # Volatile Chop Protection: Proteksi modal holistik seragam di awal (kecualikan sleeve quant deterministik non-incubating)
         chop_block = self._is_chop_blocked(regime_info)
         is_volatile_chop = self._is_volatile_chop(market_regime, regime_info)
-        if is_volatile_chop and (quant_is_valid or llm_decision is not None):
+        q_meta_chop = (_get_q("meta", {}) or {}) if isinstance(_get_q("meta", {}), dict) else {}
+        is_det_quant_active = (
+            quant_is_valid
+            and quant_strat_id in _PANIC_DIP_CHOP_EXEMPT
+            and not bool(q_meta_chop.get("is_incubating", False))
+        )
+        if is_volatile_chop and (quant_is_valid or llm_decision is not None) and not is_det_quant_active:
             l_dir_raw = str(llm_decision.get("decision", "wait")).lower() if llm_decision else "wait"
             logger.warning(
                 f"[{symbol}] Volatile chop regime detected ({market_regime}, chop_block={chop_block}). "
@@ -176,9 +186,10 @@ class SignalArbitrator:
 
             direction = quant_dir
 
-            # High VIX defense
+            # High VIX defense (only when dynamic VIX risk adjustment is enabled)
+            risk_cfg_arb = self.settings.get("trading", {}).get("risk", {}) if isinstance(self.settings, dict) else {}
             risk_mult = float((_get_q("meta", {}) or {}).get("size_multiplier", 1.0) or 1.0)
-            if vix_level > 25.0:
+            if vix_level > 25.0 and risk_cfg_arb.get("vix_risk_adjustment", True):
                 risk_mult *= 0.5
                 reason = (
                     f"Quant {quant_strat_id} single signal approved (high VIX {vix_level:.1f} penalty applied: 0.5x)"

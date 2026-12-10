@@ -9,6 +9,8 @@ MARKET_OUTCOME_EXIT_REASONS = [
     "equity_sma5_d1",
     "equity_sma5_d1_close_exit",
     "equity_sma5_d1_max_hold",
+    "equity_intraday_eod",
+    "equity_profit_lock",
     "max_hold_trading_days",
     "metals_m15_be65_max_hold",
     "metals_m15_be65_friday_close",

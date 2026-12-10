@@ -79,6 +79,11 @@ def sizing_result_to_dict(res: Any) -> dict[str, Any]:
     }
 
 
+from monika.domain.risk._quant_sleeve_sizing import (
+    resolve_quant_sleeve_multiplier as resolve_quant_sleeve_multiplier,
+)
+
+
 def resolve_bounded_risk_percent(
     sizer: Any,
     base_pct: float,
@@ -88,6 +93,7 @@ def resolve_bounded_risk_percent(
     signal_mult: float | None = None,
     slot_decay_mult: float | None = None,
     enforce_ceiling: bool = False,
+    strategy_id: str | None = None,
 ) -> tuple[float, float | None]:
     """Combine signal and slot-decay multipliers without double-compounding upside boosts."""
     eff_pct = float(base_pct)
@@ -122,10 +128,25 @@ def resolve_bounded_risk_percent(
         if (is_metal and isinstance(risk_cfg, dict))
         else 1.0
     )
-    if is_metal and upward_slot > 1.0:
-        applied_metals = min(upward_slot, metals_cfg_mult)
-        upside_factor = min(max(upward_sig, upward_slot), applied_metals)
-        ceiling_pct = max_base_cap * applied_metals * downside_factor
+    sleeve_cfg_raw = (
+        (risk_cfg.get("sleeve_vol_parity_multipliers") or {}).get(str(strategy_id).strip().lower())
+        if (isinstance(risk_cfg, dict) and strategy_id)
+        else None
+    )
+    sleeve_cfg_mult = (
+        min(3.0, max(1.0, float(sleeve_cfg_raw)))
+        if (
+            isinstance(sleeve_cfg_raw, (int, float))
+            and not isinstance(sleeve_cfg_raw, bool)
+            and float(sleeve_cfg_raw) > 1.0
+        )
+        else 1.0
+    )
+    allowed_upside_mult = max(metals_cfg_mult, sleeve_cfg_mult)
+    if allowed_upside_mult > 1.0 and upward_slot > 1.0:
+        applied_upside = min(upward_slot, allowed_upside_mult)
+        upside_factor = min(max(upward_sig, upward_slot), applied_upside)
+        ceiling_pct = min(3.5, max_base_cap * applied_upside) * downside_factor
     else:
         upside_factor = 1.0
         ceiling_pct = max_base_cap * downside_factor

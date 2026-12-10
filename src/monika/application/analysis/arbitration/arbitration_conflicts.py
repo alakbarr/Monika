@@ -12,6 +12,10 @@ if TYPE_CHECKING:
 
 from monika.application.analysis.arbitration.arbitration_weights import ArbitrationResult
 
+_PANIC_DIP_CHOP_EXEMPT: frozenset[str] = frozenset(
+    {"connors_rsi2_equity", "index_ibs_pullback", "equity_intraday_gap_fade"}
+)
+
 logger = logging.getLogger("TradingAgent.SignalArbitrator")
 
 
@@ -245,7 +249,9 @@ async def _arbitration_conflicts__resolve_signal_conflict(
         )
 
     # 4b. Volatile Chop Protection: If market is in volatile chop, block quant signal when LLM is waiting/avoiding
-    if self._is_volatile_chop(market_regime, regime_info):
+    if self._is_volatile_chop(market_regime, regime_info) and not (
+        strat_id in _PANIC_DIP_CHOP_EXEMPT and not is_incubating
+    ):
         return ArbitrationResult(
             symbol=symbol,
             decision="avoid",

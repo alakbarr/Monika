@@ -201,6 +201,18 @@ def _load_index_ibs_pullback() -> None:
     _ = _m
 
 
+def _load_crypto_donchian_h4() -> None:
+    import monika.application.analysis.strategies.crypto_donchian_h4 as _m
+
+    _ = _m
+
+
+def _load_equity_intraday_gap_fade() -> None:
+    import monika.application.analysis.strategies.equity_intraday_gap_fade as _m
+
+    _ = _m
+
+
 _BUILTIN_LOADERS: tuple[tuple[str, Callable[[], None]], ...] = (
     ("gap_fade", _load_gap_fade),
     ("tsm_momentum", _load_tsm_momentum),
@@ -231,6 +243,8 @@ _BUILTIN_LOADERS: tuple[tuple[str, Callable[[], None]], ...] = (
     ("metals_donchian_trend", _load_metals_donchian_trend),
     ("cta_d1_trend", _load_cta_d1_trend),
     ("index_ibs_pullback", _load_index_ibs_pullback),
+    ("crypto_donchian_h4", _load_crypto_donchian_h4),
+    ("equity_intraday_gap_fade", _load_equity_intraday_gap_fade),
 )
 
 

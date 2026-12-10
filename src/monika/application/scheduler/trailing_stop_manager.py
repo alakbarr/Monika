@@ -166,8 +166,17 @@ class TrailingStopManager:
                 if pos.pair_group_id and not pos.pair_group_id.startswith("tranche_"):
                     continue
                 from monika.application.validation.data_validator import is_crypto_symbol
+                from monika.core.risk.trailing_math import is_exempt_friday_management
 
-                if self._is_forex_blocked and not is_crypto_symbol(pos.symbol):
+                if (
+                    self._is_forex_blocked
+                    and not is_crypto_symbol(pos.symbol)
+                    and not is_exempt_friday_management(
+                        getattr(pos, "trailing_override_json", None),
+                        source_strategy_id=getattr(pos, "source_strategy_id", None),
+                        decision_source=getattr(pos, "decision_source", None),
+                    )
+                ):
                     continue
                 ticket = getattr(pos, "mt5_ticket", None)
                 price_override = mt5_price_map.get(int(ticket)) if ticket else None

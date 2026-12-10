@@ -82,7 +82,9 @@ def _pit_quant_runner__resolve_quant_universe(
     trading_cfg = eff_settings.get("trading", {})
     symbols = [str(s).upper() for s in (trading_cfg.get("asset_universe") or [])]
     strats_cfg = trading_cfg.get("edge_strategy", {}).get("strategies", {})
-    if strats_cfg.get("connors_rsi2_equity", {}).get("enabled"):
+    if strats_cfg.get("connors_rsi2_equity", {}).get("enabled") or strats_cfg.get("equity_intraday_gap_fade", {}).get(
+        "enabled"
+    ):
         explicit_qu = trading_cfg.get("quant_universe")
         if isinstance(explicit_qu, list) and explicit_qu:
             symbols.extend(str(s).upper() for s in explicit_qu)
@@ -198,9 +200,11 @@ def _pit_quant_runner__build_quant_checkpoints(
     while cur_day <= end_day:
         is_weekday = cur_day.weekday() < 5
         if is_weekday:
-            if ("connors_rsi2_equity" in enabled_ids or "index_ibs_pullback" in enabled_ids) and not _is_nyse_holiday(
-                cur_day
-            ):
+            if (
+                "connors_rsi2_equity" in enabled_ids
+                or "index_ibs_pullback" in enabled_ids
+                or "equity_intraday_gap_fade" in enabled_ids
+            ) and not _is_nyse_holiday(cur_day):
                 eq_open = datetime(cur_day.year, cur_day.month, cur_day.day, 9, 35, tzinfo=ny_tz).astimezone(
                     timezone.utc
                 )
@@ -214,9 +218,11 @@ def _pit_quant_runner__build_quant_checkpoints(
                     _mark(datetime(cur_day.year, cur_day.month, cur_day.day, h, 0, tzinfo=timezone.utc), met=True)
             if enabled_ids - {
                 "connors_rsi2_equity",
+                "equity_intraday_gap_fade",
                 "index_ibs_pullback",
                 "asia_brk_metals",
                 "metals_donchian_trend",
+                "crypto_donchian_h4",
                 "cta_d1_trend",
                 "london_gold_breakout",
             }:
@@ -225,7 +231,7 @@ def _pit_quant_runner__build_quant_checkpoints(
         # 24/7-capable trend engines run D1 00:00 UTC and H4 bars (non-24/7 symbols skip weekends below)
         if "cta_d1_trend" in enabled_ids:
             _mark(datetime(cur_day.year, cur_day.month, cur_day.day, 0, 0, tzinfo=timezone.utc), met=True)
-        if "metals_donchian_trend" in enabled_ids:
+        if "metals_donchian_trend" in enabled_ids or "crypto_donchian_h4" in enabled_ids:
             for h in (0, 4, 8, 12, 16, 20):
                 _mark(datetime(cur_day.year, cur_day.month, cur_day.day, h, 0, tzinfo=timezone.utc), met=True)
         cur_day += timedelta(days=1)
@@ -291,12 +297,37 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
         except Exception:
             eff_gate = self.gate
 
-    base_risk_pct = float(risk_cfg.get("risk_percent_per_trade", eff_sizer.risk_percent))
-    eq_cap = int(risk_cfg.get("us_equity_max_concurrent", 12))
-    metals_cap = int(risk_cfg.get("metals_max_concurrent", 2))
-    total_cap = int(risk_cfg.get("max_concurrent_positions", 14))
+    base_risk_pct = float(risk_cfg.get("risk_percent_per_trade") or eff_sizer.risk_percent)
+
+    def _resolve_int_cap(raw_primary: Any, raw_fallback: Any, default: int) -> int:
+        val = raw_primary if raw_primary is not None else raw_fallback
+        return int(val) if val is not None else default
+
+    group_limits = risk_cfg.get("group_position_limits") or {}
+    eq_cap = _resolve_int_cap(risk_cfg.get("us_equity_max_concurrent"), None, 14)
+    metals_cap = _resolve_int_cap(group_limits.get("METALS"), risk_cfg.get("metals_max_concurrent"), 3)
+    indices_cap = _resolve_int_cap(group_limits.get("INDICES"), risk_cfg.get("index_ibs_max_concurrent"), 3)
+    crypto_cap = _resolve_int_cap(group_limits.get("CRYPTO"), risk_cfg.get("crypto_max_concurrent"), 2)
+    total_cap = _resolve_int_cap(risk_cfg.get("max_concurrent_positions"), None, 20)
     slot_weights = [float(w) for w in (risk_cfg.get("slot_decay_weights") or [])]
-    metals_mult = float(risk_cfg.get("metals_risk_multiplier", 1.5))
+    group_decays = risk_cfg.get("group_slot_decay_weights") or {}
+    vol_parity_map = risk_cfg.get("sleeve_vol_parity_multipliers") or {}
+    metals_mult = float(risk_cfg.get("metals_risk_multiplier") or 1.15)
+
+    def _group_of(sym_name: str, strat_id_name: str = "") -> str:
+        s_up = sym_name.upper()
+        if is_equity_cfd_symbol(s_up) or strat_id_name in ("connors_rsi2_equity", "equity_intraday_gap_fade"):
+            return "US_EQUITIES"
+        if s_up in ("US100", "US500", "US30", "USTEC") or strat_id_name == "index_ibs_pullback":
+            return "INDICES"
+        if s_up in ("XAUUSD", "XAGUSD", "XAUEUR", "XAUGBP", "XAGEUR") or strat_id_name in (
+            "metals_donchian_trend",
+            "asia_brk_metals",
+        ):
+            return "METALS"
+        if s_up in ("BTCUSD", "ETHUSD", "SOLUSD") or strat_id_name == "crypto_donchian_h4":
+            return "CRYPTO"
+        return "OTHER"
 
     checkpoints = self._build_quant_checkpoints(enabled_ids, include_ai_steps=(decision_mode == "hybrid"))
     active_positions: Dict[str, Dict[str, Any]] = {}
@@ -319,6 +350,9 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
                     if "connors_rsi2_equity" in strat_instances:
                         for sym in eq_symbols:
                             candidates.append(("connors_rsi2_equity", sym))
+                    if "equity_intraday_gap_fade" in strat_instances:
+                        for sym in eq_symbols:
+                            candidates.append(("equity_intraday_gap_fade", sym))
                     if "index_ibs_pullback" in strat_instances:
                         ibs_obj = strat_instances["index_ibs_pullback"]
                         ibs_syms = (
@@ -332,11 +366,13 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
                 if run_met:
                     is_weekend = current_time.weekday() >= 5
                     for sid, strat_obj in strat_instances.items():
-                        if sid in ("connors_rsi2_equity", "index_ibs_pullback"):
+                        if sid in ("connors_rsi2_equity", "equity_intraday_gap_fade", "index_ibs_pullback"):
                             continue
                         if sid == "cta_d1_trend" and (current_time.hour != 0 or current_time.minute != 0):
                             continue
-                        if sid == "metals_donchian_trend" and (current_time.minute != 0 or current_time.hour % 4 != 0):
+                        if sid in ("metals_donchian_trend", "crypto_donchian_h4") and (
+                            current_time.minute != 0 or current_time.hour % 4 != 0
+                        ):
                             continue
                         if sid == "london_gold_breakout" and (
                             current_time.minute != 0 or not (6 <= current_time.hour <= 9)
@@ -357,17 +393,33 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
 
                 # Phase 1: Evaluate eligible signals and rank cross-sectionally before slot allocation
                 ranked_signals: list[tuple[float, float, str, str, Any]] = []
-                cur_open_eq = sum(1 for v in active_positions.values() if is_equity_cfd_symbol(v["symbol"]))
-                cur_open_met = sum(1 for v in active_positions.values() if v["symbol"] in ("XAUUSD", "XAGUSD"))
+                cur_open_eq = sum(
+                    1
+                    for v in active_positions.values()
+                    if _group_of(v["symbol"], v["source_strategy_id"]) == "US_EQUITIES"
+                )
+                cur_open_met = sum(
+                    1 for v in active_positions.values() if _group_of(v["symbol"], v["source_strategy_id"]) == "METALS"
+                )
+                cur_open_ind = sum(
+                    1 for v in active_positions.values() if _group_of(v["symbol"], v["source_strategy_id"]) == "INDICES"
+                )
+                cur_open_cry = sum(
+                    1 for v in active_positions.values() if _group_of(v["symbol"], v["source_strategy_id"]) == "CRYPTO"
+                )
                 if len(active_positions) < total_cap:
                     for sid, symbol in candidates:
                         pos_key = f"{symbol}:{sid}"
                         if pos_key in active_positions:
                             continue
-                        is_eq = is_equity_cfd_symbol(symbol)
-                        if is_eq and cur_open_eq >= eq_cap:
+                        grp = _group_of(symbol, sid)
+                        if grp == "US_EQUITIES" and cur_open_eq >= eq_cap:
                             continue
-                        if symbol in ("XAUUSD", "XAGUSD") and cur_open_met >= metals_cap:
+                        if grp == "METALS" and cur_open_met >= metals_cap:
+                            continue
+                        if grp == "INDICES" and cur_open_ind >= indices_cap:
+                            continue
+                        if grp == "CRYPTO" and cur_open_cry >= crypto_cap:
                             continue
 
                         strat_obj = strat_instances[sid]
@@ -416,18 +468,51 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
                         ranked_signals.append((rank_score, sig_conf, symbol, sid, sig))
 
                 ranked_signals.sort(key=lambda item: (-item[0], -item[1], item[2], item[3]))
+                s1_open_syms = {
+                    v["symbol"]
+                    for v in active_positions.values()
+                    if v.get("source_strategy_id") == "connors_rsi2_equity"
+                }
+                s1_batch_syms = {sym for _, _, sym, sid, _ in ranked_signals if sid == "connors_rsi2_equity"}
+                deduped_signals = [
+                    item
+                    for item in ranked_signals
+                    if not (item[3] == "equity_intraday_gap_fade" and item[2] in (s1_open_syms | s1_batch_syms))
+                ]
 
                 # Phase 2: Size, gate, and execute top-ranked signals within active slot limits
-                for _, _, symbol, sid, sig in ranked_signals:
+                for _, _, symbol, sid, sig in deduped_signals:
                     pos_key = f"{symbol}:{sid}"
                     if len(active_positions) >= total_cap:
                         break
-                    is_eq = is_equity_cfd_symbol(symbol)
-                    open_eq = sum(1 for v in active_positions.values() if is_equity_cfd_symbol(v["symbol"]))
-                    open_met = sum(1 for v in active_positions.values() if v["symbol"] in ("XAUUSD", "XAGUSD"))
-                    if is_eq and open_eq >= eq_cap:
+                    grp = _group_of(symbol, sid)
+                    open_eq = sum(
+                        1
+                        for v in active_positions.values()
+                        if _group_of(v["symbol"], v["source_strategy_id"]) == "US_EQUITIES"
+                    )
+                    open_met = sum(
+                        1
+                        for v in active_positions.values()
+                        if _group_of(v["symbol"], v["source_strategy_id"]) == "METALS"
+                    )
+                    open_ind = sum(
+                        1
+                        for v in active_positions.values()
+                        if _group_of(v["symbol"], v["source_strategy_id"]) == "INDICES"
+                    )
+                    open_cry = sum(
+                        1
+                        for v in active_positions.values()
+                        if _group_of(v["symbol"], v["source_strategy_id"]) == "CRYPTO"
+                    )
+                    if grp == "US_EQUITIES" and open_eq >= eq_cap:
                         continue
-                    if symbol in ("XAUUSD", "XAGUSD") and open_met >= metals_cap:
+                    if grp == "METALS" and open_met >= metals_cap:
+                        continue
+                    if grp == "INDICES" and open_ind >= indices_cap:
+                        continue
+                    if grp == "CRYPTO" and open_cry >= crypto_cap:
                         continue
 
                     entry_price = float(sig.entry_price or 0.0)
@@ -436,12 +521,16 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
                     stop_loss = float(sig.stop_loss)
                     take_profit = float(sig.take_profit)
 
-                    if sid == "connors_rsi2_equity" and slot_weights:
-                        slot_mult = slot_weights[min(open_eq, len(slot_weights) - 1)]
-                    elif symbol in ("XAUUSD", "XAGUSD"):
-                        slot_mult = metals_mult
-                    else:
-                        slot_mult = 1.0
+                    grp_open = {
+                        "US_EQUITIES": open_eq,
+                        "METALS": open_met,
+                        "INDICES": open_ind,
+                        "CRYPTO": open_cry,
+                    }.get(grp, 0)
+                    vp_mult = float(vol_parity_map.get(sid, metals_mult if grp == "METALS" else 1.0))
+                    g_weights = group_decays.get(grp) or (slot_weights if sid == "connors_rsi2_equity" else [])
+                    decay_w = float(g_weights[min(grp_open, len(g_weights) - 1)]) if g_weights else 1.0
+                    slot_mult = vp_mult * decay_w
 
                     sizing = await eff_sizer.calculate_with_session(
                         session=session,
