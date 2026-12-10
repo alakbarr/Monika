@@ -329,9 +329,11 @@ Monika/
 │       │   │   │   ├── btcusd_dynamic_donchian.py
 │       │   │   │   ├── connors_rsi2_equity.py
 │       │   │   │   ├── crude_london_breakout.py
+│       │   │   │   ├── crypto_donchian_h4.py
 │       │   │   │   ├── cta_d1_trend.py
 │       │   │   │   ├── custom_adapter.py
 │       │   │   │   ├── decay_monitor.py
+│       │   │   │   ├── equity_intraday_gap_fade.py
 │       │   │   │   ├── evidence_store.py
 │       │   │   │   ├── gap_fade.py
 │       │   │   │   ├── gbpusd_trend_breakout.py
@@ -560,6 +562,7 @@ Monika/
 │       │   ├── analytics/
 │       │   │   ├── __init__.py
 │       │   │   ├── _institutional_chart_renderer.py
+│       │   │   ├── _paper_equity_exits.py
 │       │   │   ├── _workspace_chart_renderer.py
 │       │   │   ├── adversarial_outcome_tracker.py
 │       │   │   ├── agent_performance_monitor.py
@@ -1708,6 +1711,7 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   ├── _approval_models.py
 │       │   │   ├── _mandate_manager.py
+│       │   │   ├── _quant_sleeve_sizing.py
 │       │   │   ├── _sizing_core.py
 │       │   │   ├── _sizing_spec_resolver.py
 │       │   │   ├── approval_hub.py
@@ -3356,6 +3360,7 @@ Monika/
 │   │   │   │   │   ├── test_liquidity_sweep_edge.py
 │   │   │   │   │   ├── test_monika_capability_expansion.py
 │   │   │   │   │   ├── test_new_empirical_strategies.py
+│   │   │   │   │   ├── test_phase4_penta_suite_and_exits.py
 │   │   │   │   │   ├── test_pipeline_defensive_bias_fixes.py
 │   │   │   │   │   ├── test_profitability_structural_fixes.py
 │   │   │   │   │   ├── test_promoted_empirical_strategies.py
@@ -4619,4 +4624,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 467 | **Total Tracked Files**: 4121
+**Total Tracked Directories**: 467 | **Total Tracked Files**: 4126

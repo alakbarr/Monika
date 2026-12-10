@@ -33,8 +33,8 @@ class OverviewResponse(ResponseSchema):
     timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     is_live: bool = Field(default=False)
     is_paper: bool = Field(default=True)
-    strategy_profile: Optional[str] = "ai_only"
-    decision_mode: Optional[str] = "ai_only"
+    strategy_profile: Optional[str] = "penta_multi_asset"
+    decision_mode: Optional[str] = "hybrid"
 
 
 class PositionItem(ResponseSchema):

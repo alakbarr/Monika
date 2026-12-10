@@ -237,7 +237,7 @@ DEFAULT_COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec(
         "profile",
         "_cmd_profile",
-        "[Admin] Pilih atau rollback profil strategi quant (/profile [a|b|c|ai_only|rollback] [hybrid|quant_profile])",
+        "[Admin] Pilih atau rollback profil strategi quant (/profile [penta_multi_asset|rollback] [hybrid|quant_profile])",
         admin_only=True,
         command_type=CommandType.ADMIN,
     ),

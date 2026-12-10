@@ -24,7 +24,7 @@ class StrategySubcommand(Subcommand):
     """Manage multi-asset quantitative strategy profiles and individual strategy toggles."""
 
     name: str = "strategy"
-    description: str = "List, select strategy profiles (A/B/C/ai_only), and enable or disable strategies."
+    description: str = "List, select strategy profiles (penta_multi_asset), and enable or disable strategies."
 
     def register_subparser(self, subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
         parser = subparsers.add_parser(self.name, help=self.description)
@@ -35,11 +35,9 @@ class StrategySubcommand(Subcommand):
 
         prof_p = act_sub.add_parser(
             "profile",
-            help="Switch active strategy profile (hybrid_macro_council, profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only).",
+            help="Switch active strategy profile (penta_multi_asset or certified custom profile).",
         )
-        prof_p.add_argument(
-            "profile_id", help="Profile ID or alias (e.g. council, hybrid_macro_council, a, b, c, ai_only)"
-        )
+        prof_p.add_argument("profile_id", help="Profile ID or alias (e.g. penta_multi_asset, default, penta, core)")
         prof_p.add_argument(
             "--decision-mode",
             choices=["quant_profile", "hybrid", "ai_only"],
@@ -88,9 +86,9 @@ class StrategySubcommand(Subcommand):
             strats_cfg = ((trading_cfg.get("edge_strategy") or {}) if isinstance(trading_cfg, dict) else {}).get(
                 "strategies", {}
             )
-            active_profile = str(trading_cfg.get("strategy_profile") or "ai_only")
-            decision_mode = str(trading_cfg.get("decision_mode") or "ai_only")
-            ai_engine = str(trading_cfg.get("ai_engine") or "classic_confluence")
+            active_profile = str(trading_cfg.get("strategy_profile") or "penta_multi_asset")
+            decision_mode = str(trading_cfg.get("decision_mode") or "hybrid")
+            ai_engine = str(trading_cfg.get("ai_engine") or "macro_regime_council")
             pt_cfg = trading_cfg.get("paper_trading") or settings.get("paper_trading") or {}
             is_paper = bool(pt_cfg.get("enabled", True)) if isinstance(pt_cfg, dict) else True
 

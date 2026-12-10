@@ -14,11 +14,11 @@ interface StrategyProfileGovernanceCardProps {
 }
 
 const CORE_STRATEGIES = [
-  { id: 'connors_rsi2_equity', title: 'Connors RSI(2) D1 Equities', scope: '303 US CFDs · Daily mean reversion' },
-  { id: 'index_ibs_pullback', title: 'Index IBS Pullback D1', scope: 'US500 / US100 / US30 · Pullback' },
-  { id: 'asia_brk_metals', title: 'Asia Breakout M15 Metals', scope: 'XAU / XAG · Session breakout' },
-  { id: 'metals_donchian_trend', title: 'Donchian(20) H4 Trend Metals', scope: 'XAU / XAG · Trend follower' },
-  { id: 'london_gold_breakout', title: 'London Gold Breakout H1', scope: 'XAUUSD · London open momentum' },
+  { id: 'connors_rsi2_equity', title: 'S1: Connors RSI(2) D1 Equities', scope: '303 US CFDs · +2 ATR lock & 15:55 ET SMA5' },
+  { id: 'index_ibs_pullback', title: 'S2: Index IBS Pullback D1', scope: 'US100 / US500 / US30 · VIX(D-1)<=33' },
+  { id: 'metals_donchian_trend', title: 'S3: Metals Donchian(20) H4 Trend', scope: '5 Metals · 260-bar D1 52w>=0.96 + Soft DXY' },
+  { id: 'crypto_donchian_h4', title: 'S4: Crypto Donchian(20) H4 Trend', scope: 'BTC / ETH / SOL · US500>SMA200 + VIX<28' },
+  { id: 'equity_intraday_gap_fade', title: 'S5: Intraday Equity Gap Fade', scope: '303 US CFDs · 09:30-15:55 ET (0 Swap, S1>S5)' },
 ];
 
 function compactMetric(raw: string | number | null | undefined, fallback = '—'): string {
@@ -46,8 +46,10 @@ export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCa
     setLocalProfilesInfo(profilesInfo);
   }, [profilesInfo]);
 
-  const currentProfile = String(getFieldValue(['trading', 'strategy_profile'], localProfilesInfo?.active_profile || 'ai_only'));
-  const currentMode = String(getFieldValue(['trading', 'decision_mode'], localProfilesInfo?.decision_mode || 'ai_only'));
+  const currentProfile = String(
+    getFieldValue(['trading', 'strategy_profile'], localProfilesInfo?.active_profile || 'penta_multi_asset'),
+  );
+  const currentMode = String(getFieldValue(['trading', 'decision_mode'], localProfilesInfo?.decision_mode || 'hybrid'));
   const previousProfile = localProfilesInfo?.previous_strategy_profile;
   const stagedCustomIds = getFieldValue(['trading', 'edge_strategy', 'custom_strategy_ids'], []);
   const customStrategyIds = Array.from(
@@ -178,10 +180,7 @@ export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCa
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(235px, 1fr))', gap: '10px' }}>
           {localProfilesInfo.profiles.map((prof) => {
             const selected = currentProfile === prof.profile_id;
-            const isRec =
-              prof.profile_id === 'hybrid_macro_council' ||
-              prof.profile_id === 'hybrid_optimal' ||
-              prof.profile_id === 'profile_b_optimal';
+            const isRec = prof.profile_id === 'penta_multi_asset';
             const fullNotes = `${prof.expected_trades_per_year}/yr · WR ${prof.expected_win_rate_pct} · CAGR ${prof.expected_cagr_pct} · DD ${prof.expected_max_dd_pct}`;
             return (
               <button

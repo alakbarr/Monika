@@ -155,16 +155,16 @@ def _register_desks_subparser(subparsers: argparse._SubParsersAction) -> argpars
 def _register_strategy_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
     parser = subparsers.add_parser(
         "strategy",
-        help="List, select strategy profiles (A/B/C/ai_only), and enable or disable strategies.",
+        help="List, select strategy profiles (penta_multi_asset), and enable or disable strategies.",
     )
     act_sub = parser.add_subparsers(dest="strategy_action")
     list_p = act_sub.add_parser("list", help="Show active profile, available profiles, and strategy statuses.")
     list_p.add_argument("--config", type=str, default=None, help="Optional custom settings.yaml path")
     prof_p = act_sub.add_parser(
         "profile",
-        help="Switch active strategy profile (hybrid_macro_council, profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only).",
+        help="Switch active strategy profile (penta_multi_asset or certified custom profile).",
     )
-    prof_p.add_argument("profile_id", help="Profile ID or alias (e.g. council, hybrid_macro_council, a, b, c, ai_only)")
+    prof_p.add_argument("profile_id", help="Profile ID or alias (e.g. penta_multi_asset, default, penta, core)")
     prof_p.add_argument(
         "--decision-mode",
         choices=["quant_profile", "hybrid", "ai_only"],
@@ -261,7 +261,7 @@ AVAILABLE_SUBCOMMANDS: List[Subcommand] = [
     ),
     _LazySubcommand(
         "strategy",
-        "List, select strategy profiles (A/B/C/ai_only), and enable or disable strategies.",
+        "List, select strategy profiles (penta_multi_asset), and enable or disable strategies.",
         "monika.interfaces.cli.subcommands.strategy",
         "StrategySubcommand",
         _register_strategy_subparser,

@@ -159,6 +159,7 @@ class RiskConfig(SubscriptableConfig):
     min_risk_multiplier_floor: float | None = Field(default=0.20, ge=0.05, le=1.0)
     min_margin_level_pct: float | None = Field(default=200.0, ge=0.0, le=5000.0)
     index_ibs_max_concurrent: int | None = Field(default=None, ge=0, le=10)
+    crypto_max_concurrent: int | None = Field(default=None, ge=0, le=10)
     ai_council_max_concurrent: int | None = Field(default=None, ge=1, le=14)
     ai_council_risk_percent_per_trade: float | None = Field(default=None, ge=0.1, le=2.0)
     ai_council_use_judge_tier_sizing: bool | None = None
@@ -621,10 +622,10 @@ class MT5Config(SubscriptableConfig):
 
 
 class TradingConfig(SubscriptableConfig):
-    strategy_profile: str | None = Field(default="ai_only")
+    strategy_profile: str | None = Field(default="penta_multi_asset")
     previous_strategy_profile: str | None = Field(default=None)
-    decision_mode: Literal["ai_only", "hybrid", "quant_profile"] | None = Field(default="ai_only")
-    ai_engine: Literal["classic_confluence", "macro_regime_council"] | None = Field(default="classic_confluence")
+    decision_mode: Literal["ai_only", "hybrid", "quant_profile"] | None = Field(default="hybrid")
+    ai_engine: Literal["classic_confluence", "macro_regime_council"] | None = Field(default="macro_regime_council")
     allow_hedging: bool | None = Field(default=DEFAULT_ALLOW_HEDGING)
     cost_mode: str | None = "standard"
     stage1_self_consistency_enabled: bool | None = True

@@ -28,7 +28,7 @@ _SETTINGS_FILE_LOCK = asyncio.Lock()
 
 class StrategyProfileSelectRequest(BaseModel):
     profile_id: str = Field(
-        description="Profile ID or alias (hybrid_macro_council, profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only)"
+        description="Profile ID or alias (penta_multi_asset, default, penta, multi_asset, core, recommended)"
     )
     decision_mode: Optional[str] = Field(
         default=None, description="Optional decision mode override (quant_profile, hybrid, ai_only)"
@@ -144,10 +144,10 @@ async def list_strategy_profiles_impl(
 
     return {
         "status": "success",
-        "active_profile": trading_cfg.get("strategy_profile", "ai_only"),
+        "active_profile": trading_cfg.get("strategy_profile", "penta_multi_asset"),
         "previous_strategy_profile": trading_cfg.get("previous_strategy_profile"),
-        "decision_mode": trading_cfg.get("decision_mode", "ai_only"),
-        "ai_engine": trading_cfg.get("ai_engine", "classic_confluence"),
+        "decision_mode": trading_cfg.get("decision_mode", "hybrid"),
+        "ai_engine": trading_cfg.get("ai_engine", "macro_regime_council"),
         "paper_trading_enabled": is_paper,
         "risk_percent_per_trade": risk_cfg.get("risk_percent_per_trade", 1.25),
         "max_risk_amount_usd": risk_cfg.get("max_risk_amount_usd"),

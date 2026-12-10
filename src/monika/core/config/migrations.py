@@ -17,8 +17,35 @@ from monika.core.config.catalog_materializer import materialize_models_catalog
 
 logger = logging.getLogger("TradingAgent.Config.Migrations")
 
-CURRENT_CONFIG_VERSION = 5
+CURRENT_CONFIG_VERSION = 6
 SUPPORT_FLOOR_VERSION = 1
+
+_LEGACY_RETIRED_BUILTINS: frozenset[str] = frozenset(
+    {
+        "profile_a_conservative",
+        "profile_b_optimal",
+        "profile_c_low_dd",
+        "ai_only",
+        "hybrid_optimal",
+        "hybrid_macro_council",
+        "a",
+        "b",
+        "c",
+        "profil_a",
+        "profil_b",
+        "profil_c",
+        "profile_a",
+        "profile_b",
+        "profile_c",
+        "hybrid",
+        "macro_council",
+        "council",
+        "hybrid_council",
+        "fortress",
+        "hybrid_fortress",
+        "classic",
+    }
+)
 
 _RETIRED_SECTION_KEYS: dict[tuple[str, ...], tuple[str, ...]] = {
     ("execution",): (
@@ -34,6 +61,8 @@ _RETIRED_SECTION_KEYS: dict[tuple[str, ...], tuple[str, ...]] = {
     ("trading", "paper_trading"): ("allow_offline_spread_skip",),
     ("trading", "schedule"): ("price_fetch_minutes",),
     ("trading", "edge_strategy", "gap_fade"): ("min_gap_pips", "assumed_spread_pips", "assumed_slippage_pips"),
+    ("trading", "risk"): ("strategy_min_rr_overrides",),
+    ("risk",): ("strategy_min_rr_overrides",),
     ("trading", "timesfm"): ("sizing_tail_risk_adjustment", "stat_arb_confirmation", "momentum_anti_exhaustion"),
     ("trading", "timesfm", "expectancy_gate"): ("min_probabilistic_expectancy",),
     ("timesfm",): ("sizing_tail_risk_adjustment", "stat_arb_confirmation", "momentum_anti_exhaustion"),
@@ -336,10 +365,61 @@ def _apply_v4_to_v5(cfg: dict[str, Any]) -> dict[str, Any]:
     return settings
 
 
+def _apply_v5_to_v6(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Apply v5 -> v6 migration: retire strategy_min_rr_overrides & upgrade legacy profiles to penta_multi_asset."""
+    from monika.core.config.strategy_profiles import StrategyProfileService
+
+    settings = copy.deepcopy(cfg)
+    _cleanup_legacy_keys(settings)
+
+    trading = settings.get("trading")
+    if isinstance(trading, dict):
+        risk_sec = trading.get("risk")
+        if isinstance(risk_sec, dict):
+            risk_sec.pop("strategy_min_rr_overrides", None)
+        raw_prev = str(trading.get("previous_strategy_profile") or "").strip().lower()
+        if raw_prev in _LEGACY_RETIRED_BUILTINS:
+            trading["previous_strategy_profile"] = None
+
+        raw_prof = str(trading.get("strategy_profile") or "").strip().lower()
+        if raw_prof in _LEGACY_RETIRED_BUILTINS:
+            patch = StrategyProfileService.build_settings_patch("penta_multi_asset")["trading"]
+            trading["strategy_profile"] = patch["strategy_profile"]
+            trading["decision_mode"] = patch["decision_mode"]
+            trading["ai_engine"] = patch["ai_engine"]
+            trading["allow_hedging"] = False
+            restricted = {str(s).strip().upper() for s in (trading.get("restricted_assets") or []) if str(s).strip()}
+            for u_key in ("asset_universe", "symbols"):
+                trading[u_key] = [s for s in patch[u_key] if s.upper() not in restricted]
+            trading["quant_universe_file"] = patch["quant_universe_file"]
+            raw_risk = trading.get("risk")
+            cur_risk: dict[str, Any] = dict(raw_risk) if isinstance(raw_risk, dict) else {}
+            cur_risk.update(patch["risk"])
+            cur_risk.pop("strategy_min_rr_overrides", None)
+            trading["risk"] = cur_risk
+            raw_edge = trading.get("edge_strategy")
+            cur_edge: dict[str, Any] = dict(raw_edge) if isinstance(raw_edge, dict) else {}
+            cur_edge["strategies"] = patch["edge_strategy"]["strategies"]
+            trading["edge_strategy"] = cur_edge
+        elif not raw_prof:
+            trading["strategy_profile"] = "penta_multi_asset"
+
+    # Fail-closed paper_trading preservation
+    pt_sec = settings.get("paper_trading")
+    if not isinstance(pt_sec, dict):
+        settings["paper_trading"] = {"enabled": True}
+    elif "enabled" not in pt_sec:
+        pt_sec["enabled"] = True
+
+    settings["_config_version"] = 6
+    return settings
+
+
 MIGRATION_REGISTRY[2] = _apply_v1_to_v2
 MIGRATION_REGISTRY[3] = _apply_v2_to_v3
 MIGRATION_REGISTRY[4] = _apply_v3_to_v4
 MIGRATION_REGISTRY[5] = _apply_v4_to_v5
+MIGRATION_REGISTRY[6] = _apply_v5_to_v6
 
 
 def migrate_settings(raw_settings: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
@@ -402,6 +482,13 @@ def migrate_settings(raw_settings: dict[str, Any]) -> tuple[dict[str, Any], list
         settings["_config_version"] = 5
         applied.append("Upgraded config version to 5")
         version = 5
+
+    if version < 6:
+        migrated_v6 = _apply_v5_to_v6(settings)
+        settings.clear()
+        settings.update(migrated_v6)
+        applied.append("Upgraded config version to 6 (penta_multi_asset + retired strategy_min_rr_overrides)")
+        version = 6
 
     applied.extend(_cleanup_legacy_keys(settings))
     return settings, applied

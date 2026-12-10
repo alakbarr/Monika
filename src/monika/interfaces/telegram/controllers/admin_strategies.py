@@ -42,9 +42,9 @@ async def cmd_strategies(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYP
             settings.get("paper_trading") if isinstance(settings, dict) else {}
         )
         is_paper = bool(pt_cfg.get("enabled", True)) if isinstance(pt_cfg, dict) else True
-        active_profile = html.escape(str(trading_cfg.get("strategy_profile") or "ai_only"))
-        decision_mode = html.escape(str(trading_cfg.get("decision_mode") or "ai_only"))
-        ai_engine = html.escape(str(trading_cfg.get("ai_engine") or "classic_confluence"))
+        active_profile = html.escape(str(trading_cfg.get("strategy_profile") or "penta_multi_asset"))
+        decision_mode = html.escape(str(trading_cfg.get("decision_mode") or "hybrid"))
+        ai_engine = html.escape(str(trading_cfg.get("ai_engine") or "macro_regime_council"))
         strats_cfg = trading_cfg.get("edge_strategy", {}).get("strategies", {})
 
         lines = [
@@ -52,7 +52,13 @@ async def cmd_strategies(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYP
             f"• Active Profile: <code>{active_profile}</code> · Mode: <code>{decision_mode}</code> · Engine: <code>{ai_engine}</code>\n"
             f"• Execution: <b>{'PAPER' if is_paper else 'LIVE'}</b> · Risk/Trade: <b>{risk_cfg.get('risk_percent_per_trade', 1.25)}%</b>\n"
         ]
-        core_ids = ("connors_rsi2_equity", "index_ibs_pullback", "asia_brk_metals", "metals_donchian_trend")
+        core_ids = (
+            "connors_rsi2_equity",
+            "index_ibs_pullback",
+            "metals_donchian_trend",
+            "crypto_donchian_h4",
+            "equity_intraday_gap_fade",
+        )
         all_ids = list(core_ids) + [s for s in StrategyRegistry.list_strategies() if s not in core_ids]
         lines.append("<b>Core &amp; Registered Edge Strategies</b>")
         for sid in all_ids[:12]:
@@ -87,7 +93,7 @@ async def cmd_strategies(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYP
 
 
 async def cmd_profile(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    """Inspect or switch quant strategy profile (/profile [a|b|c|ai_only] [hybrid|quant_profile|ai_only] [-y])."""
+    """Inspect or switch quant strategy profile (/profile [penta_multi_asset|rollback] [hybrid|quant_profile|ai_only] [-y])."""
     if not update.message:
         return
     if not bot._is_authorized(update):
@@ -108,8 +114,8 @@ async def cmd_profile(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) 
             settings.get("paper_trading") if isinstance(settings, dict) else {}
         )
         is_paper = bool(pt_cfg.get("enabled", True)) if isinstance(pt_cfg, dict) else True
-        active_p = str(trading_cfg.get("strategy_profile") or "ai_only")
-        active_dm = str(trading_cfg.get("decision_mode") or "ai_only")
+        active_p = str(trading_cfg.get("strategy_profile") or "penta_multi_asset")
+        active_dm = str(trading_cfg.get("decision_mode") or "hybrid")
 
         lines = [
             "<b>● SELECTABLE STRATEGY PROFILES</b>\n"
@@ -124,7 +130,7 @@ async def cmd_profile(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) 
                 f"CAGR: {html.escape(prof.expected_cagr_pct)} · MaxDD: {html.escape(prof.expected_max_dd_pct)}"
             )
         lines.append(
-            "\nSwitch examples (Admin): <code>/profile council</code>, <code>/profile b hybrid</code>, or <code>/profile c -y</code>"
+            "\nSwitch examples (Admin): <code>/profile penta_multi_asset</code>, <code>/profile penta hybrid</code>, or <code>/profile rollback</code>"
         )
         await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
         return

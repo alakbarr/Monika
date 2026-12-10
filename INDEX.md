@@ -6271,6 +6271,11 @@
   - `async persist_mandate_state(hub: Any, repo: Any, session: Any | None) -> None`: Persist active bounded mandate + signed revocation list via SystemConfig/RiskRepository.
   - `async load_mandate_state(hub: Any, repo: Any, session: Any | None) -> bool`: Restore active bounded mandate + signed revocation list, latching fail-closed on corruption.
 
+#### `_quant_sleeve_sizing.py` - *Vol-Parity and Group-Slot-Decay multiplier resolution for S1-S5 quantitative sleeves.*
+- **Path**: [`src/monika/domain/risk/_quant_sleeve_sizing.py`](src/monika/domain/risk/_quant_sleeve_sizing.py)
+- **Top-Level Functions**:
+  - `resolve_quant_sleeve_multiplier(risk_cfg: dict[str, Any] | None) -> float | None`: Resolve deterministic Vol-Parity x Group-Slot-Decay multiplier for S1-S5 sleeves.
+
 #### `_sizing_core.py` - *Core Position Sizing Math, Regime Multipliers, and Instrument Spec Resolution.*
 - **Path**: [`src/monika/domain/risk/_sizing_core.py`](src/monika/domain/risk/_sizing_core.py)
 - **Top-Level Functions**:
@@ -9596,6 +9601,13 @@
     - `__init__(settings: Optional[Dict[str, Any]]) -> None`
     - `async evaluate(session: Any, symbol: str, settings: Optional[Dict[str, Any]], ...) -> EdgeSignal`
 
+#### `crypto_donchian_h4.py`
+- **Path**: [`src/monika/application/analysis/strategies/crypto_donchian_h4.py`](src/monika/application/analysis/strategies/crypto_donchian_h4.py)
+- **Classes**:
+  - `class CryptoDonchianH4Strategy(EdgeStrategy)`: S4 24/7 H4 Donchian(20) Trend-Following Strategy for BTCUSD, ETHUSD & SOLUSD.
+    - `__init__(settings: Optional[dict[str, Any]]) -> None`
+    - `async evaluate(session: Any, symbol: str, settings: Optional[dict[str, Any]], ...) -> EdgeSignal`
+
 #### `cta_d1_trend.py`
 - **Path**: [`src/monika/application/analysis/strategies/cta_d1_trend.py`](src/monika/application/analysis/strategies/cta_d1_trend.py)
 - **Classes**:
@@ -9640,6 +9652,14 @@
     - `reset() -> None`
 - **Top-Level Functions**:
   - `get_strategy_decay_monitor() -> StrategyDecayMonitor`
+
+#### `equity_intraday_gap_fade.py`
+- **Path**: [`src/monika/application/analysis/strategies/equity_intraday_gap_fade.py`](src/monika/application/analysis/strategies/equity_intraday_gap_fade.py)
+- **Classes**:
+  - `class EquityIntradayGapFadeStrategy(EdgeStrategy)`: S5 Intraday Equity Opening Gap Fade Strategy across 303 US Equity CFDs (Zero Overnight Swap).
+    - `__init__(settings: Optional[dict[str, Any]]) -> None`
+    - `is_enabled(symbol: str) -> bool`
+    - `async evaluate(session: Any, symbol: str, settings: Optional[dict[str, Any]], ...) -> EdgeSignal`
 
 #### `evidence_store.py` - *Strategy Evidence Store & Evidence Decay Engine.*
 - **Path**: [`src/monika/application/analysis/strategies/evidence_store.py`](src/monika/application/analysis/strategies/evidence_store.py)
@@ -11922,6 +11942,11 @@
     - `__init__(initial_bytes: bytes) -> None`
 - **Top-Level Functions**:
   - `generate_institutional_smc_chart(ohlcv_rows: list[dict] | pd.DataFrame | None, symbol: str, timeframe: str) -> tuple[AnnotatedChartBuffer, Optional[str]]`: Render TradingView-dark OHLCV+SMC chart and return `(AnnotatedChartBuffer, saved_path)`.
+
+#### `_paper_equity_exits.py` - *Custom equity exit evaluators (`equity_intraday_eod`, `equity_sma5_d1`, profit-lock) for PaperFillEvaluator.*
+- **Path**: [`src/monika/application/analytics/_paper_equity_exits.py`](src/monika/application/analytics/_paper_equity_exits.py)
+- **Top-Level Functions**:
+  - `async apply_equity_custom_paper_exit() -> tuple[dict[str, Any] | None, bool]`: Evaluate `equity_intraday_eod` or `equity_sma5_d1` (+ profit-lock) for open paper trades.
 
 #### `_workspace_chart_renderer.py` - *Multi-panel workspace candlestick, SMC, volume profile, and TimesFM cone renderer.*
 - **Path**: [`src/monika/application/analytics/_workspace_chart_renderer.py`](src/monika/application/analytics/_workspace_chart_renderer.py)
@@ -22584,7 +22609,7 @@
 - **Path**: [`src/monika/interfaces/telegram/controllers/admin_strategies.py`](src/monika/interfaces/telegram/controllers/admin_strategies.py)
 - **Top-Level Functions**:
   - `async cmd_strategies(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`
-  - `async cmd_profile(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`: Inspect or switch quant strategy profile (/profile [a|b|c|ai_only] [hybrid|quant_profile|ai_only] [-y]).
+  - `async cmd_profile(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None`: Inspect or switch quant strategy profile (/profile [penta_multi_asset|rollback] [hybrid|quant_profile|ai_only] [-y]).
 
 #### `callback_dispatch.py` - *Callback Query Dispatcher for Telegram Inline Keyboards.*
 - **Path**: [`src/monika/interfaces/telegram/controllers/callback_dispatch.py`](src/monika/interfaces/telegram/controllers/callback_dispatch.py)

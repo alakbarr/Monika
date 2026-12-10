@@ -32,21 +32,12 @@ AIEngineLiteral = Literal["classic_confluence", "macro_regime_council"]
 
 BUILTIN_RESERVED_PROFILE_IDS: frozenset[str] = frozenset(
     {
-        "profile_a_conservative",
-        "profile_b_optimal",
-        "profile_c_low_dd",
-        "ai_only",
-        "hybrid_optimal",
-        "hybrid_macro_council",
-        # Canonical built-in aliases
-        "conservative",
-        "optimal",
-        "low_dd",
-        "pure_quant",
-        "classic",
+        "penta_multi_asset",
         "default",
-        "hybrid",
-        "macro_council",
+        "penta",
+        "multi_asset",
+        "core",
+        "recommended",
     }
 )
 

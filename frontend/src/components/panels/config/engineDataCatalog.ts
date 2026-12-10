@@ -37,6 +37,7 @@ export const ENGINE_DATA_SECTIONS: SettingsSectionDef[] = [
           { id: 'analysis.zoma_visual_auditor.single_chart_qps_seconds', path: ['analysis', 'zoma_visual_auditor', 'single_chart_qps_seconds'], label: 'ZOMA Fallback Chart Pacing', description: 'Seconds between single-chart QPS fallback passes.', kind: 'number', defaultVal: 0.6, min: 0, max: 10, step: 0.1, unit: 'SEC' },
           { id: 'analysis.zoma_visual_auditor.flag_threshold', path: ['analysis', 'zoma_visual_auditor', 'flag_threshold'], label: 'ZOMA Defect Flag Threshold', description: 'Visual probability flagging pierced SL or blocked TP geometry.', kind: 'number', defaultVal: 0.55, min: 0, max: 1, step: 0.05 },
           { id: 'analysis.zoma_visual_auditor.down_weight_multiplier', path: ['analysis', 'zoma_visual_auditor', 'down_weight_multiplier'], label: 'ZOMA Down-Weight Multiplier', description: 'Risk multiplier applied when advisory ZOMA flags visual defect.', kind: 'number', defaultVal: 0.4, min: 0.05, max: 1, step: 0.05 },
+          { id: 'analysis.zoma_visual_auditor.visual_conviction_sizing_mode', path: ['analysis', 'zoma_visual_auditor', 'visual_conviction_sizing_mode'], label: 'Visual Conviction Sizing Mode', description: 'Control whether Track 2 multimodal vision logs shadow telemetry only or adjusts sizing.', kind: 'select', defaultVal: 'shadow_telemetry', options: [{ value: 'shadow_telemetry', label: 'Shadow Telemetry' }, { value: 'soft_sizing', label: 'Soft Sizing' }] },
         ],
       },
       {

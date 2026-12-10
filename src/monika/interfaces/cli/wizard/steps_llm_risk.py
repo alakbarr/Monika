@@ -264,7 +264,7 @@ def step_risk(
     custom_idx = len(ssot_profiles) + 1
     console.print(f"  {custom_idx}. [bold cyan]Custom Parameters[/]: Manual risk parameters input")
 
-    profile_choice = ask_step(f"Select strategy profile (1-{custom_idx})", default="2")
+    profile_choice = ask_step(f"Select strategy profile (1-{custom_idx})", default="1")
     if profile_choice.lower() in ("b", "back"):
         return max(1, current_step - 1), True
 

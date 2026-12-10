@@ -103,14 +103,7 @@ def get_profile_with_custom(
     raise ValueError(f"Unknown strategy profile '{name}'. Valid profiles: {valid}")
 
 
-_BUILTIN_PROFILE_ORDER = (
-    "hybrid_macro_council",
-    "hybrid_optimal",
-    "profile_a_conservative",
-    "profile_b_optimal",
-    "profile_c_low_dd",
-    "ai_only",
-)
+_BUILTIN_PROFILE_ORDER = ("penta_multi_asset",)
 
 
 def list_profiles_with_custom(

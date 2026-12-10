@@ -1,11 +1,10 @@
 """
 Single Source of Truth (SSOT) for Monika Multi-Asset Quantitative Strategy Profiles.
 
-Defines verified risk, slot-decay, universe, and strategy activation presets:
-- profile_a_conservative: T3 1.85% (~210% CAGR, ~1,034 trades/yr, ~64.7% WR, ~27.6% MTM DD)
-- profile_b_optimal: T4 2.00% (~240% CAGR, ~1,035 trades/yr, ~64.6% WR, ~29.4% MTM DD)
-- profile_c_low_dd: Tighter 1.50% (~165-185% CAGR, ~66% WR, ~21.7% Core / 24.4% LowDD)
-- ai_only: Classic LLM-led pipeline defaults (clean-install baseline)
+Defines the exclusive institutional default profile:
+- penta_multi_asset: Monika Penta Multi-Asset — 5-Engine Institutional Core (S1-S5)
+  Paired with Role-Calibrated Cognitive Audit (Track 1/2, zero hardcoded models)
+  and Zero-Exception Mechanical Fortress RiskGate (min_rr_ratio >= 1.50, heat <= 20.0%).
 """
 
 from __future__ import annotations
@@ -91,6 +90,19 @@ DEFAULT_QUANT_SLOT_DECAY_10: list[float] = [
     0.30,
 ]
 
+PENTA_MULTI_ASSET_UNIVERSE: list[str] = [
+    "US100",
+    "US500",
+    "US30",
+    "XAUUSD",
+    "XAGUSD",
+    "XAUEUR",
+    "XAUGBP",
+    "XAGEUR",
+    "BTCUSD",
+    "ETHUSD",
+    "SOLUSD",
+]
 QUANT_ASSET_UNIVERSE: list[str] = ["XAUUSD", "XAGUSD", "US500"]
 CLASSIC_ASSET_UNIVERSE: list[str] = [
     "XAUUSD",
@@ -146,12 +158,13 @@ _COUNCIL_RESET_RISK_KEYS: tuple[str, ...] = (
     "ai_council_max_concurrent",
     "ai_council_risk_percent_per_trade",
     "ai_council_use_judge_tier_sizing",
-    "strategy_min_rr_overrides",
     "max_spread_to_tp_ratio",
     "group_position_limits",
     "index_overlap_policy",
     "sleeve_vol_parity_multipliers",
     "group_slot_decay_weights",
+    "metals_trend_max_concurrent",
+    "crypto_max_concurrent",
 )
 
 KNOWN_BUILTIN_STRATEGY_IDS: tuple[str, ...] = (
@@ -204,278 +217,66 @@ DETERMINISTIC_QUANT_PROFILE_STRATEGIES: frozenset[str] = frozenset(
 )
 
 
-def _quant_strategies_config(rsi_entry_max: float) -> dict[str, dict[str, Any]]:
-    return {
-        "connors_rsi2_equity": {
-            "enabled": True,
-            "rsi_entry_max": float(rsi_entry_max),
-            "max_hold_trading_days": 8,
-            "atr_sl_mult": 2.0,
-            "atr_tp_mult": 3.0,
-        },
-        "asia_brk_metals": {
-            "enabled": True,
-            "be_trigger_r": 0.65,
-            "be_lock_r": 0.15,
-            "max_hold_hours": 12.0,
-        },
-        "metals_donchian_trend": {
-            "enabled": True,
-            "donchian_period": 20,
-            "trail_trigger_r": 1.2,
-            "max_hold_hours": 192.0,
-        },
-    }
-
-
 STRATEGY_PROFILES: dict[str, StrategyProfileSpec] = {
-    "profile_a_conservative": StrategyProfileSpec(
-        profile_id="profile_a_conservative",
-        label="Profil A — Conservative Quantitative (T3 1.85%)",
-        short_name="Profil A (Conservative)",
-        description="303 US Equity D1 Connors RSI2<=20 + Gold/Silver Asia Break & Donchian Trend (1.85% base risk).",
-        decision_mode="quant_profile",
-        expected_trades_per_year="~1,034",
-        expected_win_rate_pct="~64.7%",
-        expected_cagr_pct="~210.3%",
-        expected_max_dd_pct="~27.6% MTM",
-        risk={
-            "risk_percent_per_trade": 1.85,
-            "dynamic_risk_scaling": False,
-            "dynamic_risk_max_pct": 1.85,
-            "max_risk_amount_usd": None,
-            "max_daily_drawdown_percent": 9.5,
-            "daily_drawdown_limit": 9.5,
-            "max_weekly_drawdown_percent": 16.5,
-            "max_portfolio_heat_pct": 20.0,
-            "max_concurrent_positions": 14,
-            "us_equity_max_concurrent": 12,
-            "metals_max_concurrent": 2,
-            "metals_risk_multiplier": 1.5,
-            "max_daily_trades": 30,
-            "min_rr_ratio": DEFAULT_MIN_RR_RATIO,
-            "slot_decay_weights": list(DEFAULT_QUANT_SLOT_DECAY_12),
-        },
-        strategies=_quant_strategies_config(rsi_entry_max=20.0),
-        asset_universe=list(QUANT_ASSET_UNIVERSE),
-        quant_universe_file=US_EQUITIES_303_UNIVERSE_FILE,
-        aliases=("a", "profil_a", "profile_a", "t3", "conservative"),
-    ),
-    "profile_b_optimal": StrategyProfileSpec(
-        profile_id="profile_b_optimal",
-        label="Profil B — Optimal Balanced Quantitative (T4 2.00%)",
-        short_name="Profil B (Optimal)",
-        description="Recommended highest Sharpe/CAGR sweet spot across 303 US Equities + Metals (2.00% base risk).",
-        decision_mode="quant_profile",
-        expected_trades_per_year="~1,035",
-        expected_win_rate_pct="~64.6%",
-        expected_cagr_pct="~240.1%",
-        expected_max_dd_pct="~29.4% MTM",
-        risk={
-            "risk_percent_per_trade": 2.0,
-            "dynamic_risk_scaling": False,
-            "dynamic_risk_max_pct": 2.0,
-            "max_risk_amount_usd": None,
-            "max_daily_drawdown_percent": 10.5,
-            "daily_drawdown_limit": 10.5,
-            "max_weekly_drawdown_percent": 18.0,
-            "max_portfolio_heat_pct": 21.5,
-            "max_concurrent_positions": 14,
-            "us_equity_max_concurrent": 12,
-            "metals_max_concurrent": 2,
-            "metals_risk_multiplier": 1.5,
-            "max_daily_trades": 30,
-            "min_rr_ratio": DEFAULT_MIN_RR_RATIO,
-            "slot_decay_weights": list(DEFAULT_QUANT_SLOT_DECAY_12),
-        },
-        strategies=_quant_strategies_config(rsi_entry_max=20.0),
-        asset_universe=list(QUANT_ASSET_UNIVERSE),
-        quant_universe_file=US_EQUITIES_303_UNIVERSE_FILE,
-        aliases=("b", "profil_b", "profile_b", "t4", "optimal", "recommended"),
-    ),
-    "profile_c_low_dd": StrategyProfileSpec(
-        profile_id="profile_c_low_dd",
-        label="Profil C — Low-DD Tighter Drawdown Guard (1.50%)",
-        short_name="Profil C (Low-DD)",
-        description="Tighter RSI(2)<=15 equity filter, max 10 equity slots, 1.50% risk for capped ~21-24% drawdown.",
-        decision_mode="quant_profile",
-        expected_trades_per_year="~850-950",
-        expected_win_rate_pct="~66.0%",
-        expected_cagr_pct="~165-185%",
-        expected_max_dd_pct="~21.7% Core / 24.4% Worst",
-        risk={
-            "risk_percent_per_trade": 1.5,
-            "dynamic_risk_scaling": False,
-            "dynamic_risk_max_pct": 1.5,
-            "max_risk_amount_usd": None,
-            "max_daily_drawdown_percent": 8.0,
-            "daily_drawdown_limit": 8.0,
-            "max_weekly_drawdown_percent": 15.0,
-            "max_portfolio_heat_pct": 16.0,
-            "max_concurrent_positions": 12,
-            "us_equity_max_concurrent": 10,
-            "metals_max_concurrent": 2,
-            "metals_risk_multiplier": 1.5,
-            "max_daily_trades": 25,
-            "min_rr_ratio": DEFAULT_MIN_RR_RATIO,
-            "slot_decay_weights": list(DEFAULT_QUANT_SLOT_DECAY_10),
-        },
-        strategies=_quant_strategies_config(rsi_entry_max=15.0),
-        asset_universe=list(QUANT_ASSET_UNIVERSE),
-        quant_universe_file=US_EQUITIES_303_UNIVERSE_FILE,
-        aliases=("c", "profil_c", "profile_c", "low_dd", "lowdd"),
-    ),
-    "ai_only": StrategyProfileSpec(
-        profile_id="ai_only",
-        label="AI Only — Classic Multi-Agent LLM Pipeline",
-        short_name="AI Only (Classic)",
-        description="Standard LLM-led analysis & debate pipeline across FX, Metals, Oil, and Crypto.",
-        decision_mode="ai_only",
-        expected_trades_per_year="Selective Discretionary",
-        expected_win_rate_pct="N/A",
-        expected_cagr_pct="N/A",
-        expected_max_dd_pct="15% Weekly Guard",
+    "penta_multi_asset": StrategyProfileSpec(
+        profile_id="penta_multi_asset",
+        label="Monika Penta Multi-Asset — 5-Engine Institutional Core",
+        short_name="Penta Multi-Asset",
+        description=(
+            "Exclusive 5-Engine Institutional Core (Opsi A2): S1 Connors RSI(2) D1 + S5 Intraday Gap Fade "
+            "(303 US Stocks, S1>S5 priority, 09:30-15:55 ET 0 swap), S2 Index IBS (US100/US500/US30), "
+            "S3 Metals Donchian H4 (5 metals, D1 52w>=0.96 + Soft DXY), S4 Crypto Donchian H4 (BTC/ETH/SOL, "
+            "US500>SMA200 + VIX<28), Role-Calibrated Track 1/2 Cognitive Audit, and Zero-Exception 1.50 R:R RiskGate."
+        ),
+        decision_mode="hybrid",
+        expected_trades_per_year="~328 (~6.3/wk OOS)",
+        expected_win_rate_pct="~60.0%",
+        expected_cagr_pct="+72.4% (5.9y OOS)",
+        expected_max_dd_pct="~15.4% MTM",
         risk={
             "risk_percent_per_trade": 1.0,
-            "dynamic_risk_scaling": True,
+            "dynamic_risk_scaling": False,
             "dynamic_risk_max_pct": 1.0,
-            "max_risk_amount_usd": 1000.0,
-            "max_daily_drawdown_percent": DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT,
-            "daily_drawdown_limit": DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT,
-            "max_weekly_drawdown_percent": DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT,
-            "max_portfolio_heat_pct": 4.0,
-            "max_concurrent_positions": 5,
-            "us_equity_max_concurrent": 3,
-            "metals_max_concurrent": 2,
-            "metals_risk_multiplier": 1.0,
-            "max_daily_trades": 8,
-            "min_rr_ratio": DEFAULT_MIN_RR_RATIO,
-            "slot_decay_weights": None,
-        },
-        strategies={
-            "connors_rsi2_equity": {"enabled": False},
-            "asia_brk_metals": {"enabled": False},
-            "metals_donchian_trend": {"enabled": False},
-            "cta_d1_trend": {"enabled": False},
-            "index_ibs_pullback": {"enabled": False},
-        },
-        asset_universe=list(CLASSIC_ASSET_UNIVERSE),
-        quant_universe_file=None,
-        aliases=("classic", "default", "ai"),
-    ),
-    "hybrid_optimal": StrategyProfileSpec(
-        profile_id="hybrid_optimal",
-        label="Hybrid Optimal — Multi-Asset Fortress + AI Confluence (C13)",
-        short_name="Hybrid Fortress (C13)",
-        description=(
-            "Proven Multi-Asset Fortress (CORE-2): Stage 2 AI Confluence>=12 (0.50x + R-ratchet) paired with "
-            "303 US Equities Connors RSI(2) panic-gap high-vol (ATR%>=3%, gap<=-0.20 ATR, US500 RSI2<=35, SL 3.0 ATR) "
-            "and US100/US500/US30 Index IBS<=0.20 + RSI(2)<=20 Pullback (SL 3.0 ATR, SMA5 exit)."
-        ),
-        decision_mode="hybrid",
-        expected_trades_per_year="~98",
-        expected_win_rate_pct="~73.7%",
-        expected_cagr_pct="not claimed (OOS-validated WR/PF/DD only)",
-        expected_max_dd_pct="~6.4%",
-        risk={
-            "risk_percent_per_trade": 1.5,
-            "dynamic_risk_scaling": False,
-            "dynamic_risk_max_pct": 1.5,
             "max_risk_amount_usd": None,
             "max_daily_drawdown_percent": 5.0,
             "daily_drawdown_limit": 5.0,
             "max_weekly_drawdown_percent": 10.0,
-            "max_portfolio_heat_pct": 12.0,
-            "max_concurrent_positions": 10,
-            "us_equity_max_concurrent": 6,
-            "metals_max_concurrent": 3,
-            "metals_risk_multiplier": 1.0,
-            "ai_risk_multiplier": 0.50,
-            "max_daily_trades": 30,
+            "max_portfolio_heat_pct": 20.0,
+            "min_margin_level_pct": 200.0,
             "min_rr_ratio": DEFAULT_MIN_RR_RATIO,
-            "slot_decay_weights": [1.0, 0.80, 0.65, 0.55, 0.45, 0.40],
-        },
-        strategies={
-            "connors_rsi2_equity": {
-                "enabled": True,
-                "rsi_entry_max": 20.0,
-                "max_hold_trading_days": 8,
-                "min_price_usd": 10.0,
-                "atr_sl_mult": 3.0,
-                "atr_tp_mult": 4.5,
-                "min_atr_pct": 0.03,
-                "max_open_gap_atr": -0.20,
-                "spx_rsi2_max": 35.0,
-                "ranking_mode": "atr_pct",
-            },
-            "asia_brk_metals": {"enabled": False},
-            "metals_donchian_trend": {"enabled": False},
-            "cta_d1_trend": {"enabled": False},
-            "index_ibs_pullback": {
-                "enabled": True,
-                "applicable_symbols": ["US100", "US500", "US30"],
-                "ibs_max": 0.20,
-                "rsi2_max": 20.0,
-                "max_open_gap_atr": 0.50,
-                "sl_atr_mult": 3.0,
-                "tp_rr_mult": 4.0,
-                "max_hold_trading_days": 7,
-            },
-            "london_gold_breakout": {"enabled": False},
-        },
-        asset_universe=[*CLASSIC_ASSET_UNIVERSE, "ETHUSD", "SOLUSD", "US100", "US500", "US30"],
-        quant_universe_file=US_EQUITIES_303_UNIVERSE_FILE,
-        aliases=("hybrid", "c13", "balanced_hybrid", "hybrid_c13", "fortress", "hybrid_fortress"),
-        auto_execute_min_confluence=12,
-    ),
-    "hybrid_macro_council": StrategyProfileSpec(
-        profile_id="hybrid_macro_council",
-        label="Hybrid Macro Council — Quant CORE-2 + 8-Agent Macro-Regime AI (OPT-A)",
-        short_name="Hybrid Macro Council",
-        description=(
-            "Parallel Hybrid Fortress (OPT-A): OOS-proven Quant CORE-2 (303 US Equities Connors RSI(2) + "
-            "US100/US500/US30 Index IBS) paired with 8-Agent Macro-Regime Archetype Council "
-            "(35 symbols across 5 non-correlated asset pillars, zero-lookahead H1/H4/D1 archetypes, "
-            "pure CAP8 + JudgeTier 0.40% risk, quant_priority_exclusive on US3 indices)."
-        ),
-        decision_mode="hybrid",
-        expected_trades_per_year="~1,100 AI + ~87 Quant (~22.7/wk)",
-        expected_win_rate_pct="~81.6% combined (~82.2% AI / ~74.2% Quant)",
-        expected_cagr_pct="not claimed (7Y unified OOS + blind WR/PF/MTM-DD verified)",
-        expected_max_dd_pct="~10.8% combined MTM (~11.9% at 1.5x stress)",
-        risk={
-            "risk_percent_per_trade": 1.5,
-            "dynamic_risk_scaling": False,
-            "dynamic_risk_max_pct": 1.5,
-            "max_risk_amount_usd": None,
-            "max_daily_drawdown_percent": 5.0,
-            "daily_drawdown_limit": 5.0,
-            "max_weekly_drawdown_percent": 10.0,
-            "max_portfolio_heat_pct": 14.0,
-            "max_concurrent_positions": 17,
-            "us_equity_max_concurrent": 6,
+            "vix_risk_adjustment": False,
+            "max_concurrent_positions": 20,
+            "us_equity_max_concurrent": 14,
             "index_ibs_max_concurrent": 3,
-            "ai_council_max_concurrent": 8,
-            "ai_council_risk_percent_per_trade": 0.40,
-            "ai_council_use_judge_tier_sizing": True,
-            "metals_max_concurrent": 2,
-            "metals_risk_multiplier": 1.0,
+            "metals_max_concurrent": 3,
+            "metals_trend_max_concurrent": 3,
+            "crypto_max_concurrent": 2,
+            "metals_risk_multiplier": 1.15,
             "ai_risk_multiplier": 1.0,
-            "max_daily_trades": 30,
-            "min_rr_ratio": DEFAULT_MIN_RR_RATIO,
-            "strategy_min_rr_overrides": {"macro_regime_council": 0.20},
-            "max_spread_to_tp_ratio": 0.06,
-            "group_position_limits": {
-                "INDICES": 4,
-                "METALS": 2,
-                "ENERGY": 2,
-                "CRYPTO": 2,
-                "FX_CROSSES": 3,
-                "US_EQUITIES": 6,
-                "USD_MAJORS": 3,
-            },
+            "max_daily_trades": 35,
+            "max_daily_sl_hits": 10,
+            "correlation_limit": 20,
             "index_overlap_policy": "quant_priority_exclusive",
-            "slot_decay_weights": [1.0, 0.80, 0.65, 0.55, 0.45, 0.40],
+            "group_position_limits": {
+                "US_EQUITIES": 14,
+                "INDICES": 3,
+                "METALS": 3,
+                "CRYPTO": 2,
+            },
+            "sleeve_vol_parity_multipliers": {
+                "connors_rsi2_equity": 2.50,
+                "index_ibs_pullback": 2.00,
+                "metals_donchian_trend": 1.15,
+                "crypto_donchian_h4": 1.00,
+                "equity_intraday_gap_fade": 0.90,
+            },
+            "group_slot_decay_weights": {
+                "US_EQUITIES": [1.0, 0.88, 0.78, 0.68, 0.60, 0.54, 0.48, 0.44, 0.40, 0.36, 0.34, 0.32, 0.30, 0.28],
+                "INDICES": [1.0, 0.88, 0.78],
+                "METALS": [1.0, 0.65, 0.45],
+                "CRYPTO": [1.0, 0.88],
+            },
+            "slot_decay_weights": [1.0, 0.88, 0.78, 0.68, 0.60, 0.54, 0.48, 0.44, 0.40, 0.36, 0.34, 0.32, 0.30, 0.28],
         },
         strategies={
             "connors_rsi2_equity": {
@@ -486,28 +287,65 @@ STRATEGY_PROFILES: dict[str, StrategyProfileSpec] = {
                 "atr_sl_mult": 3.0,
                 "atr_tp_mult": 4.5,
                 "min_atr_pct": 0.03,
+                "min_open_gap_atr": -1.8,
                 "max_open_gap_atr": -0.20,
+                "spx_max_open_gap_atr": 0.15,
                 "spx_rsi2_max": 35.0,
+                "vix_max": 33.0,
+                "profit_lock_atr_mult": 2.0,
                 "ranking_mode": "atr_pct",
             },
-            "asia_brk_metals": {"enabled": False},
-            "metals_donchian_trend": {"enabled": False},
-            "cta_d1_trend": {"enabled": False},
             "index_ibs_pullback": {
                 "enabled": True,
                 "applicable_symbols": ["US100", "US500", "US30"],
                 "ibs_max": 0.20,
                 "rsi2_max": 20.0,
                 "max_open_gap_atr": 0.50,
+                "vix_max": 33.0,
                 "sl_atr_mult": 3.0,
-                "tp_rr_mult": 4.0,
+                "tp_rr_mult": 1.5,
                 "max_hold_trading_days": 7,
             },
+            "metals_donchian_trend": {
+                "enabled": True,
+                "applicable_symbols": ["XAUUSD", "XAGUSD", "XAUEUR", "XAUGBP", "XAGEUR"],
+                "donchian_period": 20,
+                "prox_52w_min": 0.96,
+                "dxy_sma50_ratio_max": 1.015,
+                "skip_utc_hours": [20, 21, 22, 23],
+                "trail_trigger_r": 1.2,
+                "max_hold_hours": 192.0,
+            },
+            "crypto_donchian_h4": {
+                "enabled": True,
+                "applicable_symbols": ["BTCUSD", "ETHUSD", "SOLUSD"],
+                "donchian_period": 20,
+                "atr_sl_mult": 1.5,
+                "atr_tp_mult": 7.5,
+                "vix_max": 28.0,
+                "trail_trigger_r": 1.2,
+                "max_hold_hours": 192.0,
+            },
+            "equity_intraday_gap_fade": {
+                "enabled": True,
+                "min_price_usd": 10.0,
+                "min_atr_pct": 0.025,
+                "min_open_gap_atr": -2.20,
+                "max_open_gap_atr": -0.80,
+                "spx_max_open_gap_atr": 0.15,
+                "vix_max": 33.0,
+                "min_rvol": 1.0,
+                "atr_sl_mult": 1.5,
+                "atr_tp_mult": 2.25,
+                "nyse_entry_window_minutes": 10,
+            },
+            "asia_brk_metals": {"enabled": False},
+            "cta_d1_trend": {"enabled": False},
             "london_gold_breakout": {"enabled": False},
         },
-        asset_universe=list(MACRO_COUNCIL_35_UNIVERSE),
+        asset_universe=list(PENTA_MULTI_ASSET_UNIVERSE),
         quant_universe_file=US_EQUITIES_303_UNIVERSE_FILE,
-        aliases=("macro_council", "hybrid_council", "council", "council_hybrid"),
+        aliases=("default", "penta", "multi_asset", "core", "recommended"),
         ai_engine="macro_regime_council",
     ),
 }
@@ -671,12 +509,9 @@ class StrategyProfileService:
             restricted_set = set(clean_restricted)
             if restricted_set:
                 for u_key in ("asset_universe", "symbols"):
-                    cur_u = merged_trading.get(u_key)
-                    if isinstance(cur_u, list):
-                        filtered_u = [s for s in cur_u if str(s).strip().upper() not in restricted_set]
-                        merged_trading[u_key] = filtered_u
-                        if isinstance(patch["trading"].get(u_key), list):
-                            patch["trading"][u_key] = list(filtered_u)
+                    filtered_u = [s for s in merged_trading[u_key] if str(s).strip().upper() not in restricted_set]
+                    merged_trading[u_key] = filtered_u
+                    patch["trading"][u_key] = list(filtered_u)
 
         # Fail-closed paper_trading preservation invariant (AGENTS.md §1)
         apply_mode_aware_paper_preservation(
@@ -733,8 +568,7 @@ def get_profile_graduation_strategy_ids(settings: dict[str, Any] | None) -> tupl
     if not isinstance(trading, dict):
         return ()
     active_prof = str(trading.get("strategy_profile") or "").strip().lower()
-    ai_engine = str(trading.get("ai_engine") or "classic_confluence").strip().lower()
-    decision_mode = str(trading.get("decision_mode") or "ai_only").strip().lower()
+    decision_mode = str(trading.get("decision_mode") or "hybrid").strip().lower()
     ids: list[str] = []
     spec = STRATEGY_PROFILES.get(active_prof)
     if spec is not None and decision_mode != "ai_only":
@@ -745,8 +579,6 @@ def get_profile_graduation_strategy_ids(settings: dict[str, Any] | None) -> tupl
         from monika.core.config._custom_profile_bridge import get_custom_graduation_strategy_ids
 
         ids.extend(get_custom_graduation_strategy_ids(active_prof, decision_mode))
-    if ai_engine == "macro_regime_council":
-        ids.append("macro_regime_council")
     return tuple(dict.fromkeys(ids))
 
 
@@ -780,6 +612,7 @@ __all__ = [
     "DETERMINISTIC_QUANT_PROFILE_STRATEGIES",
     "KNOWN_BUILTIN_STRATEGY_IDS",
     "MACRO_COUNCIL_35_UNIVERSE",
+    "PENTA_MULTI_ASSET_UNIVERSE",
     "STRATEGY_PROFILES",
     "StrategyProfileService",
     "QUANT_ASSET_UNIVERSE",

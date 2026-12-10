@@ -1617,7 +1617,7 @@
                 "type": "null"
               }
             ],
-            "description": "Optional strategy profile override (hybrid_macro_council, profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only)",
+            "description": "Optional strategy profile override (penta_multi_asset or certified custom profile)",
             "title": "Strategy Profile"
           },
           "symbol": {
@@ -13027,7 +13027,7 @@
                 "type": "null"
               }
             ],
-            "default": "ai_only",
+            "default": "hybrid",
             "title": "Decision Mode"
           },
           "drawdown_pct": {
@@ -13092,7 +13092,7 @@
                 "type": "null"
               }
             ],
-            "default": "ai_only",
+            "default": "penta_multi_asset",
             "title": "Strategy Profile"
           },
           "system_paused": {
@@ -17169,7 +17169,7 @@
             "title": "Max Risk Amount Usd"
           },
           "profile_id": {
-            "description": "Profile ID or alias (hybrid_macro_council, profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only)",
+            "description": "Profile ID or alias (penta_multi_asset, default, penta, multi_asset, core, recommended)",
             "title": "Profile Id",
             "type": "string"
           },

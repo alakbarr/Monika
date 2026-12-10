@@ -1,13 +1,13 @@
-_config_version: 5
+_config_version: 6
 installation_tier: full
 app_name: Monika
 environment: development
 learning:
   min_crystallization_wins: 5
 trading:
-  strategy_profile: ai_only
-  decision_mode: ai_only
-  ai_engine: classic_confluence
+  strategy_profile: penta_multi_asset
+  decision_mode: hybrid
+  ai_engine: macro_regime_council
   allow_hedging: false
   cost_mode: standard
   stage1_self_consistency_enabled: true
@@ -30,14 +30,18 @@ trading:
   min_paper_trades_before_live: 50
   min_paper_win_rate_pct: 55.0
   asset_universe:
+    - US100
+    - US500
+    - US30
     - XAUUSD
-    - EURUSD
-    - GBPUSD
-    - USDJPY
-    - AUDUSD
-    - XTIUSD
+    - XAGUSD
+    - XAUEUR
+    - XAUGBP
+    - XAGEUR
     - BTCUSD
-    - XBRUSD
+    - ETHUSD
+    - SOLUSD
+  quant_universe_file: config/universes/us_equities_303.json
   restricted_assets: []
   position_guardian:
     enabled: true
@@ -57,13 +61,13 @@ trading:
     profit_threshold_pct: 0.5
     auto_close_friday_positions: false
   risk:
-    max_risk_amount_usd: 1000.0
-    max_weekly_drawdown_percent: 15.0
+    max_risk_amount_usd: null
+    max_weekly_drawdown_percent: 10.0
     daily_rollover_utc_hour: 21
     strategy_min_sample_size: 50
     min_verifiable_confluence: 4
     max_lot_per_symbol: 1.0
-    max_daily_sl_hits: 3
+    max_daily_sl_hits: 10
     intraday_range_strategy_enabled: true
     adr_baseline_lookback_days: 20
     strict_structural_mapping: true
@@ -85,23 +89,47 @@ trading:
       USDJPY: 1.0
       AUDUSD: 1.0
       default: 1.0
-    dynamic_risk_scaling: true
+    dynamic_risk_scaling: false
     dynamic_risk_min_pct: 0.25
     dynamic_risk_max_pct: 1.0
     dynamic_risk_lookback_trades: 20
     risk_percent_per_trade: 1.0
     ai_risk_multiplier: 1.0
+    metals_risk_multiplier: 1.15
     min_rr_ratio: 1.5
-    max_daily_drawdown_percent: 4.0
-    max_concurrent_positions: 5
-    max_daily_trades: 8
+    max_daily_drawdown_percent: 5.0
+    daily_drawdown_limit: 5.0
+    max_concurrent_positions: 20
+    us_equity_max_concurrent: 14
+    index_ibs_max_concurrent: 3
+    metals_max_concurrent: 3
+    metals_trend_max_concurrent: 3
+    crypto_max_concurrent: 2
+    max_daily_trades: 35
     max_consecutive_losses_per_symbol: 3
     suspension_hours_after_consecutive_losses: 12
-    max_portfolio_heat_pct: 4.0
-    correlation_limit: 3
+    max_portfolio_heat_pct: 20.0
+    correlation_limit: 20
+    index_overlap_policy: quant_priority_exclusive
+    group_position_limits:
+      US_EQUITIES: 14
+      INDICES: 3
+      METALS: 3
+      CRYPTO: 2
+    sleeve_vol_parity_multipliers:
+      connors_rsi2_equity: 2.5
+      index_ibs_pullback: 2.0
+      metals_donchian_trend: 1.15
+      crypto_donchian_h4: 1.0
+      equity_intraday_gap_fade: 0.9
+    group_slot_decay_weights:
+      US_EQUITIES: [1.0, 0.88, 0.78, 0.68, 0.60, 0.54, 0.48, 0.44, 0.40, 0.36, 0.34, 0.32, 0.30, 0.28]
+      INDICES: [1.0, 0.88, 0.78]
+      METALS: [1.0, 0.65, 0.45]
+      CRYPTO: [1.0, 0.88]
     news_window_minutes: 15
     post_sl_cooldown_hours: 1
-    vix_risk_adjustment: true
+    vix_risk_adjustment: false
     vix_thresholds:
       normal: 20
       caution: 25
@@ -183,6 +211,23 @@ trading:
     signal_cooldown_seconds: 3600
     macro_gate_exempt_strategies:
       - gap_fade
+    strategies:
+      connors_rsi2_equity:
+        enabled: true
+      index_ibs_pullback:
+        enabled: true
+      metals_donchian_trend:
+        enabled: true
+      crypto_donchian_h4:
+        enabled: true
+      equity_intraday_gap_fade:
+        enabled: true
+      asia_brk_metals:
+        enabled: false
+      cta_d1_trend:
+        enabled: false
+      london_gold_breakout:
+        enabled: false
     stats_tracker:
       min_sample_size: 20
       min_profit_factor: 1.0
@@ -711,6 +756,7 @@ analysis:
     advisory_mode: veto
     down_weight_multiplier: 0.50
     single_chart_qps_seconds: 1.5
+    visual_conviction_sizing_mode: shadow_telemetry
 agent_architecture:
   specialist_decomposition: true
   enable_debate: true
