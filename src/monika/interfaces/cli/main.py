@@ -307,6 +307,7 @@ def __getattr__(name: str) -> Any:
         "_cmd_providers": ("models_ctrl", "_cmd_providers"),
         "_cmd_sessions": ("inspect_ctrl", "_cmd_sessions"),
         "_cmd_setup": ("inspect_ctrl", "_cmd_setup"),
+        "_cmd_sync_ea": ("inspect_ctrl", "_cmd_sync_ea"),
         "_cmd_ask": ("analysis_ctrl", "_cmd_ask"),
         "_cmd_analyze": ("analysis_ctrl", "_cmd_analyze"),
         "_cmd_backtest": ("analysis_ctrl", "_cmd_backtest"),

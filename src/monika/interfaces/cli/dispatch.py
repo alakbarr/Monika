@@ -66,6 +66,9 @@ async def dispatch_cli_command(args: Any, main_mod: Any) -> None:
         elif cmd == "setup":
             res = await getattr(main_mod, "_cmd_setup")(args)
             exit_code = int(res) if isinstance(res, int) else 0
+        elif cmd == "sync-ea":
+            res = await getattr(main_mod, "_cmd_sync_ea")(args)
+            exit_code = int(res) if isinstance(res, int) else 0
         elif cmd == "onboarding":
             res = await getattr(main_mod, "_cmd_onboarding")(args)
             exit_code = int(res) if isinstance(res, int) else 0

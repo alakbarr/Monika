@@ -392,6 +392,8 @@ execution:
   remote_gateway_url: http://127.0.0.1:8080
   remote_gateway_token: ''
   mt5_common_dir: ''
+  auto_sync_ea: true
+  auto_restart_mt5_on_ea_update: true
   ibkr:
     enabled: false
     host: 127.0.0.1

@@ -257,3 +257,36 @@ def register_ops_subparsers(subparsers: Any, default_api_url: str) -> None:
         help="Configure specific section only",
     )
     setup_parser.add_argument("--quick", action="store_true", default=False, help="Quick setup with sensible defaults")
+
+    sync_ea_parser = subparsers.add_parser(
+        "sync-ea",
+        help="Compile AIAgent_EA.mq5 if needed, deploy to MT5 terminals, and safely restart MT5",
+    )
+    sync_ea_parser.add_argument(
+        "--force", action="store_true", default=False, help="Force recompilation of AIAgent_EA.mq5"
+    )
+    sync_ea_parser.add_argument(
+        "--no-compile", action="store_true", default=False, help="Skip .mq5 compilation and deploy bundled .ex5 only"
+    )
+    sync_ea_parser.add_argument(
+        "--no-restart", action="store_true", default=False, help="Deploy EA files without restarting running MT5"
+    )
+    sync_ea_parser.add_argument(
+        "--force-restart",
+        action="store_true",
+        default=False,
+        help="Allow MT5 restart even if broker positions/orders are active",
+    )
+    sync_ea_parser.add_argument(
+        "--watch", action="store_true", default=False, help="Continuously watch AIAgent_EA.mq5 and auto-sync on edits"
+    )
+    sync_ea_parser.add_argument(
+        "--interval", type=float, default=1.0, help="Polling interval in seconds when --watch is active"
+    )
+    sync_ea_parser.add_argument(
+        "--pre-commit",
+        action="store_true",
+        default=False,
+        help="Cross-platform pre-commit mode (compiles .mq5 -> .ex5 without restarting live MT5)",
+    )
+    sync_ea_parser.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Output JSON")

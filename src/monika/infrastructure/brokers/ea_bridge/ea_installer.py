@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import os
 import platform
@@ -11,7 +10,21 @@ from pathlib import Path
 from typing import Optional
 
 from monika.core.paths import PACKAGE_ROOT, get_data_dir
-from monika.domain.ports.onboarding_infra_port import EaInstallResultDTO, TerminalCandidateDTO
+from monika.domain.ports.onboarding_infra_port import (
+    EaCompileResultDTO,
+    EaInstallResultDTO,
+    EaSyncResultDTO,
+    TerminalCandidateDTO,
+    TerminalSyncItemDTO,
+)
+from monika.infrastructure.brokers.ea_bridge._ea_compiler_and_restart import (
+    EA_SOURCE_FILENAME,
+    compile_mql5_source,
+    compute_file_sha256,
+    decode_mql5_text_file,
+    find_default_ea_source,
+    restart_mt5_terminal_safely,
+)
 from monika.infrastructure.brokers.ea_bridge.heartbeat_writer import HeartbeatManager
 
 logger = logging.getLogger("TradingAgent.Broker.EaInstaller")
@@ -47,30 +60,14 @@ def find_bundled_ea_binary(override: Optional[Path] = None) -> Optional[Path]:
 
 def compute_sha256(path: Path) -> str:
     """Compute lowercase hexadecimal SHA-256 digest of a file cleanly."""
-    hasher = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            hasher.update(chunk)
-    return hasher.hexdigest()
+    return compute_file_sha256(path)
 
 
 def parse_terminal_origin_txt(origin_path: Path) -> Optional[Path]:
     """Decode MT5 `origin.txt` (UTF-16 BOM / UTF-16LE / UTF-8) into an installation Path."""
     if not origin_path.is_file():
         return None
-    raw_bytes = origin_path.read_bytes()
-    if not raw_bytes:
-        return None
-
-    decoded = ""
-    if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")):
-        decoded = raw_bytes.decode("utf-16", errors="replace")
-    elif b"\x00" in raw_bytes:
-        decoded = raw_bytes.decode("utf-16-le", errors="replace")
-    else:
-        decoded = raw_bytes.decode("utf-8-sig", errors="replace")
-
-    cleaned = decoded.lstrip("\ufeff").replace("\x00", "").strip()
+    cleaned = decode_mql5_text_file(origin_path).replace("\x00", "").strip()
     if not cleaned:
         return None
     return Path(cleaned)
@@ -244,10 +241,200 @@ class EaInstallerAdapter:
             ),
         )
 
+    def compile_ea_if_needed(
+        self,
+        *,
+        source_path: Optional[Path] = None,
+        force: bool = False,
+        mt5_path: Optional[str] = None,
+        stamp_path: Optional[Path] = None,
+        search_root: Optional[Path] = None,
+    ) -> EaCompileResultDTO:
+        """Compile `.mq5` -> `.ex5` with fail-closed zero-error verification when outdated or forced."""
+        install_dirs = tuple(
+            Path(c.install_dir) for c in self.discover_terminals(search_root=search_root) if c.install_dir
+        )
+        return compile_mql5_source(
+            source_path=source_path,
+            force=force,
+            mt5_path=mt5_path,
+            install_dirs=install_dirs,
+            stamp_path=stamp_path,
+        )
+
+    def sync_and_deploy_ea(
+        self,
+        *,
+        source_path: Optional[Path] = None,
+        bundled_ea_path: Optional[Path] = None,
+        search_root: Optional[Path] = None,
+        common_files_dir: Optional[Path] = None,
+        compile_if_needed: bool = True,
+        force_compile: bool = False,
+        auto_restart: bool = True,
+        allow_restart_with_open_positions: bool = False,
+        magic_number: Optional[int] = None,
+        mt5_path: Optional[str] = None,
+        mt5_account: Optional[int] = None,
+        mt5_password: Optional[str] = None,
+        mt5_server: Optional[str] = None,
+    ) -> EaSyncResultDTO:
+        """Compile if needed, atomically sync EA binaries/sources, and safely restart MT5 terminals."""
+        _ = (mt5_account, mt5_password, mt5_server)
+        compile_res: Optional[EaCompileResultDTO] = None
+        if compile_if_needed:
+            compile_res = self.compile_ea_if_needed(
+                source_path=source_path,
+                force=force_compile,
+                mt5_path=mt5_path,
+                search_root=search_root,
+            )
+            if not compile_res.compiled and not compile_res.skipped_up_to_date:
+                return EaSyncResultDTO(
+                    compile_result=compile_res,
+                    terminals=(),
+                    any_updated=False,
+                    any_restarted=False,
+                    message=compile_res.message,
+                )
+
+        eff_bundled = bundled_ea_path
+        if eff_bundled is None and compile_res is not None and compile_res.output_binary:
+            eff_bundled = Path(compile_res.output_binary)
+        bundled_ex5 = find_bundled_ea_binary(eff_bundled)
+        if bundled_ex5 is None:
+            return EaSyncResultDTO(
+                compile_result=compile_res,
+                terminals=(),
+                any_updated=False,
+                any_restarted=False,
+                message=f"Bundled {EA_BINARY_FILENAME} binary not found",
+            )
+
+        bundled_mq5 = find_default_ea_source(source_path)
+        mq5_src_sha = compute_sha256(bundled_mq5) if bundled_mq5 is not None else ""
+        ex5_sha = compute_sha256(bundled_ex5)
+        terminals = self.discover_terminals(search_root=search_root, bundled_ea_path=bundled_ex5)
+        if not terminals:
+            return EaSyncResultDTO(
+                compile_result=compile_res,
+                terminals=(),
+                any_updated=False,
+                any_restarted=False,
+                message="No MetaTrader 5 terminal data directories discovered",
+            )
+
+        eff_magic = DEFAULT_EA_MAGIC if magic_number is None else int(magic_number)
+        hb_mgr = HeartbeatManager(
+            mt5_common_path=str(common_files_dir) if common_files_dir is not None else None,
+            expected_magic=eff_magic,
+        )
+        hb_file_path = hb_mgr.ea_heartbeat_file
+
+        synced_items: list[TerminalSyncItemDTO] = []
+        for cand in terminals:
+            target_ex5 = Path(cand.experts_dir) / EA_BINARY_FILENAME
+            ex5_needs_update = (not cand.ea_sha256_match) or (not target_ex5.is_file())
+
+            mq5_updated = False
+            if bundled_mq5 is not None:
+                target_mq5 = Path(cand.experts_dir) / EA_SOURCE_FILENAME
+                curr_mq5_sha = compute_sha256(target_mq5) if target_mq5.is_file() else ""
+                if curr_mq5_sha != mq5_src_sha:
+                    _atomic_copy_file(bundled_mq5, target_mq5)
+                    mq5_updated = True
+
+            ex5_updated = False
+            restarted = False
+            skip_reason = ""
+            alive, magic_ok = self.check_ea_heartbeat(
+                common_files_dir=common_files_dir,
+                expected_magic=magic_number,
+            )
+            msg = "EA already up to date"
+
+            if ex5_needs_update:
+                inst = self.install_ea(
+                    terminal_data_dir=cand.data_dir,
+                    magic_number=magic_number,
+                    bundled_ea_path=bundled_ex5,
+                    common_files_dir=common_files_dir,
+                )
+                if not inst.installed:
+                    synced_items.append(
+                        TerminalSyncItemDTO(
+                            data_dir=cand.data_dir,
+                            terminal_exe=cand.terminal_exe,
+                            ex5_updated=False,
+                            mq5_updated=mq5_updated,
+                            sha256=inst.sha256,
+                            restarted=False,
+                            restart_skipped_reason="install_failed",
+                            ea_heartbeat_alive=inst.ea_heartbeat_alive,
+                            ea_magic_match=inst.ea_magic_match,
+                            message=inst.message,
+                        )
+                    )
+                    continue
+                ex5_updated = True
+                alive = inst.ea_heartbeat_alive
+                magic_ok = inst.ea_magic_match
+                msg = inst.message
+
+                if auto_restart:
+                    if not cand.terminal_exe:
+                        skip_reason = "terminal_exe_unknown"
+                    else:
+                        restarted, skip_reason, alive, magic_ok = restart_mt5_terminal_safely(
+                            terminal_exe=Path(cand.terminal_exe),
+                            allow_with_open_positions=allow_restart_with_open_positions,
+                            check_heartbeat_fn=lambda: self.check_ea_heartbeat(
+                                common_files_dir=common_files_dir,
+                                expected_magic=magic_number,
+                            ),
+                            heartbeat_file_path=hb_file_path,
+                        )
+                        if restarted and not skip_reason:
+                            msg = "EA updated, MT5 restarted, & fresh heartbeat verified"
+                        elif restarted:
+                            msg = f"EA updated & MT5 restarted ({skip_reason})"
+                        elif skip_reason != "terminal_not_running":
+                            msg = f"EA updated on disk; MT5 restart skipped ({skip_reason})"
+                else:
+                    skip_reason = "auto_restart_disabled"
+            elif mq5_updated:
+                msg = "EA source synced (.ex5 already up to date)"
+
+            synced_items.append(
+                TerminalSyncItemDTO(
+                    data_dir=cand.data_dir,
+                    terminal_exe=cand.terminal_exe,
+                    ex5_updated=ex5_updated,
+                    mq5_updated=mq5_updated,
+                    sha256=ex5_sha,
+                    restarted=restarted,
+                    restart_skipped_reason=skip_reason,
+                    ea_heartbeat_alive=alive,
+                    ea_magic_match=magic_ok,
+                    message=msg,
+                )
+            )
+
+        any_updated = any(item.ex5_updated or item.mq5_updated for item in synced_items)
+        any_restarted = any(item.restarted for item in synced_items)
+        return EaSyncResultDTO(
+            compile_result=compile_res,
+            terminals=tuple(synced_items),
+            any_updated=any_updated,
+            any_restarted=any_restarted,
+            message="EA sync completed cleanly",
+        )
+
 
 __all__ = [
     "DEFAULT_EA_MAGIC",
     "EA_BINARY_FILENAME",
+    "EA_SOURCE_FILENAME",
     "EaInstallerAdapter",
     "compute_sha256",
     "find_bundled_ea_binary",

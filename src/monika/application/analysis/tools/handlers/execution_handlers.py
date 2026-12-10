@@ -26,6 +26,7 @@ from monika.application.bootstrap import resolve_port
 from monika.core.platform import safe_subprocess_run
 from monika.core.security.log_redactor import redact_sensitive_text
 from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
+from monika.domain.ports.onboarding_infra_port import BrokerEaInstallerPort
 from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 from monika.domain.ports.tool_trade_intel_runtime_port import ToolTradeIntelRuntimePort
 
@@ -137,6 +138,36 @@ async def handle_compile_mql5_ea(
     args: Dict[str, Any], session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> Dict[str, Any]:
     """Compile MQL5 source file (.mq5) into executable binary (.ex5) using metaeditor64.exe."""
+    _ = (session, executor, kwargs)
+    if bool(args.get("deploy", False)):
+        from monika.core.config.settings import load_settings
+
+        settings = load_settings()
+        exec_cfg = settings.get("execution", {}) if isinstance(settings.get("execution"), dict) else {}
+        common_raw = str(exec_cfg.get("mt5_common_dir", "") or "").strip()
+        mt5_path = os.getenv("MT5_PATH") or settings.get("mt5", {}).get("path")
+        ea_port = resolve_port("broker_ea_installer_port", BrokerEaInstallerPort)
+        sync_res = await asyncio.to_thread(
+            ea_port.sync_and_deploy_ea,
+            source_path=Path(str(args["source_path"])).resolve() if args.get("source_path") else None,
+            compile_if_needed=True,
+            force_compile=bool(args.get("force", True)),
+            auto_restart=bool(args.get("auto_restart", False)),
+            mt5_path=mt5_path,
+            common_files_dir=Path(common_raw) if common_raw else None,
+        )
+        comp = sync_res.compile_result
+        compiled_ok = bool(comp and (comp.compiled or comp.skipped_up_to_date))
+        return {
+            "status": "success" if compiled_ok else "failed",
+            "compiled": bool(comp and comp.compiled),
+            "source_file": comp.source_path if comp else "",
+            "output_binary": comp.output_binary if comp else None,
+            "any_updated": sync_res.any_updated,
+            "any_restarted": sync_res.any_restarted,
+            "log": comp.log if comp else sync_res.message,
+        }
+
     source_path_raw = args.get("source_path")
     if not source_path_raw or not Path(source_path_raw).exists():
         from monika.core.paths import PACKAGE_ROOT, get_repo_root, is_packaged_runtime

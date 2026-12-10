@@ -19,3 +19,12 @@ repos:
       - id: ruff
         args: [--fix]
       - id: ruff-format
+
+  - repo: local
+    hooks:
+      - id: monika-sync-ea
+        name: compile and sync AIAgent_EA.mq5
+        entry: python -c "import os,subprocess,sys; py=r'venv\Scripts\python.exe' if os.path.isfile(r'venv\Scripts\python.exe') else ('venv/bin/python' if os.path.isfile('venv/bin/python') else sys.executable); raise SystemExit(subprocess.call([py,'-m','monika.interfaces.cli.main','sync-ea','--pre-commit']))"
+        language: system
+        pass_filenames: false
+        files: ^src/monika/infrastructure/brokers/ea_bridge/AIAgent_EA\.mq5$

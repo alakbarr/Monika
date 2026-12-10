@@ -393,6 +393,8 @@ class ExecutionConfig(SubscriptableConfig):
     remote_gateway_url: str | None = "http://127.0.0.1:8080"
     remote_gateway_token: SecretStr | None = None
     mt5_common_dir: str | None = ""
+    auto_sync_ea: bool = True
+    auto_restart_mt5_on_ea_update: bool = True
     max_spread_multiplier: dict[str, Any] | None = None
     force_live_override: bool | None = False
     expected_trade_mode: str | None = None

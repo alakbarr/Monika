@@ -429,6 +429,61 @@ class OnboardingWizardService:
         }
 
     @staticmethod
+    async def sync_ea(
+        *,
+        compile_if_needed: bool = True,
+        force_compile: bool = False,
+        auto_restart: bool = True,
+        allow_restart_with_open_positions: bool = False,
+        mt5_path: Optional[str] = None,
+        common_files_dir: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Compile AIAgent_EA.mq5 if needed, sync to MT5 terminals, and safely restart if updated."""
+        res = await asyncio.to_thread(
+            _ea_installer_port().sync_and_deploy_ea,
+            compile_if_needed=compile_if_needed,
+            force_compile=force_compile,
+            auto_restart=auto_restart,
+            allow_restart_with_open_positions=allow_restart_with_open_positions,
+            mt5_path=mt5_path,
+            common_files_dir=Path(common_files_dir) if common_files_dir else None,
+        )
+        comp = res.compile_result
+        return {
+            "compile_result": (
+                {
+                    "compiled": comp.compiled,
+                    "skipped_up_to_date": comp.skipped_up_to_date,
+                    "source_path": comp.source_path,
+                    "output_binary": comp.output_binary,
+                    "binary_sha256": comp.binary_sha256,
+                    "editor_path": comp.editor_path,
+                    "message": comp.message,
+                }
+                if comp is not None
+                else None
+            ),
+            "terminals": [
+                {
+                    "data_dir": t.data_dir,
+                    "terminal_exe": t.terminal_exe,
+                    "ex5_updated": t.ex5_updated,
+                    "mq5_updated": t.mq5_updated,
+                    "sha256": t.sha256,
+                    "restarted": t.restarted,
+                    "restart_skipped_reason": t.restart_skipped_reason,
+                    "ea_heartbeat_alive": t.ea_heartbeat_alive,
+                    "ea_magic_match": t.ea_magic_match,
+                    "message": t.message,
+                }
+                for t in res.terminals
+            ],
+            "any_updated": res.any_updated,
+            "any_restarted": res.any_restarted,
+            "message": res.message,
+        }
+
+    @staticmethod
     async def probe_telegram(
         *,
         bot_token: str,

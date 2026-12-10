@@ -355,3 +355,147 @@ async def _cmd_profile(args: Any) -> int:
             console.print(f"{stamp_err('PROFILE')} Failed to import profile: {escape(str(e))}")
             return 1
     return 2
+
+
+def _ea_compile_ok(sync_out: Dict[str, Any]) -> bool:
+    comp = sync_out.get("compile_result")
+    if not isinstance(comp, dict):
+        return True
+    return bool(comp.get("compiled") or comp.get("skipped_up_to_date"))
+
+
+def _check_unstaged_ex5_after_pre_commit() -> bool:
+    """Return True if tracked `AIAgent_EA.ex5` has unstaged working-tree modifications."""
+    import subprocess
+    from monika.core.paths import get_repo_root
+
+    rel = "src/monika/infrastructure/brokers/ea_bridge/AIAgent_EA.ex5"
+    try:
+        proc = subprocess.run(
+            ["git", "status", "--porcelain", "--", rel],
+            cwd=str(get_repo_root()),
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except Exception:
+        return False
+    for line in (proc.stdout or "").splitlines():
+        if len(line) >= 2 and line[1] in ("M", "A", "?"):
+            return True
+    return False
+
+
+async def _run_single_ea_sync(args: Any) -> tuple[int, Dict[str, Any]]:
+    from monika.application.services.onboarding_wizard_service import OnboardingWizardService
+    from monika.core.config.settings import load_settings
+
+    settings = load_settings()
+    exec_cfg = settings.get("execution", {}) if isinstance(settings.get("execution"), dict) else {}
+    mt5_cfg = settings.get("mt5", {}) if isinstance(settings.get("mt5"), dict) else {}
+    common_dir = str(exec_cfg.get("mt5_common_dir", "") or "").strip() or None
+    mt5_path = os.getenv("MT5_PATH") or str(mt5_cfg.get("path", "") or "").strip() or None
+    pre_commit = bool(getattr(args, "pre_commit", False))
+    compile_if_needed = not bool(getattr(args, "no_compile", False))
+    force_compile = bool(getattr(args, "force", False))
+    auto_restart = False if pre_commit else (not bool(getattr(args, "no_restart", False)))
+    force_restart = bool(getattr(args, "force_restart", False))
+
+    out = await OnboardingWizardService.sync_ea(
+        compile_if_needed=compile_if_needed,
+        force_compile=force_compile,
+        auto_restart=auto_restart,
+        allow_restart_with_open_positions=force_restart,
+        mt5_path=mt5_path,
+        common_files_dir=common_dir,
+    )
+    comp = out.get("compile_result")
+    comp_msg = str(comp.get("message", "") if isinstance(comp, dict) else "").lower()
+    if pre_commit:
+        if "metaeditor64.exe not found" in comp_msg or "packaged runtime" in comp_msg:
+            return 0, out
+        if not _ea_compile_ok(out):
+            return 1, out
+        if isinstance(comp, dict) and comp.get("compiled") and _check_unstaged_ex5_after_pre_commit():
+            out["pre_commit_needs_stage"] = True
+            return 1, out
+        return 0, out
+    return (0 if _ea_compile_ok(out) else 1), out
+
+
+async def _cmd_sync_ea(
+    args: Any,
+    *,
+    max_watch_iterations: Optional[int] = None,
+    stop_event: Optional[asyncio.Event] = None,
+    sleep_fn: Optional[Any] = None,
+) -> int:
+    """Compile AIAgent_EA.mq5 if needed, sync to MT5 terminals, and safely restart MT5."""
+    _ensure_inspect_imported()
+    import json
+    from pathlib import Path
+    from rich.markup import escape
+    from monika.core.paths import PACKAGE_ROOT, get_repo_root, is_packaged_runtime
+
+    console = cli_main.get_console()
+    json_mode = bool(getattr(args, "json", False))
+    watch_mode = bool(getattr(args, "watch", False))
+    interval = max(0.2, float(getattr(args, "interval", 1.0) or 1.0))
+
+    def _emit_result(code: int, payload: Dict[str, Any]) -> None:
+        if json_mode:
+            sys.stdout.write(json.dumps(payload, indent=2) + "\n")
+            return
+        comp = payload.get("compile_result")
+        if isinstance(comp, dict):
+            c_msg = escape(str(comp.get("message", "")))
+            badge = (
+                stamp_ok("COMPILE")
+                if (comp.get("compiled") or comp.get("skipped_up_to_date"))
+                else stamp_err("COMPILE")
+            )
+            console.print(f"{badge} {c_msg}")
+        for term in payload.get("terminals", []):
+            if not isinstance(term, dict):
+                continue
+            badge = (
+                stamp_ok("MT5-EA")
+                if not term.get("restart_skipped_reason") or term.get("restarted")
+                else stamp_warn("MT5-EA")
+            )
+            console.print(
+                f"{badge} {escape(str(term.get('data_dir', '')))}: {escape(str(term.get('message', '')))} "
+                f"(ex5={term.get('ex5_updated')}, mq5={term.get('mq5_updated')}, restarted={term.get('restarted')})"
+            )
+        if payload.get("pre_commit_needs_stage"):
+            console.print(
+                f"{stamp_warn('PRE-COMMIT')} AIAgent_EA.ex5 recompiled; run "
+                "`git add src/monika/infrastructure/brokers/ea_bridge/AIAgent_EA.ex5` and re-commit."
+            )
+
+    code, out = await _run_single_ea_sync(args)
+    _emit_result(code, out)
+    if not watch_mode:
+        return code
+
+    base_pkg = PACKAGE_ROOT if is_packaged_runtime() else (get_repo_root() / "src" / "monika")
+    watch_file = base_pkg / "infrastructure" / "brokers" / "ea_bridge" / "AIAgent_EA.mq5"
+    last_mtime = watch_file.stat().st_mtime_ns if Path(watch_file).is_file() else -1
+    sleeper = sleep_fn if sleep_fn is not None else asyncio.sleep
+    iterations = 0
+    if not json_mode:
+        console.print(f"{stamp_info('WATCH')} Monitoring {escape(str(watch_file))} (Ctrl+C to stop)...")
+    while True:
+        if stop_event is not None and stop_event.is_set():
+            break
+        if max_watch_iterations is not None and iterations >= max_watch_iterations:
+            break
+        iterations += 1
+        await sleeper(interval)
+        curr_mtime = watch_file.stat().st_mtime_ns if Path(watch_file).is_file() else -1
+        if curr_mtime != last_mtime:
+            last_mtime = curr_mtime
+            code, out = await _run_single_ea_sync(args)
+            _emit_result(code, out)
+    return code

@@ -38,6 +38,47 @@ class EaInstallResultDTO:
 
 
 @dataclass(frozen=True)
+class EaCompileResultDTO:
+    """Outcome of conditional or forced MQL5 EA headless compilation."""
+
+    compiled: bool
+    skipped_up_to_date: bool
+    source_path: str
+    output_binary: Optional[str]
+    binary_sha256: str
+    editor_path: Optional[str]
+    log: str
+    message: str
+
+
+@dataclass(frozen=True)
+class TerminalSyncItemDTO:
+    """Per-terminal deployment and safe restart outcome during EA sync."""
+
+    data_dir: str
+    terminal_exe: str
+    ex5_updated: bool
+    mq5_updated: bool
+    sha256: str
+    restarted: bool
+    restart_skipped_reason: str
+    ea_heartbeat_alive: bool
+    ea_magic_match: bool
+    message: str
+
+
+@dataclass(frozen=True)
+class EaSyncResultDTO:
+    """Aggregate result of compiling, deploying, and safely restarting MT5 terminals."""
+
+    compile_result: Optional[EaCompileResultDTO]
+    terminals: tuple[TerminalSyncItemDTO, ...]
+    any_updated: bool
+    any_restarted: bool
+    message: str
+
+
+@dataclass(frozen=True)
 class TunnelStatusDTO:
     """Current status across local pinned LAN HTTPS, Tailscale, and Cloudflare transports."""
 
@@ -100,6 +141,37 @@ class BrokerEaInstallerPort(Protocol):
         """Inspect EA heartbeat freshness and magic-number parity without side effects."""
         ...
 
+    def compile_ea_if_needed(
+        self,
+        *,
+        source_path: Optional[Path] = None,
+        force: bool = False,
+        mt5_path: Optional[str] = None,
+        stamp_path: Optional[Path] = None,
+    ) -> EaCompileResultDTO:
+        """Compile `.mq5` -> `.ex5` with fail-closed log verification when outdated or forced."""
+        ...
+
+    def sync_and_deploy_ea(
+        self,
+        *,
+        source_path: Optional[Path] = None,
+        bundled_ea_path: Optional[Path] = None,
+        search_root: Optional[Path] = None,
+        common_files_dir: Optional[Path] = None,
+        compile_if_needed: bool = True,
+        force_compile: bool = False,
+        auto_restart: bool = True,
+        allow_restart_with_open_positions: bool = False,
+        magic_number: Optional[int] = None,
+        mt5_path: Optional[str] = None,
+        mt5_account: Optional[int] = None,
+        mt5_password: Optional[str] = None,
+        mt5_server: Optional[str] = None,
+    ) -> EaSyncResultDTO:
+        """Compile if needed, atomically sync EA files to terminals, and safely restart if updated."""
+        ...
+
 
 @runtime_checkable
 class RemoteTunnelPort(Protocol):
@@ -150,10 +222,13 @@ class TierMigrationPort(Protocol):
 
 __all__ = [
     "BrokerEaInstallerPort",
+    "EaCompileResultDTO",
     "EaInstallResultDTO",
+    "EaSyncResultDTO",
     "NetworkProfileType",
     "RemoteTunnelPort",
     "TerminalCandidateDTO",
+    "TerminalSyncItemDTO",
     "TierMigrationPort",
     "TierUpgradeResultDTO",
     "TunnelStatusDTO",

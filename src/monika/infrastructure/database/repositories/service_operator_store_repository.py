@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 import logging
 import os
+from pathlib import Path
 from typing import Any, AsyncContextManager, AsyncGenerator, AsyncIterator, Mapping, Optional
 
 from sqlalchemy import delete, desc, func, select, text
@@ -229,6 +230,28 @@ class SqlAlchemyServiceOperatorStoreRepository:
                 )
         except Exception as exc:
             logger.warning("[TimesFM] Notice while checking TimesFM Sidecar: %s", exc)
+
+        try:
+            exec_cfg = settings_dict.get("execution")
+            if not isinstance(exec_cfg, dict):
+                exec_cfg = {}
+            if bool(exec_cfg.get("auto_sync_ea", True)):
+                from monika.infrastructure.brokers.ea_bridge.ea_installer import EaInstallerAdapter
+
+                mt5_cfg = settings_dict.get("mt5")
+                mt5_path = str(mt5_cfg.get("path", "") or "").strip() if isinstance(mt5_cfg, dict) else ""
+                common_raw = str(exec_cfg.get("mt5_common_dir", "") or "").strip()
+                auto_restart = bool(exec_cfg.get("auto_restart_mt5_on_ea_update", True))
+                sync_res = await asyncio.to_thread(
+                    EaInstallerAdapter().sync_and_deploy_ea,
+                    auto_restart=auto_restart,
+                    mt5_path=mt5_path or None,
+                    common_files_dir=Path(common_raw) if common_raw else None,
+                )
+                if sync_res.any_updated or sync_res.any_restarted:
+                    logger.info("[EA-Sync] %s (restarted=%s)", sync_res.message, sync_res.any_restarted)
+        except Exception as exc:
+            logger.warning("[EA-Sync] Notice while syncing AIAgent_EA: %s", exc)
 
     async def run_mcp_stdio(self, settings: Mapping[str, object]) -> None:
         from monika.infrastructure.mcp.dispatcher import MonikaMcpDispatcher

@@ -5191,12 +5191,17 @@
 - **Classes**:
   - `class TerminalCandidateDTO`: Discovered local broker terminal installation & EA verification snapshot.
   - `class EaInstallResultDTO`: Outcome of installing and verifying the watchdog Expert Advisor binary.
+  - `class EaCompileResultDTO`: Outcome of conditional or forced MQL5 EA headless compilation.
+  - `class TerminalSyncItemDTO`: Per-terminal deployment and safe restart outcome during EA sync.
+  - `class EaSyncResultDTO`: Aggregate result of compiling, deploying, and safely restarting MT5 terminals.
   - `class TunnelStatusDTO`: Current status across local pinned LAN HTTPS, Tailscale, and Cloudflare transports.
   - `class TierUpgradeResultDTO`: Deterministic result of Trial-to-Full storage & configuration upgrade.
   - `class BrokerEaInstallerPort(Protocol)`: Port for zero-guess broker terminal discovery and atomic EA installation.
     - `discover_terminals() -> tuple[TerminalCandidateDTO, ...]` - *Scan broker terminal data directories and inspect EA binary SHA-256 parity.*
     - `install_ea() -> EaInstallResultDTO` - *Atomically copy the EA binary, verify SHA-256, and check heartbeat telemetry.*
     - `check_ea_heartbeat() -> tuple[bool, bool]` - *Inspect EA heartbeat freshness and magic-number parity without side effects.*
+    - `compile_ea_if_needed() -> EaCompileResultDTO` - *Compile `.mq5` -> `.ex5` with fail-closed log verification when outdated or forced.*
+    - `sync_and_deploy_ea() -> EaSyncResultDTO` - *Compile if needed, atomically sync EA files to terminals, and safely restart if updated.*
   - `class RemoteTunnelPort(Protocol)`: Port for ECDSA P-256 LAN TLS identity, Tailscale probe, and Cloudflare tunnel setup.
     - `ensure_lan_tls_identity() -> tuple[Path, Path, str]` - *Ensure an ECDSA P-256 certificate exists and return `(cert_path, key_path, pin_43)`.*
     - `get_cert_pin_sha256() -> Optional[str]` - *Return the 43-char Base64URL SHA-256 certificate fingerprint if available.*
@@ -14843,6 +14848,7 @@
     - `async list_mt5_terminals() -> list[dict[str, Any]]` - *Discover installed MetaTrader 5 terminals using `origin.txt`.*
     - `async probe_mt5() -> dict[str, Any]` - *Probe MT5 account credentials, save `.env`, and optionally auto-install `AIAgent_EA.ex5`.*
     - `async install_ea() -> dict[str, Any]` - *Atomically install bundled `AIAgent_EA.ex5` into selected terminal `MQL5/Experts`.*
+    - `async sync_ea() -> dict[str, Any]` - *Compile AIAgent_EA.mq5 if needed, sync to MT5 terminals, and safely restart if updated.*
     - `async probe_telegram() -> dict[str, Any]` - *Verify Telegram bot token via `getMe` (never logs raw token) and optionally persist `.env`.*
     - `async save_trader_profile() -> dict[str, Any]` - *Validate RiskGate-safe preset bounds and write risk settings + `TRADING_SOUL.md`.*
     - `async complete_onboarding() -> dict[str, Any]` - *Persist completion state and optionally promote standby engine to active trading cycles.*
@@ -16172,6 +16178,8 @@
     - `check_ea_heartbeat() -> tuple[bool, bool]` - *Inspect `ea_heartbeat.txt` age & `magic=<int>` parity without mutating heartbeat state.*
     - `discover_terminals() -> tuple[TerminalCandidateDTO, ...]` - *Scan MetaQuotes terminal data directories and inspect installed EA SHA-256 parity.*
     - `install_ea() -> EaInstallResultDTO` - *Atomically copy `AIAgent_EA.ex5` into `MQL5/Experts` and verify SHA-256 + heartbeat.*
+    - `compile_ea_if_needed() -> EaCompileResultDTO` - *Compile `.mq5` -> `.ex5` with fail-closed zero-error verification when outdated or forced.*
+    - `sync_and_deploy_ea() -> EaSyncResultDTO` - *Compile if needed, atomically sync EA binaries/sources, and safely restart MT5 terminals.*
 - **Top-Level Functions**:
   - `find_bundled_ea_binary(override: Optional[Path]) -> Optional[Path]`: Locate bundled compiled `AIAgent_EA.ex5` inside override, package root, or sibling directory.
   - `compute_sha256(path: Path) -> str`: Compute lowercase hexadecimal SHA-256 digest of a file cleanly.
