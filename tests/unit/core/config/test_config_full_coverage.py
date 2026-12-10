@@ -798,12 +798,12 @@ def test_strategy_profile_service_apply_profile_branches(tmp_path: Path, monkeyp
     ConfigManager._instance = None
     try:
         cm = ConfigManager.get_instance(config_paths=[])
-        written = StrategyProfileService.apply_profile("profile_b_optimal", target_path=new_cfg, publish_reload=True)
+        written = StrategyProfileService.apply_profile("penta_multi_asset", target_path=new_cfg, publish_reload=True)
         assert written == new_cfg.resolve()
         assert str(written) in cm.config_paths
 
         # Calling again when path is already in cm.config_paths
-        StrategyProfileService.apply_profile("profile_b_optimal", target_path=new_cfg, publish_reload=True)
+        StrategyProfileService.apply_profile("penta_multi_asset", target_path=new_cfg, publish_reload=True)
     finally:
         ConfigManager._subscribers = saved_subs
         ConfigManager._instance = None
@@ -812,7 +812,7 @@ def test_strategy_profile_service_apply_profile_branches(tmp_path: Path, monkeyp
     empty_cfg = tmp_path / "empty.yaml"
     empty_cfg.write_text("", encoding="utf-8")
     StrategyProfileService.apply_profile(
-        "profile_b_optimal", target_path=empty_cfg, preserve_paper_trading=False, publish_reload=False
+        "penta_multi_asset", target_path=empty_cfg, preserve_paper_trading=False, publish_reload=False
     )
 
     # Existing non-dict trading + root paper_trading dict + ConfigManager.get_instance raises
@@ -822,7 +822,7 @@ def test_strategy_profile_service_apply_profile_branches(tmp_path: Path, monkeyp
         ConfigManager, "get_instance", classmethod(lambda _cls: (_ for _ in ()).throw(RuntimeError("cm")))
     )
     written2 = StrategyProfileService.apply_profile(
-        "profile_a_conservative", target_path=bad_trading_cfg, publish_reload=True
+        "penta_multi_asset", target_path=bad_trading_cfg, publish_reload=True
     )
     data = yaml.safe_load(written2.read_text(encoding="utf-8"))
     assert data["paper_trading"] == {"enabled": True}
@@ -831,7 +831,7 @@ def test_strategy_profile_service_apply_profile_branches(tmp_path: Path, monkeyp
     bool_pt_cfg = tmp_path / "bool_pt.yaml"
     bool_pt_cfg.write_text("paper_trading: true\n", encoding="utf-8")
     with pytest.raises(ValidationError):
-        StrategyProfileService.apply_profile("profile_a_conservative", target_path=bool_pt_cfg, publish_reload=False)
+        StrategyProfileService.apply_profile("penta_multi_asset", target_path=bool_pt_cfg, publish_reload=False)
 
 
 # ---------------------------------------------------------------------------

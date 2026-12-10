@@ -284,7 +284,7 @@ def test_custom_strategy_profile_validation_hmac_and_persistence(tmp_path: Path)
     assert list(load_custom_profiles(mixed_json).keys()) == ["custom_gold_alpha_v1"]
 
     # Delete behavior & built-in protection
-    assert delete_custom_profile("hybrid_optimal", path=store_file) is False
+    assert delete_custom_profile("penta_multi_asset", path=store_file) is False
     assert delete_custom_profile("nonexistent_profile", path=store_file) is False
     assert delete_custom_profile("custom_gold_alpha_v1", path=store_file) is True
     assert load_custom_profiles(store_file) == {}
@@ -297,7 +297,7 @@ def test_custom_profile_rejects_unsafe_bounds_and_builtin_collisions() -> None:
     with pytest.raises(ValidationError):
         _build_signed_profile(profile_id=next(iter(BUILTIN_RESERVED_PROFILE_IDS)))
     with pytest.raises(ValidationError):
-        _build_signed_profile(aliases=["hybrid_optimal"])
+        _build_signed_profile(aliases=["penta_multi_asset"])
     with pytest.raises(ValidationError):
         _build_signed_profile(asset_universe=["  "])
     with pytest.raises(ValidationError):

@@ -61,11 +61,16 @@ from monika.domain.risk.trade_proposal import FortressAdmissionValidator, TradeP
 
 
 def _hybrid_settings() -> dict:
-    patch = StrategyProfileService.build_settings_patch("hybrid_macro_council")
+    patch = StrategyProfileService.build_settings_patch("penta_multi_asset")
     return {
         "trading": {
             "paper_trading": {"enabled": True, "initial_balance": 10_000.0},
             **patch["trading"],
+            "risk": {
+                **patch["trading"]["risk"],
+                "ai_council_risk_percent_per_trade": 0.40,
+                "ai_council_use_judge_tier_sizing": True,
+            },
         }
     }
 
@@ -77,7 +82,7 @@ def _council_scorecard(
     direction: str = "buy",
     entry_price: float = 20000.0,
     stop_loss: float = 19680.0,
-    take_profit: float = 20070.0,
+    take_profit: float = 20480.0,
     tier: str = "HIGH",
     tier_mult: float = 1.0,
 ) -> dict:
@@ -104,11 +109,11 @@ def _sizing(
     direction: str = "buy",
     entry: float = 20000.0,
     sl: float = 19680.0,
-    tp: float = 20070.0,
+    tp: float = 20480.0,
     lots: float = 0.10,
     risk_usd: float = 40.0,
     risk_pct: float = 0.40,
-    rr: float = 0.21875,
+    rr: float = 1.50,
 ) -> SizingResult:
     return SizingResult(
         symbol=symbol,
@@ -280,7 +285,7 @@ def test_council_risk_helpers_all_branches() -> None:
     assert (
         validate_council_spread_to_tp(
             spread_cost=2.0,
-            sizing=_sizing(entry=20000.0, tp=20070.0),
+            sizing=_sizing(entry=20000.0, tp=20480.0),
             settings=_hybrid_settings(),
             source_strategy_id=MACRO_COUNCIL_SLOT,
         )[0]
@@ -288,8 +293,8 @@ def test_council_risk_helpers_all_branches() -> None:
     )
     assert (
         validate_council_spread_to_tp(
-            spread_cost=10.0,
-            sizing=_sizing(entry=20000.0, tp=20070.0),
+            spread_cost=35.0,
+            sizing=_sizing(entry=20000.0, tp=20480.0),
             settings=_hybrid_settings(),
             source_strategy_id=MACRO_COUNCIL_SLOT,
         )[0]
@@ -305,14 +310,14 @@ async def test_bracket_optimizer_preserve_exact_and_order_emulator_fixed_horizon
         direction="buy",
         entry_price=20000.0,
         stop_loss=19680.0,
-        take_profit=20070.0,
+        take_profit=20480.0,
         atr=100.0,
-        min_rr=0.20,
+        min_rr=1.50,
         preserve_exact_bracket=True,
     )
     assert exact.valid is True
     assert exact.adjusted is False
-    assert exact.take_profit == 20070.0
+    assert exact.take_profit == 20480.0
     assert exact.stop_loss == 19680.0
 
     too_low = opt.optimize(
@@ -320,8 +325,8 @@ async def test_bracket_optimizer_preserve_exact_and_order_emulator_fixed_horizon
         direction="buy",
         entry_price=20000.0,
         stop_loss=19680.0,
-        take_profit=20030.0,
-        min_rr=0.20,
+        take_profit=20070.0,
+        min_rr=1.50,
         preserve_exact_bracket=True,
     )
     assert too_low.valid is False
@@ -332,7 +337,7 @@ async def test_bracket_optimizer_preserve_exact_and_order_emulator_fixed_horizon
         entry_price=20000.0,
         stop_loss=19999.9999,
         take_profit=20000.0001,
-        min_rr=0.20,
+        min_rr=1.50,
         preserve_exact_bracket=True,
     )
     assert collapsed.valid is False
@@ -347,7 +352,7 @@ async def test_bracket_optimizer_preserve_exact_and_order_emulator_fixed_horizon
         direction="buy",
         entry_price=20000.0,
         current_sl=19680.0,
-        current_tp=20070.0,
+        current_tp=20480.0,
         atr=100.0,
         metadata={"trailing_override": {**ov, "disabled": False}},
     )
@@ -365,7 +370,7 @@ async def test_verification_engine_fortress_admission_and_invariants() -> None:
         "decision": "BUY",
         "entry_price": 20000.0,
         "stop_loss": 19680.0,
-        "take_profit": 20070.0,
+        "take_profit": 20480.0,
         "confidence": 0.80,
         "confluence_score": 0,
         "priced_in_score": 2,
@@ -382,14 +387,14 @@ async def test_verification_engine_fortress_admission_and_invariants() -> None:
         **good_signal,
         "confluence_factors_json": {
             MACRO_COUNCIL_SCORECARD_KEY: _council_scorecard(
-                direction="sell", entry_price=20000.0, stop_loss=20320.0, take_profit=19930.0
+                direction="sell", entry_price=20000.0, stop_loss=20320.0, take_profit=19520.0
             )
         },
     }
     ok_dir, _ = await verifier.pre_trade_assertions(bad_dir)
     assert ok_dir is False
 
-    bad_rr = {**good_signal, "take_profit": 20020.0}
+    bad_rr = {**good_signal, "take_profit": 20070.0}
     ok_rr_v, _ = await verifier.pre_trade_assertions(bad_rr)
     assert ok_rr_v is False
 
@@ -399,7 +404,7 @@ async def test_verification_engine_fortress_admission_and_invariants() -> None:
         direction="BUY",
         entry_price=20000.0,
         stop_loss=19680.0,
-        take_profit=20070.0,
+        take_profit=20480.0,
         lot_size=0.10,
         metadata={"source_strategy_id": MACRO_COUNCIL_SLOT, "decision_source": MACRO_COUNCIL_SLOT},
     )
@@ -480,7 +485,7 @@ async def test_risk_gate_execution_intelligence_market_portfolio_and_sizing() ->
 
     wide_tp_mt5 = SimpleNamespace(
         is_connected=AsyncMock(return_value=True),
-        get_spread=AsyncMock(return_value={"spread_points": 50.0, "bid": 20000.0, "ask": 20005.0}),
+        get_spread=AsyncMock(return_value={"spread_points": 350.0, "bid": 20000.0, "ask": 20035.0}),
     )
     assert (
         await RiskGate(settings=settings, mt5_client=wide_tp_mt5)._check_max_spread(
@@ -664,7 +669,7 @@ async def test_risk_gate_execution_intelligence_market_portfolio_and_sizing() ->
 
     # 8. portfolio_checks & portfolio_correlation_gate
     limits = resolve_group_position_limits(settings)
-    assert limits["INDICES"] == 4 and limits["FX_CROSSES"] == 3
+    assert limits["INDICES"] == 3 and limits["METALS"] == 3 and limits["CRYPTO"] == 2 and limits["US_EQUITIES"] == 14
     ibs_3 = [
         {"symbol": "US100", "direction": "buy", "source_strategy_id": "index_ibs_pullback"},
         {"symbol": "US500", "direction": "buy", "source_strategy_id": "index_ibs_pullback"},
@@ -698,7 +703,7 @@ async def test_risk_gate_execution_intelligence_market_portfolio_and_sizing() ->
         direction="buy",
         entry_price=20000.0,
         stop_loss=19680.0,
-        take_profit=20070.0,
+        take_profit=20480.0,
         account_equity=10_000.0,
         source_strategy_id=MACRO_COUNCIL_SLOT,
         decision_source=MACRO_COUNCIL_SLOT,
@@ -713,7 +718,7 @@ async def test_risk_gate_execution_intelligence_market_portfolio_and_sizing() ->
         direction="buy",
         entry_price=20000.0,
         stop_loss=19680.0,
-        take_profit=20070.0,
+        take_profit=20480.0,
         account_equity=10_000.0,
         deterministic_quant=True,
         source_strategy_id=MACRO_COUNCIL_SLOT,
@@ -723,10 +728,25 @@ async def test_risk_gate_execution_intelligence_market_portfolio_and_sizing() ->
     assert sz_async.is_valid is True, sz_async.rejection_reasons
     assert sz_async.risk_percent == pytest.approx(0.26, abs=0.01)
 
-    # 10. evaluate_trade_proposal admits Council RR=0.22 (mocked evaluate)
+    # 10. evaluate_trade_proposal admits Council >= 1.50 R:R and rejects sub-1.50 R:R
     gate_eval = RiskGate(settings=settings)
     gate_eval.evaluate = AsyncMock(return_value=SimpleNamespace(approved=True))
     prop = TradeProposal(
+        symbol="DE30",
+        direction="BUY",
+        entry_price=20000.0,
+        stop_loss=19680.0,
+        take_profit=20480.0,
+        lot_size=0.10,
+        account_equity=10_000.0,
+        analysis=analysis,
+        metadata={"source_strategy_id": MACRO_COUNCIL_SLOT, "decision_source": MACRO_COUNCIL_SLOT},
+    )
+    verdict = await evaluate_trade_proposal(
+        gate_eval, None, prop, account_equity=10_000.0, analysis=analysis, is_backtest=True
+    )
+    assert verdict.approved is True
+    sub_rr_prop = TradeProposal(
         symbol="DE30",
         direction="BUY",
         entry_price=20000.0,
@@ -737,10 +757,10 @@ async def test_risk_gate_execution_intelligence_market_portfolio_and_sizing() ->
         analysis=analysis,
         metadata={"source_strategy_id": MACRO_COUNCIL_SLOT, "decision_source": MACRO_COUNCIL_SLOT},
     )
-    verdict = await evaluate_trade_proposal(
-        gate_eval, None, prop, account_equity=10_000.0, analysis=analysis, is_backtest=True
+    verdict_sub = await evaluate_trade_proposal(
+        gate_eval, None, sub_rr_prop, account_equity=10_000.0, analysis=analysis, is_backtest=True
     )
-    assert verdict.approved is True
+    assert verdict_sub.approved is False
 
     # 11. Extra branch coverage for dict analysis extraction, naive ADV timestamp, bool group cap, and scoped loss streak
     from monika.domain.risk.evaluators._council_risk_helpers import extract_analysis_strategy_slots
@@ -789,7 +809,7 @@ async def test_risk_gate_execution_intelligence_market_portfolio_and_sizing() ->
             direction="buy",
             entry_price=20000.0,
             stop_loss=19680.0,
-            take_profit=20070.0,
+            take_profit=20480.0,
             account_equity=10_000.0,
             deterministic_quant=False,
             source_strategy_id=MACRO_COUNCIL_SLOT,
@@ -799,13 +819,13 @@ async def test_risk_gate_execution_intelligence_market_portfolio_and_sizing() ->
         assert sz_dyn.is_valid is True
         assert sz_dyn.metadata.get("streak_scaled") is True
 
-    # Non-council strategy keeps 1.50 min_rr; Council with no judge_tier_multiplier uses base 0.40%
+    # Zero-Exception >= 1.50 R:R invariant; Council with no judge_tier_multiplier uses base 0.40%
     sz_no_jt_sync = sizer.calculate(
         symbol="DE30",
         direction="buy",
         entry_price=20000.0,
         stop_loss=19680.0,
-        take_profit=20070.0,
+        take_profit=20480.0,
         account_equity=10_000.0,
         source_strategy_id=MACRO_COUNCIL_SLOT,
         decision_source=MACRO_COUNCIL_SLOT,
@@ -817,7 +837,7 @@ async def test_risk_gate_execution_intelligence_market_portfolio_and_sizing() ->
         direction="buy",
         entry_price=20000.0,
         stop_loss=19680.0,
-        take_profit=20070.0,
+        take_profit=20480.0,
         account_equity=10_000.0,
         deterministic_quant=True,
         source_strategy_id=MACRO_COUNCIL_SLOT,

@@ -203,14 +203,14 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
         changeCount={0}
         saving={false}
         paperEnabled={false}
-        activeProfileLabel="Hybrid Optimal"
+        activeProfileLabel="Penta Multi Asset"
         onReset={vi.fn()}
         onOpenDiffModal={vi.fn()}
       />,
     );
     expect(screen.getByText('AUTH REQUIRED')).toBeInTheDocument();
     expect(screen.getByText('MODE: LIVE BROKER')).toBeInTheDocument();
-    expect(screen.getByText('PROFILE: Hybrid Optimal')).toBeInTheDocument();
+    expect(screen.getByText('PROFILE: Penta Multi Asset')).toBeInTheDocument();
     expect(screen.getByText('UNSAVED CHANGES')).toBeInTheDocument();
     masthead.rerender(
       <ConfigEditorMasthead
@@ -243,11 +243,11 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
     });
     const profiles = [
       {
-        profile_id: 'hybrid_macro_council',
-        short_name: 'Hybrid Macro Council',
+        profile_id: 'penta_multi_asset',
+        short_name: 'Penta Multi Asset',
         decision_mode: 'hybrid',
         ai_engine: 'macro_regime_council',
-        auto_execute_min_confluence: 78,
+        auto_execute_min_confluence: 14,
         asset_universe: ['US500', 'DE30', 'XAUUSD'],
         risk: { max_positions: 17 },
         strategies: { connors_rsi2_equity: { enabled: true }, index_ibs_pullback: { enabled: true } },
@@ -257,10 +257,10 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
         expected_max_dd_pct: '10.8% (7Y unified OOS verified long note)',
       },
       {
-        profile_id: 'hybrid_optimal',
-        short_name: 'Hybrid Optimal',
+        profile_id: 'classic_alt',
+        short_name: 'Classic Alt',
         decision_mode: 'hybrid',
-        auto_execute_min_confluence: 78,
+        auto_execute_min_confluence: 14,
         asset_universe: ['EURUSD', 'XAUUSD'],
         risk: { max_positions: 5 },
         strategies: { asia_brk_metals: { enabled: true } },
@@ -282,7 +282,7 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
     const { rerender: rerenderStrat } = render(
       <StrategyProfileGovernanceCard
         canEdit={true}
-        profilesInfo={{ active_profile: 'hybrid_optimal', decision_mode: 'hybrid', profiles } as never}
+        profilesInfo={{ active_profile: 'penta_multi_asset', decision_mode: 'hybrid', profiles } as never}
         getFieldValue={(path, fb) => {
           let cur: unknown = configState;
           for (const seg of path) {
@@ -296,12 +296,12 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
     );
     expect(screen.getAllByText('Recommended').length).toBeGreaterThanOrEqual(1);
 
-    fireEvent.click(screen.getByRole('button', { name: /Hybrid Macro Council/i }));
-    expect((configState.trading as Record<string, unknown>).strategy_profile).toBe('hybrid_macro_council');
+    fireEvent.click(screen.getByRole('button', { name: /Penta Multi Asset/i }));
+    expect((configState.trading as Record<string, unknown>).strategy_profile).toBe('penta_multi_asset');
     expect((configState.trading as Record<string, unknown>).ai_engine).toBe('macro_regime_council');
 
-    fireEvent.click(screen.getByRole('button', { name: /Hybrid Optimal/i }));
-    expect((configState.trading as Record<string, unknown>).strategy_profile).toBe('hybrid_optimal');
+    fireEvent.click(screen.getByRole('button', { name: /Classic Alt/i }));
+    expect((configState.trading as Record<string, unknown>).strategy_profile).toBe('classic_alt');
     expect((configState.trading as Record<string, unknown>).ai_engine).toBe('classic_confluence');
     expect((configState.trading as Record<string, unknown>).paper_trading).toEqual({ enabled: false });
 
@@ -317,7 +317,7 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
     rerenderStrat(
       <StrategyProfileGovernanceCard
         canEdit={false}
-        profilesInfo={{ active_profile: 'hybrid_optimal', decision_mode: 'hybrid', profiles } as never}
+        profilesInfo={{ active_profile: 'penta_multi_asset', decision_mode: 'hybrid', profiles } as never}
         getFieldValue={(_p, fb) => fb}
         updateField={updateField}
         setConfig={setConfig}

@@ -20,7 +20,7 @@ const baseSettings = {
     max_spread_multiplier: { EURUSD: 2.5, XAUUSD: 3.0 },
   },
   trading: {
-    strategy_profile: 'hybrid_optimal',
+    strategy_profile: 'penta_multi_asset',
     decision_mode: 'hybrid',
     risk: {
       risk_percent_per_trade: 1.0,
@@ -102,9 +102,9 @@ describe('SettingsWorkspace & All 7 Modular Tabs', () => {
       .mockRejectedValueOnce(new Error('Config API offline'))
       .mockResolvedValue({ settings: baseSettings } as never);
     vi.spyOn(api, 'strategyProfiles').mockResolvedValue({
-      active_profile: 'hybrid_optimal',
+      active_profile: 'penta_multi_asset',
       decision_mode: 'hybrid',
-      profiles: [{ profile_id: 'hybrid_optimal', short_name: 'Hybrid Optimal', decision_mode: 'hybrid', asset_universe: ['EURUSD', 'XAUUSD'] }],
+      profiles: [{ profile_id: 'penta_multi_asset', short_name: 'Penta Multi Asset', decision_mode: 'hybrid', asset_universe: ['EURUSD', 'XAUUSD'] }],
     } as never);
     vi.spyOn(api, 'updateConfigSettings')
       .mockResolvedValueOnce({ backup_path: 'settings.yaml.bak1', reloaded: true } as never)
@@ -233,7 +233,7 @@ describe('SettingsWorkspace & All 7 Modular Tabs', () => {
 
   it('navigates all 7 Settings tabs end-to-end including Global Search jump, App, Engine & Data, LLM, Budget, Plugins/MCP & Credential Vault', async () => {
     vi.spyOn(api, 'configSettings').mockResolvedValue({ settings: baseSettings } as never);
-    vi.spyOn(api, 'strategyProfiles').mockResolvedValue({ active_profile: 'hybrid_optimal', profiles: [] } as never);
+    vi.spyOn(api, 'strategyProfiles').mockResolvedValue({ active_profile: 'penta_multi_asset', profiles: [] } as never);
 
     vi.spyOn(api, 'configModels').mockResolvedValue({
       providers: ['openai', 'gemini'],
@@ -572,7 +572,7 @@ describe('SettingsWorkspace & All 7 Modular Tabs', () => {
 
   it('enforces unauthenticated owner guards across Budget, MCP & Credential tabs', async () => {
     vi.spyOn(api, 'configSettings').mockResolvedValue({ settings: baseSettings } as never);
-    vi.spyOn(api, 'strategyProfiles').mockResolvedValue({ active_profile: 'hybrid_optimal', profiles: [] } as never);
+    vi.spyOn(api, 'strategyProfiles').mockResolvedValue({ active_profile: 'penta_multi_asset', profiles: [] } as never);
     mockMinimalTelemetryAndPlugins();
 
     useDashboardStore.setState({ isAuthenticated: false, authMode: 'none' });
@@ -592,7 +592,7 @@ describe('SettingsWorkspace & All 7 Modular Tabs', () => {
 
   it('covers remaining error catches, edge branches, search/cap toggles, and ConfigDiffModal invariants', async () => {
     vi.spyOn(api, 'configSettings').mockResolvedValue({ settings: baseSettings } as never);
-    vi.spyOn(api, 'strategyProfiles').mockResolvedValue({ active_profile: 'hybrid_optimal', profiles: [] } as never);
+    vi.spyOn(api, 'strategyProfiles').mockResolvedValue({ active_profile: 'penta_multi_asset', profiles: [] } as never);
     mockMinimalTelemetryAndPlugins();
 
     // 1. SettingsWorkspace fallback from non-settings activeTab
@@ -871,9 +871,9 @@ describe('SettingsWorkspace & All 7 Modular Tabs', () => {
   it('closes remaining 100% V8 branches across SettingsWorkspace, TradeRisk, EngineData, LLM, Budget, Plugins/MCP, Credential & App', async () => {
     vi.spyOn(api, 'configSettings').mockResolvedValue({ settings: baseSettings } as never);
     vi.spyOn(api, 'strategyProfiles').mockResolvedValue({
-      active_profile: 'hybrid_optimal',
+      active_profile: 'penta_multi_asset',
       decision_mode: 'hybrid',
-      profiles: [{ profile_id: 'hybrid_optimal', short_name: 'Hybrid Optimal', decision_mode: 'hybrid', asset_universe: ['EURUSD', 'XAUUSD'] }],
+      profiles: [{ profile_id: 'penta_multi_asset', short_name: 'Penta Multi Asset', decision_mode: 'hybrid', asset_universe: ['EURUSD', 'XAUUSD'] }],
     } as never);
     vi.spyOn(api, 'updateConfigSettings').mockResolvedValue({ reloaded: true, backup_path: 'b.bak' } as never);
     mockMinimalTelemetryAndPlugins();
@@ -929,7 +929,7 @@ describe('SettingsWorkspace & All 7 Modular Tabs', () => {
     expect(await screen.findByText(/SESSION: OWNER/i)).toBeInTheDocument();
     fireEvent.click(screen.getByText('Strategy & Profiles'));
     expect(screen.getByText(/Calibrated Strategy Profiles/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Hybrid Optimal/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Penta Multi Asset/i }));
     fireEvent.click(screen.getByLabelText(/Connors RSI\(2\)/i));
     fireEvent.click(screen.getByText('Asset Universe & Spreads'));
     fireEvent.click(screen.getByLabelText('Remove permitted EURUSD'));

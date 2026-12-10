@@ -4480,7 +4480,7 @@ async def test_edge_strategy_runner_and_evaluators_full_coverage(ops_ports, monk
     assert esr._is_nyse_equity_open_window(datetime(2026, 8, 22, 14, 0, tzinfo=timezone.utc)) is False
     assert esr._is_nyse_equity_open_window(now) is True
     assert await esr._poll_equity_open_snapshots([], now) == 0
-    assert await esr._poll_equity_open_snapshots(["AAPL"], now) == 1
+    assert await esr._poll_equity_open_snapshots(["AAPL"], now) == 2
     esr_nomt5 = esr_mod.EdgeStrategyRunner(settings={})
     assert await esr_nomt5._poll_equity_open_snapshots(["AAPL"], now) == 0
     esr_qerr = esr_mod.EdgeStrategyRunner(

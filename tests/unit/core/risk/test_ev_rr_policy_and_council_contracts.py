@@ -50,10 +50,10 @@ from monika.core.risk.trailing_math import (
 )
 
 
-def _council_settings(min_override: float = 0.20, max_sp_ratio: float | None = 0.06) -> dict:
+def _council_settings(min_override: float = 1.50, max_sp_ratio: float | None = 0.06) -> dict:
     return {
         "trading": {
-            "strategy_profile": "hybrid_macro_council",
+            "strategy_profile": "penta_multi_asset",
             "decision_mode": "hybrid",
             "ai_engine": "macro_regime_council",
             "risk": {
@@ -84,13 +84,16 @@ def test_decimal_parsers_and_win_prob_lookup():
 
 def test_resolve_effective_min_rr_strict_scoping():
     cfg = _council_settings(0.20)
-    assert resolve_effective_min_rr(cfg, source_strategy_id=MACRO_COUNCIL_STRATEGY_ID) == Decimal("0.20")
-    assert resolve_effective_min_rr_float(cfg, source_strategy_id=MACRO_COUNCIL_STRATEGY_ID) == pytest.approx(0.20)
-    # Non-whitelisted strategies ALWAYS keep global 1.50
+    # Zero-Exception 1.50 R:R invariant: never drops below 1.50 even with legacy overrides
+    assert resolve_effective_min_rr(cfg, source_strategy_id=MACRO_COUNCIL_STRATEGY_ID) == Decimal("1.5")
+    assert resolve_effective_min_rr_float(cfg, source_strategy_id=MACRO_COUNCIL_STRATEGY_ID) == pytest.approx(1.5)
     assert resolve_effective_min_rr(cfg, source_strategy_id="connors_rsi2_equity") == Decimal("1.5")
     assert resolve_effective_min_rr(cfg, source_strategy_id="ai_confluence") == Decimal("1.5")
     assert resolve_effective_min_rr(None, source_strategy_id=MACRO_COUNCIL_STRATEGY_ID) == Decimal("1.5")
-    # Malformed / out-of-bounds configs fall back safely to global 1.50
+    assert resolve_effective_min_rr(
+        {"trading": {"risk": {"min_rr_ratio": 2.2}}}, source_strategy_id=MACRO_COUNCIL_STRATEGY_ID
+    ) == Decimal("2.2")
+    # Malformed / sub-floor configs fail closed to global 1.50
     assert resolve_effective_min_rr(
         {"trading": {"risk": "bad"}}, source_strategy_id=MACRO_COUNCIL_STRATEGY_ID
     ) == Decimal("1.5")
@@ -98,14 +101,8 @@ def test_resolve_effective_min_rr_strict_scoping():
         {"trading": {"risk": {"min_rr_ratio": "bad"}}}, source_strategy_id="other"
     ) == Decimal("1.5")
     assert resolve_effective_min_rr(
-        {"trading": {"risk": {"strategy_min_rr_overrides": {}}}}, source_strategy_id=MACRO_COUNCIL_STRATEGY_ID
+        {"trading": {"risk": {"min_rr_ratio": 0.50}}}, source_strategy_id="other"
     ) == Decimal("1.5")
-    assert resolve_effective_min_rr(_council_settings(0.10), source_strategy_id=MACRO_COUNCIL_STRATEGY_ID) == Decimal(
-        "1.5"
-    )
-    assert resolve_effective_min_rr(_council_settings(15.0), source_strategy_id=MACRO_COUNCIL_STRATEGY_ID) == Decimal(
-        "1.5"
-    )
 
 
 def test_validate_spread_to_tp_and_ev_positive_rr_all_branches():
@@ -116,12 +113,12 @@ def test_validate_spread_to_tp_and_ev_positive_rr_all_branches():
     ok, msg = validate_spread_to_tp_ratio(spread_cost=-1, tp_distance="1.0", max_ratio=DEFAULT_MAX_SPREAD_TO_TP_RATIO)
     assert ok is False and "invalid_inputs" in msg
 
-    cfg = _council_settings(0.20)
-    # Valid BUY (H4_W85: SL 3.20, TP 0.70 -> RR = 0.21875; Crypto p_cal=0.89 -> EV > 0)
+    cfg = _council_settings(1.50)
+    # Valid BUY (SL 3.20, TP 4.80 -> RR = 1.50; Crypto p_cal=0.89 -> EV > 0)
     ok, msg = validate_ev_positive_rr(
         entry_price="100.0",
         stop_loss="96.8",
-        take_profit="100.7",
+        take_profit="104.8",
         direction="BUY",
         spread_cost="0.02",
         asset_class="Crypto",
@@ -131,16 +128,16 @@ def test_validate_spread_to_tp_and_ev_positive_rr_all_branches():
     )
     assert ok is True and "ev_positive_rr_ok" in msg
 
-    # Valid SELL (FX_Crosses: SL 3.20, TP 0.90 -> RR = 0.28125; be_wr=0.7805, req=0.8005 <= 0.825)
+    # Valid SELL (FX_Crosses: SL 3.20, TP 4.80 -> RR = 1.50; p_cal=0.825 -> EV > 0)
     ok, _ = validate_ev_positive_rr(
         entry_price="100.0",
         stop_loss="103.2",
-        take_profit="99.1",
+        take_profit="95.2",
         direction="SELL",
         spread_cost="0.02",
         asset_class="FX_Crosses",
         archetype_id="A4_24H_SWEEP_SELL",
-        settings=_council_settings(0.20, max_sp_ratio=None),
+        settings=_council_settings(1.50, max_sp_ratio=None),
         source_strategy_id=MACRO_COUNCIL_STRATEGY_ID,
     )
     assert ok is True
@@ -226,13 +223,13 @@ def test_validate_spread_to_tp_and_ev_positive_rr_all_branches():
         settings=cfg,
         source_strategy_id=MACRO_COUNCIL_STRATEGY_ID,
     )[0]
-    # All 5 frozen asset-class brackets pass EV-positive contract under fixed-horizon 120h/72h exit
+    # All 5 asset classes pass >= 1.50 R:R EV-positive contract under zero-exception risk policy
     for ac, arch, sl_p, tp_p in (
-        ("Indices", "A1_TREND_PB_BUY", "96.8", "100.7"),
-        ("Metals", "A1_TREND_PB_BUY", "97.1", "100.75"),
-        ("Energy", "A1_TREND_PB_BUY", "97.1", "100.75"),
-        ("Crypto", "A6_MOM_CONT_BUY", "96.8", "100.7"),
-        ("FX_Crosses", "A4_24H_SWEEP_BUY", "96.8", "100.7"),
+        ("Indices", "A1_TREND_PB_BUY", "97.0", "104.5"),
+        ("Metals", "A1_TREND_PB_BUY", "98.5", "107.5"),
+        ("Energy", "A1_TREND_PB_BUY", "98.5", "102.5"),
+        ("Crypto", "A6_MOM_CONT_BUY", "98.5", "107.5"),
+        ("FX_Crosses", "A4_24H_SWEEP_BUY", "98.5", "102.5"),
     ):
         ok_ac, _ = validate_ev_positive_rr(
             entry_price="100.0",
@@ -247,13 +244,13 @@ def test_validate_spread_to_tp_and_ev_positive_rr_all_branches():
         )
         assert ok_ac is True, (ac, arch)
 
-    # Wide spread > 6% of TP
+    # Wide spread > 6% of TP rejected
     assert not validate_ev_positive_rr(
         entry_price="100",
         stop_loss="96.8",
-        take_profit="100.7",
+        take_profit="104.8",
         direction="BUY",
-        spread_cost="0.10",
+        spread_cost="0.50",
         asset_class="Crypto",
         archetype_id="A6_MOM_CONT_BUY",
         settings=cfg,
@@ -264,33 +261,38 @@ def test_validate_spread_to_tp_and_ev_positive_rr_all_branches():
 def test_ev_positive_explicit_non_positive_ev_branch(monkeypatch):
     import monika.core.risk.ev_rr_policy as mod
 
-    # Under binary 1.0 loss severity, Energy p_cal=0.800 at RR=0.20 fails p_cal < required_wr
+    # Decayed Energy win_prob at RR=1.50 fails p_cal < required_wr
     monkeypatch.setattr(mod, "FIXED_HORIZON_LOSS_SEVERITY", Decimal("1.0"))
     ok_req, msg_req = validate_ev_positive_rr(
         entry_price="100",
         stop_loss="90",
-        take_profit="102.0",
+        take_profit="115.0",
         direction="BUY",
         spread_cost="0.01",
         asset_class="Energy",
         archetype_id="A1_TREND_PB_BUY",
-        settings=_council_settings(0.20),
+        settings=_council_settings(1.50),
         source_strategy_id=MACRO_COUNCIL_STRATEGY_ID,
+        live_wins=0,
+        live_losses=10,
     )
     assert ok_req is False and "p_cal=" in msg_req
 
-    # Force MIN_EV_SAFETY_MARGIN to -0.50 so p_cal passes required_wr but ev_r <= 0 is reached & rejected
-    monkeypatch.setattr(mod, "MIN_EV_SAFETY_MARGIN", Decimal("-0.50"))
+    # Force MIN_CALIBRATED_WIN_PROB=0 & MIN_EV_SAFETY_MARGIN=-0.30 so p_effective > required_wr yet ev_r <= 0
+    monkeypatch.setattr(mod, "MIN_CALIBRATED_WIN_PROB", Decimal("0"))
+    monkeypatch.setattr(mod, "MIN_EV_SAFETY_MARGIN", Decimal("-0.30"))
     ok, msg = validate_ev_positive_rr(
         entry_price="100",
         stop_loss="90",
-        take_profit="102.0",
+        take_profit="115.0",
         direction="BUY",
         spread_cost="0.01",
         asset_class="Energy",
         archetype_id="A1_TREND_PB_BUY",
-        settings=_council_settings(0.20),
+        settings=_council_settings(1.50),
         source_strategy_id=MACRO_COUNCIL_STRATEGY_ID,
+        live_wins=0,
+        live_losses=25,
     )
     assert ok is False and "non-positive expectancy" in msg
 
@@ -319,8 +321,8 @@ def test_ev_rr_policy_hypothesis_fail_closed(entry: float, sl: float, tp: float,
         assert sl_d > 0 and sl_d < e_d < tp_d
         assert sp_d >= 0 and (sp_d / (tp_d - e_d)) <= Decimal("0.06")
         rr = (tp_d - e_d) / (e_d - sl_d)
-        assert rr >= Decimal("0.20")
-        assert Decimal("0.890") * rr - Decimal("0.110") > Decimal("0")
+        assert rr >= Decimal("1.50")
+        assert Decimal("0.890") * rr - Decimal("0.110") * Decimal("0.65") > Decimal("0")
 
 
 def test_ev_rr_policy_100k_throughput_under_15s():
@@ -373,7 +375,7 @@ def test_quant_scorecard_council_isolation_and_validation():
         judge_tier_mult=1.0,
         entry_price=100.0,
         stop_loss=96.8,
-        take_profit=100.7,
+        take_profit=104.8,
         hard_veto=False,
         hallucination_count=0,
         score_drift=0,
@@ -389,7 +391,7 @@ def test_quant_scorecard_council_isolation_and_validation():
         judge_tier_mult=0.85,
         entry_price=100.0,
         stop_loss=96.8,
-        take_profit=100.7,
+        take_profit=104.8,
         hard_veto=False,
         hallucination_count=0,
         score_drift=0,
@@ -400,7 +402,7 @@ def test_quant_scorecard_council_isolation_and_validation():
         decision_source=MACRO_COUNCIL_SLOT,
         quant_scorecard=None,
         min_confidence=0.6,
-        min_rr_ratio=0.20,
+        min_rr_ratio=1.50,
         min_confluence=12,
         macro_council_scorecard=sc,
         source_strategy_id=MACRO_COUNCIL_SLOT,
@@ -420,8 +422,8 @@ def test_quant_scorecard_council_isolation_and_validation():
     assert extract_macro_council_scorecard({"confluence_factors_json": None}) is None
 
     # All failure branches in validate_macro_council_scorecard
-    assert not validate_macro_council_scorecard(None, min_rr_ratio=0.20)[0]
-    assert not validate_macro_council_scorecard({"strategy_id": MACRO_COUNCIL_SLOT}, min_rr_ratio=0.20)[0]
+    assert not validate_macro_council_scorecard(None, min_rr_ratio=1.50)[0]
+    assert not validate_macro_council_scorecard({"strategy_id": MACRO_COUNCIL_SLOT}, min_rr_ratio=1.50)[0]
     for patch in (
         {"scorecard_version": 99},
         {"strategy_id": "other"},
@@ -435,14 +437,14 @@ def test_quant_scorecard_council_isolation_and_validation():
         {"rr_ratio": 0.10},
     ):
         bad_sc = {**sc, **patch}
-        assert not validate_macro_council_scorecard(bad_sc, min_rr_ratio=0.20)[0]
+        assert not validate_macro_council_scorecard(bad_sc, min_rr_ratio=1.50)[0]
 
     # Failure via evaluate_analysis_scorecard returns prefixed error
     bad_ok, bad_msg = evaluate_analysis_scorecard(
         decision_source=MACRO_COUNCIL_SLOT,
         quant_scorecard=None,
         min_confidence=0.6,
-        min_rr_ratio=0.20,
+        min_rr_ratio=1.50,
         min_confluence=12,
         macro_council_scorecard=None,
         source_strategy_id=MACRO_COUNCIL_SLOT,
@@ -452,34 +454,35 @@ def test_quant_scorecard_council_isolation_and_validation():
 
 def test_profile_hybrid_macro_council_schemas_and_reset_hygiene():
     assert len(MACRO_COUNCIL_35_UNIVERSE) == 35
-    assert "hybrid_macro_council" in STRATEGY_PROFILES
-    assert StrategyProfileService.resolve_profile_id("macro_council") == "hybrid_macro_council"
+    assert list(STRATEGY_PROFILES.keys()) == ["penta_multi_asset"]
+    assert StrategyProfileService.resolve_profile_id("penta") == "penta_multi_asset"
 
-    patch_mc = StrategyProfileService.build_settings_patch("hybrid_macro_council")
+    patch_mc = StrategyProfileService.build_settings_patch("penta_multi_asset")
     assert patch_mc["trading"]["ai_engine"] == "macro_regime_council"
     assert patch_mc["trading"]["decision_mode"] == "hybrid"
     assert patch_mc["trading"]["risk"]["min_rr_ratio"] == 1.5
-    assert patch_mc["trading"]["risk"]["ai_council_risk_percent_per_trade"] == 0.40
-    assert patch_mc["trading"]["risk"]["max_concurrent_positions"] == 17
-    assert patch_mc["trading"]["risk"]["strategy_min_rr_overrides"] == {"macro_regime_council": 0.20}
+    assert patch_mc["trading"]["risk"]["risk_percent_per_trade"] == 1.0
+    assert patch_mc["trading"]["risk"]["max_concurrent_positions"] == 20
+    assert patch_mc["trading"]["risk"].get("strategy_min_rr_overrides") is None
     assert patch_mc["trading"]["edge_strategy"]["strategies"]["connors_rsi2_equity"]["enabled"] is True
     assert patch_mc["trading"]["edge_strategy"]["strategies"]["index_ibs_pullback"]["enabled"] is True
 
-    # Switching back to hybrid_optimal explicitly resets ai_engine & all council-only keys!
-    patch_opt = StrategyProfileService.build_settings_patch("hybrid_optimal")
-    assert patch_opt["trading"]["ai_engine"] == "classic_confluence"
-    assert patch_opt["trading"]["risk"]["strategy_min_rr_overrides"] is None
-    assert patch_opt["trading"]["risk"]["ai_council_max_concurrent"] is None
-    assert patch_opt["trading"]["risk"]["index_overlap_policy"] is None
-
-    # Graduation helper covers both Quant CORE-2 and macro_regime_council
+    # Graduation helper covers S1-S5 sleeves (without appending macro_regime_council)
     grad_ids = get_profile_graduation_strategy_ids(patch_mc)
-    assert grad_ids == ("connors_rsi2_equity", "index_ibs_pullback", "macro_regime_council")
-    assert get_profile_graduation_strategy_ids(patch_opt) == ("connors_rsi2_equity", "index_ibs_pullback")
+    assert grad_ids == (
+        "connors_rsi2_equity",
+        "index_ibs_pullback",
+        "metals_donchian_trend",
+        "crypto_donchian_h4",
+        "equity_intraday_gap_fade",
+    )
     assert get_profile_graduation_strategy_ids({"trading": "bad"}) == ()
-    assert get_profile_graduation_strategy_ids(
-        StrategyProfileService.build_settings_patch("hybrid_macro_council", decision_mode_override="ai_only")
-    ) == ("macro_regime_council",)
+    assert (
+        get_profile_graduation_strategy_ids(
+            StrategyProfileService.build_settings_patch("penta_multi_asset", decision_mode_override="ai_only")
+        )
+        == ()
+    )
 
     # Schema validators reject unauthorized override strategy / bad bounds / bad group limits
     with pytest.raises(ValidationError):

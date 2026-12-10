@@ -44,7 +44,7 @@ from monika.domain.ports.analytics_store_port import BarSnapshot
 
 
 def _council_settings() -> dict[str, Any]:
-    patch = StrategyProfileService.build_settings_patch("hybrid_macro_council")
+    patch = StrategyProfileService.build_settings_patch("penta_multi_asset")
     return {"trading": patch["trading"]}
 
 
@@ -608,7 +608,7 @@ async def test_macro_council_runner_happy_path_cache_and_all_fail_closed_roles()
     cycle_res = await runner.run_cycle(symbols=["DE30"], decision_time_utc=now, open_council_positions=0)
     assert cycle_res["status"] == "completed"
     assert len(cycle_res["approved"]) == 1
-    assert validate_macro_council_scorecard(cycle_res["approved"][0]["scorecard"], min_rr_ratio=0.20)[0] is True
+    assert validate_macro_council_scorecard(cycle_res["approved"][0]["scorecard"], min_rr_ratio=1.50)[0] is True
     assert len(cycle_res["approved"][0]["key_evidence"]) == 2
     ana_payload = MacroCouncilRunner.build_analysis_payload(cycle_res["approved"][0], generated_at=now)
     assert ana_payload["source_strategy_id"] == MACRO_COUNCIL_SLOT
@@ -900,7 +900,7 @@ async def test_phase4_exits_validators_spreads_and_pit_hooks(monkeypatch: pytest
     assert len(tsm_res["adjustments"]) == 1
     assert tsm_res["adjustments"][0]["action"] == "closed"
 
-    # 5. PreCommitGate & OutputVerifier honor 0.20 EV-positive R:R for macro_regime_council & preserve 1.50 for others
+    # 5. PreCommitGate & OutputVerifier enforce Zero-Exception >= 1.50 R:R across macro_regime_council and classics
     pcg = TradePreCommitGate(settings=settings)
     ok_mc, fails_mc = await pcg.verify_precommit(
         None,
@@ -909,7 +909,7 @@ async def test_phase4_exits_validators_spreads_and_pit_hooks(monkeypatch: pytest
             "decision": "buy",
             "entry_price": 20000.0,
             "stop_loss": 19680.0,  # 320 risk
-            "take_profit": 20070.0,  # 70 reward -> 0.21875 R:R
+            "take_profit": 20480.0,  # 480 reward -> 1.50 R:R
             "order_type": "LIMIT",
             "source_strategy_id": MACRO_COUNCIL_SLOT,
             "decision_source": MACRO_COUNCIL_SLOT,
@@ -941,7 +941,7 @@ async def test_phase4_exits_validators_spreads_and_pit_hooks(monkeypatch: pytest
             "decision": "buy",
             "entry_condition": {"price": 20000.0},
             "stop_loss": 19680.0,
-            "take_profit": 20070.0,
+            "take_profit": 20480.0,
             "confluence_score": 8,
             "priced_in_score": 2,
             "source_strategy_id": MACRO_COUNCIL_SLOT,
@@ -953,32 +953,32 @@ async def test_phase4_exits_validators_spreads_and_pit_hooks(monkeypatch: pytest
     )
     assert ov_out.get("is_verified") is True and ov_corr == []
 
-    # 6. SubmissionBracketValidator & arbitration_concordant preserve exact Council brackets
+    # 6. SubmissionBracketValidator & arbitration_concordant preserve exact >= 1.50 Council brackets
     errs: list[str] = []
     sl_out, tp_out, _, _, _ = SubmissionBracketValidator.preflight_bracket_align(
         "DE30",
         "buy",
         20000.0,
         19680.0,
-        20070.0,
+        20480.0,
         100.0,
         None,
-        0.20,
+        1.50,
         0.5,
         {"source_strategy_id": MACRO_COUNCIL_SLOT, "decision_source": MACRO_COUNCIL_SLOT},
         errs,
         "",
     )
-    assert not errs and sl_out == 19680.0 and tp_out == 20070.0
+    assert not errs and sl_out == 19680.0 and tp_out == 20480.0
 
-    # 7. OutcomeEvaluator honors 0.20 R:R for Council trade
+    # 7. OutcomeEvaluator enforces Zero-Exception 1.50 R:R for Council trades
     oe = OutcomeEvaluator(settings=settings)
     mc_trade = SimpleNamespace(
         symbol="DE30",
         direction="buy",
         entry_price=20000.0,
         stop_loss=19680.0,
-        take_profit=20070.0,
+        take_profit=20480.0,
         source_strategy_id=MACRO_COUNCIL_SLOT,
         decision_source=MACRO_COUNCIL_SLOT,
     )

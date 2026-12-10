@@ -233,7 +233,7 @@ def mission_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamesp
 
     settings_file = tmp_path / "settings.yaml"
     settings_file.write_text(
-        "trading:\n  strategy_profile: ai_only\n  decision_mode: ai_only\n  paper_trading:\n    enabled: true\n",
+        "trading:\n  strategy_profile: penta_multi_asset\n  decision_mode: ai_only\n  paper_trading:\n    enabled: true\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(config_mod, "_resolve_settings_path", lambda: str(settings_file))
@@ -352,7 +352,7 @@ def test_mission_approve_and_reject_profile_branches(
         approval_id="app_wrong",
         mission_id="other_mission",
         action_type="activate_strategy_profile",
-        profile_id="profile_a_conservative",
+        profile_id="penta_multi_asset",
         target_mode="PAPER",
         status="PENDING",
     )
@@ -369,7 +369,7 @@ def test_mission_approve_and_reject_profile_branches(
         approval_id="app_done",
         mission_id="msn_002",
         action_type="activate_strategy_profile",
-        profile_id="profile_a_conservative",
+        profile_id="penta_multi_asset",
         target_mode="PAPER",
         status="APPROVED",
     )
@@ -387,7 +387,7 @@ def test_mission_approve_and_reject_profile_branches(
         approval_id="app_rej",
         mission_id="msn_002",
         action_type="activate_strategy_profile",
-        profile_id="profile_a_conservative",
+        profile_id="penta_multi_asset",
         target_mode="PAPER",
         status="PENDING",
     )
@@ -471,7 +471,7 @@ def test_mission_approve_and_reject_profile_branches(
 
     # Live mode: FR-5.3 blocked -> 422; FR-5.3 passed -> 200 with live_certified=True & ev_store=None branch
     mission_env.settings_file.write_text(
-        "trading:\n  strategy_profile: ai_only\n  paper_trading:\n    enabled: false\n",
+        "trading:\n  strategy_profile: penta_multi_asset\n  paper_trading:\n    enabled: false\n",
         encoding="utf-8",
     )
     store.approvals["app_live"] = MissionApprovalRecord(
@@ -506,12 +506,16 @@ def test_mission_approve_and_reject_profile_branches(
     # Built-in profile with missing settings file before apply_profile creates it
     mission_env.settings_file.unlink()
     builtin_fake = SimpleNamespace(
-        profile_id="profile_a_conservative", is_custom=False, asset_universe=["XAUUSD"], custom_strategy_ids=[]
+        profile_id="penta_multi_asset",
+        is_custom=False,
+        asset_universe=["XAUUSD"],
+        custom_strategy_ids=[],
+        risk={},
     )
     monkeypatch.setattr(StrategyProfileService, "get_profile", classmethod(lambda cls, pid: builtin_fake))
 
     def _apply_and_create(cls: Any, pid: str, **kw: Any) -> Path:
-        mission_env.settings_file.write_text("trading:\n  strategy_profile: profile_a_conservative\n", encoding="utf-8")
+        mission_env.settings_file.write_text("trading:\n  strategy_profile: penta_multi_asset\n", encoding="utf-8")
         return mission_env.settings_file
 
     monkeypatch.setattr(StrategyProfileService, "apply_profile", classmethod(_apply_and_create))
@@ -519,7 +523,7 @@ def test_mission_approve_and_reject_profile_branches(
         approval_id="app_builtin",
         mission_id="msn_002",
         action_type="activate_strategy_profile",
-        profile_id="profile_a_conservative",
+        profile_id="penta_multi_asset",
         target_mode="PAPER",
         status="PENDING",
     )
@@ -533,7 +537,7 @@ def test_mission_approve_and_reject_profile_branches(
         approval_id="app_rb",
         mission_id="msn_002",
         action_type="rollback_strategy_profile",
-        profile_id="ai_only",
+        profile_id="penta_multi_asset",
         target_mode="PAPER",
         status="PENDING",
     )
@@ -546,11 +550,11 @@ def test_mission_approve_and_reject_profile_branches(
         admin_client.post("/api/v1/missions/msn_002/approve-profile", json={"approval_id": "app_rb"}).status_code == 422
     )
 
-    mission_env.settings_file.write_text("trading:\n  strategy_profile: ai_only\n", encoding="utf-8")
+    mission_env.settings_file.write_text("trading:\n  strategy_profile: penta_multi_asset\n", encoding="utf-8")
     monkeypatch.setattr(
         StrategyProfileService,
         "rollback_previous_profile",
-        classmethod(lambda cls, **kw: ("ai_only", mission_env.settings_file)),
+        classmethod(lambda cls, **kw: ("penta_multi_asset", mission_env.settings_file)),
     )
     rb_ok = admin_client.post("/api/v1/missions/msn_002/approve-profile", json={"approval_id": "app_rb"})
     assert rb_ok.status_code == 200
@@ -563,7 +567,7 @@ def test_config_profiles_list_select_toggle_and_rollback(
     admin_client = TestClient(_make_app())
 
     # _read_text_sync helper
-    assert "ai_only" in profiles_mod._read_text_sync(str(mission_env.settings_file))
+    assert "penta_multi_asset" in profiles_mod._read_text_sync(str(mission_env.settings_file))
 
     # list_strategy_profiles with custom profile + missing file fallback + load_settings error fallback
     custom_spec = _make_custom_spec("custom_alpha", mission_env.secret)
@@ -590,20 +594,20 @@ def test_config_profiles_list_select_toggle_and_rollback(
         custom_strategy_ids=("custom_strat_1",),
     )
     builtin_p = SimpleNamespace(
-        profile_id="ai_only",
-        label="AI",
-        short_name="AI",
+        profile_id="penta_multi_asset",
+        label="Monika Penta",
+        short_name="Penta",
         description="desc",
-        decision_mode="ai_only",
-        expected_trades_per_year="100",
-        expected_win_rate_pct="55%",
-        expected_cagr_pct="50%",
+        decision_mode="hybrid",
+        expected_trades_per_year="400",
+        expected_win_rate_pct="76%",
+        expected_cagr_pct="200%",
         expected_max_dd_pct="10%",
         risk={},
         asset_universe=["XAUUSD"],
         strategies={},
         aliases=("default",),
-        auto_execute_min_confluence=None,
+        auto_execute_min_confluence=14,
         is_custom=False,
     )
     monkeypatch.setattr(StrategyProfileService, "list_profiles", classmethod(lambda cls: [custom_p, builtin_p]))
@@ -627,33 +631,34 @@ def test_config_profiles_list_select_toggle_and_rollback(
         classmethod(lambda cls, pid, **kw: mission_env.settings_file),
     )
     mission_env.settings_file.write_text(
-        "trading:\n  strategy_profile: ai_only\n  previous_strategy_profile: profile_a_conservative\n", encoding="utf-8"
+        "trading:\n  strategy_profile: penta_multi_asset\n  previous_strategy_profile: penta_multi_asset\n",
+        encoding="utf-8",
     )
 
     assert (
         admin_client.post(
-            "/api/v1/config/strategy-profile", json={"profile_id": "ai_only", "decision_mode": "bad"}
+            "/api/v1/config/strategy-profile", json={"profile_id": "penta_multi_asset", "decision_mode": "bad"}
         ).status_code
         == 422
     )
     assert (
         admin_client.post(
             "/api/v1/config/strategy-profile",
-            json={"profile_id": "ai_only", "decision_mode": "quant_profile", "clear_max_risk_usd_cap": True},
+            json={"profile_id": "penta_multi_asset", "decision_mode": "quant_profile", "clear_max_risk_usd_cap": True},
         ).status_code
         == 200
     )
     assert (
         admin_client.post(
             "/api/v1/config/strategy-profile",
-            json={"profile_id": "ai_only", "decision_mode": "hybrid", "max_risk_amount_usd": 5.0},
+            json={"profile_id": "penta_multi_asset", "decision_mode": "hybrid", "max_risk_amount_usd": 5.0},
         ).status_code
         == 422
     )
     assert (
         admin_client.post(
             "/api/v1/config/strategy-profile",
-            json={"profile_id": "ai_only", "decision_mode": "ai_only", "max_risk_amount_usd": 50.0},
+            json={"profile_id": "penta_multi_asset", "decision_mode": "ai_only", "max_risk_amount_usd": 50.0},
         ).status_code
         == 200
     )
@@ -671,7 +676,10 @@ def test_config_profiles_list_select_toggle_and_rollback(
         "apply_profile",
         classmethod(lambda cls, pid, **kw: (_ for _ in ()).throw(RuntimeError("disk full"))),
     )
-    assert admin_client.post("/api/v1/config/strategy-profile", json={"profile_id": "ai_only"}).status_code == 422
+    assert (
+        admin_client.post("/api/v1/config/strategy-profile", json={"profile_id": "penta_multi_asset"}).status_code
+        == 422
+    )
 
     # toggle_strategy_state branches (blank, missing file, non-dict yaml, existing file, write error)
     assert (
@@ -721,15 +729,15 @@ def test_config_profiles_list_select_toggle_and_rollback(
     assert admin_client.post("/api/v1/config/strategy-profile/rollback").status_code == 422
 
     mission_env.settings_file.write_text(
-        "trading:\n  strategy_profile: ai_only\n  previous_strategy_profile: profile_b_optimal\n",
+        "trading:\n  strategy_profile: penta_multi_asset\n  previous_strategy_profile: penta_multi_asset\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(
         StrategyProfileService,
         "rollback_previous_profile",
-        classmethod(lambda cls, **kw: ("ai_only", mission_env.settings_file)),
+        classmethod(lambda cls, **kw: ("penta_multi_asset", mission_env.settings_file)),
     )
     rb_res = admin_client.post("/api/v1/config/strategy-profile/rollback")
     assert rb_res.status_code == 200
-    assert rb_res.json()["rolled_back_to"] == "ai_only"
-    assert rb_res.json()["previous_profile"] == "profile_b_optimal"
+    assert rb_res.json()["rolled_back_to"] == "penta_multi_asset"
+    assert rb_res.json()["previous_profile"] == "penta_multi_asset"

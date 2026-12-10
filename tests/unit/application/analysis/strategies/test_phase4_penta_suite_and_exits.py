@@ -1128,9 +1128,26 @@ async def test_phase4c_zero_exception_risk_and_vol_parity() -> None:
             }
         },
     }
-    assert not evaluate_min_rr_with_council(
+    assert evaluate_min_rr_with_council(
         SimpleNamespace(rr_ratio=2.0, entry_price=100.0, stop_loss=95.0, take_profit=110.0, direction="buy"),
         council_dict_live,
+        {},
+    )[0]
+    council_dict_decayed = {
+        "source_strategy_id": "macro_regime_council",
+        "decision_source": "macro_regime_council",
+        "confluence_factors_json": {
+            "macro_council_scorecard": {
+                "asset_class": "Indices",
+                "archetype_id": "A1_TREND_PB_BUY",
+                "live_wins": 0,
+                "live_losses": 10,
+            }
+        },
+    }
+    assert not evaluate_min_rr_with_council(
+        SimpleNamespace(rr_ratio=2.0, entry_price=100.0, stop_loss=95.0, take_profit=110.0, direction="buy"),
+        council_dict_decayed,
         {},
     )[0]
     council_dict_prec = {

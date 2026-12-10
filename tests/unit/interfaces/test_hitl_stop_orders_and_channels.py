@@ -378,7 +378,7 @@ async def test_execute_activate_and_rollback_profile_hermetic(tmp_path: Path, mo
 
     cfg_path = tmp_path / "settings.yaml"
     cfg_path.write_text(
-        "trading:\n  strategy_profile: ai_only\n  paper_trading:\n    enabled: false\n", encoding="utf-8"
+        "trading:\n  strategy_profile: penta_multi_asset\n  paper_trading:\n    enabled: false\n", encoding="utf-8"
     )
     _make_custom_profile(tmp_path, secret=b"test_secret_key_1234567890", tamper=False)
 
@@ -423,7 +423,7 @@ async def test_execute_activate_and_rollback_profile_hermetic(tmp_path: Path, mo
             ev_store.record_evidence.assert_called_once()
 
             rb = await harness._execute_action(PendingAction("p2", "rollback_strategy_profile", {}, "rb"))
-            assert "[OK]" in rb and "ai_only" in rb
+            assert "[OK]" in rb and "penta_multi_asset" in rb
 
         # Tampered HMAC fails closed
         _make_custom_profile(tmp_path, tamper=True)
@@ -489,7 +489,7 @@ async def test_telegram_missions_callbacks_and_commands_full_coverage(tmp_path: 
         "PENDING",
         {"floating_pnl": -12.0, "scorecard": {"oos_pf": 2.2, "all_8_gates_passed": False}},
     )
-    ap_rb = MissionApprovalRecord("ap_2", "msn_1", "rollback_strategy_profile", "ai_only", "PAPER", "PENDING")
+    ap_rb = MissionApprovalRecord("ap_2", "msn_1", "rollback_strategy_profile", "penta_multi_asset", "PAPER", "PENDING")
     ap_bad_prof = MissionApprovalRecord(
         "ap_3", "msn_1", "activate_strategy_profile", "nonexistent_prof", "PAPER", "PENDING"
     )
@@ -529,7 +529,7 @@ async def test_telegram_missions_callbacks_and_commands_full_coverage(tmp_path: 
     clear_autonomous_mission_service()
     cfg_path = tmp_path / "settings.yaml"
     cfg_path.write_text(
-        "trading:\n  strategy_profile: ai_only\n  paper_trading:\n    enabled: true\n", encoding="utf-8"
+        "trading:\n  strategy_profile: penta_multi_asset\n  paper_trading:\n    enabled: true\n", encoding="utf-8"
     )
     _make_custom_profile(tmp_path, secret=b"test_secret_key_1234567890", tamper=False)
     ev_store = MagicMock()
@@ -562,10 +562,10 @@ async def test_telegram_missions_callbacks_and_commands_full_coverage(tmp_path: 
         # Built-in profile approval with bot.settings=None and ev_store=None (covers non-custom & None branches)
         bot_no_cfg = SimpleNamespace(settings=None, _is_authorized=lambda _u: True, _is_admin=lambda _u: True)
         store.approvals["ap_builtin"] = MissionApprovalRecord(
-            "ap_builtin", "msn_1", "activate_strategy_profile", "ai_only", "PAPER", "PENDING"
+            "ap_builtin", "msn_1", "activate_strategy_profile", "penta_multi_asset", "PAPER", "PENDING"
         )
         store.approvals["ap_rb_nocfg"] = MissionApprovalRecord(
-            "ap_rb_nocfg", "msn_1", "rollback_strategy_profile", "ai_only", "PAPER", "PENDING"
+            "ap_rb_nocfg", "msn_1", "rollback_strategy_profile", "penta_multi_asset", "PAPER", "PENDING"
         )
         store.approvals["ap_no_ev"] = MissionApprovalRecord(
             "ap_no_ev", "msn_1", "activate_strategy_profile", "custom_wave3_test", "PAPER", "PENDING"
@@ -617,7 +617,7 @@ async def test_telegram_missions_callbacks_and_commands_full_coverage(tmp_path: 
 
     # Reject, extend, stop
     store.approvals["ap_r"] = MissionApprovalRecord(
-        "ap_r", "msn_1", "activate_strategy_profile", "ai_only", "PAPER", "PENDING"
+        "ap_r", "msn_1", "activate_strategy_profile", "penta_multi_asset", "PAPER", "PENDING"
     )
     assert await handle_mission_callback(bot_admin, upd, query, 42, "mission:reject:ap_r") is True
     assert await handle_mission_callback(bot_admin, upd, query, 42, "mission:reject:ap_r") is True
@@ -693,14 +693,15 @@ async def test_cli_missions_cmd_and_import_boundary(tmp_path: Path) -> None:
 
     cfg_path = tmp_path / "settings.yaml"
     cfg_path.write_text(
-        "trading:\n  strategy_profile: profile_a_conservative\n  previous_strategy_profile: ai_only\n", encoding="utf-8"
+        "trading:\n  strategy_profile: custom_wave3_test\n  previous_strategy_profile: penta_multi_asset\n",
+        encoding="utf-8",
     )
     with patch(
         "monika.application.services.config_management_service.ConfigManagementService.reload_runtime_components",
         return_value=True,
     ):
         prev_pid, written, reloaded = await missions_cmd.run_profile_rollback(target_path=cfg_path)
-        assert prev_pid == "ai_only" and written == cfg_path and reloaded is True
+        assert prev_pid == "penta_multi_asset" and written == cfg_path and reloaded is True
 
     import argparse
 

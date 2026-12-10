@@ -182,9 +182,9 @@ test.describe('Autonomous Missions & Custom Strategy Profiles E2E (Mocked API)',
       if (url.endsWith('/api/v1/config/strategy-profiles')) {
         return route.fulfill({
           json: {
-            active_profile: rolledBack ? 'hybrid_optimal' : 'custom_xau_v1',
+            active_profile: rolledBack ? 'penta_multi_asset' : 'custom_xau_v1',
             decision_mode: 'quant_profile',
-            previous_strategy_profile: rolledBack ? null : 'hybrid_optimal',
+            previous_strategy_profile: rolledBack ? null : 'penta_multi_asset',
             custom_strategy_ids: ['custom_xau_brk'],
             profiles: [
               {
@@ -208,9 +208,9 @@ test.describe('Autonomous Missions & Custom Strategy Profiles E2E (Mocked API)',
         return route.fulfill({
           json: {
             status: 'success',
-            rolled_back_to: 'hybrid_optimal',
+            rolled_back_to: 'penta_multi_asset',
             previous_profile: 'custom_xau_v1',
-            message: 'Rolled back to hybrid_optimal',
+            message: 'Rolled back to penta_multi_asset',
           },
         });
       }
@@ -221,7 +221,7 @@ test.describe('Autonomous Missions & Custom Strategy Profiles E2E (Mocked API)',
     await expect(page.getByText('CUSTOM · 8/8 CERTIFIED')).toBeVisible();
     await expect(page.getByText('Custom: custom_xau_brk')).toBeVisible();
 
-    await page.getByRole('button', { name: /1-Click Rollback \(hybrid_optimal\)/i }).click();
-    await expect(page.getByText('Rolled back to hybrid_optimal')).toBeVisible();
+    await page.getByRole('button', { name: /1-Click Rollback \(penta_multi_asset\)/i }).click();
+    await expect(page.getByText('Rolled back to penta_multi_asset')).toBeVisible();
   });
 });

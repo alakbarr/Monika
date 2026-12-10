@@ -614,11 +614,11 @@ async def test_bug4_and_decision_provider_payload_fp(monkeypatch) -> None:
     # RiskConfig & TradingAgentConfig uncovered validation edges
     cfg_no_ui = TradingAgentConfig(observability=None, ui_preferences=None)
     assert cfg_no_ui.ui_preferences is None
+    assert EV_RR_ALLOWED_STRATEGIES == frozenset()
     with pytest.raises(ValueError):
         RiskConfig(strategy_min_rr_overrides={"unknown_strat": 2.0})
-    valid_ev_strat = next(iter(EV_RR_ALLOWED_STRATEGIES))
     with pytest.raises(ValueError):
-        RiskConfig(strategy_min_rr_overrides={valid_ev_strat: 0.1})
+        RiskConfig(strategy_min_rr_overrides={"macro_regime_council": 0.22})
     with pytest.raises(ValueError):
         RiskConfig(group_position_limits={"majors": -1})
     with pytest.raises(ValueError):

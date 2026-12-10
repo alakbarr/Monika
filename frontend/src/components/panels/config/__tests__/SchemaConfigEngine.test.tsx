@@ -140,7 +140,7 @@ describe('Declarative Settings Engine, Global Search & PluginConfigDrawer', () =
       } as never);
     vi.spyOn(api, 'strategyProfiles')
       .mockRejectedValueOnce(new Error('no profiles'))
-      .mockResolvedValue({ active_profile: 'hybrid_optimal', decision_mode: 'hybrid', profiles: [] } as never);
+      .mockResolvedValue({ active_profile: 'penta_multi_asset', decision_mode: 'hybrid', profiles: [] } as never);
 
     vi.spyOn(api, 'updateConfigSettings')
       .mockRejectedValueOnce(
@@ -615,7 +615,7 @@ describe('Declarative Settings Engine, Global Search & PluginConfigDrawer', () =
 
     // Inside SettingsConfigProvider (admin editing all property types)
     vi.spyOn(api, 'configSettings').mockResolvedValue({ settings: {} } as never);
-    vi.spyOn(api, 'strategyProfiles').mockResolvedValue({ active_profile: 'hybrid_optimal', profiles: [] } as never);
+    vi.spyOn(api, 'strategyProfiles').mockResolvedValue({ active_profile: 'penta_multi_asset', profiles: [] } as never);
     render(
       <SettingsConfigProvider>
         <PluginConfigDrawer

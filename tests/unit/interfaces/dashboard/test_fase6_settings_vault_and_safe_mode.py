@@ -158,7 +158,7 @@ def test_restricted_asset_helpers_profile_and_execution_check(tmp_path: Path):
             }
         },
     )
-    StrategyProfileService.apply_profile("profile_b_optimal", target_path=cfg_path, publish_reload=False)
+    StrategyProfileService.apply_profile("penta_multi_asset", target_path=cfg_path, publish_reload=False)
     applied = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
     assert applied["trading"]["restricted_assets"] == ["XAUUSD", "BTCUSD"]
     assert "XAUUSD" not in applied["trading"]["asset_universe"]

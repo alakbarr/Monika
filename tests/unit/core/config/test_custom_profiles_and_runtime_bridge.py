@@ -116,7 +116,7 @@ def _make_custom_profile(
         strategies={"asia_brk_metals": {"enabled": True}, "cta_d1_trend": {"enabled": False}},
         custom_strategy_ids=[strategy_id],
         asset_universe=["XAUUSD"],
-        aliases=aliases if aliases is not None else ["ca1", "profile_a", ""],
+        aliases=aliases if aliases is not None else ["ca1", "cust_alias_a", ""],
         auto_execute_min_confluence=6,
         statistical_certification=_make_cert(profile_id, {strategy_id: ch}),
     )
@@ -151,7 +151,7 @@ def test_custom_profile_bridge_and_rollback(tmp_path: Path, monkeypatch: pytest.
     monkeypatch.setenv("MONIKA_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
 
-    cspec = _make_custom_profile("custom_alpha_1", "cust_strat_1", aliases=["ca1", "ca1", "profile_a", ""])
+    cspec = _make_custom_profile("custom_alpha_1", "cust_strat_1", aliases=["ca1", "ca1", "cust_alias_a", ""])
     save_custom_profile(cspec, path=tmp_path / "profiles" / "custom_profiles.json")
 
     # Custom profile with empty risk (covers risk without max_risk_percent_per_trade)
@@ -177,7 +177,8 @@ def test_custom_profile_bridge_and_rollback(tmp_path: Path, monkeypatch: pytest.
     listed = StrategyProfileService.list_profiles()
     assert any(p.profile_id == "custom_alpha_1" and p.is_custom for p in listed)
     assert StrategyProfileService.resolve_profile_id("ca1") == "custom_alpha_1"
-    assert StrategyProfileService.resolve_profile_id("profile_a") == "profile_a_conservative"
+    assert StrategyProfileService.resolve_profile_id("cust_alias_a") == "custom_alpha_1"
+    assert StrategyProfileService.resolve_profile_id("penta") == "penta_multi_asset"
     assert StrategyProfileService.get_profile("custom_alpha_1").custom_strategy_ids == ("cust_strat_1",)
 
     with pytest.raises(ValueError, match="Unknown strategy profile"):
@@ -192,19 +193,19 @@ def test_custom_profile_bridge_and_rollback(tmp_path: Path, monkeypatch: pytest.
     assert "custom_alpha_1" not in cmap
 
     cfg_path = tmp_path / "settings.yaml"
-    StrategyProfileService.apply_profile("profile_a_conservative", target_path=cfg_path, publish_reload=False)
+    StrategyProfileService.apply_profile("penta_multi_asset", target_path=cfg_path, publish_reload=False)
     StrategyProfileService.apply_profile("custom_alpha_1", target_path=cfg_path, publish_reload=False)
 
     patch_custom = StrategyProfileService.build_settings_patch("custom_alpha_1")
     assert patch_custom["trading"]["edge_strategy"]["custom_strategy_ids"] == ["cust_strat_1"]
     assert patch_custom["trading"]["edge_strategy"]["custom_profile_certification_hmac"] is not None
 
-    patch_builtin = StrategyProfileService.build_settings_patch("profile_a_conservative")
+    patch_builtin = StrategyProfileService.build_settings_patch("penta_multi_asset")
     assert patch_builtin["trading"]["edge_strategy"]["custom_strategy_ids"] == []
     assert patch_builtin["trading"]["edge_strategy"]["custom_profile_certification_hmac"] is None
 
     prev_pid, written = StrategyProfileService.rollback_previous_profile(target_path=cfg_path, publish_reload=False)
-    assert prev_pid == "profile_a_conservative"
+    assert prev_pid == "penta_multi_asset"
     assert written == cfg_path
 
     # Graduation IDs
@@ -570,7 +571,7 @@ def test_custom_adapter_helpers_and_registry_loader(tmp_path: Path, monkeypatch:
                 None,
                 {
                     "trading": {
-                        "strategy_profile": "profile_a_conservative",
+                        "strategy_profile": "penta_multi_asset",
                         "edge_strategy": {"custom_strategy_ids": ["cust_uncert_strat"]},
                     }
                 },

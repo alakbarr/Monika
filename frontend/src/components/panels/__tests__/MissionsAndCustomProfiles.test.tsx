@@ -264,7 +264,7 @@ describe('Missions & Custom Strategy Profiles', () => {
   it('StrategyProfileGovernanceCard supports custom profiles, certification badge, custom_strategy_ids & 1-Click Rollback', async () => {
     let configState: Record<string, unknown> = {
       trading: {
-        strategy_profile: 'hybrid_optimal',
+        strategy_profile: 'penta_multi_asset',
         decision_mode: 'hybrid',
         edge_strategy: {
           custom_strategy_ids: ['existing_custom'],
@@ -282,7 +282,7 @@ describe('Missions & Custom Strategy Profiles', () => {
     const profilesInfo = {
       active_profile: 'custom_alpha_v1',
       decision_mode: 'quant_profile',
-      previous_strategy_profile: 'hybrid_optimal',
+      previous_strategy_profile: 'penta_multi_asset',
       custom_strategy_ids: ['custom_xau_brk'],
       profiles: [
         {
@@ -312,10 +312,10 @@ describe('Missions & Custom Strategy Profiles', () => {
     };
 
     const rollbackSpy = vi.spyOn(api, 'rollbackStrategyProfile').mockResolvedValueOnce({
-      rolled_back_to: 'hybrid_optimal',
+      rolled_back_to: 'penta_multi_asset',
     } as never);
     vi.spyOn(api, 'strategyProfiles').mockResolvedValueOnce({
-      active_profile: 'hybrid_optimal',
+      active_profile: 'penta_multi_asset',
       decision_mode: 'hybrid',
       previous_strategy_profile: null,
       profiles: profilesInfo.profiles,
@@ -362,8 +362,8 @@ describe('Missions & Custom Strategy Profiles', () => {
     // 1-Click Rollback error then success
     rollbackSpy.mockRejectedValueOnce(new Error('rollback denied'));
     // First click was mocked above to succeed; let's test success first!
-    fireEvent.click(screen.getByRole('button', { name: /1-Click Rollback \(hybrid_optimal\)/i }));
-    await waitFor(() => expect(screen.getByText('Rolled back to hybrid_optimal')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /1-Click Rollback \(penta_multi_asset\)/i }));
+    await waitFor(() => expect(screen.getByText('Rolled back to penta_multi_asset')).toBeInTheDocument());
     expect(onProfilesRefresh).toHaveBeenCalled();
 
     // Now test rollback error when previous_strategy_profile is still present

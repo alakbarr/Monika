@@ -88,13 +88,13 @@ async def test_ws1_evt_lookback_600_restores_us30_and_all_7_blocked_assets() -> 
         "XAGEUR": {"digits": 3, "point": 0.001, "tick_size": 0.001, "tick_value": 5.40, "contract_size": 5000.0},
     }
     cases = [
-        ("US30", 48000.0, 47142.10, 48188.0),  # SL=857.90 pts -> $85.79 @ 0.01 lot
-        ("US100", 21000.0, 20127.00, 21192.0),  # SL=873.00 pts -> $87.30 @ 0.01 lot
-        ("XAUUSD", 4200.0, 4088.00, 4229.0),  # SL=$112 -> $112.00 @ 0.01 lot
-        ("XAUEUR", 3800.0, 3698.60, 3826.0),  # SL=EUR 101.4 -> $109.51 @ 0.01 lot
-        ("XAUGBP", 3200.0, 3115.80, 3222.0),  # SL=GBP 84.2 -> $109.46 @ 0.01 lot
-        ("XAGUSD", 50.0, 47.56, 50.63),  # SL=$2.44 -> $122.00 @ 0.01 lot
-        ("XAGEUR", 46.0, 43.84, 46.56),  # SL=EUR 2.16 -> $116.64 @ 0.01 lot
+        ("US30", 48000.0, 47142.10, 49287.0),  # SL=857.90 pts -> 1.50 R:R
+        ("US100", 21000.0, 20127.00, 22310.0),  # SL=873.00 pts -> 1.50 R:R
+        ("XAUUSD", 4200.0, 4088.00, 4368.0),  # SL=$112 -> 1.50 R:R
+        ("XAUEUR", 3800.0, 3698.60, 3953.0),  # SL=EUR 101.4 -> 1.50 R:R
+        ("XAUGBP", 3200.0, 3115.80, 3327.0),  # SL=GBP 84.2 -> 1.50 R:R
+        ("XAGUSD", 50.0, 47.56, 53.66),  # SL=$2.44 -> 1.50 R:R
+        ("XAGEUR", 46.0, 43.84, 49.24),  # SL=EUR 2.16 -> 1.50 R:R
     ]
     fake_mt5 = SimpleNamespace(get_symbol_info=AsyncMock(side_effect=lambda sym: fbs_specs[sym]))
     settings = {
@@ -105,7 +105,7 @@ async def test_ws1_evt_lookback_600_restores_us30_and_all_7_blocked_assets() -> 
                 "ai_council_use_judge_tier_sizing": True,
                 "vix_risk_adjustment": True,
                 "vix_thresholds": {"normal": 20, "caution": 25, "defensive": 30, "pause": 40},
-                "min_rr_ratio": 0.20,
+                "min_rr_ratio": 1.50,
                 "max_risk_amount_usd": None,
                 "dynamic_risk_scaling": False,
             },
@@ -785,7 +785,7 @@ async def test_ws3_ws6_cycle_scheduler_paper_gate_grad_ids_and_timesfm_commit() 
         "trading": {
             "auto_execute": True,
             "decision_mode": "hybrid",
-            "strategy_profile": "hybrid_macro_council",
+            "strategy_profile": "penta_multi_asset",
             "ai_engine": "macro_regime_council",
             "asset_universe": ["US30"],
             "paper_trading": {"enabled": True, "min_trades_for_live": 50, "min_win_rate_for_live": 0.55},
@@ -834,7 +834,15 @@ async def test_ws3_ws6_cycle_scheduler_paper_gate_grad_ids_and_timesfm_commit() 
         res = await sched._pre_cycle_setup(forced=True)
 
     assert res["should_skip"] is False
-    assert captured_strategy_ids == [("connors_rsi2_equity", "index_ibs_pullback", "macro_regime_council")]
+    assert captured_strategy_ids == [
+        (
+            "connors_rsi2_equity",
+            "index_ibs_pullback",
+            "metals_donchian_trend",
+            "crypto_donchian_h4",
+            "equity_intraday_gap_fade",
+        )
+    ]
     fake_llm.run_timesfm_universe_forecasts.assert_awaited_once()
     fake_store.commit_tx.assert_awaited_once()
 

@@ -20,7 +20,7 @@ def _write_temp_settings(path, *, paper_enabled: bool = True) -> None:
     payload = {
         "paper_trading": {"enabled": paper_enabled},
         "trading": {
-            "strategy_profile": "ai_only",
+            "strategy_profile": "penta_multi_asset",
             "decision_mode": "ai_only",
             "paper_trading": {"enabled": paper_enabled},
             "asset_universe": ["XAUUSD", "EURUSD"],
@@ -51,7 +51,7 @@ async def test_cli_strategy_subcommand_profile_and_toggle_preserves_paper_flag(t
         [
             "strategy",
             "profile",
-            "b",
+            "penta",
             "--decision-mode",
             "hybrid",
             "--max-risk-usd",
@@ -63,7 +63,7 @@ async def test_cli_strategy_subcommand_profile_and_toggle_preserves_paper_flag(t
     assert await sub.execute(args_prof) == 0
 
     saved = yaml.safe_load(cfg_file.read_text(encoding="utf-8"))
-    assert saved["trading"]["strategy_profile"] == "profile_b_optimal"
+    assert saved["trading"]["strategy_profile"] == "penta_multi_asset"
     assert saved["trading"]["decision_mode"] == "hybrid"
     assert saved["trading"]["risk"]["max_risk_amount_usd"] is None
     assert saved["trading"]["paper_trading"]["enabled"] is True
@@ -116,31 +116,30 @@ def test_dashboard_strategy_profile_and_override_endpoints_and_rbac(tmp_path, db
         r_list = client.get("/api/v1/config/strategy-profiles", headers={"X-API-Key": "adm_k"})
         assert r_list.status_code == 200
         body = r_list.json()
-        assert len(body["profiles"]) == 6
+        assert len(body["profiles"]) == 1
         profile_map = {p["profile_id"]: p for p in body["profiles"]}
-        assert "hybrid_optimal" in profile_map
-        assert "hybrid_macro_council" in profile_map
-        assert profile_map["hybrid_macro_council"]["ai_engine"] == "macro_regime_council"
-        assert profile_map["hybrid_optimal"]["decision_mode"] == "hybrid"
-        assert profile_map["hybrid_optimal"]["auto_execute_min_confluence"] == 12
+        assert "penta_multi_asset" in profile_map
+        assert profile_map["penta_multi_asset"]["ai_engine"] == "macro_regime_council"
+        assert profile_map["penta_multi_asset"]["decision_mode"] == "hybrid"
+        assert profile_map["penta_multi_asset"]["auto_execute_min_confluence"] == 14
         assert body["paper_trading_enabled"] is True
 
         # Unauthenticated rejected fail-closed (401)
         r_forbid = client.post(
             "/api/v1/config/strategy-profile",
-            json={"profile_id": "profile_b_optimal"},
+            json={"profile_id": "penta_multi_asset"},
         )
         assert r_forbid.status_code == 401
 
-        # Owner applies Profil B in hybrid mode, clearing USD cap while preserving paper_trading
+        # Owner applies penta_multi_asset in hybrid mode, clearing USD cap while preserving paper_trading
         r_ok = client.post(
             "/api/v1/config/strategy-profile",
             headers={"X-API-Key": "adm_k"},
-            json={"profile_id": "profile_b_optimal", "decision_mode": "hybrid", "clear_max_risk_usd_cap": True},
+            json={"profile_id": "penta_multi_asset", "decision_mode": "hybrid", "clear_max_risk_usd_cap": True},
         )
         assert r_ok.status_code == 200
         data_ok = r_ok.json()
-        assert data_ok["strategy_profile"] == "profile_b_optimal"
+        assert data_ok["strategy_profile"] == "penta_multi_asset"
         assert data_ok["decision_mode"] == "hybrid"
         assert data_ok["paper_trading_enabled"] is True
         mock_gate.update_parameters.assert_called()
@@ -226,10 +225,10 @@ async def test_telegram_profile_command_lists_and_switches_with_nonce(tmp_path, 
 
     # 1. Zero-arg /profile lists selectable profiles
     await bot._cmd_profile(update, SimpleNamespace(args=[]))
-    assert "profile_b_optimal" in msg.reply_text.call_args[0][0]
+    assert "penta_multi_asset" in msg.reply_text.call_args[0][0]
 
-    # 2. /profile b hybrid generates confirmation nonce keyboard
-    await bot._cmd_profile(update, SimpleNamespace(args=["b", "hybrid"]))
+    # 2. /profile penta hybrid generates confirmation nonce keyboard
+    await bot._cmd_profile(update, SimpleNamespace(args=["penta", "hybrid"]))
     assert len(bot._active_nonces) == 1
     nonce = next(iter(bot._active_nonces))
 
@@ -247,7 +246,7 @@ async def test_telegram_profile_command_lists_and_switches_with_nonce(tmp_path, 
         await bot._handle_callback(cb_update, SimpleNamespace())
 
     saved = yaml.safe_load(cfg_file.read_text(encoding="utf-8"))
-    assert saved["trading"]["strategy_profile"] == "profile_b_optimal"
+    assert saved["trading"]["strategy_profile"] == "penta_multi_asset"
     assert saved["trading"]["decision_mode"] == "hybrid"
     assert saved["trading"]["paper_trading"]["enabled"] is True
     assert "applied" in query.edit_message_text.call_args[0][0].lower()

@@ -21,7 +21,7 @@ from monika.application.backtest.outcome_evaluator import OutcomeEvaluator
 from monika.application.backtest.point_in_time_engine import PointInTimeBacktestEngine
 from monika.application.backtest.price_series import CanonicalPriceLoader
 from monika.core.exceptions import DataQualityError
-from monika.infrastructure.database.models import BacktestTrade, PriceOHLCV
+from monika.infrastructure.database.models import BacktestTrade, PriceOHLCV, VIXData
 
 
 @pytest.mark.asyncio
@@ -282,25 +282,31 @@ async def _seed_aapl_spx_series(db_session) -> list[datetime]:
 
     for idx, dt in enumerate(d1_days):
         spx_px = 5000.0 + idx * 3.0
+        if idx == 172:
+            spx_px -= 18.0
+        elif idx == 173:
+            spx_px -= 36.0
+        spx_open = 5479.5 if idx == 174 else spx_px - 2.0
         db_session.add(
             PriceOHLCV(
                 symbol="US500",
                 timeframe="D1",
                 timestamp=dt,
-                open=spx_px - 2,
-                high=spx_px + 5,
-                low=spx_px - 5,
+                open=spx_open,
+                high=max(spx_open, spx_px) + 5,
+                low=min(spx_open, spx_px) - 5,
                 close=spx_px,
                 volume=10000.0,
             )
         )
-        # Sharp 2-day pullback at idx 172-173 so Connors RSI(2) < 20, then rebound; open near prior close.
+        db_session.add(VIXData(date=dt, close=17.0))
+        # Sharp 2-day pullback at idx 172-173 so Connors RSI(2) < 20, then rebound; negative down gap at open.
         if idx in (172, 173):
             px = 230.0 - (idx - 171) * 8.0
             bar_open = 231.0 if idx == 172 else 221.8
         elif idx >= 174:
             px = 216.0 + (idx - 173) * 6.0
-            bar_open = 214.2 if idx == 174 else px - 0.5
+            bar_open = 211.5 if idx == 174 else px - 0.5
         else:
             px = 180.0 + idx * 0.3
             bar_open = px - 0.5
@@ -310,8 +316,8 @@ async def _seed_aapl_spx_series(db_session) -> list[datetime]:
                 timeframe="D1",
                 timestamp=dt,
                 open=bar_open,
-                high=max(bar_open, px) + 2.0,
-                low=min(bar_open, px) - 2.0,
+                high=max(bar_open, px) + 4.0,
+                low=min(bar_open, px) - 4.0,
                 close=px,
                 volume=50000.0,
             )
@@ -332,18 +338,18 @@ async def test_point_in_time_engine_runs_multi_asset_quant_profile(db_session):
     settings = {
         "backtest": {"enforce_risk_gate": True, "apply_costs": True},
         "trading": {
-            "strategy_profile": "profile_b_optimal",
+            "strategy_profile": "penta_multi_asset",
             "decision_mode": "quant_profile",
             "asset_universe": ["XAUUSD", "XAGUSD", "US500"],
             "quant_universe": ["#AAPL"],
             "risk": {
                 "max_daily_trades": 30,
                 "max_risk_amount_usd": None,
-                "risk_percent_per_trade": 2.0,
-                "max_concurrent_positions": 14,
-                "us_equity_max_concurrent": 12,
-                "metals_max_concurrent": 2,
-                "max_portfolio_heat_pct": 21.5,
+                "risk_percent_per_trade": 1.0,
+                "max_concurrent_positions": 20,
+                "us_equity_max_concurrent": 14,
+                "metals_max_concurrent": 3,
+                "max_portfolio_heat_pct": 20.0,
             },
         },
     }
@@ -384,18 +390,18 @@ async def test_point_in_time_engine_hybrid_mode_attributes_quant_hybrid(db_sessi
     settings = {
         "backtest": {"enforce_risk_gate": True, "apply_costs": True},
         "trading": {
-            "strategy_profile": "profile_b_optimal",
+            "strategy_profile": "penta_multi_asset",
             "decision_mode": "hybrid",
             "asset_universe": ["XAUUSD", "XAGUSD", "US500"],
             "quant_universe": ["#AAPL"],
             "risk": {
                 "max_daily_trades": 30,
                 "max_risk_amount_usd": None,
-                "risk_percent_per_trade": 2.0,
-                "max_concurrent_positions": 14,
-                "us_equity_max_concurrent": 12,
-                "metals_max_concurrent": 2,
-                "max_portfolio_heat_pct": 21.5,
+                "risk_percent_per_trade": 1.0,
+                "max_concurrent_positions": 20,
+                "us_equity_max_concurrent": 14,
+                "metals_max_concurrent": 3,
+                "max_portfolio_heat_pct": 20.0,
             },
         },
     }
@@ -514,7 +520,7 @@ async def test_point_in_time_engine_hybrid_optimal_alias_london_gold_and_eff_set
         end_date=end_win,
         settings={
             "trading": {
-                "strategy_profile": "c13",
+                "strategy_profile": "penta",
                 "edge_strategy": {
                     "gap_fade": {"enabled": True},
                     "strategies": {"gap_fade": {"enabled": False}},
@@ -525,10 +531,10 @@ async def test_point_in_time_engine_hybrid_optimal_alias_london_gold_and_eff_set
         step_hours=24,
     )
     eff = engine._effective_quant_settings()
-    assert eff["trading"]["strategy_profile"] == "hybrid_optimal"
+    assert eff["trading"]["strategy_profile"] == "penta_multi_asset"
     assert eff["trading"]["decision_mode"] == "hybrid"
-    assert eff["trading"]["auto_execute_min_confluence"] == 12
-    assert eff["trading"]["risk"]["ai_risk_multiplier"] == 0.50
+    assert eff["trading"]["auto_execute_min_confluence"] == 14
+    assert eff["trading"]["risk"]["ai_risk_multiplier"] == 1.0
     assert "gap_fade" not in eff["trading"]["edge_strategy"]
     assert eff["trading"]["edge_strategy"]["strategies"]["gap_fade"]["enabled"] is False
     assert eff["trading"]["edge_strategy"]["strategies"]["london_gold_breakout"]["enabled"] is False

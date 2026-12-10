@@ -62,10 +62,10 @@ def test_all_ssot_profiles_validate_against_pydantic_schemas():
 
 
 def test_strategy_profile_aliases_and_key_validator():
-    assert StrategyProfileService.resolve_profile_id("Profil B") == "profile_b_optimal"
-    assert StrategyProfileService.resolve_profile_id("a") == "profile_a_conservative"
-    assert StrategyProfileService.resolve_profile_id("c") == "profile_c_low_dd"
-    assert StrategyProfileService.resolve_profile_id("classic") == "ai_only"
+    assert StrategyProfileService.resolve_profile_id("default") == "penta_multi_asset"
+    assert StrategyProfileService.resolve_profile_id("penta") == "penta_multi_asset"
+    assert StrategyProfileService.resolve_profile_id("recommended") == "penta_multi_asset"
+    assert StrategyProfileService.resolve_profile_id("multi_asset") == "penta_multi_asset"
     with pytest.raises(ValueError):
         StrategyProfileService.resolve_profile_id("non_existent_profile")
 
@@ -82,7 +82,7 @@ def test_strategy_profile_aliases_and_key_validator():
 
 
 def test_apply_profile_preserves_paper_trading_and_comments_and_hydrates_universe(tmp_path):
-    """Apply Profil B with hybrid mode override; verify comments, paper_trading, null cap, and 303-universe hydration."""
+    """Apply penta_multi_asset with hybrid mode override; verify comments, paper_trading, null cap, and 303-universe hydration."""
     target_yaml = tmp_path / "settings.yaml"
     example_src = Path("config/settings.example.yaml")
     shutil.copy2(example_src, target_yaml)
@@ -98,7 +98,7 @@ def test_apply_profile_preserves_paper_trading_and_comments_and_hydrates_univers
     )
 
     written = StrategyProfileService.apply_profile(
-        "profile_b_optimal",
+        "penta_multi_asset",
         decision_mode_override="hybrid",
         max_risk_amount_usd_override=None,
         preserve_paper_trading=True,
@@ -110,12 +110,24 @@ def test_apply_profile_preserves_paper_trading_and_comments_and_hydrates_univers
     assert "# Owner comment preserved" in updated_text
 
     loaded = load_settings(str(target_yaml), validate=True, return_model=False)
-    assert loaded["trading"]["strategy_profile"] == "profile_b_optimal"
+    assert loaded["trading"]["strategy_profile"] == "penta_multi_asset"
     assert loaded["trading"]["decision_mode"] == "hybrid"
-    assert loaded["trading"]["risk"]["risk_percent_per_trade"] == 2.0
+    assert loaded["trading"]["risk"]["risk_percent_per_trade"] == 1.0
     assert loaded["trading"]["risk"]["max_risk_amount_usd"] is None
-    assert loaded["trading"]["risk"]["max_portfolio_heat_pct"] == 21.5
-    assert loaded["trading"]["asset_universe"] == ["XAUUSD", "XAGUSD", "US500"]
+    assert loaded["trading"]["risk"]["max_portfolio_heat_pct"] == 20.0
+    assert loaded["trading"]["asset_universe"] == [
+        "US100",
+        "US500",
+        "US30",
+        "XAUUSD",
+        "XAGUSD",
+        "XAUEUR",
+        "XAUGBP",
+        "XAGEUR",
+        "BTCUSD",
+        "ETHUSD",
+        "SOLUSD",
+    ]
     assert len(loaded["trading"]["quant_universe"]) == 303
     assert loaded["paper_trading"]["enabled"] is False
     assert loaded["trading"]["paper_trading"]["enabled"] is False
@@ -213,28 +225,43 @@ def test_alembic_initial_schema_strategy_attribution_roundtrip(tmp_path):
 
 
 def test_hybrid_optimal_profile_and_atomic_writer_zero_strategy_leak(tmp_path):
-    """Verify hybrid_optimal C13 spec and confirm apply_profile explicitly disables leaked strategies on disk."""
+    """Verify exclusive penta_multi_asset spec and confirm apply_profile explicitly disables leaked strategies on disk."""
     from monika.application.analysis.strategies.base_strategy import EdgeStrategy
     from monika.core.config.strategy_profiles import KNOWN_BUILTIN_STRATEGY_IDS
 
-    assert StrategyProfileService.resolve_profile_id("hybrid") == "hybrid_optimal"
-    assert StrategyProfileService.resolve_profile_id("c13") == "hybrid_optimal"
+    assert StrategyProfileService.resolve_profile_id("default") == "penta_multi_asset"
+    assert StrategyProfileService.resolve_profile_id("core") == "penta_multi_asset"
 
     profiles = StrategyProfileService.list_profiles()
-    assert len(profiles) == 6
-    spec = StrategyProfileService.get_profile("hybrid_optimal")
+    assert len(profiles) == 1
+    spec = StrategyProfileService.get_profile("penta_multi_asset")
     assert spec.decision_mode == "hybrid"
-    assert spec.auto_execute_min_confluence == 12
-    assert spec.risk["metals_risk_multiplier"] == 1.0
-    assert spec.risk["ai_risk_multiplier"] == 0.50
-    assert spec.risk["risk_percent_per_trade"] == 1.5
-    assert spec.risk["max_daily_drawdown_percent"] == 5.0
-    assert spec.risk["us_equity_max_concurrent"] == 6
-    assert spec.risk["slot_decay_weights"] == [1.0, 0.80, 0.65, 0.55, 0.45, 0.40]
+    assert spec.auto_execute_min_confluence == 14
+    assert spec.risk["metals_risk_multiplier"] == 1.15
+    assert spec.risk["ai_risk_multiplier"] == 1.0
+    assert spec.risk["risk_percent_per_trade"] == 1.0
+    assert spec.risk["max_daily_drawdown_percent"] == 4.0
+    assert spec.risk["us_equity_max_concurrent"] == 14
+    assert spec.risk["slot_decay_weights"] == [
+        1.0,
+        0.88,
+        0.78,
+        0.68,
+        0.60,
+        0.54,
+        0.48,
+        0.44,
+        0.40,
+        0.36,
+        0.34,
+        0.32,
+        0.30,
+        0.28,
+    ]
     assert spec.strategies["london_gold_breakout"]["enabled"] is False
 
-    patch = StrategyProfileService.build_settings_patch("hybrid_optimal")
-    assert patch["trading"]["auto_execute_min_confluence"] == 12
+    patch = StrategyProfileService.build_settings_patch("penta_multi_asset")
+    assert patch["trading"]["auto_execute_min_confluence"] == 14
     assert patch["trading"]["allow_hedging"] is False
     for known_sid in KNOWN_BUILTIN_STRATEGY_IDS:
         assert known_sid in patch["trading"]["edge_strategy"]["strategies"]
@@ -255,7 +282,7 @@ def test_hybrid_optimal_profile_and_atomic_writer_zero_strategy_leak(tmp_path):
     target_yaml.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
 
     StrategyProfileService.apply_profile(
-        "hybrid_optimal",
+        "penta_multi_asset",
         preserve_paper_trading=True,
         target_path=target_yaml,
         publish_reload=False,
@@ -263,10 +290,14 @@ def test_hybrid_optimal_profile_and_atomic_writer_zero_strategy_leak(tmp_path):
     persisted = yaml.safe_load(target_yaml.read_text(encoding="utf-8"))
     assert persisted["paper_trading"]["enabled"] is True
     assert persisted["trading"]["allow_hedging"] is False
-    assert persisted["trading"]["auto_execute_min_confluence"] == 12
+    assert persisted["trading"]["auto_execute_min_confluence"] == 14
     strats_on_disk = persisted["trading"]["edge_strategy"]["strategies"]
     assert strats_on_disk["london_gold_breakout"]["enabled"] is False
     assert strats_on_disk["connors_rsi2_equity"]["enabled"] is True
+    assert strats_on_disk["crypto_donchian_h4"]["enabled"] is True
+    assert strats_on_disk["metals_donchian_trend"]["enabled"] is True
+    assert strats_on_disk["index_ibs_pullback"]["enabled"] is True
+    assert strats_on_disk["equity_intraday_gap_fade"]["enabled"] is True
     assert strats_on_disk["gap_fade"]["enabled"] is False
     assert strats_on_disk["tsm_momentum"]["enabled"] is False
     assert strats_on_disk["liquidity_sweep"]["enabled"] is False

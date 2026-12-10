@@ -193,16 +193,31 @@ def test_bayesian_ev_decay_guard_and_council_callers() -> None:
     # Invalid negative counts fail closed to global 1.50
     assert resolve_effective_min_rr(cfg, source_strategy_id=MACRO_COUNCIL_STRATEGY_ID, live_wins=-1) == Decimal("1.5")
 
-    # Healthy prior preserved; 10 live losses drop posterior < 0.80 -> reverts to global 1.50
+    # Zero-Exception 1.50 R:R invariant: min_rr remains 1.50 regardless of deprecated overrides
     assert resolve_effective_min_rr_float(
         cfg, source_strategy_id=MACRO_COUNCIL_STRATEGY_ID, live_wins=10, live_losses=1, prior_prob=Decimal("0.89")
-    ) == pytest.approx(0.25)
+    ) == pytest.approx(1.5)
     assert resolve_effective_min_rr(
         cfg, source_strategy_id=MACRO_COUNCIL_STRATEGY_ID, live_wins=0, live_losses=10, prior_prob=Decimal("0.89")
     ) == Decimal("1.5")
 
-    # Zero-live trades preserves Crypto A2 0.25 R:R; 10 live losses forces rejection
+    # Healthy 1.50+ R:R passes; sub-1.50 R:R and decayed live losses (< p_cal floor) reject fail-closed
     ok_healthy, _ = validate_ev_positive_rr(
+        entry_price="100.0",
+        stop_loss="90.0",
+        take_profit="115.0",
+        direction="buy",
+        spread_cost="0.1",
+        asset_class="Crypto",
+        archetype_id="A2_RSI2_EXT_BUY",
+        settings=cfg,
+        source_strategy_id=MACRO_COUNCIL_STRATEGY_ID,
+        live_wins=0,
+        live_losses=0,
+    )
+    assert ok_healthy is True
+
+    ok_sub_rr, reason_sub_rr = validate_ev_positive_rr(
         entry_price="100.0",
         stop_loss="90.0",
         take_profit="105.0",
@@ -215,12 +230,12 @@ def test_bayesian_ev_decay_guard_and_council_callers() -> None:
         live_wins=0,
         live_losses=0,
     )
-    assert ok_healthy is True
+    assert ok_sub_rr is False and "min_rr=1.5000" in reason_sub_rr
 
     ok_decayed, reason_decayed = validate_ev_positive_rr(
         entry_price="100.0",
         stop_loss="90.0",
-        take_profit="105.0",
+        take_profit="115.0",
         direction="buy",
         spread_cost="0.1",
         asset_class="Crypto",
@@ -230,7 +245,7 @@ def test_bayesian_ev_decay_guard_and_council_callers() -> None:
         live_wins=0,
         live_losses=10,
     )
-    assert ok_decayed is False and "min_rr=1.5000" in reason_decayed
+    assert ok_decayed is False and "p_cal=" in reason_decayed
 
     # Evaluate via _council_risk_helpers with explicit live_wins/live_losses and precedents fallback
     sizing = SimpleNamespace(rr_ratio=0.50, entry_price=100.0, stop_loss=90.0, take_profit=105.0, direction="buy")
@@ -279,7 +294,7 @@ async def test_macro_regime_grounding_forwards_live_losses_and_emits_counts(monk
         "direction": "buy",
         "entry_price": 100.0,
         "stop_loss": 90.0,
-        "take_profit": 105.0,
+        "take_profit": 115.0,
     }
     monkeypatch.setattr(
         "monika.application.analysis.calculators.macro_regime_grounding.detect_council_archetype",

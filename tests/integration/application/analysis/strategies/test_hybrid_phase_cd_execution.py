@@ -36,6 +36,7 @@ from monika.infrastructure.database.models import (
     PaperTradeRecord,
     Position,
     PriceOHLCV,
+    VIXData,
 )
 from tests.conftest import create_mock_async_session
 
@@ -540,12 +541,23 @@ async def test_connors_rsi2_reads_d1_asset_market_snapshot_and_runner_polls_open
         "#AAPL",
         "D1",
         timestamp=open_utc,
-        open_=185.05,
-        high=185.20,
-        low=184.90,
-        close=185.05,
+        open_=182.80,
+        high=182.90,
+        low=182.70,
+        close=182.80,
         volume=1000.0,
-        indicators={"ask": 185.10, "bid": 185.00},
+        indicators={"ask": 182.80, "bid": 182.70},
+    )
+    MarketSnapshotService.get_instance().set_snapshot(
+        "US500",
+        "D1",
+        timestamp=open_utc,
+        open_=5152.0,
+        high=5155.0,
+        low=5148.0,
+        close=5152.0,
+        volume=1000.0,
+        indicators={"ask": 5152.0, "bid": 5151.0},
     )
 
     # Seed 165 closed D1 bars for #AAPL and US500 ending yesterday (monotonic weekdays)
@@ -563,31 +575,39 @@ async def test_connors_rsi2_reads_d1_asset_market_snapshot_and_runner_polls_open
         if idx == len(bar_dates) - 2:
             px -= 0.2
         elif idx == len(bar_dates) - 1:
-            px -= 0.6  # crisp 2-day pullback for RSI(2) <= 25 while remaining > SMA150 and within 1.5*ATR14 of 185.10
+            px -= 0.6  # crisp 2-day pullback for RSI(2) <= 25 while remaining > SMA150 and within 1.5*ATR14 of 184.05
         eq_bars.append(
             CandleDict(
                 {
                     "timestamp": bar_dt.isoformat(),
                     "open": px,
-                    "high": px + 1.0,
-                    "low": px - 1.0,
+                    "high": px + 3.5,
+                    "low": px - 3.5,
                     "close": px,
                     "volume": 100.0,
                 }
             )
         )
+        spx_px = 5010.0 + idx
+        if idx == len(bar_dates) - 2:
+            spx_px -= 10.0
+        elif idx == len(bar_dates) - 1:
+            spx_px -= 22.0
         spx_bars.append(
             CandleDict(
                 {
                     "timestamp": bar_dt.isoformat(),
-                    "open": 5000.0 + idx,
-                    "high": 5020.0 + idx,
-                    "low": 4990.0 + idx,
-                    "close": 5010.0 + idx,
+                    "open": spx_px - 10.0,
+                    "high": spx_px + 10.0,
+                    "low": spx_px - 20.0,
+                    "close": spx_px,
                     "volume": 100.0,
                 }
             )
         )
+
+    db_session.add(VIXData(date=open_utc - timedelta(hours=12), close=17.0))
+    await db_session.flush()
 
     strat = ConnorsRsi2EquityStrategy(
         settings={
@@ -604,7 +624,7 @@ async def test_connors_rsi2_reads_d1_asset_market_snapshot_and_runner_polls_open
     ):
         sig = await strat.evaluate(db_session, "#AAPL", as_of=open_utc)
     assert sig.valid is True
-    assert sig.entry_price == pytest.approx(185.10, abs=0.01)
+    assert sig.entry_price == pytest.approx(182.80, abs=0.01)
 
     # EdgeStrategyRunner NYSE open quote poll & off-hours skip + MarketDataScheduler pre-open slot (08:30 ET)
     assert EdgeStrategyRunner._is_nyse_equity_open_window(open_utc) is True
@@ -620,9 +640,10 @@ async def test_connors_rsi2_reads_d1_asset_market_snapshot_and_runner_polls_open
     sched_stub = SimpleNamespace(_mt5=mock_mt5)
     runner = EdgeStrategyRunner(settings={"trading": {"decision_mode": "hybrid"}}, market_data_scheduler=sched_stub)
     count = await runner._poll_equity_open_snapshots(["#MSFT"], open_utc)
-    assert count == 1
+    assert count == 2
     snap_d1 = MarketSnapshotService.get_instance().get_snapshot("#MSFT", "D1")
     assert snap_d1 is not None and snap_d1.indicators.get("ask") == pytest.approx(200.04)
+    assert MarketSnapshotService.get_instance().get_snapshot("US500", "D1") is not None
 
 
 @pytest.mark.asyncio

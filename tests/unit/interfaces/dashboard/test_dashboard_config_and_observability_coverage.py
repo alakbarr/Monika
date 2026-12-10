@@ -194,7 +194,7 @@ async def test_config_routes_and_reload_helpers(tmp_path: Path, monkeypatch: pyt
             assert r_list.status_code == 200
             r_prof = await client.post(
                 "/api/v1/config/strategy-profile",
-                json={"profile_id": "profile_a_conservative", "decision_mode": "hybrid", "max_risk_amount_usd": 100.0},
+                json={"profile_id": "penta_multi_asset", "decision_mode": "hybrid", "max_risk_amount_usd": 100.0},
             )
             assert r_prof.status_code == 200
             r_tog = await client.post(
@@ -233,7 +233,7 @@ async def test_config_profiles_edge_cases(tmp_path: Path):
             new_callable=AsyncMock,
         ):
             req = profiles_mod.StrategyProfileSelectRequest(
-                profile_id="profile_b_optimal",
+                profile_id="penta_multi_asset",
                 decision_mode=dm,
                 clear_max_risk_usd_cap=True,
             )
@@ -241,7 +241,7 @@ async def test_config_profiles_edge_cases(tmp_path: Path):
             assert out["decision_mode"] == dm
 
     bad_dm = await profiles_mod.select_strategy_profile_impl(
-        profiles_mod.StrategyProfileSelectRequest(profile_id="profile_b_optimal", decision_mode="bogus"),
+        profiles_mod.StrategyProfileSelectRequest(profile_id="penta_multi_asset", decision_mode="bogus"),
         str(tmp_path / "p.yaml"),
         lambda _: True,
     )
@@ -255,7 +255,7 @@ async def test_config_profiles_edge_cases(tmp_path: Path):
     assert bad_prof.status_code == 422
 
     low_cap = await profiles_mod.select_strategy_profile_impl(
-        profiles_mod.StrategyProfileSelectRequest(profile_id="profile_b_optimal", max_risk_amount_usd=5.0),
+        profiles_mod.StrategyProfileSelectRequest(profile_id="penta_multi_asset", max_risk_amount_usd=5.0),
         str(tmp_path / "p.yaml"),
         lambda _: True,
     )
@@ -265,7 +265,7 @@ async def test_config_profiles_edge_cases(tmp_path: Path):
         "monika.core.config.strategy_profiles.StrategyProfileService.apply_profile", side_effect=RuntimeError("disk")
     ):
         apply_err = await profiles_mod.select_strategy_profile_impl(
-            profiles_mod.StrategyProfileSelectRequest(profile_id="profile_b_optimal"),
+            profiles_mod.StrategyProfileSelectRequest(profile_id="penta_multi_asset"),
             str(tmp_path / "p.yaml"),
             lambda _: True,
         )

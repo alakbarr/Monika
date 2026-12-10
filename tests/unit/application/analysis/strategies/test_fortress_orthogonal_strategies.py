@@ -106,13 +106,16 @@ def test_instrument_friction_spread_and_profile_parity() -> None:
     assert StrategyRegistry.get_strategy("cta_d1_trend") is not None
     assert StrategyRegistry.get_strategy("index_ibs_pullback") is not None
 
-    assert StrategyProfileService.resolve_profile_id("fortress") == "hybrid_optimal"
-    spec = StrategyProfileService.get_profile("fortress")
+    assert StrategyProfileService.resolve_profile_id("default") == "penta_multi_asset"
+    spec = StrategyProfileService.get_profile("default")
     assert spec.strategies["cta_d1_trend"]["enabled"] is False
     assert spec.strategies["index_ibs_pullback"]["enabled"] is True
     assert spec.strategies["index_ibs_pullback"]["applicable_symbols"] == ["US100", "US500", "US30"]
     assert spec.strategies["connors_rsi2_equity"]["atr_sl_mult"] == pytest.approx(3.0)
     assert spec.strategies["connors_rsi2_equity"]["ranking_mode"] == "atr_pct"
+    assert spec.strategies["metals_donchian_trend"]["enabled"] is True
+    assert spec.strategies["crypto_donchian_h4"]["enabled"] is True
+    assert spec.strategies["equity_intraday_gap_fade"]["enabled"] is True
     assert spec.strategies["asia_brk_metals"]["enabled"] is False
 
     # Verify realistic fallback swap & small-notional 24/7 crypto commission cap (prevents 600bps SOLUSD distortion)
@@ -246,6 +249,12 @@ async def test_index_ibs_pullback_happy_path_and_all_guards() -> None:
     assert not (await strat_cfg.evaluate(session, "US500", as_of=nyse_open)).valid
 
     strat = IndexIbsPullbackStrategy({})
+    fake_macro = MagicMock(
+        get_vix_series=AsyncMock(return_value=[{"close": 16.5}]),
+        get_latest_dxy=AsyncMock(return_value=[{"close": 100.0}] * 50),
+        has_upcoming_high_impact_event=AsyncMock(return_value=False),
+        has_active_earnings_blackout=AsyncMock(return_value=False),
+    )
     # Weekend & off-hours
     assert not (await strat.evaluate(session, "US100", as_of=datetime(2026, 11, 15, 14, 35, tzinfo=timezone.utc))).valid
     assert not (await strat.evaluate(session, "US100", as_of=datetime(2026, 11, 17, 16, 0, tzinfo=timezone.utc))).valid
@@ -333,7 +342,10 @@ async def test_index_ibs_pullback_happy_path_and_all_guards() -> None:
         close=21050.0,
         volume=100.0,
     )
-    with patch.object(strat, "get_historical_candles", AsyncMock(return_value=[*good_bars, today_ok, future_bar])):
+    with (
+        patch.object(strat, "get_historical_candles", AsyncMock(return_value=[*good_bars, today_ok, future_bar])),
+        patch("monika.application.analysis.strategies.index_ibs_pullback.get_macro_data_port", return_value=fake_macro),
+    ):
         sig = await strat.evaluate(session, "US100", as_of=nyse_open)
     assert sig.valid and sig.direction == "buy"
     assert sig.entry_price == pytest.approx(19960.0)
@@ -356,7 +368,8 @@ async def test_index_ibs_pullback_happy_path_and_all_guards() -> None:
 
     # Degenerate bracket
     with (
-        patch.object(strat, "get_historical_candles", AsyncMock(return_value=good_bars)),
+        patch.object(strat, "get_historical_candles", AsyncMock(return_value=[*good_bars, today_ok])),
+        patch("monika.application.analysis.strategies.index_ibs_pullback.get_macro_data_port", return_value=fake_macro),
         patch(
             "monika.application.analysis.strategies.index_ibs_pullback.EdgeStrategy.build_bracket",
             side_effect=ValueError("bad"),
@@ -371,19 +384,40 @@ async def test_upgraded_connors_metals_and_asia_strategies() -> None:
     """Cover Connors SharpeMom60/guards, Metals ADX/ER/24-7 rollover, and Asia friction/universe guards."""
     session = create_mock_async_session()
     nyse_open = datetime(2026, 11, 17, 14, 35, tzinfo=timezone.utc)
+    fake_macro = MagicMock(
+        get_vix_series=AsyncMock(return_value=[{"close": 16.5}]),
+        get_latest_dxy=AsyncMock(return_value=[{"close": 100.0}] * 50),
+        has_upcoming_high_impact_event=AsyncMock(return_value=False),
+        has_active_earnings_blackout=AsyncMock(return_value=False),
+    )
 
     # Connors RSI2: min_price_usd, max_atr_pct, and SharpeMom60 ranking_score
     connors = ConnorsRsi2EquityStrategy({})
     spx_bars = _make_d1_candles(
-        [5000.0 + i * 2.0 for i in range(60)], start=datetime(2026, 8, 1, 0, 0, tzinfo=timezone.utc), spread=10.0
+        [5000.0 + i * 10.0 for i in range(58)] + [5550.0, 5510.0],
+        start=datetime(2026, 8, 1, 0, 0, tzinfo=timezone.utc),
+        spread=10.0,
     )
     penny_eq = _make_d1_candles(
         [2.0 + i * 0.01 for i in range(155)] + [3.6, 3.55, 3.40],
         start=datetime(2026, 4, 1, 0, 0, tzinfo=timezone.utc),
         spread=0.05,
     )
-    with patch.object(connors, "get_historical_candles", AsyncMock(side_effect=[penny_eq, spx_bars])):
-        r_penny = await connors.evaluate(session, "#PENNY", as_of=nyse_open)
+    connors_ticks = {
+        "_live_ticks": {
+            "#NVDA": {"ask": 174.0, "bid": 173.99},
+            "#PENNY": {"ask": 3.35, "bid": 3.34},
+            "#VOL": {"ask": 170.0, "bid": 169.9},
+            "US500": {"ask": 5510.0, "bid": 5509.5},
+        }
+    }
+    with (
+        patch.object(connors, "get_historical_candles", AsyncMock(side_effect=[penny_eq, spx_bars])),
+        patch(
+            "monika.application.analysis.strategies.connors_rsi2_equity.get_macro_data_port", return_value=fake_macro
+        ),
+    ):
+        r_penny = await connors.evaluate(session, "#PENNY", settings=connors_ticks, as_of=nyse_open)
     assert not r_penny.valid and "min_price_usd" in r_penny.rationale
 
     high_vol_eq = _make_d1_candles(
@@ -391,17 +425,27 @@ async def test_upgraded_connors_metals_and_asia_strategies() -> None:
         start=datetime(2026, 4, 1, 0, 0, tzinfo=timezone.utc),
         spread=25.0,
     )
-    with patch.object(connors, "get_historical_candles", AsyncMock(side_effect=[high_vol_eq, spx_bars])):
-        r_atr = await connors.evaluate(session, "#VOL", as_of=nyse_open)
+    with (
+        patch.object(connors, "get_historical_candles", AsyncMock(side_effect=[high_vol_eq, spx_bars])),
+        patch(
+            "monika.application.analysis.strategies.connors_rsi2_equity.get_macro_data_port", return_value=fake_macro
+        ),
+    ):
+        r_atr = await connors.evaluate(session, "#VOL", settings=connors_ticks, as_of=nyse_open)
     assert not r_atr.valid and "ATR14/Close" in r_atr.rationale
 
     good_eq = _make_d1_candles(
         [100.0 + i * 0.5 for i in range(155)] + [180.0, 179.0, 176.0],
         start=datetime(2026, 4, 1, 0, 0, tzinfo=timezone.utc),
-        spread=1.5,
+        spread=3.5,
     )
-    with patch.object(connors, "get_historical_candles", AsyncMock(side_effect=[good_eq, spx_bars])):
-        r_ok = await connors.evaluate(session, "#NVDA", as_of=nyse_open)
+    with (
+        patch.object(connors, "get_historical_candles", AsyncMock(side_effect=[good_eq, spx_bars])),
+        patch(
+            "monika.application.analysis.strategies.connors_rsi2_equity.get_macro_data_port", return_value=fake_macro
+        ),
+    ):
+        r_ok = await connors.evaluate(session, "#NVDA", settings=connors_ticks, as_of=nyse_open)
     assert r_ok.valid and "ranking_score" in r_ok.meta and r_ok.meta["sharpe_mom_60d"] > 0.0
 
     # MetalsDonchianTrend: 24/7 BTCUSD at 22:00 UTC + ADX/ER filters
@@ -423,8 +467,14 @@ async def test_upgraded_connors_metals_and_asia_strategies() -> None:
     )
     h4_up = _make_h4_candles([60000.0 + i * 200.0 for i in range(30)] + [66000.0] * 20 + [66800.0], spread=120.0)
     h4_up[-1]["open"] = 66005.0
-    d1_up = _make_d1_candles([55000.0 + i * 300.0 for i in range(35)], spread=200.0)
-    with patch.object(m_strat, "get_historical_candles", AsyncMock(side_effect=[h4_up, d1_up])):
+    d1_up = _make_d1_candles([30000.0 + i * 100.0 for i in range(265)], spread=200.0)
+    with (
+        patch.object(m_strat, "get_historical_candles", AsyncMock(side_effect=[h4_up, d1_up])),
+        patch(
+            "monika.application.analysis.strategies.metals_donchian_trend.get_macro_data_port",
+            return_value=fake_macro,
+        ),
+    ):
         r_btc = await m_strat.evaluate(session, "BTCUSD", as_of=h4_dt)
     assert r_btc.valid and r_btc.direction == "buy"
 

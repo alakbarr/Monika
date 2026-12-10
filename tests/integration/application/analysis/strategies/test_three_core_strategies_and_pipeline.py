@@ -33,6 +33,7 @@ def _make_d1_series(
     step: float,
     end_dt: datetime,
     tail_closes: list[float] | None = None,
+    spread_half: float = 1.2,
 ) -> list[CandleDict]:
     bars: list[CandleDict] = []
     # Build business days backwards so none collide with weekends
@@ -47,8 +48,8 @@ def _make_d1_series(
     for idx, dt in enumerate(day_list):
         c = start_price + idx * step
         o = c - 0.5
-        h = max(o, c) + 1.2
-        lo = min(o, c) - 1.2
+        h = max(o, c) + spread_half
+        lo = min(o, c) - spread_half
         bars.append(CandleDict(timestamp=dt, open=o, high=h, low=lo, close=c, volume=100000.0))
 
     if tail_closes:
@@ -59,8 +60,8 @@ def _make_d1_series(
             bars[offset + i] = CandleDict(
                 timestamp=b.timestamp,
                 open=prev_c,
-                high=max(prev_c, tc) + 1.5,
-                low=min(prev_c, tc) - 1.5,
+                high=max(prev_c, tc) + max(1.5, spread_half),
+                low=min(prev_c, tc) - max(1.5, spread_half),
                 close=tc,
                 volume=100000.0,
             )
@@ -75,11 +76,23 @@ async def test_connors_rsi2_equity_causal_signal_and_guards():
 
     # Stock uptrend over 160 D1 bars then 3-day sharp RSI(2) capitulation still above SMA150 (~135)
     eq_bars = _make_d1_series(
-        160, start_price=100.0, step=0.45, end_dt=prior_close_dt, tail_closes=[171.0, 165.0, 158.0]
+        160,
+        start_price=100.0,
+        step=0.45,
+        end_dt=prior_close_dt,
+        tail_closes=[171.0, 165.0, 158.0],
+        spread_half=3.2,
     )
     # Include a forming "today" bar that must be ignored for closed indicator computation
     eq_bars.append(CandleDict(timestamp=nyse_open_utc, open=158.5, high=159.0, low=158.0, close=158.5, volume=5000.0))
-    spx_bars = _make_d1_series(60, start_price=5000.0, step=15.0, end_dt=prior_close_dt)
+    spx_bars = _make_d1_series(
+        60, start_price=5000.0, step=15.0, end_dt=prior_close_dt, tail_closes=[5860.0, 5810.0, 5740.0]
+    )
+    fake_macro = MagicMock(
+        get_vix_series=AsyncMock(return_value=[{"close": 16.5}]),
+        has_upcoming_high_impact_event=AsyncMock(return_value=False),
+        has_active_earnings_blackout=AsyncMock(return_value=False),
+    )
 
     async def _fake_hist(session, symbol, timeframe, limit, as_of=None, closed_only=True):
         if symbol == "US500":
@@ -91,11 +104,19 @@ async def test_connors_rsi2_equity_causal_signal_and_guards():
             "decision_mode": "hybrid",
             "quant_universe": ["#ABBV"],
             "risk": {"min_rr_ratio": 1.5},
-            "_live_ticks": {"#ABBV": {"bid": 158.4, "ask": 158.5}},
+            "_live_ticks": {
+                "#ABBV": {"bid": 155.9, "ask": 156.0},
+                "US500": {"bid": 5739.0, "ask": 5740.0},
+            },
         }
     }
 
-    with patch.object(strat, "get_historical_candles", side_effect=_fake_hist):
+    with (
+        patch.object(strat, "get_historical_candles", side_effect=_fake_hist),
+        patch(
+            "monika.application.analysis.strategies.connors_rsi2_equity.get_macro_data_port", return_value=fake_macro
+        ),
+    ):
         sig = await strat.evaluate(create_mock_async_session(), "#ABBV", settings=settings, as_of=nyse_open_utc)
 
     assert sig.valid is True
@@ -136,7 +157,10 @@ async def test_connors_rsi2_equity_causal_signal_and_guards():
             "decision_mode": "hybrid",
             "quant_universe": ["#ABBV"],
             "risk": {"min_rr_ratio": 1.5},
-            "_live_ticks": {"#ABBV": {"bid": 195.0, "ask": 195.1}},
+            "_live_ticks": {
+                "#ABBV": {"bid": 195.0, "ask": 195.1},
+                "US500": {"bid": 5739.0, "ask": 5740.0},
+            },
         }
     }
     with patch.object(strat, "get_historical_candles", side_effect=_fake_hist):
@@ -164,7 +188,14 @@ async def test_connors_rsi2_mt5_midnight_and_broker_shifted_d1_causality():
     strat = ConnorsRsi2EquityStrategy(settings={"trading": {"decision_mode": "hybrid"}})
     nyse_open_utc = datetime(2026, 1, 15, 14, 35, tzinfo=timezone.utc)  # 09:35 ET
     prior_close_dt = datetime(2026, 1, 14, 0, 0, tzinfo=timezone.utc)
-    spx_bars = _make_d1_series(60, start_price=5000.0, step=15.0, end_dt=prior_close_dt)
+    spx_bars = _make_d1_series(
+        60, start_price=5000.0, step=15.0, end_dt=prior_close_dt, tail_closes=[5860.0, 5810.0, 5740.0]
+    )
+    fake_macro = MagicMock(
+        get_vix_series=AsyncMock(return_value=[{"close": 16.5}]),
+        has_upcoming_high_impact_event=AsyncMock(return_value=False),
+        has_active_earnings_blackout=AsyncMock(return_value=False),
+    )
 
     # Prior closed D1 series ends in strong rally (RSI2 > 20), but forming "today" 00:00 UTC bar collapses to 120.
     # Strategy MUST NOT peek at today's forming bar close (would trigger false signal if leaked).
@@ -179,13 +210,25 @@ async def test_connors_rsi2_mt5_midnight_and_broker_shifted_d1_causality():
             volume=1000.0,
         )
     ]
-    settings = {"trading": {"decision_mode": "hybrid", "quant_universe": ["#ABBV"], "risk": {"min_rr_ratio": 1.5}}}
+    settings = {
+        "trading": {
+            "decision_mode": "hybrid",
+            "quant_universe": ["#ABBV"],
+            "risk": {"min_rr_ratio": 1.5},
+            "_live_ticks": {"US500": {"bid": 5739.0, "ask": 5740.0}},
+        }
+    }
 
-    with patch.object(
-        strat,
-        "get_historical_candles",
-        side_effect=lambda sess, sym, tf, lim, as_of=None, closed_only=True: (
-            spx_bars if sym == "US500" else eq_with_today_midnight
+    with (
+        patch.object(
+            strat,
+            "get_historical_candles",
+            side_effect=lambda sess, sym, tf, lim, as_of=None, closed_only=True: (
+                spx_bars if sym == "US500" else eq_with_today_midnight
+            ),
+        ),
+        patch(
+            "monika.application.analysis.strategies.connors_rsi2_equity.get_macro_data_port", return_value=fake_macro
         ),
     ):
         sig = await strat.evaluate(create_mock_async_session(), "#ABBV", settings=settings, as_of=nyse_open_utc)
@@ -195,27 +238,37 @@ async def test_connors_rsi2_mt5_midnight_and_broker_shifted_d1_causality():
     # Conversely, when prior closed bars DO pull back, today's 22:00 UTC (UTC+2 server midnight) forming bar
     # supplies entry open (not close) without lookahead rejection.
     eq_pullback = _make_d1_series(
-        160, start_price=100.0, step=0.45, end_dt=prior_close_dt, tail_closes=[171.0, 165.0, 158.0]
+        160,
+        start_price=100.0,
+        step=0.45,
+        end_dt=prior_close_dt,
+        tail_closes=[171.0, 165.0, 158.0],
+        spread_half=3.2,
     ) + [
         CandleDict(
             timestamp=datetime(2026, 1, 14, 22, 0, tzinfo=timezone.utc),
-            open=158.35,
+            open=156.0,
             high=165.0,
-            low=158.0,
+            low=155.8,
             close=164.0,
             volume=1000.0,
         )
     ]
-    with patch.object(
-        strat,
-        "get_historical_candles",
-        side_effect=lambda sess, sym, tf, lim, as_of=None, closed_only=True: (
-            spx_bars if sym == "US500" else eq_pullback
+    with (
+        patch.object(
+            strat,
+            "get_historical_candles",
+            side_effect=lambda sess, sym, tf, lim, as_of=None, closed_only=True: (
+                spx_bars if sym == "US500" else eq_pullback
+            ),
+        ),
+        patch(
+            "monika.application.analysis.strategies.connors_rsi2_equity.get_macro_data_port", return_value=fake_macro
         ),
     ):
         sig_ok = await strat.evaluate(create_mock_async_session(), "#ABBV", settings=settings, as_of=nyse_open_utc)
     assert sig_ok.valid is True
-    assert sig_ok.entry_price == 158.35
+    assert sig_ok.entry_price == 156.0
 
 
 @pytest.mark.asyncio
@@ -263,7 +316,9 @@ async def test_asia_brk_metals_and_donchian_trend_signals():
         )
         for i in range(25)
     ]
-    d1_bars = _make_d1_series(60, start_price=2450.0, step=3.0, end_dt=datetime(2026, 1, 14, 0, 0, tzinfo=timezone.utc))
+    d1_bars = _make_d1_series(
+        265, start_price=1950.0, step=2.5, end_dt=datetime(2026, 1, 14, 0, 0, tzinfo=timezone.utc)
+    )
 
     asia_strat = AsiaBrkMetalsStrategy(settings={"trading": {"decision_mode": "hybrid"}})
 
@@ -297,10 +352,21 @@ async def test_asia_brk_metals_and_donchian_trend_signals():
             don_h4.append(CandleDict(timestamp=bts, open=2605.0, high=2620.0, low=2600.0, close=2617.5, volume=400.0))
 
     don_strat = MetalsDonchianTrendStrategy(settings={"trading": {"decision_mode": "hybrid"}})
-    with patch.object(
-        don_strat,
-        "get_historical_candles",
-        side_effect=lambda sess, sym, tf, lim, as_of=None, closed_only=True: don_h4 if tf == "H4" else d1_bars,
+    fake_macro_don = MagicMock(
+        get_vix_series=AsyncMock(return_value=[{"close": 16.5}]),
+        get_latest_dxy=AsyncMock(return_value=[{"close": 100.0}] * 50),
+        has_upcoming_high_impact_event=AsyncMock(return_value=False),
+    )
+    with (
+        patch.object(
+            don_strat,
+            "get_historical_candles",
+            side_effect=lambda sess, sym, tf, lim, as_of=None, closed_only=True: don_h4 if tf == "H4" else d1_bars,
+        ),
+        patch(
+            "monika.application.analysis.strategies.metals_donchian_trend.get_macro_data_port",
+            return_value=fake_macro_don,
+        ),
     ):
         don_sig = await don_strat.evaluate(create_mock_async_session(), "XAUUSD", as_of=don_now)
 

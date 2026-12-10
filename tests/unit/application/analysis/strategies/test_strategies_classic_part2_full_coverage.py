@@ -446,37 +446,40 @@ async def test_smc_smt_metals_connors_tri_and_xti_pairs(db_session, tmp_path, mo
     monkeypatch.setattr(smt, "get_historical_candles", AsyncMock(return_value=_bars(25, base=1.10, spread=0.002)))
     assert (await smt.evaluate(db_session, "EURUSD", {}, as_of=now)).valid is False
 
-    # 9. metals_donchian_trend
+    # 9. metals_donchian_trend (LONG-ONLY >= 260 D1 bars & macro intermarket gate)
     md = MetalsDonchianTrendStrategy({"trading": {"edge_strategy": {"metals_donchian_trend": {"donchian_period": 5}}}})
     assert (await md.evaluate(db_session, "EURUSD", {}, as_of=now)).valid is False
     assert (await md.evaluate(db_session, "XAUUSD", {}, as_of=now.replace(hour=21))).valid is False
     monkeypatch.setattr(md, "get_historical_candles", AsyncMock(return_value=_bars(4)))
     assert (await md.evaluate(db_session, "XAUUSD", {}, as_of=now)).valid is False
-    d1_down = _bars(25, base=2500.0, step=-2.0, spread=1.0, start=datetime(2026, 3, 1, tzinfo=timezone.utc), hours=24)
+    d1_up = _bars(265, base=2000.0, step=2.0, spread=2.0, start=datetime(2025, 6, 1, tzinfo=timezone.utc), hours=24)
     monkeypatch.setattr(
-        md, "get_historical_candles", AsyncMock(side_effect=[_bars(12, base=2500.0, spread=0.0), d1_down])
+        md, "get_historical_candles", AsyncMock(side_effect=[_bars(12, base=2500.0, spread=0.0), d1_up])
     )
-    assert (await md.evaluate(db_session, "XAUUSD", {}, as_of=now)).valid is False
-    h4_gap = _bars(16, base=2500.0, spread=1.0, hours=4) + [
-        CandleDict({"open": 2520.0, "high": 2521.0, "low": 2519.0, "close": 2520.0})
-    ]
-    monkeypatch.setattr(md, "get_historical_candles", AsyncMock(side_effect=[h4_gap, d1_down]))
     assert (await md.evaluate(db_session, "XAUUSD", {}, as_of=now)).valid is False
     h4_sell = _bars(16, base=2500.0, step=0.0, spread=2.0, hours=4) + [
         CandleDict({"open": 2500.0, "high": 2501.0, "low": 2490.0, "close": 2492.0})
     ]
-    monkeypatch.setattr(md, "get_historical_candles", AsyncMock(side_effect=[h4_sell, d1_down]))
-    assert (await md.evaluate(db_session, "XAUUSD", {}, as_of=now)).direction == "sell"
+    monkeypatch.setattr(md, "get_historical_candles", AsyncMock(side_effect=[h4_sell, d1_up]))
+    assert (await md.evaluate(db_session, "XAUUSD", {}, as_of=now)).valid is False  # LONG-ONLY: breakdown blocked
+    h4_buy = _bars(16, base=2500.0, step=0.0, spread=2.0, hours=4) + [
+        CandleDict({"open": 2500.0, "high": 2512.0, "low": 2499.0, "close": 2510.0})
+    ]
+    fake_md_macro = SimpleNamespace(
+        get_vix_series=AsyncMock(return_value=[{"close": 16.5}]),
+        get_latest_dxy=AsyncMock(return_value=[{"close": 100.0}] * 50),
+        has_upcoming_high_impact_event=AsyncMock(return_value=False),
+    )
     monkeypatch.setattr(
-        md, "get_historical_candles", AsyncMock(side_effect=[_bars(17, base=2500.0, spread=2.0, hours=4), d1_down])
+        "monika.application.analysis.strategies.metals_donchian_trend.get_macro_data_port",
+        lambda _sess: fake_md_macro,
+    )
+    monkeypatch.setattr(md, "get_historical_candles", AsyncMock(side_effect=[h4_buy, d1_up]))
+    assert (await md.evaluate(db_session, "XAUUSD", {}, as_of=now)).direction == "buy"
+    monkeypatch.setattr(
+        md, "get_historical_candles", AsyncMock(side_effect=[_bars(17, base=2500.0, spread=2.0, hours=4), d1_up])
     )
     assert (await md.evaluate(db_session, "XAUUSD", {}, as_of=now)).valid is False
-    # Degenerate tp <= 0 on XAGUSD
-    h4_tp_zero = _bars(16, base=1.0, step=0.0, spread=0.5, hours=4) + [
-        CandleDict({"open": 1.0, "high": 1.0, "low": 0.4, "close": 0.45})
-    ]
-    monkeypatch.setattr(md, "get_historical_candles", AsyncMock(side_effect=[h4_tp_zero, d1_down]))
-    assert (await md.evaluate(db_session, "XAGUSD", {}, as_of=now)).valid is False
 
     # 10. asia_brk_metals
     abm = AsiaBrkMetalsStrategy({})
