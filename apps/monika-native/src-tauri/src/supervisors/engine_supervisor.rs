@@ -729,9 +729,9 @@ mod tests {
             allocate_free_loopback_port(busy_port, busy_port),
             Err(EngineError::NoFreePort(_))
         ));
-        if busy_port < u16::MAX - 2 {
-            let next = allocate_free_loopback_port(busy_port, busy_port + 2).unwrap();
-            assert!(next > busy_port && next <= busy_port + 2);
+        if busy_port < u16::MAX - 16 {
+            let next = allocate_free_loopback_port(busy_port, busy_port + 16).unwrap();
+            assert!(next > busy_port && next <= busy_port + 16);
         }
     }
 

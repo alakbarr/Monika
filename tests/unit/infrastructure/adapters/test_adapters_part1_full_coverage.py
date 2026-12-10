@@ -514,6 +514,8 @@ async def test_diagnostics_graph_llm_market_adapters_full_coverage(monkeypatch: 
 
     with patch("monika.infrastructure.database.db.init_db", AsyncMock(side_effect=RuntimeError("db down"))):
         assert (await diag.probe_database_and_migrations()).connected is False
+    with patch("monika.infrastructure.database.db.init_db", AsyncMock(side_effect=TimeoutError())):
+        assert (await diag.probe_database_and_migrations()).error == "TimeoutError"
 
     # check_price_ohlcv_integrity: sqlite missing/no col/dup, postgres missing/ok, error
     fake_sess.get_bind = MagicMock(return_value=SimpleNamespace(dialect=SimpleNamespace(name="sqlite")))

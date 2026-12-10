@@ -375,7 +375,20 @@ def test_mt5_primitives_full_coverage(monkeypatch: pytest.MonkeyPatch) -> None:
         ),
     )
     monkeypatch.setitem(sys.modules, "MetaTrader5", conn_mt5)
-    assert prim_mod._connect("", 1, "pw", "srv") is False  # initialize False
+    assert prim_mod._connect("", 1, "pw", "srv") is False  # initialize False (-1 err)
+    with monkeypatch.context() as mp_auth:
+        auth_mt5 = SimpleNamespace(
+            initialize=MagicMock(side_effect=[False, True, False, False]),
+            login=MagicMock(return_value=True),
+            account_info=MagicMock(return_value=SimpleNamespace(login=1)),
+            shutdown=MagicMock(),
+            last_error=MagicMock(return_value=(-6, "Terminal: Authorization failed")),
+        )
+        mp_auth.setitem(sys.modules, "MetaTrader5", auth_mt5)
+        assert prim_mod._connect("C:/MT5/terminal64.exe", 1, "pw", "srv") is True
+        assert auth_mt5.initialize.call_count == 2
+        assert prim_mod._connect("C:/MT5/terminal64.exe", 1, "pw", "srv") is False
+        assert auth_mt5.initialize.call_count == 4
     with monkeypatch.context() as mp_plat:
         mp_plat.setattr(sys, "platform", "linux")
         assert prim_mod._connect("/nonexistent/mt5.exe", 1, "pw", "srv") is False  # login False
