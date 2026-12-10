@@ -342,12 +342,12 @@ class EdgeStrategy(ABC):
             candle_cache = session.info.setdefault("candle_cache", {})
             if cache_key in candle_cache:
                 cached = candle_cache[cache_key]
-                if cached:
+                if cached and len(cached) >= limit:
                     return cached[-limit:]
             elif as_of is None and (symbol, norm_tf) in candle_cache:
                 cached = _filter_closed(candle_cache[(symbol, norm_tf)])
-                if cached:
-                    return cached
+                if cached and len(cached) >= limit:
+                    return cached[-limit:]
 
             series_cache = session.info.get("candle_series_cache")
             if as_of is not None and isinstance(series_cache, dict) and (symbol, norm_tf) in series_cache:
