@@ -497,11 +497,11 @@ def compute_quantitative_checks(
 
     usd_pol = str((dxy_regime or {}).get("usd_polarity") or "UNKNOWN")
     if symbol_is_usd_quote and not symbol_is_usd_base:
-        dxy_tailwind_buy = usd_pol in {"USD_STRONG_OVERBOUGHT", "USD_WEAK", "USD_WEAK_OVERSOLD", "NEUTRAL"}
-        dxy_tailwind_sell = usd_pol in {"USD_WEAK_OVERSOLD", "USD_STRONG", "USD_STRONG_OVERBOUGHT", "NEUTRAL"}
+        dxy_tailwind_buy = usd_pol != "USD_STRONG"
+        dxy_tailwind_sell = usd_pol != "USD_WEAK"
     elif symbol_is_usd_base and not symbol_is_usd_quote:
-        dxy_tailwind_buy = usd_pol in {"USD_WEAK_OVERSOLD", "USD_STRONG", "USD_STRONG_OVERBOUGHT", "NEUTRAL"}
-        dxy_tailwind_sell = usd_pol in {"USD_STRONG_OVERBOUGHT", "USD_WEAK", "USD_WEAK_OVERSOLD", "NEUTRAL"}
+        dxy_tailwind_buy = usd_pol != "USD_WEAK"
+        dxy_tailwind_sell = usd_pol != "USD_STRONG"
     else:
         dxy_tailwind_buy = True
         dxy_tailwind_sell = True
