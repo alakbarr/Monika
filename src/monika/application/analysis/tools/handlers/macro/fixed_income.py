@@ -11,7 +11,12 @@ from typing import Any
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.tools.handlers.macro.base import _get_macro_context
+from monika.domain.ports.macro_data_port import get_macro_data_port
 from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
+
+
+def _normalize_liq_billions(raw_val: float) -> float:
+    return raw_val / 1000.0 if raw_val > 50000.0 else raw_val
 
 
 def _market_store() -> ToolMarketStorePort:
@@ -46,25 +51,40 @@ async def handle_get_treasury_yields(args: dict, **ctx) -> dict:
 
             _logging.getLogger("monika.suppressed").debug("suppressed")
 
-    # Fed Net Liquidity calculation: Total Assets (WALCL in Millions/1000) - TGA (WTREGEN in Billions) - Reverse Repo (RRPONTSYD in Billions)
+    # Fed Net Liquidity calculation: prioritize MacroLiquidityCreditMetric via MacroDataPort (USD Billions),
+    # then fall back to legacy TreasuryYield tenor rows when present.
     fed_net_liquidity = None
-    if "FED_TOTAL_ASSETS" in by_tenor and "TGA_BALANCE" in by_tenor and "REVERSE_REPO" in by_tenor:
+    macro_port = get_macro_data_port(session)
+    if macro_port is not None:
         try:
-            walcl_b = (
-                by_tenor["FED_TOTAL_ASSETS"][0]["yield_pct"] / 1000.0
-                if by_tenor["FED_TOTAL_ASSETS"][0]["yield_pct"] > 50000
-                else by_tenor["FED_TOTAL_ASSETS"][0]["yield_pct"]
+            grouped = await macro_port.get_macro_metrics_by_type(
+                ["FED_NET_LIQUIDITY", "FED_WALCL", "FED_TGA", "FED_ON_RRP"],
+                per_type_limit=1,
             )
-            tga_b = (
-                by_tenor["TGA_BALANCE"][0]["yield_pct"] / 1000.0
-                if by_tenor["TGA_BALANCE"][0]["yield_pct"] > 50000
-                else by_tenor["TGA_BALANCE"][0]["yield_pct"]
-            )
-            rrp_b = (
-                by_tenor["REVERSE_REPO"][0]["yield_pct"] / 1000.0
-                if by_tenor["REVERSE_REPO"][0]["yield_pct"] > 50000
-                else by_tenor["REVERSE_REPO"][0]["yield_pct"]
-            )
+            net_rows = grouped.get("FED_NET_LIQUIDITY") or []
+            walcl_rows = grouped.get("FED_WALCL") or []
+            tga_rows = grouped.get("FED_TGA") or []
+            rrp_rows = grouped.get("FED_ON_RRP") or []
+            if net_rows and isinstance(net_rows[0].get("value"), (int, float)):
+                fed_net_liquidity = round(float(net_rows[0]["value"]), 2)
+            elif walcl_rows and tga_rows and rrp_rows:
+                walcl_b = _normalize_liq_billions(float(walcl_rows[0]["value"]))
+                tga_b = _normalize_liq_billions(float(tga_rows[0]["value"]))
+                rrp_b = _normalize_liq_billions(float(rrp_rows[0]["value"]))
+                fed_net_liquidity = round(walcl_b - tga_b - rrp_b, 2)
+        except Exception:
+            fed_net_liquidity = None
+
+    if (
+        fed_net_liquidity is None
+        and "FED_TOTAL_ASSETS" in by_tenor
+        and "TGA_BALANCE" in by_tenor
+        and "REVERSE_REPO" in by_tenor
+    ):
+        try:
+            walcl_b = _normalize_liq_billions(float(by_tenor["FED_TOTAL_ASSETS"][0]["yield_pct"]))
+            tga_b = _normalize_liq_billions(float(by_tenor["TGA_BALANCE"][0]["yield_pct"]))
+            rrp_b = _normalize_liq_billions(float(by_tenor["REVERSE_REPO"][0]["yield_pct"]))
             fed_net_liquidity = round(walcl_b - tga_b - rrp_b, 2)
         except Exception:
             fed_net_liquidity = None

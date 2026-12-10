@@ -6,10 +6,8 @@
 # the MarketChronicle database state (last verified 2026-11-30).
 # ==============================================================================
 
-## 0. LIVE SOVEREIGN YIELD & LIQUIDITY SNAPSHOT (Verified 2026-11-30)
-- **US Sovereign Curve & Funding**: US 2Y `4.61%` | US 10Y `4.85%` (Real `2.73%`) | SOFR `3.95%` | HY OAS `377 bps` (+54 bps vs Nov 13).
-- **Fed Net Liquidity (H.4.1)**: `$5,829.7B` (WALCL `$6,732.0B`, TGA `$902.0B`, RRP `$0.4B` — +$5.1B weekly Expansionary drift).
-- **Global 10Y Sovereign Yields**: UK `5.14%` | AU `4.82%` | DE `3.31%` | JP `2.71%` (ECB policy rate `2.50%`).
+## 0. LIVE SOVEREIGN YIELD & LIQUIDITY SOURCE OF TRUTH
+- All sovereign curve (`US 2Y/10Y`, `10Y_REAL`, `SOFR`, `HY OAS`), Fed H.4.1 Net Liquidity (`WALCL`, `TGA`, `ON_RRP` in `USD_BILLIONS`), and G10 yield/policy figures MUST be read dynamically from live PostgreSQL telemetry (`MacroDataPort` / `[PRE-FETCHED DATA]`) for the active run timestamp — never from static markdown snapshots.
 
 ## 1. UNITED STATES MONETARY & FISCAL LEADERSHIP
 - **Federal Reserve Leadership**:

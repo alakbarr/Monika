@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
 from sqlalchemy import desc, func, select, update
@@ -22,20 +22,17 @@ from monika.infrastructure.database.models import (
     TreasuryYield,
     VIXData,
 )
+from monika.infrastructure.database.repositories._macro_equity_calendar_helpers import (
+    normalize_utc_ts,
+    persist_ticker_news_items,
+    query_active_earnings_blackout,
+    upsert_equity_earnings,
+)
 
 
 def _normalize_as_of_utc(as_of: Any) -> datetime:
     """Normalize date/datetime cutoffs so SQLite DateTime comparisons stay inclusive."""
-    if isinstance(as_of, datetime):
-        if as_of.tzinfo is None:
-            return as_of.replace(tzinfo=timezone.utc)
-        return as_of.astimezone(timezone.utc)
-    if isinstance(as_of, date):
-        return datetime(as_of.year, as_of.month, as_of.day, 23, 59, 59, 999999, tzinfo=timezone.utc)
-    parsed = datetime.fromisoformat(str(as_of))
-    if parsed.tzinfo is None:
-        return parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
+    return normalize_utc_ts(as_of)
 
 
 class SqlAlchemyMacroDataRepository:
@@ -774,3 +771,24 @@ class SqlAlchemyMacroDataRepository:
             .limit(1)
         )
         return (await self._session.execute(stmt)).scalar_one_or_none() is not None
+
+    async def has_active_earnings_blackout(
+        self,
+        symbol: str,
+        now_utc: datetime,
+        window_hours: float = 24.0,
+    ) -> bool:
+        """Delegate EQ_EARN window blackout query to ``_macro_equity_calendar_helpers``."""
+        return await query_active_earnings_blackout(self._session, symbol, now_utc, window_hours=window_hours)
+
+    async def upsert_equity_earnings_events(
+        self,
+        events: Sequence[Dict[str, Any]],
+        now_utc: Optional[datetime] = None,
+    ) -> int:
+        """Delegate EQ_EARN upsert and shifted-date cleanup to ``_macro_equity_calendar_helpers``."""
+        return await upsert_equity_earnings(self._session, events, now_utc=now_utc)
+
+    async def save_ticker_news_items(self, items: Sequence[Dict[str, Any]]) -> int:
+        """Delegate per-ticker Yahoo RSS news persistence to ``_macro_equity_calendar_helpers``."""
+        return await persist_ticker_news_items(self._session, items)

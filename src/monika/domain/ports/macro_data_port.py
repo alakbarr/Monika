@@ -176,6 +176,24 @@ class MacroDataPort(Protocol):
         horizon_hours: float = 4.0,
     ) -> bool: ...
 
+    async def has_active_earnings_blackout(
+        self,
+        symbol: str,
+        now_utc: datetime,
+        window_hours: float = 24.0,
+    ) -> bool: ...
+
+    async def upsert_equity_earnings_events(
+        self,
+        events: Sequence[Dict[str, Any]],
+        now_utc: Optional[datetime] = None,
+    ) -> int: ...
+
+    async def save_ticker_news_items(
+        self,
+        items: Sequence[Dict[str, Any]],
+    ) -> int: ...
+
 
 _MACRO_DATA_PORT_FACTORY: Any = None
 

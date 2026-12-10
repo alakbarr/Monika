@@ -67,9 +67,9 @@ INTEREST_RATE_SERIES = {"FEDFUNDS", "ECBDFR"}
 
 # Pemetaan FRED macro aggregate & liquidity series ke MacroLiquidityCreditMetric
 MACRO_METRIC_SERIES = {
-    "WALCL": {"metric_type": "FED_TOTAL_ASSETS", "country": "US", "unit": "USD_MILLIONS"},
-    "RRPONTSYD": {"metric_type": "ON_RRP", "country": "US", "unit": "USD_BILLIONS"},
-    "WTREGEN": {"metric_type": "TGA", "country": "US", "unit": "USD_MILLIONS"},
+    "WALCL": {"metric_type": "FED_WALCL", "country": "US", "unit": "USD_BILLIONS", "divisor": 1000.0},
+    "RRPONTSYD": {"metric_type": "FED_ON_RRP", "country": "US", "unit": "USD_BILLIONS", "divisor": 1.0},
+    "WTREGEN": {"metric_type": "FED_TGA", "country": "US", "unit": "USD_BILLIONS", "divisor": 1000.0},
     "M2SL": {"metric_type": "M2_MONEY_SUPPLY", "country": "US", "unit": "USD_BILLIONS"},
     "A191RL1Q225SBEA": {"metric_type": "US_REAL_GDP", "country": "US", "unit": "PERCENT_CHANGE"},
     "CLVMNACSCAB1GQEA19": {"metric_type": "EUROZONE_REAL_GDP", "country": "EU", "unit": "EUR_MILLIONS"},
@@ -377,6 +377,7 @@ class FREDDataFetcher:
         metric_type = spec["metric_type"]
         country = spec.get("country", "US")
         unit = spec.get("unit", "USD_BILLIONS")
+        divisor = max(float(spec.get("divisor", 1.0) or 1.0), 1e-12)
 
         parsed_entries: list[tuple[datetime, float]] = []
         for obs in observations:
@@ -387,7 +388,7 @@ class FREDDataFetcher:
             if not value_str or value_str in (".", "ND", "nd"):
                 continue
             try:
-                val = float(value_str)
+                val = float(value_str) / divisor
             except ValueError, TypeError:
                 logger.debug(f"Skipping non-numeric FRED macro value for {metric_type}: {value_str}")
                 continue

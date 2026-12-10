@@ -4974,6 +4974,9 @@
     - `async get_vix_series(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
     - `async get_fear_greed_series(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
     - `async has_upcoming_high_impact_event(currencies: Sequence[str], now_utc: datetime, horizon_hours: float) -> bool`
+    - `async has_active_earnings_blackout(symbol: str, now_utc: datetime, window_hours: float) -> bool`
+    - `async upsert_equity_earnings_events(events: Sequence[Dict[str, Any]], now_utc: Optional[datetime]) -> int`
+    - `async save_ticker_news_items(items: Sequence[Dict[str, Any]]) -> int`
 - **Top-Level Functions**:
   - `register_macro_data_port_factory(factory: Any) -> None`
   - `get_macro_data_port(session: Any) -> Optional[MacroDataPort]`
@@ -18142,6 +18145,9 @@
     - `async get_vix_series(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]` - *Return newest-first VIX close series up to ``as_of``.*
     - `async get_fear_greed_series(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]` - *Return newest-first daily Crypto Fear & Greed series from MacroLiquidityCreditMetric.*
     - `async has_upcoming_high_impact_event(currencies: Sequence[str], now_utc: datetime, horizon_hours: float) -> bool` - *Case-insensitive high-impact calendar check within ``[now_utc, now_utc + horizon_hours]``.*
+    - `async has_active_earnings_blackout(symbol: str, now_utc: datetime, window_hours: float) -> bool` - *Delegate EQ_EARN window blackout query to ``_macro_equity_calendar_helpers``.*
+    - `async upsert_equity_earnings_events(events: Sequence[Dict[str, Any]], now_utc: Optional[datetime]) -> int` - *Delegate EQ_EARN upsert and shifted-date cleanup to ``_macro_equity_calendar_helpers``.*
+    - `async save_ticker_news_items(items: Sequence[Dict[str, Any]]) -> int` - *Delegate per-ticker Yahoo RSS news persistence to ``_macro_equity_calendar_helpers``.*
 
 #### `market_data_repository.py` - *Concrete SQLAlchemy implementation of MarketDataRepositoryPort.*
 - **Path**: [`src/monika/infrastructure/database/repositories/market_data_repository.py`](src/monika/infrastructure/database/repositories/market_data_repository.py)

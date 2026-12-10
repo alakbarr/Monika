@@ -115,6 +115,10 @@ class InfrastructureSchedulerIngestionAdapter(SchedulerIngestionPort):
             from monika.infrastructure.data_ingestion.sources import stablecoin_liquidity as mod
 
             return mod.DefiLlamaStablecoinFetcher(session)
+        if source_name == "equity_earnings_calendar":
+            from monika.infrastructure.data_ingestion.sources import equity_earnings_calendar as mod
+
+            return mod.EquityEarningsCalendarFetcher(session, settings=cfg)
         raise ValueError(f"Unsupported macro fetcher source: {source_name}")
 
     def create_calendar_scraper(

@@ -162,6 +162,7 @@ class MacroDataScheduler:
                     "macro_docs_and_decomposition",
                     "cross_asset_macro",
                     "prediction_market",
+                    "equity_earnings_calendar",
                 ):
                     results[tradfi_key] = {"status": "skipped_market_closed"}
                 logger.info(
@@ -363,6 +364,7 @@ class MacroDataScheduler:
                             await router.ensure_cb_document_available(bank="BOJ", doc_type="STATEMENT")
                             await router.ensure_report_available(report_type="CPI")
                             await router.ensure_report_available(report_type="NFP")
+                            await router.ensure_report_available(report_type="UMICH")
                             results["macro_docs_and_decomposition"] = {"status": "verified_and_warmed"}
                             logger.info(
                                 "MacroDataScheduler: Central bank documents and macro decomposition cache warmed"
@@ -386,6 +388,21 @@ class MacroDataScheduler:
                     err_msg = self._fmt_err(e)
                     logger.warning(f"MacroDataScheduler: Cross-asset macro fetch failed: {err_msg}")
                     results["cross_asset_macro"] = {"error": err_msg}
+
+                # 15b. US Equity Earnings Blackout & Per-Ticker Yahoo RSS (12h cooldown)
+                try:
+                    async with asyncio.timeout(self.fetch_timeout_secs):
+                        async with get_session() as session:
+                            eq_fetcher: Any = ingestion.create_macro_fetcher(
+                                "equity_earnings_calendar", session, settings=self.settings
+                            )
+                            eq_res = await eq_fetcher.fetch_all()
+                            results["equity_earnings_calendar"] = eq_res
+                            logger.info(f"MacroDataScheduler: Equity earnings calendar refreshed: {eq_res}")
+                except Exception as e:
+                    err_msg = self._fmt_err(e)
+                    logger.warning(f"MacroDataScheduler: Equity earnings fetch failed: {err_msg}")
+                    results["equity_earnings_calendar"] = {"error": err_msg}
 
                 # 16. Polymarket Decentralized Macro Prediction Odds
                 try:

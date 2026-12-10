@@ -538,7 +538,9 @@ class _RiskMarketContextComponent(_RiskRepositoryBase):
         if latest_calendar_fetch is None:
             max_fetched = (
                 await session.execute(
-                    select(func.max(EconomicCalendar.fetched_at)).where(EconomicCalendar.fetched_at <= now)
+                    select(func.max(EconomicCalendar.fetched_at))
+                    .where(EconomicCalendar.fetched_at <= now)
+                    .where(func.upper(EconomicCalendar.currency) != "EQ_EARN")
                 )
             ).scalar_one_or_none()
             if max_fetched is not None:
@@ -546,7 +548,11 @@ class _RiskMarketContextComponent(_RiskRepositoryBase):
 
         total_events = int(
             (
-                await session.execute(select(func.count(EconomicCalendar.id)).where(EconomicCalendar.fetched_at <= now))
+                await session.execute(
+                    select(func.count(EconomicCalendar.id))
+                    .where(EconomicCalendar.fetched_at <= now)
+                    .where(func.upper(EconomicCalendar.currency) != "EQ_EARN")
+                )
             ).scalar_one_or_none()
             or 0
         )
@@ -566,6 +572,7 @@ class _RiskMarketContextComponent(_RiskRepositoryBase):
                 select(EconomicCalendar.id)
                 .where(EconomicCalendar.event_time >= now - timedelta(hours=1))
                 .where(EconomicCalendar.event_time <= now + timedelta(hours=12))
+                .where(func.upper(EconomicCalendar.currency) != "EQ_EARN")
                 .limit(1)
             )
         ).scalar_one_or_none()

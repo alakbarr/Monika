@@ -20,7 +20,8 @@ from monika.core.config.risk_defaults import DEFAULT_VIX_THRESHOLDS
 from monika.core.risk.quant_scorecard import MACRO_COUNCIL_SLOT
 from monika.domain.macro.regime_classifier import RegimeClassifier
 from monika.domain.market.currency_utils import get_symbol_currencies
-from monika.domain.market.instrument_identity import canonical_symbol
+from monika.domain.market.instrument_identity import canonical_symbol, is_equity_cfd_symbol
+from monika.domain.ports.macro_data_port import get_macro_data_port
 from monika.domain.market.session_info import NY_TZ, assess_ny_weekend_gap_window
 from monika.domain.risk.evaluators._council_risk_helpers import (
     classify_engine_leg,
@@ -247,6 +248,11 @@ class RiskMarketChecks(RiskEvaluatorBase):
         now = as_of or clock.now()
         if now.tzinfo is None:
             now = now.replace(tzinfo=UTC)
+
+        if is_equity_cfd_symbol(symbol):
+            macro = get_macro_data_port(session)
+            if macro is not None and await macro.has_active_earnings_blackout(symbol, now, window_hours=24.0):
+                return False, f"Equity earnings blackout (+/-24h) active for {symbol}"
 
         repo = self._resolve_risk_provider(session)
         if repo is None:
@@ -546,6 +552,7 @@ class RiskMarketChecks(RiskEvaluatorBase):
         now = as_of or clock.now()
         if now.tzinfo is None:
             now = now.replace(tzinfo=UTC)
+
         sym_clean = canonical_symbol(symbol)
         is_crypto_24_7 = sym_clean in ("BTCUSD", "ETHUSD", "SOLUSD") or any(
             k in sym_clean for k in ("BTC", "ETH", "SOL")
