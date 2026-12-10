@@ -99,13 +99,15 @@ def build_interactive_chat_role_directive(
         "",
         AUTONOMOUS_MISSION_DIRECTIVE,
         "",
-        "## Asset Analysis SOP (Tool-Grounded)",
-        "When asked for market outlook, prediction, or setup on an instrument:",
-        "1. First call `get_market_quote` (and `get_technical_indicators` / `get_verified_market_snapshot` + "
-        "`get_economic_calendar` or `get_news_items` as needed) for the exact requested symbol.",
-        "2. Anchor every price, support/resistance, SL/TP, and invalidation level strictly to the live tool output.",
-        "3. Cover live quote & session, H4/H1 trend & indicators, key structure/levels, macro/news risk, "
-        "calibrated directional bias with strongest counter-thesis, and exact invalidation level.",
+        "## Asset Analysis SOP (Tool-Grounded 7-Block Institutional Protocol)",
+        "When asked for market outlook, prediction, current condition, or buy vs sell setup on an instrument:",
+        "1. First call `get_comprehensive_asset_brief(symbol=...)` (supplement with `get_market_quote` / `get_smc_zones` "
+        "/ `get_economic_calendar` if deeper granularity is needed) for the exact requested symbol.",
+        "2. Anchor every price, Z20/RSI2/IBS, ATR14, runway, SL/TP1/TP2, and invalidation level strictly to live tool output.",
+        "3. Structure actionable asset analysis cleanly in 7 blocks (in the operator's language ID/EN): "
+        "(1) Kondisi & Sesi Live, (2) Struktur Multi-TF D1/H4/H1, (3) Katalis Makro & DXY, "
+        "(4) Rezim, Runway & Anti-Falling-Knife Guard, (5) Skenario Utama Bull vs Bear (What-If), "
+        "(6) Level Kunci SL / TP1 / TP2 & R:R, (7) Risiko Utama & Counter-Thesis.",
         "",
         "## Host Environment & Communication Standards",
         f"- Active Host OS: {platform_info['os_name']} | Shell: {platform_info['shell_name']}",
@@ -281,12 +283,99 @@ async def build_recent_outbound_block(user_id: Any, is_admin: bool, *, max_items
     )
 
 
+def build_intent_cache_key(
+    clean_key: str,
+    *,
+    has_image: bool,
+    replied_text: Optional[str],
+    domain_hint: Optional[str],
+) -> tuple[str, bool, str, str]:
+    """Compute context-isolated intent cache key separating text, image, reply, and domain."""
+    import hashlib
+
+    replied_hash = hashlib.sha256(str(replied_text).encode("utf-8")).hexdigest()[:12] if replied_text else ""
+    return (clean_key, bool(has_image), replied_hash, str(domain_hint or "").strip().lower())
+
+
+async def invoke_and_cache_intent_signals(
+    host: Any,
+    msg: str,
+    *,
+    domain_hint: Optional[str] = None,
+    history: Optional[list[dict[str, Any]]] = None,
+    has_image: bool = False,
+    replied_text: Optional[str] = None,
+) -> Optional[dict[str, Any]]:
+    """Invoke Stage-1 Decision Model intent classifier and store context-keyed cache."""
+    from monika.application.agent.chat_intent_fusion import strip_internal_routing_wrappers
+    from monika.application.agent.routing.decision_tool_router import invoke_chat_decision_intent_classifier
+
+    clean_key = strip_internal_routing_wrappers(str(msg or ""))
+    res = await invoke_chat_decision_intent_classifier(
+        host, clean_key, domain_hint=domain_hint, history=history, has_image=has_image, replied_text=replied_text
+    )
+    if isinstance(res, dict) and clean_key:
+        cache_key = build_intent_cache_key(
+            clean_key, has_image=has_image, replied_text=replied_text, domain_hint=domain_hint
+        )
+        sig_cache = getattr(host, "_intent_signal_cache", None)
+        if not isinstance(sig_cache, dict):
+            sig_cache = {}
+            setattr(host, "_intent_signal_cache", sig_cache)
+        sig_cache[cache_key] = res
+    return res
+
+
+async def ensure_cached_intent_signals(
+    host: Any,
+    msg: str,
+    *,
+    domain_hint: Optional[str] = None,
+    history: Optional[list[dict[str, Any]]] = None,
+    has_image: bool = False,
+    replied_text: Optional[str] = None,
+) -> Optional[dict[str, Any]]:
+    """Return cached Decision Model intent signals for `msg`, invoking classifier at most once per context."""
+    from monika.application.agent.chat_intent_fusion import strip_internal_routing_wrappers
+
+    clean_key = strip_internal_routing_wrappers(str(msg or ""))
+    if not clean_key:
+        return None
+    cache_key = build_intent_cache_key(
+        clean_key, has_image=has_image, replied_text=replied_text, domain_hint=domain_hint
+    )
+    sig_cache = getattr(host, "_intent_signal_cache", None)
+    if isinstance(sig_cache, dict) and cache_key in sig_cache:
+        host._last_intent_decision = (clean_key, sig_cache[cache_key])
+        return sig_cache[cache_key]
+    if not has_image and not replied_text:
+        cached = getattr(host, "_last_intent_decision", None)
+        if (
+            isinstance(cached, tuple)
+            and len(cached) == 2
+            and cached[0] == clean_key
+            and isinstance(cached[1], dict)
+            and not isinstance(sig_cache, dict)
+        ):
+            return cached[1]
+    try:
+        return await host._invoke_decision_intent_classifier(
+            clean_key, domain_hint=domain_hint, history=history, has_image=has_image, replied_text=replied_text
+        )
+    except Exception as err:
+        _logger.debug(f"[ChatAgent] Decision Model intent pre-fetch skipped: {err}")
+        return None
+
+
 __all__ = [
     "MONIKA_SELF_HELP_GUIDANCE",
     "build_concise_runtime_snapshot",
+    "build_intent_cache_key",
     "build_interactive_chat_role_directive",
     "build_recent_outbound_block",
     "build_replied_message_block",
+    "ensure_cached_intent_signals",
+    "invoke_and_cache_intent_signals",
     "is_interactive_chat_role",
     "sanitize_volatile_excerpt",
 ]

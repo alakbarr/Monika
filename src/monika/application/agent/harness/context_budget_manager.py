@@ -500,11 +500,13 @@ class ContextBudgetManager:
 
         tools_target = active_tools if active_tools is not None else getattr(harness, "_active_tools_ref", None)
         if isinstance(tools_target, list) and tools_target:
+            preserved_priority = [n for n in (ContextBudgetManager.schema_tool_name(t) for t in tools_target) if n]
             pruned = runtime_ops.filter_tool_schemas_for_capacity(
                 tools_target,
                 model_name=tgt_model,
                 provider_name=tgt_prov,
                 settings=harness.settings,
+                priority_names=preserved_priority or None,
                 task_role=harness.task_role or stage_name,
                 domain_profile=harness.domain_profile,
             )

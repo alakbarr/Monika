@@ -240,6 +240,69 @@ class ChatToolRouter:
                 return self._finalize_selected(selected, intent_domain=eff_domain, max_tools=target_cap)
         return selected
 
+    async def route_tools_for_query_async(
+        self,
+        query: str,
+        *,
+        domain: Optional[str] = None,
+        model_name: Optional[str] = None,
+        provider_name: Optional[str] = None,
+        max_tools: Optional[int] = None,
+        is_admin: Optional[bool] = None,
+        allow_developer_tools: Optional[bool] = None,
+        intent_signals: Optional[Mapping[str, Any]] = None,
+        prior_tools: Optional[Sequence[str]] = None,
+        decision_clients: Optional[Sequence[Any]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Two-stage async routing: Stage-1 candidate pool + Decision Model Stage-2 rerank."""
+        from monika.application.agent.chat_intent_fusion import strip_internal_routing_wrappers
+        from monika.application.agent.routing.decision_tool_router import invoke_stage2_rerank
+
+        q_clean = strip_internal_routing_wrappers(str(query or ""))
+        eff_cap = max(1, int(max_tools)) if max_tools is not None else self.MAX_ROUTED_TOOLS
+        if model_name or provider_name:
+            from monika.application.bootstrap import resolve_port
+            from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
+
+            settings_obj = getattr(self, "settings", None)
+            compact_cap = resolve_port(
+                "agent_runtime_ops_port", AgentRuntimeOpsPort
+            ).resolve_compact_tool_budget_if_needed(
+                model_name=model_name or "",
+                provider_name=provider_name or "",
+                settings=settings_obj if isinstance(settings_obj, dict) else None,
+            )
+            if compact_cap is not None:
+                eff_cap = min(eff_cap, max(4, compact_cap - 2) if compact_cap <= 10 else compact_cap)
+
+        candidates = list(
+            self.route_tools_for_query(
+                query,
+                domain=domain,
+                model_name=model_name,
+                provider_name=provider_name,
+                max_tools=max(eff_cap, self.MAX_ROUTED_TOOLS),
+                is_admin=is_admin,
+                allow_developer_tools=allow_developer_tools,
+                intent_signals=intent_signals,
+                prior_tools=prior_tools,
+            )
+        )
+        if len(candidates) <= eff_cap or not decision_clients:
+            return candidates[:eff_cap]
+
+        eff_domain = self._infer_intent_domain(candidates, explicit_domain=domain)
+        reranked = await invoke_stage2_rerank(
+            q_clean,
+            candidates,
+            decision_clients=decision_clients,
+            target_cap=eff_cap,
+            fallback_scorer=lambda _q, cands, cap: self._finalize_selected(
+                list(cands), intent_domain=eff_domain, max_tools=cap
+            ),
+        )
+        return self._finalize_selected(reranked, intent_domain=eff_domain, max_tools=eff_cap)
+
     def _route_tools_core(
         self,
         query: str,

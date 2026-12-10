@@ -275,6 +275,10 @@ Monika/
 │       │   │   │   ├── service.py
 │       │   │   │   ├── surface.py
 │       │   │   │   └── tree.py
+│       │   │   ├── scanner/
+│       │   │   │   ├── __init__.py
+│       │   │   │   ├── decision_opportunity_triage.py
+│       │   │   │   └── multitf_opportunity_scanner.py
 │       │   │   ├── schemas/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── analysis_schemas.py
@@ -1618,6 +1622,7 @@ Monika/
 │       │   │   ├── playbook_screener.py
 │       │   │   ├── session_info.py
 │       │   │   ├── swap_estimator.py
+│       │   │   ├── universe_discovery.py
 │       │   │   └── usd_strength_proxy.py
 │       │   ├── ports/
 │       │   │   ├── __init__.py
@@ -1794,7 +1799,8 @@ Monika/
 │       │   │   │   ├── execution.py
 │       │   │   │   ├── market_data.py
 │       │   │   │   ├── order_ops.py
-│       │   │   │   └── primitives.py
+│       │   │   │   ├── primitives.py
+│       │   │   │   └── universe_discovery.py
 │       │   │   ├── __init__.py
 │       │   │   ├── _ibkr_execution_helpers.py
 │       │   │   ├── audit_logger.py
@@ -3319,6 +3325,8 @@ Monika/
 │   │   │   │   │   ├── test_propose_probe_compose.py
 │   │   │   │   │   ├── test_recursive_harness_full_coverage.py
 │   │   │   │   │   └── test_runtime_wiring.py
+│   │   │   │   ├── scanner/
+│   │   │   │   │   └── test_universe_scanner_and_triage.py
 │   │   │   │   ├── scenario_tree/
 │   │   │   │   │   └── test_scenario_tree.py
 │   │   │   │   ├── schemas/
@@ -4632,4 +4640,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 467 | **Total Tracked Files**: 4134
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4140

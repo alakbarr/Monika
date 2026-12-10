@@ -43,7 +43,7 @@ _GENERAL_ESSENTIAL_PREFIXES: Tuple[str, ...] = (
     "load_tool_category",
     "retrieve_spilled_context",
     "execute_analysis_code",
-    "inspect_workspace",
+    "inspect_monika_runtime",
     "read_file",
     "write_file",
     "apply_file_patch",
@@ -56,6 +56,7 @@ _GENERAL_ESSENTIAL_PREFIXES: Tuple[str, ...] = (
 )
 _TRADING_ESSENTIAL_PREFIXES: Tuple[str, ...] = (
     "retrieve_spilled_context",
+    "get_comprehensive_asset_brief",
     "submit_",
     "calculate_position_size",
     "validate_trade_risk",
@@ -79,7 +80,6 @@ _ROLE_DOMAIN_PRIORITY_TOOLS: Dict[str, Tuple[str, ...]] = {
         "lsp_query",
         "present_deliverables",
         "enter_plan_mode",
-        "inspect_workspace",
     ),
     "devops": (
         "read_file",
@@ -92,7 +92,6 @@ _ROLE_DOMAIN_PRIORITY_TOOLS: Dict[str, Tuple[str, ...]] = {
         "invoke_deferred_tool",
         "read_system_logs",
         "process_manage",
-        "inspect_workspace",
     ),
     "research": (
         "web_search",
@@ -120,9 +119,9 @@ _ROLE_DOMAIN_PRIORITY_TOOLS: Dict[str, Tuple[str, ...]] = {
         "capture_terminal_screenshot",
         "process_manage",
         "write_file",
-        "inspect_workspace",
     ),
     "trading": (
+        "get_comprehensive_asset_brief",
         "submit_asset_analysis",
         "submit_fundamental_brief",
         "calculate_position_size",

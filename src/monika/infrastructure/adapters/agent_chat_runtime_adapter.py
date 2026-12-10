@@ -88,6 +88,7 @@ class InfrastructureAgentChatRuntimeAdapter(AgentChatRuntimePort):
         model_name: str,
         provider_name: str = "",
         settings: Optional[Mapping[str, object]] = None,
+        priority_names: Optional[Sequence[str]] = None,
         domain_profile: Optional[str] = None,
     ) -> list[dict[str, object]]:
         tool_dicts: list[dict[str, Any]] = [dict(t) for t in tools]
@@ -97,6 +98,7 @@ class InfrastructureAgentChatRuntimeAdapter(AgentChatRuntimePort):
             model_name=model_name,
             provider_name=provider_name,
             settings=cfg,
+            priority_names=priority_names,
             domain_profile=domain_profile,
         )
         return [{str(k): v for k, v in item.items()} for item in filtered]

@@ -47,15 +47,15 @@ class ChatToolDomainRouter:
             )
             research_tool_names = (
                 [
+                    "web_search",
                     "get_news_items",
                     "get_news_digest",
+                    "read_url",
                     "get_vix",
                     "get_fear_greed",
                     "search_academic",
                     "search_social_sentiment",
-                    "read_url",
                     "browser",
-                    "web_search",
                     "get_fedwatch_probabilities",
                     "get_central_bank_expectations",
                     "get_treasury_yields",
@@ -67,25 +67,26 @@ class ChatToolDomainRouter:
                 ]
                 if is_academic_or_social
                 else [
+                    "web_search",
                     "get_fedwatch_probabilities",
-                    "get_central_bank_expectations",
                     "get_treasury_yields",
                     "get_interest_rates",
-                    "get_eia_oil_inventory",
-                    "get_economic_calendar",
+                    "save_market_intelligence",
+                    "get_news_items",
                     "get_news_digest",
+                    "get_economic_calendar",
+                    "get_central_bank_expectations",
+                    "get_eia_oil_inventory",
                     "get_cot_report",
                     "diff_central_bank_documents",
                     "get_vix",
                     "get_dxy",
-                    "save_market_intelligence",
                     "read_url",
                     "search_social_sentiment",
                     "get_earnings_calendar",
                     "get_indonesia_macro",
                     "browser",
                     "search_academic",
-                    "web_search",
                     "propose_action",
                 ]
             )
@@ -284,12 +285,46 @@ class ChatToolDomainRouter:
     def route_trade_intent(self, q_clean: str) -> List[Dict[str, Any]]:
         r = self._router
         is_conditional = bool(r.CONDITIONAL_ANALYSIS_PATTERNS.search(q_clean))
-        trade_tool_names: List[str] = [
-            "propose_action",
-            "get_open_positions",
-            "calculate_position_size",
-            "get_risk_state",
-        ]
+        is_explicit_execution = bool(
+            re.search(
+                r"\b(?:buka\s+posisi|open\s+(?:buy|sell|position|trade)|execute|eksekusi|pasang\s+(?:limit|stop|order)|"
+                r"propose_action|close|tutup\s+posisi|trailing|set_trailing_stop|/trade|alert|notifikasi|margin)\b",
+                q_clean,
+                re.I,
+            )
+        )
+        is_advisory = is_conditional or (
+            r.SYMBOL_PATTERNS.search(q_clean)
+            and re.search(
+                r"\b(?:kondisi|lebih\s+baik|buy\s+atau\s+sell|beli\s+atau\s+jual|bagaimana|prospek|outlook|peluang|arah)\b",
+                q_clean,
+                re.I,
+            )
+            and not is_explicit_execution
+        )
+        if is_advisory:
+            trade_tool_names: List[str] = [
+                "get_comprehensive_asset_brief",
+                "get_market_quote",
+                "get_asset_analysis",
+                "get_technical_indicators",
+                "get_smc_zones",
+                "get_economic_calendar",
+                "get_dxy",
+                "get_fundamental_brief",
+                "calculate_position_size",
+                "get_open_positions",
+                "get_risk_state",
+                "propose_action",
+            ]
+        else:
+            trade_tool_names = [
+                "propose_action",
+                "get_open_positions",
+                "calculate_position_size",
+                "get_risk_state",
+                "get_account_info",
+            ]
         if re.search(r"\b(?:ticket|tiket)\s*#?\d+\b|#\d{4,}", q_clean, re.I):
             trade_tool_names = ["get_trade_details", "get_trade_history", *trade_tool_names]
         if re.search(r"\bmargin\b", q_clean, re.I):
@@ -300,9 +335,17 @@ class ChatToolDomainRouter:
             trade_tool_names.append("set_trailing_stop")
         if re.search(r"\b(close|tutup)\b", q_clean, re.I):
             trade_tool_names.append("close_positions_batch")
-        if is_conditional or r.SYMBOL_PATTERNS.search(q_clean):
+        if not is_advisory and (is_conditional or r.SYMBOL_PATTERNS.search(q_clean)):
             trade_tool_names.extend(
-                ["get_smc_zones", "get_asset_analysis", "get_chart", "get_dxy", "get_atr", "get_economic_calendar"]
+                [
+                    "get_comprehensive_asset_brief",
+                    "get_smc_zones",
+                    "get_asset_analysis",
+                    "get_chart",
+                    "get_dxy",
+                    "get_atr",
+                    "get_economic_calendar",
+                ]
             )
         trade_tool_names.extend(
             [
@@ -545,6 +588,12 @@ class ChatToolDomainRouter:
                 add_names(["diff_central_bank_documents", "get_central_bank_expectations"])
             if re.search(r"\b(cot|positioning)\b", q_clean, re.I):
                 add_names(["get_cot_report"])
+            if re.search(
+                r"\b(history|histor|sejarah|precedent|press\s*conference|speech|pidato|warsh|powell|fomc|kenapa|mengapa|causes?|penyebab|riset|research)\b",
+                q_clean,
+                re.I,
+            ):
+                add_names(["web_search"])
             if len(q_clean) > 150 or re.search(
                 r"\b(komprehensif|fedwatch|dot\s*plot|press\s*conference|hawkish|dovish|riset|save|simpan|intel)\b",
                 q_clean,

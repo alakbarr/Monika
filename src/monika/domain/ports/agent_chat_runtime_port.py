@@ -63,6 +63,7 @@ class AgentChatRuntimePort(Protocol):
         model_name: str,
         provider_name: str = "",
         settings: Optional[Mapping[str, object]] = None,
+        priority_names: Optional[Sequence[str]] = None,
         domain_profile: Optional[str] = None,
     ) -> list[dict[str, object]]:
         """Filter tool schemas to match model context/tool capacity bounds."""

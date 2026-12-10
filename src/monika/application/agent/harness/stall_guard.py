@@ -43,6 +43,7 @@ READ_ONLY_TOOLS: Set[str] = {
     "get_system_health",
     "get_paper_trading_performance",
     "get_verified_market_snapshot",
+    "get_comprehensive_asset_brief",
     "get_market_quote",
     "get_ohlcv",
     "get_rate",

@@ -493,24 +493,29 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
                         include_workspace_instructions=(domain_profile == "coding"),
                     )
 
-                    routed = list(
-                        ChatToolRouter(list(OPERATOR_INTERACTIVE_TOOLS)).route_tools_for_query(
-                            job.prompt, domain=domain_profile
-                        )
-                    )[:16]
-                    safe_tools = [
-                        t_def
-                        for t_def in routed
-                        if is_autonomous_cron_safe_tool(
-                            str(t_def.get("name") or (t_def.get("function") or {}).get("name") or "")
-                        )
-                    ]
                     cron_messages = compiled.apply_to_messages([], task_text=job.prompt)
 
                     async def _run_agent() -> str:
                         from monika.application.agent.harness._grounding_provenance import (
                             audit_grounding_and_coverage,
                         )
+
+                        cron_router = ChatToolRouter(list(OPERATOR_INTERACTIVE_TOOLS))
+                        routed = list(
+                            await cron_router.route_tools_for_query_async(
+                                job.prompt,
+                                domain=domain_profile,
+                                model_name=model_str if isinstance(model_str, str) else None,
+                                provider_name=prov_str if isinstance(prov_str, str) else None,
+                            )
+                        )[:16]
+                        safe_tools = [
+                            t_def
+                            for t_def in routed
+                            if is_autonomous_cron_safe_tool(
+                                str(t_def.get("name") or (t_def.get("function") or {}).get("name") or "")
+                            )
+                        ]
 
                         async with research_store.open_tx() as db_session:
                             db_tx: Any = db_session

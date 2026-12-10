@@ -514,12 +514,23 @@ def extract_interleaved_entity_anchors(q_clean: str) -> List[str]:
         tech_b.append("get_asset_analysis")
         if not has_symbol and re.search(r"\b(peluang|terbaik|scan|hari\s*ini|saat\s*ini)\b", q_clean, re.I):
             tech_b.append("trigger_market_scan")
-    if has_symbol and re.search(
-        r"\b(analisis|analisa|peluang|setup|struktur|bandingkan|sekarang|bagus)\b", q_clean, re.I
+    if (
+        re.search(
+            r"\b(analisis|analisa|peluang|setup|struktur|bandingkan|sekarang|bagus|kondisi|prospek|outlook)\b",
+            q_clean,
+            re.I,
+        )
+        and has_symbol
     ):
-        tech_b.extend(["get_asset_analysis", "get_smc_zones", "get_technical_indicators"])
-    elif has_symbol and re.search(r"\b(rsi|macd|indikator|smc|fvg|teknikal|technical)\b", q_clean, re.I):
-        tech_b.extend(["get_technical_indicators", "get_smc_zones"])
+        tech_b.extend(
+            ["get_comprehensive_asset_brief", "get_asset_analysis", "get_smc_zones", "get_technical_indicators"]
+        )
+    elif has_symbol and re.search(
+        r"\b(buy|sell|beli|jual|long|short|lebih\s+baik|rsi|macd|indikator|smc|fvg|teknikal|technical)\b",
+        q_clean,
+        re.I,
+    ):
+        tech_b.extend(["get_comprehensive_asset_brief", "get_technical_indicators", "get_smc_zones"])
     if re.search(r"\b(spread|komisi|biaya\s*broker)\b", q_clean, re.I):
         tech_b.extend(["get_spread_snapshot", "get_broker_expenses_summary"])
     if re.search(r"\b(swap|menginap|overnight|rollover)\b", q_clean, re.I):
@@ -718,7 +729,18 @@ def fuse_intent_and_semantic_tools(
             for tool_name in INTENT_PRIMARY_TOOLS[intent][:4]:
                 _add_one(tool_name)
 
-    ranked_packs = sorted(((prob, pid) for pid, prob in pack_scores.items()), reverse=True)[:4]
+    sorted_packs = sorted(((prob, pid) for pid, prob in pack_scores.items()), reverse=True)
+    ranked_packs: List[Tuple[float, str]] = []
+    for prob, pid in sorted_packs:
+        if len(ranked_packs) == 0 and prob >= 0.45:
+            ranked_packs.append((prob, pid))
+        elif len(ranked_packs) < 4 and prob >= 0.55:
+            ranked_packs.append((prob, pid))
+        elif len(ranked_packs) < 6 and prob >= 0.72:
+            ranked_packs.append((prob, pid))
+    if not ranked_packs and sorted_packs:
+        ranked_packs = sorted_packs[:2]
+
     pack_tool_lists = [CapabilityPackRegistry.get_tools(pid) for _, pid in ranked_packs]
     activated_pack_tools = {t for tools in pack_tool_lists for t in tools}
     for depth in range(5):
@@ -731,17 +753,19 @@ def fuse_intent_and_semantic_tools(
         pack_scores=pack_scores,
         explicit_domain=explicit_domain,
     )
-    sem_candidates = [
-        t
-        for t in router._semantic_vector_search(q_clean, top_k=6, min_score=0.14)
-        if not t.startswith(("terminal_", "mcp_"))
-        and (eff_domain != "trading" or t in activated_pack_tools or t not in TRADING_SEMANTIC_BLOCKLIST)
-    ]
-    for st in sem_candidates[:3]:
-        if st in router.tool_map and st not in seen:
-            insert_idx = min(len(ordered), max(len(entity_anchors), 7))
-            ordered.insert(insert_idx, st)
-            seen.add(st)
+    top_pack_prob = ranked_packs[0][0] if ranked_packs else 0.0
+    if top_pack_prob < 0.65:
+        sem_candidates = [
+            t
+            for t in router._semantic_vector_search(q_clean, top_k=6, min_score=0.14)
+            if not t.startswith(("terminal_", "mcp_"))
+            and (eff_domain != "trading" or t in activated_pack_tools or t not in TRADING_SEMANTIC_BLOCKLIST)
+        ]
+        for st in sem_candidates[:3]:
+            if st in router.tool_map and st not in seen:
+                insert_idx = min(len(ordered), max(len(entity_anchors), 7))
+                ordered.insert(insert_idx, st)
+                seen.add(st)
 
     if not ordered:
         return None

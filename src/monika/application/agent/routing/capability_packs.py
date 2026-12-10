@@ -149,10 +149,12 @@ CAPABILITY_PACKS: Tuple[CapabilityPack, ...] = (
         pack_id="technical_opportunity",
         domain="trading",
         description=(
-            "Single-symbol technical analysis, SMC zones, FVG, order blocks, breaker blocks, Judas swing, inducements, "
-            "liquidity sweeps, volume profile, Ichimoku, pivot points, candlesticks, GARCH/ATR volatility, TimesFM, and market scan"
+            "Single-symbol buy/sell outlook, comprehensive live condition brief (SSR D1/H4/H1/M15, DXY, runway, V7 SL/TP1/TP2), "
+            "SMC zones, FVG, order blocks, breaker blocks, Judas swing, inducements, liquidity sweeps, volume profile, "
+            "Ichimoku, pivot points, candlesticks, GARCH/ATR volatility, TimesFM, and market scan"
         ),
         tools=(
+            "get_comprehensive_asset_brief",
             "get_asset_analysis",
             "get_verified_market_snapshot",
             "get_technical_analysis",

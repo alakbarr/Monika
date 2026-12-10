@@ -477,17 +477,10 @@ class PromptBuilderComponent(_ChatAgentBase):
         replied_text: Optional[str] = None,
     ) -> Optional[dict[str, Any]]:
         """Invoke Stage-1 Decision Model intent classifier with 4k envelope and failover."""
-        from monika.application.agent.chat_intent_fusion import strip_internal_routing_wrappers
-        from monika.application.agent.routing.decision_tool_router import invoke_chat_decision_intent_classifier
+        from monika.application.agent.chat._interactive_prompt_blocks import invoke_and_cache_intent_signals
 
-        clean_key = strip_internal_routing_wrappers(str(msg or ""))
-        return await invoke_chat_decision_intent_classifier(
-            self,
-            clean_key,
-            domain_hint=domain_hint,
-            history=history,
-            has_image=has_image,
-            replied_text=replied_text,
+        return await invoke_and_cache_intent_signals(
+            self, msg, domain_hint=domain_hint, history=history, has_image=has_image, replied_text=replied_text
         )
 
     async def _ensure_intent_signals(
@@ -499,26 +492,12 @@ class PromptBuilderComponent(_ChatAgentBase):
         has_image: bool = False,
         replied_text: Optional[str] = None,
     ) -> Optional[dict[str, Any]]:
-        """Return cached Decision Model intent signals for `msg`, invoking classifier at most once if absent."""
-        from monika.application.agent.chat_intent_fusion import strip_internal_routing_wrappers
+        """Return cached Decision Model intent signals for `msg`, invoking classifier at most once per context."""
+        from monika.application.agent.chat._interactive_prompt_blocks import ensure_cached_intent_signals
 
-        clean_key = strip_internal_routing_wrappers(str(msg or ""))
-        if not clean_key:
-            return None
-        cached = getattr(self, "_last_intent_decision", None)
-        if isinstance(cached, tuple) and len(cached) == 2 and cached[0] == clean_key and isinstance(cached[1], dict):
-            return cached[1]
-        try:
-            return await self._invoke_decision_intent_classifier(
-                clean_key,
-                domain_hint=domain_hint,
-                history=history,
-                has_image=has_image,
-                replied_text=replied_text,
-            )
-        except Exception as err:
-            logger.debug(f"[ChatAgent] Decision Model intent pre-fetch skipped: {err}")
-            return None
+        return await ensure_cached_intent_signals(
+            self, msg, domain_hint=domain_hint, history=history, has_image=has_image, replied_text=replied_text
+        )
 
     def _prepare_cache_invariant_prompt(self, system_prompt: Any, message: str) -> tuple[str, str]:
         """Separate static prefix system prompt from volatile session data and append Block-4 self-check."""

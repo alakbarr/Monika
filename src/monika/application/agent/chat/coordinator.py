@@ -530,11 +530,6 @@ class ChatAgent(
             if intercepted is not None:
                 return intercepted
         self._last_intercepted_pending = None
-        if domain_profile in ("trading", "general"):
-            preference = await self._resolve_tier_with_sticky(clean_message, preference)
-        elif preference == "auto":
-            preference = "tier_deep"
-
         stripped_msg = clean_message.strip()
         is_pure_greeting = bool(
             len(stripped_msg) < 20
@@ -551,6 +546,11 @@ class ChatAgent(
                 has_image=bool(image_bytes),
                 replied_text=replied_message_text,
             )
+
+        if domain_profile in ("trading", "general"):
+            preference = await self._resolve_tier_with_sticky(clean_message, preference)
+        elif preference == "auto":
+            preference = "tier_deep"
 
         is_cli = getattr(self, "interface", "telegram") in ("cli", "interactive") or (
             isinstance(self.user_id, str) and (self.user_id.startswith("cli") or self.user_id == "api_client")

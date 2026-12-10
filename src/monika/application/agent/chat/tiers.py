@@ -47,6 +47,7 @@ TIER_MEDIUM_TOOL_NAMES: tuple[str, ...] = (
     "get_asset_analysis",
     "get_atr",
     "get_chart",
+    "get_comprehensive_asset_brief",
     "get_economic_calendar",
     "get_fundamental_brief",
     "get_market_quote",
@@ -75,6 +76,7 @@ TIER_DEEP_TOOL_NAMES: tuple[str, ...] = (
     "get_atr",
     "get_central_bank_expectations",
     "get_chart",
+    "get_comprehensive_asset_brief",
     "get_cot_report",
     "get_daily_range_context",
     "get_debate_statistics",
@@ -149,53 +151,38 @@ class ExecutionTiersComponent(_ChatAgentBase):
         client: Any = None,
     ) -> List[Dict[str, Any]]:
         """Route turn tools via ChatToolRouter (`<= 16` default, adaptive `<= 8` for compact models)."""
-        from monika.application.agent.chat_intent_fusion import strip_internal_routing_wrappers
+        from monika.application.agent.chat._tier_tool_selection import select_tools_for_turn
 
-        clean_message = strip_internal_routing_wrappers(str(message or ""))
-        cached_decision = getattr(self, "_last_intent_decision", None)
-        intent_signals = (
-            cached_decision[1]
-            if (
-                isinstance(cached_decision, tuple)
-                and len(cached_decision) == 2
-                and cached_decision[0] == clean_message
-                and isinstance(cached_decision[1], dict)
-            )
-            else None
+        return select_tools_for_turn(
+            self,
+            message,
+            domain_profile=domain_profile,
+            fallback_tools=fallback_tools,
+            default_tools=TIER_LITE_TOOLS,
+            runtime_filter=_get_chat_runtime().filter_tool_schemas_for_capacity,
+            client=client,
         )
-        model_name = self._safe_client_str(client, "model_name", "model") if client is not None else None
-        provider_name = self._safe_client_str(client, "provider_name", "provider") if client is not None else None
-        prior_tools: Optional[list[str]] = None
-        last_ctx_map = getattr(self, "_last_turn_context", None)
-        if isinstance(last_ctx_map, dict):
-            ctx_key = str(getattr(self, "_active_turn_session_key", None) or getattr(self, "user_id", "") or "")
-            last_ctx = last_ctx_map.get(ctx_key)
-            if isinstance(last_ctx, dict) and last_ctx.get("prior_tools"):
-                prior_tools = list(last_ctx["prior_tools"])
-        router = getattr(self, "_tool_router", None)
-        if router is not None:
-            return list(
-                router.route_tools_for_query(
-                    clean_message,
-                    domain=domain_profile,
-                    model_name=model_name,
-                    provider_name=provider_name,
-                    is_admin=getattr(self, "is_admin", None),
-                    intent_signals=intent_signals,
-                    prior_tools=prior_tools,
-                )
-            )
-        raw_fb = list(fallback_tools or TIER_LITE_TOOLS)
-        if model_name or provider_name:
-            filtered = _get_chat_runtime().filter_tool_schemas_for_capacity(
-                raw_fb,
-                model_name=model_name or "",
-                provider_name=provider_name or "",
-                settings=getattr(self, "settings", None),
-                domain_profile=domain_profile,
-            )
-            return list(filtered)[:16]
-        return raw_fb[:16]
+
+    async def _select_tools_for_turn_async(
+        self,
+        message: str,
+        *,
+        domain_profile: str = "trading",
+        fallback_tools: Optional[List[Dict[str, Any]]] = None,
+        client: Any = None,
+    ) -> List[Dict[str, Any]]:
+        """Async wrapper enabling two-stage Decision Model reranking when candidates exceed turn budget."""
+        from monika.application.agent.chat._tier_tool_selection import select_tools_for_turn_async
+
+        return await select_tools_for_turn_async(
+            self,
+            message,
+            domain_profile=domain_profile,
+            fallback_tools=fallback_tools,
+            default_tools=TIER_LITE_TOOLS,
+            runtime_filter=_get_chat_runtime().filter_tool_schemas_for_capacity,
+            client=client,
+        )
 
     async def _execute_tier_via_harness(
         self,
@@ -391,7 +378,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
         """Lite tier path using dynamic routed tools (<=16) and UnifiedAgentLoop."""
         client = self._client_lite
         resolved_role = task_role or "chat_fast"
-        selected_tools = self._select_tools_for_turn(
+        selected_tools = await self._select_tools_for_turn_async(
             str(message),
             domain_profile=domain_profile,
             fallback_tools=TIER_LITE_TOOLS,
@@ -467,7 +454,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
             if domain_profile in ("coding", "devops", "cua", "research") and hasattr(self, "get_domain_client")
             else self._client_medium
         )
-        selected_tools = self._select_tools_for_turn(
+        selected_tools = await self._select_tools_for_turn_async(
             str(message),
             domain_profile=domain_profile,
             fallback_tools=TIER_MEDIUM_TOOLS,
@@ -514,7 +501,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
             if domain_profile in ("coding", "devops", "cua", "research") and hasattr(self, "get_domain_client")
             else (self._client_research if domain_profile == "research" else self._client_deep)
         )
-        selected_tools = self._select_tools_for_turn(
+        selected_tools = await self._select_tools_for_turn_async(
             str(message),
             domain_profile=domain_profile,
             fallback_tools=TIER_DEEP_TOOLS,
@@ -563,7 +550,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
             for m in ("generate_content_stream", "generate_stream")
         )
         selected_tools: List[Dict[str, Any]] = (
-            self._select_tools_for_turn(
+            await self._select_tools_for_turn_async(
                 str(message),
                 domain_profile=domain_profile,
                 fallback_tools=fallback_tools if fallback_tools is not None else TIER_LITE_TOOLS,

@@ -114,6 +114,7 @@ class ProgressiveToolRegistry:
         "TECHNICAL": [
             "get_price_history",
             "get_technical_indicators",
+            "get_comprehensive_asset_brief",
             "get_multi_timeframe_summary",
             "get_atr",
             "get_swing_points",

@@ -432,6 +432,9 @@ GET_VERIFIED_MARKET_SNAPSHOT = _tool(
 )
 
 
+from monika.application.analysis.tools.definitions._brief_defs import GET_COMPREHENSIVE_ASSET_BRIEF
+
+
 GET_MARKET_QUOTE = _tool(
     name="get_market_quote",
     description=(
@@ -770,6 +773,7 @@ __all__ = [
     "GET_PRICE_DATA",
     "GET_INSTITUTIONAL_DATA",
     "GET_VERIFIED_MARKET_SNAPSHOT",
+    "GET_COMPREHENSIVE_ASSET_BRIEF",
     "GET_MARKET_QUOTE",
     "PLOT_PRICE_CHART",
     "DETECT_CANDLESTICK_PATTERNS",

@@ -119,6 +119,11 @@ class VerificationEvidenceLedger:
         "verify_provenance_citations",
     }
 
+    CHAT_ADVISORY_EVIDENCE_TOOLS: Set[str] = {
+        "get_comprehensive_asset_brief",
+        "get_verified_market_snapshot",
+    }
+
     def __init__(self):
         self.records: List[VerificationRecord] = []
         self.general_records: List[GeneralizedEvidenceRecord] = []
@@ -130,6 +135,20 @@ class VerificationEvidenceLedger:
 
     def record_tool_execution(self, tool_name: str, tool_input: dict, result: dict) -> Optional[VerificationRecord]:
         """Record evidence from a tool execution if it is a verification tool."""
+        # Preserve explicit risk/sizing records AND record advisory grounding cleanly for chat responses
+        if tool_name in self.CHAT_ADVISORY_EVIDENCE_TOOLS and isinstance(result, dict):
+            target_sym = str(
+                result.get("symbol") or (tool_input.get("symbol") if isinstance(tool_input, dict) else "") or "MARKET"
+            ).upper()
+            st_ok = str(result.get("status") or "").lower() in ("success", "partial_offline")
+            if st_ok:
+                self.record_general_evidence(
+                    "chat_advisory_grounding",
+                    target_sym,
+                    "passed",
+                    {"tool": tool_name, "price": result.get("current_price")},
+                )
+
         # 1. Generalized evidence recording for broad auditability
         if tool_name in self.GENERAL_VERIFICATION_TOOLS:
             category = "financial_risk" if tool_name in self.VERIFICATION_TOOLS else "execution"

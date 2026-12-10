@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import inspect
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+import uuid
 
 from monika.application.agent.routing.capability_packs import CapabilityPackRegistry
 from monika.core.primitives.decision_primitives import Choice, Noul
@@ -273,6 +274,7 @@ async def invoke_stage2_rerank(
 
     questions = build_stage2_tool_rerank_questions(query, cand_list)
     if questions:
+        req_nonce = uuid.uuid4().hex[:12]
         for client in decision_clients:
             classify_fn = getattr(client, "classify_json", None)
             if not callable(classify_fn):
@@ -280,7 +282,7 @@ async def invoke_stage2_rerank(
             try:
                 raw = classify_fn(
                     prompt="",
-                    state={"user_message": str(query or "")[:1200]},
+                    state={"user_message": str(query or "")[:1200], "request_nonce": req_nonce},
                     decision_questions=questions,
                     timeout=3.0,
                 )
@@ -374,13 +376,14 @@ async def invoke_chat_decision_intent_classifier(
         max_chars=4000,
     )
     questions = build_stage1_pack_questions()
+    req_nonce = uuid.uuid4().hex[:12]
     for decision_client in clients:
         classify_fn = getattr(decision_client, "classify_json", None)
         if not callable(classify_fn):
             continue
         raw_res = classify_fn(
             prompt="",
-            state={"user_message": clean_key[:3200], "context_envelope": envelope},
+            state={"user_message": clean_key[:3200], "context_envelope": envelope, "request_nonce": req_nonce},
             decision_questions=questions,
             timeout=4.0,
         )

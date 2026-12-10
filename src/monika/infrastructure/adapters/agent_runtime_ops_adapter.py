@@ -89,6 +89,7 @@ class InfrastructureAgentRuntimeOpsAdapter(AgentRuntimeOpsPort):
         model_name: str,
         provider_name: str = "",
         settings: Optional[Mapping[str, object]] = None,
+        priority_names: Optional[Sequence[str]] = None,
         task_role: Optional[str] = None,
         domain_profile: Optional[str] = None,
     ) -> list[dict[str, object]]:
@@ -101,6 +102,7 @@ class InfrastructureAgentRuntimeOpsAdapter(AgentRuntimeOpsPort):
             model_name=model_name,
             provider_name=provider_name,
             settings=cfg,
+            priority_names=priority_names,
             task_role=task_role,
             domain_profile=domain_profile,
         )

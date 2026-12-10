@@ -73,6 +73,16 @@ class SystemToolsComponent(_ToolExecutorBase):
                 return {"raw_snapshot": res}
         return res if isinstance(res, dict) else {"snapshot": res}
 
+    async def _tool_get_comprehensive_asset_brief(self, inp: dict) -> dict:
+        """Single-call comprehensive institutional brief (multi-TF SSR + macro + SMC + V7 brackets)."""
+        from monika.application.analysis.tools.handlers.comprehensive_asset_brief import (
+            ComprehensiveAssetBriefHandler,
+        )
+
+        handler = ComprehensiveAssetBriefHandler(self.settings)
+        res = await handler.execute(inp, self.session, executor=self)
+        return res if isinstance(res, dict) else {"brief": res}
+
     async def _tool_execute_analysis_code(self, inp: dict) -> dict:
         """Execute sandboxed Python code with tool access (PTC)."""
         from monika.application.analysis.tools.kernel.code_execution_rpc import PTCExecutor

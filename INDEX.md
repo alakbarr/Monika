@@ -69,6 +69,7 @@
 - [`src/monika/application/analysis/prefetch/news_digest`](#folder-srcmonikaapplicationanalysisprefetchnewsdigest)
 - [`src/monika/application/analysis/prompt`](#folder-srcmonikaapplicationanalysisprompt)
 - [`src/monika/application/analysis/recursive_harness`](#folder-srcmonikaapplicationanalysisrecursiveharness)
+- [`src/monika/application/analysis/scanner`](#folder-srcmonikaapplicationanalysisscanner)
 - [`src/monika/application/analysis/schemas`](#folder-srcmonikaapplicationanalysisschemas)
 - [`src/monika/application/analysis/stages`](#folder-srcmonikaapplicationanalysisstages)
 - [`src/monika/application/analysis/stages/per_asset`](#folder-srcmonikaapplicationanalysisstagesperasset)
@@ -4262,6 +4263,12 @@
 - **Top-Level Functions**:
   - `async estimate_swap_cost(symbol: str, direction: str, lots: float, ...) -> float`: Estimate overnight swap cost across NY 17:00 rollover boundaries, honoring swap_mode=0 (disabled).
 
+#### `universe_discovery.py` - *Pure Domain Broker Universe Discovery & 9-Cluster Macro Correlation Classifier.*
+- **Path**: [`src/monika/domain/market/universe_discovery.py`](src/monika/domain/market/universe_discovery.py)
+- **Top-Level Functions**:
+  - `classify_macro_cluster(symbol: str) -> str`: Map canonical or broker symbol to its macro correlation cluster.
+  - `filter_liquid_broker_symbols(raw_symbols: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]`: Deduplicate MT5 broker catalog by canonical symbol, filter equities/junk, sort by spread.
+
 #### `usd_strength_proxy.py`
 - **Path**: [`src/monika/domain/market/usd_strength_proxy.py`](src/monika/domain/market/usd_strength_proxy.py)
 - **Top-Level Functions**:
@@ -6823,6 +6830,7 @@
     - `update_tools(tools: List[Dict[str, Any]]) -> None` - *Update or add new tools (e.g. dynamically loaded MCP tools) to the router.*
     - `find_missing_referenced_tools() -> List[str]` - *Audit static tool name lists on this router and return any unmapped names.*
     - `route_tools_for_query(query: str) -> List[Dict[str, Any]]` - *Hybrid Semantic Router with strict domain isolation, Decision-Model intent fusion,*
+    - `async route_tools_for_query_async(query: str) -> List[Dict[str, Any]]` - *Two-stage async routing: Stage-1 candidate pool + Decision Model Stage-2 rerank.*
 
 #### `empty_response_guard.py` - *Empty Response Guard & Cost-Aware Retry Controller.*
 - **Path**: [`src/monika/application/agent/empty_response_guard.py`](src/monika/application/agent/empty_response_guard.py)
@@ -7010,6 +7018,9 @@
   - `sanitize_volatile_excerpt(raw_text: str) -> str`: Redact secrets and scan untrusted/outbound context before Block-3 volatile injection.
   - `build_replied_message_block(replied_message_text: Optional[str]) -> str`: Wrap an operator reply-to excerpt inside delimited volatile XML tags.
   - `async build_recent_outbound_block(user_id: Any, is_admin: bool) -> str`: Fetch recent delivered Telegram outbound messages strictly scoped by caller RBAC.
+  - `build_intent_cache_key(clean_key: str) -> tuple[str, bool, str, str]`: Compute context-isolated intent cache key separating text, image, reply, and domain.
+  - `async invoke_and_cache_intent_signals(host: Any, msg: str) -> Optional[dict[str, Any]]`: Invoke Stage-1 Decision Model intent classifier and store context-keyed cache.
+  - `async ensure_cached_intent_signals(host: Any, msg: str) -> Optional[dict[str, Any]]`: Return cached Decision Model intent signals for `msg`, invoking classifier at most once per context.
 
 #### `_tier_deep_research.py` - *Coordinator-Worker Dynamic Deep Research tier runner for ChatAgent.*
 - **Path**: [`src/monika/application/agent/chat/_tier_deep_research.py`](src/monika/application/agent/chat/_tier_deep_research.py)
@@ -9253,6 +9264,22 @@
     - `export_to_directory(target_dir: Path | str) -> None` - *Exports all components to disk under target_dir.*
     - `load_from_directory(source_dir: Path | str, spec: SurfaceSpec) -> HarnessTree` - *Scans a directory for surface files, assembling a validated HarnessTree.*
     - `build_baseline_tree(system_prompt: Optional[str], guardrails: Optional[str], memory: Optional[str], ...) -> HarnessTree` - *Constructs a standard baseline tree for Monika with production defaults.*
+
+### Folder: `src/monika/application/analysis/scanner` <a id="folder-srcmonikaapplicationanalysisscanner"></a>
+
+#### `__init__.py` - *Multi-Timeframe Tier-0 Opportunity Scanner & Tier-1 Decision Model Triage Package.*
+- **Path**: [`src/monika/application/analysis/scanner/__init__.py`](src/monika/application/analysis/scanner/__init__.py)
+
+#### `decision_opportunity_triage.py` - *Tier-1 Batched Decision Model Triage promoting top uncorrelated A+ setups to Tier-2 LLM.*
+- **Path**: [`src/monika/application/analysis/scanner/decision_opportunity_triage.py`](src/monika/application/analysis/scanner/decision_opportunity_triage.py)
+- **Top-Level Functions**:
+  - `async triage_scanner_candidates(candidates: Sequence[Mapping[str, Any]]) -> dict[str, Any]`: Promote top uncorrelated Tier-0 candidates to Tier-2 LLM via batched Decision Model.
+
+#### `multitf_opportunity_scanner.py` - *Tier-0 Vectorized Multi-TF Opportunity Scanner with Spread-Survival & 9-Cluster Dedup.*
+- **Path**: [`src/monika/application/analysis/scanner/multitf_opportunity_scanner.py`](src/monika/application/analysis/scanner/multitf_opportunity_scanner.py)
+- **Top-Level Functions**:
+  - `scan_multitf_opportunities() -> dict[str, Any]`: Scan a multi-asset universe on closed bars, enforce spread & knife gates, and dedup by cluster.
+  - `async load_and_scan_from_store(store: ToolMarketStorePort) -> dict[str, Any]`: Load recent H4/H1/D1 OHLCV bars via ``ToolMarketStorePort`` and run Tier-0 scan.
 
 ### Folder: `src/monika/application/analysis/schemas` <a id="folder-srcmonikaapplicationanalysisschemas"></a>
 
@@ -16453,6 +16480,11 @@
 - **Path**: [`src/monika/infrastructure/brokers/mt5/primitives.py`](src/monika/infrastructure/brokers/mt5/primitives.py)
 - **Top-Level Functions**:
   - `format_mt5_error(retcode: int, comment: str) -> str`: Format MT5 error retcode into human-actionable Indonesian explanation.
+
+#### `universe_discovery.py` - *Infrastructure MT5 Broker-Wide Liquid Universe Discovery.*
+- **Path**: [`src/monika/infrastructure/brokers/mt5/universe_discovery.py`](src/monika/infrastructure/brokers/mt5/universe_discovery.py)
+- **Top-Level Functions**:
+  - `async discover_broker_universe(client: Any) -> list[dict[str, Any]]`: Query MT5 client for all tradable symbols and merge deduplicated liquid universe.
 
 ### Folder: `src/monika/infrastructure/browser` <a id="folder-srcmonikainfrastructurebrowser"></a>
 

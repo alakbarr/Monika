@@ -59,6 +59,7 @@ TRADING_TOOLSET: Set[str] = {
     "get_volatility_regime",
     "get_price_momentum",
     "get_verified_market_snapshot",
+    "get_comprehensive_asset_brief",
     "get_open_positions",
     "get_pending_orders",
     "get_account_info",

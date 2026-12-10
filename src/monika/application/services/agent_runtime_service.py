@@ -237,14 +237,29 @@ class AgentRuntimeFacade:
             routed_tools = [dict(t) for t in requested_tools if isinstance(t, dict)]
         else:
             router = getattr(agent, "_tool_router", None) or ChatToolRouter(list(OPERATOR_INTERACTIVE_TOOLS))
-            routed_tools = list(
-                router.route_tools_for_query(
+            dec_client = getattr(agent, "_client_intent", None)
+            async_route = getattr(router, "route_tools_for_query_async", None)
+            if callable(async_route):
+                maybe_routed = async_route(
                     user_text,
                     domain=domain_profile,
                     model_name=model_str,
                     provider_name=prov_str,
+                    is_admin=is_admin,
+                    decision_clients=[dec_client] if dec_client is not None else None,
                 )
-            )
+                raw_routed = await maybe_routed if inspect.isawaitable(maybe_routed) else maybe_routed
+                routed_tools = list(raw_routed) if isinstance(raw_routed, (list, tuple)) else []
+            else:
+                routed_tools = list(
+                    router.route_tools_for_query(
+                        user_text,
+                        domain=domain_profile,
+                        model_name=model_str,
+                        provider_name=prov_str,
+                        is_admin=is_admin,
+                    )
+                )
 
         compiled = compile_four_block_prompt(
             task_role=resolved_role,

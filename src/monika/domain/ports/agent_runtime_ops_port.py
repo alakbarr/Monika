@@ -61,6 +61,7 @@ class AgentRuntimeOpsPort(Protocol):
         model_name: str,
         provider_name: str = "",
         settings: Optional[Mapping[str, object]] = None,
+        priority_names: Optional[Sequence[str]] = None,
         task_role: Optional[str] = None,
         domain_profile: Optional[str] = None,
     ) -> list[dict[str, object]]:
