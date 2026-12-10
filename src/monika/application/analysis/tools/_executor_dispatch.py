@@ -587,7 +587,19 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
                 except Exception as rb_err:
                     logger.debug(f"Write-then-readback check non-fatal error: {rb_err}")
 
-        if executor.settings.get("trading", {}).get("caveman_mode", False):
+        is_trading_reasoning_tool = bool(getattr(executor, "symbol", None)) or normalized_name.startswith(
+            (
+                "get_macro_",
+                "get_market_",
+                "get_price_",
+                "get_technical_",
+                "get_institutional_",
+                "get_optimal_",
+                "get_fundamental_",
+                "get_verified_",
+            )
+        )
+        if not is_trading_reasoning_tool and executor.settings.get("trading", {}).get("caveman_mode", False):
             from monika.core.llm.caveman_compressor import compress_tool_payload
 
             result = compress_tool_payload(result)

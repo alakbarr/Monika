@@ -116,14 +116,8 @@ def build_stage1_agentic_prompt(
         "cot_positioning_playbook",
         "commodity_analysis",
         "crypto_analysis",
-        "carry_trade_playbook",
         "market_dynamics_framework",
-        "post_event_orderflow_absorption",
-        "risk_management_principles",
-        "session_timing_rules",
     ]
-    if settings.get("trading", {}).get("caveman_mode", False):
-        skill_names.append("caveman_mode")
 
     eff_skills, use_progressive, skill_max_tokens = _resolve_stage_skill_config(
         settings,
@@ -132,7 +126,7 @@ def build_stage1_agentic_prompt(
         _COMPACT_STAGE1_SKILLS,
         model_name=model_name,
         provider_name=provider_name,
-        default_max_tokens=None,
+        default_max_tokens=10000,
     )
     skills = get_skills_runtime().compose_skills_prompt(
         *eff_skills,
@@ -227,8 +221,6 @@ def build_stage2_agentic_prompt(
         "risk_management_principles",
         "session_timing_rules",
     ]
-    if settings.get("trading", {}).get("caveman_mode", False):
-        stage2_skills.append("caveman_mode")
     stage2_skills, use_s2_progressive, s2_skill_max_tokens = _resolve_stage_skill_config(
         settings,
         task_role,
@@ -318,7 +310,7 @@ When you complete Phase 5 and call `submit_asset_analysis`, provide your evidenc
 10. `confluence_score`: REQUIRED numeric integer directly reflecting your calculated Confluence Scorecard score.
 11. `entry_condition`: Concrete entry price or zone condition (for buy/sell).
 12. `stop_loss`: numeric float price level (REQUIRED for buy/sell, >= 1.0x H4 ATR from entry).
-13. `take_profit`: numeric float price level (REQUIRED for buy/sell, within [50%, 80%] 5-day ADR and >= min R:R).
+13. `take_profit`: numeric float price level (REQUIRED for buy/sell, within [40%, 90%] 5-day ADR and >= min R:R).
 14. `reevaluation_trigger`: REQUIRED object with {{'type': 'price_level'|'time', 'detail': '...', 'price': float, 'direction': 'above'|'below'}}.
 15. `confidence`: float between 0.0 and 1.0 (e.g. 0.85).
 16. `decision`: 'wait', 'buy', 'sell', or 'avoid' — choose BUY/SELL only when structural, R:R, and confluence gates are met; choose WAIT with discipline when in equilibrium chop or sub-threshold confluence.
@@ -333,8 +325,8 @@ When you complete Phase 5 and call `submit_asset_analysis`, provide your evidenc
         symbol="the target asset",
         SYMBOL="the target asset",
         cot_code="the asset COT code",
-        effective_threshold=str(DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE),
-        min_rr_ratio=str(DEFAULT_MIN_RR_RATIO),
+        effective_threshold=str(eff_thresh),
+        min_rr_ratio=f"{min_rr:.2f}",
         tool_order_guidance=tool_guidance,
         sandwich_bottom_anchor=bottom_anchor,
     )

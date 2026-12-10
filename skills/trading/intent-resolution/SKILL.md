@@ -12,7 +12,7 @@ tags: [intent, clarify, gimana, cek, analisis, status, overview, summary, kondis
 Map terse, bilingual (Indonesian/English) operator prompts directly to minimal verified tool chains without unnecessary clarifying questions or emoji clutter.
 
 ## 1. Resolution Priority & SSoT Risk Contract
-1. **Safety First**: Resolve margin, daily/weekly drawdown (`4.0%` daily / `15.0%` weekly), and `get_risk_state()` before setup commentary.
+1. **Safety First**: Resolve margin, configured `RiskConfig` daily/weekly drawdown limits (`5.0%` daily / `10.0%` weekly default under `penta_multi_asset`), and `get_risk_state()` before setup commentary.
 2. **Execution**: Enforce minimum `1.50:1` R:R, `1.0%` max risk/trade, and `calculate_position_size` / `adopted_bracket`.
 3. **Analysis & Root Cause**: Verify prices (`get_market_quote`), structure (`get_smc_zones`, `get_fvg_zones`, `get_order_blocks`), and catalysts (`get_news_items`, `get_economic_calendar`) before answering.
 

@@ -15,7 +15,7 @@ The number one reason retail traders fail within their first 90 days is improper
 Monika enforces an institutional-grade risk framework tailored to protect retail capital:
 1. **Fixed Risk Per Trade**: Maximum risk MUST strictly never exceed $1.0\%$ of account equity per trade (`RiskGate` SSoT).
 2. **Leverage Illusion Avoidance**: High broker leverage (e.g. 1:100 to 1:500) allows opening dangerous oversized lots. Leverage must be used solely to reduce required margin, never to increase dollar risk.
-3. **Daily & Weekly Loss Circuit Breakers**: If cumulative daily drawdown hits $4.0\%$ of starting equity (or weekly drawdown hits $15.0\%$), all new entries are paused automatically (`SSoT`).
+3. **Daily & Weekly Loss Circuit Breakers**: Enforced deterministically by `RiskGate` from configured `RiskConfig` bounds (default **`5.0%` daily / `10.0%` weekly** under `penta_multi_asset`), automatically pausing all new entries when breached (`SSoT`).
 
 ## 2. Quantitative Position Sizing Mathematical Model
 $$\text{Lot Size} = \frac{\text{Account Equity} \times \text{Risk Percentage}}{\text{Stop Loss Distance (pips)} \times \text{Pip Value per Standard Lot}}$$

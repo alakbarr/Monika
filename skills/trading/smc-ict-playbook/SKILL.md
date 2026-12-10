@@ -9,7 +9,7 @@ tags: [smc, ict, order_block, fvg, market_structure, liquidity, stage2, bos, cho
 
 # SMC/ICT Playbook (smc_ict_playbook) — Stage 2 Per-Asset Analysis
 
-> **Runtime Variable Resolution**: Placeholders like `{symbol}`, `{cot_code}`, `{effective_threshold}`, `{tool_order_guidance}` are dynamically populated at analysis runtime from the active execution cycle. When viewing raw documentation, default Hybrid/Fortress threshold is `10/20` (empirically verified: scores `>= 10/20` achieve 76.2% 4H directional accuracy vs 50.0% below 10 on the 0–20 rubric).
+> **Runtime Variable Resolution**: Placeholders like `{symbol}`, `{cot_code}`, `{effective_threshold}`, `{min_rr_ratio}`, `{tool_order_guidance}` are dynamically populated at analysis runtime from the active execution cycle. Default Hybrid/Fortress threshold is `14/20` (unless configured otherwise via `auto_execute_min_confluence` on the active profile) on the canonical `0–20` scorecard.
 
 ## ABSOLUTE FIRST — TOOL CALL ORDER ENFORCEMENT
 
@@ -20,7 +20,7 @@ Evaluate market regime via D1 and H4 ADX, and inspect the 20-day D1 dealing rang
 
 - **Discount ($pos \le 0.38$; Deep Discount $\le 0.35$)**: Institutional accumulation zone; favor `BUY` setups (or confirmed breakdown `SELL` when $pos \ge 0.15$ and `Tech == Macro == bearish`). Forbid `SELL` in extreme bottom ($pos < 0.15$) unless breaking below 20-day low.
 - **Premium ($pos \ge 0.62$; Deep Premium $\ge 0.65$)**: Institutional distribution zone; favor `SELL` setups (or confirmed breakout `BUY` when $pos \le 0.85$ and `Tech == Macro == bullish`). Forbid `BUY` in extreme top ($pos > 0.85$) unless breaking above 20-day high.
-- **Equilibrium ($0.38 < pos < 0.62$)**: Trend-continuation & FVG/OB retest zone. Market or limit execution is PERMITTED when `Technical == Macro` (Uncrowded Institutional Synergy) or strong structural confluence ($\ge 10$) and H4/H1 price structure aligns. Output `WAIT` in Equilibrium if `Technical` and `Macro` conflict or if ADX < 20 chop.
+- **Equilibrium ($0.38 < pos < 0.62$)**: Trend-continuation & FVG/OB retest zone. Market or limit execution is PERMITTED when `Technical == Macro` (Uncrowded Institutional Synergy) or strong structural confluence ($\ge \text{threshold}$) and H4/H1 price structure aligns. Output `WAIT` in Equilibrium if `Technical` and `Macro` conflict or if ADX < 20 chop.
 
 | Regime (D1 ADX) | Action Directive | Spatial & Synergy Requirement |
 |:---|:---|:---|
@@ -102,7 +102,7 @@ SESSION MODIFIER: London Prime Open (08:00-11:00 UTC) or NY-London Overlap (13:0
 REGIME MODIFIER: ADX < 20 (ranging)? +1 to threshold. ADX > 40? -1 to threshold.
 
 TOTAL CONFLUENCE SCORE: __ / 20 (Base Score + Synergy/Quant Bonuses + Session Modifier)
-EFFECTIVE THRESHOLD: __ / 20 (Default {effective_threshold}/20, Standard 10 + Dynamic Adjustments on 0-20 Scale)
+EFFECTIVE THRESHOLD: __ / 20 (Configured `{effective_threshold}`/20 + Dynamic Adjustments on 0-20 Scale)
 DECISION: __ (BUY/SELL if Total Confluence >= Effective Threshold with net R:R >= 1.50 [target 1.55R-2.00R] using adopted_bracket="LONG_OPTION_A" or "SHORT_OPTION_B"; WAIT if sub-threshold, exhausted ADR < 30%, or ADX < 20 directionless chop)
 ```
 

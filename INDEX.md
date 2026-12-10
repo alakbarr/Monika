@@ -16990,6 +16990,14 @@
     - `async is_stale() -> bool` - *Return True when cached EIA inventory snapshot is missing or older than max_age_days.*
     - `async fetch() -> dict`
 
+#### `equity_earnings_calendar.py` - *US Equity CFD earnings calendar & per-ticker Yahoo RSS catalyst ingestion.*
+- **Path**: [`src/monika/infrastructure/data_ingestion/sources/equity_earnings_calendar.py`](src/monika/infrastructure/data_ingestion/sources/equity_earnings_calendar.py)
+- **Classes**:
+  - `class EquityEarningsCalendarFetcher`: Async US Equity CFD earnings blackout & per-ticker Yahoo RSS catalyst ingestor.
+    - `__init__(session: AsyncSession, settings: Optional[dict[str, Any]]) -> None`
+    - `async is_stale() -> bool` - *Return True when no EQ_EARN record was fetched within ``max_age_hours``.*
+    - `async fetch_all() -> dict[str, Any]` - *Refresh equity earnings dates and per-ticker Yahoo RSS catalyst news idempotently.*
+
 #### `fear_greed.py` - *Fetcher Fear & Greed Index dari API alternative.me.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/sources/fear_greed.py`](src/monika/infrastructure/data_ingestion/sources/fear_greed.py)
 - **Classes**:
@@ -17653,6 +17661,14 @@
   - `async fetch_open_positions() -> list[GraphPositionSnapshot]`
   - `async fetch_recent_closed_paper_exit_reasons() -> list[str]`
   - `async fetch_latest_risk_state_since() -> Optional[GraphRiskStateSnapshot]`
+
+#### `_macro_equity_calendar_helpers.py` - *SQLAlchemy helpers for equity earnings blackout checks and per-ticker news persistence.*
+- **Path**: [`src/monika/infrastructure/database/repositories/_macro_equity_calendar_helpers.py`](src/monika/infrastructure/database/repositories/_macro_equity_calendar_helpers.py)
+- **Top-Level Functions**:
+  - `normalize_utc_ts(val: Any) -> datetime`: Normalize date/datetime/ISO input to timezone-aware UTC datetime.
+  - `async query_active_earnings_blackout(session: AsyncSession, symbol: str, now_utc: datetime, ...) -> bool`: Return True when ``symbol`` has an EQ_EARN event inside ``[now_utc - window_hours, now_utc + window_hours]``.
+  - `async upsert_equity_earnings(session: AsyncSession, events: Sequence[Dict[str, Any]], now_utc: Optional[datetime]) -> int`: Idempotently persist EQ_EARN rows and prune stale shifted future earnings dates.
+  - `async persist_ticker_news_items(session: AsyncSession, items: Sequence[Dict[str, Any]]) -> int`: Persist unique per-ticker news items keyed by URL.
 
 #### `_memory_reflection_queries.py` - *Reflection, what-if, FTS, and pgvector query helpers for SqlAlchemyMemoryStoreRepository.*
 - **Path**: [`src/monika/infrastructure/database/repositories/_memory_reflection_queries.py`](src/monika/infrastructure/database/repositories/_memory_reflection_queries.py)

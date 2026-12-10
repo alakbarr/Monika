@@ -129,9 +129,9 @@ class PromptSSoTParameters:
     target_tp_min_adr_pct: float = 0.40
     target_tp_max_adr_pct: float = 0.90
     impulse_atr_threshold: float = 1.25
-    discount_zone_max_pos: float = 0.35
+    discount_zone_max_pos: float = 0.38
     deep_discount_max_pos: float = 0.35
-    premium_zone_min_pos: float = 0.65
+    premium_zone_min_pos: float = 0.62
     deep_premium_min_pos: float = 0.65
     auto_execute_min_confluence: int = DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE
     min_verifiable_confluence: int = DEFAULT_MIN_VERIFIABLE_CONFLUENCE

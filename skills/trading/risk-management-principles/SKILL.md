@@ -31,10 +31,9 @@ $$\text{Lot Size} = \frac{\text{Risk Amount (\$) }}{\text{SL Distance (Points)} 
 - **SL Tampering Prohibition**: NEVER widen or remove a stop loss post-execution.
 
 ## 3. Portfolio & Drawdown Risk Gates (Binding)
-1. **Daily Drawdown Limit**:
-   - Standard Daily Drawdown Ceiling: $\mathbf{4.0\%}$ (triggers system-level pause on new entries).
-   - Absolute Hard Emergency Kill-Switch: operator-triggered (manual kill switch) on top of the configured daily ceiling.
-2. **Weekly Drawdown Limit**: Max $15.0\%$ total equity drawdown.
-3. **Concurrent Exposure**: Maximum $5$ simultaneous open positions across portfolio; strictly max $1$ active position per symbol.
-4. **Consecutive Loss Cooldown**: $3$ consecutive stop-loss hits on a single asset triggers a mandatory $12$-hour symbol suspension.
-5. **Paper Trading Graduation Gate**: Live capital deployment requires $\ge 50$ closed paper trades with a win rate $\ge 55.0\%$.
+1. **Daily & Weekly Drawdown Limits (`RiskConfig` SSoT)**:
+   - Enforced deterministically by `RiskGate` from configured `RiskConfig` bounds (default **`5.0%` Daily / `10.0%` Weekly** under `penta_multi_asset`; bare fallback floor **`4.0%` Daily / `15.0%` Weekly** in `risk_defaults`), strictly triggering auto-pause on new entries.
+   - Absolute Hard Emergency Kill-Switch: operator-triggered (`POST /api/v1/kill`) on top of the configured daily ceiling.
+2. **Concurrent Exposure & Portfolio Heat**: Strictly bounded by `RiskConfig.max_concurrent_positions` and `max_portfolio_heat_pct` (`<= 20.0%`).
+3. **Consecutive Loss Cooldown**: Consecutive stop-loss safeguard per symbol enforced by `RiskGate`.
+4. **Paper Trading Graduation Gate**: Live capital deployment requires verified closed paper trade graduation criteria.

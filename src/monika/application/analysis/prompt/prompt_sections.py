@@ -35,7 +35,16 @@ _COMPACT_STAGE1_SKILLS: Tuple[str, ...] = (
     "macro_yield_curve_regimes",
     "systemic_liquidity_and_treasury_plumbing",
     "cross_asset_regime_model",
-    "risk_management_principles",
+    "market_dynamics_framework",
+)
+
+_TRADING_REASONING_ROLE_PREFIXES: Tuple[str, ...] = (
+    "stage",
+    "debate",
+    "macro",
+    "chief",
+    "visual",
+    "reflection",
 )
 
 _COMPACT_STAGE2_SKILLS: Tuple[str, ...] = (
@@ -65,10 +74,13 @@ def _resolve_stage_skill_config(
     role_cfg = roles_cfg.get(task_role, {}) if isinstance(roles_cfg.get(task_role), dict) else {}
     providers_cfg = llm_cfg.get("providers", {}) if isinstance(llm_cfg.get("providers"), dict) else {}
 
-    eff_model = str(model_name or role_cfg.get("model") or "").strip()
+    eff_model = str(model_name or role_cfg.get("primary") or role_cfg.get("model") or "").strip()
     eff_provider = str(provider_name or role_cfg.get("provider") or providers_cfg.get("default_provider") or "").strip()
 
     from monika.domain.ports.runtime_ports import PromptCapacityTier, resolve_prompt_capacity_tier
+
+    is_trading_reasoning = str(task_role or "").strip().lower().startswith(_TRADING_REASONING_ROLE_PREFIXES)
+    filtered_full = [s for s in full_skills if not (is_trading_reasoning and s == "caveman_mode")]
 
     tier = (
         resolve_prompt_capacity_tier(eff_model, eff_provider, settings=cfg)
@@ -76,11 +88,11 @@ def _resolve_stage_skill_config(
         else PromptCapacityTier.STANDARD
     )
     if tier == PromptCapacityTier.COMPACT:
-        compact_list = [s for s in compact_core_skills if s in full_skills] or list(full_skills)[:6]
-        if "caveman_mode" in full_skills and "caveman_mode" not in compact_list:
+        compact_list = [s for s in compact_core_skills if s in filtered_full] or list(filtered_full)[:6]
+        if "caveman_mode" in filtered_full and "caveman_mode" not in compact_list:
             compact_list.append("caveman_mode")
         return compact_list, True, 4500
-    return list(full_skills), False, default_max_tokens
+    return filtered_full, False, default_max_tokens
 
 
 def get_canonical_constitution(domain_profile: str = "trading") -> str:
@@ -126,11 +138,11 @@ STAGE1_MANDATORY_RULES = """## CRITICAL RULES (override all other instructions)
 
 TIER2_TOOL_STUBS = """## AVAILABLE TOOL CATEGORIES (use load_tool_category for full parameter schemas):
 - CORE: get_market_quote, get_open_positions, calculate_position_size, submit_asset_analysis, submit_fundamental_brief, load_tool_category
-- MACRO: get_fundamental_brief, get_dxy, get_vix, get_economic_calendar, get_market_session, get_cot_report, get_yield_data, get_fred_data
+- MACRO: get_fundamental_brief, get_dxy, get_vix, get_economic_calendar, get_market_session, get_cot_report, get_treasury_yields, get_bond_yield_spreads, get_fed_net_liquidity_and_stress
 - TECHNICAL: get_technical_indicators, get_price_history, get_structure_breaks, get_smc_zones, get_swing_points, get_atr, get_fibonacci_levels, get_daily_range_context, get_optimal_intraday_levels
-- SENTIMENT: get_news_items, get_social_sentiment, get_retail_positioning, get_fear_greed_index
-- EXECUTION: execute_order_guard, modify_position, close_position, set_trailing_stop, check_spread
-- POSITION: get_risk_state, get_portfolio_summary, get_correlation_matrix, get_trade_history, get_drawdown_report"""
+- SENTIMENT: get_news_items, search_social_sentiment, get_retail_sentiment, get_fear_greed_index
+- EXECUTION: propose_action, close_positions_batch, get_spread_snapshot
+- POSITION: get_risk_state, get_portfolio_state, get_market_correlations, get_trade_history, simulate_portfolio_drawdown"""
 
 STAGE2_TOOL_STUBS = """## AVAILABLE TOOL CATEGORIES (AVAILABLE TOOLS FOR INTRADAY ASSET ANALYSIS):
 - ANALYSIS & EXECUTION:

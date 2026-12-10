@@ -9,15 +9,14 @@ tags: [performance_notes, stage2, paper_trading, calibration, execution_notes]
 
 # Performance Notes — Auto-Generated Review
 
-> **Runtime Variable Resolution**: Placeholders like `{effective_threshold}` are dynamically injected at runtime by `skills/loader.py` from active `settings.yaml` / `AdaptiveRiskPolicy`. When viewing raw text, the clean-install default confluence threshold is `14/20` (`hybrid_optimal`: `12/20`).
+> **Runtime Variable Resolution**: Placeholders like `{effective_threshold}` are dynamically injected at runtime by `skills/loader.py` from active `settings.yaml` / `AdaptiveRiskPolicy` SSoT.
 
 ## Current Performance Status
 *Auto-populated weekly by `analysis/memory/background_review.py` after 10+ closed paper trades. Default operational thresholds apply during initialization.*
 
 ## Default Operational Thresholds
-- **Standard Confluence Floor**: `{effective_threshold}/20` (default 14/20 clean-install, 12/20 under `hybrid_optimal`) applies universally across the asset universe.
-- **Symbol-Specific Risk Allocations**: Calibrated per volatility profile (FX: 1.0%, XAUUSD: 1.0%, BTCUSD: 0.60%).
-- **Dynamic Risk Scaling**: Active window scaling based on rolling 20-trade win rate.
+- **Standard Confluence Floor**: `{effective_threshold}/20` (resolved dynamically from active `RiskConfig` / profile SSoT) applies universally across the active trading universe.
+- **Risk Allocations & Vol-Parity Sizing**: Enforced deterministically by `RiskGate` (`RiskConfig` SSoT; volatility-parity fixed risk per trade without speculative VIX/dynamic multipliers).
 
 ## Execution Discipline Invariants (Binding)
 1. **Priced-In Gate**: Must verify priced-in score < 8 before executing. Any score >= 8 mandates an immediate WAIT decision.

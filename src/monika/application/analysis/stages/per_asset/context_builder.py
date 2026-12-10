@@ -31,14 +31,14 @@ _STAGE2_SYNERGY_AND_EXECUTION_RULES = (
     "\nINSTITUTIONAL SYNERGY, SPATIAL BOUNDS & ZERO-ARITHMETIC BRACKET PROTOCOL:\n"
     '- ZERO-ARITHMETIC BRACKET ADOPTION (`adopted_bracket`): When proposing `BUY` or `SELL`, pass `adopted_bracket="LONG_OPTION_A"` (for `BUY`) or `adopted_bracket="SHORT_OPTION_B"` (for `SELL`) from the pre-computed `DETERMINISTIC INVARIANT ENGINE` block so verified `entry_condition`, `stop_loss`, and `take_profit` are populated automatically without mental floating-point arithmetic errors (or call `calculate_position_size` with exact entry, stop_loss, and take_profit FIRST).\n'
     "- DETERMINISTIC REGIME & SYNERGY EXECUTION RULES:\n"
-    "  * `EQUILIBRIUM_DEAD_ZONE_CHOP` (`0.40 <= pos <= 0.60` with 3-bar H4 displacement `< 0.25x ATR`) -> `WAIT`.\n"
+    "  * `EQUILIBRIUM_DEAD_ZONE_CHOP` (`0.38 < pos < 0.62` with 3-bar H4 displacement `< 0.25x ATR` and `ADX < 20`) -> `WAIT`.\n"
     "  * `PREMIUM_DISTRIBUTION_ZONE` (`pos >= 0.62` without `>= 1.25x ATR` runaway impulse) -> institutional Premium value zone favoring `SELL` (`[SHORT_OPTION_B]`); DO NOT market-chase BUY at the range ceiling.\n"
     "  * `BULLISH_IMPULSE_BREAKOUT` / `BEARISH_IMPULSE_BREAKOUT` (`|3-bar H4 impulse| >= 1.25x ATR` at range extreme) -> Engine 1 Trend Continuation (never fade an active `>= 1.25x ATR` H4 breakout).\n"
     "  * `CROWDED_TECH_SENT_TRAP_VS_MACRO` (`technical == sentiment != macro`) -> 71.4% empirical reversal trap; favor the `macro` specialist direction.\n"
     "  * `DISCOUNT_ACCUMULATION_ZONE` (`pos <= 0.38`) -> institutional Discount value zone favoring `BUY` (`[LONG_OPTION_A]`).\n"
     "- SPECIALIST SYNERGY & CROWDING STATE:\n"
     "  1. Uncrowded Institutional Synergy (`Tech == Macro` and `Sentiment != Tech`): Prioritize execution when `Technical` and `Macro` specialists agree while `Sentiment` is uncrowded (neutral or contrarian) within valid spatial bounds (`pos <= 0.85` for `BUY`, `pos >= 0.15` for `SELL`).\n"
-    "  2. Equilibrium Continuation (`0.35 < pos < 0.65`): Allow `BUY` or `SELL` when `Technical == Macro` (or strong structural confluence `>= 10`) and H4/H1 momentum aligns; output `WAIT` if `Technical != Macro` or if structure is directionless chop (`ADX < 20`).\n"
+    "  2. Equilibrium Continuation (`0.38 < pos < 0.62`): Allow `BUY` or `SELL` when `Technical == Macro` (or strong structural confluence `>= {effective_threshold}`) and H4/H1 momentum aligns; output `WAIT` if `Technical != Macro` or if structure is directionless chop (`ADX < 20`).\n"
     "  3. Crowded 3-of-3 Exhaustion (`CROWDED_UNANIMOUS_EXHAUSTION`) & Spatial Anti-Chasing: Empirical data proves 3/3 unanimous bearish (`all 3 == bearish`) at `pos <= 0.45` reverses upward `72.7%` of the time, and 3/3 unanimous bullish (`all 3 == bullish`) at `pos >= 0.55` reverses downward `80.0%` of the time. When `CROWDED_UNANIMOUS_EXHAUSTION` is active (`pos <= 0.45` for unanimous bearish or `pos >= 0.55` for unanimous bullish), PROHIBIT trend-chasing market entries in the unanimous direction (output `WAIT` in mid-range `0.30 < pos < 0.70`, or contrarian fade ONLY at deep extremes `pos <= 0.30` for `BUY` / `pos >= 0.70` for `SELL`). NEVER chase `BUY` at `pos > 0.85` or `SELL` at `pos < 0.15` unless price broke out of the 20-day range.\n"
     "\nCRITICAL MANDATORY REQUIREMENT:\n"
     '- If proposing BUY or SELL: adopt `adopted_bracket="LONG_OPTION_A"` or `"SHORT_OPTION_B"` (or call `calculate_position_size` FIRST before submitting). Direct unverified BUY/SELL is blocked by TradeStopGate.\n'
@@ -164,9 +164,6 @@ class ContextBuilderComponent:
                     "session_timing_rules",
                 ]
 
-                if self.settings.get("trading", {}).get("caveman_mode", False):
-                    skill_names.append("caveman_mode")
-
                 skill_content = _compose_skill(
                     *skill_names,
                     symbol="the target asset",
@@ -290,7 +287,7 @@ class ContextBuilderComponent:
                     f"Symbol: {symbol}\n"
                     f"COT Code: {cot_code or 'N/A'}\n"
                     f"Effective Confluence Threshold: {effective_threshold}/{DEFAULT_MAX_CONFLUENCE_SCORE}\n"
-                    f"Minimum R:R Ratio (Intraday Range Strategy): {_min_rr_val}\n"
+                    f"Minimum R:R Ratio: {float(_min_rr_val):.2f}\n"
                     f"=== END TARGET INFO ===\n"
                 )
                 tp = build_tiered_prompt(
@@ -304,7 +301,7 @@ class ContextBuilderComponent:
                 f"Symbol: {symbol}\n"
                 f"COT Code: {cot_code or 'N/A'}\n"
                 f"Effective Confluence Threshold: {effective_threshold}/{DEFAULT_MAX_CONFLUENCE_SCORE}\n"
-                f"Minimum R:R Ratio (Intraday Range Strategy): {_min_rr_val}\n"
+                f"Minimum R:R Ratio: {float(_min_rr_val):.2f}\n"
                 f"=== END TARGET INFO ===\n"
             )
             return (fallback_static, fallback_dynamic), None

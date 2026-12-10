@@ -102,8 +102,6 @@ async def _fundamental_stage_setup__assemble_stage1_prompt_and_prefetch(
         if _compose is not None:
             try:
                 skills_to_load = ["macro_analysis_framework", "market_dynamics_framework"]
-                if self.settings.get("trading", {}).get("caveman_mode", False):
-                    skills_to_load.append("caveman_mode")
                 skills_content = _compose(*skills_to_load)
                 system_prompt = MANDATORY_RULES_PREFIX + skills_content
             except Exception:

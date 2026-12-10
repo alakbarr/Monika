@@ -1887,6 +1887,7 @@ Monika/
 │       │   │   │   ├── crypto_orderbook_depth.py
 │       │   │   │   ├── dxy_yfinance.py
 │       │   │   │   ├── eia_oil_inventory.py
+│       │   │   │   ├── equity_earnings_calendar.py
 │       │   │   │   ├── fear_greed.py
 │       │   │   │   ├── fed_liquidity_h41_fetcher.py
 │       │   │   │   ├── fred_treasury_yield.py
@@ -1942,6 +1943,7 @@ Monika/
 │       │   │   │   ├── _analysis_macro_queries.py
 │       │   │   │   ├── _dashboard_brief_queries.py
 │       │   │   │   ├── _graph_repository_helpers.py
+│       │   │   │   ├── _macro_equity_calendar_helpers.py
 │       │   │   │   ├── _memory_reflection_queries.py
 │       │   │   │   ├── _risk_base.py
 │       │   │   │   ├── _risk_exposure_mixin.py
@@ -4020,6 +4022,7 @@ Monika/
 │   │   │   │   ├── test_macro_fail_closed.py
 │   │   │   │   ├── test_news_ingestion_upgrade.py
 │   │   │   │   ├── test_p3a_research_reliability.py
+│   │   │   │   ├── test_phase1_macro_and_equity_earnings.py
 │   │   │   │   ├── test_prediction_market.py
 │   │   │   │   ├── test_rss_base.py
 │   │   │   │   ├── test_rss_bloomberg.py
@@ -4611,4 +4614,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 467 | **Total Tracked Files**: 4113
+**Total Tracked Directories**: 467 | **Total Tracked Files**: 4116

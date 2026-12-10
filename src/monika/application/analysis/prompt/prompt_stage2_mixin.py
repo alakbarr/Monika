@@ -128,9 +128,6 @@ def _prompt_stage2_mixin_assemble_stage2_tiers(
             "session_timing_rules",
         ]
 
-    if self.settings.get("trading", {}).get("caveman_mode", False):
-        skill_names.append("caveman_mode")
-
     effective_symbol = symbol if include_target_in_system else "the target asset"
     effective_SYMBOL = symbol if include_target_in_system else "TARGET_ASSET"
     effective_cot = (cot_code or "N/A") if include_target_in_system else "N/A"
@@ -166,7 +163,7 @@ def _prompt_stage2_mixin_assemble_stage2_tiers(
             f"Symbol: {symbol}\n"
             f"COT Code: {cot_code or 'N/A'}\n"
             f"Effective Confluence Threshold: {effective_threshold}/{DEFAULT_MAX_CONFLUENCE_SCORE}\n"
-            f"Minimum R:R Ratio (Intraday Range Strategy): {min_rr_ratio}\n"
+            f"Minimum R:R Ratio: {min_rr_ratio:.2f}\n"
             f"=== END TARGET INFO ==="
         )
         tier3_sections.append(PromptSection(name="TARGET_INFO", content=target_info))
@@ -268,9 +265,6 @@ def _prompt_stage2_mixin_assemble_stage2_system_tuple(
         "session_timing_rules",
     ]
 
-    if self.settings.get("trading", {}).get("caveman_mode", False):
-        skill_names.append("caveman_mode")
-
     eff_skills, use_progressive, skill_max_tokens = _resolve_stage_skill_config(
         self.settings,
         "stage2_per_asset_primary",
@@ -303,7 +297,7 @@ def _prompt_stage2_mixin_assemble_stage2_system_tuple(
         f"Symbol: {symbol}\n"
         f"COT Code: {cot_code or 'N/A'}\n"
         f"Effective Confluence Threshold: {effective_threshold}/{DEFAULT_MAX_CONFLUENCE_SCORE}\n"
-        f"Minimum R:R Ratio (Intraday Range Strategy): {min_rr_ratio}\n"
+        f"Minimum R:R Ratio: {min_rr_ratio:.2f}\n"
         f"=== END TARGET INFO ==="
     ]
     if volatile_mem:

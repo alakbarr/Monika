@@ -168,11 +168,7 @@ class PromptAssembler:
             "cot_positioning_playbook",
             "commodity_analysis",
             "crypto_analysis",
-            "carry_trade_playbook",
             "market_dynamics_framework",
-            "post_event_orderflow_absorption",
-            "risk_management_principles",
-            "session_timing_rules",
         ]
         eff_skills, use_progressive, skill_max_tokens = _resolve_stage_skill_config(
             self.settings,
@@ -180,7 +176,7 @@ class PromptAssembler:
             skill_names,
             _COMPACT_STAGE1_SKILLS,
             model_name=model_name,
-            default_max_tokens=14000,
+            default_max_tokens=10000,
         )
         skills = get_skills_runtime().compose_skills_prompt(
             *eff_skills,
