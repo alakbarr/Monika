@@ -943,9 +943,16 @@ def test_ffi_loader_on_demand_build_shadow_copy_and_facade_proxy(tmp_path, monke
 
         orig_is_file = Path.is_file
         built = {"done": False}
-        crate_target = Path(ffi_loader.__file__).resolve().parent / "monika_core_rs" / "target" / "release"
+        native_dir = Path(ffi_loader.__file__).resolve().parent
+        crate_target = native_dir / "monika_core_rs" / "target" / "release"
 
         def fake_is_file(self: Path) -> bool:
+            if self.parent == native_dir and self.name in (
+                "monika_core_rs.dll",
+                "libmonika_core_rs.dylib",
+                "libmonika_core_rs.so",
+            ):
+                return False
             if self.parent == crate_target:
                 return built["done"]
             return orig_is_file(self)
