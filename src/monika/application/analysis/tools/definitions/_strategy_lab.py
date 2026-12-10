@@ -296,22 +296,36 @@ EVALUATE_PROP_FIRM_READINESS = _tool(
 
 SCAN_WATCHLIST_SETUPS = _tool(
     "scan_watchlist_setups",
-    "Scan watchlist symbols for H4/D1 HTF trend alignment, LTF trigger, ATR R:R, spread survival, and news filter.",
+    "Scan watchlist or full broker MT5 liquid universe across H4/H1 multi-TF V7 setups, ATR R:R, spread survival, 9-cluster dedup, and news filter.",
     {
-        "symbols": {"type": "array", "items": {"type": "string"}, "description": "Watchlist symbols to scan."},
+        "symbols": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Optional watchlist symbols to scan. Omit when using universe_mode='mt5_liquid'.",
+        },
+        "universe_mode": {
+            "type": "string",
+            "enum": ["mt5_liquid", "watchlist_only"],
+            "description": "Symbol universe selection mode (default watchlist_only when symbols passed, mt5_liquid when omitted).",
+        },
+        "profile": {
+            "type": "string",
+            "enum": ["dual_tf_core", "all_4_multitf"],
+            "description": "Scanner strategy profile (default dual_tf_core).",
+        },
         "market_data": {
             "type": "object",
             "description": "Optional map of symbol -> {htf_bars, ltf_bars, spread_pips, pip_size}.",
         },
         "min_rr": {"type": "number", "description": "Minimum reward-to-risk ratio (default 1.5)."},
-        "top_n": {"type": "integer", "description": "Maximum ranked setups to return (default 5)."},
+        "top_n": {"type": "integer", "description": "Maximum ranked setups to return (default 8)."},
         "news_blackout_symbols": {
             "type": "array",
             "items": {"type": "string"},
             "description": "Symbols currently inside a high-impact news blackout window.",
         },
     },
-    ["symbols"],
+    [],
 )
 
 SCHEDULE_PRE_NEWS_SHIELD = _tool(

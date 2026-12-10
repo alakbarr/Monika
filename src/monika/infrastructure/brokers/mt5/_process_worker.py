@@ -59,6 +59,7 @@ ALLOWLISTED_WORKER_OPS: frozenset[str] = frozenset(
         "_is_connected",
         "_get_account_info",
         "_get_symbol_info",
+        "_get_all_tradable_symbols",
         "_get_last_tick",
         "_get_terminal_info",
         "_copy_rates_from_pos",

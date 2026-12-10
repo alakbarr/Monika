@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import logging
-from typing import Any, Mapping, Optional
+from typing import Any, Mapping, Optional, Sequence
 
 from monika.domain.ports.broker_gateway_port import (
     BrokerClockPort,
@@ -374,6 +374,23 @@ class InfrastructureBrokerGatewayAdapter(BrokerGatewayPort):
             as_dicts,
         )
         return list(orders) if orders else []
+
+    async def discover_broker_universe(
+        self,
+        client: object,
+        *,
+        include_equities: bool = False,
+        base_watchlist: Sequence[str] = (),
+        max_symbols: int = 60,
+    ) -> list[dict[str, Any]]:
+        from monika.infrastructure.brokers.mt5.universe_discovery import discover_broker_universe
+
+        return await discover_broker_universe(
+            client,
+            include_equities=include_equities,
+            base_watchlist=base_watchlist,
+            max_symbols=max_symbols,
+        )
 
     @property
     def clock(self) -> BrokerClockPort:

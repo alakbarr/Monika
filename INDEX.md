@@ -4639,6 +4639,7 @@
     - `is_live_terminal_broker(adapter: object) -> bool` - *Return True when `adapter` is a live terminal broker adapter.*
     - `async fetch_terminal_deal_history(client: object, broker_ticket: Optional[int]) -> list[object]` - *Fetch terminal deal history records filtered by ticket, symbol, and/or date range.*
     - `async fetch_terminal_order_history(client: object, broker_ticket: Optional[int]) -> list[object]` - *Fetch terminal historical orders filtered by ticket, symbol, and/or date range.*
+    - `async discover_broker_universe(client: object) -> list[dict[str, Any]]` - *Discover deduplicated tradable liquid symbols from the connected broker terminal.*
     - `clock() -> BrokerClockPort` - *Broker clock offset resolution port.*
     - `health() -> BrokerHealthPort` - *Broker connectivity and watchdog health port.*
     - `idempotency() -> OrderIdempotencyPort` - *Order submission idempotency guard port.*
@@ -8186,6 +8187,19 @@
     - `__init__(settings: Dict[str, Any])`
     - `async get_effective_threshold(session: Any, symbol: str, as_of: Optional[datetime]) -> Tuple[int, str]` - *Returns the effective min_confluence score required for a symbol and the reason.*
 
+#### `causal_telemetry.py` - *Causal Signal-Strength-Reversal (SSR), Intermarket Divergence, & Bracket Telemetry Engine.*
+- **Path**: [`src/monika/application/analysis/calculators/causal_telemetry.py`](src/monika/application/analysis/calculators/causal_telemetry.py)
+- **Top-Level Functions**:
+  - `compute_timeframe_ssr_metrics(bars: Sequence[Mapping[str, Any]]) -> dict[str, Any]`: Compute strictly causal SSR exhaustion metrics on completed OHLC bars.
+  - `compute_dxy_regime_metrics(dxy_bars: Sequence[Mapping[str, Any]]) -> dict[str, Any]`: Compute causal DXY exhaustion & polarity state on closed bars.
+  - `compute_cross_currency_relative_strength(pair_bars_map: Mapping[str, Sequence[Mapping[str, Any]]]) -> dict[str, Any]`: Compute synthetic relative currency strength across G10 FX + Gold pairs.
+  - `compute_macro_decoupling_metrics(asset_closes: Sequence[float]) -> dict[str, Any]`: Measure rolling empirical correlation vs DXY & US 10Y Real Yield for decoupling detection.
+  - `classify_true_yield_curve_regime(yield_points: Sequence[Mapping[str, Any]]) -> dict[str, Any]`: Classify the 2Y/10Y Treasury curve across all 4 textbook steepener/flattener quadrants.
+  - `compute_structural_runway_atr(current_price: float, atr: float) -> dict[str, float | None]`: Measure distance in ATR multiples to nearest opposing structural support & resistance.
+  - `evaluate_anti_falling_knife_guard() -> dict[str, Any]`: Fail-closed structural guard blocking counter-trend catches into cascading crashes/spikes.
+  - `compute_quantitative_checks() -> dict[str, Any]`: Compute strictly factual quantitative physics checks with ZERO verdict hints.
+  - `build_v6_bracket_options(symbol: str, current_price: float, atr: float) -> dict[str, Any]`: Construct fail-closed ATR-normalized V6/V7 brackets with TP1 partial & TP2 runner.
+
 #### `confluence_calculator.py`
 - **Path**: [`src/monika/application/analysis/calculators/confluence_calculator.py`](src/monika/application/analysis/calculators/confluence_calculator.py)
 - **Classes**:
@@ -11093,7 +11107,7 @@
   - `async handle_audit_mt5_execution_quality(args: dict[str, object], session: object) -> dict[str, object]`: Audit slippage by symbol/session, commission+swap %, Wednesday triple-swap, and ECN vs Standard.
   - `async handle_run_behavioral_discipline_audit(args: dict[str, object], session: object) -> dict[str, object]`: Audit merged bot + manual MT5 deals for discipline leaks, time edge, and MAE/MFE tuning.
   - `async handle_evaluate_prop_firm_readiness(args: dict[str, object], session: object) -> dict[str, object]`: Evaluate prop-firm DD headroom, 30% consistency rule, min days, news compliance, and MC pass odds.
-  - `async handle_scan_watchlist_setups(args: dict[str, object], session: object) -> dict[str, object]`: Scan watchlist symbols for HTF alignment, LTF trigger, ATR R:R, spread survival, and news filter.
+  - `async handle_scan_watchlist_setups(args: dict[str, object], session: object) -> dict[str, object]`: Scan watchlist or broker-wide liquid universe across H4/H1 multi-TF setups & legacy LTF triggers.
   - `async handle_schedule_pre_news_shield(args: dict[str, object], session: object) -> dict[str, object]`: Build a pre-news blackout and protective action schedule for upcoming macro events.
 
 #### `news_tools.py` - *News tool handlers and self-registration.*
@@ -15498,6 +15512,7 @@
     - `is_live_terminal_broker(adapter: object) -> bool`
     - `async fetch_terminal_deal_history(client: object, broker_ticket: Optional[int]) -> list[object]`
     - `async fetch_terminal_order_history(client: object, broker_ticket: Optional[int]) -> list[object]`
+    - `async discover_broker_universe(client: object) -> list[dict[str, Any]]`
     - `clock() -> BrokerClockPort`
     - `health() -> BrokerHealthPort`
     - `idempotency() -> OrderIdempotencyPort`
@@ -16332,6 +16347,7 @@
     - `async get_latest_tick(symbol: str) -> Any`
     - `async get_spread(symbol: str) -> dict[str, Any]`
     - `async get_symbol_info(symbol: str) -> Optional[dict[str, Any]]`
+    - `async get_all_tradable_symbols() -> list[dict[str, Any]]`
     - `async get_account_info() -> Optional[dict[str, Any]]`
     - `async get_terminal_info() -> Optional[Any]`
     - `async get_rates(symbol: str, timeframe: str, count: int) -> pd.DataFrame`
@@ -16411,6 +16427,7 @@
     - `async get_account_info() -> Optional[dict[str, Any]]` - *Ambil info akun sebagai dict, atau None jika tidak terkoneksi.*
     - `async get_terminal_info() -> Optional[Any]` - *Ambil info status terminal MT5 secara terisolasi.*
     - `async get_symbol_info(symbol: str) -> Optional[dict[str, Any]]` - *Ambil metadata simbol sebagai dict, atau None jika simbol tidak ditemukan.*
+    - `async get_all_tradable_symbols() -> list[dict[str, Any]]` - *Discover all active tradable MT5 symbols from broker catalog.*
     - `async get_spread(symbol: str) -> dict[str, Any]` - *Ambil snapshot spread terkini untuk simbol yang diberikan.*
     - `async get_latest_tick(symbol: str) -> Any` - *Ambil tick terbaru (bid, ask, last, spread, time) untuk simbol tertentu.*
     - `async copy_ticks_range(symbol: str, date_from: datetime, date_to: datetime, ...) -> list[dict[str, Any]]` - *Ambil array ticks historis dalam rentang waktu tertentu dari MT5.*

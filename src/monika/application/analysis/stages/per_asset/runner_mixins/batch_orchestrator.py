@@ -35,6 +35,70 @@ class BatchOrchestratorComponent(_RunnerComponentBase):
         except Exception:
             return 0.50
 
+    async def _resolve_scanner_targets(self, session: Any, *, macro_regime: str = "NEUTRAL") -> list[str]:
+        """Run Tier-0 Multi-TF scanner + Tier-1 Decision Model triage when enabled."""
+        trading_cfg = self.settings.get("trading", {}) if isinstance(self.settings, dict) else {}
+        scanner_cfg = trading_cfg.get("scanner", {}) if isinstance(trading_cfg, dict) else {}
+        if not isinstance(scanner_cfg, dict) or not bool(scanner_cfg.get("enabled", False)):
+            return list(self.asset_universe)
+
+        from monika.application.analysis.scanner.decision_opportunity_triage import triage_scanner_candidates
+        from monika.application.analysis.scanner.multitf_opportunity_scanner import load_and_scan_from_store
+        from monika.application.bootstrap import resolve_port
+        from monika.application.services.agent_runtime_service import AgentRuntimeFacade
+        from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
+        from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
+
+        universe: list[Any] = list(self.asset_universe)
+        if scanner_cfg.get("universe_mode") == "mt5_liquid":
+            try:
+                gateway = resolve_port("broker_gateway_port", BrokerGatewayPort)
+                broker_client = getattr(self, "mt5_client", None)
+                discovered = await gateway.discover_broker_universe(
+                    broker_client,
+                    include_equities=bool(scanner_cfg.get("include_equities", False)),
+                    base_watchlist=self.asset_universe,
+                )
+                if discovered:
+                    universe = discovered
+            except Exception as disc_exc:
+                logger.debug(f"Scanner universe discovery fallback to watchlist: {disc_exc}")
+
+        try:
+            store = resolve_port("tool_market_store", ToolMarketStorePort)
+        except Exception as store_exc:
+            logger.debug(f"ToolMarketStorePort unavailable for scanner triage: {store_exc}")
+            return list(self.asset_universe)
+
+        scan_res = await load_and_scan_from_store(
+            store,
+            tx=session,
+            universe=universe,
+            profile=str(scanner_cfg.get("profile") or "dual_tf_core"),
+            max_spread_atr_ratio=float(scanner_cfg.get("max_spread_atr_ratio", 0.12)),
+        )
+        candidates = list(scan_res.get("candidates") or [])
+        if not candidates:
+            has_bars = any(str(r.get("reason")) not in ("insufficient_bars",) for r in (scan_res.get("rejected") or []))
+            return [] if has_bars else list(self.asset_universe)
+
+        triage_client = None
+        if bool(scanner_cfg.get("triage_enabled", True)):
+            try:
+                triage_client = AgentRuntimeFacade.resolve_llm_client("decision", self.settings)
+            except Exception as cli_exc:
+                logger.debug(f"Decision client unavailable for scanner triage: {cli_exc}")
+
+        triage_res = await triage_scanner_candidates(
+            candidates,
+            client=triage_client,
+            macro_regime=macro_regime,
+            min_candidates=int(scanner_cfg.get("min_llm_candidates", 1)),
+            max_candidates=int(scanner_cfg.get("max_llm_candidates", 8)),
+        )
+        self._last_scanner_summary = {"scan": scan_res, "triage": triage_res}
+        return [str(c["symbol"]) for c in (triage_res.get("promoted") or []) if c.get("symbol")]
+
     async def run_all(
         self,
         session_factory: Any,
@@ -76,7 +140,27 @@ class BatchOrchestratorComponent(_RunnerComponentBase):
                     lines.append(f"  Details: {it.get('full_content')[:400]}")
             return "\n".join(lines)
 
-        targets = symbols or self.asset_universe
+        stage1_confidence = 0.50
+        stage1_regime = "NEUTRAL"
+        scanner_targets: Optional[list[str]] = None
+        try:
+            async with session_factory() as session:
+                data_port = get_analysis_data_port(session)
+                brief = await data_port.get_latest_fundamental_brief() if data_port is not None else None
+                if brief and brief.get("confidence") is not None:
+                    stage1_confidence = brief["confidence"]
+                if brief and brief.get("risk_sentiment"):
+                    stage1_regime = str(brief["risk_sentiment"])
+                if symbols is None:
+                    scanner_targets = await self._resolve_scanner_targets(session, macro_regime=stage1_regime)
+        except Exception as e:
+            logger.debug(f"Stage1 confidence fetch failed (non-fatal): {e}")
+
+        targets = (
+            symbols
+            if symbols is not None
+            else (scanner_targets if scanner_targets is not None else self.asset_universe)
+        )
         logger.info(f"Running per-asset analysis for {len(targets)} symbols: {targets}")
         try:
             from monika.application.analysis.event_broadcaster import emit_analysis_event
@@ -84,17 +168,6 @@ class BatchOrchestratorComponent(_RunnerComponentBase):
             emit_analysis_event("analysis_step_start", {"step": "prefetch_data", "symbols": targets})
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
-
-        # Ambil nilai confidence dari brief Tahap 1 untuk menyesuaikan agresivitas Tahap 2
-        stage1_confidence = 0.50
-        try:
-            async with session_factory() as session:
-                data_port = get_analysis_data_port(session)
-                brief = await data_port.get_latest_fundamental_brief() if data_port is not None else None
-                if brief and brief.get("confidence") is not None:
-                    stage1_confidence = brief["confidence"]
-        except Exception as e:
-            logger.debug(f"Stage1 confidence fetch failed (non-fatal): {e}")
 
         if self.run_parallel:
             # Limit concurrent API calls untuk menghindari rate limiting & provider congestion

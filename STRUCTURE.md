@@ -143,6 +143,7 @@ Monika/
 │       │   │   ├── calculators/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── adaptive_policy.py
+│       │   │   │   ├── causal_telemetry.py
 │       │   │   │   ├── confluence_calculator.py
 │       │   │   │   ├── confluence_direction_scorer.py
 │       │   │   │   ├── confluence_priced_in.py
@@ -3215,6 +3216,7 @@ Monika/
 │   │   │   │   │   ├── test_bracket_adoption_submission.py
 │   │   │   │   │   ├── test_calculators_core_full_coverage.py
 │   │   │   │   │   ├── test_calculators_macro_regime_full_coverage.py
+│   │   │   │   │   ├── test_causal_telemetry.py
 │   │   │   │   │   ├── test_confluence_snapshot_fast_path.py
 │   │   │   │   │   ├── test_copula_tail_risk.py
 │   │   │   │   │   ├── test_daily_range_calculator.py
@@ -4630,4 +4632,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 467 | **Total Tracked Files**: 4132
+**Total Tracked Directories**: 467 | **Total Tracked Files**: 4134

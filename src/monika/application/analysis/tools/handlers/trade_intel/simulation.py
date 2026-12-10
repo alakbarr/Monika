@@ -661,6 +661,27 @@ async def handle_trigger_market_scan(
 
     recommendations.sort(key=lambda r: (r.get("confidence") or 0.0, r.get("confluence_score") or 0.0), reverse=True)
 
+    live_candidates: list[dict[str, Any]] = []
+    try:
+        from monika.application.analysis.scanner.multitf_opportunity_scanner import load_and_scan_from_store
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
+
+        mkt_store = resolve_port("tool_market_store", ToolMarketStorePort)
+        scan_cfg = (settings.get("trading", {}) or {}).get("scanner", {}) if isinstance(settings, dict) else {}
+        profile = str(
+            args.get("profile") or (scan_cfg.get("profile") if isinstance(scan_cfg, dict) else None) or "dual_tf_core"
+        )
+        scan_res = await load_and_scan_from_store(
+            mkt_store,
+            tx=effective_session,
+            universe=list(symbols),
+            profile=profile,
+        )
+        live_candidates = list(scan_res.get("candidates") or [])
+    except Exception as scan_exc:
+        logger.debug(f"Live multi-TF scan skipped in trigger_market_scan: {scan_exc}")
+
     return {
         "status": "success",
         "market_regime": latest_brief.risk_sentiment if latest_brief else "unknown",
@@ -671,6 +692,7 @@ async def handle_trigger_market_scan(
         "macro_themes": brief_data.get("macro_themes", []),
         "currency_rankings": brief_data.get("currency_rankings", {}),
         "top_recommendations": recommendations,
+        "live_multitf_candidates": live_candidates,
         "total_symbols_scanned": len(recommendations),
     }
 

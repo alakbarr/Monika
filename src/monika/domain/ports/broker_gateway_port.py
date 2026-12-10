@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Mapping, Optional, Protocol, runtime_checkable
+from typing import Any, Mapping, Optional, Protocol, Sequence, runtime_checkable
 
 from monika.domain.ports.execution import BrokerPort
 
@@ -250,6 +250,17 @@ class BrokerGatewayPort(Protocol):
         as_dicts: bool = False,
     ) -> list[object]:
         """Fetch terminal historical orders filtered by ticket, symbol, and/or date range."""
+        ...
+
+    async def discover_broker_universe(
+        self,
+        client: object,
+        *,
+        include_equities: bool = False,
+        base_watchlist: Sequence[str] = (),
+        max_symbols: int = 60,
+    ) -> list[dict[str, Any]]:
+        """Discover deduplicated tradable liquid symbols from the connected broker terminal."""
         ...
 
     @property

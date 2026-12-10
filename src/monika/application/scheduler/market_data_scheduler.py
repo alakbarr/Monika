@@ -90,6 +90,8 @@ class MarketDataScheduler:
         self._warmed_pairs: set[tuple[str, str]] = set()
         self._structure_candle_cache: dict[tuple[str, str], tuple[Any, float, float, float]] = {}
         self._structure_counts_cache: dict[tuple[str, str], dict[str, int]] = {}
+        self._discovered_universe_symbols: list[str] = []
+        self._discovered_universe_at: Optional[datetime] = None
 
     def _compute_adaptive_counts(
         self, symbols: list[str], now_utc: datetime
@@ -145,6 +147,38 @@ class MarketDataScheduler:
         tier1 = {s.upper() for s in self.asset_universe}
         return [s for s in self.quant_universe if s and s.upper() not in tier1]
 
+    async def _resolve_active_sync_symbols(self, now_utc: datetime) -> list[str]:
+        """Expand active sync symbols with MT5 broker-wide liquid discovery when enabled."""
+        trading_cfg = self.settings.get("trading", {}) if isinstance(self.settings, dict) else {}
+        scanner_cfg = trading_cfg.get("scanner", {}) if isinstance(trading_cfg, dict) else {}
+        if not isinstance(scanner_cfg, dict) or scanner_cfg.get("universe_mode") != "mt5_liquid":
+            return list(self.asset_universe)
+
+        if self._discovered_universe_symbols and self._discovered_universe_at is not None:
+            age_sec = (now_utc - self._discovered_universe_at).total_seconds()
+            if 0.0 <= age_sec < 21600.0:
+                return list(self._discovered_universe_symbols)
+
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
+
+        gateway = resolve_port("broker_gateway_port", BrokerGatewayPort)
+        discovered = await gateway.discover_broker_universe(
+            self._mt5,
+            include_equities=bool(scanner_cfg.get("include_equities", False)),
+            base_watchlist=self.asset_universe,
+        )
+        merged: list[str] = []
+        seen: set[str] = set()
+        for sym in list(self.asset_universe) + [str(d["symbol"]) for d in discovered]:
+            clean = sym.strip()
+            if clean and clean.upper() not in seen:
+                seen.add(clean.upper())
+                merged.append(clean)
+        self._discovered_universe_symbols = merged
+        self._discovered_universe_at = now_utc
+        return list(merged)
+
     @staticmethod
     def _quant_d1_sync_slot(now_utc: datetime) -> Optional[tuple[str, str]]:
         """Determine NYSE D1 ingestion window ('open' post-09:30 ET, 'close' post-16:00 ET) or None."""
@@ -191,9 +225,10 @@ class MarketDataScheduler:
             )
 
             # Tentukan simbol target (jika weekend, prioritaskan aset crypto 24/7)
-            target_symbols = self.asset_universe
+            active_universe = await self._resolve_active_sync_symbols(now_utc)
+            target_symbols = active_universe
             if forex_closed:
-                crypto_symbols = [s for s in self.asset_universe if is_crypto_symbol(s)]
+                crypto_symbols = [s for s in active_universe if is_crypto_symbol(s)]
                 if crypto_symbols or should_sync_tier2:
                     target_symbols = crypto_symbols
                     if crypto_symbols:

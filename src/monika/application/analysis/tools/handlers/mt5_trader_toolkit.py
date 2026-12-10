@@ -407,20 +407,84 @@ async def handle_evaluate_prop_firm_readiness(
 async def handle_scan_watchlist_setups(
     args: dict[str, object], session: object = None, **kwargs: object
 ) -> dict[str, object]:
-    """Scan watchlist symbols for HTF alignment, LTF trigger, ATR R:R, spread survival, and news filter."""
+    """Scan watchlist or broker-wide liquid universe across H4/H1 multi-TF setups & legacy LTF triggers."""
     _ = kwargs
     raw_syms = args.get("symbols")
-    if not isinstance(raw_syms, list) or not raw_syms:
+    if isinstance(raw_syms, list) and not raw_syms:
         return {"status": "error", "message": "Parameter 'symbols' wajib berupa list non-kosong."}
 
+    universe_mode = str(args.get("universe_mode") or ("watchlist_only" if raw_syms is not None else "mt5_liquid"))
+    profile = str(args.get("profile") or "dual_tf_core")
     min_rr = max(0.5, _f(args.get("min_rr"), 1.5))
-    top_n = max(1, _i(args.get("top_n"), 5))
+    top_n = max(1, _i(args.get("top_n"), 8))
     raw_blackout = args.get("news_blackout_symbols")
     blackout = (
         {str(s).strip().upper() for s in raw_blackout if str(s).strip()} if isinstance(raw_blackout, list) else set()
     )
     raw_mdata = args.get("market_data")
     market_data: dict[str, object] = raw_mdata if isinstance(raw_mdata, dict) else {}
+
+    if not market_data and (raw_syms is None or universe_mode == "mt5_liquid") and session is not None:
+        from monika.application.analysis.scanner.multitf_opportunity_scanner import load_and_scan_from_store
+        from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
+
+        from collections.abc import Mapping, Sequence
+        from typing import Any
+
+        universe_input: Sequence[str | Mapping[str, Any]] = (
+            [str(s) for s in raw_syms] if isinstance(raw_syms, list) else []
+        )
+        if not universe_input:
+            from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
+            from monika.domain.ports.tool_market_runtime_port import ToolMarketRuntimePort
+
+            broker_cli = None
+            try:
+                broker_cli = resolve_port("tool_market_runtime_port", ToolMarketRuntimePort).get_broker_client()
+            except Exception as cli_err:
+                universe_input = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD", "XAGUSD", "US500", "BTCUSD"]
+                _ = cli_err
+            if broker_cli is not None:
+                try:
+                    gateway = resolve_port("broker_gateway_port", BrokerGatewayPort)
+                    universe_input = await gateway.discover_broker_universe(
+                        broker_cli,
+                        base_watchlist=[
+                            "EURUSD",
+                            "GBPUSD",
+                            "USDJPY",
+                            "AUDUSD",
+                            "XAUUSD",
+                            "XAGUSD",
+                            "US500",
+                            "BTCUSD",
+                        ],
+                    )
+                except Exception as disc_err:
+                    _ = disc_err
+            if not universe_input:
+                universe_input = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAUUSD", "XAGUSD", "US500", "BTCUSD"]
+        store = resolve_port("tool_market_store", ToolMarketStorePort)
+        scan_res = await load_and_scan_from_store(
+            store,
+            tx=session,
+            universe=universe_input,
+            profile=profile,
+            blackout_symbols=blackout,
+            max_triage_cards=top_n,
+        )
+        return {
+            "status": "success",
+            "universe_mode": universe_mode,
+            "profile": profile,
+            "scanned": scan_res["scanned_count"],
+            "setups": scan_res["candidates"][:top_n],
+            "skipped": scan_res["rejected"],
+        }
+
+    if not isinstance(raw_syms, list):
+        return {"status": "error", "message": "Parameter 'symbols' wajib berupa list non-kosong."}
+
     port = get_backtest_data_port(session) if not market_data else None
 
     setups: list[dict[str, object]] = []

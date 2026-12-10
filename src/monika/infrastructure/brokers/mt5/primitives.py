@@ -237,6 +237,41 @@ def _get_symbol_info(symbol: str) -> Any:
     return mt5.symbol_info(resolved)
 
 
+def _get_all_tradable_symbols() -> list[dict[str, Any]]:
+    import MetaTrader5 as _mt5
+
+    mt5: Any = _mt5
+    raw = mt5.symbols_get()
+    if not raw:
+        return []
+    disabled_mode = getattr(mt5, "SYMBOL_TRADE_MODE_DISABLED", 0)
+    out: list[dict[str, Any]] = []
+    for item in raw:
+        name = str(getattr(item, "name", "") or "").strip()
+        if not name:
+            continue
+        trade_mode = getattr(item, "trade_mode", 4)
+        if trade_mode == disabled_mode:
+            continue
+        out.append(
+            {
+                "name": name,
+                "path": str(getattr(item, "path", "") or ""),
+                "digits": int(getattr(item, "digits", 5) or 5),
+                "point": float(getattr(item, "point", 0.00001) or 0.00001),
+                "spread": int(getattr(item, "spread", 0) or 0),
+                "trade_contract_size": float(getattr(item, "trade_contract_size", 100000.0) or 100000.0),
+                "volume_min": float(getattr(item, "volume_min", 0.01) or 0.01),
+                "volume_step": float(getattr(item, "volume_step", 0.01) or 0.01),
+                "currency_base": str(getattr(item, "currency_base", "") or ""),
+                "currency_profit": str(getattr(item, "currency_profit", "") or ""),
+                "trade_mode": int(trade_mode) if isinstance(trade_mode, int) else 4,
+                "visible": bool(getattr(item, "visible", True)),
+            }
+        )
+    return out
+
+
 def _tf_period_seconds(mt5: Any, tf: int) -> int:
     """Return timeframe duration in seconds for staleness comparison against live tick."""
     period_map = {

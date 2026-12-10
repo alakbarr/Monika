@@ -52,6 +52,7 @@ from .primitives import (
     _copy_ticks_range,
     _fetch_ticks_sync_worker,
     _get_account_info,
+    _get_all_tradable_symbols,
     _get_last_tick,
     _get_symbol_info,
     _get_terminal_info,
@@ -157,6 +158,13 @@ class MT5MarketDataComponent(MT5ClientBase):
             "stops_level": getattr(info, "trade_stops_level", 0),
             "trade_stops_level": getattr(info, "trade_stops_level", 0),
         }
+
+    async def get_all_tradable_symbols(self) -> list[dict[str, Any]]:
+        """Discover all active tradable MT5 symbols from broker catalog."""
+        if not await self.ensure_connected():
+            return []
+        rows = await self._run(_get_all_tradable_symbols, priority=PRIORITY_STANDARD)
+        return list(rows) if rows else []
 
     async def get_spread(self, symbol: str) -> dict[str, Any]:
         """Ambil snapshot spread terkini untuk simbol yang diberikan."""
