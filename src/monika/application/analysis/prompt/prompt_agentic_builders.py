@@ -325,8 +325,8 @@ When you complete Phase 5 and call `submit_asset_analysis`, provide your evidenc
         symbol="the target asset",
         SYMBOL="the target asset",
         cot_code="the asset COT code",
-        effective_threshold=str(eff_thresh),
-        min_rr_ratio=f"{min_rr:.2f}",
+        effective_threshold=str(DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE),
+        min_rr_ratio=f"{DEFAULT_MIN_RR_RATIO:.2f}",
         tool_order_guidance=tool_guidance,
         sandwich_bottom_anchor=bottom_anchor,
     )

@@ -129,6 +129,7 @@ export const INTERNAL_EXCLUDED_PATHS: ReadonlySet<string> = new Set([
   'trading.previous_strategy_profile',
   'trading.symbols',
   'trading.risk.daily_drawdown_limit',
+  'trading.risk.strategy_min_rr_overrides',
   'trading.risk.max_risk_per_trade_pct',
   'trading.risk.max_risk_per_trade_percent',
   'trading.risk.risk_per_trade_pct',

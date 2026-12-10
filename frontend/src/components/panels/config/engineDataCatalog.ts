@@ -38,6 +38,7 @@ export const ENGINE_DATA_SECTIONS: SettingsSectionDef[] = [
           { id: 'analysis.zoma_visual_auditor.flag_threshold', path: ['analysis', 'zoma_visual_auditor', 'flag_threshold'], label: 'ZOMA Defect Flag Threshold', description: 'Visual probability flagging pierced SL or blocked TP geometry.', kind: 'number', defaultVal: 0.55, min: 0, max: 1, step: 0.05 },
           { id: 'analysis.zoma_visual_auditor.down_weight_multiplier', path: ['analysis', 'zoma_visual_auditor', 'down_weight_multiplier'], label: 'ZOMA Down-Weight Multiplier', description: 'Risk multiplier applied when advisory ZOMA flags visual defect.', kind: 'number', defaultVal: 0.4, min: 0.05, max: 1, step: 0.05 },
           { id: 'analysis.zoma_visual_auditor.visual_conviction_sizing_mode', path: ['analysis', 'zoma_visual_auditor', 'visual_conviction_sizing_mode'], label: 'Visual Conviction Sizing Mode', description: 'Control whether Track 2 multimodal vision logs shadow telemetry only or adjusts sizing.', kind: 'select', defaultVal: 'shadow_telemetry', options: [{ value: 'shadow_telemetry', label: 'Shadow Telemetry' }, { value: 'soft_sizing', label: 'Soft Sizing' }] },
+          { id: 'analysis.zoma_visual_auditor.max_calls_per_minute', path: ['analysis', 'zoma_visual_auditor', 'max_calls_per_minute'], label: 'ZOMA Max Calls Per Minute', description: 'Optional token-bucket calls-per-minute ceiling for multimodal chart audits.', kind: 'nullable_number', defaultVal: null, min: 1, max: 1000, step: 1 },
         ],
       },
       {

@@ -4100,6 +4100,7 @@ Monika/
 │   │   │   │   ├── test_paper_trade_detection_method_fix.py
 │   │   │   │   ├── test_partial_fill_and_slippage.py
 │   │   │   │   ├── test_per_asset_stage.py
+│   │   │   │   ├── test_phase6_scoped_learning.py
 │   │   │   │   ├── test_point_in_time_full_mode.py
 │   │   │   │   ├── test_position_exit_columns_migration.py
 │   │   │   │   ├── test_postgres_savepoint_isolation.py
@@ -4625,4 +4626,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 467 | **Total Tracked Files**: 4127
+**Total Tracked Directories**: 467 | **Total Tracked Files**: 4128

@@ -62,7 +62,7 @@ trading:
     auto_close_friday_positions: false
   risk:
     max_risk_amount_usd: null
-    max_weekly_drawdown_percent: 10.0
+    max_weekly_drawdown_percent: 15.0
     daily_rollover_utc_hour: 21
     strategy_min_sample_size: 50
     min_verifiable_confluence: 4
@@ -97,8 +97,8 @@ trading:
     ai_risk_multiplier: 1.0
     metals_risk_multiplier: 1.15
     min_rr_ratio: 1.5
-    max_daily_drawdown_percent: 5.0
-    daily_drawdown_limit: 5.0
+    max_daily_drawdown_percent: 4.0
+    daily_drawdown_limit: 4.0
     max_concurrent_positions: 20
     us_equity_max_concurrent: 14
     index_ibs_max_concurrent: 3
