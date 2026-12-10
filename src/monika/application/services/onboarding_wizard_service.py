@@ -435,7 +435,7 @@ class OnboardingWizardService:
         force_compile: bool = False,
         auto_restart: bool = True,
         allow_restart_with_open_positions: bool = False,
-        mt5_path: Optional[str] = None,
+        terminal_path: Optional[str] = None,
         common_files_dir: Optional[str] = None,
     ) -> dict[str, Any]:
         """Compile AIAgent_EA.mq5 if needed, sync to MT5 terminals, and safely restart if updated."""
@@ -445,7 +445,7 @@ class OnboardingWizardService:
             force_compile=force_compile,
             auto_restart=auto_restart,
             allow_restart_with_open_positions=allow_restart_with_open_positions,
-            mt5_path=mt5_path,
+            terminal_path=terminal_path,
             common_files_dir=Path(common_files_dir) if common_files_dir else None,
         )
         comp = res.compile_result

@@ -246,7 +246,7 @@ class EaInstallerAdapter:
         *,
         source_path: Optional[Path] = None,
         force: bool = False,
-        mt5_path: Optional[str] = None,
+        terminal_path: Optional[str] = None,
         stamp_path: Optional[Path] = None,
         search_root: Optional[Path] = None,
     ) -> EaCompileResultDTO:
@@ -257,7 +257,7 @@ class EaInstallerAdapter:
         return compile_mql5_source(
             source_path=source_path,
             force=force,
-            mt5_path=mt5_path,
+            mt5_path=terminal_path,
             install_dirs=install_dirs,
             stamp_path=stamp_path,
         )
@@ -274,19 +274,15 @@ class EaInstallerAdapter:
         auto_restart: bool = True,
         allow_restart_with_open_positions: bool = False,
         magic_number: Optional[int] = None,
-        mt5_path: Optional[str] = None,
-        mt5_account: Optional[int] = None,
-        mt5_password: Optional[str] = None,
-        mt5_server: Optional[str] = None,
+        terminal_path: Optional[str] = None,
     ) -> EaSyncResultDTO:
         """Compile if needed, atomically sync EA binaries/sources, and safely restart MT5 terminals."""
-        _ = (mt5_account, mt5_password, mt5_server)
         compile_res: Optional[EaCompileResultDTO] = None
         if compile_if_needed:
             compile_res = self.compile_ea_if_needed(
                 source_path=source_path,
                 force=force_compile,
-                mt5_path=mt5_path,
+                terminal_path=terminal_path,
                 search_root=search_root,
             )
             if not compile_res.compiled and not compile_res.skipped_up_to_date:

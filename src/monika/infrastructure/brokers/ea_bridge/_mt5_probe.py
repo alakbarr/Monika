@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sys
 from typing import Any, Optional
 
 from monika.core.paths import load_monika_dotenv
+
+logger = logging.getLogger("TradingAgent.Broker.Mt5Probe")
 
 
 def _resolve_credentials() -> tuple[int, str, str]:
@@ -89,8 +92,8 @@ def probe_terminal_state(
         if initialized:
             try:
                 mt5_mod.shutdown()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Ignoring MT5 shutdown cleanup error: %s", exc)
 
 
 def main(argv: Optional[list[str]] = None) -> int:

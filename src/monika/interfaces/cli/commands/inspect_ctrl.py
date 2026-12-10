@@ -407,7 +407,7 @@ async def _run_single_ea_sync(args: Any) -> tuple[int, Dict[str, Any]]:
         force_compile=force_compile,
         auto_restart=auto_restart,
         allow_restart_with_open_positions=force_restart,
-        mt5_path=mt5_path,
+        terminal_path=mt5_path,
         common_files_dir=common_dir,
     )
     comp = out.get("compile_result")

@@ -153,7 +153,7 @@ async def handle_compile_mql5_ea(
             compile_if_needed=True,
             force_compile=bool(args.get("force", True)),
             auto_restart=bool(args.get("auto_restart", False)),
-            mt5_path=mt5_path,
+            terminal_path=mt5_path,
             common_files_dir=Path(common_raw) if common_raw else None,
         )
         comp = sync_res.compile_result

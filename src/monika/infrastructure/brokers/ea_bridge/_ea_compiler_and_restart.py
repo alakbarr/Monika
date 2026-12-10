@@ -127,8 +127,8 @@ def _read_compile_stamp(stamp_path: Path) -> dict[str, str]:
         loaded = json.loads(stamp_path.read_text(encoding="utf-8"))
         if isinstance(loaded, dict):
             return {str(k): str(v) for k, v in loaded.items() if isinstance(k, str)}
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Ignoring invalid EA compile stamp at %s: %s", stamp_path, exc)
     return {}
 
 

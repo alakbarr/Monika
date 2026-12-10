@@ -146,7 +146,7 @@ class BrokerEaInstallerPort(Protocol):
         *,
         source_path: Optional[Path] = None,
         force: bool = False,
-        mt5_path: Optional[str] = None,
+        terminal_path: Optional[str] = None,
         stamp_path: Optional[Path] = None,
     ) -> EaCompileResultDTO:
         """Compile `.mq5` -> `.ex5` with fail-closed log verification when outdated or forced."""
@@ -164,10 +164,7 @@ class BrokerEaInstallerPort(Protocol):
         auto_restart: bool = True,
         allow_restart_with_open_positions: bool = False,
         magic_number: Optional[int] = None,
-        mt5_path: Optional[str] = None,
-        mt5_account: Optional[int] = None,
-        mt5_password: Optional[str] = None,
-        mt5_server: Optional[str] = None,
+        terminal_path: Optional[str] = None,
     ) -> EaSyncResultDTO:
         """Compile if needed, atomically sync EA files to terminals, and safely restart if updated."""
         ...

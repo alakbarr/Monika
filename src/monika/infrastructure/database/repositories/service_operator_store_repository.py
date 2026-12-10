@@ -245,7 +245,7 @@ class SqlAlchemyServiceOperatorStoreRepository:
                 sync_res = await asyncio.to_thread(
                     EaInstallerAdapter().sync_and_deploy_ea,
                     auto_restart=auto_restart,
-                    mt5_path=mt5_path or None,
+                    terminal_path=mt5_path or None,
                     common_files_dir=Path(common_raw) if common_raw else None,
                 )
                 if sync_res.any_updated or sync_res.any_restarted:
