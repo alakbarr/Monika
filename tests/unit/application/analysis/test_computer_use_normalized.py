@@ -10,6 +10,7 @@ Unit tests for Computer Use Agent (CUA) enhancements (Phase 4):
 - Safeguards and boundary validation
 """
 
+import ctypes
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -78,6 +79,7 @@ async def test_handle_computer_use_mouse_move_mocked():
             "monika.domain.risk.approval_hub.ApprovalHub.await_decision",
             new=AsyncMock(return_value=(True, "test-approved")),
         ),
+        patch.object(ctypes, "windll", None, create=True),
     ):
         params = ComputerUseInput(
             action="mouse_move",
@@ -102,6 +104,7 @@ async def test_handle_computer_use_key_press_and_type_mocked():
             "monika.domain.risk.approval_hub.ApprovalHub.await_decision",
             new=AsyncMock(return_value=(True, "test-approved")),
         ),
+        patch.object(ctypes, "windll", None, create=True),
     ):
         # Hotkey press
         p_key = ComputerUseInput(action="key_press", key="ctrl+s")

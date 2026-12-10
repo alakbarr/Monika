@@ -759,6 +759,7 @@ async def test_computer_use_tool_full(tmp_path, monkeypatch):
         patch("monika.domain.risk.approval_hub.ApprovalHub.get_instance", return_value=fake_hub),
         monkeypatch.context() as mp,
     ):
+        mp.setattr(ctypes, "windll", None, raising=False)
         mp.setattr(computer_use_tool, "_get_virtual_screen_bounds", lambda w, h: (0, 0, 1920, 1080))
         with patch.object(
             computer_use_tool, "find_and_focus_window", side_effect=PermissionError("CUA_ELEVATED_TARGET_DENIED")
