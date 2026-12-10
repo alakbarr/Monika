@@ -49,7 +49,7 @@ class InfrastructureDiagnosticsRuntimeAdapter(DiagnosticsRuntimePort):
             return TerminalSdkProbeResult(
                 native_available=False,
                 rpc_bridge_available=False,
-                error=str(exc),
+                error=str(exc) or type(exc).__name__,
             )
 
     def inspect_cli_auth_providers(self) -> AuthCliDiagnosticsSnapshot:
@@ -150,14 +150,14 @@ class InfrastructureDiagnosticsRuntimeAdapter(DiagnosticsRuntimePort):
             return DatabaseDiagnosticsResult(
                 connected=False,
                 backend_label=db_type_label,
-                error=str(exc)[:150],
+                error=(str(exc) or type(exc).__name__)[:150],
             )
 
     async def check_price_ohlcv_integrity(self) -> PriceIntegrityDiagnosticsResult:
         from monika.infrastructure.database.db import get_session
 
         try:
-            async with asyncio.timeout(5.0):
+            async with asyncio.timeout(15.0):
                 async with get_session() as session:
                     bind = session.get_bind()
                     dialect = getattr(getattr(bind, "dialect", None), "name", "postgresql")
@@ -207,7 +207,7 @@ class InfrastructureDiagnosticsRuntimeAdapter(DiagnosticsRuntimePort):
             return PriceIntegrityDiagnosticsResult(
                 table_exists=False,
                 canonical_column_exists=False,
-                error=str(exc),
+                error=str(exc) or type(exc).__name__,
             )
 
     async def count_delivery_dead_letters(self) -> int:

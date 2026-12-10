@@ -568,13 +568,14 @@ class SystemDoctor:
 
         run_extended_offline_probes(self, settings)
         if self.live_probes:
+            await self.check_database_migrations()
             await asyncio.gather(
-                self.check_database_migrations(),
                 self.check_delivery_dead_letters(),
                 self.check_price_data_integrity(),
-                self.check_startup_checker_suite(settings),
                 return_exceptions=True,
             )
+            # Run StartupChecker separately so synchronous AST/MT5 probes do not starve DB timeouts
+            await self.check_startup_checker_suite(settings)
         return self.diagnostics
 
 

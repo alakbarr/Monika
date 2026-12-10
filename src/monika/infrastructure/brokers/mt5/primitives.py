@@ -59,8 +59,17 @@ def _connect(path: str, account: int, password: str, server: str, expected_trade
         logger.debug(f"Path '{path}' not found on host filesystem; connecting to running MT5 terminal instance.")
 
     if not mt5.initialize(**init_kwargs):
-        logger.error(f"MT5 initialize failed: {mt5.last_error()}")
-        return False
+        init_err = mt5.last_error()
+        err_code = init_err[0] if isinstance(init_err, tuple) and init_err else None
+        if err_code == -6 and account > 0 and password and server:
+            # Terminal left on unauthorized/stale session (-6): initialize directly with credentials
+            auth_kwargs = {**init_kwargs, "login": account, "password": password, "server": server}
+            if not mt5.initialize(**auth_kwargs):
+                logger.error(f"MT5 initialize failed: {mt5.last_error()}")
+                return False
+        else:
+            logger.error(f"MT5 initialize failed: {init_err}")
+            return False
     if not mt5.login(account, password=password, server=server):
         logger.error(f"MT5 login failed: {mt5.last_error()}")
         mt5.shutdown()
