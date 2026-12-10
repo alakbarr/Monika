@@ -3763,6 +3763,7 @@ Monika/
 │   │   │   │   ├── test_modular_config.py
 │   │   │   │   ├── test_operator_commands_ssot.py
 │   │   │   │   ├── test_p2a_config_and_model_guard.py
+│   │   │   │   ├── test_phase5_penta_profile_and_migration.py
 │   │   │   │   ├── test_role_wall_clock_and_budgets.py
 │   │   │   │   ├── test_settings.py
 │   │   │   │   ├── test_settings_llm.py
@@ -4624,4 +4625,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 467 | **Total Tracked Files**: 4126
+**Total Tracked Directories**: 467 | **Total Tracked Files**: 4127

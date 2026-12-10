@@ -462,13 +462,13 @@ async def materialize_and_route(
         _esr.attach_quant_scorecard(analysis, scorecard)
         if isinstance(getattr(leg, "meta", None), dict) and leg.meta.get("cognitive_audit"):
             try:
-                cur_ind = json.loads(getattr(analysis, "indicators_summary", None) or "{}")
-                if not isinstance(cur_ind, dict):
-                    cur_ind = {}
+                cur_spec = json.loads(getattr(analysis, "specialist_biases_json", None) or "{}")
+                if not isinstance(cur_spec, dict):
+                    cur_spec = {}
             except Exception:
-                cur_ind = {}
-            cur_ind["cognitive_audit"] = leg.meta["cognitive_audit"]
-            analysis.indicators_summary = json.dumps(cur_ind, default=str)
+                cur_spec = {}
+            cur_spec["cognitive_audit"] = leg.meta["cognitive_audit"]
+            analysis.specialist_biases_json = json.dumps(cur_spec, default=str)
         session.add(analysis)
 
         try:

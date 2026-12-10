@@ -64,6 +64,71 @@ def _to_bar_snapshot(bar: Any) -> BarSnapshot:
     )
 
 
+_CLASSIC_DECISION_SOURCES: frozenset[str] = frozenset(
+    {"", "llm", "llm_debate", "llm_consensus", "ai_confluence", "classic_confluence"}
+)
+_CLASSIC_STRATEGY_IDS: frozenset[str] = frozenset({"", "ai_confluence", "classic_confluence"})
+
+
+def _is_classic_confluence_analysis(analysis: AssetAnalysis) -> bool:
+    """Return True only when an analysis comes from classic AI confluence (not S1-S5 quant/edge sleeves)."""
+    decision_src = str(getattr(analysis, "decision_source", None) or "").strip().lower()
+    strategy_id = str(getattr(analysis, "source_strategy_id", None) or "").strip().lower()
+    return decision_src in _CLASSIC_DECISION_SOURCES and strategy_id in _CLASSIC_STRATEGY_IDS
+
+
+def _parse_json_dict(raw: Optional[str]) -> Optional[dict[str, Any]]:
+    """Parse raw JSON string into a dict if valid and object-shaped, else None."""
+    if not raw or not raw.strip():
+        return None
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return None
+    return dict(parsed) if isinstance(parsed, dict) else None
+
+
+def _merge_json_attribution(raw: Optional[str], prior_key: str, attribution: dict[str, Any]) -> str:
+    """Safely merge outcome attribution into an existing text/JSON metadata column without DDL."""
+    parsed = _parse_json_dict(raw)
+    payload: dict[str, Any]
+    if parsed is not None:
+        payload = parsed
+    elif raw and raw.strip():
+        payload = {prior_key: raw}
+    else:
+        payload = {}
+    payload["outcome_attribution"] = attribution
+    return json.dumps(payload, default=str)
+
+
+def _extract_outcome_attribution(
+    analysis: AssetAnalysis,
+    *,
+    symbol: str,
+    exit_reason: Optional[str],
+    pnl_pct: Optional[float],
+) -> dict[str, Any]:
+    """Extract sleeve, macro regime, and cognitive telemetry attribution from persisted ORM columns."""
+    spec_dict = _parse_json_dict(getattr(analysis, "specialist_biases_json", None)) or {}
+    cf_dict = _parse_json_dict(getattr(analysis, "confluence_factors_json", None)) or {}
+    cog_raw = spec_dict.get("cognitive_audit")
+    cog = cog_raw if isinstance(cog_raw, dict) else {}
+    qsc_raw = cf_dict.get("quant_scorecard")
+    qsc = qsc_raw if isinstance(qsc_raw, dict) else {}
+    macro_regime = getattr(analysis, "market_regime_at_analysis", None) or qsc.get("regime")
+    return {
+        "symbol": symbol,
+        "source_strategy_id": getattr(analysis, "source_strategy_id", None),
+        "decision_source": getattr(analysis, "decision_source", None),
+        "macro_regime": macro_regime,
+        "cognitive_track": cog.get("track"),
+        "visual_conviction_tier": cog.get("conviction_tier"),
+        "exit_reason": exit_reason,
+        "pnl_pct": pnl_pct,
+    }
+
+
 class SqlAlchemyPaperTrackerRepository(PaperTrackerStorePort):
     """Concrete SQLAlchemy persistence store for PaperTracker."""
 
@@ -340,7 +405,30 @@ class SqlAlchemyPaperTrackerRepository(PaperTrackerStorePort):
         analysis = (
             await session.execute(select(AssetAnalysis).where(AssetAnalysis.id == analysis_id))
         ).scalar_one_or_none()
-        if not analysis or not analysis.confluence_factors_json:
+        if not analysis:
+            return
+        attribution = _extract_outcome_attribution(
+            analysis,
+            symbol=symbol,
+            exit_reason=exit_reason,
+            pnl_pct=pnl_pct,
+        )
+        analysis.execution_notes = _merge_json_attribution(
+            getattr(analysis, "execution_notes", None),
+            "prior_notes",
+            attribution,
+        )
+        if paper_trade_id is not None:
+            trade_rec = (
+                await session.execute(select(PaperTradeRecord).where(PaperTradeRecord.id == paper_trade_id))
+            ).scalar_one_or_none()
+            if trade_rec is not None:
+                trade_rec.trailing_override_json = _merge_json_attribution(
+                    getattr(trade_rec, "trailing_override_json", None),
+                    "prior_trailing_override",
+                    attribution,
+                )
+        if not _is_classic_confluence_analysis(analysis) or not analysis.confluence_factors_json:
             return
         factors_raw = json.loads(analysis.confluence_factors_json)
         if isinstance(factors_raw, list):
