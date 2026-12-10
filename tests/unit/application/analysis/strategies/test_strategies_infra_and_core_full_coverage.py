@@ -214,8 +214,10 @@ async def test_strategies_init_loading_and_base_strategy(db_session, monkeypatch
     monkeypatch.setattr("monika.domain.ports.analysis_repository.get_analysis_data_port", lambda *_a: None)
     hit_cache_exact = SimpleNamespace(info={"candle_cache": {("EURUSD", "H1", None, True): _make_candles(3)}})
     assert len(await strat.get_historical_candles(hit_cache_exact, "EURUSD", "H1", 2)) == 2
+    assert len(await strat.get_historical_candles(hit_cache_exact, "EURUSD", "H1", 5)) == 0
     hit_cache_sym = SimpleNamespace(info={"candle_cache": {("EURUSD", "H1"): _make_candles(3)}})
     assert len(await strat.get_historical_candles(hit_cache_sym, "EURUSD", "H1", 2)) == 2
+    assert len(await strat.get_historical_candles(hit_cache_sym, "EURUSD", "H1", 5)) == 0
     sess_cache = SimpleNamespace(
         info={
             "candle_cache": {
