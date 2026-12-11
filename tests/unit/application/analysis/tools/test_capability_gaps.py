@@ -289,7 +289,9 @@ def test_chat_tool_router_routing():
         ("sentimen twitter gold hari ini", "search_social_sentiment"),
     ]
 
-    baseline_required = {"search_tools", "get_market_quote", "get_system_health", "get_account_info", "web_search"}
+    from monika.application.agent.chat_tool_policy import ChatToolPolicy
+
+    baseline_required = set(ChatToolPolicy.DOMAIN_BASELINES["trading"])
 
     for query, expected_tool in test_queries:
         tools = router.route_tools_for_query(query)
