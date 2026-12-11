@@ -3,11 +3,12 @@ import json
 import logging
 from typing import Any, Dict, Union
 
-from monika.application.analysis.tools.tool_executor import ToolExecutor
 from monika.application.analysis.prefetch.council_macro_context import (
     COUNCIL_PILLAR_REPRESENTATIVES,
     build_council_macro_and_timesfm_context,
+    enrich_stage1_terminal_causal,
 )
+from monika.application.analysis.tools.tool_executor import ToolExecutor
 from monika.core.config.strategy_profiles import is_macro_regime_council_mode
 from monika.domain.ports.analysis_repository import get_analysis_data_port
 from monika.domain.ports.macro_data_port import get_macro_data_port
@@ -276,13 +277,25 @@ class Stage1DataBundler:
             price = await get_brent_crude_price()
             return {"brent_price": price, "is_available": price is not None}
 
-        tasks["crypto_l2_depth"] = _fetch_crypto_depth()
+        external_coros = {
+            "crypto_l2_depth": _fetch_crypto_depth(),
+            "gold_physical_radar": _fetch_gold_radar(),
+            "brent_crude": _fetch_brent_crude(),
+        }
         tasks["sovereign_yield_spreads"] = _fetch_sovereign_spreads()
-        tasks["gold_physical_radar"] = _fetch_gold_radar()
-        tasks["brent_crude"] = _fetch_brent_crude()
 
-        # Execute tasks sequentially to prevent Any concurrency issues
-        bundled_data = {}
+        # DB-backed executor tasks share a single AsyncSession so run safely in sequence;
+        # zero-session HTTP network feeds execute concurrently via asyncio.gather.
+        bundled_data: Dict[str, Any] = {}
+        ext_keys = list(external_coros.keys())
+        ext_results = await asyncio.gather(*(external_coros[k] for k in ext_keys), return_exceptions=True)
+        for key, res in zip(ext_keys, ext_results):
+            if isinstance(res, BaseException):
+                logger.error(f"Concurrent prefetch error for {key}: {res}")
+                bundled_data[key] = {"error": str(res)}
+            else:
+                bundled_data[key] = res
+
         for key, coro in tasks.items():
             try:
                 bundled_data[key] = await coro
@@ -481,11 +494,7 @@ class Stage1DataBundler:
                 else:
                     real_10y = None
 
-                gold_bias = (
-                    "BEARISH_HEADWIND"
-                    if real_10y is not None and real_10y > 2.0
-                    else ("BULLISH_TAILWIND" if real_10y is not None and real_10y < 1.0 else "NEUTRAL_RANGE")
-                )
+                gold_bias = "DYNAMIC_DECOUPLING_WATCH"
                 bundled_data["real_yield_context"] = {
                     "nominal_us10y_pct": nom_10y,
                     "estimated_breakeven_inflation_pct": est_breakeven,
@@ -493,7 +502,8 @@ class Stage1DataBundler:
                     "is_breakeven_fallback": is_breakeven_fallback,
                     "gold_macro_bias": gold_bias,
                     "interpretation": (
-                        f"Real 10Y Yield at {real_10y}%. Real yields > 2.0% create strong headwind for Gold (XAUUSD); < 1.0% provides fuel for Gold breakout."
+                        f"Real 10Y Yield at {real_10y}%. Rising real yields tighten opportunity cost for Gold ONLY "
+                        "when safe-haven sovereign-stress decoupling and central-bank demand are inactive; verify corr_real10y."
                         if real_10y is not None
                         else "Real 10Y Yield data currently unavailable."
                     ),
@@ -615,6 +625,10 @@ class Stage1DataBundler:
 
         logger.info(f"Prefetch complete ({len(satisfied_tools)} tools satisfied). Compressing output for LLM context.")
         terminal_dashboard = self._synthesize_tier1_terminal(bundled_data)
+        if "_causal_yield_curve" in terminal_dashboard:
+            bundled_data["yield_curve_regime_causal"] = terminal_dashboard.pop("_causal_yield_curve")
+        if "_causal_dxy_regime" in terminal_dashboard:
+            bundled_data["dxy_regime"] = terminal_dashboard.pop("_causal_dxy_regime")
         bundled_data = {"_tier1_executive_macro_terminal": terminal_dashboard, **bundled_data}
         compressed_json = self._compress_json(bundled_data)
         return compressed_json, satisfied_tools, bundled_data
@@ -623,22 +637,8 @@ class Stage1DataBundler:
         """Synthesizes high-saliency Tier 1 Executive Macro Terminal Dashboard."""
         terminal: Dict[str, Any] = {}
 
-        # 1. Treasuries & Yield Curve
-        y_info = data.get("treasury_yields", {})
-        y_dict = y_info.get("yields_by_tenor", {}) if isinstance(y_info, dict) else {}
-        us02y = y_dict.get("2Y", [{}])[0].get("yield_pct") if "2Y" in y_dict and y_dict["2Y"] else None
-        us10y = y_dict.get("10Y", [{}])[0].get("yield_pct") if "10Y" in y_dict and y_dict["10Y"] else None
-        us30y = y_dict.get("30Y", [{}])[0].get("yield_pct") if "30Y" in y_dict and y_dict["30Y"] else None
-
-        spread_str = "N/A"
-        if us10y is not None and us02y is not None:
-            spread_bps = round((float(us10y) - float(us02y)) * 100, 1)
-            slope_regime = "Bull/Bear Steepener" if spread_bps > 0 else "Inverted/Flattener"
-            spread_str = f"{spread_bps:+.1f} bps ({slope_regime})"
-
-        terminal["treasury_curve_2s10s"] = (
-            f"2Y={us02y or 'N/A'}% | 10Y={us10y or 'N/A'}% | 30Y={us30y or 'N/A'}% | Spread={spread_str}"
-        )
+        # 1. Causal 4-quadrant curve regime & DXY polarity metrics (SSoT helper)
+        enrich_stage1_terminal_causal(data, terminal)
 
         ry_ctx = data.get("real_yield_context", {})
         if isinstance(ry_ctx, dict) and ry_ctx.get("real_us10y_yield_pct") is not None:
@@ -646,7 +646,7 @@ class Stage1DataBundler:
                 f"10Y TIPS Real Yield={ry_ctx.get('real_us10y_yield_pct')}% | Breakeven={ry_ctx.get('estimated_breakeven_inflation_pct', 'N/A')}%"
             )
 
-        # 2. DXY & VIX
+        # 2. DXY & VIX spot levels
         dxy_data = data.get("dxy", {})
         dxy_val = (
             dxy_data.get("latest", {}).get("close") or dxy_data.get("value") if isinstance(dxy_data, dict) else None

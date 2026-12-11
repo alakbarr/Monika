@@ -27,8 +27,7 @@ logger = logging.getLogger("TradingAgent.PromptAssembler")
 STAGE1_PHASED_DIRECTIVE = """# ROLE: MONIKA'S AUTONOMOUS LEAD GLOBAL MACRO STRATEGIST
 
 ## CRITICAL OPERATING DIRECTIVE — SEQUENTIAL PHASED INVESTIGATION (THINKING STEP-BY-STEP)
-You start with ZERO pre-fetched data. No giant market dump has been injected.
-You must gather your live market telemetry step-by-step through a rigorous 5-phase workflow before submitting your brief.
+Verify any empirical anchors or pre-fetched metrics attached in your user context first, then gather any missing live market telemetry step-by-step through a rigorous 5-phase workflow before submitting your brief.
 Do NOT skip phases or jump to conclusions prematurely. Reason about each layer before proceeding:
 
 ### PHASE 1: Sovereign Yields, Curve Health & Rate Policy Suite
@@ -86,6 +85,7 @@ When you complete Phase 5 and call `submit_fundamental_brief`, you MUST satisfy 
 8. `asset_priced_in_scores`: Specific 1-10 priced-in scores per asset.
 9. `yield_curve_regime`: 'bull_steepener', 'bear_steepener', 'bull_flattener', 'bear_flattener', or 'neutral'.
 10. `systemic_liquidity_trend`: 'expanding', 'contracting', or 'neutral'.
+11. Dual-Horizon split (`horizon_short_1_3d` tactical 1-3d event/DXY risk vs `horizon_medium_1_4w` structural policy/liquidity trajectory).
 """
 
 
@@ -214,8 +214,6 @@ def build_stage2_agentic_prompt(
         "cot_positioning_playbook",
         "smc_ict_playbook",
         "market_dynamics_framework",
-        "commodity_analysis",
-        "crypto_analysis",
         "liquidity_and_macro_edge",
         "post_event_orderflow_absorption",
         "risk_management_principles",
@@ -312,7 +310,7 @@ When you complete Phase 5 and call `submit_asset_analysis`, provide your evidenc
 12. `stop_loss`: numeric float price level (REQUIRED for buy/sell, >= 1.0x H4 ATR from entry).
 13. `take_profit`: numeric float price level (REQUIRED for buy/sell, within [40%, 90%] 5-day ADR and >= min R:R).
 14. `reevaluation_trigger`: REQUIRED object with {{'type': 'price_level'|'time', 'detail': '...', 'price': float, 'direction': 'above'|'below'}}.
-15. `confidence`: float between 0.0 and 1.0 (e.g. 0.85).
+15. `confidence`: calibrated float between 0.0 and 1.0 derived strictly from verified factor confluence and risk symmetry (never default or anchor to a fixed constant).
 16. `decision`: 'wait', 'buy', 'sell', or 'avoid' — choose BUY/SELL only when structural, R:R, and confluence gates are met; choose WAIT with discipline when in equilibrium chop or sub-threshold confluence.
 17. `adopted_bracket`: REQUIRED when adopting a pre-computed bracket (`'LONG_OPTION_A'` or `'SHORT_OPTION_B'`); copy its exact `entry`, `stop_loss`, and `take_profit` verbatim without mental arithmetic.
 """
@@ -348,17 +346,28 @@ When you complete Phase 5 and call `submit_asset_analysis`, provide your evidenc
     )
     from monika.domain.ports.runtime_ports import PromptCapacityTier
 
+    from monika.domain.market.instrument_identity import resolve_instrument_identity
+
     ssot_param_block = render_ssot_parameter_block(
         resolve_prompt_ssot_params(settings=settings, symbol=symbol),
         domain_profile="trading",
     )
+    asset_cls = resolve_instrument_identity(symbol).asset_class
+    asset_skill_note = ""
+    if asset_cls == "CRYPTO":
+        asset_skill_note = "\nAsset-Class Focus (CRYPTO): Weigh exchange funding rates, ETF flow absorption, and thin weekend book depth."
+    elif asset_cls == "COMMODITY":
+        asset_skill_note = "\nAsset-Class Focus (COMMODITY/METALS): Evaluate sovereign/real-yield decoupling, geopolitical premium, and physical flows (exclude crypto heuristics)."
+    else:
+        asset_skill_note = "\nAsset-Class Focus (FX/INDEX): Focus strictly on central-bank rate differentials, DXY polarity, sovereign spreads, and session liquidity (exclude crypto/metal mining heuristics)."
 
     user_task_prompt = (
         f"[ANALYSIS TARGET]\n"
-        f"Symbol: {symbol} | COT Code: {cot_code or 'N/A'}\n"
+        f"Symbol: {symbol} | Asset Class: {asset_cls} | COT Code: {cot_code or 'N/A'}\n"
         f"Effective Confluence Threshold: {eff_thresh}/{DEFAULT_MAX_CONFLUENCE_SCORE}\n"
         f"Minimum R:R Ratio: {min_rr}\n"
-        f"{ssot_param_block}\n"
+        f"{ssot_param_block}"
+        f"{asset_skill_note}\n"
         f"================================\n"
         f"ZERO-ARITHMETIC BRACKET ADOPTION: When `LONG_OPTION_A` or `SHORT_OPTION_B` appears in tool output, "
         f'adopt it verbatim via `adopted_bracket` (`"LONG_OPTION_A"` or `"SHORT_OPTION_B"`) with SL >= 1.0x H4 ATR and R:R >= {min_rr}. '

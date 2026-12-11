@@ -7028,6 +7028,12 @@
   - `resolve_research_profile(message: Any, domain_profile: str) -> str`: Resolve dynamic deep research profile from user query and domain.
   - `async run_tier_deep_research(agent: Any, system_prompt: Any, history: Any, ...) -> dict`: SOTA 2026 Coordinator-Worker Dynamic Deep Research:
 
+#### `_tier_tool_selection.py` - *Turn-scoped tool selection helpers for ExecutionTiersComponent.*
+- **Path**: [`src/monika/application/agent/chat/_tier_tool_selection.py`](src/monika/application/agent/chat/_tier_tool_selection.py)
+- **Top-Level Functions**:
+  - `select_tools_for_turn(host: Any, message: str) -> List[Dict[str, Any]]`: Route turn tools via ChatToolRouter (`<= 16` default, adaptive `<= 8` for compact models).
+  - `async select_tools_for_turn_async(host: Any, message: str) -> List[Dict[str, Any]]`: Async wrapper enabling two-stage Decision Model reranking when candidates exceed turn budget.
+
 #### `action_execution.py` - *Trade action execution, order dispatcher, and database mutation execution.*
 - **Path**: [`src/monika/application/agent/chat/action_execution.py`](src/monika/application/agent/chat/action_execution.py)
 - **Classes**:
@@ -8916,6 +8922,7 @@
 - **Top-Level Functions**:
   - `async build_council_macro_and_timesfm_context(session: Any, settings: Mapping[str, Any]) -> dict[str, Any]`: Compute 5-pillar deterministic macro regime telemetry and TimesFM forecasts.
   - `format_council_macro_context_text(ctx: Mapping[str, Any]) -> str`: Format Council 5-pillar grounding and Institutional English brief directive for Stage 1 LLM.
+  - `enrich_stage1_terminal_causal(data: Mapping[str, Any], terminal: dict[str, Any]) -> None`: Attach causal 4-quadrant 2s10s curve regime and DXY polarity telemetry onto Stage-1 terminal.
 
 #### `digest_slice_generator.py` - *Digest Slice Generator: Rolling 2-hour window news digest synthesis.*
 - **Path**: [`src/monika/application/analysis/prefetch/digest_slice_generator.py`](src/monika/application/analysis/prefetch/digest_slice_generator.py)
@@ -10300,6 +10307,9 @@
 #### `__init__.py` - *Modular tool definitions for AI Trading Agent pipelines.*
 - **Path**: [`src/monika/application/analysis/tools/definitions/__init__.py`](src/monika/application/analysis/tools/definitions/__init__.py)
 
+#### `_brief_defs.py` - *V7 Comprehensive Institutional Asset Brief tool definition.*
+- **Path**: [`src/monika/application/analysis/tools/definitions/_brief_defs.py`](src/monika/application/analysis/tools/definitions/_brief_defs.py)
+
 #### `_model_catalog.py` - *Tool schema definitions for Unified Dynamic Model & Provider Catalog (UDMC) operations.*
 - **Path**: [`src/monika/application/analysis/tools/definitions/_model_catalog.py`](src/monika/application/analysis/tools/definitions/_model_catalog.py)
 
@@ -10902,6 +10912,14 @@
   - `async handle_get_mt5_chart_objects(args: dict) -> dict`: Extracts user-drawn chart levels (S/R, Trendlines, Fibo, Rectangles)
   - `async handle_capture_mt5_chart_screenshot(args: dict) -> dict`: Captures an on-demand screenshot of the active MT5 chart window and prepares
   - `register_chart_bridge_tools(registry)`
+
+#### `comprehensive_asset_brief.py` - *Single-call Comprehensive Institutional Asset Brief tool handler (SSR + SMC + Macro + Brackets).*
+- **Path**: [`src/monika/application/analysis/tools/handlers/comprehensive_asset_brief.py`](src/monika/application/analysis/tools/handlers/comprehensive_asset_brief.py)
+- **Classes**:
+  - `class ComprehensiveAssetBriefHandler(ToolHandler)`
+    - `async execute(args: dict[str, Any], session: Any, executor: Any) -> object`
+- **Top-Level Functions**:
+  - `async handle_get_comprehensive_asset_brief(args: dict[str, Any]) -> dict[str, Any]`: Assemble verified live price, D1/H4/H1/M15 SSR, DXY/macro regime, SMC runway, and V7 brackets.
 
 #### `db_tools.py` - *Database inspection and query tool handlers for authorized Admin operator.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/db_tools.py`](src/monika/application/analysis/tools/handlers/db_tools.py)

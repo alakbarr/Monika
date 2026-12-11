@@ -1,3 +1,5 @@
+from collections.abc import Iterable
+import inspect
 import json
 import logging
 from types import SimpleNamespace
@@ -179,6 +181,7 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
                 "book_imbalance": of_snap.order_book_imbalance,
                 "cvd_session": of_snap.cvd_session_delta,
                 "cvd_divergence": of_snap.cvd_divergence,
+                "vpin": getattr(of_snap, "vpin", None),
             }
     except Exception as of_err:
         logger.debug(f"FactSheet order flow fetch note: {of_err}")
@@ -187,6 +190,7 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
     atr_val = float(atr or 0.0)
     dealing_range_pos = 0.5
     h4_impulse_atr = 0.0
+    h4_rows: list[Any] = []
     try:
         d1_rows = (
             await port.get_ohlcv_bars(analysis.symbol, "D1", limit=20, as_of=as_of_fact) if port is not None else []
@@ -321,6 +325,94 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
     spread_price = float(friction_profile["spread_pips"]) * float(inst_spec.pip_size) if inst_spec is not None else 0.0
     spread_to_sl_pct = round((spread_price / sl_dist) * 100.0, 2) if (spread_price > 0.0 and sl_dist > 0.0) else None
 
+    # Populate all 7 DebateEvidenceAuditor precheck telemetry fields cleanly without blocking fallbacks
+    minutes_to_event: Optional[float] = None
+    news_blackout_4h = False
+    try:
+        cal_fn = getattr(macro, "get_economic_calendar", None) if macro is not None else None
+        if callable(cal_fn):
+            from datetime import datetime, timedelta, timezone
+
+            ref_t = (
+                as_of_fact.replace(tzinfo=timezone.utc)
+                if isinstance(as_of_fact, datetime) and as_of_fact.tzinfo is None
+                else as_of_fact
+            )
+            if isinstance(ref_t, datetime):
+                raw_ev = cal_fn(
+                    start_time=ref_t,
+                    end_time=ref_t + timedelta(hours=4),
+                    impacts=["HIGH"],
+                    limit=5,
+                )
+                ev_rows_obj = await raw_ev if inspect.isawaitable(raw_ev) else raw_ev
+                ev_rows = list(ev_rows_obj) if isinstance(ev_rows_obj, Iterable) else []
+                for ev in ev_rows:
+                    ev_ts = ev.get("event_time") or ev.get("scheduled_at") if isinstance(ev, dict) else None
+                    if isinstance(ev_ts, str):
+                        try:
+                            ev_ts = datetime.fromisoformat(ev_ts.replace("Z", "+00:00"))
+                        except ValueError:
+                            ev_ts = None
+                    if isinstance(ev_ts, datetime):
+                        ev_utc = ev_ts.replace(tzinfo=timezone.utc) if ev_ts.tzinfo is None else ev_ts
+                        diff_m = (ev_utc - ref_t).total_seconds() / 60.0
+                        if 0.0 <= diff_m <= 240.0 and (minutes_to_event is None or diff_m < minutes_to_event):
+                            minutes_to_event = round(diff_m, 1)
+                news_blackout_4h = minutes_to_event is not None and minutes_to_event <= 240.0
+    except Exception as cal_err:
+        logger.debug(f"FactSheet calendar precheck note: {cal_err}")
+
+    priced_in_val: Optional[int] = getattr(analysis, "priced_in_score", None)
+    if priced_in_val is None and brief and brief.get("structured_json"):
+        try:
+            pi_scores = json.loads(brief["structured_json"]).get("asset_priced_in_scores", {})
+            raw_pi = pi_scores.get(analysis.symbol) if isinstance(pi_scores, dict) else None
+            if raw_pi is not None:
+                priced_in_val = int(raw_pi)
+        except Exception:
+            logging.getLogger("monika.suppressed").debug("suppressed")
+
+    distance_ema20_atr: Optional[float] = None
+    causal_ssr: Dict[str, Any] = {}
+    try:
+        from monika.application.analysis.calculators.causal_telemetry import compute_timeframe_ssr_metrics
+
+        if len(h4_rows) >= 20:
+            causal_ssr = compute_timeframe_ssr_metrics(h4_rows)
+            if causal_ssr.get("valid") and causal_ssr.get("z20") is not None:
+                distance_ema20_atr = round(float(causal_ssr["z20"]), 3)
+    except Exception as ssr_err:
+        logger.debug(f"FactSheet causal SSR note: {ssr_err}")
+
+    retail_same_side_pct: Optional[float] = None
+    try:
+        cfg_fn = getattr(port, "get_system_config", None) if port is not None else None
+        if callable(cfg_fn):
+            raw_cfg = cfg_fn("fxssi_sentiment_latest")
+            raw_fxssi = await raw_cfg if inspect.isawaitable(raw_cfg) else raw_cfg
+            if isinstance(raw_fxssi, str) and raw_fxssi.strip():
+                fx_ratios = json.loads(raw_fxssi).get("ratios") or {}
+                sym_rat = fx_ratios.get(str(analysis.symbol).upper())
+                if isinstance(sym_rat, dict):
+                    dec_low = str(getattr(analysis, "decision", "") or "").lower()
+                    raw_pct = sym_rat.get("long_pct") if dec_low == "buy" else sym_rat.get("short_pct")
+                    if isinstance(raw_pct, (int, float)):
+                        retail_same_side_pct = float(raw_pct)
+    except Exception as sent_err:
+        logger.debug(f"FactSheet retail crowding note: {sent_err}")
+
+    vpin_val: Optional[float] = None
+    if isinstance(order_flow_data.get("vpin"), (int, float)):
+        vpin_val = float(order_flow_data["vpin"])
+
+    live_spread = getattr(analysis, "spread_pips", None)
+    spread_ratio = (
+        round(float(live_spread) / max(0.01, float(spread_pips)), 3)
+        if isinstance(live_spread, (int, float)) and spread_pips > 0
+        else 1.0
+    )
+
     fact_sheet = {
         "symbol": analysis.symbol,
         "proposed_decision": analysis.decision,
@@ -361,6 +453,14 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
         "active_market_session": active_market_session,
         "broker_spread_pips": spread_pips,
         "spread_to_sl_pct": spread_to_sl_pct,
+        "news_blackout_4h": news_blackout_4h,
+        "minutes_to_event": minutes_to_event,
+        "spread_ratio": spread_ratio,
+        "vpin": vpin_val,
+        "priced_in_score": priced_in_val,
+        "distance_from_ema20_atr": distance_ema20_atr,
+        "retail_same_side_crowding_pct": retail_same_side_pct,
+        "causal_ssr_h4": causal_ssr if causal_ssr.get("valid") else None,
     }
 
     try:

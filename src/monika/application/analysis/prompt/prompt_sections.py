@@ -153,7 +153,9 @@ STAGE2_TOOL_STUBS = """## AVAILABLE TOOL CATEGORIES (AVAILABLE TOOLS FOR INTRADA
   * get_verified_market_snapshot: Canonical market snapshot, spread, tick integrity
   * get_price_data: Historical OHLCV candles across multiple timeframes (M15, H1, H4, D1)
 - TECHNICAL & INTRADAY STRUCTURE:
-  * get_technical_analysis: Full technical indicators (RSI, MACD, ATR, EMA, Bollinger Bands)
+  * get_comprehensive_asset_brief: Single-call multi-TF SSR (Z20/RSI2/IBS), DXY polarity, runway, knife guard, and V7 brackets
+  * get_technical_analysis: Canonical technical summary alias
+  * get_technical_indicators: Full technical indicators (RSI, MACD, ATR, EMA, Bollinger Bands)
   * get_optimal_intraday_levels: Pre-computed SMC/ADR execution levels (Order Blocks, FVGs, Swings)
   * get_spread_snapshot: Current broker spread and execution friction
   * scan_pattern_similarity: Quantitative fractal similarity matching

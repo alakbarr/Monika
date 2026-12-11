@@ -206,10 +206,76 @@ def format_council_macro_context_text(ctx: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def enrich_stage1_terminal_causal(data: Mapping[str, Any], terminal: dict[str, Any]) -> None:
+    """Attach causal 4-quadrant 2s10s curve regime and DXY polarity telemetry onto Stage-1 terminal."""
+    from monika.application.analysis.calculators.causal_telemetry import (
+        classify_true_yield_curve_regime,
+        compute_dxy_regime_metrics,
+    )
+
+    y_info = data.get("treasury_yields", {})
+    y_dict = y_info.get("yields_by_tenor", {}) if isinstance(y_info, Mapping) else {}
+    raw_2y = y_dict.get("2Y") if isinstance(y_dict, Mapping) else None
+    raw_10y = y_dict.get("10Y") if isinstance(y_dict, Mapping) else None
+    raw_30y = y_dict.get("30Y") if isinstance(y_dict, Mapping) else None
+    s_2y: list[Any] = raw_2y if isinstance(raw_2y, list) else []
+    s_10y: list[Any] = raw_10y if isinstance(raw_10y, list) else []
+    s_30y: list[Any] = raw_30y if isinstance(raw_30y, list) else []
+    us02y = s_2y[0].get("yield_pct") if s_2y and isinstance(s_2y[0], Mapping) else None
+    us10y = s_10y[0].get("yield_pct") if s_10y and isinstance(s_10y[0], Mapping) else None
+    us30y = s_30y[0].get("yield_pct") if s_30y and isinstance(s_30y[0], Mapping) else None
+
+    pair_count = min(len(s_2y), len(s_10y))
+    yield_points = [
+        {"two_year": s_2y[idx].get("yield_pct"), "ten_year": s_10y[idx].get("yield_pct")}
+        for idx in range(pair_count - 1, -1, -1)
+        if isinstance(s_2y[idx], Mapping) and isinstance(s_10y[idx], Mapping)
+    ]
+    yc_causal = classify_true_yield_curve_regime(yield_points) if len(yield_points) >= 2 else {"regime": "UNKNOWN"}
+    if yc_causal.get("regime") not in (None, "UNKNOWN"):
+        terminal["_causal_yield_curve"] = yc_causal
+
+    spread_str = "N/A"
+    if us10y is not None and us02y is not None:
+        spread_bps = round((float(us10y) - float(us02y)) * 100, 1)
+        if yc_causal.get("regime") not in (None, "UNKNOWN"):
+            slope_regime = f"{yc_causal['regime']} (dSpread={yc_causal.get('delta_spread_bps', 0.0):+.1f}bps)"
+        else:
+            slope_regime = "Positive Slope" if spread_bps > 0 else "Inverted Slope"
+        spread_str = f"{spread_bps:+.1f} bps ({slope_regime})"
+
+    terminal["treasury_curve_2s10s"] = (
+        f"2Y={us02y or 'N/A'}% | 10Y={us10y or 'N/A'}% | 30Y={us30y or 'N/A'}% | Spread={spread_str}"
+    )
+
+    dxy_data = data.get("dxy", {})
+    dxy_hist = dxy_data.get("history") if isinstance(dxy_data, Mapping) else None
+    if isinstance(dxy_hist, list) and len(dxy_hist) >= 6:
+        dxy_bars = [
+            {
+                "timestamp": row.get("record_date") or row.get("date") or idx,
+                "open": row.get("close") or row.get("value"),
+                "high": row.get("close") or row.get("value"),
+                "low": row.get("close") or row.get("value"),
+                "close": row.get("close") or row.get("value"),
+            }
+            for idx, row in enumerate(dxy_hist)
+            if isinstance(row, Mapping)
+        ]
+        dxy_reg = compute_dxy_regime_metrics(dxy_bars)
+        if dxy_reg.get("valid"):
+            terminal["_causal_dxy_regime"] = dxy_reg
+            terminal["dxy_regime_metrics"] = (
+                f"polarity={dxy_reg['usd_polarity']} | z20={dxy_reg['dxy_z20']:+.2f} | "
+                f"rsi2={dxy_reg['dxy_rsi2']:.1f} | roc5={dxy_reg['dxy_roc5_pct']:+.2f}%"
+            )
+
+
 __all__ = [
     "COUNCIL_ASSET_CLASSES",
     "COUNCIL_PILLAR_REPRESENTATIVES",
     "COUNCIL_REPRESENTATIVE_BY_CLASS",
     "build_council_macro_and_timesfm_context",
+    "enrich_stage1_terminal_causal",
     "format_council_macro_context_text",
 ]

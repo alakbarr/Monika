@@ -13,6 +13,7 @@ Monika/
 │       │   │   │   ├── _coordinator_response_verifier.py
 │       │   │   │   ├── _interactive_prompt_blocks.py
 │       │   │   │   ├── _tier_deep_research.py
+│       │   │   │   ├── _tier_tool_selection.py
 │       │   │   │   ├── action_execution.py
 │       │   │   │   ├── action_state.py
 │       │   │   │   ├── base.py
@@ -373,6 +374,7 @@ Monika/
 │       │   │   ├── tools/
 │       │   │   │   ├── definitions/
 │       │   │   │   │   ├── __init__.py
+│       │   │   │   │   ├── _brief_defs.py
 │       │   │   │   │   ├── _model_catalog.py
 │       │   │   │   │   ├── _strategy_lab.py
 │       │   │   │   │   ├── _system_extended.py
@@ -468,6 +470,7 @@ Monika/
 │       │   │   │   │   ├── broker_profile_tool.py
 │       │   │   │   │   ├── category_loader.py
 │       │   │   │   │   ├── chart_bridge_tools.py
+│       │   │   │   │   ├── comprehensive_asset_brief.py
 │       │   │   │   │   ├── db_tools.py
 │       │   │   │   │   ├── execution_handlers.py
 │       │   │   │   │   ├── intelligence.py
@@ -3195,6 +3198,7 @@ Monika/
 │   │   │   │   ├── test_ai_model_catalog_tools_and_hitl.py
 │   │   │   │   ├── test_chat_audit_500_regressions_part1.py
 │   │   │   │   ├── test_chat_audit_500_regressions_part2.py
+│   │   │   │   ├── test_chat_routing_11_bugs_and_brief.py
 │   │   │   │   ├── test_commit0c_streaming_and_harness_hygiene.py
 │   │   │   │   ├── test_p1_decision_router_and_kv_invariance.py
 │   │   │   │   ├── test_p3d_omnichannel_parity.py
@@ -4640,4 +4644,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4140
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4144

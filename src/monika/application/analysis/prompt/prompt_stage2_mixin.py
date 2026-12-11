@@ -115,13 +115,11 @@ def _prompt_stage2_mixin_assemble_stage2_tiers(
         elif is_crypto and "crypto_analysis" not in skill_names:
             skill_names.insert(1, "crypto_analysis")
     else:
-        # Canonical universal skills for 100% byte-for-byte static KV-cache hit across all universe symbols
+        # Canonical universal base skills (crypto_analysis / commodity_analysis loaded dynamically by symbol class)
         skill_names = [
             "adjudication_framework",
             "smc_ict_playbook",
             "market_dynamics_framework",
-            "commodity_analysis",
-            "crypto_analysis",
             "liquidity_and_macro_edge",
             "post_event_orderflow_absorption",
             "risk_management_principles",
@@ -252,13 +250,11 @@ def _prompt_stage2_mixin_assemble_stage2_system_tuple(
     )
     tier2 = STAGE2_TOOL_STUBS
 
-    # Canonical universal skills for 100% byte-for-byte static KV-cache hit across all universe symbols
+    # Canonical universal base skills (asset-class micro skills injected per symbol)
     skill_names = [
         "adjudication_framework",
         "smc_ict_playbook",
         "market_dynamics_framework",
-        "commodity_analysis",
-        "crypto_analysis",
         "liquidity_and_macro_edge",
         "post_event_orderflow_absorption",
         "risk_management_principles",

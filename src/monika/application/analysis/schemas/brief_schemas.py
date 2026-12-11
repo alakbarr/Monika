@@ -73,6 +73,14 @@ class SubmitFundamentalBriefSchema(BaseModel):
         default="neutral",
         description="WAJIB: Tren likuiditas Fed: 'expanding', 'contracting', atau 'neutral'.",
     )
+    horizon_short_1_3d: Optional[str] = Field(
+        default=None,
+        description="Tactical 1-3 day outlook separating imminent catalysts, DXY Z20/RSI2 polarity, and event repricing risk.",
+    )
+    horizon_medium_1_4w: Optional[str] = Field(
+        default=None,
+        description="Structural 1-4 week monetary policy, yield-curve quadrant, liquidity, and cyclical regime outlook.",
+    )
     priced_in_assessment: PricedInAssessment = Field(
         ...,
         description="WAJIB DIISI. Structured assessment of what is currently priced in to market levels. Use data from get_fedwatch_probabilities, get_cot_report, and get_price_momentum.",

@@ -151,13 +151,11 @@ class ContextBuilderComponent:
         soul_prefix: str = ""
         if _compose_skill is not None and callable(_compose_skill):
             try:
-                # Canonical universal skills for 100% byte-for-byte static KV-cache hit across all universe symbols
+                # Canonical universal base skills (asset-class micro skills added cleanly via dynamic_micro_block below)
                 skill_names = [
                     "adjudication_framework",
                     "smc_ict_playbook",
                     "market_dynamics_framework",
-                    "commodity_analysis",
-                    "crypto_analysis",
                     "liquidity_and_macro_edge",
                     "post_event_orderflow_absorption",
                     "risk_management_principles",

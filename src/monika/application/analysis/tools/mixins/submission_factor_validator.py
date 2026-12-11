@@ -20,6 +20,7 @@ from monika.core.config.risk_defaults import (
     DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
     DEFAULT_MAX_CONFLUENCE_SCORE,
 )
+from monika.domain.market.instrument_identity import canonical_symbol, resolve_instrument_identity
 from monika.domain.ports.tool_submission_store_port import ToolSubmissionStorePort
 
 _VALID_CONFLUENCE_FACTORS = {
@@ -338,19 +339,26 @@ class SubmissionFactorValidator:
 
         if "vix_ok" in factors and decision in ("buy", "sell"):
             vix_close = await store.get_latest_vix_close(tx=ctx.session)
-            if vix_close is not None and vix_close >= 20:
-                errors.append(
-                    f"VIX_OK_INVALID: Factor 'vix_ok' claimed (+1) but actual VIX={vix_close:.1f} (>=20, elevated volatility regime). Remove this factor."
-                )
+            if vix_close is not None:
+                canon_sym = canonical_symbol(symbol)
+                asset_cls = resolve_instrument_identity(canon_sym).asset_class
+                is_safe_haven_asset = (
+                    asset_cls == "COMMODITY" and not canon_sym.startswith(("XTI", "XBR", "WTI", "BRENT", "NG"))
+                ) or (asset_cls == "FOREX" and not any(c in canon_sym for c in ("AUD", "NZD")))
+                vix_limit = 35.0 if is_safe_haven_asset else 20.0
+                if vix_close >= vix_limit:
+                    errors.append(
+                        f"VIX_OK_INVALID: Factor 'vix_ok' claimed (+1) but actual VIX={vix_close:.1f} (>={vix_limit:.0f}, elevated volatility regime for {asset_cls}). Remove this factor."
+                    )
 
         if "liquidity_sweep_confirmed" in factors and decision in ("buy", "sell"):
+            current_cs = int(inp.get("confluence_score") or 0)
+            threshold = int(inp.get("effective_threshold") or DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE)
             try:
                 from monika.application.analysis.calculators.liquidity_sweep_detector import detect_liquidity_sweep
 
                 sweep_check = await detect_liquidity_sweep(ctx.session, symbol, ctx.settings)
                 if not (sweep_check.get("structure_confirmed") and sweep_check.get("valid_for_direction") == decision):
-                    current_cs = int(inp.get("confluence_score") or 0)
-                    threshold = int(inp.get("effective_threshold") or DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE)
                     if (current_cs - 2) >= threshold:
                         logger.info(
                             f"[{symbol}] Auto-pruning unconfirmed liquidity_sweep_confirmed: "
@@ -365,7 +373,15 @@ class SubmissionFactorValidator:
                             "does not confirm a validated sweep+structure-shift for this direction."
                         )
             except Exception as e:
-                logger.warning(f"Liquidity sweep check failed (fail-open): {e}")
+                logger.warning(f"[{symbol}] Liquidity sweep check failed (fail-closed): {e}")
+                if (current_cs - 2) >= threshold:
+                    factors.remove("liquidity_sweep_confirmed")
+                    inp["confluence_factors"] = factors
+                    inp["confluence_score"] = current_cs - 2
+                else:
+                    errors.append(
+                        f"LIQUIDITY_SWEEP_UNCONFIRMED: verification failed ({e}); factor credit rejected fail-closed."
+                    )
 
     async def validate_macro_and_volatility_gates(
         self, ctx: Any, symbol: str, decision: str, inp: dict, errors: list[str]

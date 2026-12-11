@@ -3,6 +3,7 @@
 # ==============================================================================
 
 import asyncio
+import inspect
 import json
 import logging
 from typing import Any, AsyncContextManager, Dict, List, Optional, Tuple
@@ -79,6 +80,12 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
     opt_session = configurable.get("session") if isinstance(configurable, dict) else None
     brier_snap = await compute_analyst_brier_snapshot(opt_session, settings=settings)
 
+    judge_tool_executor = configurable.get("tool_executor") if isinstance(configurable, dict) else None
+    if judge_tool_executor is None and opt_session is not None:
+        from monika.application.analysis.tools.tool_executor import ToolExecutor
+
+        judge_tool_executor = ToolExecutor(opt_session, settings)
+
     surviving_trades: List[Tuple[str, dict]] = []
     semaphore = asyncio.Semaphore(3)
 
@@ -132,6 +139,14 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
         enriched_context = inject_brier_context(original_context, brier_snap)
 
         turn_timeout = resolve_debate_timeout(settings, judge_client)
+        eval_params = inspect.signature(evaluate_debate).parameters
+        accepts_exec = "tool_executor" in eval_params or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in eval_params.values()
+        )
+        eval_kwargs: Dict[str, Any] = {"bull_rebuttal": bull_rebuttal, "fact_sheet": fact_sheet}
+        if accepts_exec:
+            eval_kwargs["tool_executor"] = judge_tool_executor
+
         async with semaphore:
             try:
                 try:
@@ -142,8 +157,7 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                             enriched_context,
                             verified_bull_claim,
                             bear_dissent,
-                            bull_rebuttal=bull_rebuttal,
-                            fact_sheet=fact_sheet,
+                            **eval_kwargs,
                         )
                 except Exception as judge_err:
                     logger.warning(
@@ -156,8 +170,7 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                             enriched_context,
                             verified_bull_claim,
                             bear_dissent,
-                            bull_rebuttal=bull_rebuttal,
-                            fact_sheet=fact_sheet,
+                            **eval_kwargs,
                         )
 
                 # Enforce Specialized Swarm Desk Risk Veto if triggered

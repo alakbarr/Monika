@@ -240,8 +240,11 @@ async def evaluate_debate(
 
     bull_brier = _resolve_brier_score(original_context, "bull_brier_score", "bull_brier")
     bear_brier = _resolve_brier_score(original_context, "bear_brier_score", "bear_brier")
-    bw_bull = 1.0 / max(0.01, bull_brier)
-    bw_bear = 1.0 / max(0.01, bear_brier)
+    # Laplace-floored inverse weighting prevents 1/0.01=100x explosion on small low-Brier samples
+    shrunk_bull_brier = max(0.05, (bull_brier + 0.125) / 1.5) if bull_brier < 0.05 else max(0.05, bull_brier)
+    shrunk_bear_brier = max(0.05, (bear_brier + 0.125) / 1.5) if bear_brier < 0.05 else max(0.05, bear_brier)
+    bw_bull = 1.0 / shrunk_bull_brier
+    bw_bear = 1.0 / shrunk_bear_brier
     tot_bw = bw_bull + bw_bear
     norm_bull_bw = bw_bull / tot_bw
     norm_bear_bw = bw_bear / tot_bw
@@ -270,29 +273,35 @@ DIRECTIONAL ADJUDICATION RULES:
 - INTRADAY ADR GEOMETRY & R:R COMPLIANCE (CRITICAL):
   * Any bracket with net R:R >= 1.50 (including LONG_OPTION_A and SHORT_OPTION_B with R:R = 1.50 - 1.65) and SL >= 1.0x H4 ATR (or ADR-harmonized floor >= 0.95x ATR / <= 0.50x ADR) is 100% COMPLIANT with Monika's intraday ADR geometry.
   * NEVER reject or downgrade a trade solely because R:R is 1.50 - 1.70 instead of R:R >= 1.75 or R:R >= 2.00.
+- 5-AXIS INSTITUTIONAL ADJUDICATION RUBRIC:
+  1) Macro & Asset-Aware VIX/DXY Regimes: Weight Safe-Haven Gold/FX differently from pro-cyclical equities/crypto under elevated VIX.
+  2) Causal Multi-TF SSR & Structural Runway: Reject breakouts into tight opposing S/R walls (<0.70x ATR runway) and block blind knife-catching.
+  3) Confirmed POI / Sweep & Liquidity: Require verified structural anchor (`get_smc_zones` / OB / FVG / Sweep+MSS) — NEVER blindly fade unanimous macro+specialists solely from dealing-range ratio without MSS reversal proof.
+  4) Empirical Brier Calibration & ADR Symmetry: Net R:R >= 1.50 and SL >= 1.0x H4 ATR (or ADR-harmonized floor).
+  5) Event Blackout & Execution Friction: Enforce fail-closed Tier-1 news blackout / toxic spread / VPIN rejection.
 - REGIME CLASSIFICATION & SPECIALIST SYNERGY ADJUDICATION:
   * Explicitly evaluate 'regime_classification', 'dealing_range_pos', 'h4_impulse_atr', and 'specialist_consensus.synergy_state' from the 'fact_sheet':
   * APPROVE ('buy' / 'sell') when 'proposed_decision' aligns with:
-    1) DISCOUNT_ACCUMULATION_ZONE (dealing_range_pos <= 0.35 for 'buy', even if lagging Stage 1 macro or unanimous specialists are bearish),
-    2) PREMIUM_DISTRIBUTION_ZONE (dealing_range_pos >= 0.65 for 'sell', even if lagging Stage 1 macro or unanimous specialists are bullish),
-    3) institutional_contrarian_synergy or uncrowded_institutional_synergy,
-    4) CROWDED_TECH_SENT_TRAP_VS_MACRO (favoring 'macro' direction against the retail Technical+Sentiment trap),
+    1) DISCOUNT_ACCUMULATION_ZONE (dealing_range_pos <= 0.35 for 'buy' ONLY with confirmed Demand/Sweep+MSS support or constructive macro alignment — do NOT catch a cascading falling knife),
+    2) PREMIUM_DISTRIBUTION_ZONE (dealing_range_pos >= 0.65 for 'sell' ONLY with confirmed Supply rejection/Sweep+MSS or bearish macro catalyst — do NOT blind-fade a strong trend breakout),
+    3) institutional_contrarian_synergy or uncrowded_institutional_synergy with clean structural runway (>= 0.70x ATR),
+    4) CROWDED_TECH_SENT_TRAP_VS_MACRO (favoring 'macro' direction when technicals confirm value entry),
     5) BULLISH_IMPULSE_BREAKOUT / BEARISH_IMPULSE_BREAKOUT (|h4_impulse_atr| >= 1.25).
   * REJECT ('avoid', risk_multiplier = 0.0) when the trade:
     1) Enters inside EQUILIBRIUM_DEAD_ZONE_CHOP (0.40 <= dealing_range_pos <= 0.60 and |h4_impulse_atr| < 0.25),
-    2) Market-chases at range extremes without a structure breakout (e.g. buying at pos >= 0.80 or selling at pos <= 0.20), or
+    2) Market-chases at range extremes without a structure breakout (e.g. buying at pos >= 0.85 or selling at pos <= 0.15 without runway), or
     3) Falls into crowded_tech_sent_trap_vs_macro against the Macro Specialist.
 If original_context decision is CONFLICT_ADJUDICATION or WAIT or NEUTRAL (Two-Sided Dialectical Debate):
 - Symmetrical Evaluation: Bull Analyst proposes Long setup; Bear Analyst proposes Short/Downside setup.
 - 3-Zone Spatial Dealing Range & Dual-Engine Rules:
-  * DISCOUNT_ACCUMULATION_ZONE (pos <= 0.38) / DEEP DISCOUNT (dealing range pos <= 0.35): Institutional accumulation territory. APPROVE BUY if either:
+  * DISCOUNT_ACCUMULATION_ZONE (pos <= 0.38) / DEEP DISCOUNT (dealing range pos <= 0.35): Accumulation zone. APPROVE BUY if:
     1) Engine 1 (Macro-Aligned/Neutral): Unmitigated Demand OB/FVG retest with net R:R >= 1.50 and SL >= 1.0x H4 ATR (or >= 0.95x ATR / <= 0.50x ADR). Calibrated risk multiplier 0.75 - 1.0.
-    2) Engine 2 (Contra-Macro): DISCOUNT_ACCUMULATION_ZONE (pos <= 0.38) or Confirmed Liquidity Sweep of swing low (Turtle Soup) + MSS displacement with net R:R >= 1.50. Downscale risk multiplier to 0.65 - 0.85.
-    If contra-macro outside Discount Accumulation and NO confirmed sweep (untethered falling knife), declare final_decision = 'avoid' with risk_multiplier = 0.0.
-  * PREMIUM_DISTRIBUTION_ZONE (pos >= 0.62) / DEEP PREMIUM (dealing range pos >= 0.65): Institutional distribution territory. APPROVE SELL if either:
-    1) Engine 1 (Macro-Aligned/Neutral): Unmitigated Supply OB/FVG retest with net R:R >= 1.50 and SL >= 1.0x H4 ATR (or >= 0.95x ATR / <= 0.50x ADR). Calibrated risk multiplier 0.75 - 1.0.
-    2) Engine 2 (Contra-Macro): PREMIUM_DISTRIBUTION_ZONE (pos >= 0.62) or Confirmed Liquidity Sweep of swing high + MSS displacement with net R:R >= 1.50. Downscale risk multiplier to 0.65 - 0.85.
-    If contra-macro outside Premium Distribution and NO confirmed sweep (untethered parabolic rally), declare final_decision = 'avoid' with risk_multiplier = 0.0.
+    2) Engine 2 (Contra-Macro): Requires BOTH Confirmed Liquidity Sweep of swing low (Turtle Soup) AND MSS displacement + positive structural runway with net R:R >= 1.50. Downscale risk multiplier to 0.55 - 0.75.
+    If contra-macro lacks confirmed sweep + MSS (untethered falling knife), declare final_decision = 'avoid' with risk_multiplier = 0.0.
+  * PREMIUM_DISTRIBUTION_ZONE (pos >= 0.62) / DEEP PREMIUM (dealing range pos >= 0.65): Upper range zone. APPROVE SELL if:
+    1) Engine 1 (Macro-Aligned/Neutral): Unmitigated Supply OB/FVG rejection with net R:R >= 1.50 and SL >= 1.0x H4 ATR (or >= 0.95x ATR / <= 0.50x ADR). Calibrated risk multiplier 0.75 - 1.0.
+    2) Engine 2 (Contra-Macro): Requires BOTH Confirmed Liquidity Sweep of swing high AND MSS displacement + clear downside runway with net R:R >= 1.50. Downscale risk multiplier to 0.55 - 0.75.
+    If contra-macro lacks confirmed sweep + MSS (blindly shorting an active uptrend), declare final_decision = 'avoid' with risk_multiplier = 0.0.
   * EQUILIBRIUM REGIME (0.35 < pos < 0.65) [neutral core band 0.38 < pos < 0.62]: Mid-range environment. Reject ('avoid') if regime_classification is EQUILIBRIUM_DEAD_ZONE_CHOP. Otherwise APPROVE either Long (Option A) or Short (Option B) if backed by verified structural POI (unmitigated FVG, Order Block, or clean breakout beyond local swing high/low) with net R:R >= 1.50 and SL >= 1.0x H4 ATR (or >= 0.95x ATR / <= 0.50x ADR). Calibrate risk multiplier to 0.70 - 0.85. Only declare 'avoid' if price action is completely directionless with no identifiable structural anchor.
 - Trend Climax & Anti-Exhaustion Guard: If ADX > 50 or regime_classification is OVEREXTENDED_RANGE_CEILING_PULLBACK_RISK without a structure breakout, evaluate as potential climax exhaustion rather than fresh breakout. Require retest of structural POI.
 - Minimum Asymmetry: Approve the side that demonstrates verified structural edge, Stop Loss distance >= 1.0x H4 ATR (or ADR-harmonized floor >= 0.95x ATR / <= 0.50x ADR), and net R:R >= 1.50. If both sides lack structural edge, rule 'avoid' with risk_multiplier = 0.0.

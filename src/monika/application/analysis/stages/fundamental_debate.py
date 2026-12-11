@@ -62,15 +62,33 @@ async def run_macro_debate(stage_instance, session: Any, brief, prefetched_data:
             if isinstance(pref_dict, dict):
                 macro_blocks = []
                 for k in (
+                    "_tier1_executive_macro_terminal",
+                    "interest_rates",
                     "central_bank_rates",
                     "cb_redline_diff",
+                    "central_bank_expectations",
                     "dxy",
+                    "dxy_regime",
+                    "treasury_yields",
+                    "bond_yield_spreads",
                     "bond_yields",
+                    "sovereign_yield_spreads",
+                    "yield_curve_regime_causal",
+                    "real_yield_context",
                     "vix",
+                    "fedwatch",
+                    "fedwatch_comparison",
                     "cme_fedwatch",
+                    "fed_net_liquidity_and_stress",
                     "economic_calendar",
+                    "surprise_summary",
+                    "cot_signals",
                     "cot_report",
                     "news_digest",
+                    "cross_asset_momentum",
+                    "gold_physical_radar",
+                    "brent_crude",
+                    "aggregated_sentiment",
                 ):
                     if k in pref_dict:
                         v_str = json.dumps(pref_dict[k], default=str)

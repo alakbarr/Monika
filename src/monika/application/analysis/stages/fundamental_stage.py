@@ -316,7 +316,8 @@ class FundamentalStage:
             "3. Supply `asset_priced_in_scores`: Specific 1-10 priced-in scores per asset.\n"
             "4. Classify `yield_curve_regime` ('bull_steepener', 'bear_steepener', 'bull_flattener', 'bear_flattener', or 'neutral') and `systemic_liquidity_trend` ('expanding', 'contracting', or 'neutral').\n"
             '5. Supply `priced_in_assessment` (REQUIRED object): {"dominant_driver": "<driver>", "priced_in_score": <1-10>, "sell_the_news_risk": "low"|"medium"|"high", "cot_positioning_percentile": <0-100>, "retail_sentiment_percentile": <0-100>}.\n'
-            f"6. Supply `bias_continuity_justification` (>= 15 chars with live numeric evidence) for EVERY maintained sticky bias.{sticky_req_suffix}"
+            f"6. Supply `bias_continuity_justification` (>= 15 chars with live numeric evidence) for EVERY maintained sticky bias.{sticky_req_suffix}\n"
+            "7. Distinguish Dual-Horizon drivers (`horizon_short_1_3d` tactical 1-3d catalysts/DXY polarity vs `horizon_medium_1_4w` structural policy/liquidity cycle)."
         )
 
         if is_agentic:

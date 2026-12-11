@@ -35,12 +35,17 @@ JUDGE_SCHEMA = {
         "dxy_bias": {
             "type": "string",
             "enum": ["BULLISH", "BEARISH", "NEUTRAL"],
-            "description": "Directional bias for US Dollar Index (DXY). MANDATORY: If RISK_ON_USD_BEAR won, dxy_bias MUST be BEARISH. If RISK_OFF_USD_BULL or US_EXCEPTIONALISM won, dxy_bias MUST be BULLISH.",
+            "description": "Directional bias for US Dollar Index (DXY). MANDATORY: If RISK_ON_USD_BEAR won, dxy_bias MUST be BEARISH. If RISK_OFF_USD_BULL or US_EXCEPTIONALISM won, dxy_bias MUST be BULLISH. If STAGFLATION won, set BULLISH if sticky inflation pushes yields higher or NEUTRAL/BEARISH if growth deterioration dominates.",
         },
         "risk_asset_bias": {
             "type": "string",
             "enum": ["BULLISH", "BEARISH", "NEUTRAL"],
-            "description": "Directional bias for Risk Assets (equities, crypto, commodities, pro-cyclical FX). MANDATORY: If RISK_ON_USD_BEAR or US_EXCEPTIONALISM won, risk_asset_bias MUST be BULLISH. If RISK_OFF_USD_BULL or STAGFLATION won, risk_asset_bias MUST be BEARISH.",
+            "description": "Directional bias for pro-cyclical Risk Assets ONLY (equities, crypto, AUD/NZD/GBP FX, industrial/energy commodities). Separate safe-haven Gold/Silver (XAUUSD/XAGUSD) into `safe_haven_metals_bias` so stagflation or geopolitical hedging does not get conflated with risk-asset selloffs.",
+        },
+        "safe_haven_metals_bias": {
+            "type": "string",
+            "enum": ["BULLISH", "BEARISH", "NEUTRAL"],
+            "description": "Independent directional bias for Safe-Haven Precious Metals (XAUUSD, XAGUSD), accounting for geopolitical stress, central-bank buying, sovereign curve stress, and real-yield decoupling.",
         },
         "escalation_required": {
             "type": "boolean",
@@ -88,7 +93,7 @@ async def run_macro_judge(
             "adjudication-framework"
         )
         if adj_skill:
-            adj_skill_text = f"\n\n[AUTHORITATIVE ADJUDICATION SKILL]\n{adj_skill[:3500]}\n"
+            adj_skill_text = f"\n\n[AUTHORITATIVE ADJUDICATION SKILL]\n{adj_skill[:6500]}\n"
     except Exception:
         logging.getLogger("monika.suppressed").debug("suppressed")
 
@@ -102,6 +107,8 @@ async def run_macro_judge(
         "- If Analyst 1 (Risk-On / Dollar-Bear) has stronger data: winner='RISK_ON_USD_BEAR', dxy_bias='BEARISH', risk_asset_bias='BULLISH'.\n"
         "- If Analyst 2 (Risk-Off / Dollar-Bull) has stronger data: winner='RISK_OFF_USD_BULL', dxy_bias='BULLISH', risk_asset_bias='BEARISH'.\n"
         "- If economic growth/yield divergence favors strong USD alongside resilient equities (US Exceptionalism): winner='US_EXCEPTIONALISM', dxy_bias='BULLISH', risk_asset_bias='BULLISH'.\n"
+        "- If sticky inflation coincides with slowing growth/credit cracks (Stagflation): winner='STAGFLATION', risk_asset_bias='BEARISH', set dxy_bias based on yield repricing vs recession risk, and evaluate Gold/XAUUSD separately via `safe_haven_metals_bias` (Gold often outperforms in stagflation/crisis decoupling).\n"
+        "- Always distinguish Dual-Horizon impact in your rationale: Short-Term Tactical (1-3d event/momentum/DXY shock) vs Medium-Term Structural (1-4w Fed/liquidity cycle).\n"
         "- If both sides are equally balanced or data is contradictory: check TIE-BREAKING PROTOCOL below before declaring TIE.\n"
         "- TIE-BREAKING PROTOCOL: If scores are tied (e.g. 5 vs 5 or 6 vs 6), prioritize dominant Higher Timeframe Trend (DXY D1 trend and Real US 10Y Yield slope). Only award 'TIE' (dxy_bias='NEUTRAL', escalation_required=True) if HTF trend is also flat/indecisive.\n\n"
         "MANDATORY FACT-CHECKING CHECKLIST:\n"
