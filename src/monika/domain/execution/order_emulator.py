@@ -17,6 +17,7 @@ Spesifikasi:
 """
 
 import asyncio
+import inspect
 import logging
 import math
 from dataclasses import dataclass, field
@@ -27,6 +28,7 @@ from monika.core.primitives.event_bus import EventBus, TickPriceEvent
 from monika.core.risk.trailing_math import (
     FIXED_HORIZON_MODE,
     R_TRAILING_MODES,
+    compute_partial_tp1_plan,
     compute_r_ratchet_stop,
     parse_trailing_override,
 )
@@ -53,6 +55,10 @@ class TrackedPosition:
     last_sl_update: float = 0.0
     analysis_id: Optional[int] = None
     pair_group_id: Optional[str] = None
+    total_volume: float = 0.0
+    volume_min: float = 0.01
+    volume_step: float = 0.01
+    partial_tp1_executed: bool = False
     metadata: Dict[str, Any] = field(default_factory=dict)
 
 
@@ -158,6 +164,11 @@ class ClientOrderEmulator:
         )
         self.spread_buffer_atr = float(trail_cfg.get("spread_buffer_atr", 0.1))
         self.min_trail_step_atr = float(trail_cfg.get("min_trail_step_atr", 0.1))
+        self.partial_tp_enabled = bool(trail_cfg.get("partial_tp_enabled", True))
+        self.partial_tp1_fraction = float(trail_cfg.get("partial_tp1_fraction", 0.60))
+        self.partial_tp1_atr_multiple = float(trail_cfg.get("partial_tp1_atr_multiple", 1.00))
+        self.partial_tp1_be_buffer_atr = float(trail_cfg.get("partial_tp1_be_buffer_atr", 0.05))
+        self.runner_tp2_atr_multiple = float(trail_cfg.get("runner_tp2_atr_multiple", 2.25))
 
         self._positions: Dict[int, TrackedPosition] = {}
         self._lock = asyncio.Lock()
@@ -250,6 +261,10 @@ class ClientOrderEmulator:
                 trailing_activated=trail_active,
                 analysis_id=analysis_id,
                 pair_group_id=pair_group_id,
+                total_volume=float((metadata or {}).get("volume", 0.0) or 0.0),
+                volume_min=float((metadata or {}).get("volume_min", 0.01) or 0.01),
+                volume_step=float((metadata or {}).get("volume_step", 0.01) or 0.01),
+                partial_tp1_executed=bool((metadata or {}).get("partial_tp1_executed", False)),
                 metadata=metadata or {},
             )
             is_new = existing is None
@@ -328,6 +343,11 @@ class ClientOrderEmulator:
                 meta_updates["initial_sl"] = curr.metadata["initial_sl"]
             elif sl > 0:
                 meta_updates["initial_sl"] = sl
+            pos_vol = float(getattr(p, "volume", 0.0) or getattr(p, "total_volume", 0.0) or 0.0)
+            if pos_vol > 0.0:
+                meta_updates["volume"] = pos_vol
+            if curr and getattr(curr, "partial_tp1_executed", False):
+                meta_updates["partial_tp1_executed"] = True
 
             pos = await self.register_position(
                 ticket=int(t),
@@ -510,6 +530,56 @@ class ClientOrderEmulator:
                             if lock_sl < (new_sl or current_sl):
                                 new_sl = lock_sl
                                 reason = f"near_tp_lock (profit={profit_distance:.5f} >= 0.90 TP, locked 0.45 TP {lock_sl:.5f})"
+
+            partial_close_lots: float = 0.0
+            pos_vol = float(getattr(pos, "total_volume", 0.0) or getattr(pos, "volume", 0.0) or 0.0)
+            pos_done = bool(getattr(pos, "partial_tp1_executed", False))
+            if self.partial_tp_enabled and pos_vol > 0.0 and not pos_done and atr > 0:
+                tp1_plan = compute_partial_tp1_plan(
+                    direction=pos.direction,
+                    entry_price=entry,
+                    current_price=current_price,
+                    current_sl=new_sl or current_sl,
+                    atr=atr,
+                    total_volume=pos_vol,
+                    volume_min=float(getattr(pos, "volume_min", 0.01) or 0.01),
+                    volume_step=float(getattr(pos, "volume_step", 0.01) or 0.01),
+                    partial_tp_enabled=self.partial_tp_enabled,
+                    partial_tp1_fraction=self.partial_tp1_fraction,
+                    partial_tp1_atr_multiple=self.partial_tp1_atr_multiple,
+                    partial_tp1_be_buffer_atr=self.partial_tp1_be_buffer_atr,
+                    runner_tp2_atr_multiple=self.runner_tp2_atr_multiple,
+                    stops_level_distance=float(self.settings.get("stops_level", 0.0) or 0.0),
+                )
+                if tp1_plan["triggered"]:
+                    if tp1_plan["should_partial_close"]:
+                        partial_close_lots = float(tp1_plan["partial_lots"])
+                    if tp1_plan["be_sl"] is not None:
+                        be_candidate = float(tp1_plan["be_sl"])
+                        new_sl = be_candidate
+                        reason = (
+                            f"tp1_partial_be (close_lots={partial_close_lots:.2f}, be_sl={be_candidate:.5f})"
+                            if partial_close_lots > 0
+                            else f"tp1_be_fallback (vol={pos_vol:.2f}, be_sl={be_candidate:.5f})"
+                        )
+
+            if partial_close_lots > 0.0 and self.execution_service is not None:
+                close_fn = getattr(self.execution_service, "close_position_by_ticket", None)
+                if callable(close_fn):
+                    try:
+                        async with asyncio.timeout(5.0):
+                            c_raw = close_fn(
+                                pos.ticket,
+                                lots=partial_close_lots,
+                                requested_by="client_order_emulator_tp1",
+                                reason=reason,
+                            )
+                            c_res = await c_raw if inspect.isawaitable(c_raw) else c_raw
+                        if isinstance(c_res, dict) and c_res.get("success"):
+                            pos.partial_tp1_executed = True
+                            pos.total_volume = round(max(0.0, pos_vol - partial_close_lots), 8)
+                    except Exception as pc_err:
+                        logger.warning(f"[ClientOrderEmulator] Partial TP1 close failed for #{pos.ticket}: {pc_err}")
 
             if new_sl is None or not math.isfinite(new_sl):
                 return None

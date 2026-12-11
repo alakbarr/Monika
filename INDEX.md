@@ -1427,6 +1427,7 @@
   - `parse_trailing_override(raw: Any) -> dict[str, Any]`: Decode dict/JSON trailing override payload into a normalized dict.
   - `compute_r_ratchet_stop() -> tuple[float | None, str]`: Return a stricter ``(new_sl, reason)`` if an R-multiple BE or ratchet tier triggered.
   - `compute_equity_profit_lock_sl() -> float | None`: Lock SL into profit (+lock_atr_mult ATR) once favorable price reaches +trigger_atr_mult ATR.
+  - `compute_partial_tp1_plan() -> dict[str, Any]`: Compute fail-closed Partial TP1 split, BE stop, and runner target without rounding volume UP.
   - `is_equity_intraday_eod_due(now_utc: Any, opened_at: Any) -> bool`: Return True when NYSE intraday EOD close window (15:55 ET) is reached on or after open session.
   - `is_exempt_news_sl_modification(trailing_override_raw: Any) -> bool`: Return True if breaking-news breakeven tightening must NOT modify this position's stop loss.
   - `is_exempt_friday_management(trailing_override_raw: Any) -> bool`: Return True if Friday weekend-close / BE maintenance must leave this position untouched.

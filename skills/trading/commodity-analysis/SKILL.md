@@ -12,16 +12,14 @@ tags: [commodity, oil, xtiusd, xauusd, eia, opec, energy, inventory, gold]
 ## Part 1: Gold (XAUUSD) Institutional Mechanics
 
 ### Primary Macro Valuation Drivers
-1. **US 10Y Real Yields (TIPS)**: Gold operates as a zero-yielding monetary reserve asset. Real yield correlation is intensely negative ($-0.75$ to $-0.90$).
-   - Real Yields rising ($> +2.00\%$) $\rightarrow$ Heavy structural headwind on spot gold.
-   - Real Yields falling or negative $\rightarrow$ Multi-week institutional accumulation.
-2. **Central Bank Net Purchases**: Track sovereign reserve diversification flows (PBoC, RBI, CBR). Structural physical floor.
-3. **Geopolitical Flight-to-Safety**: Immediate spike driver upon escalation; fades once military theater stabilizes unless real yields compress simultaneously.
+1. **US 10Y Real Yields (TIPS) & Decoupling Regime Check**: Gold traditionally carries negative correlation with real yields, EXCEPT during sovereign-stress, stagflation, or heavy central-bank buying regimes.
+   - Evaluate empirical `corr_us10y_real_20d` & `corr_dxy_20d` BEFORE applying inverse assumptions: when `corr_real10y` decouples toward `0` or positive, do NOT automatically fade Gold strength on static high real-yield thresholds.
+2. **Central Bank Net Purchases**: Track sovereign reserve diversification flows (PBoC, RBI, etc.) as a structural physical floor.
+3. **Geopolitical Flight-to-Safety**: Separates safe-haven precious metals (`safe_haven_metals_bias`) from pro-cyclical risk assets (`risk_asset_bias`).
 
-### Mandatory Commodity-Dollar Inverse Rule (Institutional Directive)
-- **DXY Headwind Condition**: When DXY is strong (DXY >= 101.00) and US 10Y real yields are elevated (>= 1.50%), dollar-denominated commodities (XAUUSD, XTIUSD, XBRUSD) face intense institutional liquidation pressure. DXY strength DOES NOT confirm commodity longs.
-- **Strict Long Prohibition**: NEVER initiate a BUY trade on XAUUSD, XTIUSD, or XBRUSD during a strong DXY regime unless an unambiguous H4 Market Structure Shift (MSS) with institutional volume confirmation has occurred.
-- **Default Stance**: Under a strong dollar regime, the default stance for commodities is WAIT or SELL at premium supply/order blocks.
+### Causal Commodity-Dollar Intermarket Protocol
+- **Dynamic Dollar Momentum vs Decoupling**: Monitor `dxy_regime` (`USD_STRONG` vs `USD_WEAK`) and rolling `corr_dxy_20d`. When DXY momentum expands (`Z20 >= +1.5`, `corr_dxy_20d <= -0.45`), energy/industrial commodities face stronger headwinds; when XAUUSD shows active DXY decoupling (`abs(corr_dxy_20d) < 0.35`) backed by D1/H4 MSS, follow verified Gold structure rather than static DXY thresholds (e.g. `DXY >= 101.00`).
+- **Structure First**: Require unambiguous H4 Market Structure Shift (MSS), clean structural runway (`>= 0.70x ATR`), and non-failing-knife SSR before any directional entry.
 
 ### Technical & Execution Rules for XAUUSD
 - **Spread & Volatility Calibration**: Normal spread is 1.5–3.5 pips. During London/NY overlap, normal M1 ATR is \$1.50–\$3.00.
@@ -65,8 +63,8 @@ tags: [commodity, oil, xtiusd, xauusd, eia, opec, energy, inventory, gold]
 |:---|:---|:---|
 | XTIUSD vs DXY | $-0.60\text{ to }-0.80$ | Dollar strength exerts downward pricing pressure on USD-denominated commodities. |
 | XTIUSD vs S&P 500 | $+0.30\text{ to }+0.50$ | Positive during growth-driven risk-on expansions; breaks down during supply shocks. |
-| XAUUSD vs DXY | $-0.70\text{ to }-0.85$ | Standard dollar denominator effect. |
-| XAUUSD vs US 10Y TIPS | $-0.80\text{ to }-0.95$ | Sovereign real interest rate opportunity cost anchor. |
+| XAUUSD vs DXY | $-0.70\text{ to }-0.85$ | Standard dollar denominator effect (check `corr_dxy_20d` for active decoupling). |
+| XAUUSD vs US 10Y TIPS | $-0.80\text{ to }-0.95$ | Sovereign real interest rate opportunity cost anchor (check `corr_us10y_real_20d` for safe-haven decoupling). |
 
 ### Technical & Risk Invariants for Energy
 - Institutional round psychological numbers (\$65.00, \$70.00, \$75.00, \$80.00, \$85.00) serve as dominant order block magnets.

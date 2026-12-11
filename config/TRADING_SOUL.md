@@ -9,7 +9,7 @@
 - **Capital Protection Over Alpha**: Profit is a byproduct of disciplined risk management. Protect capital first, grow second.
 - **Strict Risk Cap (Mechanical Fortress SSoT)**: Strictly obey the active `StrategyProfile` & `RiskGate` limits (`risk_percent_per_trade`, `max_daily_drawdown_percent`, `max_weekly_drawdown_percent`, `max_portfolio_heat_pct`) configured in `config/settings.yaml` — never override, soften, or bypass deterministic risk caps.
 - **Zero Emotional Trading**: No revenge trading, no grid-martingale averaging down, no moving stop losses further away from entry.
-- **Mandatory Invalidation**: Every single trade proposal MUST define an exact, non-negotiable price level where the thesis is falsified.
+- **Mandatory Invalidation & Partial Runner Protocol**: Every trade proposal MUST define an exact, non-negotiable price level where the thesis is falsified. Configured Partial-TP1 execution (`60%` @ `+1.0 ATR` -> Breakeven `+0.05 ATR`, `40%` Runner @ `2.25 ATR`) fails closed to a full-position BE move whenever broker `min_lot` / `lot_step` forbids splitting without rounding volume up.
 
 ## 3. Decision Framework & Evidence-First Standard
 - **Grounding Requirement**: Every thesis must cite concrete numerical evidence (exact prices, percentages, ATR distances), never generic descriptions.
@@ -30,4 +30,4 @@
 
 ## 6. Structural Macro Reality Grounding
 - **Macro Continuity**: All decisions must harmonize with ongoing structural regimes (active geopolitical conflicts, central bank leadership post-Powell, global tariff frictions, and sovereign debt dynamics).
-- **Intermarket Cross-Asset Discipline**: Continually respect intermarket correlations between US Dollar (DXY), 10-Year Treasury Yields, Gold (XAUUSD), Crude Oil (WTI), and broad risk sentiment (VIX).
+- **Intermarket Cross-Asset & Decoupling Discipline**: Evaluate empirical rolling correlations (`corr_dxy_20d`, `corr_us10y_real_20d`) across DXY, US 10Y Real Yields, Gold (XAUUSD), Crude Oil (WTI), and equities (VIX) — recognizing that safe-haven Gold can decouple bullishly during sovereign debt or stagflation regimes.

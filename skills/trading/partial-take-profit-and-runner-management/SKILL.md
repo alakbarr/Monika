@@ -19,24 +19,18 @@ Key Objectives:
 
 ## 2. Multi-Stage Scale-Out Architecture
 
-### Stage 1: Initial Risk Zone (Entry to 1.5R - 2.0R)
-- **Stop Loss**: Maintained strictly at structural invalidation point (beyond Order Block or swing low/high).
-- **Rule**: No premature breakeven adjustment before reaching at least 1.5R or key opposing liquidity. Premature BE increases chop-out rate by up to 35%.
+### Stage 1: Initial Risk Zone (Entry to Partial TP1 Trigger `1.00 ATR`)
+- **Stop Loss**: Maintained strictly at verified structural invalidation point (minimum `>= 1.0x H4 ATR`).
+- **Rule**: Avoid tightening stop loss prematurely into micro-noise before the configured `partial_tp1_atr_multiple` (`1.00x ATR` default in `TrailingStopConfig`) is reached.
 
-### Stage 2: Target 1 (TP1) & Breakeven Trigger
-- **Milestone**: Price reaches first significant liquidity pool (e.g. Asia High/Low, Internal FVG, or 1.5R - 2.0R).
-- **Action**:
-  - Close 50% - 60% of open volume via `propose_action(action_type="partial_close_and_breakeven", params={"ticket": ticket, "volume": partial_vol})`.
-  - Concurrently move Stop Loss on remaining volume to Entry Price + buffer ($+1$ to $+2$ pips to cover broker commission & spread).
+### Stage 2: Partial TP1 (`60%` @ `+1.00 ATR`) & Breakeven (`+0.05 ATR`)
+- **Automated Engine Parity**: `ClientOrderEmulator` & `TrailingStopManager` share `compute_partial_tp1_plan` (from `monika.core.risk.trailing_math`) governed by `TrailingStopConfig` (`partial_tp_enabled=True`, `partial_tp1_fraction=0.60`, `partial_tp1_atr_multiple=1.00`, `partial_tp1_be_buffer_atr=0.05`).
+- **Fail-Closed Lot Rounding**: Partial close volume is strictly rounded **DOWN** to broker `lot_step` and executed ONLY if both `partial_lots >= min_lot` and `runner_lots >= min_lot` (e.g. `0.01` total lot skips partial split safely and falls back to full-position BE move without rounding volume up!).
+- **Manual HITL Action**: When proposing discretionary partial scale-out from chat:
+  `propose_action(action_type="partial_close_and_breakeven", params={"ticket": ticket, "volume": partial_vol})`.
 
-### Stage 3: Runner Trailing Protocol
-- **Remaining Exposure**: 40% - 50% of original position.
-- **Dynamic Trail Methods**:
-  1. **Structure Trail**: Move SL behind each newly formed H1/H4 swing low (for longs) or swing high (for shorts).
-  2. **ATR Multiple Trail**: Set trailing stop at $2.0 \times \text{ATR}(14)$ distance via `set_trailing_stop(ticket=ticket, trail_atr_multiple=2.0)`.
-  3. **Milestone Targets (TP2 & TP3)**:
-     - TP2: $3.0R$ to $4.0R$ (close additional 25%).
-     - TP3: Macro liquidity pool or HTF Order Block (close remaining runner).
+### Stage 3: Runner Trailing Protocol (`40%` Remainder -> `2.25 ATR` TP2)
+- **Remaining Exposure**: Default `40%` (`1 - partial_tp1_fraction`) trails dynamically while protected by BE SL (`entry +/- 0.05 ATR`) toward `runner_tp2_atr_multiple` (`2.25x ATR`) or higher-timeframe liquidity pool (`trailing_atr_multiple` & swing structure).
 
 ## 3. Operational Tool Commands in Monika
 - **Partial Close & Breakeven**:

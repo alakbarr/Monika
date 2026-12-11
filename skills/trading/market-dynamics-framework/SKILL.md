@@ -59,4 +59,4 @@ The composite Priced-In Score evaluates market anticipation across 4 quantitativ
 7. Dollar Index (DXY) Trend Continuity
 8. Technical Chart Levels & Liquidity Pools
 
-*Conflict Resolution Rule*: Fresh fundamental data supersede stale historical consensus. When conflicting macro data produces low conviction ($< 50\%$), submit `WAIT`.
+*Conflict Resolution Rule*: Fresh fundamental data and empirical cross-asset decoupling metrics (`corr_dxy_20d`, `corr_us10y_real_20d`) supersede stale static assumptions. Always distinguish short-term tactical catalysts (`1–3d`) from medium-term structural regimes (`1–4w`). When conflicting macro data produces low conviction ($< 50\%$), submit `WAIT`.

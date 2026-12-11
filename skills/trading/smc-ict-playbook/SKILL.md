@@ -46,7 +46,7 @@ Before scoring, classify the setup, deterministic regime telemetry, and speciali
   - `DISCOUNT_ACCUMULATION_ZONE` ($pos \le 0.38$) / `PREMIUM_DISTRIBUTION_ZONE` ($pos \ge 0.62$) $\rightarrow$ evaluate trend continuation pullbacks first when D1+H4 trend aligns and ADR room $\ge 30\%$; fade reversals ONLY with confirmed liquidity sweep + displacement MSS.
 
 1. **Engine 1 (Institutional Synergy / Trend-Aligned / Neutral POI Retest)**:
-   - *Condition*: `Technical == Macro` (`Uncrowded Institutional Synergy` when `Sentiment != Tech` is the highest-expectancy setup at `81.8%` 12h accuracy) or trade direction aligns with/is neutral to Stage 1 macro and D1/H4 structure.
+   - *Condition*: `Technical == Macro` (`Uncrowded Institutional Synergy` when `Sentiment != Tech`) or trade direction aligns with verified Stage 1 macro, causal SSR runway (`>= 0.70x ATR`), and D1/H4 structure.
    - *Specialist Anti-Crowding Rule*: Treat `Sentiment Specialist` as a non-blocking crowding/exhaustion gauge, NEVER as a primary directional blocker when retail positioning is moderate ($35\%\text{--}68\%$). Guard against **Crowded 3-of-3 Exhaustion** (`Tech == Macro == Sentiment` when price is already extended past Equilibrium: $pos > 0.55$ for `BUY` or $pos < 0.45$ for `SELL`).
    - *Criteria*: Reward-to-Risk $R:R \ge 1.50$ (intraday target $\approx 1.55\times\text{SL}$), spatial anti-chasing bounds $pos \le 0.85$ for `BUY` and $pos \ge 0.15$ for `SELL`. Liquidity sweep is an optional bonus (+2), NOT mandatory.
 2. **Engine 2 (Contra-Macro Liquidity Sweep / Turtle Soup)**:
@@ -85,7 +85,7 @@ EXECUTION_ENGINE: [ENGINE_1_POI_RETEST / ENGINE_2_LIQUIDITY_SWEEP]
 
 --- SHARED CONTEXT & RISK FILTERS (Max 3 pts) ---
 [ ] F9_COT_ALIGNED: COT / Positioning not extreme against trade direction? YES(+1)/NO(0) = __
-[ ] F10_VIX_OK: VIX < 20? YES(+1)/NO(0); VIX >= 30: BLOCKING_ISSUE = __
+[ ] F10_VIX_OK: Asset-aware VIX gate (Indices/Equities/Crypto/Energy: VIX < 20; Safe-Haven Gold/Silver/Major FX: VIX < 35)? YES(+1)/NO(0) = __
 [ ] F11_MICROSTRUCTURE_OK: VPIN < 0.50 or Kyle Lambda low? YES(+1)/NO(0); Toxic VPIN > 0.70: FORCED_SUBTRACT(-1) = __
 
 BASE STRUCTURAL SCORE: __ / 14

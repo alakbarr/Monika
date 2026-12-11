@@ -28,6 +28,7 @@ $$\text{Lot Size} = \frac{\text{Risk Amount (\$) }}{\text{SL Distance (Points)} 
 - **ADR Distance Ceiling**: Intraday SL distance MUST stay $\le 75\%$ of Daily ADR (or adaptive volatile ceiling $\le \max(75\%\text{ ADR}, 1.35\times\text{ATR}(14, \text{H4}))$).
 - **Take Profit Target Band**: TP must land inside $40\%\text{--}90\%$ of Daily ADR at a verified structural level.
 - **Reward-to-Risk (R:R)**: Minimum $1.50:1$ (hard floor for intraday execution); preferred target $1:2.00$ or higher.
+- **Partial TP1 & Fail-Closed Volume Rounding**: Configured Partial TP1 (`60%` @ `+1.00 ATR` -> BE `+0.05 ATR` & `40%` Runner @ `+2.25 ATR`) strictly rounds partial lots **DOWN** to broker `lot_step` and falls back cleanly to a full-position BE move when split volume or remainder violates `min_lot`.
 - **SL Tampering Prohibition**: NEVER widen or remove a stop loss post-execution.
 
 ## 3. Portfolio & Drawdown Risk Gates (Binding)

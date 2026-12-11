@@ -623,6 +623,17 @@ class _FakeBrokerGateway:
     def resolve_broker(self, settings: Any, *, dry_run: Optional[bool] = None) -> Any:
         return None
 
+    async def discover_broker_universe(
+        self,
+        client: object,
+        *,
+        include_equities: bool = False,
+        base_watchlist: Any = (),
+        max_symbols: int = 60,
+    ) -> list[dict[str, Any]]:
+        _ = (client, include_equities, base_watchlist, max_symbols)
+        return []
+
 
 @pytest.fixture
 def risk_ports(monkeypatch, tmp_path):

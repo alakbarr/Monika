@@ -3522,6 +3522,7 @@ Monika/
 │   │   │   │   ├── test_prompt_section_registry.py
 │   │   │   │   ├── test_ptc_dynamic_sdk_and_inspect.py
 │   │   │   │   ├── test_spill_and_ptc_parallel.py
+│   │   │   │   ├── test_stage1_stage2_debate_v7_upgrades.py
 │   │   │   │   ├── test_stage2_session_concurrency.py
 │   │   │   │   ├── test_team_messaging_tools.py
 │   │   │   │   ├── test_terminal_interactive_tool.py
@@ -4644,4 +4645,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4144
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4145

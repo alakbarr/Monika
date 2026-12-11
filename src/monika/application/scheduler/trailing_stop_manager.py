@@ -61,6 +61,12 @@ class TrailingStopManager:
         self.trail_atr_multiple = float(trail_cfg.get("trail_atr_multiple", 1.8))
         self.check_timeframe = trail_cfg.get("timeframe", "H1")
         self.interval_minutes = float(trail_cfg.get("check_interval_minutes", 10))
+        self.partial_tp_enabled = bool(trail_cfg.get("partial_tp_enabled", True))
+        self.partial_tp1_fraction = float(trail_cfg.get("partial_tp1_fraction", 0.60))
+        self.partial_tp1_atr_multiple = float(trail_cfg.get("partial_tp1_atr_multiple", 1.00))
+        self.partial_tp1_be_buffer_atr = float(trail_cfg.get("partial_tp1_be_buffer_atr", 0.05))
+        self.runner_tp2_atr_multiple = float(trail_cfg.get("runner_tp2_atr_multiple", 2.25))
+        self._partial_tp1_done_tickets: set[int] = set()
         self._running = False
         self._is_forex_blocked = False
         self._stop_event = asyncio.Event()

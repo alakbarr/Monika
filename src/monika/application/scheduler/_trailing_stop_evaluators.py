@@ -368,6 +368,60 @@ async def check_position(
         except Exception as tp_stat_err:
             _tsm.logger.debug(f"TradePlan status update non-fatal: {tp_stat_err}")
 
+    done_tickets: set[int] = getattr(manager, "_partial_tp1_done_tickets", set())
+    pos_volume = float(getattr(pos, "volume", 0.0) or 0.0)
+    if (
+        not custom_handled
+        and getattr(manager, "partial_tp_enabled", False)
+        and pos_volume > 0.0
+        and pos.mt5_ticket
+        and pos.mt5_ticket not in done_tickets
+        and not getattr(pos, "is_paper", False)
+    ):
+        from monika.core.risk.trailing_math import compute_partial_tp1_plan
+        from monika.domain.risk.instruments.instruments import get_instrument_spec
+
+        spec = get_instrument_spec(pos.symbol)
+        tp1_plan = compute_partial_tp1_plan(
+            direction=pos.direction,
+            entry_price=entry,
+            current_price=current_price,
+            current_sl=new_sl or current_sl,
+            atr=atr,
+            total_volume=pos_volume,
+            volume_min=float(spec.min_lot) if spec is not None else 0.01,
+            volume_step=float(spec.lot_step) if spec is not None else 0.01,
+            partial_tp_enabled=bool(manager.partial_tp_enabled),
+            partial_tp1_fraction=float(getattr(manager, "partial_tp1_fraction", 0.60)),
+            partial_tp1_atr_multiple=float(getattr(manager, "partial_tp1_atr_multiple", 1.00)),
+            partial_tp1_be_buffer_atr=float(getattr(manager, "partial_tp1_be_buffer_atr", 0.05)),
+            runner_tp2_atr_multiple=float(getattr(manager, "runner_tp2_atr_multiple", 2.25)),
+            stops_level_distance=float(spec.stops_level_pips * spec.pip_size) if spec is not None else 0.0,
+        )
+        if tp1_plan["triggered"]:
+            close_fn = (
+                getattr(manager.execution_service, "close_position_by_ticket", None)
+                if manager.execution_service
+                else None
+            )
+            if tp1_plan["should_partial_close"] and callable(close_fn):
+                try:
+                    c_raw = close_fn(
+                        pos.mt5_ticket,
+                        lots=tp1_plan["partial_lots"],
+                        requested_by="trailing_stop_manager_partial_tp1",
+                        reason=f"Partial TP1 scale-out ({tp1_plan['partial_lots']:.2f} lots) -> Runner",
+                    )
+                    c_res = await c_raw if asyncio.iscoroutine(c_raw) else c_raw
+                    if isinstance(c_res, dict) and c_res.get("success"):
+                        done_tickets.add(int(pos.mt5_ticket))
+                except Exception as pt_err:
+                    _tsm.logger.debug(f"[{pos.symbol}] Config Partial TP1 close skipped: {pt_err}")
+            if tp1_plan["be_sl"] is not None:
+                be_cand = float(tp1_plan["be_sl"])
+                new_sl = be_cand
+                reason = f"config_tp1_be (be_sl={be_cand:.5f}, runner_lots={tp1_plan['runner_lots']:.2f})"
+
     if new_sl is not None:
         min_dist = (0.2 * atr) if atr > 0 else 0.0001
         if pos.direction == "buy" and new_sl >= (current_price - min_dist):

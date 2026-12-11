@@ -21,14 +21,13 @@ Rank currency attractiveness across G10/major pairs based on policy rate differe
 
 ## MANDATORY SEQUENTIAL CHECKPOINTS
 
-### CHECKPOINT 1: Data Verification & Pre-Fetch Synthesis Mandate
-All core macro indicators are pre-fetched directly into your prompt under `[PRE-FETCHED DATA]`: news_digest, economic_calendar, dxy, treasury_yields, interest_rates, fedwatch, vix, cot_signals, surprise_summary, eurusd_momentum.
+### CHECKPOINT 1: Context-Aware Synthesis Mandate
+Inspect whether `[PRE-FETCHED DATA]` or `[EMPIRICAL ANCHORS]` are attached directly in your prompt (`news_digest`, `economic_calendar`, `dxy`, `dxy_regime`, `treasury_yields`, `yield_curve_regime_causal`, `interest_rates`, `fedwatch`, `vix`, `cot_signals`, `real_yield_context`, `surprise_summary`, `cross_asset_momentum`).
 
 > [!IMPORTANT]
-> **PRE-FETCH SYNTHESIS MANDATE (Zero Redundant Tool Calls)**:
-> If pre-fetched data is present in your context, DO NOT invoke redundant read tools (`get_treasury_yields`, `get_vix`, `get_dxy`, `get_economic_calendar`, etc.).
-> Immediately synthesize the pre-fetched indicators in your reasoning and call `submit_fundamental_brief()` directly.
-> Manual tool calls are STRICTLY reserved as an emergency fallback if a critical indicator is completely absent or returned an error during pre-fetch.
+> **SYNTHESIS & AGENTIC VERIFICATION MANDATE**:
+> When full `[PRE-FETCHED DATA]` is attached in your context, synthesize those verified metrics first and avoid redundant reads of already-populated fields.
+> In Agentic Exploration mode (or whenever `[PRE-FETCHED DATA]` omits a required pillar / flags `[DATA QUALITY WARNING]`), call the unified bundle tools (`get_macro_rates`, `get_macro_sentiment`, `get_macro_events`, `web_search`) to resolve ambiguities before calling `submit_fundamental_brief()`.
 
 | Data Source | Maximum Acceptable TTL | Action if Stale / Missing |
 |:---|:---|:---|
@@ -42,7 +41,7 @@ All core macro indicators are pre-fetched directly into your prompt under `[PRE-
 
 ### CHECKPOINT 2: Contradiction Reconciliation Protocol & Anti-Sticky Price-Action Reconciliation
 Explicitly resolve inter-market divergences in `macro_narrative` and `per_asset_macro_matrix`:
-- **Dual-Horizon Resolution (Structural vs Tactical)**: Differentiate between multi-week structural rate differential baseline and tactical (4h-24h) liquidity/reversal drivers. Separate multi-week structural yield background from the tactical 24h-48h `directional_bias` in `per_asset_macro_matrix`. If a currency pair has high rate differential but shows tactical positioning exhaustion or liquidity sweeps, acknowledge both horizons rather than forcing a dogmatic trend bias.
+- **Dual-Horizon Resolution (`horizon_short_1_3d` vs `horizon_medium_1_4w`)**: Differentiate tactical 1–3 day catalyst/DXY shock dynamics (`horizon_short_1_3d`) from multi-week structural monetary policy, 4-quadrant yield-curve trajectory (`BULL_STEEPENER`/`BEAR_STEEPENER`/`BULL_FLATTENER`/`BEAR_FLATTENER`), and systemic liquidity (`horizon_medium_1_4w`). Separate safe-haven Gold (`XAUUSD`) from pro-cyclical risk assets when central-bank/geopolitical decoupling applies.
 - **Anti-Sticky Price-Action Reconciliation**: Do NOT blindly repeat a static `"stagflation"` / `"risk-off"` counter-trend bias across all FX/Gold assets when 24h/5d price momentum (`cross_asset_momentum`) is rebounding or when `priced_in_score >= 7`. If static macro conflicts with active 24h price momentum and there is no fresh `<12h` catalyst, set `directional_bias` to `"neutral"` or align with the active tactical price impulse.
 - **USDJPY vs JPY Polarity Invariant**: Explicitly enforce `USDJPY` vs `JPY` polarity: USD strength / higher US-JP yield spread / JPY currency weakness = `USDJPY: "bullish"` (whereas JPY currency strength / BoJ hawkishness / US yield drop = `USDJPY: "bearish"`).
 - **Yields Dropping vs DXY Rallying**: Identify dominant channel. If driven by European sovereign fiscal stress or global flight-to-cash, USD rallies despite sliding yields (Liquidity Scramble). State: *"I trust USD liquidity demand over nominal yield spread because European credit risk is widening."*

@@ -186,6 +186,94 @@ def compute_equity_profit_lock_sl(
     return None
 
 
+def compute_partial_tp1_plan(
+    *,
+    direction: str,
+    entry_price: float,
+    current_price: float,
+    current_sl: float | None,
+    atr: float,
+    total_volume: float,
+    volume_min: float = 0.01,
+    volume_step: float = 0.01,
+    partial_tp_enabled: bool = True,
+    partial_tp1_fraction: float = 0.60,
+    partial_tp1_atr_multiple: float = 1.00,
+    partial_tp1_be_buffer_atr: float = 0.05,
+    runner_tp2_atr_multiple: float = 2.25,
+    stops_level_distance: float = 0.0,
+) -> dict[str, Any]:
+    """Compute fail-closed Partial TP1 split, BE stop, and runner target without rounding volume UP."""
+    empty_plan: dict[str, Any] = {
+        "triggered": False,
+        "should_partial_close": False,
+        "partial_lots": 0.0,
+        "runner_lots": max(0.0, float(total_volume or 0.0)),
+        "be_sl": None,
+        "runner_tp2_price": None,
+        "skip_reason": "disabled_or_untriggered",
+    }
+    if not partial_tp_enabled:
+        return empty_plan
+
+    dir_low = str(direction or "").strip().lower()
+    if dir_low not in ("buy", "sell"):
+        return empty_plan
+
+    ent = _opt_float(entry_price)
+    px = _opt_float(current_price)
+    atr_f = _opt_float(atr)
+    vol = _opt_float(total_volume)
+    vmin = max(1e-6, _opt_float(volume_min) or 0.01)
+    vstep = max(1e-6, _opt_float(volume_step) or 0.01)
+    if (
+        ent is None
+        or px is None
+        or atr_f is None
+        or vol is None
+        or ent <= 0.0
+        or px <= 0.0
+        or atr_f <= 0.0
+        or vol <= 0.0
+    ):
+        return empty_plan
+
+    profit_dist = (px - ent) if dir_low == "buy" else (ent - px)
+    if profit_dist < max(0.1, float(partial_tp1_atr_multiple)) * atr_f:
+        return empty_plan
+
+    frac = min(0.90, max(0.10, float(partial_tp1_fraction)))
+    steps = math.floor((vol * frac) / vstep + 1e-12)
+    partial_lots = round(steps * vstep, 8)
+    runner_lots = round(vol - partial_lots, 8)
+
+    can_split = partial_lots >= (vmin - 1e-12) and runner_lots >= (vmin - 1e-12)
+    cur_sl = _opt_float(current_sl)
+    be_buf = max(0.0, float(partial_tp1_be_buffer_atr)) * atr_f
+    raw_be = (ent + be_buf) if dir_low == "buy" else (ent - be_buf)
+    min_dist = max(max(0.0, float(stops_level_distance or 0.0)), 0.10 * atr_f)
+
+    valid_be: float | None = None
+    if dir_low == "buy":
+        if (cur_sl is None or cur_sl <= 0.0 or raw_be > cur_sl) and raw_be <= (px - min_dist):
+            valid_be = raw_be
+        runner_tp2 = ent + (max(1.0, float(runner_tp2_atr_multiple)) * atr_f)
+    else:
+        if (cur_sl is None or cur_sl <= 0.0 or raw_be < cur_sl) and raw_be >= (px + min_dist):
+            valid_be = raw_be
+        runner_tp2 = ent - (max(1.0, float(runner_tp2_atr_multiple)) * atr_f)
+
+    return {
+        "triggered": True,
+        "should_partial_close": can_split,
+        "partial_lots": partial_lots if can_split else 0.0,
+        "runner_lots": runner_lots if can_split else round(vol, 8),
+        "be_sl": valid_be,
+        "runner_tp2_price": runner_tp2,
+        "skip_reason": None if can_split else "insufficient_volume_for_split",
+    }
+
+
 def is_equity_intraday_eod_due(
     now_utc: Any,
     opened_at: Any,
@@ -250,6 +338,7 @@ __all__ = [
     "R_TRAILING_MODES",
     "build_macro_council_exit_override",
     "compute_equity_profit_lock_sl",
+    "compute_partial_tp1_plan",
     "compute_r_ratchet_stop",
     "is_equity_intraday_eod_due",
     "is_exempt_friday_management",
