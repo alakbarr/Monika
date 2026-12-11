@@ -539,6 +539,7 @@ class ChatAgent(
                 re.I,
             )
         )
+        self._active_turn_domain_hint = domain_profile
         if stripped_msg and not stripped_msg.lstrip().startswith("/") and not is_pure_greeting:
             await self._ensure_intent_signals(
                 clean_message,

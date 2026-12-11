@@ -430,7 +430,21 @@ class PromptBuilderComponent(_ChatAgentBase):
 
         # Decision Model Intent & Model Tier Routing
         try:
-            decision_res = await self._invoke_decision_intent_classifier(msg)
+            from monika.application.agent.chat_intent_fusion import strip_internal_routing_wrappers
+
+            clean_key = strip_internal_routing_wrappers(str(msg or ""))
+            cached = getattr(self, "_last_intent_decision", None)
+            if (
+                isinstance(cached, tuple)
+                and len(cached) == 2
+                and cached[0] == clean_key
+                and isinstance(cached[1], dict)
+            ):
+                decision_res = cached[1]
+            else:
+                decision_res = await self._ensure_intent_signals(
+                    msg, domain_hint=getattr(self, "_active_turn_domain_hint", None)
+                )
             if isinstance(decision_res, dict):
                 tier = decision_res.get("model_tier")
                 choice_val = tier.get("choice") if isinstance(tier, dict) else tier
