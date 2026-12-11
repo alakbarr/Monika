@@ -3894,6 +3894,7 @@ Monika/
 │   │   │   │   ├── test_domain_execution_full_coverage.py
 │   │   │   │   ├── test_domain_layer_audit_hardening.py
 │   │   │   │   ├── test_order_emulator.py
+│   │   │   │   ├── test_partial_tp1_exit_engine.py
 │   │   │   │   └── test_verification_engine.py
 │   │   │   ├── harness/
 │   │   │   │   ├── test_surface.py
@@ -4645,4 +4646,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4145
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4146

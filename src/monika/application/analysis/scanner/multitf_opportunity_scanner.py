@@ -8,6 +8,7 @@ from typing import Any
 
 from monika.application.analysis.calculators.causal_telemetry import (
     build_v6_bracket_options,
+    coerce_ohlcv_bar_rows,
     compute_dxy_regime_metrics,
     compute_quantitative_checks,
     compute_timeframe_ssr_metrics,
@@ -259,8 +260,8 @@ async def load_and_scan_from_store(
             continue
         tf_bucket: dict[str, Sequence[Mapping[str, Any]]] = {}
         for tf in tfs:
-            rows = await store.list_ohlcv_bars(symbol=raw_sym, timeframe=tf, ascending=True, limit=40, tx=tx)
-            tf_bucket[tf] = [dict(r) for r in rows if isinstance(r, Mapping)]
+            rows = await store.list_ohlcv_bars(symbol=raw_sym, timeframe=tf, ascending=False, limit=40, tx=tx)
+            tf_bucket[tf] = coerce_ohlcv_bar_rows(rows)
         bars_by_symbol[raw_sym] = tf_bucket
 
     return scan_multitf_opportunities(

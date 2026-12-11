@@ -4,6 +4,7 @@ High-Fidelity Simulated Broker Adapter (100% Research-to-Live Parity).
 
 import asyncio
 from datetime import datetime
+from decimal import Decimal
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -595,7 +596,7 @@ class SimulatedBrokerAdapter(BrokerAdapter):
         else:
             from monika.domain.risk.position_math import quantize_volume_down
 
-            rem_raw = float(pos["volume"]) - float(vol_to_close)
+            rem_raw = float(Decimal(str(pos["volume"])) - Decimal(str(vol_to_close)))
             try:
                 pos["volume"] = quantize_volume_down(rem_raw, step=0.01, min_vol=0.01, max_vol=float(pos["volume"]))
             except ValueError:

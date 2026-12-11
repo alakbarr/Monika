@@ -66,6 +66,28 @@ def _bar_sort_key(item: tuple[int, Mapping[str, Any]]) -> tuple[float, int]:
     return (float(idx), idx)
 
 
+def coerce_ohlcv_bar_rows(rows: Sequence[Any]) -> list[dict[str, Any]]:
+    """Normalize OHLCV rows from either dicts or ORM PriceOHLCV objects chronologically."""
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        if isinstance(row, Mapping):
+            out.append(dict(row))
+            continue
+        close_v = getattr(row, "close", None)
+        if close_v is not None:
+            out.append(
+                {
+                    "timestamp": getattr(row, "timestamp", None) or getattr(row, "time", None),
+                    "open": getattr(row, "open", None),
+                    "high": getattr(row, "high", None),
+                    "low": getattr(row, "low", None),
+                    "close": close_v,
+                    "volume": getattr(row, "volume", 0.0),
+                }
+            )
+    return [bar for _, bar in sorted(enumerate(out), key=_bar_sort_key)]
+
+
 def _extract_clean_ohlc(
     bars: Sequence[Mapping[str, Any]],
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
@@ -370,20 +392,31 @@ def classify_true_yield_curve_regime(yield_points: Sequence[Mapping[str, Any]]) 
     }
 
 
+_ZONE_LEVEL_KEYS: tuple[str, ...] = (
+    "price",
+    "level",
+    "price_high",
+    "price_low",
+    "gap_high",
+    "gap_low",
+    "zone_high",
+    "zone_low",
+    "high",
+    "low",
+)
+
+
 def _extract_zone_levels(zones: Sequence[Any]) -> list[float]:
     levels: list[float] = []
     for item in zones:
-        if isinstance(item, Mapping):
-            for key in ("price", "level", "zone_high", "zone_low", "high", "low"):
-                v = _to_finite_float(item.get(key))
-                if v is not None and v > 0.0:
-                    levels.append(v)
-        elif hasattr(item, "price"):
-            v = _to_finite_float(getattr(item, "price", None))
-            if v is not None and v > 0.0:
-                levels.append(v)
-        else:
-            v = _to_finite_float(item)
+        scalar = _to_finite_float(item)
+        if scalar is not None and scalar > 0.0:
+            levels.append(scalar)
+            continue
+        is_map = isinstance(item, Mapping)
+        for key in _ZONE_LEVEL_KEYS:
+            raw_v = item.get(key) if is_map else getattr(item, key, None)
+            v = _to_finite_float(raw_v)
             if v is not None and v > 0.0:
                 levels.append(v)
     return levels
@@ -590,6 +623,7 @@ def build_v6_bracket_options(
 __all__ = [
     "build_v6_bracket_options",
     "classify_true_yield_curve_regime",
+    "coerce_ohlcv_bar_rows",
     "compute_cross_currency_relative_strength",
     "compute_dxy_regime_metrics",
     "compute_macro_decoupling_metrics",

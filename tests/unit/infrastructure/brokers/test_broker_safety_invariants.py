@@ -215,3 +215,24 @@ async def test_idempotency_guard_require_durable_and_strict_reconcile():
         acquired, reason = await guard.acquire_lock("k_new", "EURUSD", "BUY", require_durable=True)
         assert acquired is False
         assert reason is not None and reason.startswith("DB_UNAVAILABLE:")
+
+
+@pytest.mark.asyncio
+async def test_simulated_broker_partial_close_preserves_exact_decimal_runner() -> None:
+    broker = SimulatedBrokerAdapter(initial_balance=10000.0)
+    broker.set_tick("XAUUSD", bid=2650.0, ask=2650.2)
+    broker.positions[42] = {
+        "ticket": 42,
+        "symbol": "XAUUSD",
+        "type": "buy",
+        "volume": 0.47,
+        "open_price": 2640.0,
+        "sl": 2630.0,
+        "tp": 2670.0,
+        "margin": 1240.0,
+    }
+    res = await broker.close_position(42, lots=0.28)
+    assert res["success"] is True
+    assert res["closed_volume"] == pytest.approx(0.28)
+    # 0.47 - 0.28 must equal 0.19 exactly (not IEEE-754 truncated down to 0.18)
+    assert broker.positions[42]["volume"] == pytest.approx(0.19, abs=1e-6)

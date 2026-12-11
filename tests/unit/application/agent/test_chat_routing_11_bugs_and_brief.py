@@ -96,20 +96,30 @@ async def test_comprehensive_asset_brief_online_full_pipeline_and_fallbacks(
             self, *, symbol: str, timeframe: str, ascending: bool, limit: int, tx: Any
         ) -> list[Any]:
             assert symbol == "XAUUSD"
-            assert ascending is True
-            return _make_bars(28, base=2650.0, step=1.8)
+            assert ascending is False
+            rows = _make_bars(28, base=2650.0, step=1.8)
+            if timeframe == "H1":
+                # Mix ORM-style attribute rows, invalid None-close sentinel, and descending DB order
+                return [SimpleNamespace(**bar) for bar in reversed(rows)] + [
+                    SimpleNamespace(timestamp=None, close=None)
+                ]
+            return rows
 
         async def list_sr_zones(self, *, symbol: str, timeframe: str, limit: int, tx: Any) -> list[Any]:
             return [
                 {"zone_type": "RESISTANCE", "price": 2735.0},
                 SimpleNamespace(zone_type="SUPPORT", level=2660.0, timeframe=timeframe),
+                SimpleNamespace(price_high=2658.0, price_low=2650.0, timeframe=timeframe),
             ]
 
         async def list_order_blocks(self, *, symbol: str, timeframe: str, limit: int, tx: Any) -> list[Any]:
             return [SimpleNamespace(direction="BULLISH", zone_high=2692.0, zone_low=2685.0)]
 
         async def list_fvg_zones(self, *, symbol: str, timeframe: str, limit: int, tx: Any) -> list[Any]:
-            return [{"direction": "BEARISH", "high": 2740.0, "low": 2736.0}]
+            return [
+                {"direction": "BEARISH", "high": 2740.0, "low": 2736.0},
+                SimpleNamespace(direction="BULLISH", gap_high=2696.0, gap_low=2691.0),
+            ]
 
     class _FakeMacroPort:
         async def get_latest_dxy(self, *, limit: int, as_of: Any) -> list[dict[str, Any]]:

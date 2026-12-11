@@ -8208,6 +8208,7 @@
 #### `causal_telemetry.py` - *Causal Signal-Strength-Reversal (SSR), Intermarket Divergence, & Bracket Telemetry Engine.*
 - **Path**: [`src/monika/application/analysis/calculators/causal_telemetry.py`](src/monika/application/analysis/calculators/causal_telemetry.py)
 - **Top-Level Functions**:
+  - `coerce_ohlcv_bar_rows(rows: Sequence[Any]) -> list[dict[str, Any]]`: Normalize OHLCV rows from either dicts or ORM PriceOHLCV objects chronologically.
   - `compute_timeframe_ssr_metrics(bars: Sequence[Mapping[str, Any]]) -> dict[str, Any]`: Compute strictly causal SSR exhaustion metrics on completed OHLC bars.
   - `compute_dxy_regime_metrics(dxy_bars: Sequence[Mapping[str, Any]]) -> dict[str, Any]`: Compute causal DXY exhaustion & polarity state on closed bars.
   - `compute_cross_currency_relative_strength(pair_bars_map: Mapping[str, Sequence[Mapping[str, Any]]]) -> dict[str, Any]`: Compute synthetic relative currency strength across G10 FX + Gold pairs.

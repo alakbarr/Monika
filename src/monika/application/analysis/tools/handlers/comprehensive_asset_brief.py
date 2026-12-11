@@ -12,6 +12,7 @@ from typing import Any, Optional
 import monika.core.primitives.clock as clock
 from monika.application.analysis.calculators.causal_telemetry import (
     build_v6_bracket_options,
+    coerce_ohlcv_bar_rows,
     compute_dxy_regime_metrics,
     compute_macro_decoupling_metrics,
     compute_quantitative_checks,
@@ -46,7 +47,21 @@ def _compact_zone(item: object) -> dict[str, Any]:
     if isinstance(item, Mapping):
         return {str(k): v for k, v in item.items() if v is not None}
     out: dict[str, Any] = {}
-    for attr in ("zone_type", "direction", "price", "level", "zone_high", "zone_low", "high", "low", "timeframe"):
+    for attr in (
+        "zone_type",
+        "direction",
+        "price",
+        "level",
+        "price_high",
+        "price_low",
+        "gap_high",
+        "gap_low",
+        "zone_high",
+        "zone_low",
+        "high",
+        "low",
+        "timeframe",
+    ):
         val = getattr(item, attr, None)
         if val is not None:
             out[attr] = val
@@ -107,8 +122,10 @@ async def handle_get_comprehensive_asset_brief(
         try:
             mkt_store = resolve_port("tool_market_store", ToolMarketStorePort)
             for tf in ("D1", "H4", "H1", "M15"):
-                bars = await mkt_store.list_ohlcv_bars(symbol=canon, timeframe=tf, ascending=True, limit=40, tx=session)
-                bar_list = [dict(b) for b in bars if isinstance(b, Mapping)]
+                bars = await mkt_store.list_ohlcv_bars(
+                    symbol=canon, timeframe=tf, ascending=False, limit=40, tx=session
+                )
+                bar_list = coerce_ohlcv_bar_rows(bars)
                 tf_ssr[tf] = compute_timeframe_ssr_metrics(bar_list)
                 if tf == "D1" and bar_list:
                     closes_d1 = [float(b["close"]) for b in bar_list if isinstance(b.get("close"), (int, float))]
