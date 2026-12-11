@@ -2,7 +2,6 @@ package ai.monika.trading
 
 import android.os.Bundle
 import androidx.activity.enableEdgeToEdge
-import app.tauri.TauriActivity
 
 /**
  * Monika Android Remote Companion entry activity.

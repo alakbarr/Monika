@@ -85,7 +85,12 @@ def _make_python_zip(path: Path, *, nested: bool = False) -> Path:
 
 
 def _make_pg_zip(
-    path: Path, *, nested_prefix: str = "", include_pg_ctl: bool = True, include_pgvec: bool = False
+    path: Path,
+    *,
+    nested_prefix: str = "",
+    include_pg_ctl: bool = True,
+    include_pgvec: bool = False,
+    include_bloat: bool = False,
 ) -> Path:
     entries: dict[str, bytes] = {
         f"{nested_prefix}bin/initdb.exe": b"MZ_INITDB",
@@ -95,6 +100,11 @@ def _make_pg_zip(
     if include_pgvec:
         entries[f"{nested_prefix}lib/vector.dll"] = b"MZ_VECTOR_DLL"
         entries[f"{nested_prefix}share/extension/vector.control"] = b"default_version = '0.8.0'\n"
+    if include_bloat:
+        entries[f"{nested_prefix}pgAdmin 4/pgAdmin4.exe"] = b"MZ_PGADMIN"
+        entries[f"{nested_prefix}StackBuilder/stackbuilder.exe"] = b"MZ_SB"
+        entries[f"{nested_prefix}doc/index.html"] = b"<html></html>"
+        entries[f"{nested_prefix}include/postgres_ext.h"] = b"#define PG_EXT\n"
     return _make_zip(path, entries)
 
 
@@ -249,7 +259,9 @@ def test_stage_postgres_vcredist_manifest_and_full_bundle_build(
     py_bad_zip = _make_zip(tmp_path / "py_bad.zip", {"readme.txt": b"no python.exe"})
 
     pg_flat_zip = _make_pg_zip(tmp_path / "pg_flat.zip", nested_prefix="", include_pgvec=True)
-    pg_nested_zip = _make_pg_zip(tmp_path / "pg_nested.zip", nested_prefix="pgsql/", include_pgvec=False)
+    pg_nested_zip = _make_pg_zip(
+        tmp_path / "pg_nested.zip", nested_prefix="pgsql/", include_pgvec=False, include_bloat=True
+    )
     pg_missing_ctl = _make_pg_zip(tmp_path / "pg_noctl.zip", include_pg_ctl=False)
     pg_bad_zip = _make_zip(tmp_path / "pg_bad.zip", {"empty.txt": b"x"})
 
@@ -269,6 +281,8 @@ def test_stage_postgres_vcredist_manifest_and_full_bundle_build(
     (rt_pg / "_pg_extract_tmp").mkdir(parents=True)
     pg_res = brb.stage_postgres_portable(rt_pg, pg_archive=pg_nested_zip, pgvector_dir=pgvec_flat)
     assert "lib/vector.dll" in pg_res["pgvector_files"]
+    for stripped in ("pgAdmin 4", "StackBuilder", "doc", "include"):
+        assert not (rt_pg / "postgres" / stripped).exists()
 
     assert (
         brb.stage_postgres_portable(tmp_path / "rt_pg_flat", pg_archive=pg_flat_zip, require_pgvector=False)[

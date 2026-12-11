@@ -285,6 +285,12 @@ def stage_postgres_portable(
         if not (pg_root / "bin" / required_exe).is_file():
             raise BundleBuildError(f"Missing required PostgreSQL binary: postgres/bin/{required_exe}")
 
+    # Strip EDB desktop GUI, manual docs, C headers, and symbol bloat unused by portable runtime.
+    for bloat_dir in ("pgAdmin 4", "StackBuilder", "doc", "include", "symbols"):
+        candidate = pg_root / bloat_dir
+        if candidate.is_dir():
+            shutil.rmtree(candidate, ignore_errors=True)
+
     pgvector_staged: list[str] = []
     if pgvector_dir is not None:
         vec_src = pgvector_dir.resolve()
