@@ -97,6 +97,7 @@ class ChatAgent(
 
         # Fast-reflex intent tier router (<100ms) for Auto mode
         self._client_intent = get_client_for_task("decision_chat_intent", settings)
+        self._turn_intent_signals: Optional[dict[str, Any]] = None
         self._domain_role_clients: dict[str, Any] = {}
 
         self._pending_actions: dict[str, PendingAction] = {}
@@ -539,19 +540,23 @@ class ChatAgent(
                 re.I,
             )
         )
-        self._active_turn_domain_hint = domain_profile
+        turn_intent: Optional[dict[str, Any]] = None
         if stripped_msg and not stripped_msg.lstrip().startswith("/") and not is_pure_greeting:
-            await self._ensure_intent_signals(
+            turn_intent = await self._ensure_intent_signals(
                 clean_message,
                 domain_hint=domain_profile,
                 has_image=bool(image_bytes),
                 replied_text=replied_message_text,
             )
 
-        if domain_profile in ("trading", "general"):
-            preference = await self._resolve_tier_with_sticky(clean_message, preference)
-        elif preference == "auto":
-            preference = "tier_deep"
+        self._turn_intent_signals = turn_intent
+        try:
+            if domain_profile in ("trading", "general"):
+                preference = await self._resolve_tier_with_sticky(clean_message, preference)
+            elif preference == "auto":
+                preference = "tier_deep"
+        finally:
+            self._turn_intent_signals = None
 
         is_cli = getattr(self, "interface", "telegram") in ("cli", "interactive") or (
             isinstance(self.user_id, str) and (self.user_id.startswith("cli") or self.user_id == "api_client")
