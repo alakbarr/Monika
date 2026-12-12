@@ -422,6 +422,12 @@ def _extract_zone_levels(zones: Sequence[Any]) -> list[float]:
     return levels
 
 
+def _finite_atr_multiple(distance: float, atr_f: float) -> float | None:
+    """Convert a price distance into ATR multiples, failing closed on float overflow."""
+    ratio = distance / atr_f
+    return round(ratio, 3) if math.isfinite(ratio) else None
+
+
 def compute_structural_runway_atr(
     current_price: float,
     atr: float,
@@ -440,8 +446,8 @@ def compute_structural_runway_atr(
     above = [lvl for lvl in levels if lvl > px + min_clearance]
     below = [lvl for lvl in levels if lvl < px - min_clearance]
 
-    runway_up = round((min(above) - px) / atr_f, 3) if above else None
-    runway_dn = round((px - max(below)) / atr_f, 3) if below else None
+    runway_up = _finite_atr_multiple(min(above) - px, atr_f) if above else None
+    runway_dn = _finite_atr_multiple(px - max(below), atr_f) if below else None
     return {"runway_up_atr": runway_up, "runway_dn_atr": runway_dn}
 
 

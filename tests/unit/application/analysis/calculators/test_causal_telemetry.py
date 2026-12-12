@@ -209,6 +209,16 @@ def test_runway_anti_knife_quantitative_checks_and_v6_brackets() -> None:
         "runway_up_atr": None,
         "runway_dn_atr": None,
     }
+    assert compute_structural_runway_atr(
+        1.0,
+        2.807751966605188e-88,
+        sr_zones=[5.047476434762313e220],
+    ) == {"runway_up_atr": None, "runway_dn_atr": None}
+    assert compute_structural_runway_atr(
+        1e308,
+        1e-100,
+        sr_zones=[1.0],
+    ) == {"runway_up_atr": None, "runway_dn_atr": None}
 
     # Clear safe case (no d1_ssr) -> NONE
     clear_guard = evaluate_anti_falling_knife_guard(
