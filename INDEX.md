@@ -1257,8 +1257,6 @@
 - **Path**: [`src/monika/core/primitives/decision_primitives.py`](src/monika/core/primitives/decision_primitives.py)
 - **Classes**:
   - `class BoxAnswer(msgspec.Struct)`: Spatial/interval bounding-box answer emitted by Jev 1.14 `box` primitive.
-  - `class RichNoulAnswer(NoulAnswer)`: NoulAnswer extension preserving provider-native confidence when emitted.
-  - `class RichDecisionResponse(DecisionResponse)`: SystemOneResponse extension retaining parsed `box` primitive answers.
 - **Top-Level Functions**:
   - `schema_to_decision_questions(schema: dict, base_prompt: str) -> dict[str, Union[Choice, Score, Noul]]`: Dynamically converts a JSON Schema (commonly passed to classify_json)
   - `decision_questions_to_schema(questions: Mapping[str, Any]) -> dict`: Reverse schema synthesis: transforms a dictionary of Decision Model Questions (Choice, Score, Noul)

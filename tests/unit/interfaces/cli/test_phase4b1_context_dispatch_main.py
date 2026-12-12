@@ -515,6 +515,24 @@ async def test_dispatch_cli_command_all_routes(monkeypatch: pytest.MonkeyPatch) 
 
     fake_main_setup = SimpleNamespace(**{**fake_main.__dict__, "_cmd_setup": setup_configures})
     await dispatch_mod.dispatch_cli_command(SimpleNamespace(command="run", mode="paper"), fake_main_setup)
+    # Direct run with allow_onboarding=True in paper mode proceeds to _acli_run even when unconfigured; live stays blocked
+    acli_runs: list[object] = []
+
+    async def _track_acli(a: object) -> None:
+        acli_runs.append(a)
+
+    fake_main_track = SimpleNamespace(**{**fake_main.__dict__, "_acli_run": _track_acli})
+    monkeypatch.setattr(EnvFileManager, "is_configured", staticmethod(lambda: False))
+    monkeypatch.setattr(dispatch_mod.sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    await dispatch_mod.dispatch_cli_command(
+        SimpleNamespace(command="run", mode="paper", allow_onboarding=True), fake_main_track
+    )
+    assert len(acli_runs) == 1
+    await dispatch_mod.dispatch_cli_command(
+        SimpleNamespace(command="run", mode="live", allow_onboarding=True), fake_main_track
+    )
+    assert len(acli_runs) == 1
+    monkeypatch.setattr(EnvFileManager, "is_configured", staticmethod(lambda: True))
     # Direct run when already configured
     await dispatch_mod.dispatch_cli_command(SimpleNamespace(command="run", mode="paper"), fake_main)
 

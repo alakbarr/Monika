@@ -149,7 +149,10 @@ async def dispatch_cli_command(args: Any, main_mod: Any) -> None:
         elif cmd in ("run", None, ""):
             from monika.core.config.env_file_manager import EnvFileManager
 
-            if not EnvFileManager.is_configured():
+            allow_onboarding = (
+                bool(getattr(args, "allow_onboarding", False)) and getattr(args, "mode", "paper") != "live"
+            )
+            if not allow_onboarding and not EnvFileManager.is_configured():
                 if sys.stdin and hasattr(sys.stdin, "isatty") and sys.stdin.isatty():
                     from rich.prompt import Confirm
 

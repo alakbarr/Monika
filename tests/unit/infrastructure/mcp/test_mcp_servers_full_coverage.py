@@ -217,6 +217,20 @@ async def test_excel_server_full_branches(tmp_path: Path, monkeypatch: pytest.Mo
         srv.handle_tool_call("excel_list_sheets", {"file_path": "big.csv"})
     monkeypatch.setattr(excel_srv, "_MAX_SPREADSHEET_BYTES", 25 * 1024 * 1024)
 
+    # Fail-closed lazy guard when openpyxl is absent in lean bundles (preserve top-level importability)
+    import importlib as _importlib
+    import sys as _sys
+
+    try:
+        with monkeypatch.context() as mp:
+            mp.setitem(_sys.modules, "openpyxl", None)
+            _importlib.reload(excel_srv)
+            assert excel_srv.openpyxl is None
+            with pytest.raises(RuntimeError, match="openpyxl"):
+                excel_srv._require_openpyxl()
+    finally:
+        _importlib.reload(excel_srv)
+
     # CSV list, read (with start_row > 1, columns filter matching and non-matching), append (existing with cols & empty headerless)
     assert srv.handle_tool_call("excel_list_sheets", {"file_path": "big.csv"})["file_type"] == "csv"
     csv_multi = tmp_path / "multi.csv"

@@ -8,7 +8,7 @@ primitives (Choice, Score, Noul, Box).
 from collections.abc import Mapping, Sequence
 import logging
 import math
-from typing import Any, Union
+from typing import TYPE_CHECKING, Any, Union
 
 import msgspec
 from typesafe_sdk import (
@@ -79,16 +79,85 @@ class BoxAnswer(msgspec.Struct, frozen=True, kw_only=True):
     label: str = ""
 
 
-class RichNoulAnswer(NoulAnswer, frozen=True, kw_only=True):
-    """NoulAnswer extension preserving provider-native confidence when emitted."""
+def _build_rich_decision_models(
+    noul_base: type[NoulAnswer],
+    response_base: type[DecisionResponse],
+) -> tuple[type[NoulAnswer], type[DecisionResponse]]:
+    """Build RichNoulAnswer and RichDecisionResponse for msgspec (0.6.x) or pydantic (0.7.x+) SDK bases."""
+    if issubclass(noul_base, msgspec.Struct):
 
-    confidence: float | None = None
+        class _MsgspecRichNoulAnswer(noul_base, frozen=True, kw_only=True):
+            """NoulAnswer extension preserving provider-native confidence when emitted."""
+
+            confidence: float | None = None
+
+        class _MsgspecRichDecisionResponse(response_base, frozen=True, kw_only=True):
+            """DecisionResponse extension retaining parsed `box` primitive answers."""
+
+            boxes: dict[str, BoxAnswer] = msgspec.field(default_factory=dict)
+
+        _MsgspecRichNoulAnswer.__name__ = "RichNoulAnswer"
+        _MsgspecRichNoulAnswer.__qualname__ = "RichNoulAnswer"
+        _MsgspecRichDecisionResponse.__name__ = "RichDecisionResponse"
+        _MsgspecRichDecisionResponse.__qualname__ = "RichDecisionResponse"
+        return _MsgspecRichNoulAnswer, _MsgspecRichDecisionResponse
+
+    from pydantic import ConfigDict, PrivateAttr
+
+    class _PydanticRichNoulAnswer(noul_base):
+        """NoulAnswer extension preserving provider-native confidence when emitted."""
+
+        model_config = ConfigDict(frozen=True)
+        confidence: float | None = None
+
+    class _PydanticRichDecisionResponse(response_base):
+        """DecisionResponse extension retaining parsed `box` primitive answers."""
+
+        model_config = ConfigDict(frozen=True)
+        _extra_boxes: dict[str, BoxAnswer] = PrivateAttr(default_factory=dict)
+
+        def __init__(self, *, boxes: dict[str, BoxAnswer] | None = None, **data: Any) -> None:
+            super().__init__(**data)
+            object.__setattr__(self, "_extra_boxes", dict(boxes) if boxes is not None else {})
+
+        @property
+        def boxes(self) -> dict[str, BoxAnswer]:
+            return self._extra_boxes
+
+    _PydanticRichNoulAnswer.__name__ = "RichNoulAnswer"
+    _PydanticRichNoulAnswer.__qualname__ = "RichNoulAnswer"
+    _PydanticRichDecisionResponse.__name__ = "RichDecisionResponse"
+    _PydanticRichDecisionResponse.__qualname__ = "RichDecisionResponse"
+    return _PydanticRichNoulAnswer, _PydanticRichDecisionResponse
 
 
-class RichDecisionResponse(DecisionResponse, frozen=True, kw_only=True):
-    """SystemOneResponse extension retaining parsed `box` primitive answers."""
+if TYPE_CHECKING:
 
-    boxes: dict[str, BoxAnswer] = msgspec.field(default_factory=dict)
+    class RichNoulAnswer(NoulAnswer, frozen=True):
+        """NoulAnswer extension preserving provider-native confidence when emitted."""
+
+        confidence: float | None = None
+
+        def __init__(self, *, noul: float, confidence: float | None = None) -> None:
+            return None
+
+    class RichDecisionResponse(DecisionResponse, frozen=True):
+        """DecisionResponse extension retaining parsed `box` primitive answers."""
+
+        boxes: dict[str, BoxAnswer]
+
+        def __init__(
+            self,
+            *,
+            model: str,
+            answers: Mapping[str, Union[ChoiceAnswer, ScoreAnswer, NoulAnswer]],
+            usage: Usage,
+            boxes: dict[str, BoxAnswer] | None = None,
+        ) -> None:
+            return None
+
+else:
+    RichNoulAnswer, RichDecisionResponse = _build_rich_decision_models(NoulAnswer, DecisionResponse)
 
 
 def schema_to_decision_questions(schema: dict, base_prompt: str = "") -> dict[str, Union[Choice, Score, Noul]]:

@@ -12,8 +12,12 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-import openpyxl
 import pandas as pd
+
+try:
+    import openpyxl
+except ImportError:
+    openpyxl = None
 
 from monika.core.paths import get_repo_root
 from monika.core.security.nt_guard import is_dangerous_nt_namespace
@@ -32,6 +36,15 @@ _MAX_START_ROW = 1_000_000
 _MAX_ROWS_CAP = 200
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 _PROTECTED_NAMES = frozenset({p.lower() for p in PROTECTED_TARGETS})
+
+
+def _require_openpyxl() -> Any:
+    """Guard optional openpyxl so lean bundles without [doc] extras still import cleanly."""
+    if openpyxl is None:
+        raise RuntimeError(
+            "Excel workbook support requires optional dependency 'openpyxl'. Install with: pip install openpyxl"
+        )
+    return openpyxl
 
 
 def _escape_formula(val: Any) -> Any:
@@ -154,6 +167,7 @@ class ExcelMcpServer:
             self._assert_file_size(path)
             if path.suffix.lower() == ".csv":
                 return {"file_type": "csv", "sheets": ["default"], "path": str(path.relative_to(self.root_dir))}
+            openpyxl = _require_openpyxl()
             wb = openpyxl.load_workbook(path, read_only=True)
             try:
                 sheets = list(wb.sheetnames)
@@ -228,6 +242,7 @@ class ExcelMcpServer:
                 }
 
             path.parent.mkdir(parents=True, exist_ok=True)
+            openpyxl = _require_openpyxl()
             if not path.exists():
                 wb = openpyxl.Workbook()
                 try:
@@ -288,6 +303,7 @@ class ExcelMcpServer:
             escaped_headers = [_escape_formula(str(h)) for h in headers]
 
             path.parent.mkdir(parents=True, exist_ok=True)
+            openpyxl = _require_openpyxl()
             if not path.exists():
                 wb = openpyxl.Workbook()
                 try:

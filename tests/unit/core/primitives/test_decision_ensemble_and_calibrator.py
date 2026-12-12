@@ -419,3 +419,29 @@ async def test_decision_calibrator_oos_selection_and_store_roundtrip() -> None:
     empty_store = SimpleNamespace(get_system_config_value=AsyncMock(side_effect=[None, "[]"]))
     assert await cal.load_from_store(None, store=empty_store) == 0
     assert await cal.load_from_store(None, store=empty_store) == 0
+
+
+def test_build_rich_decision_models_supports_pydantic_sdk_v07_bases() -> None:
+    """Verify RichNoulAnswer & RichDecisionResponse build cleanly over Pydantic v2 bases (typesafe-sdk >= 0.7)."""
+    from pydantic import BaseModel
+    from monika.core.primitives.decision_primitives import BoxAnswer, _build_rich_decision_models
+
+    class _FakePydanticNoul(BaseModel):
+        noul: float
+
+    class _FakePydanticResp(BaseModel):
+        model: str
+        answers: dict[str, Any] = {}
+        usage: Any = None
+
+    PydRichNoul, PydRichResp = _build_rich_decision_models(_FakePydanticNoul, _FakePydanticResp)
+    ans = PydRichNoul(noul=0.82, confidence=0.91)
+    assert isinstance(ans, _FakePydanticNoul)
+    assert ans.confidence == pytest.approx(0.91)
+
+    bx = BoxAnswer(box="buy_zone", confidence=0.75, label="zone")
+    resp = PydRichResp(model="jev-latest", answers={"q": ans}, usage=None, boxes={"b": bx})
+    assert isinstance(resp, _FakePydanticResp)
+    assert resp.boxes["b"] == bx
+    resp_empty = PydRichResp(model="jev-latest")
+    assert resp_empty.boxes == {}

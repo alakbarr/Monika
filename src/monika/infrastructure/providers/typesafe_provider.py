@@ -267,8 +267,8 @@ class TypeSafeProvider(BaseLLMClient):
                     state=state, questions=decision_questions, timeout=kwargs.get("timeout", 15.0)
                 )
                 latency_ms = int((time.perf_counter() - t0) * 1000)
-                input_tokens = getattr(response.usage, "input_tokens", 0)
-                output_tokens = getattr(response.usage, "output_tokens", 0)
+                input_tokens = int(getattr(response.usage, "input_tokens", 0) or 0)
+                output_tokens = int(getattr(response.usage, "output_tokens", 0) or 0)
                 cached_tokens = getattr(response.usage, "cached_tokens", 0) or 0
                 pt_details = getattr(response.usage, "prompt_tokens_details", None)
                 if not cached_tokens and pt_details is not None:
@@ -368,8 +368,8 @@ class TypeSafeProvider(BaseLLMClient):
             latency_ms = int((time.perf_counter() - t0) * 1000)
 
             # 4. Token & Cost Logging
-            input_tokens = getattr(response.usage, "input_tokens", 0)
-            output_tokens = getattr(response.usage, "output_tokens", 0)
+            input_tokens = int(getattr(response.usage, "input_tokens", 0) or 0)
+            output_tokens = int(getattr(response.usage, "output_tokens", 0) or 0)
             cached_tokens = getattr(response.usage, "cached_tokens", 0) or 0
             pt_details = getattr(response.usage, "prompt_tokens_details", None)
             if not cached_tokens and pt_details is not None:
