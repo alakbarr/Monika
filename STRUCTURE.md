@@ -2755,6 +2755,7 @@ Monika/
 │   │   │   │   └── TokenAuditPanel.tsx
 │   │   │   └── ui/
 │   │   │       ├── __tests__/
+│   │   │       │   ├── LocalEngineBootScreen.test.tsx
 │   │   │       │   ├── UiInteractiveAndMarkdown.test.tsx
 │   │   │       │   └── UiPrimitives.test.tsx
 │   │   │       ├── AnalogDial.tsx
@@ -2770,6 +2771,7 @@ Monika/
 │   │   │       ├── ErrorBoundary.tsx
 │   │   │       ├── Icons.tsx
 │   │   │       ├── KeyboardShortcutsPanel.tsx
+│   │   │       ├── LocalEngineBootScreen.tsx
 │   │   │       ├── ManualOrderDrawer.tsx
 │   │   │       ├── ManualOrderRiskPreviewCard.tsx
 │   │   │       ├── MarkdownRenderer.tsx
@@ -4646,4 +4648,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4146
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4148

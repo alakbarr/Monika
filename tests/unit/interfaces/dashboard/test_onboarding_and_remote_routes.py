@@ -440,3 +440,79 @@ def test_onboarding_and_remote_routes_hard_denied_for_ai_tool() -> None:
                 decision = classify_api_route(method, path)
                 assert decision.policy_class == API_CLASS_HARD_DENIED
                 assert decision.allowed is False
+
+
+@pytest.mark.asyncio
+async def test_node_identity_and_onboarding_complete_resolve_live_agent_key(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Routes must resolve runtime `'agent'` registered by runtime_wiring so standby_mode reaches Desktop UI."""
+    from types import SimpleNamespace
+
+    from monika.core.container import ServiceContainer
+    from monika.interfaces.dashboard.routes.common import set_dashboard_dependencies
+
+    monkeypatch.setenv("MONIKA_HOME", str(tmp_path / "mhome_agent_key"))
+    monkeypatch.setenv("DASHBOARD_API_KEY", "owner_agent_key_456")
+    local_node = get_or_create_node_identity(label="LiveAgentKeyTest", deployment_mode="local")
+    owner_headers = {
+        "X-API-Key": "owner_agent_key_456",
+        "X-Monika-Target-Node-Id": local_node.node_id,
+    }
+
+    standby_agent = SimpleNamespace(standby_mode=True)
+
+    async def _promote() -> tuple[bool, list[str]]:
+        standby_agent.standby_mode = False
+        return True, []
+
+    standby_agent.promote_from_onboarding = _promote
+    monkeypatch.setattr(
+        "monika.application.services.onboarding_wizard_service._safe_pairing_store",
+        lambda: None,
+    )
+
+    test_container = ServiceContainer()
+    set_dashboard_dependencies(
+        container=test_container,
+        settings={"installation_tier": "full", "paper_trading": {"enabled": True}},
+        agent=standby_agent,
+    )
+    prev_container = getattr(app.state, "container", None)
+    app.state.container = test_container
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            ident_resp = await client.get("/api/v1/remote/node/identity", headers=owner_headers)
+            assert ident_resp.status_code == 200
+            assert ident_resp.json()["standby_mode"] is True
+
+            status_resp = await client.get("/api/v1/onboarding/status", headers=owner_headers)
+            assert status_resp.status_code == 200
+            assert status_resp.json()["standby_mode"] is True
+
+            complete_resp = await client.post(
+                "/api/v1/onboarding/complete",
+                headers=owner_headers,
+                json={"mark_tour_completed": False, "promote_engine": True},
+            )
+            assert complete_resp.status_code == 200
+            assert complete_resp.json()["promoted"] is True
+            assert complete_resp.json()["standby_mode"] is False
+
+            ident_after = await client.get("/api/v1/remote/node/identity", headers=owner_headers)
+            assert ident_after.status_code == 200
+            assert ident_after.json()["standby_mode"] is False
+
+            # Legacy 'trading_agent' container registration fallback remains supported
+            legacy_container = ServiceContainer()
+            legacy_agent = SimpleNamespace(standby_mode=True)
+            legacy_container.register("settings", {"installation_tier": "trial", "paper_trading": {"enabled": True}})
+            legacy_container.register("trading_agent", legacy_agent)
+            app.state.container = legacy_container
+            legacy_ident = await client.get("/api/v1/remote/node/identity", headers=owner_headers)
+            assert legacy_ident.status_code == 200
+            assert legacy_ident.json()["standby_mode"] is True
+    finally:
+        app.state.container = prev_container

@@ -21658,6 +21658,7 @@
   - `set_dashboard_dependencies(container: Optional[ServiceContainer]) -> None`: Register runtime agent dependencies onto app.state.container for interactive dashboard endpoints.
   - `get_dashboard_dependency(name: str) -> Optional[Any]`: Retrieve runtime agent dependency from app.state.container.
   - `resolve_container_dependency(container: ServiceContainer, name: str, module_getter: Optional[Callable[[str], Any]]) -> Optional[Any]`: Resolve dependency via injected ServiceContainer (honoring explicit test patches on module_getter).
+  - `resolve_settings_and_agent(container: ServiceContainer, module_getter: Optional[Callable[[str], Any]]) -> tuple[Optional[dict[str, Any]], Any]`: Resolve `(settings, agent)` from container, checking `'agent'` then legacy `'trading_agent'`.
   - `resolve_optional_container_port(container: ServiceContainer, name: str) -> Optional[Any]`: Resolve an optional injected port override from `app.state.container` when explicitly bound.
 
 #### `config.py`

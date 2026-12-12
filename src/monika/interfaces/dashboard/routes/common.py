@@ -227,6 +227,21 @@ def resolve_container_dependency(
     return container.get(name)
 
 
+def resolve_settings_and_agent(
+    container: ServiceContainer,
+    module_getter: Optional[Callable[[str], Any]] = None,
+) -> tuple[Optional[dict[str, Any]], Any]:
+    """Resolve `(settings, agent)` from container, checking `'agent'` then legacy `'trading_agent'`."""
+    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
+    getter = get_dashboard_dependency if module_getter is None else module_getter
+    raw_settings = resolve_container_dependency(eff_container, "settings", getter)
+    settings_dict = raw_settings if isinstance(raw_settings, dict) else None
+    agent = resolve_container_dependency(eff_container, "agent", getter)
+    if agent is None:
+        agent = resolve_container_dependency(eff_container, "trading_agent", getter)
+    return settings_dict, agent
+
+
 def resolve_optional_container_port(
     container: ServiceContainer,
     name: str,

@@ -258,7 +258,7 @@ def audit_keys(settings_path: str | Path | None = None) -> dict[str, Any]:
     )
 
     code_keys: set[str] = set()
-    ignored_dirs = {".git", "__pycache__", "venv", ".venv", ".pytest_cache", "node_modules", "target"}
+    ignored_dirs = {".git", "__pycache__", "venv", ".venv", ".pytest_cache", "node_modules", "target", "runtime"}
     for root, dirs, files in os.walk(base_dir):
         dirs[:] = [d for d in dirs if d not in ignored_dirs]
         for file in files:

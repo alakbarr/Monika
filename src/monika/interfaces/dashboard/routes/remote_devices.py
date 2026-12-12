@@ -15,8 +15,8 @@ from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.routes.common import (
     _CONTAINER_DEP,
     get_dashboard_dependency,
-    resolve_container_dependency,
     resolve_dashboard_container,
+    resolve_settings_and_agent,
 )
 from monika.interfaces.dashboard.schemas.remote_devices import (
     ApplyConfigSyncRequest,
@@ -41,11 +41,7 @@ remote_devices_router = router
 
 
 def _resolve_settings_and_agent(container: ServiceContainer) -> tuple[Optional[dict[str, Any]], Any]:
-    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
-    raw_settings = resolve_container_dependency(eff_container, "settings", get_dashboard_dependency)
-    settings_dict = raw_settings if isinstance(raw_settings, dict) else None
-    agent = resolve_container_dependency(eff_container, "trading_agent", get_dashboard_dependency)
-    return settings_dict, agent
+    return resolve_settings_and_agent(container, get_dashboard_dependency)
 
 
 def _resolve_request_port(request: Request) -> int:
