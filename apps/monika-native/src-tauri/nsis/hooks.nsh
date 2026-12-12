@@ -190,16 +190,25 @@ Function un.MonikaDataPageLeave
   ${EndIf}
 FunctionEnd
 
-!macro NSIS_HOOK_PREINSTALL
-  ${If} $MonikaTierExplicit == ""
-    Call MonikaApplyCmdlineArgs
-  ${EndIf}
-  DetailPrint "Stopping active Monika processes before file upgrade..."
+!macro MonikaStopActiveProcesses
+  DetailPrint "Stopping active Monika & bundled PostgreSQL processes..."
+  IfFileExists "$INSTDIR\runtime\postgres\bin\pg_ctl.exe" 0 +3
+    IfFileExists "$LOCALAPPDATA\Monika\data\pgdata\postmaster.pid" 0 +2
+      nsExec::ExecToLog '"$INSTDIR\runtime\postgres\bin\pg_ctl.exe" stop -D "$LOCALAPPDATA\Monika\data\pgdata" -m fast -t 8'
   nsExec::ExecToLog 'taskkill /IM Monika.exe /T'
   nsExec::ExecToLog 'taskkill /IM monika-native.exe /T'
   Sleep 800
   nsExec::ExecToLog 'taskkill /F /IM Monika.exe /T'
   nsExec::ExecToLog 'taskkill /F /IM monika-native.exe /T'
+  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -Command "& { param([string]$$d) if ($$d) { $$p = [IO.Path]::GetFullPath($$d).TrimEnd([char]92) + [char]92; Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith($$p, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue } } }" "$INSTDIR"'
+  Sleep 300
+!macroend
+
+!macro NSIS_HOOK_PREINSTALL
+  ${If} $MonikaTierExplicit == ""
+    Call MonikaApplyCmdlineArgs
+  ${EndIf}
+  !insertmacro MonikaStopActiveProcesses
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
@@ -236,11 +245,7 @@ FunctionEnd
   ${If} ${Silent}
     StrCpy $UninstDeleteData "0"
   ${EndIf}
-  nsExec::ExecToLog 'taskkill /IM Monika.exe /T'
-  nsExec::ExecToLog 'taskkill /IM monika-native.exe /T'
-  Sleep 500
-  nsExec::ExecToLog 'taskkill /F /IM Monika.exe /T'
-  nsExec::ExecToLog 'taskkill /F /IM monika-native.exe /T'
+  !insertmacro MonikaStopActiveProcesses
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
