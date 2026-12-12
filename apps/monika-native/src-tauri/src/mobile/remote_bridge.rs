@@ -818,6 +818,7 @@ pub async fn probe_endpoints_failover(
                 headers: HashMap::new(),
                 body: None,
                 cert_pin_sha256: pin_for_task,
+                ..Default::default()
             };
             let outcome = tokio::time::timeout(bounded_timeout, execute_pinned_fetch(req)).await;
             let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);

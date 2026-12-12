@@ -19,7 +19,8 @@ export const QrPairingWelcome: React.FC<QrPairingWelcomeProps> = ({ onOpenAddNod
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: '24px 16px',
+        padding:
+          'calc(24px + env(safe-area-inset-top, 0px)) 16px calc(24px + env(safe-area-inset-bottom, 0px)) 16px',
         background: 'var(--color-canvas)',
       }}
     >

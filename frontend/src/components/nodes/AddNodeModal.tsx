@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
-import { QrCode, Server, X } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { QrCode, Server, Settings, X } from 'lucide-react';
 import { ApiError, requestNodeDirect } from '../../lib/apiClient';
+import { COPY, useLocale } from '../../lib/i18nCopy';
 import { getNativeBridge } from '../../lib/nativeBridge';
 import { nodeRegistry, normalizeNodeEndpoint, parsePairingUri } from '../../lib/nodeRegistry';
 import type { PairExchangeResponse } from '../../types/openapi';
@@ -12,6 +13,8 @@ interface AddNodeModalProps {
 }
 
 export const AddNodeModal: React.FC<AddNodeModalProps> = ({ isOpen, onClose, onSuccess }) => {
+  const [locale] = useLocale();
+  const t = COPY[locale];
   const [pairingUri, setPairingUri] = useState('');
   const [endpoint, setEndpoint] = useState('');
   const [otpCode, setOtpCode] = useState('');
@@ -19,20 +22,52 @@ export const AddNodeModal: React.FC<AddNodeModalProps> = ({ isOpen, onClose, onS
   const [certPin, setCertPin] = useState('');
   const [deviceName, setDeviceName] = useState('Monika Client');
   const [busy, setBusy] = useState(false);
+  const [scanningQr, setScanningQr] = useState(false);
+  const [cameraPermissionDenied, setCameraPermissionDenied] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const stopQrScan = useCallback(async () => {
+    setScanningQr(false);
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.remove('monika-qr-scanning');
+    }
+    await getNativeBridge().cancelQrScan?.();
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setScanningQr(false);
+      if (typeof document !== 'undefined') {
+        document.documentElement.classList.remove('monika-qr-scanning');
+      }
+      return;
+    }
+    setError(null);
+    setCameraPermissionDenied(false);
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
-    setError(null);
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        if (scanningQr) {
+          void stopQrScan();
+        } else {
+          onClose();
+        }
       }
     };
+    const handleAndroidBackCancel = () => {
+      void stopQrScan();
+    };
     window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [isOpen, onClose]);
+    window.addEventListener('monika:cancel-qr-scan', handleAndroidBackCancel);
+    return () => {
+      window.removeEventListener('keydown', handleKey);
+      window.removeEventListener('monika:cancel-qr-scan', handleAndroidBackCancel);
+    };
+  }, [isOpen, onClose, scanningQr, stopQrScan]);
 
   if (!isOpen) return null;
 
@@ -53,7 +88,36 @@ export const AddNodeModal: React.FC<AddNodeModalProps> = ({ isOpen, onClose, onS
 
   const handleScanQr = async () => {
     setError(null);
-    const scanned = await getNativeBridge().scanQrCode();
+    setCameraPermissionDenied(false);
+    const bridge = getNativeBridge();
+    const isAndroid = bridge.getPlatform() === 'tauri-android';
+
+    if (isAndroid && bridge.scanQrCodeDetailed) {
+      setScanningQr(true);
+      if (typeof document !== 'undefined') {
+        document.documentElement.classList.add('monika-qr-scanning');
+      }
+      try {
+        const outcome = await bridge.scanQrCodeDetailed({ windowed: true });
+        if (outcome.status === 'ok') {
+          setPairingUri(outcome.content);
+          applyUriFields(outcome.content);
+        } else if (outcome.status === 'denied') {
+          setCameraPermissionDenied(true);
+          setError(outcome.message);
+        } else if (outcome.status !== 'cancelled') {
+          setError(outcome.message);
+        }
+      } finally {
+        setScanningQr(false);
+        if (typeof document !== 'undefined') {
+          document.documentElement.classList.remove('monika-qr-scanning');
+        }
+      }
+      return;
+    }
+
+    const scanned = await bridge.scanQrCode();
     if (!scanned) {
       setError('QR scanner unavailable on browser. Paste the monika://pair URI or enter OTP below.');
       return;
@@ -61,6 +125,60 @@ export const AddNodeModal: React.FC<AddNodeModalProps> = ({ isOpen, onClose, onS
     setPairingUri(scanned);
     applyUriFields(scanned);
   };
+
+  if (scanningQr) {
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="QR Scanner Viewfinder"
+        style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: 10050,
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          padding:
+            'calc(24px + env(safe-area-inset-top, 0px)) 20px calc(32px + env(safe-area-inset-bottom, 0px)) 20px',
+          background: 'transparent',
+          pointerEvents: 'auto',
+        }}
+      >
+        <div
+          className="ws-pill"
+          style={{
+            background: 'rgba(11, 14, 17, 0.85)',
+            color: '#F8FAFC',
+            border: '1px solid rgba(255,255,255,0.2)',
+            padding: '8px 14px',
+          }}
+        >
+          Arahkan kamera ke QR Pairing Monika
+        </div>
+        <div
+          style={{
+            width: '240px',
+            height: '240px',
+            borderRadius: '16px',
+            border: '2px solid var(--color-gain)',
+            boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.45)',
+            pointerEvents: 'none',
+          }}
+        />
+        <button
+          type="button"
+          className="ws-btn-primary"
+          style={{ minHeight: '48px', minWidth: '180px', justifyContent: 'center' }}
+          onClick={() => void stopQrScan()}
+        >
+          <X size={16} />
+          <span>{t.qrCancelBtn}</span>
+        </button>
+      </div>
+    );
+  }
 
   const handleUriChange = (val: string) => {
     setPairingUri(val);
@@ -302,8 +420,29 @@ export const AddNodeModal: React.FC<AddNodeModalProps> = ({ isOpen, onClose, onS
           </div>
 
           {error && (
-            <div role="alert" style={{ fontSize: '12px', fontFamily: 'var(--font-mono)', color: 'var(--color-loss)' }}>
-              {error}
+            <div
+              role="alert"
+              style={{
+                fontSize: '12px',
+                fontFamily: 'var(--font-mono)',
+                color: 'var(--color-loss)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+              }}
+            >
+              <span>{error}</span>
+              {cameraPermissionDenied && (
+                <button
+                  type="button"
+                  className="ws-btn-subtle"
+                  style={{ alignSelf: 'flex-start' }}
+                  onClick={() => void getNativeBridge().openCameraSettings?.()}
+                >
+                  <Settings size={13} />
+                  <span>{t.qrOpenSettingsBtn}</span>
+                </button>
+              )}
             </div>
           )}
 

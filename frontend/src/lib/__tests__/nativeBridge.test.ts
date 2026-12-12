@@ -8,6 +8,7 @@ import {
   getNativeBridge,
   installGlobalWebViewInterceptors,
   isTailscaleWireguardUrl,
+  openNativeAwareWebSocket,
   resetNativeBridge,
   setNativeBridge,
   shouldUseNativeTransport,
@@ -347,22 +348,41 @@ describe('nativeBridge', () => {
     const writeTextFile = vi.fn().mockResolvedValue(undefined);
     const writeFile = vi.fn().mockResolvedValue(undefined);
     const scan = vi.fn().mockResolvedValue({ content: 'monika://pair?c=1234-5678' });
+    const checkPermissions = vi.fn().mockResolvedValue('granted');
+    const requestPermissions = vi.fn().mockResolvedValue('granted');
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    const openAppSettings = vi.fn().mockResolvedValue(undefined);
     const authenticate = vi.fn().mockResolvedValue(undefined);
     const check = vi
       .fn()
       .mockResolvedValueOnce({ version: '3.0.0' })
       .mockResolvedValueOnce(null);
     const platform = vi.fn().mockResolvedValue('windows');
+    const isPermissionGranted = vi.fn().mockResolvedValue(true);
+    const requestPermission = vi.fn().mockResolvedValue('granted');
+    const listen = vi.fn().mockImplementation(async (_ev: string, cb: (e: { payload: unknown }) => void) => {
+      cb({ payload: { ok: true } });
+      return () => {};
+    });
 
     vi.doMock('@tauri-apps/api/core', () => ({ invoke: coreInvoke }));
+    vi.doMock('@tauri-apps/api/event', () => ({ listen }));
     vi.doMock('@tauri-apps/plugin-opener', () => ({ openUrl }));
     vi.doMock('@tauri-apps/plugin-clipboard-manager', () => ({ writeText }));
     vi.doMock('@tauri-apps/plugin-dialog', () => ({ save }));
     vi.doMock('@tauri-apps/plugin-fs', () => ({ writeTextFile, writeFile }));
-    vi.doMock('@tauri-apps/plugin-barcode-scanner', () => ({ scan, Format: { QRCode: 'QR_CODE' } }));
+    vi.doMock('@tauri-apps/plugin-barcode-scanner', () => ({
+      scan,
+      checkPermissions,
+      requestPermissions,
+      cancel,
+      openAppSettings,
+      Format: { QRCode: 'QR_CODE' },
+    }));
     vi.doMock('@tauri-apps/plugin-biometric', () => ({ authenticate }));
     vi.doMock('@tauri-apps/plugin-updater', () => ({ check }));
     vi.doMock('@tauri-apps/plugin-os', () => ({ platform }));
+    vi.doMock('@tauri-apps/plugin-notification', () => ({ isPermissionGranted, requestPermission }));
 
     const rt = createDefaultTauriRuntime();
     expect(await rt.invoke('cmd', { a: 1 })).toBe('ok');
@@ -371,13 +391,24 @@ describe('nativeBridge', () => {
     expect(await rt.saveDialog({ defaultPath: 'a.txt' })).toBe('/tmp/out.txt');
     await rt.writeTextFile('/tmp/out.txt', 'hi');
     await rt.writeBinaryFile('/tmp/out.bin', new Uint8Array([1]));
-    expect(await rt.scanBarcode()).toEqual({ content: 'monika://pair?c=1234-5678' });
+    expect(await rt.scanBarcode({ windowed: true })).toEqual({ content: 'monika://pair?c=1234-5678' });
+    expect(await rt.checkBarcodePermission?.()).toBe('granted');
+    expect(await rt.requestBarcodePermission?.()).toBe('granted');
+    await rt.cancelBarcode?.();
+    await rt.openBarcodeSettings?.();
     expect(await rt.authenticateBiometric('verify')).toBe(true);
     expect(await rt.checkUpdate()).toEqual({ available: true, version: '3.0.0' });
     expect(await rt.checkUpdate()).toEqual({ available: false });
     expect(await rt.getOsPlatform()).toBe('windows');
+    expect(await rt.isNotificationPermissionGranted?.()).toBe(true);
+    expect(await rt.requestNotificationPermission?.()).toBe('granted');
+    const handler = vi.fn();
+    const unlisten = await rt.listenEvent?.('ev', handler);
+    expect(handler).toHaveBeenCalledWith({ ok: true });
+    unlisten?.();
 
     vi.doUnmock('@tauri-apps/api/core');
+    vi.doUnmock('@tauri-apps/api/event');
     vi.doUnmock('@tauri-apps/plugin-opener');
     vi.doUnmock('@tauri-apps/plugin-clipboard-manager');
     vi.doUnmock('@tauri-apps/plugin-dialog');
@@ -386,6 +417,7 @@ describe('nativeBridge', () => {
     vi.doUnmock('@tauri-apps/plugin-biometric');
     vi.doUnmock('@tauri-apps/plugin-updater');
     vi.doUnmock('@tauri-apps/plugin-os');
+    vi.doUnmock('@tauri-apps/plugin-notification');
   });
 
   it('installGlobalWebViewInterceptors intercepts _blank links in Tauri and blocks unsafe schemes', async () => {
@@ -589,5 +621,258 @@ describe('nativeBridge', () => {
       title: 'Approval',
       body: 'Confirm trade',
     });
+  });
+
+  it('covers FormData pinnedFetch, PinnedWebSocketClient, QR permission/HUD/settings, notifications & desktop supervisor commands', async () => {
+    const invokeMock = vi.fn().mockResolvedValue(undefined);
+    let capturedWsListener: ((payload: Record<string, unknown>) => void) | null = null;
+    const unlistenMock = vi.fn();
+    const checkPermMock = vi.fn().mockResolvedValue('prompt');
+    const reqPermMock = vi.fn().mockResolvedValue('denied');
+    const scanMock = vi.fn();
+    const cancelMock = vi.fn().mockResolvedValue(undefined);
+    const openSettingsMock = vi.fn().mockResolvedValue(undefined);
+    const notifGrantedMock = vi.fn().mockResolvedValue(false);
+    const notifReqMock = vi.fn().mockResolvedValue('denied');
+
+    const runtime: TauriRuntimeDeps = {
+      invoke: invokeMock,
+      openUrl: vi.fn(),
+      writeClipboard: vi.fn(),
+      saveDialog: vi.fn(),
+      writeTextFile: vi.fn(),
+      writeBinaryFile: vi.fn(),
+      scanBarcode: scanMock,
+      checkBarcodePermission: checkPermMock,
+      requestBarcodePermission: reqPermMock,
+      cancelBarcode: cancelMock,
+      openBarcodeSettings: openSettingsMock,
+      authenticateBiometric: vi.fn().mockResolvedValue(true),
+      checkUpdate: vi.fn().mockResolvedValue({ available: false }),
+      getOsPlatform: vi.fn().mockResolvedValue('android'),
+      isNotificationPermissionGranted: notifGrantedMock,
+      requestNotificationPermission: notifReqMock,
+      listenEvent: vi.fn(async (ev, cb) => {
+        if (ev === 'monika://ws-event') {
+          capturedWsListener = cb as (payload: Record<string, unknown>) => void;
+        }
+        return unlistenMock;
+      }),
+    };
+
+    const androidBridge = createTauriAdapter('tauri-android', runtime);
+
+    // Non-Android / missing listenEvent desktop methods
+    const winBridge = createTauriAdapter('tauri-windows', {
+      ...runtime,
+      getOsPlatform: vi.fn().mockResolvedValue('windows'),
+      listenEvent: undefined,
+    });
+    expect(await androidBridge.getSupervisorStatus?.()).toBeNull();
+    expect(await androidBridge.restartLocalSupervisors?.()).toBeNull();
+    expect(await androidBridge.openLogsDirectory?.()).toBeNull();
+    await androidBridge.prepareForUpdate?.();
+    await winBridge.cancelQrScan?.();
+    await winBridge.openCameraSettings?.();
+    expect(await winBridge.ensureNotificationPermission?.()).toBe(true);
+    const noopUnlisten = await winBridge.subscribeTauriEvent?.('ev', () => {});
+    noopUnlisten?.();
+
+    invokeMock.mockResolvedValueOnce({
+      installationTier: 'trial',
+      deploymentMode: 'local',
+      postgres: { status: 'disabled_trial' },
+      engine: { status: 'running', port: 8000 },
+    });
+    expect((await winBridge.getSupervisorStatus?.())?.engine.status).toBe('running');
+    invokeMock.mockRejectedValueOnce(new Error('boom'));
+    expect(await winBridge.getSupervisorStatus?.()).toBeNull();
+    invokeMock.mockResolvedValueOnce({ installationTier: 'trial', deploymentMode: 'local', postgres: { status: 'disabled_trial' }, engine: { status: 'starting' } });
+    expect((await winBridge.restartLocalSupervisors?.())?.engine.status).toBe('starting');
+    invokeMock.mockResolvedValueOnce('D:\\logs');
+    expect(await winBridge.openLogsDirectory?.()).toBe('D:\\logs');
+    invokeMock.mockResolvedValueOnce(undefined);
+    await winBridge.prepareForUpdate?.();
+    const realUnlisten = await androidBridge.subscribeTauriEvent?.('monika://test', () => {});
+    realUnlisten?.();
+
+    // FormData body_base64 via pinnedFetch
+    invokeMock.mockResolvedValueOnce({ status: 201, headers: { 'x-ok': '1' }, body: '{"uploaded":true}' });
+    const form = new FormData();
+    form.append('file', new Blob(['hello'], { type: 'text/plain' }), 'a.txt');
+    const formRes = await androidBridge.pinnedFetch('http://100.64.0.2:8000/api/v1/upload', {
+      method: 'POST',
+      body: form,
+    });
+    expect(formRes.status).toBe(201);
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      'pinned_fetch',
+      expect.objectContaining({
+        method: 'POST',
+        bodyBase64: expect.any(String),
+      }),
+    );
+
+    // QR permission denied -> granted -> empty -> ok -> cancel/permission/generic/non-Error throws + HUD controls
+    expect(await androidBridge.scanQrCodeDetailed?.({ windowed: true })).toEqual(
+      expect.objectContaining({ status: 'denied' }),
+    );
+    checkPermMock.mockResolvedValueOnce('granted');
+    scanMock.mockResolvedValueOnce({ content: '   ' });
+    expect(await androidBridge.scanQrCodeDetailed?.()).toEqual(expect.objectContaining({ status: 'empty' }));
+    checkPermMock.mockResolvedValueOnce('granted');
+    scanMock.mockResolvedValueOnce({ content: ' monika://pair?c=9999 ' });
+    expect(await androidBridge.scanQrCodeDetailed?.()).toEqual({ status: 'ok', content: 'monika://pair?c=9999' });
+    checkPermMock.mockResolvedValueOnce('granted');
+    scanMock.mockRejectedValueOnce(new Error('user cancelled scan'));
+    expect(await androidBridge.scanQrCodeDetailed?.()).toEqual(expect.objectContaining({ status: 'cancelled' }));
+    checkPermMock.mockResolvedValueOnce('granted');
+    scanMock.mockRejectedValueOnce(new Error('permission denied by OS'));
+    expect(await androidBridge.scanQrCodeDetailed?.()).toEqual(expect.objectContaining({ status: 'denied' }));
+    checkPermMock.mockResolvedValueOnce('granted');
+    scanMock.mockRejectedValueOnce(new Error('camera hardware busy'));
+    expect(await androidBridge.scanQrCodeDetailed?.()).toEqual({
+      status: 'unavailable',
+      message: 'camera hardware busy',
+    });
+    checkPermMock.mockResolvedValueOnce('granted');
+    scanMock.mockRejectedValueOnce('');
+    expect(await androidBridge.scanQrCodeDetailed?.()).toEqual({
+      status: 'unavailable',
+      message: 'Gagal mengaktifkan kamera scanner.',
+    });
+
+    await androidBridge.cancelQrScan?.();
+    cancelMock.mockRejectedValueOnce(new Error('not active'));
+    await androidBridge.cancelQrScan?.();
+    await androidBridge.openCameraSettings?.();
+    expect(openSettingsMock).toHaveBeenCalledTimes(1);
+
+    // Notification permissions & guarded sendLocalNotification
+    notifGrantedMock.mockResolvedValueOnce(true);
+    expect(await androidBridge.ensureNotificationPermission?.()).toBe(true);
+    notifGrantedMock.mockResolvedValueOnce(false);
+    notifReqMock.mockResolvedValueOnce('denied');
+    expect(await androidBridge.ensureNotificationPermission?.()).toBe(false);
+    notifGrantedMock.mockRejectedValueOnce(new Error('perm api error'));
+    expect(await androidBridge.ensureNotificationPermission?.()).toBe(false);
+    const noNotifBridge = createTauriAdapter('tauri-android', {
+      ...runtime,
+      isNotificationPermissionGranted: undefined,
+      requestNotificationPermission: undefined,
+    });
+    expect(await noNotifBridge.ensureNotificationPermission?.()).toBe(true);
+
+    notifGrantedMock.mockResolvedValueOnce(false);
+    notifReqMock.mockResolvedValueOnce('denied');
+    await androidBridge.sendLocalNotification?.({ channelId: 'c1', title: 'T', body: 'B' });
+    notifGrantedMock.mockResolvedValueOnce(false);
+    notifReqMock.mockResolvedValueOnce('granted');
+    invokeMock.mockResolvedValueOnce(undefined);
+    await androidBridge.sendLocalNotification?.({ channelId: 'c1', title: 'T', body: 'B' });
+
+    // PinnedWebSocketClient + openNativeAwareWebSocket routing
+    setNativeBridge(androidBridge);
+    const stdWsMock = vi.fn().mockImplementation((u: string) => ({ url: u, readyState: 1, close: vi.fn(), send: vi.fn() }));
+    vi.stubGlobal('WebSocket', stdWsMock);
+
+    // Standard HTTPS WS falls back to global WebSocket; pinned LAN WSS goes through PinnedWebSocketClient
+    openNativeAwareWebSocket('wss://vps.ts.net/ws/live-feed');
+    expect(stdWsMock).toHaveBeenCalledWith('wss://vps.ts.net/ws/live-feed');
+
+    let resolveConnect!: (id: number) => void;
+    invokeMock.mockImplementationOnce(
+      () =>
+        new Promise<number>((resolve) => {
+          resolveConnect = resolve;
+        }),
+    );
+    const pws = openNativeAwareWebSocket('wss://192.168.1.50:8443/ws/live-feed', 'pin43');
+    const onOpen = vi.fn();
+    const onMsg = vi.fn();
+    const onErr = vi.fn();
+    const onClose = vi.fn();
+    pws.onopen = onOpen;
+    pws.onmessage = onMsg;
+    pws.onerror = onErr;
+    pws.onclose = onClose;
+
+    // Ignored send while CONNECTING (readyState === 0), then connect resolves & triggers open
+    pws.send('too-early');
+    await vi.waitFor(() => expect(resolveConnect).toBeTypeOf('function'));
+    resolveConnect(11);
+    await vi.waitFor(() => expect(onOpen).toHaveBeenCalledTimes(1));
+
+    // Events for other IDs ignored; message / error / send / close covered
+    capturedWsListener?.({ id: 999, kind: 'message', data: 'ignore' });
+    capturedWsListener?.({ id: 11, kind: 'open' });
+    capturedWsListener?.({ id: 11, kind: 'message', data: 'hello' });
+    capturedWsListener?.({ id: 11, kind: 'message' });
+    capturedWsListener?.({ id: 11, kind: 'error' });
+    expect(onMsg).toHaveBeenCalledTimes(2);
+    expect(onErr).toHaveBeenCalledTimes(1);
+
+    invokeMock.mockRejectedValueOnce(new Error('send failed'));
+    pws.send('ping');
+    pws.send(new Uint8Array([1]) as unknown as ArrayBuffer);
+    capturedWsListener?.({ id: 11, kind: 'close' });
+    capturedWsListener?.({ id: 11, kind: 'close', code: 1001, reason: 'dup' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    pws.send('after-close');
+    pws.close();
+
+    // Open session client-initiated close invokes pinned_ws_close with active sessionId
+    invokeMock.mockResolvedValueOnce(33);
+    const activeCloseWs = openNativeAwareWebSocket('wss://192.168.1.50:8443/ws/logs', 'pin43');
+    const activeOpen = vi.fn();
+    const activeClose = vi.fn();
+    activeCloseWs.onopen = activeOpen;
+    activeCloseWs.onclose = activeClose;
+    await vi.waitFor(() => expect(activeOpen).toHaveBeenCalledTimes(1));
+    activeCloseWs.close();
+    expect(activeClose).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenLastCalledWith('pinned_ws_close', { id: 33 });
+
+    // Early close before pinned_ws_connect resolves + rejected connect after early close
+    let resolveLateConnect!: (id: number) => void;
+    invokeMock.mockImplementationOnce(
+      () =>
+        new Promise<number>((resolve) => {
+          resolveLateConnect = resolve;
+        }),
+    );
+    const earlyWs = openNativeAwareWebSocket('ws://100.64.0.5:8000/ws/logs');
+    await vi.waitFor(() => expect(resolveLateConnect).toBeTypeOf('function'));
+    earlyWs.close(1000, 'abort early');
+    invokeMock.mockRejectedValueOnce(new Error('close err'));
+    resolveLateConnect(22);
+    await Promise.resolve();
+
+    let rejectEarlyConnect!: (err: Error) => void;
+    invokeMock.mockImplementationOnce(
+      () =>
+        new Promise<number>((_resolve, reject) => {
+          rejectEarlyConnect = reject;
+        }),
+    );
+    const abortedFailWs = openNativeAwareWebSocket('ws://100.64.0.5:8000/ws/logs');
+    await vi.waitFor(() => expect(rejectEarlyConnect).toBeTypeOf('function'));
+    abortedFailWs.close();
+    rejectEarlyConnect(new Error('aborted'));
+    await Promise.resolve();
+
+    // Failed connect emits error + 1006 close; listenEvent error fallback also safe
+    const noListenBridge = createTauriAdapter('tauri-android', {
+      ...runtime,
+      listenEvent: vi.fn().mockRejectedValue(new Error('listen failed')),
+    });
+    invokeMock.mockRejectedValueOnce(new Error('pin mismatch'));
+    const failWs = noListenBridge.createPinnedWebSocket!('wss://192.168.1.50:8443/ws/live-feed', 'pin43');
+    const failErr = vi.fn();
+    const failClose = vi.fn();
+    failWs.onerror = failErr;
+    failWs.onclose = failClose;
+    await vi.waitFor(() => expect(failClose).toHaveBeenCalledTimes(1));
+    expect(failErr).toHaveBeenCalledTimes(1);
   });
 });

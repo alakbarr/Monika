@@ -264,7 +264,8 @@ jobs:
 
           python installer/windows/build_runtime_bundle.py `
             --output-dir apps/monika-native/src-tauri/runtime `
-            --verify-only
+            --verify-only `
+            --verify-imports
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $overlayObj = @{
@@ -291,8 +292,16 @@ jobs:
           $nsisDir = "apps/monika-native/src-tauri/target/release/bundle/nsis"
           if (Test-Path $nsisDir) { Remove-Item -Recurse -Force $nsisDir }
 
-          cargo tauri build --manifest-path apps/monika-native/src-tauri/Cargo.toml --bundles nsis --config $fullOverlay
+          cargo test --manifest-path apps/monika-native/src-tauri/Cargo.toml --quiet
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Push-Location apps/monika-native/src-tauri
+          try {
+            cargo tauri build --bundles nsis --config tauri.release.full.json
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
 
           $setupFiles = @(Get-ChildItem -Path $nsisDir -Filter "*-setup.exe")
           if ($setupFiles.Count -ne 1) {
@@ -337,8 +346,13 @@ jobs:
           $nsisDir = "apps/monika-native/src-tauri/target/release/bundle/nsis"
           if (Test-Path $nsisDir) { Remove-Item -Recurse -Force $nsisDir }
 
-          cargo tauri build --manifest-path apps/monika-native/src-tauri/Cargo.toml --bundles nsis --config $remoteOverlay
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location apps/monika-native/src-tauri
+          try {
+            cargo tauri build --bundles nsis --config tauri.release.remote.json
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
 
           $setupFiles = @(Get-ChildItem -Path $nsisDir -Filter "*-setup.exe")
           if ($setupFiles.Count -ne 1) {
@@ -423,7 +437,7 @@ jobs:
         shell: bash
         run: |
           yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platforms;android-34" "platform-tools" "build-tools;34.0.0" "ndk;27.2.12479018"
+          sdkmanager "platforms;android-36" "platform-tools" "build-tools;36.0.0" "ndk;27.2.12479018"
           echo "NDK_HOME=${ANDROID_HOME}/ndk/27.2.12479018" >> "$GITHUB_ENV"
 
       - name: Set up Rust Toolchain with Android Targets
@@ -490,11 +504,13 @@ jobs:
               json.dump({"version": "${ver}"}, fh, indent=2)
           PY
 
-          cargo tauri android build \
-            --manifest-path apps/monika-native/src-tauri/Cargo.toml \
-            --apk --aab \
-            --target aarch64 --target armv7 \
-            --config apps/monika-native/src-tauri/tauri.release.android.json
+          (
+            cd apps/monika-native/src-tauri &&
+            cargo tauri android build \
+              --apk --aab \
+              --target aarch64 --target armv7 \
+              --config tauri.release.android.json
+          )
 
           OUT_DIR="${RUNNER_TEMP}/release-assets/android"
           mkdir -p "$OUT_DIR"
@@ -502,6 +518,12 @@ jobs:
           AAB_SRC="$(find apps/monika-native/src-tauri/gen/android/app/build/outputs/bundle -type f -name '*.aab' | head -n 1)"
           test -n "$APK_SRC" && cp "$APK_SRC" "${OUT_DIR}/Monika-Remote.apk"
           test -n "$AAB_SRC" && cp "$AAB_SRC" "${OUT_DIR}/Monika-Remote.aab"
+          if [[ -f apps/monika-native/src-tauri/gen/android/keystore.properties ]]; then
+            APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name 'apksigner' | sort -V | tail -n 1)"
+            if [[ -n "$APKSIGNER" ]]; then
+              "$APKSIGNER" verify --verbose "${OUT_DIR}/Monika-Remote.apk"
+            fi
+          fi
 
       - name: Clean Up Ephemeral Android Signing Keystore
         if: always()

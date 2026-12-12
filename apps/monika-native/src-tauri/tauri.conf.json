@@ -1,6 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Monika",
+  "mainBinaryName": "Monika",
   "version": "0.1.0",
   "identifier": "ai.monika.trading",
   "build": {
@@ -45,6 +46,12 @@
     },
     "android": {
       "minSdkVersion": 24
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [],
+      "pubkey": ""
     }
   }
 }

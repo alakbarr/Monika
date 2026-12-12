@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Badge } from '../../ui/Badge';
 import { api } from '../../../lib/api';
+import { openNativeAwareWebSocket } from '../../../lib/nativeBridge';
 import { NODE_CHANGED_EVENT, nodeRegistry } from '../../../lib/nodeRegistry';
 import { useDashboardStore } from '../../../store/dashboardStore';
 import { Terminal } from 'lucide-react';
@@ -57,7 +58,7 @@ export const LiveLogsViewerCard: React.FC = () => {
           '/ws/logs',
           `ticket=${encodeURIComponent(t.ticket)}&level=${encodeURIComponent(logLevel)}`,
         );
-        ws = new WebSocket(wsUrl);
+        ws = openNativeAwareWebSocket(wsUrl, nodeRegistry.getActiveNode()?.certPinSha256);
         ws.onmessage = (ev) => {
           try {
             const payload = JSON.parse(ev.data);

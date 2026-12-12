@@ -64,14 +64,24 @@ pub fn show_and_focus_main_window<R: tauri::Runtime>(
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub type QuitHandler<R> = std::sync::Arc<dyn Fn(&tauri::AppHandle<R>) + Send + Sync>;
+pub type TrayActionHandler<R> = std::sync::Arc<dyn Fn(&tauri::AppHandle<R>) + Send + Sync>;
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub type QuitHandler<R> = TrayActionHandler<R>;
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub struct TrayHandles<R: tauri::Runtime> {
+    pub status_item: tauri::menu::MenuItem<R>,
+}
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn setup_tray<R: tauri::Runtime>(
     app: &tauri::App<R>,
     tray_state: std::sync::Arc<TrayStateMachine>,
     on_quit: QuitHandler<R>,
-) -> tauri::Result<()> {
+    on_restart: TrayActionHandler<R>,
+    on_open_logs: TrayActionHandler<R>,
+) -> tauri::Result<TrayHandles<R>> {
     use tauri::menu::{MenuBuilder, MenuItem, PredefinedMenuItem};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
     use tauri::Manager;
@@ -80,15 +90,24 @@ pub fn setup_tray<R: tauri::Runtime>(
     let status_item = MenuItem::with_id(
         app,
         "status",
-        "Engine: Siap (Lokal / Remote)",
+        "Engine: Memulai…",
         false,
         None::<&str>,
     )?;
+    let restart_item = MenuItem::with_id(app, "restart", "Restart Engine Lokal", true, None::<&str>)?;
+    let logs_item = MenuItem::with_id(app, "logs", "Buka Folder Log", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "Keluar Monika", true, None::<&str>)?;
 
     let menu = MenuBuilder::new(app)
-        .items(&[&open_item, &status_item, &separator, &quit_item])
+        .items(&[
+            &open_item,
+            &status_item,
+            &restart_item,
+            &logs_item,
+            &separator,
+            &quit_item,
+        ])
         .build()?;
 
     let tray_icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
@@ -96,6 +115,8 @@ pub fn setup_tray<R: tauri::Runtime>(
     let state_for_menu = tray_state.clone();
     let state_for_click = tray_state;
     let quit_cb = on_quit;
+    let restart_cb = on_restart;
+    let logs_cb = on_open_logs;
 
     TrayIconBuilder::with_id("monika-tray")
         .icon(tray_icon)
@@ -104,6 +125,8 @@ pub fn setup_tray<R: tauri::Runtime>(
         .show_menu_on_left_click(false)
         .on_menu_event(move |app_handle, event| match event.id().as_ref() {
             "open" => show_and_focus_main_window(app_handle, &state_for_menu),
+            "restart" => restart_cb(app_handle),
+            "logs" => logs_cb(app_handle),
             "quit" => {
                 state_for_menu.request_quit();
                 quit_cb(app_handle);
@@ -123,7 +146,7 @@ pub fn setup_tray<R: tauri::Runtime>(
         .build(app)?;
 
     let _ = app.app_handle();
-    Ok(())
+    Ok(TrayHandles { status_item })
 }
 
 #[cfg(test)]

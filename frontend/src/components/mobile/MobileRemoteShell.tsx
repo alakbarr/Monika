@@ -37,10 +37,15 @@ export const MobileRemoteShell: React.FC<MobileRemoteShellProps> = ({
 
   // G40: Re-lock session onResume if app stayed hidden > 5 minutes (JS + native Android monotonic latch)
   useEffect(() => {
+    const bridge = getNativeBridge();
+    let unlistenNativeLock: (() => void) | null = null;
+
     const syncNativeLock = () => {
-      const bridge = getNativeBridge();
-      if (bridge.getPlatform() !== 'tauri-android' || !bridge.checkNativeSessionLock) return;
-      void bridge.checkNativeSessionLock().then((state) => {
+      const currentBridge = getNativeBridge();
+      if (currentBridge.getPlatform() !== 'tauri-android' || !currentBridge.checkNativeSessionLock) {
+        return;
+      }
+      void currentBridge.checkNativeSessionLock().then((state) => {
         if (state.locked) {
           setBiometricLocked(true);
         }
@@ -48,6 +53,23 @@ export const MobileRemoteShell: React.FC<MobileRemoteShellProps> = ({
     };
 
     syncNativeLock();
+    if (bridge.getPlatform() === 'tauri-android') {
+      if (bridge.ensureNotificationPermission) {
+        void bridge.ensureNotificationPermission();
+      }
+      if (bridge.subscribeTauriEvent) {
+        void bridge
+          .subscribeTauriEvent<{ locked?: boolean }>('sessionLocked', (payload) => {
+            if (payload?.locked !== false) {
+              setBiometricLocked(true);
+            }
+          })
+          .then((unlisten) => {
+            unlistenNativeLock = unlisten;
+          })
+          .catch(() => {});
+      }
+    }
 
     const handleVisibility = () => {
       if (document.hidden) {
@@ -73,6 +95,7 @@ export const MobileRemoteShell: React.FC<MobileRemoteShellProps> = ({
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('online', handleOnline);
+      unlistenNativeLock?.();
     };
   }, []);
 
@@ -155,7 +178,7 @@ export const MobileRemoteShell: React.FC<MobileRemoteShellProps> = ({
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: '8px',
-          padding: '8px 12px',
+          padding: 'calc(8px + env(safe-area-inset-top, 0px)) 12px 8px 12px',
           background: 'var(--color-glass-chrome)',
           borderBottom: '1px solid var(--color-rule)',
         }}
@@ -184,7 +207,7 @@ export const MobileRemoteShell: React.FC<MobileRemoteShellProps> = ({
         </div>
       </header>
 
-      <main role="main" style={{ flex: 1, padding: '12px 12px 76px 12px' }}>
+      <main role="main" style={{ flex: 1, padding: '12px 12px calc(76px + env(safe-area-inset-bottom, 0px)) 12px' }}>
         {tab === 'cockpit' && <MobileCockpitView />}
         {tab === 'positions' && <MobilePositionsApprovals />}
         {tab === 'chat' && <AgentChatPanel />}

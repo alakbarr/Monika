@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useDashboardStore } from '../store/dashboardStore';
 import { api, clearStoredToken, setStoredToken } from '../lib/api';
-import { getNativeBridge } from '../lib/nativeBridge';
+import { createWebAdapter, getNativeBridge, resetNativeBridge, setNativeBridge } from '../lib/nativeBridge';
 import { NODE_CHANGED_EVENT, NODE_MISMATCH_EVENT, nodeRegistry } from '../lib/nodeRegistry';
 
 // Mock heavy lazy-loaded panels only when testing App routing shells, keeping real App, ErrorBoundary, AuthModal, etc.
@@ -608,5 +608,114 @@ describe('App & main.tsx', () => {
     const androidView = render(<App />);
     expect(screen.getByTestId('mock-mobile-remote-shell')).toBeInTheDocument();
     androidView.unmount();
+  });
+
+  it('desktop tauri-windows boot screen handles supervisor events, fallback polling, retry, logs, and remote pairing', async () => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+    useDashboardStore.setState({ activeTab: 'chat', standbyMode: false });
+    const origMatchMedia2 = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation(() => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const eventCallbacks: Record<string, ((payload: unknown) => void) | undefined> = {};
+    const intervalFns: Array<() => void> = [];
+    const setIntSpy = vi.spyOn(window, 'setInterval').mockImplementation(((fn: TimerHandler) => {
+      if (typeof fn === 'function') intervalFns.push(fn);
+      return 777 as unknown as ReturnType<typeof setInterval>;
+    }) as typeof setInterval);
+    const clearIntSpy = vi.spyOn(window, 'clearInterval').mockImplementation(() => {});
+
+    const restartMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        installationTier: 'full',
+        deploymentMode: 'local',
+        postgres: { status: 'failed', lastError: 'PG crash' },
+        engine: { status: 'stopped' },
+      })
+      .mockRejectedValueOnce(new Error('retry fail'));
+    const openLogsMock = vi.fn().mockResolvedValue('D:\\logs');
+    const supStatusMock = vi.fn().mockResolvedValue({
+      installationTier: 'full',
+      deploymentMode: 'local',
+      postgres: { status: 'failed', lastError: 'Boot fail' },
+      engine: { status: 'stopped' },
+    });
+    const bootstrapMock = vi.spyOn(nodeRegistry, 'bootstrapFromNative').mockResolvedValue(undefined);
+    setNativeBridge({
+      ...createWebAdapter(),
+      getPlatform: () => 'tauri-windows',
+      getSupervisorStatus: supStatusMock,
+      subscribeTauriEvent: vi.fn(async (ev, cb) => {
+        eventCallbacks[ev] = cb as (payload: unknown) => void;
+        return () => {};
+      }),
+      restartLocalSupervisors: restartMock,
+      openLogsDirectory: openLogsMock,
+    });
+    nodeRegistry.resetForTests();
+
+    const desktopView = render(<App />);
+    expect(await screen.findByRole('button', { name: /Buka Folder Log/i })).toBeInTheDocument();
+
+    act(() => {
+      eventCallbacks['monika://supervisor-status']?.({
+        installationTier: 'full',
+        deploymentMode: 'local',
+        postgres: { status: 'failed', lastError: 'Event fail' },
+        engine: { status: 'failed_circuit_open' },
+      });
+      eventCallbacks['monika://bootstrap-ready']?.({});
+    });
+    expect(bootstrapMock).toHaveBeenCalled();
+
+    // Run fallback interval tick captured from setInterval
+    for (const fn of intervalFns) {
+      await act(async () => {
+        fn();
+        await Promise.resolve();
+      });
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: /Coba Lagi/i }));
+    await waitFor(() => expect(restartMock).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: /Coba Lagi/i }));
+    await waitFor(() => expect(restartMock).toHaveBeenCalledTimes(2));
+
+    fireEvent.click(screen.getByRole('button', { name: /Buka Folder Log/i }));
+    expect(openLogsMock).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: /Hubungkan ke VPS/i }));
+    expect(screen.getByTestId('mock-add-node-modal')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close Add Node' }));
+
+    // Also cover missing restartLocalSupervisors else branch + remote_only supervisor mode stopping boot overlay
+    setNativeBridge({
+      ...createWebAdapter(),
+      getPlatform: () => 'tauri-windows',
+      getSupervisorStatus: supStatusMock,
+      subscribeTauriEvent: vi.fn(async () => () => {}),
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Coba Lagi/i }));
+
+    act(() => {
+      eventCallbacks['monika://supervisor-status']?.({
+        installationTier: 'remote_only',
+        deploymentMode: 'remote_only',
+        postgres: { status: 'disabled_trial' },
+        engine: { status: 'stopped' },
+      });
+    });
+    expect(await screen.findByTestId('mock-qr-welcome')).toBeInTheDocument();
+
+    desktopView.unmount();
+    expect(clearIntSpy).toHaveBeenCalled();
+    setIntSpy.mockRestore();
+    clearIntSpy.mockRestore();
+    window.matchMedia = origMatchMedia2;
+    resetNativeBridge();
+    nodeRegistry.resetForTests();
   });
 });

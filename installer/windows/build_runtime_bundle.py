@@ -290,6 +290,19 @@ def stage_postgres_portable(
         candidate = pg_root / bloat_dir
         if candidate.is_dir():
             shutil.rmtree(candidate, ignore_errors=True)
+    pg_bin_dir = pg_root / "bin"
+    for bloat_bin in pg_bin_dir.glob("wx*.dll"):
+        bloat_bin.unlink(missing_ok=True)
+    for unused_exe in (
+        "stackbuilder.exe",
+        "pgbench.exe",
+        "ecpg.exe",
+        "isolationtester.exe",
+        "pg_regress.exe",
+        "pg_regress_ecpg.exe",
+        "pg_isolation_regress.exe",
+    ):
+        (pg_bin_dir / unused_exe).unlink(missing_ok=True)
 
     pgvector_staged: list[str] = []
     if pgvector_dir is not None:
@@ -370,6 +383,55 @@ def prune_site_packages(site_packages_dir: Path) -> int:
                 shutil.rmtree(root_path / dname, ignore_errors=True)
                 removed += 1
     return removed
+
+
+CRITICAL_BUNDLED_IMPORTS: tuple[str, ...] = (
+    "monika",
+    "monika.interfaces.cli.main",
+    "monika.interfaces.dashboard.api",
+    "monika.application.bootstrap",
+    "monika.application.main",
+    "monika.core.primitives.decision_primitives",
+    "monika.infrastructure.database.alembic_runner",
+    "monika.core.native.rust_bridge",
+    "monika.infrastructure.mcp.servers.excel_server",
+    "fastapi",
+    "uvicorn",
+    "websockets",
+    "asyncpg",
+    "aiosqlite",
+    "psycopg",
+    "msgspec",
+    "python_multipart",
+)
+
+
+def verify_bundled_python_imports(
+    python_exe: Path,
+    *,
+    modules: Sequence[str] = CRITICAL_BUNDLED_IMPORTS,
+) -> list[str]:
+    """Verify bundled Python imports cleanly in strict `-I` isolated mode without host site leaks."""
+    if not python_exe.is_file():
+        raise BundleBuildError(f"Bundled python executable missing for import check: {python_exe}")
+    probe_code = (
+        "import importlib, sys; "
+        "mods = sys.argv[1:]; "
+        "[importlib.import_module(m) for m in mods]; "
+        "print('OK:' + str(len(mods)))"
+    )
+    proc = subprocess.run(
+        [str(python_exe), "-I", "-B", "-c", probe_code, *modules],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise BundleBuildError(
+            f"Isolated bundled Python import check (`python -I`) failed (exit={proc.returncode}): "
+            f"{(proc.stderr or proc.stdout).strip()}"
+        )
+    return list(modules)
 
 
 def audit_forbidden_packages(
@@ -590,6 +652,8 @@ def build_runtime_bundle(
     )
     prune_site_packages(site_packages)
     audit_forbidden_packages(site_packages)
+    if not skip_pip_install:
+        verify_bundled_python_imports(python_exe)
 
     if mode == "full" or pg_archive is not None:
         if pg_archive is None:
@@ -638,10 +702,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--size-budget-mb", type=float, default=950.0)
     parser.add_argument("--write-tauri-config", type=Path, default=None)
     parser.add_argument("--verify-only", action="store_true")
+    parser.add_argument("--verify-imports", action="store_true")
     args = parser.parse_args(list(argv) if argv is not None else None)
 
     if args.verify_only:
         manifest = verify_bundle_manifest(args.output_dir)
+        if args.verify_imports and manifest.get("bundle_mode") != "remote_only":
+            verify_bundled_python_imports(args.output_dir / "python" / "python.exe")
         logger.info(
             "Verified bundle (%s): %d files, %.2f MB",
             manifest["bundle_mode"],

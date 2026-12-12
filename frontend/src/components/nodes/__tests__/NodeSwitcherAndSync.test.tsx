@@ -304,6 +304,74 @@ describe('Multi-Node Switcher, AddNodeModal, RemoteDevicesCard & SyncToVpsModal'
     fireEvent.click(screen.getByText('CONNECT MONIKA NODE / VPS'));
     fireEvent.click(screen.getByRole('dialog', { name: 'Add Remote Node' }));
     expect(onClose).toHaveBeenCalledTimes(6);
+
+    // Android windowed QR scanner HUD: ok, empty, cancelled, denied + Open Settings, Escape/Back cancel
+    let resolvePendingScan!: (v: { status: 'ok' | 'cancelled'; content?: string; message?: string }) => void;
+    const cancelQrScanMock = vi.fn().mockResolvedValue(undefined);
+    const openSettingsMock = vi.fn().mockResolvedValue(undefined);
+    const scanDetailedMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        status: 'ok',
+        content: 'monika://pair?e=https://android-scan.ts.net&c=QQ11-2233',
+      })
+      .mockResolvedValueOnce({ status: 'denied', message: 'Izin kamera ditolak OS.' })
+      .mockResolvedValueOnce({ status: 'empty', message: 'QR kosong.' })
+      .mockResolvedValueOnce({ status: 'cancelled', message: 'Batal.' })
+      .mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolvePendingScan = resolve as typeof resolvePendingScan;
+          }),
+      );
+    setNativeBridge({
+      ...createWebAdapter(),
+      getPlatform: () => 'tauri-android',
+      scanQrCodeDetailed: scanDetailedMock,
+      cancelQrScan: cancelQrScanMock,
+      openCameraSettings: openSettingsMock,
+    });
+
+    const androidClose = vi.fn();
+    rerender(<AddNodeModal isOpen={true} onClose={androidClose} />);
+    fireEvent.click(screen.getByRole('button', { name: /Scan QR Code/i }));
+    await waitFor(() =>
+      expect((screen.getByLabelText('Pairing OTP Code') as HTMLInputElement).value).toBe('QQ11-2233'),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Scan QR Code/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Izin kamera ditolak OS.');
+    fireEvent.click(screen.getByRole('button', { name: /Buka Pengaturan Kamera|Open Camera Settings/i }));
+    expect(openSettingsMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: /Scan QR Code/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('QR kosong.');
+
+    fireEvent.click(screen.getByRole('button', { name: /Scan QR Code/i }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'QR Scanner Viewfinder' })).not.toBeInTheDocument());
+
+    // HUD stays active while scan is in-flight; Cancel button / Back event / Escape stop scanner
+    fireEvent.click(screen.getByRole('button', { name: /Scan QR Code/i }));
+    expect(await screen.findByRole('dialog', { name: 'QR Scanner Viewfinder' })).toBeInTheDocument();
+    expect(document.documentElement.classList.contains('monika-qr-scanning')).toBe(true);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(cancelQrScanMock).toHaveBeenCalledTimes(1);
+    resolvePendingScan({ status: 'cancelled' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'QR Scanner Viewfinder' })).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: /Scan QR Code/i }));
+    expect(await screen.findByRole('dialog', { name: 'QR Scanner Viewfinder' })).toBeInTheDocument();
+    fireEvent(window, new CustomEvent('monika:cancel-qr-scan'));
+    expect(cancelQrScanMock).toHaveBeenCalledTimes(2);
+    resolvePendingScan({ status: 'cancelled' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'QR Scanner Viewfinder' })).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: /Scan QR Code/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Batal Scan|Cancel Scan/i }));
+    expect(cancelQrScanMock).toHaveBeenCalledTimes(3);
+    resolvePendingScan({ status: 'cancelled' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'QR Scanner Viewfinder' })).not.toBeInTheDocument());
+    expect(androidClose).not.toHaveBeenCalled();
   });
 
   it('covers RemoteDevicesCard device list, QR generation, and 2-step revoke + SyncToVpsModal', async () => {

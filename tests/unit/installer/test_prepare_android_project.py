@@ -230,3 +230,28 @@ def test_module_entrypoint_main_invokes_verify(monkeypatch: pytest.MonkeyPatch) 
     with pytest.raises(SystemExit) as exc_info:
         runpy.run_path(str(Path(android_prep.__file__)), run_name="__main__")
     assert exc_info.value.code == 0
+
+
+def test_gradle_release_signing_patch_night_theme_and_viewport_cover(tmp_path: Path) -> None:
+    android_dir = tmp_path / "gen/android"
+    assert android_prep.patch_android_build_gradle_signing(android_dir) is False
+
+    gradle_path = android_dir / "app/build.gradle.kts"
+    gradle_path.parent.mkdir(parents=True, exist_ok=True)
+    gradle_path.write_text(
+        'android {\n    buildTypes {\n        getByName("release") {\n            isMinifyEnabled = true\n        }\n    }\n}\n',
+        encoding="utf-8",
+    )
+    assert android_prep.verify_android_gradle_and_theme(android_dir)
+    assert android_prep.patch_android_build_gradle_signing(android_dir) is True
+    assert android_prep.patch_android_build_gradle_signing(android_dir) is False
+
+    android_prep.ensure_night_theme(android_dir)
+    assert android_prep.verify_android_gradle_and_theme(android_dir) == []
+
+    night_theme = android_dir / "app/src/main/res/values-night/themes.xml"
+    night_theme.write_text('<resources><style name="Theme.monika_native" /></resources>', encoding="utf-8")
+    assert any("values-night/themes.xml" in e for e in android_prep.verify_android_gradle_and_theme(android_dir))
+
+    fe_index = android_prep.default_tauri_dir().parents[2] / "frontend/index.html"
+    assert "viewport-fit=cover" in fe_index.read_text(encoding="utf-8")

@@ -154,16 +154,21 @@ pub mod win32_token {
     use super::PostgresError;
     use std::collections::HashMap;
     use std::ffi::OsString;
+    use std::io::Read;
+    use std::os::windows::io::{FromRawHandle, RawHandle};
     use std::path::Path;
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, WAIT_TIMEOUT,
+    };
     use windows_sys::Win32::Security::{
         CreateRestrictedToken, GetTokenInformation, TokenElevation, DISABLE_MAX_PRIVILEGE,
-        TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_ELEVATION, TOKEN_QUERY,
+        SECURITY_ATTRIBUTES, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_ELEVATION, TOKEN_QUERY,
     };
+    use windows_sys::Win32::System::Pipes::{CreatePipe, PeekNamedPipe};
     use windows_sys::Win32::System::Threading::{
-        CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess, OpenProcessToken,
-        WaitForSingleObject, CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, INFINITE,
-        PROCESS_INFORMATION, STARTUPINFOW,
+        CreateProcessAsUserW, CreateProcessW, GetCurrentProcess, GetExitCodeProcess,
+        OpenProcessToken, WaitForSingleObject, CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT,
+        PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOW,
     };
 
     #[derive(Debug)]
@@ -318,13 +323,63 @@ pub mod win32_token {
         block
     }
 
-    pub fn spawn_and_wait_restricted(
+    fn create_inheritable_pipe() -> Result<(HANDLE, HANDLE), PostgresError> {
+        let mut read_h: HANDLE = std::ptr::null_mut();
+        let mut write_h: HANDLE = std::ptr::null_mut();
+        let sa = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: std::ptr::null_mut(),
+            bInheritHandle: 1,
+        };
+        let ok = unsafe { CreatePipe(&mut read_h, &mut write_h, &sa, 0) };
+        if ok == 0 {
+            return Err(PostgresError::CommandFailed(format!(
+                "CreatePipe failed: {}",
+                std::io::Error::last_os_error()
+            )));
+        }
+        // Parent read end must NOT be inherited so child exit closes write end cleanly.
+        let _ = unsafe { SetHandleInformation(read_h, HANDLE_FLAG_INHERIT, 0) };
+        Ok((read_h, write_h))
+    }
+
+    fn drain_available_pipe(pipe_handle: HANDLE, file: &mut std::fs::File, dst: &mut Vec<u8>) {
+        let mut chunk = [0u8; 4096];
+        loop {
+            let mut avail: u32 = 0;
+            let peek_ok = unsafe {
+                PeekNamedPipe(
+                    pipe_handle,
+                    std::ptr::null_mut(),
+                    0,
+                    std::ptr::null_mut(),
+                    &mut avail,
+                    std::ptr::null_mut(),
+                )
+            };
+            if peek_ok == 0 || avail == 0 {
+                break;
+            }
+            let to_read = (avail as usize).min(chunk.len());
+            match file.read(&mut chunk[..to_read]) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => dst.extend_from_slice(&chunk[..n]),
+            }
+        }
+    }
+
+    pub fn spawn_and_wait_win32(
         bin: &Path,
         args: &[&str],
         envs: &[(&str, &str)],
         cwd: Option<&Path>,
-    ) -> Result<i32, PostgresError> {
-        let restricted_token = create_restricted_token()?;
+        use_restricted_token: bool,
+    ) -> Result<(i32, String, String), PostgresError> {
+        let restricted_token = if use_restricted_token {
+            Some(create_restricted_token()?)
+        } else {
+            None
+        };
         let mut cmd_utf16 = build_command_line_utf16(bin, args);
         let env_utf16 = build_env_block_utf16(envs);
         let cwd_utf16: Option<Vec<u16>> = cwd.map(|p| {
@@ -335,31 +390,81 @@ pub mod win32_token {
                 .collect()
         });
 
+        let (stdout_read, stdout_write) = create_inheritable_pipe()?;
+        let (stderr_read, stderr_write) = match create_inheritable_pipe() {
+            Ok(pair) => pair,
+            Err(err) => {
+                unsafe {
+                    CloseHandle(stdout_read);
+                    CloseHandle(stdout_write);
+                }
+                return Err(err);
+            }
+        };
+
         let mut si: STARTUPINFOW = unsafe { std::mem::zeroed() };
         si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdOutput = stdout_write;
+        si.hStdError = stderr_write;
+        si.hStdInput = std::ptr::null_mut();
         let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
 
+        let flags = CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT;
+        let cwd_ptr = cwd_utf16.as_ref().map_or(std::ptr::null(), |v| v.as_ptr());
+        let env_ptr = env_utf16.as_ptr() as *const core::ffi::c_void;
+
         let ok = unsafe {
-            CreateProcessAsUserW(
-                restricted_token.0,
-                std::ptr::null(),
-                cmd_utf16.as_mut_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
-                0,
-                CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
-                env_utf16.as_ptr() as *const core::ffi::c_void,
-                cwd_utf16
-                    .as_ref()
-                    .map_or(std::ptr::null(), |v| v.as_ptr()),
-                &si,
-                &mut pi,
-            )
+            if let Some(tok) = restricted_token.as_ref() {
+                CreateProcessAsUserW(
+                    tok.0,
+                    std::ptr::null(),
+                    cmd_utf16.as_mut_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    1,
+                    flags,
+                    env_ptr,
+                    cwd_ptr,
+                    &si,
+                    &mut pi,
+                )
+            } else {
+                CreateProcessW(
+                    std::ptr::null(),
+                    cmd_utf16.as_mut_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    1,
+                    flags,
+                    env_ptr,
+                    cwd_ptr,
+                    &si,
+                    &mut pi,
+                )
+            }
         };
+
+        // Close parent copies of write ends immediately so pipes do not leak.
+        unsafe {
+            CloseHandle(stdout_write);
+            CloseHandle(stderr_write);
+        }
+
         if ok == 0 {
+            unsafe {
+                CloseHandle(stdout_read);
+                CloseHandle(stderr_read);
+            }
             let err = std::io::Error::last_os_error();
-            return Err(PostgresError::PrivilegeDowngradeFailed(format!(
-                "CreateProcessAsUserW failed for {}: {err}. Create non-admin service account 'monika_pg' if SE_ASSIGNPRIMARYTOKEN is unavailable",
+            if use_restricted_token {
+                return Err(PostgresError::PrivilegeDowngradeFailed(format!(
+                    "CreateProcessAsUserW failed for {}: {err}. Create non-admin service account 'monika_pg' if SE_ASSIGNPRIMARYTOKEN is unavailable",
+                    bin.display()
+                )));
+            }
+            return Err(PostgresError::CommandFailed(format!(
+                "CreateProcessW failed for {}: {err}",
                 bin.display()
             )));
         }
@@ -367,18 +472,43 @@ pub mod win32_token {
         let proc_handle = OwnedWinHandle(pi.hProcess);
         let _thread_handle = OwnedWinHandle(pi.hThread);
 
-        unsafe {
-            WaitForSingleObject(proc_handle.0, INFINITE);
+        let mut stdout_file = unsafe { std::fs::File::from_raw_handle(stdout_read as RawHandle) };
+        let mut stderr_file = unsafe { std::fs::File::from_raw_handle(stderr_read as RawHandle) };
+        let mut out_buf = Vec::new();
+        let mut err_buf = Vec::new();
+
+        // Poll WaitForSingleObject + PeekNamedPipe so background grandchildren (postgres.exe
+        // spawned by pg_ctl.exe) inheriting stdout/stderr handles never deadlock pipe EOF.
+        loop {
+            let wait_res = unsafe { WaitForSingleObject(proc_handle.0, 25) };
+            drain_available_pipe(stdout_read, &mut stdout_file, &mut out_buf);
+            drain_available_pipe(stderr_read, &mut stderr_file, &mut err_buf);
+            if wait_res != WAIT_TIMEOUT {
+                break;
+            }
         }
+
         let mut exit_code: u32 = 1;
         let code_ok = unsafe { GetExitCodeProcess(proc_handle.0, &mut exit_code) };
+        let stdout_str = String::from_utf8_lossy(&out_buf).into_owned();
+        let stderr_str = String::from_utf8_lossy(&err_buf).into_owned();
+
         if code_ok == 0 {
             return Err(PostgresError::CommandFailed(format!(
                 "GetExitCodeProcess failed: {}",
                 std::io::Error::last_os_error()
             )));
         }
-        Ok(exit_code as i32)
+        Ok((exit_code as i32, stdout_str, stderr_str))
+    }
+
+    pub fn spawn_and_wait_restricted(
+        bin: &Path,
+        args: &[&str],
+        envs: &[(&str, &str)],
+        cwd: Option<&Path>,
+    ) -> Result<(i32, String, String), PostgresError> {
+        spawn_and_wait_win32(bin, args, envs, cwd, true)
     }
 }
 
@@ -395,39 +525,37 @@ impl PgCommandRunner for OsPgCommandRunner {
     ) -> Result<PgCommandOutput, PostgresError> {
         #[cfg(windows)]
         {
-            if win32_token::is_process_elevated()? {
-                let code = win32_token::spawn_and_wait_restricted(bin, args, envs, cwd)?;
-                return Ok(PgCommandOutput {
-                    exit_code: code,
-                    stdout: String::new(),
-                    stderr: String::new(),
-                    used_restricted_token: true,
-                });
-            }
+            let elevated = win32_token::is_process_elevated()?;
+            let (code, stdout, stderr) =
+                win32_token::spawn_and_wait_win32(bin, args, envs, cwd, elevated)?;
+            return Ok(PgCommandOutput {
+                exit_code: code,
+                stdout,
+                stderr,
+                used_restricted_token: elevated,
+            });
         }
 
-        let mut cmd = std::process::Command::new(bin);
-        cmd.args(args);
-        for &(k, v) in envs {
-            cmd.env(k, v);
-        }
-        if let Some(dir) = cwd {
-            cmd.current_dir(dir);
-        }
-        #[cfg(windows)]
+        #[cfg(not(windows))]
         {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
+            let mut cmd = std::process::Command::new(bin);
+            cmd.args(args);
+            for &(k, v) in envs {
+                cmd.env(k, v);
+            }
+            if let Some(dir) = cwd {
+                cmd.current_dir(dir);
+            }
+            let output = cmd.output().map_err(|err| {
+                PostgresError::CommandFailed(format!("{}: {err}", bin.display()))
+            })?;
+            Ok(PgCommandOutput {
+                exit_code: output.status.code().unwrap_or(1),
+                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+                used_restricted_token: false,
+            })
         }
-        let output = cmd
-            .output()
-            .map_err(|err| PostgresError::CommandFailed(format!("{}: {err}", bin.display())))?;
-        Ok(PgCommandOutput {
-            exit_code: output.status.code().unwrap_or(1),
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-            used_restricted_token: false,
-        })
     }
 }
 
@@ -507,6 +635,45 @@ impl PostgresSupervisor {
         }
     }
 
+    fn ensure_clean_pgdata_before_start(
+        &self,
+        pg_bin_dir: &Path,
+        pgdata_dir: &Path,
+    ) -> Result<(), PostgresError> {
+        let pg_version = pgdata_dir.join("PG_VERSION");
+        if !pg_version.is_file() {
+            return Ok(());
+        }
+        let pg_ctl = Self::exe_path(pg_bin_dir, "pg_ctl");
+        let pgdata_str = pgdata_dir.display().to_string();
+        let status_out = self.runner.run_command(
+            &pg_ctl,
+            &["-D", &pgdata_str, "status"],
+            &[],
+            Some(pg_bin_dir),
+        )?;
+        if status_out.exit_code == 0 {
+            let stop_out = self.runner.run_command(
+                &pg_ctl,
+                &["-D", &pgdata_str, "-m", "fast", "-w", "-t", "15", "stop"],
+                &[],
+                Some(pg_bin_dir),
+            )?;
+            if stop_out.exit_code != 0 {
+                return Err(PostgresError::CommandFailed(format!(
+                    "Failed stopping active PostgreSQL before restart (exit {}): {}",
+                    stop_out.exit_code, stop_out.stderr
+                )));
+            }
+        } else {
+            let stale_pid = pgdata_dir.join("postmaster.pid");
+            if stale_pid.is_file() {
+                let _ = fs::remove_file(&stale_pid);
+            }
+        }
+        Ok(())
+    }
+
     pub fn start(
         &self,
         pg_bin_dir: &Path,
@@ -525,8 +692,40 @@ impl PostgresSupervisor {
             last_error: None,
         });
 
+        match self.start_inner(pg_bin_dir, pgdata_dir, logs_dir, password, port) {
+            Ok((used_restricted, url)) => {
+                self.set_snapshot(PostgresSnapshot {
+                    status: PostgresStatusKind::Running,
+                    port: Some(port),
+                    used_restricted_token: used_restricted,
+                    last_error: None,
+                });
+                Ok((port, url))
+            }
+            Err(err) => {
+                self.set_snapshot(PostgresSnapshot {
+                    status: PostgresStatusKind::Failed,
+                    port: None,
+                    used_restricted_token: false,
+                    last_error: Some(err.to_string()),
+                });
+                Err(err)
+            }
+        }
+    }
+
+    fn start_inner(
+        &self,
+        pg_bin_dir: &Path,
+        pgdata_dir: &Path,
+        logs_dir: &Path,
+        password: &str,
+        port: u16,
+    ) -> Result<(bool, String), PostgresError> {
         fs::create_dir_all(pgdata_dir).map_err(|err| PostgresError::Io(err.to_string()))?;
         fs::create_dir_all(logs_dir).map_err(|err| PostgresError::Io(err.to_string()))?;
+
+        self.ensure_clean_pgdata_before_start(pg_bin_dir, pgdata_dir)?;
 
         let mut used_restricted = false;
         let pg_version = pgdata_dir.join("PG_VERSION");
@@ -612,6 +811,7 @@ impl PostgresSupervisor {
         let db_check_out = self.runner.run_command(
             &psql,
             &[
+                "-w",
                 "-h",
                 "127.0.0.1",
                 "-p",
@@ -637,6 +837,7 @@ impl PostgresSupervisor {
             let create_out = self.runner.run_command(
                 &psql,
                 &[
+                    "-w",
                     "-h",
                     "127.0.0.1",
                     "-p",
@@ -664,6 +865,7 @@ impl PostgresSupervisor {
         let vec_out = self.runner.run_command(
             &psql,
             &[
+                "-w",
                 "-h",
                 "127.0.0.1",
                 "-p",
@@ -687,13 +889,7 @@ impl PostgresSupervisor {
             )));
         }
 
-        self.set_snapshot(PostgresSnapshot {
-            status: PostgresStatusKind::Running,
-            port: Some(port),
-            used_restricted_token: used_restricted,
-            last_error: None,
-        });
-        Ok((port, Self::build_database_url(port, password)))
+        Ok((used_restricted, Self::build_database_url(port, password)))
     }
 
     pub fn stop(&self) -> Result<(), PostgresError> {
@@ -867,5 +1063,18 @@ mod tests {
         let cmd_str = String::from_utf16_lossy(&cmd_utf16[..cmd_utf16.len() - 1]);
         assert!(cmd_str.contains(r#""C:\Program Files\PostgreSQL\16\bin\pg_ctl.exe""#));
         assert!(cmd_str.contains(r#""C:\Users\My User\pgdata""#));
+
+        let comspec = std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".to_string());
+        let (code, stdout, stderr) = win32_token::spawn_and_wait_win32(
+            Path::new(&comspec),
+            &["/C", "echo monika_pipe_ok"],
+            &[],
+            None,
+            false,
+        )
+        .expect("spawn_and_wait_win32 failed");
+        assert_eq!(code, 0);
+        assert!(stdout.contains("monika_pipe_ok"));
+        assert!(stderr.is_empty());
     }
 }

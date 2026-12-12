@@ -8,6 +8,7 @@ use crate::mobile::remote_bridge::{
     SessionLockSnapshot, DEFAULT_FAILOVER_TIMEOUT_MS,
 };
 use crate::pinned_transport::{execute_pinned_fetch, PinnedFetchRequest, PinnedFetchResponse};
+use crate::pinned_ws::PinnedWsManager;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
@@ -83,6 +84,7 @@ pub async fn pinned_fetch(
     method: Option<String>,
     headers: Option<HashMap<String, String>>,
     body: Option<String>,
+    body_base64: Option<String>,
     cert_pin_sha256: Option<String>,
 ) -> Result<PinnedFetchResponse, String> {
     let req = PinnedFetchRequest {
@@ -90,11 +92,39 @@ pub async fn pinned_fetch(
         method: method.unwrap_or_else(|| "GET".to_string()),
         headers: headers.unwrap_or_default(),
         body,
+        body_base64,
         cert_pin_sha256,
     };
     execute_pinned_fetch(req)
         .await
         .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub async fn pinned_ws_connect<R: Runtime>(
+    app: AppHandle<R>,
+    ws_manager: State<'_, Arc<PinnedWsManager>>,
+    url: String,
+    cert_pin_sha256: Option<String>,
+) -> Result<u64, String> {
+    ws_manager.connect(app, url, cert_pin_sha256).await
+}
+
+#[tauri::command]
+pub async fn pinned_ws_send(
+    ws_manager: State<'_, Arc<PinnedWsManager>>,
+    id: u64,
+    data: String,
+) -> Result<(), String> {
+    ws_manager.send_text(id, data).await
+}
+
+#[tauri::command]
+pub async fn pinned_ws_close(
+    ws_manager: State<'_, Arc<PinnedWsManager>>,
+    id: u64,
+) -> Result<(), String> {
+    ws_manager.close(id).await
 }
 
 #[tauri::command]
@@ -192,6 +222,32 @@ pub async fn prepare_for_update(
 ) -> Result<(), String> {
     supervisors.graceful_stop_all().await;
     Ok(())
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tauri::command]
+pub async fn restart_local_supervisors(
+    supervisors: State<'_, Arc<AppSupervisors>>,
+) -> Result<SupervisorStatusSnapshot, String> {
+    supervisors.restart_all().await?;
+    Ok(supervisors.status_snapshot())
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tauri::command]
+pub fn open_logs_dir<R: Runtime>(
+    app: AppHandle<R>,
+    supervisors: State<'_, Arc<AppSupervisors>>,
+) -> Result<String, String> {
+    use tauri_plugin_opener::OpenerExt;
+
+    let logs_dir = supervisors.paths().logs_dir();
+    let _ = std::fs::create_dir_all(&logs_dir);
+    let path_str = logs_dir.display().to_string();
+    app.opener()
+        .open_path(&path_str, None::<&str>)
+        .map_err(|err| format!("Failed opening logs directory: {err}"))?;
+    Ok(path_str)
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

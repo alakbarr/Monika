@@ -1,7 +1,7 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { useDashboardStore } from '../store/dashboardStore';
 import { AUTH_TOKEN_CHANGED_EVENT } from '../lib/api';
-import { getNativeBridge } from '../lib/nativeBridge';
+import { getNativeBridge, openNativeAwareWebSocket } from '../lib/nativeBridge';
 import { NODE_CHANGED_EVENT, nodeRegistry } from '../lib/nodeRegistry';
 import { cleanupWebSocket, computeWsReconnectDelay, resolveWsConnectPlan } from '../lib/wsAuth';
 
@@ -43,7 +43,7 @@ export const useWebSocket = () => {
     ws.current = null;
     isAuthenticatedRef.current = false;
 
-    if (nodeRegistry.isZeroNodeIdle()) {
+    if (nodeRegistry.isZeroNodeIdle() || nodeRegistry.isAwaitingNativeBootstrap()) {
       useDashboardStore.getState().setWsConnected(false);
       return;
     }
@@ -73,7 +73,7 @@ export const useWebSocket = () => {
     const url = nodeRegistry.getActiveWsUrl('/ws/live-feed', queryString);
 
     try {
-      const socket = new WebSocket(url);
+      const socket = openNativeAwareWebSocket(url, nodeRegistry.getActiveNode()?.certPinSha256);
 
       socket.onopen = () => {
         if (!isMounted.current || gen !== connectGen.current) {
@@ -276,7 +276,7 @@ export const useWebSocket = () => {
       lastSeq.current = 0;
       reconnectAttempts.current = 0;
       useDashboardStore.getState().setWsConnected(false);
-      if (!nodeRegistry.isZeroNodeIdle()) {
+      if (!nodeRegistry.isZeroNodeIdle() && !nodeRegistry.isAwaitingNativeBootstrap()) {
         void connect();
       }
     };

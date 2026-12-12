@@ -7,14 +7,15 @@ export const usePolling = (
   fullInterval = 60_000,   // 60s for all data
 ) => {
   const { fetchQuick, fetchAll, wsConnected } = useDashboardStore();
-  const { zeroNodeIdle } = useNodeRegistry();
+  const { zeroNodeIdle, bootstrapped } = useNodeRegistry();
+  const pausedForBootstrap = zeroNodeIdle || nodeRegistry.isAwaitingNativeBootstrap();
   const mounted = useRef(false);
   const isFetchingQuick = useRef(false);
   const isFetchingFull = useRef(false);
 
-  // Initial load once active node exists (idle 0-node skips all network calls)
+  // Initial load once active node exists and native Keystore/DPAPI bootstrap finished
   useEffect(() => {
-    if (zeroNodeIdle) {
+    if (pausedForBootstrap) {
       mounted.current = false;
       return;
     }
@@ -22,12 +23,12 @@ export const usePolling = (
       mounted.current = true;
       void fetchAll();
     }
-  }, [fetchAll, zeroNodeIdle]);
+  }, [fetchAll, pausedForBootstrap, bootstrapped]);
 
   // Refetch on atomic node switch
   useEffect(() => {
     const handleNodeChanged = () => {
-      if (!nodeRegistry.isZeroNodeIdle()) {
+      if (!nodeRegistry.isZeroNodeIdle() && !nodeRegistry.isAwaitingNativeBootstrap()) {
         void fetchAll();
       }
     };
@@ -37,7 +38,7 @@ export const usePolling = (
 
   // Full refresh (every fullInterval, e.g. 60s)
   useEffect(() => {
-    if (zeroNodeIdle) return;
+    if (pausedForBootstrap) return;
     let timer: ReturnType<typeof setTimeout>;
     let active = true;
 
@@ -64,11 +65,11 @@ export const usePolling = (
       active = false;
       clearTimeout(timer);
     };
-  }, [fetchAll, fullInterval, zeroNodeIdle]);
+  }, [fetchAll, fullInterval, pausedForBootstrap]);
 
   // Quick refresh (drops to 30s heartbeat when WS connected, 5s when disconnected)
   useEffect(() => {
-    if (zeroNodeIdle) return;
+    if (pausedForBootstrap) return;
     let timer: ReturnType<typeof setTimeout>;
     let active = true;
 
@@ -97,5 +98,5 @@ export const usePolling = (
       active = false;
       clearTimeout(timer);
     };
-  }, [fetchQuick, quickInterval, wsConnected, zeroNodeIdle]);
+  }, [fetchQuick, quickInterval, wsConnected, pausedForBootstrap]);
 };

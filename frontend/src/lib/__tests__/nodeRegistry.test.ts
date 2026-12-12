@@ -496,5 +496,29 @@ describe('nodeRegistry & Atomic Node Switch', () => {
     nativeProbe.mockResolvedValueOnce(null);
     const fallbackWinner = await nodeRegistry.probeAndFailoverActiveNode(500);
     expect(fallbackWinner).toBe('https://192.168.1.50:8443');
+
+    // isAwaitingNativeBootstrap pauses on native platforms until bootstrap completes OR active node already has cached token
+    nodeRegistry.resetForTests();
+    setNativeBridge({
+      ...createWebAdapter(),
+      getPlatform: () => 'tauri-android',
+      getLocalEngineBootstrap: vi.fn().mockResolvedValue(null),
+      secureStoreGet: vi.fn().mockResolvedValue('mkd_restored'),
+    });
+    expect(nodeRegistry.isAwaitingNativeBootstrap()).toBe(true);
+    await nodeRegistry.upsertNode(
+      {
+        nodeId: 'nd_cached',
+        label: 'Cached',
+        mode: 'vps',
+        endpoints: ['https://cached.ts.net'],
+        authKind: 'device_token',
+      },
+      'mkd_cached_tok',
+    );
+    await nodeRegistry.switchActiveNode('nd_cached');
+    expect(nodeRegistry.isAwaitingNativeBootstrap()).toBe(false);
+    await nodeRegistry.bootstrapFromNative();
+    expect(nodeRegistry.isAwaitingNativeBootstrap()).toBe(false);
   });
 });

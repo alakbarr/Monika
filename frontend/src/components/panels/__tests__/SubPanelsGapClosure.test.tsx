@@ -980,6 +980,20 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
       .mockResolvedValueOnce({ ticket: 'logs-tkt' } as never)
       .mockRejectedValueOnce(new Error('ws ticket rejected'));
 
+    await act(async () => {
+      await nodeRegistry.upsertNode(
+        {
+          nodeId: 'nd_logs_pinned',
+          label: 'Logs Node',
+          mode: 'vps',
+          endpoints: ['https://127.0.0.1:8000'],
+          certPinSha256: 'pin_logs_sha256',
+          authKind: 'device_token',
+        },
+        'logs-tok',
+      );
+      await nodeRegistry.switchActiveNode('nd_logs_pinned');
+    });
     useDashboardStore.setState({ isAuthenticated: true });
     const { unmount } = render(<LiveLogsViewerCard />);
     expect(screen.getByText(/Collapsed\. Expand to view secret-redacted runtime logs/i)).toBeInTheDocument();

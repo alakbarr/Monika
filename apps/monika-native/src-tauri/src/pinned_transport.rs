@@ -1,7 +1,10 @@
 //! Fail-closed `rustls` transport supporting ECDSA DER SHA-256 certificate pinning,
 //! WebPKI HTTPS (`*.ts.net`, Cloudflare), and WireGuard `100.64.0.0/10` tunnels (G21, G38).
 
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use base64::{
+    engine::general_purpose::{STANDARD as BASE64_STANDARD, URL_SAFE_NO_PAD},
+    Engine as _,
+};
 use http::{HeaderMap, HeaderName, HeaderValue, Method};
 use reqwest::redirect::Policy;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -82,7 +85,7 @@ pub enum TransportPolicy {
     AllowedPlaintextTunnel,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct PinnedFetchRequest {
     pub url: String,
@@ -92,6 +95,8 @@ pub struct PinnedFetchRequest {
     pub headers: HashMap<String, String>,
     #[serde(default)]
     pub body: Option<String>,
+    #[serde(default)]
+    pub body_base64: Option<String>,
     #[serde(default)]
     pub cert_pin_sha256: Option<String>,
 }
@@ -304,17 +309,12 @@ fn validate_and_build_headers(raw: &HashMap<String, String>) -> Result<HeaderMap
     Ok(out)
 }
 
-fn build_client(
+pub fn build_rustls_client_config(
     policy: TransportPolicy,
     cert_pin_sha256: Option<&str>,
-) -> Result<reqwest::Client, TransportError> {
+    alpn_protocols: Vec<Vec<u8>>,
+) -> Result<Option<rustls::ClientConfig>, TransportError> {
     ensure_crypto_provider_installed();
-
-    let builder = reqwest::Client::builder()
-        .redirect(Policy::none())
-        .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
-        .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS));
-
     let provider = Arc::new(ring_crypto_provider());
     match policy {
         TransportPolicy::PinnedSelfSigned => {
@@ -323,7 +323,7 @@ fn build_client(
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| {
                     TransportError::MissingPin(
-                        "Direct IP or .local HTTPS endpoints require a 43-char certPinSha256"
+                        "Direct IP or .local HTTPS/WSS endpoints require a 43-char certPinSha256"
                             .to_string(),
                     )
                 })?;
@@ -334,11 +334,8 @@ fn build_client(
                 .dangerous()
                 .with_custom_certificate_verifier(verifier)
                 .with_no_client_auth();
-            tls_cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
-            builder
-                .use_preconfigured_tls(tls_cfg)
-                .build()
-                .map_err(|err| TransportError::HttpClient(err.to_string()))
+            tls_cfg.alpn_protocols = alpn_protocols;
+            Ok(Some(tls_cfg))
         }
         TransportPolicy::WebPkiStrict => {
             let mut root_store = RootCertStore::empty();
@@ -348,13 +345,34 @@ fn build_client(
                 .map_err(|err| TransportError::TlsConfig(err.to_string()))?
                 .with_root_certificates(root_store)
                 .with_no_client_auth();
-            tls_cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-            builder
-                .use_preconfigured_tls(tls_cfg)
-                .build()
-                .map_err(|err| TransportError::HttpClient(err.to_string()))
+            tls_cfg.alpn_protocols = alpn_protocols;
+            Ok(Some(tls_cfg))
         }
-        TransportPolicy::AllowedPlaintextTunnel => builder
+        TransportPolicy::AllowedPlaintextTunnel => Ok(None),
+    }
+}
+
+fn build_client(
+    policy: TransportPolicy,
+    cert_pin_sha256: Option<&str>,
+) -> Result<reqwest::Client, TransportError> {
+    let builder = reqwest::Client::builder()
+        .redirect(Policy::none())
+        .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
+        .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS));
+
+    let alpn = match policy {
+        TransportPolicy::PinnedSelfSigned => vec![b"http/1.1".to_vec()],
+        TransportPolicy::WebPkiStrict => vec![b"h2".to_vec(), b"http/1.1".to_vec()],
+        TransportPolicy::AllowedPlaintextTunnel => Vec::new(),
+    };
+
+    match build_rustls_client_config(policy, cert_pin_sha256, alpn)? {
+        Some(tls_cfg) => builder
+            .use_preconfigured_tls(tls_cfg)
+            .build()
+            .map_err(|err| TransportError::HttpClient(err.to_string())),
+        None => builder
             .build()
             .map_err(|err| TransportError::HttpClient(err.to_string())),
     }
@@ -371,7 +389,18 @@ pub async fn execute_pinned_fetch(
     let client = build_client(policy, req.cert_pin_sha256.as_deref())?;
 
     let mut request_builder = client.request(method, parsed_url).headers(headers);
-    if let Some(body) = req.body {
+    if let Some(b64) = req.body_base64 {
+        let raw_bytes = BASE64_STANDARD
+            .decode(b64.as_bytes())
+            .map_err(|err| TransportError::HttpClient(format!("Invalid bodyBase64: {err}")))?;
+        if raw_bytes.len() > MAX_RESPONSE_BYTES {
+            return Err(TransportError::ResponseTooLarge(format!(
+                "Request body {} exceeds {MAX_RESPONSE_BYTES} bytes",
+                raw_bytes.len()
+            )));
+        }
+        request_builder = request_builder.body(raw_bytes);
+    } else if let Some(body) = req.body {
         request_builder = request_builder.body(body);
     }
 
@@ -579,6 +608,7 @@ mod tests {
             headers: HashMap::new(),
             body: None,
             cert_pin_sha256: None,
+            ..Default::default()
         })
         .await;
         assert!(matches!(missing_pin, Err(TransportError::MissingPin(_))));
@@ -591,6 +621,7 @@ mod tests {
             headers: HashMap::new(),
             body: None,
             cert_pin_sha256: Some(wrong_pin),
+            ..Default::default()
         })
         .await;
         assert!(rejected.is_err());
@@ -604,6 +635,7 @@ mod tests {
             headers: req_headers,
             body: None,
             cert_pin_sha256: Some(valid_pin.clone()),
+            ..Default::default()
         })
         .await
         .expect("matching pin should succeed");
@@ -617,6 +649,7 @@ mod tests {
             headers: HashMap::new(),
             body: None,
             cert_pin_sha256: Some(valid_pin),
+            ..Default::default()
         })
         .await
         .expect("302 should return directly without following");

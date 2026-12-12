@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../../lib/api';
 import { setSavedLocale } from '../../../lib/i18nCopy';
@@ -306,6 +306,18 @@ describe('Mobile-First 5-Tab Remote Shell & QrPairingWelcome', () => {
     const onOpenSyncVps = vi.fn();
     const onOpenSetup = vi.fn();
 
+    let nativeLockHandler: ((payload: { locked?: boolean }) => void) | null = null;
+    const ensureNotifMock = vi.fn().mockResolvedValue(true);
+    setNativeBridge({
+      ...createWebAdapter(),
+      getPlatform: () => 'tauri-android',
+      ensureNotificationPermission: ensureNotifMock,
+      subscribeTauriEvent: vi.fn(async (_ev, cb) => {
+        nativeLockHandler = cb as (payload: { locked?: boolean }) => void;
+        return () => {};
+      }),
+    });
+
     useDashboardStore.setState({ paperStats: { total_trades: 9 } as never });
     const { rerender } = render(
       <MobileRemoteShell
@@ -314,6 +326,18 @@ describe('Mobile-First 5-Tab Remote Shell & QrPairingWelcome', () => {
         onOpenSetup={onOpenSetup}
       />,
     );
+    expect(ensureNotifMock).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(nativeLockHandler).not.toBeNull());
+    act(() => {
+      nativeLockHandler?.({ locked: false });
+      nativeLockHandler?.({ locked: true });
+    });
+    expect(screen.getByRole('region', { name: 'Session Locked' })).toBeInTheDocument();
+    await act(async () => {
+      setNativeBridge(createWebAdapter());
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Buka Kunci Biometrik/i }));
+    expect(screen.queryByRole('region', { name: 'Session Locked' })).not.toBeInTheDocument();
     expect(screen.getAllByText(/◆ PAPER 9\/50/).length).toBeGreaterThanOrEqual(1);
 
     useDashboardStore.setState({ overview: { is_live: true, is_paper: false } as never, paperStats: null });

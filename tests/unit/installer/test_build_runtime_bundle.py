@@ -105,6 +105,8 @@ def _make_pg_zip(
         entries[f"{nested_prefix}StackBuilder/stackbuilder.exe"] = b"MZ_SB"
         entries[f"{nested_prefix}doc/index.html"] = b"<html></html>"
         entries[f"{nested_prefix}include/postgres_ext.h"] = b"#define PG_EXT\n"
+        entries[f"{nested_prefix}bin/wxbase326u.dll"] = b"MZ_WX"
+        entries[f"{nested_prefix}bin/stackbuilder.exe"] = b"MZ_SB_BIN"
     return _make_zip(path, entries)
 
 
@@ -123,10 +125,17 @@ def test_package_name_sha256_and_pyproject_lean_audit(tmp_path: Path) -> None:
     with pytest.raises(brb.BundleBuildError, match="SHA-256 mismatch"):
         brb.verify_file_sha256(sample, "0" * 64)
 
-    # Real repo pyproject.toml must pass lean core audit
+    # Real repo pyproject.toml & requirements.txt must pass lean core audit and include critical deps
     core_deps = brb.validate_pyproject_lean_core(REPO_ROOT / "pyproject.toml")
     assert "fastapi" in core_deps
+    assert "python-multipart" in core_deps
+    assert "msgspec" in core_deps
+    assert "psycopg" in core_deps
     assert not (set(core_deps) & brb.FORBIDDEN_LEAN_PACKAGES)
+    req_txt = (REPO_ROOT / "requirements.txt").read_text(encoding="utf-8")
+    assert "python-multipart" in req_txt
+    assert "msgspec" in req_txt
+    assert "psycopg[binary,pool]" in req_txt
 
     with pytest.raises(brb.BundleBuildError, match="Missing pyproject.toml"):
         brb.validate_pyproject_lean_core(tmp_path / "missing.toml")
@@ -283,6 +292,8 @@ def test_stage_postgres_vcredist_manifest_and_full_bundle_build(
     assert "lib/vector.dll" in pg_res["pgvector_files"]
     for stripped in ("pgAdmin 4", "StackBuilder", "doc", "include"):
         assert not (rt_pg / "postgres" / stripped).exists()
+    assert not (rt_pg / "postgres" / "bin" / "wxbase326u.dll").exists()
+    assert not (rt_pg / "postgres" / "bin" / "stackbuilder.exe").exists()
 
     assert (
         brb.stage_postgres_portable(tmp_path / "rt_pg_flat", pg_archive=pg_flat_zip, require_pgvector=False)[
@@ -349,10 +360,11 @@ def test_stage_postgres_vcredist_manifest_and_full_bundle_build(
         skip_pip_install=False,
     )
     assert trial_res["manifest"]["bundle_mode"] == "trial"
-    assert len(pip_calls) == 2
+    assert len(pip_calls) == 3
     assert "--find-links" in pip_calls[0]
     assert "-r" in pip_calls[0] and "--no-deps" not in pip_calls[0]
     assert "--no-deps" in pip_calls[1] and str(repo) in pip_calls[1]
+    assert "-I" in pip_calls[2]
     assert not (tmp_path / "bundle_trial" / "python" / "Lib" / "site-packages" / "monika" / "tests").exists()
     assert (
         tmp_path / "bundle_trial" / "python" / "Lib" / "site-packages" / "monika" / "sub" / "tests" / "keep.py"
@@ -465,6 +477,25 @@ def test_stage_postgres_vcredist_manifest_and_full_bundle_build(
         == 0
     )
     assert brb.main(["--output-dir", str(cli_out), "--verify-only"]) == 0
+    assert brb.main(["--output-dir", str(tmp_path / "bundle_remote"), "--verify-only", "--verify-imports"]) == 0
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, stdout="OK:1", stderr=""),
+    )
+    assert brb.main(["--output-dir", str(cli_out), "--verify-only", "--verify-imports"]) == 0
+    assert brb.verify_bundled_python_imports(cli_out / "python" / "python.exe", modules=("monika",)) == ["monika"]
+
+    with pytest.raises(brb.BundleBuildError, match="Bundled python executable missing"):
+        brb.verify_bundled_python_imports(tmp_path / "missing_py.exe")
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 1, stdout="", stderr="No module named msgspec"),
+    )
+    with pytest.raises(brb.BundleBuildError, match="Isolated bundled Python import check"):
+        brb.verify_bundled_python_imports(cli_out / "python" / "python.exe", modules=("msgspec",))
+    monkeypatch.undo()
 
     monkeypatch.setattr(sys, "argv", ["build_runtime_bundle.py", "--output-dir", str(cli_out), "--verify-only"])
     with pytest.raises(SystemExit) as exit_info:
@@ -477,6 +508,9 @@ def test_nsis_hooks_tauri_conf_and_vps_scripts_contracts() -> None:
     tauri_conf = json.loads(
         (REPO_ROOT / "apps" / "monika-native" / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8")
     )
+    assert tauri_conf["mainBinaryName"] == "Monika"
+    assert isinstance(tauri_conf["plugins"]["updater"]["endpoints"], list)
+    assert isinstance(tauri_conf["plugins"]["updater"]["pubkey"], str)
     nsis_cfg = tauri_conf["bundle"]["windows"]["nsis"]
     assert nsis_cfg["installMode"] == "currentUser"
     assert nsis_cfg["installerHooks"] == "./nsis/hooks.nsh"
@@ -490,6 +524,9 @@ def test_nsis_hooks_tauri_conf_and_vps_scripts_contracts() -> None:
         "!macro NSIS_HOOK_POSTINSTALL",
         "!macro NSIS_HOOK_PREUNINSTALL",
         "!macro NSIS_HOOK_POSTUNINSTALL",
+        "taskkill /IM Monika.exe /T",
+        "taskkill /IM monika-native.exe /T",
+        "runtime\\python\\python.exe",
         ".monika_tier",
         ".monika_mode",
         "vcruntime140_1.dll",

@@ -82,6 +82,7 @@ class MonikaAndroidPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   private val stateLock = Any()
+  private val vaultLock = Any()
   private var sessionLocked: Boolean = false
   private var pausedAtElapsedMs: Long? = null
   private var lastElapsedMs: Long = 0L
@@ -229,30 +230,34 @@ class MonikaAndroidPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   private fun encryptSecret(plaintext: String): String {
-    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-    cipher.init(Cipher.ENCRYPT_MODE, getOrCreateVaultKey())
-    val iv = cipher.iv
-    if (iv.size != GCM_IV_BYTES) {
-      throw IllegalStateException("Unexpected AES-GCM IV length: ${iv.size}")
+    synchronized(vaultLock) {
+      val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+      cipher.init(Cipher.ENCRYPT_MODE, getOrCreateVaultKey())
+      val iv = cipher.iv
+      if (iv.size != GCM_IV_BYTES) {
+        throw IllegalStateException("Unexpected AES-GCM IV length: ${iv.size}")
+      }
+      val ciphertext = cipher.doFinal(plaintext.toByteArray(StandardCharsets.UTF_8))
+      val combined = ByteArray(iv.size + ciphertext.size)
+      System.arraycopy(iv, 0, combined, 0, iv.size)
+      System.arraycopy(ciphertext, 0, combined, iv.size, ciphertext.size)
+      return Base64.encodeToString(combined, Base64.NO_WRAP)
     }
-    val ciphertext = cipher.doFinal(plaintext.toByteArray(StandardCharsets.UTF_8))
-    val combined = ByteArray(iv.size + ciphertext.size)
-    System.arraycopy(iv, 0, combined, 0, iv.size)
-    System.arraycopy(ciphertext, 0, combined, iv.size, ciphertext.size)
-    return Base64.encodeToString(combined, Base64.NO_WRAP)
   }
 
   private fun decryptSecret(encoded: String): String {
-    val combined = Base64.decode(encoded, Base64.NO_WRAP)
-    if (combined.size <= GCM_IV_BYTES) {
-      throw IllegalStateException("Corrupted encrypted secret payload")
+    synchronized(vaultLock) {
+      val combined = Base64.decode(encoded, Base64.NO_WRAP)
+      if (combined.size <= GCM_IV_BYTES) {
+        throw IllegalStateException("Corrupted encrypted secret payload")
+      }
+      val iv = combined.copyOfRange(0, GCM_IV_BYTES)
+      val ciphertext = combined.copyOfRange(GCM_IV_BYTES, combined.size)
+      val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+      cipher.init(Cipher.DECRYPT_MODE, getOrCreateVaultKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+      val plain = cipher.doFinal(ciphertext)
+      return String(plain, StandardCharsets.UTF_8)
     }
-    val iv = combined.copyOfRange(0, GCM_IV_BYTES)
-    val ciphertext = combined.copyOfRange(GCM_IV_BYTES, combined.size)
-    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-    cipher.init(Cipher.DECRYPT_MODE, getOrCreateVaultKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
-    val plain = cipher.doFinal(ciphertext)
-    return String(plain, StandardCharsets.UTF_8)
   }
 
   private fun securePrefs() = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -370,6 +375,12 @@ class MonikaAndroidPlugin(private val activity: Activity) : Plugin(activity) {
       }
 
       val shareDir = File(activity.cacheDir, "shared").apply { mkdirs() }
+      val cutoffMs = System.currentTimeMillis() - (60L * 60L * 1000L)
+      shareDir.listFiles()?.forEach { old ->
+        if (old.isFile && old.lastModified() < cutoffMs) {
+          old.delete()
+        }
+      }
       val target = File(shareDir, cleanName)
       target.writeBytes(bytes)
 

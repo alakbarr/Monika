@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { RotateCw, Trash2, Terminal as TerminalIcon } from 'lucide-react';
 import { api } from '../../lib/api';
+import { openNativeAwareWebSocket } from '../../lib/nativeBridge';
 import { NODE_CHANGED_EVENT, nodeRegistry } from '../../lib/nodeRegistry';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { DARK_TERMINAL_THEME, LIGHT_TERMINAL_THEME_ADJUSTED } from '../../theme/tokens';
@@ -141,7 +142,7 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
 
       const wsUrl = nodeRegistry.getActiveWsUrl('/ws/terminal', authParam);
 
-      const ws = new WebSocket(wsUrl);
+      const ws = openNativeAwareWebSocket(wsUrl, nodeRegistry.getActiveNode()?.certPinSha256);
       wsRef.current = ws;
 
       ws.onopen = () => {

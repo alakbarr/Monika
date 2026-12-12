@@ -2492,6 +2492,7 @@ name = "monika-native"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "futures-util",
  "getrandom 0.2.17",
  "http",
  "keyring",
@@ -2524,6 +2525,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-rustls",
+ "tokio-tungstenite",
  "url",
  "webpki-roots 0.26.11",
  "windows-sys 0.59.0",

@@ -7,12 +7,13 @@ pub mod tunnel_supervisor;
 pub mod vps_autostart;
 
 use crate::commands::{AppBootstrapState, LocalEngineBootstrap};
+use crate::diagnostics::append_launcher_log;
 use crate::keystore::{
     KeystoreService, LOCAL_ENGINE_API_KEY_NAME, LOCAL_PG_PASSWORD_KEY_NAME,
 };
 use engine_supervisor::{
-    resolve_python_executable, EngineRunConfig, EngineSnapshot, EngineSupervisor,
-    EngineTimingConfig, ENGINE_PORT_END, ENGINE_PORT_START,
+    resolve_python_executable, EngineRunConfig, EngineSnapshot, EngineStatusKind,
+    EngineSupervisor, EngineTimingConfig, ENGINE_PORT_START, ENGINE_PORT_END,
 };
 use postgres_supervisor::{
     resolve_postgres_bin_dir, PostgresSnapshot, PostgresSupervisor, PG_PORT_END, PG_PORT_START,
@@ -313,6 +314,8 @@ pub struct SupervisorStatusSnapshot {
     pub last_error: Option<String>,
 }
 
+pub type StatusObserver = Arc<dyn Fn(SupervisorStatusSnapshot) + Send + Sync>;
+
 pub struct AppSupervisors {
     paths: MonikaHomePaths,
     exe_dir: Option<PathBuf>,
@@ -325,6 +328,8 @@ pub struct AppSupervisors {
     lifecycle_lock: AsyncMutex<()>,
     node_id: Arc<RwLock<Option<String>>>,
     last_error: Arc<RwLock<Option<String>>>,
+    active_auth: Arc<RwLock<Option<(String, String)>>>,
+    status_observer: Arc<RwLock<Option<StatusObserver>>>,
 }
 
 impl fmt::Debug for AppSupervisors {
@@ -356,6 +361,59 @@ impl AppSupervisors {
             lifecycle_lock: AsyncMutex::new(()),
             node_id: Arc::new(RwLock::new(None)),
             last_error: Arc::new(RwLock::new(None)),
+            active_auth: Arc::new(RwLock::new(None)),
+            status_observer: Arc::new(RwLock::new(None)),
+        }
+    }
+
+    pub fn paths(&self) -> &MonikaHomePaths {
+        &self.paths
+    }
+
+    pub fn set_status_observer(self: &Arc<Self>, observer: StatusObserver) {
+        if let Ok(mut guard) = self.status_observer.write() {
+            *guard = Some(observer);
+        }
+        let weak_sup = Arc::downgrade(self);
+        self.engine.set_state_listener(Arc::new(move |eng_snap| {
+            let Some(sup) = weak_sup.upgrade() else {
+                return;
+            };
+            match eng_snap.status {
+                EngineStatusKind::Running => {
+                    if let Some(port) = eng_snap.port {
+                        let auth = sup.active_auth.read().ok().and_then(|g| g.clone());
+                        if let Some((local_api_key, node_id)) = auth {
+                            sup.bootstrap_state.set(Some(LocalEngineBootstrap {
+                                base_url: format!("http://127.0.0.1:{port}"),
+                                local_api_key,
+                                node_id,
+                            }));
+                        }
+                    }
+                }
+                EngineStatusKind::Stopped | EngineStatusKind::FailedCircuitOpen => {
+                    sup.bootstrap_state.set(None);
+                }
+                EngineStatusKind::Starting | EngineStatusKind::DegradedRestarting => {}
+            }
+            if let Some(err) = eng_snap.last_error.as_ref() {
+                append_launcher_log(
+                    &sup.paths.logs_dir(),
+                    "WARN",
+                    &format!("Engine state {:?}: {err}", eng_snap.status),
+                );
+            }
+            sup.notify_status_observer();
+        }));
+    }
+
+    fn notify_status_observer(&self) {
+        let snap = self.status_snapshot();
+        if let Ok(guard) = self.status_observer.read() {
+            if let Some(cb) = guard.as_ref() {
+                cb(snap);
+            }
         }
     }
 
@@ -363,6 +421,7 @@ impl AppSupervisors {
         if let Ok(mut guard) = self.last_error.write() {
             *guard = err;
         }
+        self.notify_status_observer();
     }
 
     pub fn status_snapshot(&self) -> SupervisorStatusSnapshot {
@@ -381,15 +440,30 @@ impl AppSupervisors {
     pub async fn start_all(&self) -> Result<(), String> {
         let _guard = self.lifecycle_lock.lock().await;
         self.set_last_error(None);
+        let logs_dir = self.paths.logs_dir();
 
         let mode = DeploymentMode::resolve(&self.paths);
+        let tier = InstallationTier::resolve(&self.paths);
+        append_launcher_log(
+            &logs_dir,
+            "INFO",
+            &format!(
+                "Supervisor start_all: mode={} tier={} monika_home={}",
+                mode.as_str(),
+                tier.as_str(),
+                self.paths.base_dir().display()
+            ),
+        );
+
         if mode == DeploymentMode::RemoteOnly {
             self.bootstrap_state.set(None);
+            self.notify_status_observer();
             return Ok(());
         }
 
         if let Err(err) = self.paths.ensure_layout() {
             let msg = format!("Failed creating MONIKA_HOME layout: {err}");
+            append_launcher_log(&logs_dir, "ERROR", &msg);
             self.set_last_error(Some(msg.clone()));
             return Err(msg);
         }
@@ -397,6 +471,7 @@ impl AppSupervisors {
         let identity = match load_or_create_node_identity(&self.paths, mode) {
             Ok(id) => id,
             Err(err) => {
+                append_launcher_log(&logs_dir, "ERROR", &err);
                 self.set_last_error(Some(err.clone()));
                 return Err(err);
             }
@@ -412,15 +487,19 @@ impl AppSupervisors {
             Ok(key) => key,
             Err(err) => {
                 let msg = err.to_string();
+                append_launcher_log(&logs_dir, "ERROR", &msg);
                 self.set_last_error(Some(msg.clone()));
                 return Err(msg);
             }
         };
+        if let Ok(mut guard) = self.active_auth.write() {
+            *guard = Some((local_api_key.clone(), identity.node_id.clone()));
+        }
 
-        let tier = InstallationTier::resolve(&self.paths);
         let database_url = match tier {
             InstallationTier::Trial => {
                 self.postgres.mark_disabled_trial();
+                self.notify_status_observer();
                 None
             }
             InstallationTier::Full => {
@@ -431,6 +510,7 @@ impl AppSupervisors {
                     Ok(pw) => pw,
                     Err(err) => {
                         let msg = err.to_string();
+                        append_launcher_log(&logs_dir, "ERROR", &msg);
                         self.set_last_error(Some(msg.clone()));
                         return Err(msg);
                     }
@@ -443,20 +523,44 @@ impl AppSupervisors {
                     Ok(dir) => dir,
                     Err(err) => {
                         let msg = err.to_string();
+                        append_launcher_log(&logs_dir, "ERROR", &msg);
                         self.set_last_error(Some(msg.clone()));
                         return Err(msg);
                     }
                 };
-                match self.postgres.start(
-                    &pg_bin,
-                    &self.paths.pgdata_dir(),
-                    &self.paths.logs_dir(),
-                    &pg_pw,
-                    (PG_PORT_START, PG_PORT_END),
-                ) {
-                    Ok((_pg_port, url)) => Some(url),
-                    Err(err) => {
+                self.notify_status_observer();
+                let pg_sup = Arc::clone(&self.postgres);
+                let pgdata_dir = self.paths.pgdata_dir();
+                let pg_logs_dir = logs_dir.clone();
+                let pg_res = tokio::task::spawn_blocking(move || {
+                    pg_sup.start(
+                        &pg_bin,
+                        &pgdata_dir,
+                        &pg_logs_dir,
+                        &pg_pw,
+                        (PG_PORT_START, PG_PORT_END),
+                    )
+                })
+                .await
+                .map_err(|err| format!("PostgreSQL supervisor task panicked: {err}"));
+                match pg_res {
+                    Ok(Ok((pg_port, url))) => {
+                        append_launcher_log(
+                            &logs_dir,
+                            "INFO",
+                            &format!("PostgreSQL 16 ready on 127.0.0.1:{pg_port}"),
+                        );
+                        self.notify_status_observer();
+                        Some(url)
+                    }
+                    Ok(Err(err)) => {
                         let msg = err.to_string();
+                        append_launcher_log(&logs_dir, "ERROR", &msg);
+                        self.set_last_error(Some(msg.clone()));
+                        return Err(msg);
+                    }
+                    Err(msg) => {
+                        append_launcher_log(&logs_dir, "ERROR", &msg);
                         self.set_last_error(Some(msg.clone()));
                         return Err(msg);
                     }
@@ -480,6 +584,7 @@ impl AppSupervisors {
             Ok(p) => p,
             Err(err) => {
                 let msg = err.to_string();
+                append_launcher_log(&logs_dir, "ERROR", &msg);
                 self.set_last_error(Some(msg.clone()));
                 return Err(msg);
             }
@@ -488,7 +593,7 @@ impl AppSupervisors {
         let engine_cfg = EngineRunConfig {
             python_exe,
             monika_home: self.paths.base_dir().to_path_buf(),
-            logs_dir: self.paths.logs_dir(),
+            logs_dir: logs_dir.clone(),
             local_api_key: local_api_key.clone(),
             node_id: identity.node_id.clone(),
             tier: tier.as_str().to_string(),
@@ -502,16 +607,23 @@ impl AppSupervisors {
             Ok(port) => port,
             Err(err) => {
                 let msg = err.to_string();
+                append_launcher_log(&logs_dir, "ERROR", &msg);
                 self.set_last_error(Some(msg.clone()));
                 return Err(msg);
             }
         };
 
+        append_launcher_log(
+            &logs_dir,
+            "INFO",
+            &format!("Monika Engine ready on http://127.0.0.1:{engine_port}"),
+        );
         self.bootstrap_state.set(Some(LocalEngineBootstrap {
             base_url: format!("http://127.0.0.1:{engine_port}"),
             local_api_key,
             node_id: identity.node_id.clone(),
         }));
+        self.notify_status_observer();
 
         let cf_token = self
             .keystore
@@ -527,17 +639,27 @@ impl AppSupervisors {
                 cf_token.as_deref(),
             )
             .await;
+        self.notify_status_observer();
 
         Ok(())
+    }
+
+    pub async fn restart_all(&self) -> Result<(), String> {
+        self.graceful_stop_all().await;
+        self.start_all().await
     }
 
     /// Deterministic G39 teardown order: Engine (graceful <=10s) -> Tunnel -> PostgreSQL (`pg_ctl stop -m fast`).
     pub async fn graceful_stop_all(&self) {
         let _guard = self.lifecycle_lock.lock().await;
+        let logs_dir = self.paths.logs_dir();
+        append_launcher_log(&logs_dir, "INFO", "Supervisor graceful_stop_all invoked");
         self.engine.graceful_stop().await;
         self.tunnel.stop().await;
-        let _ = self.postgres.stop();
+        let pg_sup = Arc::clone(&self.postgres);
+        let _ = tokio::task::spawn_blocking(move || pg_sup.stop()).await;
         self.bootstrap_state.set(None);
+        self.notify_status_observer();
     }
 }
 

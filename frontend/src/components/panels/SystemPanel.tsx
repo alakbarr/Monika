@@ -4,15 +4,20 @@ import { Badge } from '../ui/Badge';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { fmt } from '../../lib/formatters';
 import { api } from '../../lib/api';
+import { getNativeBridge, type SupervisorStatusSnapshot } from '../../lib/nativeBridge';
 import type { SSVPHealthResponse } from '../../types/openapi';
-import { Database, Terminal, Cpu, AlertTriangle, Activity, Clock, Coins } from 'lucide-react';
+import { Database, Terminal, Cpu, AlertTriangle, Activity, Clock, Coins, FolderOpen, RefreshCw } from 'lucide-react';
 import { SystemQualityCard, SsvpHealthCard } from './system/SystemQualityAndTelemetryCards';
 import { LiveLogsViewerCard } from './system/LiveLogsViewerCard';
 
 export const SystemPanel: React.FC = () => {
   const { health, llmQuota, antigravityProfiles, analysisQuality } = useDashboardStore();
   const [ssvpHealth, setSsvpHealth] = useState<SSVPHealthResponse | null>(null);
+  const [desktopSupervisor, setDesktopSupervisor] = useState<SupervisorStatusSnapshot | null>(null);
+  const [desktopActionMsg, setDesktopActionMsg] = useState<string | null>(null);
+  const [desktopBusy, setDesktopBusy] = useState(false);
   const agProfiles = antigravityProfiles?.profiles ?? [];
+  const isDesktopNative = getNativeBridge().getPlatform() === 'tauri-windows';
 
   const rawDbEngine =
     (health as unknown as Record<string, unknown>)?.db_engine ??
@@ -30,7 +35,12 @@ export const SystemPanel: React.FC = () => {
 
   useEffect(() => {
     api.ssvpHealth().then(setSsvpHealth).catch(() => {});
-  }, []);
+    if (isDesktopNative) {
+      void getNativeBridge().getSupervisorStatus?.().then((snap) => {
+        if (snap) setDesktopSupervisor(snap);
+      });
+    }
+  }, [isDesktopNative]);
 
   const hasQuotaCard = Boolean(llmQuota && llmQuota.slots && Object.keys(llmQuota.slots).length > 0);
   const hasAcpCard = Boolean(antigravityProfiles && agProfiles.length > 0);
@@ -341,6 +351,94 @@ export const SystemPanel: React.FC = () => {
         <SystemQualityCard analysisQuality={analysisQuality} />
         <SsvpHealthCard ssvpHealth={ssvpHealth} />
       </div>
+
+      {isDesktopNative && (
+        <section className="ws-surface" aria-label="Desktop Runtime Supervisor">
+          <div className="ws-section-head">
+            <span className="ws-section-title">DESKTOP RUNTIME &amp; SUPERVISOR</span>
+            {desktopSupervisor && (
+              <Badge variant={desktopSupervisor.engine.status === 'running' ? 'profit' : 'warn'} dot={false}>
+                {desktopSupervisor.installationTier.toUpperCase()} · {desktopSupervisor.deploymentMode.toUpperCase()}
+              </Badge>
+            )}
+          </div>
+          <div className="ws-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            {desktopSupervisor && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '8px', fontFamily: 'var(--font-mono)', fontSize: '12px' }}>
+                <div className="ws-mini-card">
+                  PostgreSQL: {desktopSupervisor.postgres.status.toUpperCase()}
+                  {desktopSupervisor.postgres.port ? ` (:${desktopSupervisor.postgres.port})` : ''}
+                </div>
+                <div className="ws-mini-card">
+                  Engine: {desktopSupervisor.engine.status.toUpperCase()}
+                  {desktopSupervisor.engine.port ? ` (:${desktopSupervisor.engine.port})` : ''}
+                </div>
+              </div>
+            )}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              <button
+                type="button"
+                className="ws-btn-subtle"
+                disabled={desktopBusy}
+                onClick={() => {
+                  setDesktopBusy(true);
+                  setDesktopActionMsg(null);
+                  void getNativeBridge()
+                    .restartLocalSupervisors?.()
+                    .then((snap) => {
+                      if (snap) setDesktopSupervisor(snap);
+                      setDesktopActionMsg('Local engine restarted cleanly.');
+                    })
+                    .catch((err) => {
+                      setDesktopActionMsg(err instanceof Error ? err.message : 'Restart failed.');
+                    })
+                    .finally(() => setDesktopBusy(false));
+                }}
+              >
+                <RefreshCw size={13} />
+                <span>Restart Engine</span>
+              </button>
+              <button
+                type="button"
+                className="ws-btn-subtle"
+                onClick={() => void getNativeBridge().openLogsDirectory?.()}
+              >
+                <FolderOpen size={13} />
+                <span>Open Logs</span>
+              </button>
+              <button
+                type="button"
+                className="ws-btn-subtle"
+                disabled={desktopBusy}
+                onClick={() => {
+                  setDesktopBusy(true);
+                  setDesktopActionMsg(null);
+                  const br = getNativeBridge();
+                  void br
+                    .checkForUpdate()
+                    .then(async (res) => {
+                      if (res.available) {
+                        await br.prepareForUpdate?.();
+                        setDesktopActionMsg(`Update ${res.version ?? ''} available; supervisors stopped safely.`);
+                      } else {
+                        setDesktopActionMsg('Monika is up to date.');
+                      }
+                    })
+                    .catch(() => setDesktopActionMsg('Update check unavailable offline.'))
+                    .finally(() => setDesktopBusy(false));
+                }}
+              >
+                <span>Check Update</span>
+              </button>
+            </div>
+            {desktopActionMsg && (
+              <div style={{ fontSize: '12px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-secondary)' }}>
+                {desktopActionMsg}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
 
       <LiveLogsViewerCard />
     </div>

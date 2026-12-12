@@ -5,6 +5,7 @@
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { AUTH_TOKEN_CHANGED_EVENT, api } from '../lib/api';
+import { openNativeAwareWebSocket } from '../lib/nativeBridge';
 import { NODE_CHANGED_EVENT, nodeRegistry } from '../lib/nodeRegistry';
 import { cleanupWebSocket, computeWsReconnectDelay, resolveWsConnectPlan } from '../lib/wsAuth';
 import { useDashboardStore } from '../store/dashboardStore';
@@ -84,7 +85,7 @@ export function useAgentChatWs() {
     socketRef.current = null;
     isAuthenticatedRef.current = false;
 
-    if (nodeRegistry.isZeroNodeIdle()) {
+    if (nodeRegistry.isZeroNodeIdle() || nodeRegistry.isAwaitingNativeBootstrap()) {
       setWsConnected(false);
       setIsProcessing(false);
       return;
@@ -117,7 +118,7 @@ export function useAgentChatWs() {
     const queryString = queryParts.length > 0 ? `?${queryParts.join('&')}` : '';
     const url = nodeRegistry.getActiveWsUrl('/ws/agent-chat', queryString);
 
-    const ws = new WebSocket(url);
+    const ws = openNativeAwareWebSocket(url, nodeRegistry.getActiveNode()?.certPinSha256);
 
     ws.onopen = () => {
       if (!isMountedRef.current || gen !== connectGenRef.current) {
@@ -556,7 +557,7 @@ export function useAgentChatWs() {
       setIsProcessing(false);
       setActiveToolEvents([]);
       setMessages([]);
-      if (!nodeRegistry.isZeroNodeIdle()) {
+      if (!nodeRegistry.isZeroNodeIdle() && !nodeRegistry.isAwaitingNativeBootstrap()) {
         void connect();
       }
     };

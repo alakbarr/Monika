@@ -217,6 +217,8 @@ pub struct EngineLaunchSpec {
     pub program: PathBuf,
     pub args: Vec<String>,
     pub envs: Vec<(String, String)>,
+    pub remove_envs: Vec<String>,
+    pub working_dir: PathBuf,
 }
 
 impl EngineLaunchSpec {
@@ -247,21 +249,32 @@ impl EngineLaunchSpec {
             ),
             ("PYTHONUTF8".to_string(), "1".to_string()),
             ("PYTHONIOENCODING".to_string(), "utf-8".to_string()),
+            ("PYTHONNOUSERSITE".to_string(), "1".to_string()),
             (
                 "MONIKA_LOGS_DIR".to_string(),
                 logs_dir.display().to_string(),
             ),
         ];
 
+        let mut remove_envs = vec![
+            "PYTHONPATH".to_string(),
+            "PYTHONHOME".to_string(),
+            "PYTHONUSERBASE".to_string(),
+            "VIRTUAL_ENV".to_string(),
+        ];
+
         if let Some(db_url) = database_url.map(str::trim).filter(|s| !s.is_empty()) {
             envs.push(("DATABASE_URL".to_string(), db_url.to_string()));
+        } else {
+            remove_envs.push("DATABASE_URL".to_string());
         }
         if let Some(extra) = extra_bind_hosts.map(str::trim).filter(|s| !s.is_empty()) {
             envs.push(("DASHBOARD_EXTRA_BIND_HOSTS".to_string(), extra.to_string()));
         }
 
-        // `monika run` reads DASHBOARD_PORT from env; it does NOT accept `--port` (parser_ops.py).
+        // `monika run` reads DASHBOARD_PORT from env; `-s` prevents user site-packages leakage.
         let args = vec![
+            "-s".to_string(),
             "-m".to_string(),
             "monika.interfaces.cli.main".to_string(),
             "run".to_string(),
@@ -272,6 +285,8 @@ impl EngineLaunchSpec {
             program: python_exe,
             args,
             envs,
+            remove_envs,
+            working_dir: monika_home.to_path_buf(),
         }
     }
 }
@@ -360,6 +375,10 @@ struct RunningChild {
     _job: Option<WindowsChildJob>,
 }
 
+pub type EngineStateCallback = Arc<dyn Fn(EngineSnapshot) + Send + Sync>;
+
+const MAX_ENGINE_LOG_BYTES: u64 = 10 * 1024 * 1024;
+
 pub struct EngineSupervisor {
     timing: EngineTimingConfig,
     http_client: Client,
@@ -370,6 +389,7 @@ pub struct EngineSupervisor {
     budget: Arc<Mutex<RestartBudget>>,
     active_config: Arc<RwLock<Option<EngineRunConfig>>>,
     watchdog_started: Arc<std::sync::atomic::AtomicBool>,
+    state_listener: Arc<RwLock<Option<EngineStateCallback>>>,
 }
 
 impl fmt::Debug for EngineSupervisor {
@@ -401,6 +421,13 @@ impl EngineSupervisor {
             budget: Arc::new(Mutex::new(budget)),
             active_config: Arc::new(RwLock::new(None)),
             watchdog_started: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            state_listener: Arc::new(RwLock::new(None)),
+        }
+    }
+
+    pub fn set_state_listener(&self, callback: EngineStateCallback) {
+        if let Ok(mut guard) = self.state_listener.write() {
+            *guard = Some(callback);
         }
     }
 
@@ -413,24 +440,51 @@ impl EngineSupervisor {
 
     fn set_snapshot(&self, next: EngineSnapshot) {
         if let Ok(mut guard) = self.snapshot.write() {
-            *guard = next;
+            *guard = next.clone();
+        }
+        if let Ok(guard) = self.state_listener.read() {
+            if let Some(cb) = guard.as_ref() {
+                cb(next);
+            }
+        }
+    }
+
+    fn rotate_log_if_needed(log_path: &Path) {
+        if let Ok(meta) = std::fs::metadata(log_path) {
+            if meta.len() >= MAX_ENGINE_LOG_BYTES {
+                let backup = log_path.with_extension("log.1");
+                let _ = std::fs::remove_file(&backup);
+                let _ = std::fs::rename(log_path, &backup);
+            }
         }
     }
 
     fn spawn_spec(spec: &EngineLaunchSpec, logs_dir: &Path) -> Result<Child, EngineError> {
         let _ = std::fs::create_dir_all(logs_dir);
+        let _ = std::fs::create_dir_all(&spec.working_dir);
         let log_path = logs_dir.join("engine_native.log");
+        Self::rotate_log_if_needed(&log_path);
 
         let mut cmd = Command::new(&spec.program);
         cmd.args(&spec.args);
+        cmd.current_dir(&spec.working_dir);
         cmd.env_clear();
         for (k, v) in std::env::vars_os() {
+            let upper = k.to_string_lossy().to_ascii_uppercase();
+            if spec
+                .remove_envs
+                .iter()
+                .any(|rem| rem.eq_ignore_ascii_case(&upper))
+            {
+                continue;
+            }
             cmd.env(k, v);
         }
         for (k, v) in &spec.envs {
             cmd.env(k, v);
         }
         cmd.kill_on_drop(false);
+        cmd.stdin(std::process::Stdio::null());
 
         if let Ok(stdout_file) = OpenOptions::new().create(true).append(true).open(&log_path) {
             if let Ok(stderr_file) = stdout_file.try_clone() {
@@ -779,8 +833,14 @@ mod tests {
         assert!(!spec.args.iter().any(|a| a == "--port"));
         assert_eq!(
             spec.args,
-            vec!["-m", "monika.interfaces.cli.main", "run", "--allow-onboarding"]
+            vec!["-s", "-m", "monika.interfaces.cli.main", "run", "--allow-onboarding"]
         );
+        assert!(spec
+            .envs
+            .contains(&("PYTHONNOUSERSITE".to_string(), "1".to_string())));
+        assert!(spec.remove_envs.iter().any(|k| k == "PYTHONPATH"));
+        assert!(!spec.remove_envs.iter().any(|k| k == "DATABASE_URL"));
+        assert_eq!(spec.working_dir, tmp.path().to_path_buf());
         assert!(spec
             .envs
             .contains(&("DASHBOARD_PORT".to_string(), "8017".to_string())));

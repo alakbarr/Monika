@@ -180,6 +180,7 @@ def verify_kotlin_and_proguard(android_dir: Path, rust_bridge_path: Path) -> lis
             "AndroidKeyStore",
             "AES/GCM/NoPadding",
             "SystemClock.elapsedRealtime()",
+            "vaultLock",
             "override fun onPause",
             "override fun onResume",
         ):
@@ -247,6 +248,81 @@ def verify_tauri_android_config(tauri_dir: Path) -> list[str]:
     return errors
 
 
+_SIGNING_BLOCK = """    signingConfigs {
+        val ksPropsFile = rootProject.file("keystore.properties")
+        if (ksPropsFile.exists()) {
+            val ksProps = Properties().apply {
+                ksPropsFile.inputStream().use { load(it) }
+            }
+            create("release") {
+                storeFile = file(ksProps.getProperty("storeFile"))
+                storePassword = ksProps.getProperty("storePassword")
+                keyAlias = ksProps.getProperty("keyAlias")
+                keyPassword = ksProps.getProperty("keyPassword")
+            }
+        }
+    }
+"""
+
+_NIGHT_THEME_XML = """<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Monika" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/monika_canvas</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>
+"""
+
+
+def ensure_night_theme(android_dir: Path) -> None:
+    """Keep `values-night/themes.xml` aligned with `Theme.Monika` so dark-mode cold start never flashes."""
+    night_theme = android_dir / "app/src/main/res/values-night/themes.xml"
+    night_theme.parent.mkdir(parents=True, exist_ok=True)
+    night_theme.write_text(_NIGHT_THEME_XML, encoding="utf-8")
+
+
+def patch_android_build_gradle_signing(android_dir: Path) -> bool:
+    """Idempotently configure `keystore.properties` release signing in `app/build.gradle.kts`."""
+    gradle_path = android_dir / "app/build.gradle.kts"
+    if not gradle_path.is_file():
+        return False
+
+    text = gradle_path.read_text(encoding="utf-8")
+    changed = False
+    if "signingConfigs {" not in text and "    buildTypes {" in text:
+        text = text.replace("    buildTypes {", f"{_SIGNING_BLOCK}    buildTypes {{", 1)
+        changed = True
+    if 'signingConfig = signingConfigs.findByName("release")' not in text and '        getByName("release") {' in text:
+        text = text.replace(
+            '        getByName("release") {',
+            '        getByName("release") {\n            signingConfig = signingConfigs.findByName("release")',
+            1,
+        )
+        changed = True
+    if changed:
+        gradle_path.write_text(text, encoding="utf-8")
+    return changed
+
+
+def verify_android_gradle_and_theme(android_dir: Path) -> list[str]:
+    """Verify `build.gradle.kts` signing wiring and `values-night/themes.xml` when generated files exist."""
+    errors: list[str] = []
+    gradle_path = android_dir / "app/build.gradle.kts"
+    if gradle_path.is_file():
+        g_text = gradle_path.read_text(encoding="utf-8")
+        for needle in ("signingConfigs", "keystore.properties", 'signingConfigs.findByName("release")'):
+            if needle not in g_text:
+                errors.append(f"app/build.gradle.kts missing release signing config ({needle})")
+
+    night_theme = android_dir / "app/src/main/res/values-night/themes.xml"
+    if night_theme.is_file():
+        nt_text = night_theme.read_text(encoding="utf-8")
+        if "Theme.Monika" not in nt_text or "Theme.monika_native" in nt_text:
+            errors.append("values-night/themes.xml must define Theme.Monika (not Theme.monika_native)")
+    return errors
+
+
 def verify_android_project(tauri_dir: Path) -> list[str]:
     """Run all static Android manifest, XML, Kotlin/ProGuard, Rust parity, and Tauri config checks."""
     android_dir = tauri_dir / "gen/android"
@@ -256,6 +332,7 @@ def verify_android_project(tauri_dir: Path) -> list[str]:
     errors.extend(verify_android_xml_resources(android_dir))
     errors.extend(verify_kotlin_and_proguard(android_dir, rust_bridge))
     errors.extend(verify_tauri_android_config(tauri_dir))
+    errors.extend(verify_android_gradle_and_theme(android_dir))
     return errors
 
 
@@ -283,6 +360,8 @@ def sync_after_init(tauri_dir: Path, init_cmd: list[str] | None = None) -> list[
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(staging / rel, dst)
 
+    ensure_night_theme(android_dir)
+    patch_android_build_gradle_signing(android_dir)
     return verify_android_project(tauri_dir)
 
 

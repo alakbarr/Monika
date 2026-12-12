@@ -255,6 +255,16 @@ class NodeRegistryManager {
     return this.computeZeroNodeIdle();
   }
 
+  isAwaitingNativeBootstrap(): boolean {
+    if (getNativeBridge().getPlatform() === 'web' || this.bootstrapped) {
+      return false;
+    }
+    if (this.activeNodeId && this.tokenCache.has(this.activeNodeId)) {
+      return false;
+    }
+    return true;
+  }
+
   setRemoteOnlyMode(enabled: boolean): void {
     this.forceRemoteOnly = enabled;
     this.persistToStorage();
@@ -532,6 +542,15 @@ class NodeRegistryManager {
       if (tok) {
         this.tokenSyncHandler?.(tok);
       }
+      this.emit();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent(NODE_CHANGED_EVENT, {
+            detail: { nodeId: this.activeNodeId, generation: this.switchGeneration },
+          }),
+        );
+      }
+      return;
     }
     this.emit();
   }

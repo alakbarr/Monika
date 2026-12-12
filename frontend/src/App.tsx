@@ -5,6 +5,7 @@ import { GlobalStatusBar } from './components/layout/GlobalStatusBar';
 import { MobileNavDrawer } from './components/layout/MobileNavDrawer';
 import { NAV_ITEMS, WORKSPACES } from './components/layout/navigation';
 import { BootSequence } from './components/ui/BootSequence';
+import { LocalEngineBootScreen } from './components/ui/LocalEngineBootScreen';
 import { CommandPalette } from './components/ui/CommandPalette';
 import { KeyboardShortcutsPanel } from './components/ui/KeyboardShortcutsPanel';
 import { WeekendGapBanner } from './components/ui/WeekendGapBanner';
@@ -26,7 +27,7 @@ import { SystemPanel } from './components/panels/SystemPanel';
 import { RiskPanel } from './components/panels/RiskPanel';
 import { AgentChatPanel } from './components/panels/AgentChatPanel';
 import { api, getStoredToken } from './lib/api';
-import { getNativeBridge } from './lib/nativeBridge';
+import { getNativeBridge, type SupervisorStatusSnapshot } from './lib/nativeBridge';
 import { NODE_CHANGED_EVENT, NODE_MISMATCH_EVENT, nodeRegistry, useNodeRegistry } from './lib/nodeRegistry';
 import { useDashboardStore } from './store/dashboardStore';
 import { useWebSocket } from './hooks/useWebSocket';
@@ -115,10 +116,64 @@ const App: React.FC = () => {
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
   const [nodeMismatchNotice, setNodeMismatchNotice] = useState<string | null>(null);
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(detectMobileViewport);
+  const [supervisorStatus, setSupervisorStatus] = useState<SupervisorStatusSnapshot | null>(null);
+  const [retryingBoot, setRetryingBoot] = useState(false);
 
   useEffect(() => {
     void nodeRegistry.bootstrapFromNative();
+    const bridge = getNativeBridge();
+    if (bridge.getPlatform() !== 'tauri-windows') return;
+
+    let cancelled = false;
+    let unlistenStatus: (() => void) | null = null;
+    let unlistenReady: (() => void) | null = null;
+
+    if (bridge.getSupervisorStatus) {
+      void bridge.getSupervisorStatus().then((snap) => {
+        if (!cancelled && snap) setSupervisorStatus(snap);
+      });
+    }
+    if (bridge.subscribeTauriEvent) {
+      void bridge
+        .subscribeTauriEvent<SupervisorStatusSnapshot>('monika://supervisor-status', (snap) => {
+          if (!cancelled && snap) setSupervisorStatus(snap);
+        })
+        .then((fn) => {
+          unlistenStatus = fn;
+        })
+        .catch(() => {});
+      void bridge
+        .subscribeTauriEvent('monika://bootstrap-ready', () => {
+          if (!cancelled) void nodeRegistry.bootstrapFromNative();
+        })
+        .then((fn) => {
+          unlistenReady = fn;
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      cancelled = true;
+      unlistenStatus?.();
+      unlistenReady?.();
+    };
   }, []);
+
+  useEffect(() => {
+    const bridge = getNativeBridge();
+    if (bridge.getPlatform() !== 'tauri-windows') return;
+    if (!zeroNodeIdle || supervisorStatus?.deploymentMode === 'remote_only') return;
+
+    const timer = window.setInterval(() => {
+      if (bridge.getSupervisorStatus) {
+        void bridge.getSupervisorStatus().then((snap) => {
+          if (snap) setSupervisorStatus(snap);
+        });
+      }
+      void nodeRegistry.bootstrapFromNative();
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [zeroNodeIdle, supervisorStatus?.deploymentMode]);
 
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 768px)');
@@ -225,6 +280,10 @@ const App: React.FC = () => {
     activeTab === 'setup';
   const isSetupView = isSetupRoute || (standbyMode && !onboardingDismissed);
   const isMobileShell = getNativeBridge().getPlatform() === 'tauri-android' || isMobileViewport;
+  const showDesktopLocalBoot =
+    zeroNodeIdle &&
+    getNativeBridge().getPlatform() === 'tauri-windows' &&
+    supervisorStatus?.deploymentMode !== 'remote_only';
 
   const openSetupHub = () => {
     setOnboardingDismissed(false);
@@ -297,7 +356,32 @@ const App: React.FC = () => {
         </div>
       )}
 
-      {zeroNodeIdle ? (
+      {showDesktopLocalBoot ? (
+        <LocalEngineBootScreen
+          supervisorStatus={supervisorStatus}
+          retrying={retryingBoot}
+          onRetry={() => {
+            setRetryingBoot(true);
+            const br = getNativeBridge();
+            if (br.restartLocalSupervisors) {
+              void br
+                .restartLocalSupervisors()
+                .then((snap) => {
+                  if (snap) setSupervisorStatus(snap);
+                  return nodeRegistry.bootstrapFromNative();
+                })
+                .catch(() => {})
+                .finally(() => setRetryingBoot(false));
+            } else {
+              setRetryingBoot(false);
+            }
+          }}
+          onOpenLogs={() => {
+            void getNativeBridge().openLogsDirectory?.();
+          }}
+          onOpenAddNode={() => setAddNodeOpen(true)}
+        />
+      ) : zeroNodeIdle ? (
         <QrPairingWelcome onOpenAddNode={() => setAddNodeOpen(true)} />
       ) : isSetupView ? (
         <main role="main" className="main-content" style={{ flex: 1 }}>

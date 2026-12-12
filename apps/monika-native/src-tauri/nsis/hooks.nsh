@@ -196,12 +196,20 @@ FunctionEnd
   ${EndIf}
   DetailPrint "Stopping active Monika processes before file upgrade..."
   nsExec::ExecToLog 'taskkill /IM Monika.exe /T'
+  nsExec::ExecToLog 'taskkill /IM monika-native.exe /T'
   Sleep 800
   nsExec::ExecToLog 'taskkill /F /IM Monika.exe /T'
+  nsExec::ExecToLog 'taskkill /F /IM monika-native.exe /T'
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
   CreateDirectory "$LOCALAPPDATA\Monika"
+
+  ${IfNot} ${FileExists} "$INSTDIR\runtime\python\python.exe"
+    ; Remote-Only NSIS installer bundles no local Python/Postgres runtime.
+    StrCpy $MonikaModeValue "remote_only"
+    StrCpy $MonikaModeExplicit "1"
+  ${EndIf}
 
   ${If} $MonikaTierExplicit == "1"
   ${OrIfNot} ${FileExists} "$LOCALAPPDATA\Monika\.monika_tier"
@@ -229,7 +237,10 @@ FunctionEnd
     StrCpy $UninstDeleteData "0"
   ${EndIf}
   nsExec::ExecToLog 'taskkill /IM Monika.exe /T'
+  nsExec::ExecToLog 'taskkill /IM monika-native.exe /T'
   Sleep 500
+  nsExec::ExecToLog 'taskkill /F /IM Monika.exe /T'
+  nsExec::ExecToLog 'taskkill /F /IM monika-native.exe /T'
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL

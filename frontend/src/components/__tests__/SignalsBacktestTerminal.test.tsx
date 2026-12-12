@@ -542,19 +542,35 @@ describe('SignalsTriggersPanel, BacktestPanel, and TerminalPanel full coverage',
       });
       expect(screen.getByText('DISCONNECTED')).toBeInTheDocument();
 
+      await act(async () => {
+        await nodeRegistry.upsertNode(
+          {
+            nodeId: 'nd_term_pinned',
+            label: 'Pinned Term',
+            mode: 'vps',
+            endpoints: ['https://127.0.0.1:8000'],
+            certPinSha256: 'pin_term_sha256',
+            authKind: 'device_token',
+          },
+          'term-tok',
+        );
+        await nodeRegistry.switchActiveNode('nd_term_pinned');
+      });
+      useDashboardStore.setState({ isAuthenticated: true });
+      await waitFor(() => expect(MockTermWs.instances.length).toBeGreaterThanOrEqual(2));
       ticketSpy.mockResolvedValueOnce({ role: 'admin', ticket: 'term-reconn' } as never);
       fireEvent.click(screen.getByRole('button', { name: 'RECONNECT' }));
-      await waitFor(() => expect(MockTermWs.instances).toHaveLength(3));
-      expect(MockTermWs.instances[2].url).toBe('wss://127.0.0.1:8000/ws/terminal?ticket=term-reconn');
+      await waitFor(() => expect(MockTermWs.instances.some((w) => w.url === 'wss://127.0.0.1:8000/ws/terminal?ticket=term-reconn')).toBe(true));
 
-      const wsReconn = MockTermWs.instances[2];
+      const wsReconn = MockTermWs.instances[MockTermWs.instances.length - 1];
       unmountDark();
       act(() => {
         wsReconn.onerror?.();
       });
-      expect(MockTermWs.instances[1].close).not.toHaveBeenCalled();
 
       // NODE_CHANGED_EVENT triggers reconnect, and zeroNodeIdle skips WS connection
+      localStorage.clear();
+      nodeRegistry.resetForTests();
       nodeRegistry.setRemoteOnlyMode(true);
       const { unmount: unmountIdle } = render(<TerminalPanel />);
       await act(async () => {

@@ -749,6 +749,7 @@ mod tests {
             headers: spoofed_headers,
             body: None,
             cert_pin_sha256: Some(pin),
+            ..Default::default()
         })
         .await
         .expect("pinned fetch through LAN TLS proxy should succeed");
