@@ -5,6 +5,8 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any, Dict, Optional
 
+from monika.domain.entities.payload_contracts import UsdStrengthProxyResult
+
 logger = logging.getLogger(__name__)
 
 # Bobot ICE DXY asli: EUR 57.6%, JPY 13.6%, GBP 11.9%, CAD 9.1%, SEK 4.2%, CHF 3.6%.
@@ -77,7 +79,7 @@ async def compute_usd_strength_proxy(
     lookback_bars: int = 20,
     timeframe: str = "H4",
     as_of: Optional[datetime] = None,
-) -> dict[str, Any]:
+) -> UsdStrengthProxyResult:
     """
     Menghitung proxy kekuatan USD dari basket EURUSD/GBPUSD/USDJPY pada
     resolusi H4/H1 (sesuai `timeframe` yang diminta caller), karena tabel

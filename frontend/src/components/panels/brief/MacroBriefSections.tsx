@@ -224,7 +224,7 @@ export const BriefDriversAndCounterThesis: React.FC<{ structured: UnknownRecord;
 export const CurrencyAndAssetMatrix: React.FC<{ structured: UnknownRecord }> = ({ structured }) => {
   const currencyBias = asRecord(structured.currency_bias);
   const confidences = asRecord(structured.currency_confidence);
-  const invalidations = asRecord(structured.currency_invalidation);
+  const invalidations = asRecord(structured.currency_invalidation) ?? asRecord(structured.invalidation_conditions);
   const perAssetMatrix = asRecord(structured.per_asset_macro_matrix);
   const hasCurrency = Boolean(currencyBias && Object.keys(currencyBias).length > 0);
   const hasPerAsset = Boolean(perAssetMatrix && Object.keys(perAssetMatrix).length > 0);

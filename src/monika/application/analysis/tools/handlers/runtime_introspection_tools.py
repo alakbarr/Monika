@@ -408,9 +408,11 @@ async def handle_inspect_monika_runtime(
         return {"status": "SUCCESS", "section": "surfaces", **_collect_surfaces_section()}
 
     # "summary"
+    from monika.core.config.settings import get_paper_trading_config
+
     tr_risk = (settings.get("trading") or {}).get("risk") or settings.get("risk") or {}
     task_roles = (settings.get("llm") or {}).get("task_roles") or {}
-    paper_on = bool((settings.get("paper_trading") or {}).get("enabled", True))
+    paper_on = bool(get_paper_trading_config(settings).get("enabled", True))
     health = await _collect_health_section()
     traces = _collect_traces_section(None)
     plugins = _collect_plugins_section(None)

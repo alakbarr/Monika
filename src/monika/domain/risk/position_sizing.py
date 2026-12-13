@@ -101,7 +101,8 @@ class PositionSizer:
             settings = kwargs.get("settings") or {}
         risk_cfg = kwargs.get("risk_cfg")
         if risk_cfg is None:
-            risk_cfg = settings.get("trading", {}).get("risk", {}) or settings.get("risk", {})
+            trading_cfg = settings.get("trading") or {}
+            risk_cfg = trading_cfg.get("risk") or settings.get("risk") or {}
         self._explicit_risk_cfg = kwargs.get("risk_cfg")
         self.settings = settings
         self.risk_percent: float = float(risk_cfg.get("risk_percent_per_trade", 1.0))
@@ -110,7 +111,8 @@ class PositionSizer:
 
     def _risk_cfg(self) -> dict[str, Any]:
         if isinstance(self.settings, dict):
-            cfg = self.settings.get("trading", {}).get("risk", {}) or self.settings.get("risk", {})
+            trading_cfg = self.settings.get("trading") or {}
+            cfg = trading_cfg.get("risk") or self.settings.get("risk") or {}
             if isinstance(cfg, dict) and cfg:
                 return cfg
         return self._explicit_risk_cfg if isinstance(self._explicit_risk_cfg, dict) else {}

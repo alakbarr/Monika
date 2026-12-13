@@ -27,6 +27,13 @@ from monika.application.graph.nodes.per_asset_node import per_asset_analysis_nod
 from monika.application.graph.nodes.plan_refinement_node import plan_refinement_node
 from monika.application.graph.nodes.reflection_node import reflection_node
 from monika.application.graph.nodes.risk_gate_node import risk_gate_node
+from monika.domain.entities.payload_contracts import (
+    DebateNodeItem,
+    ExecutionOrderItem,
+    GraphNodeSummary,
+    PerAssetNodeItem,
+    RiskGateEvaluatedItem,
+)
 from monika.application.graph.nodes.state_pruner import (
     prune_after_debate,
     prune_after_fundamental,
@@ -81,7 +88,7 @@ def _extract_tokens_from_result(node_name: str, res: Any) -> tuple[int, int]:
     return inp, out
 
 
-def _build_node_payload_summary(node_name: str, res: Any, state: Any) -> Optional[dict]:
+def _build_node_payload_summary(node_name: str, res: Any, state: Any) -> Optional[GraphNodeSummary]:
     """Extract structured output summary payload for the dashboard node inspector."""
     if not isinstance(res, dict):
         return None
@@ -105,11 +112,32 @@ def _build_node_payload_summary(node_name: str, res: Any, state: Any) -> Optiona
         elif node_name == "per_asset_analysis":
             pa = res.get("asset_analyses", {})
             actionable = res.get("actionable_trades", [])
+            pa_summary = res.get("summary", {}).get("per_asset", {}) if isinstance(res.get("summary"), dict) else {}
             decisions = {sym: (r.get("decision") if isinstance(r, dict) else str(r)) for sym, r in pa.items()}
+            per_asset_map: dict[str, PerAssetNodeItem] = {}
+            for sym, r in pa.items():
+                r_dict = r if isinstance(r, dict) else {}
+                s_dict = (
+                    pa_summary.get(sym, {})
+                    if isinstance(pa_summary, dict) and isinstance(pa_summary.get(sym), dict)
+                    else {}
+                )
+                per_asset_map[sym] = {
+                    "decision": r_dict.get("decision"),
+                    "confidence": r_dict.get("confidence"),
+                    "analysis_id": r_dict.get("analysis_id"),
+                    "token_usage": {
+                        "input_tokens": int(s_dict.get("input_tokens", r_dict.get("input_tokens", 0)) or 0),
+                        "output_tokens": int(s_dict.get("output_tokens", r_dict.get("output_tokens", 0)) or 0),
+                        "cost_usd": float(s_dict.get("cost_usd", r_dict.get("cost_usd", 0.0)) or 0.0),
+                    },
+                }
             return {
                 "total_analyzed": len(pa),
                 "decisions": decisions,
                 "actionable_symbols": [sym for sym, _ in actionable] if actionable else [],
+                "per_asset": per_asset_map,
+                "symbols": list(pa.keys()),
             }
         elif node_name in ("bull_advocate", "bear_dissent", "debate_judge", "rebuttal", "debate"):
             deb_states = (
@@ -120,10 +148,9 @@ def _build_node_payload_summary(node_name: str, res: Any, state: Any) -> Optiona
                 or (state.get("actionable_trades") if isinstance(state, dict) else [])
                 or []
             )
-            return {
-                "actionable_count": len(actionable),
-                "symbols": [s for s, _ in actionable] if actionable else [],
-                "debate_states": {
+            syms = [s for s, _ in actionable] if actionable else []
+            debate_summary: dict[str, DebateNodeItem] = (
+                {
                     s: {
                         "decision": d.get("decision"),
                         "strength": (d.get("verified_bull_claim") or {}).get("strength_score"),
@@ -132,27 +159,54 @@ def _build_node_payload_summary(node_name: str, res: Any, state: Any) -> Optiona
                     for s, d in deb_states.items()
                 }
                 if deb_states
-                else {},
+                else {}
+            )
+            return {
+                "actionable_count": len(actionable),
+                "symbols": syms,
+                "actionable_trades": [{"symbol": s} for s in syms],
+                "debate_states": debate_summary,
             }
         elif node_name == "reflection":
             sum_refl = res.get("summary", {}).get("reflection", {}) if isinstance(res.get("summary"), dict) else {}
+            vix_val = res.get("vix_level", res.get("vix"))
             return {
                 "reflection_summary": sum_refl,
-                "vix": res.get("vix"),
+                "vix": vix_val,
+                "vix_level": vix_val,
             }
         elif node_name == "risk_gate":
             actionable = res.get("actionable_trades", [])
             approved = res.get("approved_trades", [])
+            approved_syms = [s for s, _ in approved] if approved else []
+            approved_set = set(approved_syms)
+            evaluated_trades: list[RiskGateEvaluatedItem] = [{"symbol": s, "approved": True} for s in approved_syms]
+            for item in res.get("negotiable_rejections") or []:
+                if isinstance(item, dict) and item.get("symbol") and item["symbol"] not in approved_set:
+                    evaluated_trades.append({"symbol": item["symbol"], "approved": False})
             return {
                 "actionable_count": len(actionable),
                 "approved_count": len(approved),
-                "approved_symbols": [s for s, _ in approved] if approved else [],
+                "approved_symbols": approved_syms,
+                "evaluated_trades": evaluated_trades,
             }
         elif node_name == "execution":
-            sum_exec = res.get("summary", {}).get("execution", {}) if isinstance(res.get("summary"), dict) else {}
+            sum_dict = res.get("summary", {}) if isinstance(res.get("summary"), dict) else {}
+            sum_exec = sum_dict.get("execution", {}) if isinstance(sum_dict.get("execution"), dict) else {}
+            exec_stats = (
+                sum_dict.get("execution_stats", {}) if isinstance(sum_dict.get("execution_stats"), dict) else {}
+            )
+            executed_orders: list[ExecutionOrderItem] = [
+                {"symbol": sym, "status": val}
+                for sym, val in sum_exec.items()
+                if sym not in ("status", "count", "rejected_count")
+            ]
+            if not executed_orders and isinstance(exec_stats.get("symbols_executed"), list):
+                executed_orders = [{"symbol": s, "status": "executed"} for s in exec_stats["symbols_executed"]]
             return {
-                "status": sum_exec.get("status", "completed"),
-                "count": sum_exec.get("count", 0),
+                "status": sum_exec.get("status", "executed" if executed_orders else "completed"),
+                "count": sum_exec.get("count", len(executed_orders)),
+                "executed_orders": executed_orders,
             }
     except Exception:
         logging.getLogger("monika.suppressed").debug("suppressed")
@@ -181,7 +235,8 @@ def _record_cycle_event(
         from monika.core.telemetry.trading_cycle_event_log import CycleEventType, get_cycle_event_log
 
         event_log = get_cycle_event_log()
-        payload = _build_node_payload_summary(node_name, res, state) or {}
+        raw_payload = _build_node_payload_summary(node_name, res, state)
+        payload: dict[str, Any] = dict(raw_payload) if raw_payload is not None else {}
         payload.update(
             {
                 "duration_ms": round(dur_s * 1000, 2),
@@ -237,7 +292,8 @@ async def _emit_agent_room_completion_report(
     try:
         from monika.application.services.agent_room_service import AgentRoomService
 
-        payload = _build_node_payload_summary(node_name, res, state) or {}
+        raw_payload = _build_node_payload_summary(node_name, res, state)
+        payload: Optional[dict[str, Any]] = dict(raw_payload) if raw_payload is not None else None
         sym = str(state.get("symbol") or "") if isinstance(state, dict) else ""
         summary_txt = f"Stage '{node_name}' finished in {dur_s:.2f}s."
         await AgentRoomService.record_pipeline_report(

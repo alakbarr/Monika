@@ -222,7 +222,10 @@ class ContextScorer:
             proxy_res = await compute_usd_strength_proxy(
                 self.session, lookback_bars=20, timeframe="D1", as_of=match_date
             )
-            score = proxy_res.get("composite_usd_score", 0.0)
+            raw_score = proxy_res.get("weighted_usd_change_pct")
+            if raw_score is None:
+                raw_score = proxy_res.get("composite_usd_score", 0.0)
+            score = float(raw_score or 0.0)
             trend = "bullish" if score > 0.4 else ("bearish" if score < -0.4 else "flat")
             return trend, "usd_basket_proxy"
         except Exception:

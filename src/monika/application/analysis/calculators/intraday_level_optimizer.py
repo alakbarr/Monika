@@ -170,14 +170,16 @@ async def compute_optimal_levels(
         from monika.application.analysis.calculators.liquidity_sweep_detector import detect_liquidity_sweep
 
         sweep = await detect_liquidity_sweep(session, symbol, settings, as_of=eff_as_of)
-        if sweep.get("sweep_detected") and sweep.get("sweep_price"):
-            pad = (atr * 0.15) if atr else abs(sweep["sweep_price"]) * 0.0005
+        raw_sweep_px = sweep.get("sweep_price")
+        if sweep.get("sweep_detected") and raw_sweep_px is not None:
+            sweep_px = float(raw_sweep_px)
+            pad = (atr * 0.15) if atr else abs(sweep_px) * 0.0005
             zones.append(
                 {
                     "type": "liquidity_sweep",
                     "direction": sweep.get("valid_for_direction"),
-                    "low": sweep["sweep_price"] - pad,
-                    "high": sweep["sweep_price"] + pad,
+                    "low": sweep_px - pad,
+                    "high": sweep_px + pad,
                     "weight": ZONE_WEIGHTS.get("liquidity", 1.5) * 1.3,
                 }
             )

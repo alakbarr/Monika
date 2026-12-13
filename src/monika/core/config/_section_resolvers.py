@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import os
 from typing import Any
 
 
@@ -96,3 +97,38 @@ def is_live_broker_account_payload(account_info: object) -> bool:
     if account_info.get("is_paper") is False:
         return True
     return any(k in account_info for k in ("server", "login", "trade_mode", "company", "broker"))
+
+
+def resolve_mt5_config(settings: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Return normalized MT5 config preferring `trading.mt5` over legacy root `mt5`."""
+    if not isinstance(settings, Mapping):
+        return {}
+    tr = settings.get("trading")
+    tr_mt5 = tr.get("mt5") if isinstance(tr, Mapping) else None
+    if isinstance(tr_mt5, Mapping) and tr_mt5:
+        return dict(tr_mt5)
+    root_mt5 = settings.get("mt5")
+    return dict(root_mt5) if isinstance(root_mt5, Mapping) else {}
+
+
+def resolve_mt5_magic(settings: Mapping[str, Any] | None, *, default: int | None = 20250101) -> int | None:
+    """Resolve canonical MT5 EA magic number across config sections and MT5_MAGIC_NUMBER."""
+    mt5_cfg = resolve_mt5_config(settings)
+    exec_cfg = settings.get("execution") if isinstance(settings, Mapping) else None
+    candidates: tuple[Any, ...] = (
+        mt5_cfg.get("magic_number"),
+        mt5_cfg.get("magic"),
+        exec_cfg.get("magic_number") if isinstance(exec_cfg, Mapping) else None,
+        os.getenv("MT5_MAGIC_NUMBER"),
+    )
+    for raw in candidates:
+        if raw is None or isinstance(raw, bool):
+            continue
+        raw_str = str(raw).strip()
+        if not raw_str:
+            continue
+        try:
+            return int(raw_str)
+        except ValueError:
+            continue
+    return default

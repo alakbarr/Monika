@@ -42,9 +42,10 @@ def parse_ea_heartbeat_payload(content: str) -> tuple[int, Optional[int]]:
 def _extract_expected_magic(settings: Optional[Mapping[str, Any]]) -> Optional[int]:
     if not isinstance(settings, Mapping):
         return None
-    trading = settings.get("trading")
-    mt5_cfg = trading.get("mt5") if isinstance(trading, Mapping) else None
-    raw_magic = mt5_cfg.get("magic") if isinstance(mt5_cfg, Mapping) else None
+    from monika.core.config.settings import resolve_mt5_config
+
+    mt5_cfg = resolve_mt5_config(settings)
+    raw_magic = mt5_cfg.get("magic_number") if mt5_cfg.get("magic_number") is not None else mt5_cfg.get("magic")
     if raw_magic is None or isinstance(raw_magic, bool):
         return None
     return int(raw_magic)

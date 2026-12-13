@@ -43,6 +43,11 @@ import monika.core.primitives.clock as clock
 from monika.core.primitives.event_bus import CircuitBreakerEvent, OrderStateChangedEvent, get_event_bus
 from monika.core.security.device_tokens import get_or_create_node_identity
 from monika.domain.entities.order_status import OrderStatus
+from monika.domain.entities.payload_contracts import (
+    OrderReconcileStats,
+    PositionReconcileStats,
+    ReconcilePassStats,
+)
 from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
 from monika.domain.ports.scheduler_trade_store_port import SchedulerTradeStorePort
 from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
@@ -104,12 +109,14 @@ class OrderReconciler:
         if self.mt5_client is None and execution_service is not None:
             self.mt5_client = getattr(execution_service, "mt5", None)
 
-        reconcile_cfg = self.settings.get("execution", {}).get("reconciliation", {})
-        cfg_interval = reconcile_cfg.get(
-            "interval_seconds",
-            self.settings.get("execution", {}).get("reconciliation_interval_seconds", interval_seconds),
-        )
-        self.interval_seconds = max(5.0, float(cfg_interval))
+        raw_exec = self.settings.get("execution") if isinstance(self.settings, dict) else None
+        exec_cfg = raw_exec if isinstance(raw_exec, dict) else {}
+        raw_reconcile = exec_cfg.get("reconciliation")
+        reconcile_cfg = raw_reconcile if isinstance(raw_reconcile, dict) else {}
+        cfg_interval = reconcile_cfg.get("interval_seconds")
+        if cfg_interval is None:
+            cfg_interval = exec_cfg.get("reconciliation_interval_seconds")
+        self.interval_seconds = max(5.0, float(cfg_interval if cfg_interval is not None else interval_seconds))
         self.submitted_grace_seconds = float(reconcile_cfg.get("submitted_grace_seconds", 45.0))
         self._running = True
         self._stop_event = shutdown_event or asyncio.Event()
@@ -117,12 +124,10 @@ class OrderReconciler:
         self._reconcile_lock = asyncio.Lock()
         raw_tag = str(self.settings.get("node_tag") or "").strip().lower()
         self.node_tag = raw_tag if len(raw_tag) == 4 else get_or_create_node_identity().node_tag
-        raw_magic = (
-            self.settings.get("execution", {}).get("magic_number")
-            or self.settings.get("trading", {}).get("mt5", {}).get("magic")
-            or 20250101
-        )
-        self.expected_magic = int(raw_magic)
+        from monika.core.config.settings import resolve_mt5_magic
+
+        raw_magic = resolve_mt5_magic(self.settings)
+        self.expected_magic = int(raw_magic if raw_magic is not None else 20250101)
         self._foreign_node_halted: bool = False
         self._foreign_node_reason: Optional[str] = None
         if dry_run is not None:
@@ -135,9 +140,9 @@ class OrderReconciler:
         ):
             self.dry_run = bool(self.settings["trading"]["dry_run"])
         else:
-            self.dry_run = resolve_paper_trading_enabled(
-                self.settings, dry_run=bool(self.settings.get("trading", {}).get("dry_run", False))
-            )
+            raw_tr = self.settings.get("trading") if isinstance(self.settings, dict) else None
+            tr_map = raw_tr if isinstance(raw_tr, dict) else {}
+            self.dry_run = resolve_paper_trading_enabled(self.settings, dry_run=bool(tr_map.get("dry_run", False)))
 
     @property
     def is_running(self) -> bool:
@@ -196,12 +201,12 @@ class OrderReconciler:
         session: Any,
         terminal_orders: List[dict],
         terminal_positions: List[dict],
-    ) -> dict:
+    ) -> OrderReconcileStats:
         """
         Reconcile in-flight orders in local DB against terminal state.
         Transitions pending orders to ACCEPTED, PARTIALLY_FILLED, FILLED, or CANCELLED.
         """
-        stats = {
+        stats: OrderReconcileStats = {
             "orders_checked": 0,
             "orders_accepted": 0,
             "orders_filled": 0,
@@ -430,14 +435,14 @@ class OrderReconciler:
         self,
         session: Any,
         terminal_positions: List[dict],
-    ) -> dict:
+    ) -> PositionReconcileStats:
         """
         Reconcile open positions in DB against active terminal positions.
         Detects position closures, external SL/TP/volume adjustments, and adopts untracked positions.
         """
         return await _reconcile_positions_helper(self, session, terminal_positions)
 
-    async def reconcile_once(self, session: Optional[Any] = None) -> dict:
+    async def reconcile_once(self, session: Optional[Any] = None) -> ReconcilePassStats:
         """
         Execute one full reconciliation cycle across orders and positions.
         """

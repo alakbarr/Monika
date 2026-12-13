@@ -74,7 +74,7 @@ def _get_git_info(repo_dir: str) -> dict[str, Any]:
 def _compute_hash(data: Any) -> str:
     """Computes SHA-256 hash of data canonically."""
     if isinstance(data, (dict, list)):
-        payload_str = json.dumps(data, sort_keys=True, separators=(",", ":"))
+        payload_str = json.dumps(data, sort_keys=True, separators=(",", ":"), default=str)
     else:
         payload_str = str(data)
     return hashlib.sha256(payload_str.encode("utf-8")).hexdigest()
@@ -109,9 +109,14 @@ class RunCardGenerator:
         git_info = _get_git_info(root_dir)
 
         # 2. Configuration Fingerprinting
-        risk_cfg = cfg.get("trading", {}).get("risk", {})
-        mt5_cfg = cfg.get("execution", {}).get("mt5", {})
-        profile_mode = cfg.get("trading", {}).get("mode", "paper")
+        from monika.core.config.settings import get_paper_trading_config, resolve_mt5_config
+
+        trading_cfg = cfg.get("trading") or {}
+        exec_cfg = cfg.get("execution") or {}
+        risk_cfg = trading_cfg.get("risk") or {}
+        mt5_cfg = resolve_mt5_config(cfg) or (exec_cfg.get("mt5") or {})
+        is_paper = bool(get_paper_trading_config(cfg).get("enabled", True))
+        profile_mode = trading_cfg.get("mode") or ("paper" if is_paper else "live")
         from monika.core.models.store import ModelCatalogStore
 
         models_catalog_hash = ModelCatalogStore.get_instance().get_snapshot().models_catalog_hash
@@ -121,38 +126,39 @@ class RunCardGenerator:
             "risk_config_hash": _compute_hash(risk_cfg),
             "models_catalog_hash": models_catalog_hash,
             "trading_mode": profile_mode,
-            "account_login": str(mt5_cfg.get("account", "unspecified")),
+            "account_login": str(mt5_cfg.get("login") or mt5_cfg.get("account") or "unspecified"),
             "server": str(mt5_cfg.get("server", "unspecified")),
             "profile_name": cfg.get("profile_name", "default"),
         }
 
         # 3. Model Routing Matrix
-        llm_cfg = cfg.get("llm", {})
-        task_roles = llm_cfg.get("task_roles", {})
-        models_cfg = llm_cfg.get("models", {})
+        llm_cfg = cfg.get("llm") or {}
+        task_roles = llm_cfg.get("task_roles") or {}
+        models_cfg = llm_cfg.get("models") or {}
         def_model = llm_cfg.get("default_model", "")
         def_prov = llm_cfg.get("default_provider", "openrouter")
         model_routing = {
             "primary_provider": llm_cfg.get("provider", def_prov),
             "fallback_provider": llm_cfg.get("fallback_provider", "openrouter"),
-            "fundamental": task_roles.get("stage1_fundamental", {}).get("primary")
+            "fundamental": (task_roles.get("stage1_fundamental") or {}).get("primary")
             or models_cfg.get("fundamental", def_model),
-            "debate_bull": task_roles.get("debate_bull", {}).get("primary") or models_cfg.get("debate_bull", def_model),
-            "debate_bear": task_roles.get("debate_bear", {}).get("primary") or models_cfg.get("debate_bear", def_model),
-            "investment_judge": task_roles.get("debate_judge", {}).get("primary")
+            "debate_bull": (task_roles.get("debate_bull") or {}).get("primary")
+            or models_cfg.get("debate_bull", def_model),
+            "debate_bear": (task_roles.get("debate_bear") or {}).get("primary")
+            or models_cfg.get("debate_bear", def_model),
+            "investment_judge": (task_roles.get("debate_judge") or {}).get("primary")
             or models_cfg.get("investment_judge", def_model),
-            "trade_reflection": task_roles.get("trade_reflection", {}).get("primary")
+            "trade_reflection": (task_roles.get("trade_reflection") or {}).get("primary")
             or models_cfg.get("trade_reflection", def_model),
-            "risk_analysis": task_roles.get("portfolio_synthesis", {}).get("primary")
+            "risk_analysis": (task_roles.get("portfolio_synthesis") or {}).get("primary")
             or models_cfg.get("risk_analysis", def_model),
-            "macro_research": task_roles.get("specialist_macro", {}).get("primary")
+            "macro_research": (task_roles.get("specialist_macro") or {}).get("primary")
             or models_cfg.get("macro_research", def_model),
         }
 
         # 4. Institutional Invariant Checklist evaluated dynamically against cfg
-        exec_cfg = cfg.get("execution", {})
-        mem_cfg = cfg.get("memory", {})
-        bt_cfg = cfg.get("backtest", {})
+        mem_cfg = cfg.get("memory") or {}
+        bt_cfg = cfg.get("backtest") or {}
         try:
             risk_pct_val = float(risk_cfg.get("risk_percent_per_trade", 1.0) or 0.0)
         except ValueError, TypeError:

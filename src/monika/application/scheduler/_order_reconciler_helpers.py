@@ -9,6 +9,12 @@ from datetime import timezone
 import logging
 from typing import Any, Dict, List, Mapping, Optional
 
+from monika.domain.entities.payload_contracts import (
+    OrderReconcileStats,
+    PositionReconcileStats,
+    ReconcilePassStats,
+)
+
 
 async def reconcile_missing_terminal_order(
     reconciler: Any,
@@ -16,7 +22,7 @@ async def reconcile_missing_terminal_order(
     store: Any,
     order: Any,
     t_ticket: Optional[int],
-    stats: dict,
+    stats: OrderReconcileStats | dict[str, Any],
 ) -> None:
     """Handle Case 3: DB order not present in terminal pending orders or open positions."""
     from monika.application.scheduler import order_reconciler as _or_mod
@@ -239,11 +245,11 @@ async def reconcile_positions(
     reconciler: Any,
     session: Any,
     terminal_positions: List[dict],
-) -> dict:
+) -> PositionReconcileStats:
     """Reconcile open positions in DB against active terminal positions."""
     from monika.application.scheduler import order_reconciler as _or_mod
 
-    stats = {
+    stats: PositionReconcileStats = {
         "positions_checked": 0,
         "positions_closed": 0,
         "positions_modified": 0,
@@ -549,7 +555,7 @@ async def handle_foreign_node_detected(
     symbol: str,
     foreign_tag: str,
     item_kind: str,
-    stats: dict,
+    stats: OrderReconcileStats | PositionReconcileStats | dict[str, Any],
 ) -> None:
     """Trigger fail-closed execution halt, activity log, EventBus, and critical alert for foreign-node fills."""
     from monika.application.scheduler import order_reconciler as _or_mod
@@ -603,7 +609,7 @@ async def handle_foreign_node_detected(
         _or_mod.logger.debug("[OrderReconciler] Foreign-node notification skipped: %s", notif_err)
 
 
-async def reconcile_once(reconciler: Any, session: Optional[Any] = None) -> dict:
+async def reconcile_once(reconciler: Any, session: Optional[Any] = None) -> ReconcilePassStats:
     """Execute one full reconciliation cycle across orders and positions."""
     from monika.application.scheduler import order_reconciler as _or_mod
 
@@ -618,7 +624,7 @@ async def reconcile_once(reconciler: Any, session: Optional[Any] = None) -> dict
             )
             return {"skipped": True, "reason": "terminal_unavailable"}
 
-        async def _reconcile_under_lock(tx_session: Any, *, commit: bool) -> dict:
+        async def _reconcile_under_lock(tx_session: Any, *, commit: bool) -> ReconcilePassStats:
             async with _or_mod.transactional_advisory_lock(tx_session, "order_reconciler_pass") as acquired:
                 if not acquired:
                     return {"skipped": True, "reason": "advisory_lock_unavailable"}
@@ -628,7 +634,24 @@ async def reconcile_once(reconciler: Any, session: Optional[Any] = None) -> dict
                     await tx_session.commit()
                 else:
                     await tx_session.flush()
-                return {**order_stats, **pos_stats}
+                combined: ReconcilePassStats = {
+                    "orders_checked": order_stats.get("orders_checked", 0),
+                    "orders_accepted": order_stats.get("orders_accepted", 0),
+                    "orders_filled": order_stats.get("orders_filled", 0),
+                    "orders_partially_filled": order_stats.get("orders_partially_filled", 0),
+                    "orders_cancelled": order_stats.get("orders_cancelled", 0),
+                    "positions_checked": pos_stats.get("positions_checked", 0),
+                    "positions_closed": pos_stats.get("positions_closed", 0),
+                    "positions_modified": pos_stats.get("positions_modified", 0),
+                    "untracked_adopted": pos_stats.get("untracked_adopted", 0),
+                    "foreign_node_detected": order_stats.get("foreign_node_detected", 0)
+                    + pos_stats.get("foreign_node_detected", 0),
+                    "delta_classification": {
+                        **order_stats.get("delta_classification", {}),
+                        **pos_stats.get("delta_classification", {}),
+                    },
+                }
+                return combined
 
         if session is not None:
             merged = await _reconcile_under_lock(session, commit=False)

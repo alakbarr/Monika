@@ -163,7 +163,14 @@ class MacroBriefScheduler:
 
         if self._running and not self._stop_event.is_set() and self.is_active_mode():
             try:
-                max_age = float(self.settings.get("trading", {}).get("brief_max_age_hours", 12.0))
+                dq_cfg = self.settings.get("data_quality", {}) if isinstance(self.settings, dict) else {}
+                tr_cfg = self.settings.get("trading", {}) if isinstance(self.settings, dict) else {}
+                max_age = float(
+                    dq_cfg.get("brief_validity_hours")
+                    or dq_cfg.get("max_brief_age_analysis_hours")
+                    or tr_cfg.get("brief_max_age_hours")
+                    or 12.0
+                )
                 if not await self._has_fresh_brief(max_age):
                     await self.run_once(forced=True, trigger="startup_catchup")
             except asyncio.CancelledError:

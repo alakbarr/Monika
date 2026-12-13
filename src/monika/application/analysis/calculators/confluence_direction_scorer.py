@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 import json
 import logging
+from collections.abc import Mapping
 from typing import Any, Callable, Optional
 
 import monika.core.primitives.clock as clock
@@ -12,7 +13,7 @@ logger = logging.getLogger("TradingAgent.ConfluenceCalculator")
 
 def build_direction_confluence_scorer(
     *,
-    sweep_result: dict,
+    sweep_result: Mapping[str, Any],
     quant_signals: Any,
     rsi_val: Any,
     as_of: Optional[datetime],

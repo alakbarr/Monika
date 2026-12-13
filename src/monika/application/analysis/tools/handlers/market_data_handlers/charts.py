@@ -26,7 +26,8 @@ def _market_store() -> ToolMarketStorePort:
 async def handle_get_chart(args: dict, **ctx) -> dict:
     session, symbol, settings = _get_session_and_symbol(args, ctx)
     if not symbol:
-        watchlist = (settings or {}).get("trading", {}).get("watchlist") or ["XAUUSD"]
+        tr_cfg = (settings or {}).get("trading", {}) if isinstance(settings, dict) else {}
+        watchlist = tr_cfg.get("asset_universe") or tr_cfg.get("symbols") or tr_cfg.get("watchlist") or ["XAUUSD"]
         symbol = watchlist[0] if watchlist else "XAUUSD"
 
     timeframe = args.get("timeframe", "H4")

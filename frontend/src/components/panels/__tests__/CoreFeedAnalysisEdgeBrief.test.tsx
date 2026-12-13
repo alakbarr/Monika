@@ -499,5 +499,20 @@ describe('ActivityFeed, AnalysisGrid, EdgeMetricsPanel, and MacroBriefPanel 100%
     );
     expect(screen.getByText('Fallback Markdown Body')).toBeInTheDocument();
     expect(screen.queryByText('Currency Bias Matrix')).not.toBeInTheDocument();
+
+    rerender(
+      <MacroBriefPanel
+        brief={{
+          id: 3,
+          generated_at: '2026-11-24T08:00:00Z',
+          content_markdown: '',
+          structured: {
+            currency_bias: { EUR: 'bearish' },
+            invalidation_conditions: { EUR: 'EURUSD H4 close above 1.1150' },
+          },
+        }}
+      />,
+    );
+    expect(screen.getByText('Invalidation: EURUSD H4 close above 1.1150')).toBeInTheDocument();
   });
 });

@@ -75,7 +75,8 @@ async def _reconstruct_in_progress_candle(session, symbol: str, timeframe: str, 
 async def handle_get_price_history(args: dict, **ctx) -> Any:
     session, symbol, settings = _get_session_and_symbol(args, ctx)
     if not symbol:
-        watchlist = (settings or {}).get("trading", {}).get("watchlist") or ["XAUUSD"]
+        tr_cfg = (settings or {}).get("trading", {}) if isinstance(settings, dict) else {}
+        watchlist = tr_cfg.get("asset_universe") or tr_cfg.get("symbols") or tr_cfg.get("watchlist") or ["XAUUSD"]
         symbol = watchlist[0] if watchlist else "XAUUSD"
     timeframe = args.get("timeframe", "H1")
     count = int(args.get("count") or args.get("limit") or 100)
@@ -514,9 +515,12 @@ async def handle_get_market_quote(args: dict, **ctx) -> dict:
         ts_str = ts_dt.isoformat() if ts_dt is not None else (str(ts) if ts else clock.now().isoformat())
 
         # Fail-Closed: Reject explicitly stale quotes or stale live ticks when runtime trading settings active
-        max_stale_sec = float(
-            ((settings or {}).get("trading") or {}).get("risk", {}).get("max_quote_age_seconds", 300.0)
-        )
+        exec_cfg = ((settings or {}).get("execution") or {}) if isinstance(settings, dict) else {}
+        risk_cfg = (((settings or {}).get("trading") or {}).get("risk") or {}) if isinstance(settings, dict) else {}
+        raw_stale = exec_cfg.get("max_price_staleness_seconds")
+        if raw_stale is None:
+            raw_stale = risk_cfg.get("max_quote_age_seconds")
+        max_stale_sec = float(raw_stale if raw_stale is not None else 120.0)
         age_sec: float | None = None
         if ts_dt is not None:
             now_dt = clock.now()

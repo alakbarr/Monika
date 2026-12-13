@@ -92,8 +92,10 @@ def _parse_iso_utc(raw: Any) -> Optional[datetime]:
 
 def _collect_mt5_data_roots(settings: Dict[str, Any]) -> List[Path]:
     """Collect deduplicated MT5 terminal/data directories including portable data_path."""
+    from monika.core.config.settings import resolve_mt5_config
+
     roots: List[Path] = []
-    mt5_cfg = settings.get("mt5") or (settings.get("trading") or {}).get("mt5") or {}
+    mt5_cfg = resolve_mt5_config(settings)
     mt5_path = os.getenv("MT5_PATH") or mt5_cfg.get("path")
     cfg_data_path = mt5_cfg.get("data_path")
     if isinstance(cfg_data_path, str) and cfg_data_path.strip():
@@ -140,12 +142,12 @@ async def handle_compile_mql5_ea(
     """Compile MQL5 source file (.mq5) into executable binary (.ex5) using metaeditor64.exe."""
     _ = (session, executor, kwargs)
     if bool(args.get("deploy", False)):
-        from monika.core.config.settings import load_settings
+        from monika.core.config.settings import load_settings, resolve_mt5_config
 
         settings = load_settings()
         exec_cfg = settings.get("execution", {}) if isinstance(settings.get("execution"), dict) else {}
         common_raw = str(exec_cfg.get("mt5_common_dir", "") or "").strip()
-        mt5_path = os.getenv("MT5_PATH") or settings.get("mt5", {}).get("path")
+        mt5_path = os.getenv("MT5_PATH") or resolve_mt5_config(settings).get("path")
         ea_port = resolve_port("broker_ea_installer_port", BrokerEaInstallerPort)
         sync_res = await asyncio.to_thread(
             ea_port.sync_and_deploy_ea,
@@ -185,10 +187,10 @@ async def handle_compile_mql5_ea(
     if source_path.suffix.lower() != ".mq5":
         return {"status": "error", "error": f"File must be an MQL5 source file (.mq5): {source_path.name}"}
 
-    from monika.core.config.settings import load_settings
+    from monika.core.config.settings import load_settings, resolve_mt5_config
 
     settings = load_settings()
-    mt5_path = os.getenv("MT5_PATH") or settings.get("mt5", {}).get("path")
+    mt5_path = os.getenv("MT5_PATH") or resolve_mt5_config(settings).get("path")
     editor_candidates = []
     if mt5_path:
         mt5_dir = Path(mt5_path).parent

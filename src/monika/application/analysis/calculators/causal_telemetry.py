@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 
 from monika.application.analysis.calculators.invariant_calculator import extract_price_precision
+from monika.domain.entities.payload_contracts import StructuralRunwayMetrics
 from monika.domain.indicators.classic import compute_atr, compute_rsi
 from monika.domain.market.instrument_identity import canonical_symbol
 
@@ -434,7 +435,7 @@ def compute_structural_runway_atr(
     *,
     sr_zones: Sequence[Any] = (),
     smc_zones: Sequence[Any] = (),
-) -> dict[str, float | None]:
+) -> StructuralRunwayMetrics:
     """Measure distance in ATR multiples to nearest opposing structural support & resistance."""
     px = _to_finite_float(current_price)
     atr_f = _to_finite_float(atr)

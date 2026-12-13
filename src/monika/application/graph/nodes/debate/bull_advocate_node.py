@@ -122,7 +122,7 @@ async def bull_advocate_node(state: TradingState, config: Optional[RunnableConfi
                         or (state.get("fundamental_brief") or {}).get("risk_sentiment")
                         or "unknown"
                     )
-                    vix_val = fact_sheet.get("vix") or state.get("vix") or 0.0
+                    vix_val = fact_sheet.get("vix") or state.get("vix_level") or state.get("vix") or 0.0
                     original_context = {
                         "decision": decision,
                         "rationale": bull_thesis,

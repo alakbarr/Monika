@@ -4,6 +4,7 @@ Domain & Telemetry Teletype Dispatch Slips for Telegram Bot (Split from message_
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -164,23 +165,49 @@ def format_trailing_slip(positions: List[Dict[str, Any]], width: int = DEFAULT_S
     return "\n".join(lines)
 
 
-def format_reconcile_slip(stats: Dict[str, Any], width: int = DEFAULT_SLIP_WIDTH) -> str:
+def format_reconcile_slip(stats: Mapping[str, Any], width: int = DEFAULT_SLIP_WIDTH) -> str:
     """Format MT5 vs DB reconciliation report as teletype slip."""
+    orders_checked = int(stats.get("orders_checked", stats.get("orders_evaluated", 0)) or 0)
+    orders_updated = (
+        stats.get("orders_updated")
+        if stats.get("orders_updated") is not None
+        else (
+            int(stats.get("orders_filled", 0) or 0)
+            + int(stats.get("orders_accepted", 0) or 0)
+            + int(stats.get("orders_partially_filled", 0) or 0)
+        )
+    )
+    pos_checked = int(stats.get("positions_checked", stats.get("positions_evaluated", 0)) or 0)
+    pos_closed = (
+        stats.get("positions_closed")
+        if stats.get("positions_closed") is not None
+        else stats.get("positions_closed_externally", 0)
+    )
+    pos_synced = (
+        stats.get("positions_synced")
+        if stats.get("positions_synced") is not None
+        else max(0, pos_checked - int(pos_closed or 0))
+    )
+    pos_adopted = (
+        stats.get("untracked_adopted")
+        if stats.get("untracked_adopted") is not None
+        else stats.get("positions_adopted", 0)
+    )
     lines = [
         "```",
         make_header("MT5 // DB RECONCILIATION REPORT", width),
         f"TIMESTAMP      : {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}",
         "-" * width,
         "ORDERS RECONCILED   :",
-        f"  Total Checked : {stats.get('orders_checked', stats.get('orders_evaluated', 0))}",
-        f"  Updated/Filled: {stats.get('orders_updated', 0)}",
+        f"  Total Checked : {orders_checked}",
+        f"  Updated/Filled: {orders_updated}",
         f"  Orphaned/Ccl  : {stats.get('orders_cancelled', 0)}",
         "-" * width,
         "POSITIONS RECONCILED:",
-        f"  Total Checked : {stats.get('positions_checked', stats.get('positions_evaluated', 0))}",
-        f"  In-Sync Match : {stats.get('positions_synced', 0)}",
-        f"  Adopted MT5   : {stats.get('positions_adopted', 0)}",
-        f"  Closed Extern : {stats.get('positions_closed_externally', 0)}",
+        f"  Total Checked : {pos_checked}",
+        f"  In-Sync Match : {pos_synced}",
+        f"  Adopted MT5   : {pos_adopted}",
+        f"  Closed Extern : {pos_closed}",
         "-" * width,
         f"OVERALL STATUS : [ {stats.get('status', 'COMPLETED').upper()} ]",
         make_footer(width),

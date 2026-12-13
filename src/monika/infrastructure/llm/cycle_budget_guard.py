@@ -34,11 +34,13 @@ class CycleBudgetGuard(metaclass=ContainerSingletonMeta):
         max_output_tokens: int = 150_000,
         max_cost_usd: float = 5.0,
         enabled: bool = True,
+        max_total_tokens: Optional[int] = None,
     ):
         self.max_input_tokens = max_input_tokens
         self.max_output_tokens = max_output_tokens
         self.max_cost_usd = max_cost_usd
         self.enabled = enabled
+        self.max_total_tokens = max_total_tokens
 
         self._input_used = 0
         self._output_used = 0
@@ -49,12 +51,23 @@ class CycleBudgetGuard(metaclass=ContainerSingletonMeta):
 
     @classmethod
     def from_settings(cls, settings: Optional[dict] = None) -> "CycleBudgetGuard":
-        cfg = (settings or {}).get("llm", {}).get("cycle_budget", {})
+        raw_llm = (settings or {}).get("llm", {})
+        cfg = raw_llm.get("cycle_budget", {}) if isinstance(raw_llm, dict) else {}
+        if not isinstance(cfg, dict):
+            cfg = {}
+        raw_enforce = cfg.get("enforce")
+        enabled = bool(raw_enforce if raw_enforce is not None else cfg.get("enabled", True))
+        raw_cost = cfg.get("max_cycle_cost_usd")
+        if raw_cost is None:
+            raw_cost = cfg.get("max_cost_usd", 5.0)
+        raw_total = cfg.get("max_cycle_tokens")
+        max_total = int(raw_total) if raw_total is not None else None
         return cls(
             max_input_tokens=int(cfg.get("max_input_tokens", 1_000_000)),
             max_output_tokens=int(cfg.get("max_output_tokens", 150_000)),
-            max_cost_usd=float(cfg.get("max_cost_usd", 5.0)),
-            enabled=bool(cfg.get("enabled", True)),
+            max_cost_usd=float(raw_cost),
+            enabled=enabled,
+            max_total_tokens=max_total,
         )
 
     def record(
@@ -93,6 +106,12 @@ class CycleBudgetGuard(metaclass=ContainerSingletonMeta):
                 logger.error(f"[CycleBudgetGuard] {msg}")
                 return False, msg
 
+            total_used = self._input_used + self._output_used
+            if self.max_total_tokens is not None and self.max_total_tokens > 0 and total_used >= self.max_total_tokens:
+                msg = f"Cycle token budget exceeded ({total_used:,}/{self.max_total_tokens:,})"
+                logger.error(f"[CycleBudgetGuard] {msg}")
+                return False, msg
+
             if self.max_cost_usd > 0 and self._cost_usd_used >= self.max_cost_usd:
                 msg = f"Cost budget exceeded (${self._cost_usd_used:.4f}/${self.max_cost_usd:.2f})"
                 logger.error(f"[CycleBudgetGuard] {msg}")
@@ -117,6 +136,7 @@ class CycleBudgetGuard(metaclass=ContainerSingletonMeta):
                 "cost_usd_used": round(self._cost_usd_used, 4),
                 "max_input_tokens": self.max_input_tokens,
                 "max_output_tokens": self.max_output_tokens,
+                "max_total_tokens": self.max_total_tokens,
                 "max_cost_usd": self.max_cost_usd,
                 "enabled": self.enabled,
             }

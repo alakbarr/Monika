@@ -53,7 +53,8 @@ class RateThrottler:
         settings: Optional[Dict[str, Any]] = None,
     ):
         if settings:
-            cfg = settings.get("execution", {}).get("rate_limiter", {})
+            exec_cfg = settings.get("execution") or {}
+            cfg = exec_cfg.get("rate_limiter") or {}
             self.max_per_second = max(1, int(cfg.get("max_per_second", max_per_second)))
             self.max_per_minute = max(1, int(cfg.get("max_per_minute", max_per_minute)))
         else:

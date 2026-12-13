@@ -83,6 +83,8 @@ def build_graph_state_for_cycle(cycle_id: Optional[str] = None, symbol: Optional
         if isinstance(payload, dict):
             if "per_asset" in payload and isinstance(payload["per_asset"], dict):
                 symbol_set.update(payload["per_asset"].keys())
+            if "decisions" in payload and isinstance(payload["decisions"], dict):
+                symbol_set.update(payload["decisions"].keys())
             if "symbols" in payload and isinstance(payload["symbols"], list):
                 symbol_set.update(payload["symbols"])
     for s in cycle_spans:
@@ -212,30 +214,47 @@ def build_graph_state_for_cycle(cycle_id: Optional[str] = None, symbol: Optional
         if filter_sym and status == "done":
             if node_id == "per_asset_analysis" and isinstance(output_data, dict):
                 per_asset_map = output_data.get("per_asset", {})
-                if filter_sym in per_asset_map:
+                decisions_map = output_data.get("decisions", {})
+                if isinstance(per_asset_map, dict) and filter_sym in per_asset_map:
                     output_data = {
                         "symbol": filter_sym,
                         "data": per_asset_map[filter_sym],
                         "total_evaluated_assets": len(per_asset_map),
                     }
+                elif isinstance(decisions_map, dict) and filter_sym in decisions_map:
+                    output_data = {
+                        "symbol": filter_sym,
+                        "data": {"decision": decisions_map[filter_sym]},
+                        "total_evaluated_assets": len(decisions_map),
+                    }
             elif node_id in ("bull_advocate", "bear_dissent", "debate_judge") and isinstance(output_data, dict):
                 trades = output_data.get("actionable_trades", [])
                 theses = output_data.get("asset_theses", {})
-                sym_debated = any(
-                    (isinstance(t, dict) and t.get("symbol") == filter_sym)
-                    or (isinstance(t, (list, tuple)) and len(t) > 0 and t[0] == filter_sym)
-                    for t in trades
-                ) or (filter_sym in theses)
+                deb_states = output_data.get("debate_states", {})
+                sym_list = output_data.get("symbols", [])
+                sym_debated = (
+                    any(
+                        (isinstance(t, dict) and t.get("symbol") == filter_sym)
+                        or (isinstance(t, (list, tuple)) and len(t) > 0 and t[0] == filter_sym)
+                        for t in trades
+                    )
+                    or (isinstance(theses, dict) and filter_sym in theses)
+                    or (isinstance(deb_states, dict) and filter_sym in deb_states)
+                    or (isinstance(sym_list, list) and filter_sym in sym_list)
+                )
                 if not sym_debated:
                     status = "skipped"
                     input_sum = f"Skipped: {filter_sym} did not meet confidence threshold for debate"
                     output_data = {"status": "skipped", "symbol": filter_sym, "reason": input_sum}
             elif node_id == "risk_gate" and isinstance(output_data, dict):
                 evals = output_data.get("evaluated_trades", [])
-                sym_evals = [t for t in evals if t.get("symbol") == filter_sym]
+                app_syms = output_data.get("approved_symbols", [])
+                sym_evals = [t for t in evals if isinstance(t, dict) and t.get("symbol") == filter_sym]
                 if sym_evals:
                     output_data = {"symbol": filter_sym, "evaluated_trades": sym_evals}
-                elif evals:
+                elif isinstance(app_syms, list) and filter_sym in app_syms:
+                    output_data = {"symbol": filter_sym, "evaluated_trades": [{"symbol": filter_sym, "approved": True}]}
+                elif evals or app_syms:
                     status = "skipped"
                     input_sum = f"Skipped: No trades evaluated for {filter_sym}"
                     output_data = {"status": "skipped", "symbol": filter_sym, "reason": input_sum}

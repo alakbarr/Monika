@@ -529,10 +529,19 @@ class CycleScheduler:
             )
             if trading_cfg is None:
                 trading_cfg = {}
+            from monika.core.paths import get_data_dir
+            from monika.core.security.estop import is_estop_active
+
+            ks_cb = getattr(getattr(self, "_risk_gate", None), "_kill_switch_callback", None)
             kill_switch = (
-                trading_cfg.get("kill_switch_active", False)
-                if isinstance(trading_cfg, dict)
-                else getattr(trading_cfg, "kill_switch_active", False)
+                bool(
+                    trading_cfg.get("kill_switch_active", False)
+                    if isinstance(trading_cfg, dict)
+                    else getattr(trading_cfg, "kill_switch_active", False)
+                )
+                or is_estop_active()
+                or (get_data_dir() / "kill_switch.flag").exists()
+                or (callable(ks_cb) and bool(ks_cb()))
             )
             if kill_switch:
                 logger.info(f"[CycleScheduler] Kill-switch active; skipping cache warm for session '{session_id}'")

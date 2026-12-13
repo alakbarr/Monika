@@ -68,9 +68,22 @@ class CrossTimeframeConfirmationGate:
         if not has_liquidity_sweep and isinstance(data_bundle, dict):
             inv = data_bundle.get("precomputed_invariants")
             if isinstance(inv, dict):
-                has_liquidity_sweep = bool(inv.get("liquidity_sweep_detected") or inv.get("liquidity_sweep_bias"))
+                sw_bias = inv.get("liquidity_sweep_bias")
+                if str(sw_bias or "").strip().lower() in ("buy", "sell"):
+                    has_liquidity_sweep = str(sw_bias).strip().lower() == dec
+                elif inv.get("liquidity_sweep_detected") or sw_bias:
+                    has_liquidity_sweep = True
             if not has_liquidity_sweep:
-                has_liquidity_sweep = bool(data_bundle.get("liquidity_sweep_detected"))
+                sweep_ctx = data_bundle.get("get_liquidity_sweep_context") or data_bundle.get("liquidity_sweep")
+                if (
+                    isinstance(sweep_ctx, dict)
+                    and sweep_ctx.get("sweep_detected")
+                    and sweep_ctx.get("structure_confirmed")
+                ):
+                    valid_dir = str(sweep_ctx.get("valid_for_direction") or "").strip().lower()
+                    has_liquidity_sweep = (valid_dir == dec) if valid_dir else True
+                else:
+                    has_liquidity_sweep = bool(data_bundle.get("liquidity_sweep_detected"))
 
         h4_bias = cls._extract_timeframe_bias(data_bundle, tf="H4")
         h1_bias = cls._extract_timeframe_bias(data_bundle, tf="H1")

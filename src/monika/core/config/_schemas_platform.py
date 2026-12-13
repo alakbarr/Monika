@@ -162,6 +162,7 @@ class TelegramConfig(SubscriptableConfig):
     get_updates_read_timeout: float | None = Field(default=30.0, gt=0.0)
     proxy_url: str | None = ""
     streaming: bool | None = False
+    debounce_window_s: float = Field(default=0.35, ge=0.0, le=10.0)
 
 
 class GuardianConfig(SubscriptableConfig):
@@ -219,6 +220,8 @@ class DataQualityConfig(SubscriptableConfig):
     block_analysis_if_calendar_stale_hours: float | None = Field(default=24.0, gt=0.0)
     max_macro_age_days: dict[str, float] | None = None
     key_data_tolerance: dict[str, float | None] | None = None
+    max_news_age_hours: float = Field(default=24.0, gt=0.0)
+    require_macro_data: bool = False
 
 
 class SsvpCdsThresholdsConfig(SubscriptableConfig):
@@ -272,6 +275,7 @@ class DataSourcesConfig(SubscriptableConfig):
     fred: dict[str, Any] | None = None
     cftc_cot: dict[str, Any] | None = None
     vix: dict[str, Any] | None = None
+    calendar: dict[str, Any] | None = None
 
 
 class DiscordNotificationConfig(SubscriptableConfig):
@@ -312,6 +316,7 @@ class DataRetentionDaysConfig(SubscriptableConfig):
     cycle_events: int = Field(default=30, ge=1)
     order_events: int = Field(default=90, ge=1)
     trading_state_logs: int = Field(default=30, ge=1)
+    agent_sessions: int = Field(default=90, ge=7)
 
 
 class WalkForwardConfig(SubscriptableConfig):
@@ -377,6 +382,7 @@ class AnalysisConfig(SubscriptableConfig):
     agentic: AgenticAnalysisConfig | None = None
     debate_evidence_auditor: DebateEvidenceAuditorConfig | None = None
     zoma_visual_auditor: ZomaVisualAuditorConfig | None = None
+    cognitive_auditor: dict[str, Any] | None = None
 
 
 class AgentArchitectureConfig(SubscriptableConfig):

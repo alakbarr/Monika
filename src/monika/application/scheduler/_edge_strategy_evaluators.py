@@ -284,8 +284,15 @@ async def materialize_and_route(
         "crypto_donchian_h4",
         "equity_intraday_gap_fade",
     )
-    cog_cfg = (runner.settings or {}).get("analysis", {}).get("cognitive_auditor", {})
-    if sig.strategy_id in penta_sleeves and (not isinstance(cog_cfg, dict) or cog_cfg.get("enabled", True)):
+    analysis_cfg = (runner.settings or {}).get("analysis", {})
+    cog_cfg = analysis_cfg.get("cognitive_auditor") if isinstance(analysis_cfg, dict) else None
+    zoma_cfg = analysis_cfg.get("zoma_visual_auditor") if isinstance(analysis_cfg, dict) else None
+    cog_enabled = (
+        bool(cog_cfg.get("enabled"))
+        if isinstance(cog_cfg, dict) and cog_cfg.get("enabled") is not None
+        else (bool(zoma_cfg.get("enabled", True)) if isinstance(zoma_cfg, dict) else True)
+    )
+    if sig.strategy_id in penta_sleeves and cog_enabled:
         from monika.application.analysis.council.cognitive_strategy_auditor import (
             audit_edge_candidate,
             resolve_cognitive_track,

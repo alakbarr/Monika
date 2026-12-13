@@ -296,11 +296,24 @@ class PostProcessVerificationComponent(_RunnerComponentBase):
                         except TypeError, ValueError:
                             logging.getLogger("monika.suppressed").debug("suppressed")
                     reg_name = bundle_dict.get("regime_classification") or inv_dict.get("regime_classification")
-                    has_sweep = bool(
-                        inv_dict.get("liquidity_sweep_detected")
-                        or inv_dict.get("liquidity_sweep_bias")
-                        or bundle_dict.get("liquidity_sweep_detected")
+                    dec_lower = str(analysis.decision or "").strip().lower()
+                    sweep_ctx = bundle_dict.get("get_liquidity_sweep_context") or bundle_dict.get("liquidity_sweep")
+                    ctx_sweep = (
+                        isinstance(sweep_ctx, dict)
+                        and bool(sweep_ctx.get("sweep_detected"))
+                        and bool(sweep_ctx.get("structure_confirmed"))
+                        and (
+                            not sweep_ctx.get("valid_for_direction")
+                            or str(sweep_ctx.get("valid_for_direction")).strip().lower() == dec_lower
+                        )
                     )
+                    inv_bias = inv_dict.get("liquidity_sweep_bias")
+                    inv_sweep = (
+                        str(inv_bias).strip().lower() == dec_lower
+                        if str(inv_bias or "").strip().lower() in ("buy", "sell")
+                        else bool(inv_dict.get("liquidity_sweep_detected") or inv_bias)
+                    )
+                    has_sweep = bool(ctx_sweep or inv_sweep or bundle_dict.get("liquidity_sweep_detected"))
 
                     is_aligned, htf_reason, htf_meta = CrossTimeframeConfirmationGate.verify_htf_alignment(
                         decision=analysis.decision,

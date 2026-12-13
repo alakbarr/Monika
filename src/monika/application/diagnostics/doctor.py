@@ -457,9 +457,10 @@ class SystemDoctor:
 
     def check_mt5(self, settings: dict) -> None:
         """Check MT5 terminal and account settings."""
-        mt5_cfg = settings.get("mt5", {}) if isinstance(settings, dict) else {}
-        pt = settings.get("paper_trading", {}) if isinstance(settings, dict) else {}
-        is_paper = pt.get("enabled", True) if isinstance(pt, dict) else True
+        from monika.core.config.settings import get_paper_trading_config, resolve_mt5_config
+
+        mt5_cfg = resolve_mt5_config(settings)
+        is_paper = bool(get_paper_trading_config(settings).get("enabled", True))
 
         mt5_path = os.getenv("MT5_PATH") or mt5_cfg.get("path")
         if mt5_path and os.path.exists(mt5_path):

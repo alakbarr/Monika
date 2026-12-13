@@ -389,11 +389,11 @@ def _check_unstaged_ex5_after_pre_commit() -> bool:
 
 async def _run_single_ea_sync(args: Any) -> tuple[int, Dict[str, Any]]:
     from monika.application.services.onboarding_wizard_service import OnboardingWizardService
-    from monika.core.config.settings import load_settings
+    from monika.core.config.settings import load_settings, resolve_mt5_config
 
     settings = load_settings()
     exec_cfg = settings.get("execution", {}) if isinstance(settings.get("execution"), dict) else {}
-    mt5_cfg = settings.get("mt5", {}) if isinstance(settings.get("mt5"), dict) else {}
+    mt5_cfg = resolve_mt5_config(settings)
     common_dir = str(exec_cfg.get("mt5_common_dir", "") or "").strip() or None
     mt5_path = os.getenv("MT5_PATH") or str(mt5_cfg.get("path", "") or "").strip() or None
     pre_commit = bool(getattr(args, "pre_commit", False))

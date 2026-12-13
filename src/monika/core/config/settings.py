@@ -225,6 +225,8 @@ from monika.core.config._section_resolvers import (
     get_security_config as get_security_config,
     is_explicit_paper_mode as is_explicit_paper_mode,
     is_live_broker_account_payload as is_live_broker_account_payload,
+    resolve_mt5_config as resolve_mt5_config,
+    resolve_mt5_magic as resolve_mt5_magic,
 )
 
 DEFAULT_GRADUATION_MIN_TRADES: int = 50

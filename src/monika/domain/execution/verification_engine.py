@@ -33,9 +33,9 @@ class EvidenceFirstVerifier:
 
     def __init__(self, settings: Optional[dict] = None):
         self.settings = settings or {}
-        trading_cfg = self.settings.get("trading", {})
-        risk_cfg = trading_cfg.get("risk", {})
-        ve_cfg = self.settings.get("verification_engine", {})
+        trading_cfg = self.settings.get("trading") or {}
+        risk_cfg = trading_cfg.get("risk") or {}
+        ve_cfg = self.settings.get("verification_engine") or {}
         self.enabled: bool = bool(ve_cfg.get("enabled", True)) if isinstance(ve_cfg, dict) else True
         self.strict_pre_trade_assertions: bool = (
             bool(ve_cfg.get("strict_pre_trade_assertions", True)) if isinstance(ve_cfg, dict) else True

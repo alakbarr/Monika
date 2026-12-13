@@ -54,10 +54,16 @@ async def handle_position_callback(bot: Any, update: Update, query: Any, data: s
 
         sync = getattr(bot, "execution_service", None) or resolve_shared_execution_service(settings=bot.settings)
         res = await sync.apply_immediate_breakeven(ticket=ticket)
-        if res.get("status") == "success":
+        is_ok = (res.get("status") == "success") or (
+            bool(res.get("success")) and int(res.get("updated_count", 0) or 0) > 0
+        )
+        if is_ok:
             await query.edit_message_text(f"Stop Loss #{ticket} moved to breakeven.")
         else:
-            await query.edit_message_text(f"Breakeven failed for #{ticket}: {res.get('message', 'Unknown')}")
+            skipped_list = res.get("skipped") if isinstance(res.get("skipped"), list) else []
+            skip_reason = skipped_list[0].get("reason") if skipped_list and isinstance(skipped_list[0], dict) else None
+            err_msg = res.get("message") or skip_reason or res.get("error") or "Unknown"
+            await query.edit_message_text(f"Breakeven failed for #{ticket}: {err_msg}")
         return True
 
     if data == "bulk_be":
@@ -69,7 +75,8 @@ async def handle_position_callback(bot: Any, update: Update, query: Any, data: s
 
         sync = getattr(bot, "execution_service", None) or resolve_shared_execution_service(settings=bot.settings)
         res = await sync.apply_immediate_breakeven(only_profit=True)
-        await query.edit_message_text(f"Bulk breakeven applied to {res.get('breakeven_count', 0)} position(s).")
+        be_count = res.get("updated_count") if res.get("updated_count") is not None else res.get("breakeven_count", 0)
+        await query.edit_message_text(f"Bulk breakeven applied to {be_count} position(s).")
         return True
 
     return False

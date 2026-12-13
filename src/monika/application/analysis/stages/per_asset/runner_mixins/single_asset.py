@@ -225,7 +225,7 @@ class SingleAssetAnalysisComponent(_RunnerComponentBase):
                 from monika.application.analysis.calculators.technical_regime_calculator import classify_market_regime
 
                 rc = await classify_market_regime(session, symbol, self.settings)
-                detected_regime = rc.get("final_regime") or rc.get("label") or ""
+                detected_regime = rc.get("regime") or rc.get("final_regime") or rc.get("label") or ""
             except Exception as e:
                 logger.debug(f"[{symbol}] Regime classification fallback non-fatal: {e}")
 
@@ -419,9 +419,12 @@ class SingleAssetAnalysisComponent(_RunnerComponentBase):
         ineffective_factors_note = ""
         try:
             from monika.application.analytics.analysis_tracker import compute_factor_effectiveness
+            from monika.application.analysis.stages.per_asset.runner_mixins.single_asset_helpers import (
+                extract_ineffective_factors,
+            )
 
             eff = await compute_factor_effectiveness(session, days_back=30)
-            dropped_factors = eff.get("dropped_factors", [])
+            dropped_factors = extract_ineffective_factors(eff)
             if dropped_factors:
                 ineffective_factors_note = (
                     f"\n[NOTE: Statistically ineffective factors to avoid: {', '.join(dropped_factors)}]\n"

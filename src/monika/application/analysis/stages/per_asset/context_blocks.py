@@ -362,8 +362,8 @@ async def _context_blocks__build_stage2_context_blocks(
                             f"ibs={ssr_res['ibs']:.2f} | atr14={ssr_res['atr14']:.5f}"
                         )
                     anchor_lines.append(
-                        f"Structural Runway (ATR): up={runway_res.get('buy_runway_atr')} | "
-                        f"down={runway_res.get('sell_runway_atr')} | knife_severity={knife_res.get('knife_severity')} | "
+                        f"Structural Runway (ATR): up={runway_res.get('runway_up_atr')} | "
+                        f"down={runway_res.get('runway_dn_atr')} | knife_severity={knife_res.get('knife_severity')} | "
                         f"checks={json.dumps(q_checks)}"
                     )
                 except Exception as ct_err:

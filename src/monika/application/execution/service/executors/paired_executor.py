@@ -68,7 +68,17 @@ class PairedOrderComponent(_ExecutionServiceBase):
             if not self.dry_run:
                 logger.error("Paired execution aborted: broker account equity unavailable in live mode")
                 return {"success": False, "reason": "Live trading requires verified broker account equity (> 0)"}
-            raw_pt_bal = (self.settings.get("paper_trading") or {}).get("initial_balance")
+            tr_pt = (
+                self.settings.get("trading", {}).get("paper_trading")
+                if isinstance(self.settings.get("trading"), dict)
+                else None
+            )
+            root_pt = self.settings.get("paper_trading")
+            raw_pt_bal = (
+                tr_pt.get("initial_balance")
+                if isinstance(tr_pt, dict) and tr_pt.get("initial_balance") is not None
+                else (root_pt.get("initial_balance") if isinstance(root_pt, dict) else None)
+            )
             try:
                 candidate_pt = float(raw_pt_bal) if raw_pt_bal is not None else 0.0
             except TypeError, ValueError:

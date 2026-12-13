@@ -24,7 +24,15 @@ class ReportWriter:
         os.makedirs(cycle_dir, exist_ok=True)
 
         # 1. Write fundamental brief
-        brief_data = state.get("fundamental_analysis_result", {})
+        raw_summary = state.get("summary")
+        summary_obj = raw_summary if isinstance(raw_summary, dict) else {}
+        brief_data = state.get("fundamental_analysis_result") or summary_obj.get("fundamental")
+        if not brief_data and (state.get("brief_id") is not None or state.get("market_regime")):
+            brief_data = {
+                "brief_id": state.get("brief_id"),
+                "market_regime": state.get("market_regime"),
+            }
+        brief_data = brief_data or {}
         with open(os.path.join(cycle_dir, "00_fundamental_brief.md"), "w", encoding="utf-8") as f:
             f.write("# Fundamental Brief\n\n")
             f.write(json.dumps(brief_data, indent=2, default=str))
@@ -47,12 +55,28 @@ class ReportWriter:
             sym_dir = os.path.join(cycle_dir, safe_sym)
             os.makedirs(sym_dir, exist_ok=True)
 
-            if "bull_argument" in data:
+            bull_val = next(
+                (data[k] for k in ("bull_argument", "verified_bull_claim", "bull_thesis") if k in data),
+                None,
+            )
+            if bull_val is not None:
                 with open(os.path.join(sym_dir, "02_bull_argument.md"), "w", encoding="utf-8") as f:
-                    f.write(str(data["bull_argument"]))
-            if "bear_argument" in data:
+                    f.write(
+                        json.dumps(bull_val, indent=2, default=str)
+                        if isinstance(bull_val, (dict, list))
+                        else str(bull_val)
+                    )
+            bear_val = next(
+                (data[k] for k in ("bear_argument", "bear_dissent", "bear_thesis") if k in data),
+                None,
+            )
+            if bear_val is not None:
                 with open(os.path.join(sym_dir, "03_bear_argument.md"), "w", encoding="utf-8") as f:
-                    f.write(str(data["bear_argument"]))
+                    f.write(
+                        json.dumps(bear_val, indent=2, default=str)
+                        if isinstance(bear_val, (dict, list))
+                        else str(bear_val)
+                    )
 
         verdicts = state.get("investment_verdicts", {})
         for sym, data in verdicts.items():

@@ -50,7 +50,8 @@ class LiquiditySweepStructuralShift(EdgeStrategy):
             atr = entry_price * 0.0050
 
         buf = atr * 0.10
-        sweep_price = r.get("sweep_price", entry_price)
+        raw_sweep_px = r.get("sweep_price")
+        sweep_price = float(raw_sweep_px) if raw_sweep_px is not None else entry_price
 
         if direction == "buy":
             stop_loss = round(sweep_price - buf, 5)
@@ -81,6 +82,6 @@ class LiquiditySweepStructuralShift(EdgeStrategy):
             exit_style="intraday_adr",
             rationale="; ".join(r.get("reasons", [])),
             tags=["liquidity_sweep", "reversal", "breakout"],
-            meta=r,
+            meta=dict(r),
         )
         return sig

@@ -74,9 +74,8 @@ class RiskGate:
                 data_provider = collaborators.data_provider
             if mt5_client is None and getattr(collaborators, "broker_client", None) is not None:
                 mt5_client = collaborators.broker_client
-        risk_cfg = (
-            settings.get("trading", {}).get("risk") or settings.get("risk", {}) if isinstance(settings, dict) else {}
-        )
+        trading_cfg = (settings.get("trading") or {}) if isinstance(settings, dict) else {}
+        risk_cfg = (trading_cfg.get("risk") or settings.get("risk") or {}) if isinstance(settings, dict) else {}
         self.settings = settings
         self.max_daily_drawdown_pct: float = float(risk_cfg.get("max_daily_drawdown_percent", 4.0))
         raw_weekly = risk_cfg.get("max_weekly_drawdown_percent")

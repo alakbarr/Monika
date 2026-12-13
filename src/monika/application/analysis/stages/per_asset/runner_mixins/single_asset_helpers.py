@@ -118,6 +118,16 @@ async def compute_prompt_invariants(
                     regime_classification=str(reg_class) if reg_class else None,
                     h4_impulse_atr=float(h4_impulse) if h4_impulse is not None else None,
                 )
+                sweep_ctx = raw_bundle_data.get("get_liquidity_sweep_context") or raw_bundle_data.get("liquidity_sweep")
+                if (
+                    isinstance(sweep_ctx, dict)
+                    and sweep_ctx.get("sweep_detected")
+                    and sweep_ctx.get("structure_confirmed")
+                ):
+                    invariants_dict["liquidity_sweep_detected"] = True
+                    if sweep_ctx.get("valid_for_direction"):
+                        invariants_dict["liquidity_sweep_bias"] = sweep_ctx.get("valid_for_direction")
+
                 raw_bundle_data["precomputed_invariants"] = invariants_dict
                 raw_bundle_data["bracket_options"] = invariants_dict.get("bracket_options")
 
@@ -590,3 +600,20 @@ async def record_prescreen_outcome(
             )
     except Exception as e:
         logger.debug(f"Failed to log prescreen outcome: {e}")
+
+
+def extract_ineffective_factors(eff: Any) -> list[str]:
+    """Extract statistically ineffective factor names from `compute_factor_effectiveness` output."""
+    if not isinstance(eff, dict):
+        return []
+    dropped = list(eff.get("dropped_factors") or [])
+    if dropped:
+        return [str(f) for f in dropped]
+    fac_map = eff.get("factor_effectiveness")
+    if not isinstance(fac_map, dict):
+        return []
+    return [
+        str(f_name)
+        for f_name, f_stats in fac_map.items()
+        if isinstance(f_stats, dict) and f_stats.get("assessment") == "NEGATIVE_PREDICTOR"
+    ]

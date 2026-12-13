@@ -230,8 +230,18 @@ async def send_weekly_edge_assessment(scheduler: Any) -> None:
 
         if "direction_accuracy_4h" in dir_acc:
             metric_rows.append(["4H Direction Accuracy", f"{dir_acc['direction_accuracy_4h']}%"])
-        if debate_impact:
-            metric_rows.append(["Judge Alignment", f"{debate_impact.get('judge_alignment_pct', 0)}%"])
+        if debate_impact and not debate_impact.get("insufficient_data"):
+            mod_s = debate_impact.get("debate_modified")
+            orig_s = debate_impact.get("original_unmodified")
+            if "judge_alignment_pct" in debate_impact:
+                metric_rows.append(["Judge Alignment", f"{debate_impact.get('judge_alignment_pct', 0)}%"])
+            elif isinstance(mod_s, dict) and isinstance(orig_s, dict):
+                metric_rows.append(
+                    [
+                        "Debate Impact (Mod vs Orig WR)",
+                        f"{mod_s.get('win_rate', 0.0)}% ({mod_s.get('total', 0)}) vs {orig_s.get('win_rate', 0.0)}% ({orig_s.get('total', 0)})",
+                    ]
+                )
         if coherence_impact and not coherence_impact.get("insufficient_data"):
             metric_rows.append(["Coherence Override", str(coherence_impact.get("recommendation", ""))[:26]])
 
@@ -252,7 +262,12 @@ async def send_weekly_edge_assessment(scheduler: Any) -> None:
                 f"• {html.escape(str(edge_data['action']))}"
             )
 
-        top_factors = sorted(factors.items(), key=lambda x: x[1].get("win_rate", 0), reverse=True)[:3]
+        nested_fac = factors.get("factor_effectiveness") if isinstance(factors, dict) else None
+        fac_source = nested_fac if isinstance(nested_fac, dict) else (factors if isinstance(factors, dict) else {})
+        factor_items: list[tuple[str, dict[str, Any]]] = [
+            (str(k), dict(v)) for k, v in fac_source.items() if isinstance(v, dict)
+        ]
+        top_factors = sorted(factor_items, key=lambda x: x[1].get("win_rate", 0), reverse=True)[:3]
         if top_factors:
             factor_rows = [[factor.upper(), f"{data.get('win_rate', 0)}%"] for factor, data in top_factors]
             body_parts.append(

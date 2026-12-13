@@ -131,7 +131,9 @@ class FlashCrashDetector:
         self._breakeven_callback = breakeven_callback
         self._mt5 = mt5_client
 
-        flash_cfg = self.settings.get("trading", {}).get("risk", {}).get("flash_crash", {})
+        trading_cfg = self.settings.get("trading") or {}
+        risk_cfg = trading_cfg.get("risk") or {}
+        flash_cfg = risk_cfg.get("flash_crash") or {}
         self.enabled: bool = flash_cfg.get("enabled", True)
         self.default_atr_multiplier: float = float(
             flash_cfg.get("default_atr_multiplier", flash_cfg.get("atr_multiplier", 5.0))
@@ -139,7 +141,7 @@ class FlashCrashDetector:
         self.default_min_pct_move: float = float(flash_cfg.get("default_min_pct_move", 2.0))
         self.lookback_minutes: int = int(flash_cfg.get("lookback_minutes", 15))
         self.cooldown_minutes: int = int(flash_cfg.get("cooldown_minutes", 30))
-        self.symbol_rules: dict[str, dict] = flash_cfg.get("symbol_rules", {})
+        self.symbol_rules: dict[str, dict] = flash_cfg.get("symbol_rules") or {}
 
         # Simpan waktu expiry blokir per simbol {symbol: datetime_utc}
         self._blocked_symbols: dict[str, datetime] = {}

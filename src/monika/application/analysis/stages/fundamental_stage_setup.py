@@ -157,14 +157,15 @@ async def _fundamental_stage_setup__assemble_stage1_prompt_and_prefetch(
 
         factor_data = await compute_factor_effectiveness(session, days_back=30)
 
-        if not factor_data.get("insufficient_data") and factor_data.get("total_trades_analyzed", 0) >= 15:
+        total_analyzed = factor_data.get("total_trades_analyzed")
+        if not factor_data.get("insufficient_data") and isinstance(total_analyzed, int) and total_analyzed >= 15:
             factors = factor_data.get("factor_effectiveness", {})
             strong = [(k, v) for k, v in factors.items() if v.get("assessment") == "STRONG_PREDICTOR"]
             negative = [(k, v) for k, v in factors.items() if v.get("assessment") == "NEGATIVE_PREDICTOR"]
 
             if strong or negative:
                 ctx_lines.append("\n--- LIVE TRADING PERFORMANCE CONTEXT (Last 30 Days) ---")
-                ctx_lines.append(f"Analyzed {factor_data['total_trades_analyzed']} closed trades.")
+                ctx_lines.append(f"Analyzed {total_analyzed} closed trades.")
 
                 if strong:
                     ctx_lines.append("Historically reliable confluence factors (weight these higher):")

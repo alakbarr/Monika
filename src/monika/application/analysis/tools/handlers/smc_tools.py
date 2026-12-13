@@ -218,7 +218,7 @@ async def handle_get_liquidity_sweep_context(args: dict, **ctx) -> dict:
     try:
         from monika.application.analysis.calculators.liquidity_sweep_detector import detect_liquidity_sweep
 
-        return await detect_liquidity_sweep(session, symbol, settings, timeframe=timeframe, mode=mode)
+        return dict(await detect_liquidity_sweep(session, symbol, settings, timeframe=timeframe, mode=mode))
     except Exception as e:
         logger.debug(f"[{symbol}] Liquidity sweep detection error: {e}")
         return {"symbol": symbol, "timeframe": timeframe, "status": "unavailable", "error": str(e)}

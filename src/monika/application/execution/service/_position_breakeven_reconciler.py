@@ -10,6 +10,12 @@ import json
 import logging
 from typing import Any, Optional
 
+from monika.domain.entities.payload_contracts import (
+    BreakevenActionResult,
+    BreakevenSkippedItem,
+    BreakevenUpdatedItem,
+)
+
 
 async def apply_immediate_breakeven(
     synchronizer: Any,
@@ -17,7 +23,7 @@ async def apply_immediate_breakeven(
     symbol: Optional[str] = None,
     requested_by: str = "user_chat",
     ticket: Optional[int] = None,
-) -> dict:
+) -> BreakevenActionResult:
     """Moves Stop Loss to entry price (Breakeven) on open positions."""
     from monika.application.execution.service import position_synchronizer as _ps
 
@@ -33,8 +39,8 @@ async def apply_immediate_breakeven(
         if not positions:
             return {"success": True, "updated_count": 0, "message": "No open positions found to secure."}
 
-        updated = []
-        skipped = []
+        updated: list[BreakevenUpdatedItem] = []
+        skipped: list[BreakevenSkippedItem] = []
 
         for pos in positions:
             entry = float(pos.entry_price or 0.0)
@@ -113,7 +119,12 @@ async def apply_immediate_breakeven(
                         from monika.application.analytics.paper_tracker import PaperTracker
 
                         await PaperTracker(synchronizer.settings).update_paper_trade_sl(session, ana_id, eff_be_price)
-                    be_entry = {"ticket": ticket_id, "symbol": pos.symbol, "new_sl": eff_be_price, "mode": "paper"}
+                    be_entry: BreakevenUpdatedItem = {
+                        "ticket": ticket_id,
+                        "symbol": pos.symbol,
+                        "new_sl": eff_be_price,
+                        "mode": "paper",
+                    }
                     updated.append(be_entry)
                     sync_store.add_order_log(
                         action="breakeven",
@@ -131,7 +142,7 @@ async def apply_immediate_breakeven(
                     if throttler is not None:
                         throttle_verdict = await throttler.acquire()
                         if not throttle_verdict.allowed:
-                            err_res = {
+                            err_res: BreakevenSkippedItem = {
                                 "ticket": pos.mt5_ticket,
                                 "symbol": pos.symbol,
                                 "reason": f"Rate throttled: {throttle_verdict.reason}",

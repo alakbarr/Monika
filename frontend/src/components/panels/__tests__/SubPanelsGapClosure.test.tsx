@@ -1169,6 +1169,47 @@ describe('Panel sub-modules gap closure (100% Stmt/Branch/Func/Line)', () => {
     );
     expect(screen.getAllByText('UNVERIFIED').length).toBeGreaterThanOrEqual(3);
 
+    render(
+      <>
+        <SsvpHealthCard
+          ssvpHealth={{
+            status: 'healthy',
+            timestamp: '2026-11-24T12:00:00Z',
+            calibration: { result: { is_cds_predictive: true, new_thresholds: { block_buysell: 4.25 } } },
+            inflation: { detected: false },
+          } as never}
+        />
+        <SsvpHealthCard
+          ssvpHealth={{
+            status: 'healthy',
+            timestamp: '2026-11-24T12:00:00Z',
+            calibration: { result: { current_thresholds: { block_buysell: 3.75 } } },
+            inflation: { detected: false },
+          } as never}
+        />
+        <SsvpHealthCard
+          ssvpHealth={{
+            status: 'healthy',
+            timestamp: '2026-11-24T12:00:00Z',
+            calibration: { new_thresholds: { block_buysell: 3.5 } },
+            inflation: { detected: false },
+          } as never}
+        />
+        <SsvpHealthCard
+          ssvpHealth={{
+            status: 'healthy',
+            timestamp: '2026-11-24T12:00:00Z',
+            calibration: { current_thresholds: { block_buysell: 2.8 } },
+            inflation: { detected: false },
+          } as never}
+        />
+      </>,
+    );
+    expect(screen.getByText('4.25')).toBeInTheDocument();
+    expect(screen.getByText('3.75')).toBeInTheDocument();
+    expect(screen.getByText('3.50')).toBeInTheDocument();
+    expect(screen.getByText('2.80')).toBeInTheDocument();
+
     rerenderSys(
       <SystemQualityCard
         analysisQuality={{

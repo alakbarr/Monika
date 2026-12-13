@@ -134,7 +134,22 @@ interface SsvpHealthCardProps {
 export const SsvpHealthCard: React.FC<SsvpHealthCardProps> = ({ ssvpHealth }) => {
   if (!ssvpHealth) return null;
 
-  const cal = (ssvpHealth.calibration ?? {}) as { result?: { is_cds_predictive?: boolean }; calibrated_threshold?: number };
+  const cal = (ssvpHealth.calibration ?? {}) as {
+    result?: {
+      is_cds_predictive?: boolean;
+      new_thresholds?: { block_buysell?: number };
+      current_thresholds?: { block_buysell?: number };
+    };
+    calibrated_threshold?: number;
+    new_thresholds?: { block_buysell?: number };
+    current_thresholds?: { block_buysell?: number };
+  };
+  const cdsThreshold =
+    cal.calibrated_threshold ??
+    cal.result?.new_thresholds?.block_buysell ??
+    cal.result?.current_thresholds?.block_buysell ??
+    cal.new_thresholds?.block_buysell ??
+    cal.current_thresholds?.block_buysell;
   const inf = (ssvpHealth.inflation ?? {}) as { detected?: boolean };
 
   return (
@@ -175,7 +190,7 @@ export const SsvpHealthCard: React.FC<SsvpHealthCardProps> = ({ ssvpHealth }) =>
           <div className="ws-mini-card" style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
             <span className="ws-kpi-label" style={{ textTransform: 'uppercase' }}>CDS Threshold</span>
             <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: '13.5px', color: 'var(--color-ink)' }}>
-              {cal.calibrated_threshold != null ? `${cal.calibrated_threshold.toFixed(2)}` : 'UNVERIFIED'}
+              {cdsThreshold != null ? `${cdsThreshold.toFixed(2)}` : 'UNVERIFIED'}
             </span>
           </div>
           <div className="ws-mini-card" style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>

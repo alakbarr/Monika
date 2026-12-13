@@ -236,10 +236,11 @@ class SqlAlchemyServiceOperatorStoreRepository:
             if not isinstance(exec_cfg, dict):
                 exec_cfg = {}
             if bool(exec_cfg.get("auto_sync_ea", True)):
+                from monika.core.config.settings import resolve_mt5_config
                 from monika.infrastructure.brokers.ea_bridge.ea_installer import EaInstallerAdapter
 
-                mt5_cfg = settings_dict.get("mt5")
-                mt5_path = str(mt5_cfg.get("path", "") or "").strip() if isinstance(mt5_cfg, dict) else ""
+                mt5_cfg = resolve_mt5_config(settings_dict)
+                mt5_path = str(mt5_cfg.get("path", "") or "").strip()
                 common_raw = str(exec_cfg.get("mt5_common_dir", "") or "").strip()
                 auto_restart = bool(exec_cfg.get("auto_restart_mt5_on_ea_update", True))
                 sync_res = await asyncio.to_thread(

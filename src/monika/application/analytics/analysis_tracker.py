@@ -14,6 +14,12 @@ from typing import Any, Optional
 
 from monika.core.container import get_container
 from monika.core.primitives.constants import MARKET_OUTCOME_EXIT_REASONS
+from monika.domain.entities.payload_contracts import (
+    DebateBucketStats,
+    DebateImpactReport,
+    FactorEffectItem,
+    FactorEffectivenessReport,
+)
 from monika.domain.ports.analytics_store_port import AnalyticsQueryStorePort
 
 logger = logging.getLogger("TradingAgent.AnalysisTracker")
@@ -199,7 +205,7 @@ async def analyze_debate_impact(
     days_back: int = 30,
     *,
     store: Optional[AnalyticsQueryStorePort] = None,
-) -> dict[str, Any]:
+) -> DebateImpactReport:
     """
     (Phase 3): Analyzes the impact of the multi-agent debate stage.
     Compares the win rates of trades that were modified by debate vs those that were not.
@@ -223,7 +229,7 @@ async def analyze_debate_impact(
         else:
             original_trades.append(row.trade)
 
-    def get_stats(trades_list: list[Any]) -> dict[str, Any]:
+    def get_stats(trades_list: list[Any]) -> DebateBucketStats:
         if not trades_list:
             return {"total": 0, "win_rate": 0.0, "avg_pnl": 0.0}
         wins = sum(1 for t in trades_list if (t.pnl_pct or 0) > 0)
@@ -245,7 +251,7 @@ async def compute_factor_effectiveness(
     days_back: int = 60,
     *,
     store: Optional[AnalyticsQueryStorePort] = None,
-) -> dict[str, Any]:
+) -> FactorEffectivenessReport:
     """Analisa efektivitas faktor konfluensi dari confluence_factors_json."""
     since = datetime.now(UTC) - timedelta(days=days_back)
     records = await _resolve_store(store).list_closed_trades_with_analysis(
@@ -285,7 +291,7 @@ async def compute_factor_effectiveness(
     import math
 
     p_values = []
-    results = {}
+    results: dict[str, FactorEffectItem] = {}
 
     for factor, stats in factor_stats.items():
         if stats["total"] >= 5:

@@ -212,6 +212,36 @@ describe('UI primitives comprehensive coverage', () => {
     render(<ManualOrderRiskPreviewCard loadingPreview={false} preview={{ violations: ['Max exposure hit'] }} />);
     expect(screen.getByText('Max exposure hit')).toBeInTheDocument();
 
+    render(
+      <ManualOrderRiskPreviewCard
+        loadingPreview={false}
+        preview={{
+          estimated_risk_usd: 75,
+          estimated_reward_usd: 225,
+          rr_ratio: 3,
+          risk_gate_allowed: true,
+        }}
+      />,
+    );
+    expect(screen.getByText('$75.00')).toBeInTheDocument();
+    expect(screen.getByText('$225.00')).toBeInTheDocument();
+    expect(screen.getByText('1:3.00')).toBeInTheDocument();
+
+    render(
+      <ManualOrderRiskPreviewCard
+        loadingPreview={false}
+        preview={{
+          estimated_risk_usd: 120,
+          estimated_reward_usd: 60,
+          rr_ratio: 0.5,
+          risk_gate_allowed: false,
+          risk_gate_reason: 'Daily loss cap reached',
+        }}
+      />,
+    );
+    expect(screen.getByText('$120.00')).toBeInTheDocument();
+    expect(screen.getByText('Daily loss cap reached')).toBeInTheDocument();
+
     render(<MonikaInfiniteIcon glow size={32} className="logo-cls" />);
     render(<MonikaInfiniteIcon />);
     expect(screen.getAllByAltText('Monika Sculptural Möbius Infinity Logo')).toHaveLength(2);

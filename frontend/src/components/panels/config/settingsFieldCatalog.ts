@@ -146,6 +146,10 @@ export const INTERNAL_EXCLUDED_PATHS: ReadonlySet<string> = new Set([
   'trading.mt5.w1_cold_start_bars',
   'trading.mt5.incremental_min_bars',
   'trading.mt5.incremental_overlap_bars',
+  // Host-managed MT5 login credential alias, legacy magic alias & internal runtime state file
+  'trading.mt5.login',
+  'trading.mt5.magic',
+  'trading.schedule.news_watcher_state_file',
 ]);
 
 export function findFieldDefById(id: string): SettingsFieldDef | undefined {

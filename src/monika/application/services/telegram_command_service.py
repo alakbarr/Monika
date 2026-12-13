@@ -14,6 +14,7 @@ import logging
 from typing import Any, Dict, List, Optional, Tuple
 
 from monika.application.bootstrap import resolve_port, resolve_shared_risk_gate
+from monika.domain.entities.payload_contracts import FactorEffectivenessReport
 from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort
 from monika.domain.ports.service_trading_store_port import ServiceTradingStorePort
 
@@ -108,7 +109,7 @@ class TelegramCommandService:
         return lines
 
     @staticmethod
-    async def get_edge_assessment() -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
+    async def get_edge_assessment() -> Tuple[Dict[str, Any], Dict[str, Any], FactorEffectivenessReport]:
         from monika.application.analytics.analysis_tracker import (
             compute_factor_effectiveness,
             get_direction_accuracy_report,

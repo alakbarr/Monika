@@ -4,6 +4,7 @@ from typing import Any, Optional
 
 import monika.core.primitives.clock as clock
 from monika.core.validation.indicator_sanitizer import safe_float
+from monika.domain.entities.payload_contracts import LiquiditySweepContext
 from monika.domain.ports.analysis_repository import get_analysis_data_port
 
 logger = logging.getLogger("TradingAgent.LiquiditySweep")
@@ -90,8 +91,8 @@ async def detect_liquidity_sweep(
     as_of: Optional[datetime] = None,
     timeframe: str = "H1",
     mode: str = "auto",
-) -> dict:
-    result = {
+) -> LiquiditySweepContext:
+    result: LiquiditySweepContext = {
         "symbol": symbol,
         "timeframe": timeframe,
         "sweep_detected": False,

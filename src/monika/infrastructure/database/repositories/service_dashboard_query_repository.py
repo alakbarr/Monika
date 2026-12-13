@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 import logging
 from typing import Any, AsyncIterator, Optional
 
-from sqlalchemy import desc, or_, select, text
+from sqlalchemy import desc, func, or_, select, text
 
 from monika.core.serialization import fast_json
 
@@ -128,11 +128,25 @@ class SqlAlchemyServiceDashboardQueryRepository:
 
         api_cost = 0.0
         try:
+            year_start = datetime(datetime.now(timezone.utc).year, 1, 1, tzinfo=timezone.utc)
             async with engine.connect() as conn:
-                cost_res = await conn.execute(text("SELECT value FROM system_config WHERE key = 'api_costs'"))
-                cost_val = cost_res.scalar_one_or_none()
-                if cost_val:
-                    api_cost = float(fast_json.loads(cost_val).get("total_usd_ytd", 0.0))
+                tok_cost = 0.0
+                try:
+                    tok_res = await conn.execute(
+                        select(func.coalesce(func.sum(TokenUsageLog.cost_estimate), 0.0)).where(
+                            TokenUsageLog.timestamp >= year_start
+                        )
+                    )
+                    tok_cost = float(tok_res.one()[0] or 0.0)
+                except Exception:
+                    logging.getLogger("monika.suppressed").debug("suppressed")
+                if tok_cost > 0.0:
+                    api_cost = tok_cost
+                else:
+                    cost_res = await conn.execute(text("SELECT value FROM system_config WHERE key = 'api_costs'"))
+                    cost_val = cost_res.scalar_one_or_none()
+                    if cost_val:
+                        api_cost = float(fast_json.loads(cost_val).get("total_usd_ytd", 0.0))
         except Exception:
             logging.getLogger("monika.suppressed").debug("suppressed")
 

@@ -22,6 +22,7 @@ from monika.application.execution.service.base import _ExecutionServiceBase
 from monika.application.execution.service.order_lifecycle_service import OrderLifecycleService
 import monika.core.primitives.clock as clock
 from monika.domain.entities.order_status import OrderStatus
+from monika.domain.entities.payload_contracts import BreakevenActionResult
 from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
 from monika.domain.ports.execution_store_port import (
     ExecutionOrderStorePort,
@@ -458,7 +459,7 @@ class PositionSynchronizerComponent(_ExecutionServiceBase):
         symbol: Optional[str] = None,
         requested_by: str = "user_chat",
         ticket: Optional[int] = None,
-    ) -> dict:
+    ) -> BreakevenActionResult:
         return await _apply_immediate_breakeven_helper(
             self, only_profit=only_profit, symbol=symbol, requested_by=requested_by, ticket=ticket
         )

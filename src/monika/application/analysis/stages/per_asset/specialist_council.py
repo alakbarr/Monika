@@ -317,7 +317,16 @@ class SpecialistCouncil:
                 metadata=override.get("metadata", {}),
             )
         retail_sentiment = bundle_data.get("retail_sentiment", {})
-        long_pct = retail_sentiment.get("long_percentage", 50.0) if isinstance(retail_sentiment, dict) else 50.0
+        raw_long = None
+        if isinstance(retail_sentiment, dict):
+            for k in ("long_pct", "long_percent", "long_percentage"):
+                if retail_sentiment.get(k) is not None:
+                    raw_long = retail_sentiment.get(k)
+                    break
+        try:
+            long_pct = float(raw_long) if (raw_long is not None and not isinstance(raw_long, bool)) else 50.0
+        except TypeError, ValueError:
+            long_pct = 50.0
 
         # Trend momentum check: during explosive impulse (ADX > 32), retail crowding can represent trend continuation
         adx_val = 0.0

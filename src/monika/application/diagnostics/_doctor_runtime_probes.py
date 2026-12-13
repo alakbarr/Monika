@@ -111,7 +111,12 @@ def _probe_plugin_and_mcp_health(doctor: Any, settings: Dict[str, Any]) -> None:
         mgr = get_plugin_manager()
         hook_count = sum(len(v) for v in mgr._hooks.values())
         mcp_cfg = settings.get("mcp") if isinstance(settings, dict) else None
-        srv_map = mcp_cfg.get("servers") if isinstance(mcp_cfg, dict) else {}
+        client_cfg = mcp_cfg.get("client") if isinstance(mcp_cfg, dict) else None
+        srv_map = (
+            client_cfg.get("servers")
+            if isinstance(client_cfg, dict) and client_cfg.get("servers") is not None
+            else (mcp_cfg.get("servers") if isinstance(mcp_cfg, dict) else {})
+        )
         srv_count = len(srv_map) if isinstance(srv_map, dict) else 0
         doctor._record(
             "Extensions",
@@ -143,7 +148,9 @@ def _probe_mission_and_cron_health(doctor: Any) -> None:
 
 
 def _resolve_ea_heartbeat_path(settings: Dict[str, Any]) -> Optional[Path]:
-    mt5_cfg = settings.get("trading", {}).get("mt5", {}) if isinstance(settings, dict) else {}
+    from monika.core.config.settings import resolve_mt5_config
+
+    mt5_cfg = resolve_mt5_config(settings)
     common = mt5_cfg.get("common_path") if isinstance(mt5_cfg, dict) else None
     if isinstance(common, str) and common.strip():
         return Path(common.strip()) / "ea_heartbeat.txt"

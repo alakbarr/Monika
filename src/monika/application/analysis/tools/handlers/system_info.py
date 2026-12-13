@@ -137,8 +137,12 @@ async def handle_get_edge_tracker_status(
 
         edge = await compute_edge_status(effective_session)
         factors = await compute_factor_effectiveness(effective_session, days_back)
-        valid_factors = (
-            [item for item in factors.items() if isinstance(item[1], dict)] if isinstance(factors, dict) else []
+        nested_factors = factors.get("factor_effectiveness") if isinstance(factors, dict) else None
+        raw_factor_map = nested_factors if isinstance(nested_factors, dict) else factors
+        valid_factors: list[tuple[str, dict[str, Any]]] = (
+            [(str(k), dict(v)) for k, v in raw_factor_map.items() if isinstance(v, dict)]
+            if isinstance(raw_factor_map, dict)
+            else []
         )
         top_factors = sorted(valid_factors, key=lambda x: x[1].get("win_rate", 0), reverse=True)
         factor_summary = [

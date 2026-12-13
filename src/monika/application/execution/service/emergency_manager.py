@@ -27,6 +27,7 @@ from monika.application.execution.service._emergency_paper_close import (
     compute_paper_record_close_metrics,
 )
 from monika.application.execution.service.base import _ExecutionServiceBase
+from monika.core.config.settings import get_paper_trading_config, resolve_mt5_magic
 from monika.domain.ports.execution_store_port import (
     ExecutionOrderStorePort,
     ExecutionSyncStorePort,
@@ -212,7 +213,7 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
                             if not equity or equity <= 0:
                                 if self.dry_run:
                                     equity = float(
-                                        self.settings.get("paper_trading", {}).get("initial_balance", 10000.0)
+                                        get_paper_trading_config(self.settings).get("initial_balance", 10000.0)
                                     )
                                 else:
                                     equity = None
@@ -630,7 +631,7 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
                     remaining_positions = await self.mt5.get_open_positions()
                 else:
                     remaining_positions = []
-                configured_magic = int(self.settings.get("trading", {}).get("mt5", {}).get("magic", 20250101))
+                configured_magic = int(resolve_mt5_magic(self.settings) or 20250101)
                 agent_positions = [p for p in remaining_positions if p.get("magic") == configured_magic]
                 if agent_positions:
                     logger.critical(

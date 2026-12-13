@@ -165,9 +165,17 @@ class EquityEarningsCalendarFetcher:
                 _push(str(sym), active_eq)
             return active_eq[:max_earnings_tickers], active_eq[:max_rss_tickers]
 
+        trading_cfg = self.settings.get("trading", {}) if isinstance(self.settings.get("trading"), dict) else {}
         assets_cfg = self.settings.get("assets", {}) if isinstance(self.settings.get("assets"), dict) else {}
-        for key in ("active_symbols", "watchlist"):
-            for raw in assets_cfg.get(key) or []:
+        candidate_lists = (
+            trading_cfg.get("asset_universe"),
+            trading_cfg.get("symbols"),
+            trading_cfg.get("quant_universe"),
+            assets_cfg.get("active_symbols"),
+            assets_cfg.get("watchlist"),
+        )
+        for raw_list in candidate_lists:
+            for raw in raw_list or []:
                 raw_str = str(raw)
                 if is_equity_cfd_symbol(raw_str):
                     _push(raw_str, active_eq)

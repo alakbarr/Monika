@@ -507,6 +507,8 @@
   - `get_security_config(settings: Mapping[str, Any] | None) -> dict[str, Any]`: Return normalized `security` config with fail-closed defaults.
   - `is_explicit_paper_mode(settings: Mapping[str, Any] | None) -> bool`: Return True only when settings explicitly specify paper_trading enabled state.
   - `is_live_broker_account_payload(account_info: object) -> bool`: Return True when an account dict carries live broker metadata without paper markers.
+  - `resolve_mt5_config(settings: Mapping[str, Any] | None) -> dict[str, Any]`: Return normalized MT5 config preferring `trading.mt5` over legacy root `mt5`.
+  - `resolve_mt5_magic(settings: Mapping[str, Any] | None) -> int | None`: Resolve canonical MT5 EA magic number across config sections and MT5_MAGIC_NUMBER.
 
 #### `antigravity_spec.py` - *Canonical Antigravity multi-profile configuration specs, parsers, and ToS policy validators.*
 - **Path**: [`src/monika/core/config/antigravity_spec.py`](src/monika/core/config/antigravity_spec.py)
@@ -4271,7 +4273,7 @@
 #### `usd_strength_proxy.py`
 - **Path**: [`src/monika/domain/market/usd_strength_proxy.py`](src/monika/domain/market/usd_strength_proxy.py)
 - **Top-Level Functions**:
-  - `async compute_usd_strength_proxy(session: Any, lookback_bars: int, timeframe: str, ...) -> dict[str, Any]`: Menghitung proxy kekuatan USD dari basket EURUSD/GBPUSD/USDJPY pada
+  - `async compute_usd_strength_proxy(session: Any, lookback_bars: int, timeframe: str, ...) -> UsdStrengthProxyResult`: Menghitung proxy kekuatan USD dari basket EURUSD/GBPUSD/USDJPY pada
 
 ### Folder: `src/monika/domain/ports` <a id="folder-srcmonikadomainports"></a>
 
@@ -8212,7 +8214,7 @@
   - `compute_cross_currency_relative_strength(pair_bars_map: Mapping[str, Sequence[Mapping[str, Any]]]) -> dict[str, Any]`: Compute synthetic relative currency strength across G10 FX + Gold pairs.
   - `compute_macro_decoupling_metrics(asset_closes: Sequence[float]) -> dict[str, Any]`: Measure rolling empirical correlation vs DXY & US 10Y Real Yield for decoupling detection.
   - `classify_true_yield_curve_regime(yield_points: Sequence[Mapping[str, Any]]) -> dict[str, Any]`: Classify the 2Y/10Y Treasury curve across all 4 textbook steepener/flattener quadrants.
-  - `compute_structural_runway_atr(current_price: float, atr: float) -> dict[str, float | None]`: Measure distance in ATR multiples to nearest opposing structural support & resistance.
+  - `compute_structural_runway_atr(current_price: float, atr: float) -> StructuralRunwayMetrics`: Measure distance in ATR multiples to nearest opposing structural support & resistance.
   - `evaluate_anti_falling_knife_guard() -> dict[str, Any]`: Fail-closed structural guard blocking counter-trend catches into cascading crashes/spikes.
   - `compute_quantitative_checks() -> dict[str, Any]`: Compute strictly factual quantitative physics checks with ZERO verdict hints.
   - `build_v6_bracket_options(symbol: str, current_price: float, atr: float) -> dict[str, Any]`: Construct fail-closed ATR-normalized V6/V7 brackets with TP1 partial & TP2 runner.
@@ -8289,7 +8291,7 @@
 #### `liquidity_sweep_detector.py`
 - **Path**: [`src/monika/application/analysis/calculators/liquidity_sweep_detector.py`](src/monika/application/analysis/calculators/liquidity_sweep_detector.py)
 - **Top-Level Functions**:
-  - `async detect_liquidity_sweep(session: Any, symbol: str, settings: dict, ...) -> dict`
+  - `async detect_liquidity_sweep(session: Any, symbol: str, settings: dict, ...) -> LiquiditySweepContext`
 
 #### `macro_bias_filter.py`
 - **Path**: [`src/monika/application/analysis/calculators/macro_bias_filter.py`](src/monika/application/analysis/calculators/macro_bias_filter.py)
@@ -9564,6 +9566,7 @@
   - `async evaluate_debate_candidate_and_levels(analysis: Any, session: Optional[Any], symbol: str, ...) -> tuple[bool, Optional[float], Optional[float], Optional[int], Any, Optional[float]]`: Evaluate candidate_for_debate flag and auto-recover structural SL/TP if missing.
   - `async finalize_single_asset_result(session: Any, symbol: str, analysis: Any, ...) -> dict`
   - `async record_prescreen_outcome(session: Any, symbol: str, should_analyze: bool, ...) -> None`: Record prescreen decision to PrescreenLog and ActivityLog for accuracy tracking.
+  - `extract_ineffective_factors(eff: Any) -> list[str]`: Extract statistically ineffective factor names from `compute_factor_effectiveness` output.
 
 ### Folder: `src/monika/application/analysis/strategies` <a id="folder-srcmonikaapplicationanalysisstrategies"></a>
 
@@ -12038,8 +12041,8 @@
   - `async compute_analysis_quality_report(session: object, days_back: int) -> dict[str, Any]`: Hitung laporan kualitas analisis: profil win rate berdasarkan parameter konfluensi.
   - `async get_adaptive_threshold_hints(session: object) -> dict[str, Any]`: Usulkan penyesuaian threshold konfluensi dinamis per aset berdasarkan performa terkini.
   - `async get_per_asset_bias_report(session: object, days_back: int) -> dict[str, Any]`: Deteksi bias terarah sistematis per aset.
-  - `async analyze_debate_impact(session: object, days_back: int) -> dict[str, Any]`: (Phase 3): Analyzes the impact of the multi-agent debate stage.
-  - `async compute_factor_effectiveness(session: object, days_back: int) -> dict[str, Any]`: Analisa efektivitas faktor konfluensi dari confluence_factors_json.
+  - `async analyze_debate_impact(session: object, days_back: int) -> DebateImpactReport`: (Phase 3): Analyzes the impact of the multi-agent debate stage.
+  - `async compute_factor_effectiveness(session: object, days_back: int) -> FactorEffectivenessReport`: Analisa efektivitas faktor konfluensi dari confluence_factors_json.
   - `async get_confluence_calibration_status(session: object) -> dict[str, Any]`: Cek kalibrasi threshold konfluensi berdasarkan tingkat keberhasilan skor secara riil.
   - `async get_direction_accuracy_report(session: object, days_back: int) -> dict[str, Any]`: Menghitung akurasi prediksi arah market (ground truth), terlepas dari hit SL/TP.
   - `async detect_score_inflation(session: object, days_back: int) -> dict[str, Any]`: Deteksi apakah model secara sistematis meningkatkan/menurunkan confluence score (score drift).
@@ -12999,7 +13002,7 @@
 #### `_position_breakeven_reconciler.py` - *Immediate breakeven protection and crash-recovery in-flight order reconciliation helpers.*
 - **Path**: [`src/monika/application/execution/service/_position_breakeven_reconciler.py`](src/monika/application/execution/service/_position_breakeven_reconciler.py)
 - **Top-Level Functions**:
-  - `async apply_immediate_breakeven(synchronizer: Any, only_profit: bool, symbol: Optional[str], ...) -> dict`: Moves Stop Loss to entry price (Breakeven) on open positions.
+  - `async apply_immediate_breakeven(synchronizer: Any, only_profit: bool, symbol: Optional[str], ...) -> BreakevenActionResult`: Moves Stop Loss to entry price (Breakeven) on open positions.
   - `async reconcile_inflight_orders(synchronizer: Any) -> dict`: Reconcile in-flight orders stuck in INTENT_COMMITTED or SUBMITTED state (C-4).
 
 #### `base.py` - *Base typing infrastructure for modular execution service mixins.*
@@ -13081,7 +13084,7 @@
     - `async sync_positions_from_mt5(session: Optional[object]) -> dict` - *Sinkronisasi posisi dari MT5 ke DB lokal dengan dukungan partial close.*
     - `async sync_positions() -> dict` - *Sinkronisasi posisi terbuka antara MT5 dan DB lokal.*
     - `async modify_position_sl_tp(ticket: int, sl: Optional[float], tp: Optional[float], ...) -> dict` - *Modifikasi SL/TP pada posisi yang terbuka (dengan penjaga SL monotonik fail-closed).*
-    - `async apply_immediate_breakeven(only_profit: bool, symbol: Optional[str], requested_by: str, ...) -> dict`
+    - `async apply_immediate_breakeven(only_profit: bool, symbol: Optional[str], requested_by: str, ...) -> BreakevenActionResult`
     - `async reconcile_inflight_orders() -> dict`
 - **Top-Level Functions**:
   - `get_session() -> Any`: Open an async persistence transaction via ExecutionOrderStorePort.
@@ -13905,10 +13908,10 @@
 - **Path**: [`src/monika/application/scheduler/_order_reconciler_helpers.py`](src/monika/application/scheduler/_order_reconciler_helpers.py)
 - **Top-Level Functions**:
   - `async reconcile_missing_terminal_order(reconciler: Any, session: Any, store: Any, ...) -> None`: Handle Case 3: DB order not present in terminal pending orders or open positions.
-  - `async reconcile_positions(reconciler: Any, session: Any, terminal_positions: List[dict]) -> dict`: Reconcile open positions in DB against active terminal positions.
+  - `async reconcile_positions(reconciler: Any, session: Any, terminal_positions: List[dict]) -> PositionReconcileStats`: Reconcile open positions in DB against active terminal positions.
   - `detect_foreign_node_tag(reconciler: Any, item: Mapping[str, Any]) -> Optional[str]`: Return offending 4-hex node tag when a matching-magic broker item belongs to another node.
   - `async handle_foreign_node_detected(reconciler: Any, session: Any, store: Any) -> None`: Trigger fail-closed execution halt, activity log, EventBus, and critical alert for foreign-node fills.
-  - `async reconcile_once(reconciler: Any, session: Optional[Any]) -> dict`: Execute one full reconciliation cycle across orders and positions.
+  - `async reconcile_once(reconciler: Any, session: Optional[Any]) -> ReconcilePassStats`: Execute one full reconciliation cycle across orders and positions.
 
 #### `_sandbox_security.py` - *Hardened AST security checks for synthesized and user-authored Lab strategies.*
 - **Path**: [`src/monika/application/scheduler/_sandbox_security.py`](src/monika/application/scheduler/_sandbox_security.py)
@@ -14208,9 +14211,9 @@
     - `is_running() -> bool` - *Indicates if reconciler worker is actively running.*
     - `async get_terminal_orders() -> Optional[List[dict]]` - *Fetch active pending orders from broker adapter or MT5 client. Returns None if connection fails.*
     - `async get_terminal_positions() -> Optional[List[dict]]` - *Fetch open positions from broker adapter or MT5 client. Returns None if connection fails.*
-    - `async reconcile_orders(session: Any, terminal_orders: List[dict], terminal_positions: List[dict]) -> dict` - *Reconcile in-flight orders in local DB against terminal state.*
-    - `async reconcile_positions(session: Any, terminal_positions: List[dict]) -> dict` - *Reconcile open positions in DB against active terminal positions.*
-    - `async reconcile_once(session: Optional[Any]) -> dict` - *Execute one full reconciliation cycle across orders and positions.*
+    - `async reconcile_orders(session: Any, terminal_orders: List[dict], terminal_positions: List[dict]) -> OrderReconcileStats` - *Reconcile in-flight orders in local DB against terminal state.*
+    - `async reconcile_positions(session: Any, terminal_positions: List[dict]) -> PositionReconcileStats` - *Reconcile open positions in DB against active terminal positions.*
+    - `async reconcile_once(session: Optional[Any]) -> ReconcilePassStats` - *Execute one full reconciliation cycle across orders and positions.*
     - `async start() -> None` - *Run the continuous reconciliation background loop.*
     - `stop() -> None` - *Signal the reconciliation background loop to terminate gracefully.*
 - **Top-Level Functions**:
@@ -15058,7 +15061,7 @@
   - `class TelegramCommandService`: Encapsulates DB, RiskGate, Broker, and Memory operations for Telegram command handlers.
     - `async get_cost_report(settings: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]`
     - `async get_calibration_lines(settings: Dict[str, Any]) -> List[str]`
-    - `async get_edge_assessment() -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]`
+    - `async get_edge_assessment() -> Tuple[Dict[str, Any], Dict[str, Any], FactorEffectivenessReport]`
     - `async get_open_positions() -> List[Any]`
     - `async run_debate(symbol: str, settings: Dict[str, Any]) -> Dict[str, Any]`
     - `async get_audit_trail(ticket: Optional[int]) -> Dict[str, Any]`
@@ -22613,7 +22616,7 @@
   - `format_risk_deep_slip(scorecard: Any, edge_summary: Optional[Dict[str, Any]], token_budget: Optional[Dict[str, Any]], ...) -> str`: Format 22-point deterministic risk scorecard as teletype slip.
   - `format_approvals_slip(open_requests: Sequence[Any], width: int) -> str`: Format open approval requests as teletype slip.
   - `format_trailing_slip(positions: List[Dict[str, Any]], width: int) -> str`: Format trailing stop positions as teletype slip.
-  - `format_reconcile_slip(stats: Dict[str, Any], width: int) -> str`: Format MT5 vs DB reconciliation report as teletype slip.
+  - `format_reconcile_slip(stats: Mapping[str, Any], width: int) -> str`: Format MT5 vs DB reconciliation report as teletype slip.
   - `format_fedwatch_slip(data: Dict[str, Any], width: int) -> str`: Format CME FedWatch outlook as teletype slip.
   - `format_yields_slip(data: Dict[str, Any], width: int) -> str`: Format US Treasury Yield Curve and 2s10s spread as teletype slip.
   - `format_fear_greed_slip(data: Dict[str, Any], width: int) -> str`: Format Fear & Greed sentiment index as teletype slip.

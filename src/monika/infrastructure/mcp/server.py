@@ -124,6 +124,11 @@ class MonikaMcpServer:
             from monika.infrastructure.database.db import get_session
             from monika.infrastructure.database.models import PaperTradeRecord, Position, SystemConfig
 
+            from monika.core.config.settings import get_paper_trading_config
+
+            is_paper = bool(get_paper_trading_config(self.settings).get("enabled", True))
+            mode_str = "paper" if is_paper else "live"
+
             try:
                 async with get_session() as session:
                     cfgs = (await session.execute(select(SystemConfig))).scalars().all()
@@ -142,7 +147,7 @@ class MonikaMcpServer:
                         "auto_execute": cfg_map.get("auto_execute") == "true",
                         "open_real_positions": len(open_real),
                         "open_paper_positions": len(open_paper),
-                        "mode": self.settings.get("trading", {}).get("mode", "paper"),
+                        "mode": mode_str,
                     }
             except Exception as e:
                 logger.warning(f"[MCP] DB unavailable for monika_get_status (fail-closed): {e}")
@@ -152,7 +157,7 @@ class MonikaMcpServer:
                     "auto_execute": False,
                     "open_real_positions": 0,
                     "open_paper_positions": 0,
-                    "mode": self.settings.get("trading", {}).get("mode", "paper"),
+                    "mode": mode_str,
                     "status": "db_offline",
                 }
 

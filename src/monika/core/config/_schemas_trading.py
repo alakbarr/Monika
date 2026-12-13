@@ -170,6 +170,11 @@ class RiskConfig(SubscriptableConfig):
     index_overlap_policy: Literal["quant_priority_exclusive", "symbol_exclusive", "slot_scoped"] | None = None
     sleeve_vol_parity_multipliers: dict[str, float] | None = None
     group_slot_decay_weights: dict[str, list[float]] | None = None
+    rollover_protection_enabled: bool = True
+    max_open_gap_atr: float | None = Field(default=None, ge=0.0)
+    allow_synthetic_atr_fallback: bool = False
+    minimum_sl_pips: float = Field(default=5.0, ge=0.0)
+    max_slippage_pips: float = Field(default=3.0, ge=0.0)
 
     @model_validator(mode="after")
     def validate_council_risk_overrides(self) -> RiskConfig:
@@ -400,6 +405,9 @@ class ExecutionConfig(SubscriptableConfig):
     force_live_override: bool | None = False
     expected_trade_mode: str | None = None
     max_trigger_slippage_pct: float | None = Field(default=0.5, ge=0.0, le=100.0)
+    max_trigger_slippage_pips: float | None = Field(default=None, ge=0.0)
+    magic_number: int | None = None
+    tranche_scaling: dict[str, Any] | None = None
     rate_limiter: dict[str, Any] | None = None
     reconciliation: dict[str, Any] | None = None
     reconciliation_interval_seconds: int | None = Field(default=60, ge=1)
@@ -522,6 +530,7 @@ class EdgeMacroBiasConfig(SubscriptableConfig):
 
 class EdgeVolumeProfileConfig(SubscriptableConfig):
     enabled: bool = True
+    required: bool = False
     profile_lookback_bars: int = Field(default=30, ge=1)
     value_area_pct: float = Field(default=0.7, gt=0.0, le=1.0)
 
@@ -535,6 +544,7 @@ class EdgeVolatilityRegimeConfig(SubscriptableConfig):
 class EdgeStrategyConfig(SubscriptableConfig):
     signal_cooldown_seconds: int = Field(default=3600, ge=0)
     macro_gate_exempt_strategies: list[str] = Field(default_factory=lambda: ["gap_fade"])
+    min_adx_for_trend: float = Field(default=20.0, ge=0.0, le=100.0)
     stats_tracker: EdgeStatsTrackerConfig | None = None
     swap_modeling_enabled: bool = True
     trend_trailing: EdgeTrendTrailingConfig | None = None
@@ -574,6 +584,10 @@ class TradingScheduleConfig(SubscriptableConfig):
     catch_up_missed_cycles: bool = True
     catch_up_overdue_multiplier: float = Field(default=1.5, gt=0.0)
     cron_expression: str | None = None
+    tick_stream_interval_seconds: float = Field(default=5.0, ge=0.5)
+    tick_poller_interval_seconds: float = Field(default=0.25, ge=0.05)
+    global_brief_always_enabled: bool = False
+    news_watcher_state_file: str | None = None
 
 
 class TriggerCheckerConfig(SubscriptableConfig):
@@ -585,6 +599,9 @@ class TrailingStopConfig(SubscriptableConfig):
     enabled: bool = True
     breakeven_atr_multiple: float = Field(default=1.8, ge=0.0)
     trail_atr_multiple: float = Field(default=1.8, ge=0.0)
+    trailing_activation_atr_multiple: float | None = Field(default=None, gt=0.0)
+    spread_buffer_atr: float = Field(default=0.1, ge=0.0)
+    min_trail_step_atr: float = Field(default=0.1, ge=0.0)
     timeframe: str = "H1"
     check_interval_minutes: int = Field(default=5, ge=1)
     partial_tp_enabled: bool = True
@@ -650,6 +667,10 @@ class MT5Config(SubscriptableConfig):
     w1_cold_start_bars: int = Field(default=150, ge=20, le=500)
     incremental_min_bars: int = Field(default=5, ge=2, le=50)
     incremental_overlap_bars: int = Field(default=4, ge=1, le=20)
+    magic: int | None = None
+    magic_number: int | None = None
+    path: str | None = None
+    login: int | None = None
 
 
 class TradingConfig(SubscriptableConfig):

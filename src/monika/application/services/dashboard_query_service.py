@@ -377,10 +377,9 @@ class DashboardQueryService:
             except Exception:
                 eff_settings = {}
 
-        pt_config = eff_settings.get("paper_trading", {}) if isinstance(eff_settings.get("paper_trading"), dict) else {}
-        if not pt_config and isinstance(eff_settings.get("trading"), dict):
-            pt_config = eff_settings.get("trading", {}).get("paper_trading", {})
-        is_paper = bool(pt_config.get("enabled", True)) if isinstance(pt_config, dict) else True
+        from monika.core.config.settings import get_paper_trading_config
+
+        is_paper = bool(get_paper_trading_config(eff_settings).get("enabled", True))
         trading_cfg = eff_settings.get("trading", {}) if isinstance(eff_settings.get("trading"), dict) else {}
 
         ks_cfg = bool(snap.get("ks_cfg", False))

@@ -97,9 +97,14 @@ class AnalysisOrderComponent(AnalysisPreflightComponent, AnalysisSubmissionCompo
         is_post_release: bool = False,
         **kwargs,
     ) -> ExecutionResult:
+        raw_settings = getattr(self, "settings", None)
         tranche_cfg = (
-            (self.settings or {}).get("trading", {}).get("execution", {}).get("tranche_scaling", {})
-            if isinstance(getattr(self, "settings", None), dict)
+            (
+                raw_settings.get("execution", {}).get("tranche_scaling")
+                or raw_settings.get("trading", {}).get("execution", {}).get("tranche_scaling")
+                or {}
+            )
+            if isinstance(raw_settings, dict)
             else {}
         )
         tranche_fn = getattr(self, "execute_tranche_order", None)
