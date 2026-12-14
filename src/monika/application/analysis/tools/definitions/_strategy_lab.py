@@ -15,10 +15,19 @@ START_AUTONOMOUS_MISSION = _tool(
         "goal": {"type": "string", "description": "Objective of the autonomous mission."},
         "archetype": {
             "type": "string",
-            "enum": ["strategy_discovery", "mt5_performance_audit", "deep_research_deliverable", "general_autonomous"],
+            "enum": [
+                "strategy_discovery",
+                "mt5_performance_audit",
+                "deep_research_deliverable",
+                "coding_engineering",
+                "general_autonomous",
+            ],
             "description": "Mission archetype (default strategy_discovery).",
         },
-        "criteria": {"type": "object", "description": "Optional MissionAcceptanceCriteria overrides."},
+        "criteria": {
+            "type": "object",
+            "description": "Optional MissionAcceptanceCriteria overrides (including contract_items, workspace_root, require_independent_evaluator).",
+        },
         "budget": {"type": "object", "description": "Optional MissionBudgetPolicy overrides."},
         "origin_channel": {"type": "string", "description": "Origin channel (e.g. chat, telegram)."},
         "origin_chat_id": {"type": "string", "description": "Origin chat identifier."},

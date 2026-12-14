@@ -6,10 +6,14 @@ import asyncio
 from collections.abc import Sequence
 import uuid
 
+from monika.application.agent.missions.mission_evaluator import MissionEvaluator
 from monika.application.agent.missions.mission_runner import (
     EstopCheckFn,
     MissionRunner,
     NotifyFn,
+    SnapshotCaptureFn,
+    SnapshotDiffFn,
+    SnapshotRollbackFn,
     WaveExecutorFn,
 )
 from monika.application.agent.missions.omnichannel_notifier import dispatch_mission_notification
@@ -40,6 +44,10 @@ class AutonomousMissionService:
         wave_executor: WaveExecutorFn | None = None,
         is_estop_fn: EstopCheckFn | None = None,
         notify_fn: NotifyFn | None = None,
+        evaluator: MissionEvaluator | None = None,
+        snapshot_capture_fn: SnapshotCaptureFn | None = None,
+        snapshot_diff_fn: SnapshotDiffFn | None = None,
+        snapshot_rollback_fn: SnapshotRollbackFn | None = None,
         max_concurrent_missions: int = 2,
     ) -> None:
         self._store = resolve_port("mission_store_port", MissionStorePort, explicit=store)
@@ -51,11 +59,16 @@ class AutonomousMissionService:
                 from monika.application.agent.missions.llm_wave_executor import LlmMissionWaveExecutor
 
                 wave_executor = LlmMissionWaveExecutor()
+            eff_eval = evaluator if evaluator is not None else MissionEvaluator(default_auto_policy=True)
             self._runner = MissionRunner(
                 store=self._store,
                 wave_executor=wave_executor,
                 is_estop_fn=is_estop_fn or is_estop_active,
                 notify_fn=notify_fn if notify_fn is not None else dispatch_mission_notification,
+                evaluator=eff_eval,
+                snapshot_capture_fn=snapshot_capture_fn,
+                snapshot_diff_fn=snapshot_diff_fn,
+                snapshot_rollback_fn=snapshot_rollback_fn,
             )
         self._running_tasks: dict[str, asyncio.Task[MissionRecord]] = {}
 

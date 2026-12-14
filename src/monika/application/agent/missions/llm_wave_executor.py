@@ -7,11 +7,12 @@ from collections.abc import Callable, Mapping, Sequence
 import json
 import logging
 import math
+from pathlib import Path
 import re
 from typing import Any
 
 from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
-from monika.application.agent.missions.mission_runner import WaveExecutionOutcome
+from monika.application.agent.missions.mission_runner import MissionCapabilityPack, WaveExecutionOutcome
 from monika.application.analysis.tools.executor import ToolExecutor
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 from monika.core.config.settings import load_all_config
@@ -41,66 +42,17 @@ _ARCHETYPE_TASK_ROLE: dict[MissionArchetype, str] = {
     MissionArchetype.STRATEGY_DISCOVERY: "strategy_discovery",
     MissionArchetype.MT5_PERFORMANCE_AUDIT: "chat_deep",
     MissionArchetype.DEEP_RESEARCH_DELIVERABLE: "deep_research_synthesizer",
+    MissionArchetype.CODING_ENGINEERING: "coding_agent",
     MissionArchetype.GENERAL_AUTONOMOUS: "chat_deep",
-}
-
-_ARCHETYPE_CONCRETE_TOOLS: dict[MissionArchetype, frozenset[str]] = {
-    MissionArchetype.STRATEGY_DISCOVERY: frozenset(
-        {
-            "run_strategy_backtest",
-            "run_custom_strategy_backtest",
-            "list_custom_strategies",
-            "evaluate_custom_indicator",
-            "manage_custom_indicator",
-            "get_price_history",
-            "get_technical_indicators",
-            "search_system_docs",
-            "inspect_monika_runtime",
-            "skills_list",
-            "skill_view",
-        }
-    ),
-    MissionArchetype.MT5_PERFORMANCE_AUDIT: frozenset(
-        {
-            "get_mt5_trade_history",
-            "get_price_history",
-            "get_technical_indicators",
-            "inspect_monika_runtime",
-            "search_system_docs",
-        }
-    ),
-    MissionArchetype.DEEP_RESEARCH_DELIVERABLE: frozenset(
-        {
-            "web_search",
-            "read_url",
-            "search_academic",
-            "evaluate_custom_indicator",
-            "manage_custom_indicator",
-            "get_price_history",
-            "search_system_docs",
-            "inspect_monika_runtime",
-            "skills_list",
-            "skill_view",
-        }
-    ),
-    MissionArchetype.GENERAL_AUTONOMOUS: frozenset(
-        {
-            "search_system_docs",
-            "inspect_monika_runtime",
-            "web_search",
-            "read_url",
-            "skills_list",
-            "skill_view",
-        }
-    ),
 }
 
 _MISSION_WAVE_SYSTEM_PROMPT = (
     "Anda adalah eksekutor gelombang Misi Otonom Monika. Jalankan SATU gelombang terukur menggunakan "
-    "tool riset/backtest/evaluasi yang tersedia (JANGAN melakukan eksekusi order broker atau bypass HITL). "
+    "tool riset/coding/backtest/evaluasi yang tersedia (JANGAN melakukan eksekusi order broker atau bypass HITL). "
     "Di akhir respons Anda, sertakan blok JSON tunggal yang memuat kunci berikut:\n"
     '{"summary": "<ringkasan singkat>", "best_score": <float>=0.0, "trials_added": <int>=0, '
     '"completed": <bool>, "winning_profile_id": <str|null>, "deliverable_paths": [<str>], '
+    '"completed_checks": {<str>: <str>}, "verified_sources_count": <int>=0, '
     '"approval_record": {"approval_id": <str>, "action_type": <str>, "profile_id": <str>, "target_mode": "PAPER"} | null}'
 )
 
@@ -115,6 +67,29 @@ def _is_rate_limit_error(err: BaseException | str) -> bool:
     txt = str(err).lower()
     markers = ("429", "rate limit", "rate_limit", "too many requests", "resource_exhausted", "quota")
     return any(m in txt for m in markers)
+
+
+def _is_transient_network_error(err: BaseException | str) -> bool:
+    if isinstance(err, (TimeoutError, ConnectionResetError, BrokenPipeError)):
+        return True
+    txt = str(err).lower()
+    markers = (
+        "502",
+        "503",
+        "504",
+        "timed out",
+        "timeout",
+        "connection reset",
+        "connection aborted",
+        "temporarily unavailable",
+        "network error",
+    )
+    return any(m in txt for m in markers)
+
+
+def _format_error_tail(err: BaseException | str, limit: int = 500) -> str:
+    txt = str(err).strip()
+    return txt[-limit:] if len(txt) > limit else txt
 
 
 def _safe_nonneg_float(val: Any, default: float = 0.0) -> float:
@@ -198,7 +173,7 @@ def _drain_steering(steering_queue: asyncio.Queue[str]) -> list[str]:
 
 def _select_tools_for_archetype(archetype: MissionArchetype) -> list[dict[str, Any]]:
     unified_tool_registry._ensure_builtins_loaded()
-    allowed = _ARCHETYPE_CONCRETE_TOOLS.get(archetype, _ARCHETYPE_CONCRETE_TOOLS[MissionArchetype.GENERAL_AUTONOMOUS])
+    allowed = set(MissionCapabilityPack.tools_for(archetype))
     all_schemas = unified_tool_registry.get_anthropic_tools()
     return [dict(schema) for schema in all_schemas if str(schema.get("name") or "") in allowed]
 
@@ -288,12 +263,12 @@ class LlmMissionWaveExecutor:
         *,
         settings: Mapping[str, Any] | None = None,
         client_resolver: ClientResolverFn | None = None,
-        max_turns_per_wave: int = 8,
+        max_turns_per_wave: int = 25,
         auditor_client: Any = None,
     ) -> None:
         self._explicit_settings = dict(settings) if settings is not None else None
         self._client_resolver = client_resolver
-        self._max_turns_per_wave = max(1, min(20, int(max_turns_per_wave)))
+        self._max_turns_per_wave = max(1, min(60, int(max_turns_per_wave)))
         self._auditor_client = auditor_client
 
     def _load_settings(self) -> dict[str, Any]:
@@ -338,9 +313,18 @@ class LlmMissionWaveExecutor:
         try:
             client = self._resolve_client(task_role, settings)
         except Exception as exc:
+            tail = _format_error_tail(exc)
             if _is_rate_limit_error(exc):
-                return WaveExecutionOutcome(summary=f"Rate limit saat resolve LLM: {exc}", transient_rate_limited=True)
-            return WaveExecutionOutcome(summary=f"Gagal resolve LLM untuk {task_role}: {exc}", failed=True)
+                return WaveExecutionOutcome(
+                    summary=f"Rate limit saat resolve LLM: {tail}",
+                    transient_rate_limited=True,
+                )
+            is_net = _is_transient_network_error(exc)
+            return WaveExecutionOutcome(
+                summary=f"Gagal resolve LLM untuk {task_role}: {tail}",
+                transient_network_error=is_net,
+                failed=True,
+            )
 
         if client is None:
             return WaveExecutionOutcome(
@@ -354,6 +338,18 @@ class LlmMissionWaveExecutor:
             bullet_steer = "\n".join(f"- {item}" for item in live_steering)
             user_prompt = f"{prompt_ctx}\n\n[LIVE OPERATOR STEERING]\n{bullet_steer}"
 
+        sys_prompt = _MISSION_WAVE_SYSTEM_PROMPT
+        ws_root = str(mission.criteria.workspace_root or "").strip()
+        if ws_root or mission.archetype in {MissionArchetype.CODING_ENGINEERING, MissionArchetype.GENERAL_AUTONOMOUS}:
+            try:
+                from monika.application.skills.instruction_loader import build_instruction_reminder
+
+                ws_instr, _ = build_instruction_reminder(cwd=Path(ws_root) if ws_root else None)
+                if ws_instr:
+                    sys_prompt = f"{sys_prompt}\n\n{ws_instr}"
+            except Exception as instr_err:
+                logger.debug("Workspace instructions load skipped in mission wave: %s", instr_err)
+
         from monika.application.agent.harness.dynamic_tool_loader import DynamicToolLoader
 
         tools = DynamicToolLoader.ensure_deferred_dispatch_tool_if_caching(
@@ -362,27 +358,33 @@ class LlmMissionWaveExecutor:
             settings,
         )
         tool_executor = ToolExecutor(session=None, settings=settings)
+        domain_prof = (
+            "trading"
+            if mission.archetype in {MissionArchetype.STRATEGY_DISCOVERY, MissionArchetype.MT5_PERFORMANCE_AUDIT}
+            else ("coding" if mission.archetype == MissionArchetype.CODING_ENGINEERING else "research")
+        )
         loop = UnifiedAgentLoop(
             llm_client=client,
             tool_executor=tool_executor,
             settings=settings,
             max_tool_turns=self._max_turns_per_wave,
-            domain_profile="trading"
-            if mission.archetype in {MissionArchetype.STRATEGY_DISCOVERY, MissionArchetype.MT5_PERFORMANCE_AUDIT}
-            else "research",
+            domain_profile=domain_prof,
             task_role=task_role,
             require_approval=False,
             guard_context={
                 "allow_broker_write": False,
                 "autonomy_mode": "autonomous_workspace",
                 "mission_id": mission.mission_id,
+                "session_id": mission.mission_id,
+                "workspace_cwd": ws_root or None,
+                "contract_items": list(mission.criteria.contract_items),
             },
         )
 
         try:
             res = await loop.run_agent(
                 session=None,
-                system_prompt=_MISSION_WAVE_SYSTEM_PROMPT,
+                system_prompt=sys_prompt,
                 user_message=user_prompt,
                 tools=tools,
                 stage_name=f"mission_{mission.archetype.value}",
@@ -393,11 +395,17 @@ class LlmMissionWaveExecutor:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            tail = _format_error_tail(exc)
             if _is_rate_limit_error(exc):
                 return WaveExecutionOutcome(
-                    summary=f"Rate limit saat eksekusi gelombang: {exc}", transient_rate_limited=True
+                    summary=f"Rate limit saat eksekusi gelombang: {tail}",
+                    transient_rate_limited=True,
                 )
-            return WaveExecutionOutcome(summary=f"Eksekusi gelombang gagal: {exc}", failed=True)
+            return WaveExecutionOutcome(
+                summary=f"Eksekusi gelombang gagal: {tail}",
+                transient_network_error=_is_transient_network_error(exc),
+                failed=True,
+            )
 
         res_get = (
             (lambda k, d=None: res.get(k, d)) if isinstance(res, Mapping) else (lambda k, d=None: getattr(res, k, d))
@@ -414,7 +422,7 @@ class LlmMissionWaveExecutor:
         paid_cost = total_cost if is_paid else 0.0
 
         if not success_flag:
-            err_msg = str(error_text or final_text or "Agent loop execution failed.")
+            err_msg = _format_error_tail(str(error_text or final_text or "Agent loop execution failed."))
             if _is_rate_limit_error(err_msg):
                 return WaveExecutionOutcome(
                     summary=err_msg,
@@ -426,6 +434,7 @@ class LlmMissionWaveExecutor:
                 summary=err_msg,
                 paid_cost_usd=paid_cost,
                 free_tier_tokens=free_tokens,
+                transient_network_error=_is_transient_network_error(err_msg),
                 failed=True,
             )
 
@@ -448,6 +457,12 @@ class LlmMissionWaveExecutor:
                 if isinstance(raw_delivs, Sequence) and not isinstance(raw_delivs, (str, bytes))
                 else []
             )
+            raw_checks = envelope.get("completed_checks")
+            checks_map = (
+                {str(k).strip(): str(v).strip() for k, v in raw_checks.items() if str(k).strip() and str(v).strip()}
+                if isinstance(raw_checks, Mapping)
+                else {}
+            )
             approval_rec = _parse_approval_record(envelope.get("approval_record"), mission, win_profile)
             completed_flag = bool(envelope.get("completed", False))
             failed_flag = bool(envelope.get("failed", False))
@@ -463,6 +478,8 @@ class LlmMissionWaveExecutor:
                 winning_profile_id=win_profile,
                 deliverable_paths=deliv_paths,
                 approval_record=approval_rec,
+                verified_sources_count=_safe_nonneg_int(envelope.get("verified_sources_count"), 0),
+                completed_checks=checks_map,
             )
 
         audit_res = await audit_mission_wave_with_decision_model(
@@ -489,7 +506,11 @@ class LlmMissionWaveExecutor:
                 deliverable_paths=raw_outcome.deliverable_paths,
                 approval_record=raw_outcome.approval_record,
                 transient_rate_limited=raw_outcome.transient_rate_limited,
+                transient_network_error=raw_outcome.transient_network_error,
                 failed=fail_wave,
+                verified_sources_count=raw_outcome.verified_sources_count,
+                completed_checks=raw_outcome.completed_checks,
+                snapshot_id=raw_outcome.snapshot_id,
             )
         return raw_outcome
 

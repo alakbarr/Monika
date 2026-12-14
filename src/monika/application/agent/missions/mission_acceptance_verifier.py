@@ -379,3 +379,93 @@ def verify_general_checklist_mission(
         scorecard_lines_id=scorecard,
         metrics_summary={"checked_count": len(checks) - len(failed_gates), "total_checks": len(checks)},
     )
+
+
+def verify_coding_or_contract_mission(
+    deliverable_paths: Sequence[str | Path],
+    criteria: MissionAcceptanceCriteria,
+    *,
+    completed_checks: Mapping[str, str] | None = None,
+    diff_summary: str = "",
+    verified_sources_count: int = 0,
+) -> VerificationResult:
+    """Deterministic acceptance verifier for coding/engineering and structured contract missions."""
+    import ast
+
+    failed_gates: list[str] = []
+    scorecard: list[str] = []
+    checks_map = dict(completed_checks or {})
+    paths = [Path(p) for p in deliverable_paths]
+
+    if criteria.workspace_root:
+        ws_exists = Path(criteria.workspace_root).is_dir()
+        if not ws_exists:
+            failed_gates.append("WORKSPACE_MISSING")
+        scorecard.append(
+            f"{'✅' if ws_exists else '❌'} Workspace: {criteria.workspace_root if ws_exists else 'direktori tidak ditemukan'}"
+        )
+
+    valid_files: list[Path] = []
+    syntax_errors: list[str] = []
+    for path in paths:
+        if not path.is_file() or path.stat().st_size <= 0:
+            failed_gates.append(f"DELIVERABLE_INVALID:{path}")
+            continue
+        valid_files.append(path)
+        if path.suffix.lower() == ".py":
+            try:
+                ast.parse(path.read_text(encoding="utf-8", errors="replace"), filename=str(path))
+            except SyntaxError as exc:
+                syntax_errors.append(f"{path.name}:L{exc.lineno}")
+
+    if paths:
+        scorecard.append(
+            f"{'✅' if len(valid_files) == len(paths) else '❌'} Berkas: {len(valid_files)}/{len(paths)} valid"
+        )
+    if syntax_errors:
+        failed_gates.append("PYTHON_SYNTAX_ERROR")
+        scorecard.append(f"❌ Python AST: error sintaks pada {', '.join(syntax_errors)}")
+
+    if criteria.required_deliverable_extensions or criteria.required_sections or criteria.min_verified_sources > 0:
+        deliv_res = verify_deliverable_mission(paths, criteria, verified_sources_count=verified_sources_count)
+        for gate in deliv_res.failed_gates:
+            if gate not in failed_gates and (gate != "DELIVERABLE_FILES" or paths):
+                failed_gates.append(gate)
+        scorecard.extend(deliv_res.scorecard_lines_id)
+
+    missing_contracts: list[str] = []
+    for item in criteria.contract_items:
+        cid = str(item.get("id") or "")
+        desc = str(item.get("description") or cid)
+        ev = str(checks_map.get(cid) or checks_map.get(desc) or "").strip()
+        if not ev:
+            missing_contracts.append(cid or desc)
+            failed_gates.append(f"CONTRACT_{cid or 'ITEM'}")
+    if criteria.contract_items:
+        passed_c = len(criteria.contract_items) - len(missing_contracts)
+        scorecard.append(
+            f"{'✅' if not missing_contracts else '❌'} Kontrak Tugas: {passed_c}/{len(criteria.contract_items)} terverifikasi"
+        )
+
+    if criteria.required_checks:
+        chk_res = verify_general_checklist_mission(checks_map, criteria)
+        failed_gates.extend(g for g in chk_res.failed_gates if g not in failed_gates)
+        scorecard.extend(chk_res.scorecard_lines_id)
+
+    has_any_evidence = (
+        bool(valid_files) or any(str(v).strip() for v in checks_map.values()) or bool(diff_summary.strip())
+    )
+    if not has_any_evidence:
+        failed_gates.append("NO_VERIFIABLE_EVIDENCE")
+        scorecard.append("❌ Bukti Nyata: tidak ada diff workspace, file deliverable, maupun check terverifikasi.")
+
+    return VerificationResult(
+        passed=len(failed_gates) == 0,
+        failed_gates=failed_gates,
+        scorecard_lines_id=scorecard,
+        metrics_summary={
+            "valid_files": len(valid_files),
+            "contract_items_total": len(criteria.contract_items),
+            "contract_items_passed": len(criteria.contract_items) - len(missing_contracts),
+        },
+    )

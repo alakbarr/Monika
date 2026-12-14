@@ -20,6 +20,7 @@ class MissionArchetype(str, Enum):
     STRATEGY_DISCOVERY = "strategy_discovery"
     MT5_PERFORMANCE_AUDIT = "mt5_performance_audit"
     DEEP_RESEARCH_DELIVERABLE = "deep_research_deliverable"
+    CODING_ENGINEERING = "coding_engineering"
     GENERAL_AUTONOMOUS = "general_autonomous"
 
 
@@ -162,11 +163,14 @@ class MissionAcceptanceCriteria:
     target_symbols: tuple[str, ...] = field(default_factory=tuple)
     target_timeframes: tuple[str, ...] = field(default_factory=lambda: ("M15", "H1"))
 
-    # Deliverable & general autonomous mission targets
+    # Deliverable & general/coding autonomous mission targets
     required_deliverable_extensions: tuple[str, ...] = field(default_factory=tuple)
     required_sections: tuple[str, ...] = field(default_factory=tuple)
     min_verified_sources: int = 0
     required_checks: tuple[str, ...] = field(default_factory=tuple)
+    contract_items: tuple[dict[str, Any], ...] = field(default_factory=tuple)
+    workspace_root: str = ""
+    require_independent_evaluator: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -197,12 +201,40 @@ class MissionAcceptanceCriteria:
             "required_sections": list(self.required_sections),
             "min_verified_sources": self.min_verified_sources,
             "required_checks": list(self.required_checks),
+            "contract_items": [dict(item) for item in self.contract_items],
+            "workspace_root": self.workspace_root,
+            "require_independent_evaluator": self.require_independent_evaluator,
         }
+
+    @classmethod
+    def _normalize_contract_items(cls, raw_items: Any) -> tuple[dict[str, Any], ...]:
+        if not isinstance(raw_items, (list, tuple)):
+            return ()
+        out: list[dict[str, Any]] = []
+        for idx, item in enumerate(raw_items, start=1):
+            if isinstance(item, Mapping):
+                desc = str(item.get("description") or item.get("title") or item.get("criterion") or "").strip()
+                raw_id = str(item.get("id") or "").strip()
+                if not desc and not raw_id:
+                    continue
+                item_id = raw_id or f"C{idx}"
+                norm = dict(item)
+                norm["id"] = item_id
+                if desc:
+                    norm["description"] = desc
+                out.append(norm)
+            else:
+                text = str(item or "").strip()
+                if text:
+                    out.append({"id": f"C{idx}", "description": text})
+        return tuple(out)
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any] | None) -> MissionAcceptanceCriteria:
         raw = data or {}
         tfs = raw.get("target_timeframes")
+        req_eval_raw = raw.get("require_independent_evaluator")
+        req_eval = bool(req_eval_raw) if isinstance(req_eval_raw, bool) else True
         return cls(
             min_oos_profit_factor=_safe_float(raw.get("min_oos_profit_factor"), 2.0),
             min_trades_per_week=_safe_float(raw.get("min_trades_per_week"), 10.0),
@@ -237,6 +269,9 @@ class MissionAcceptanceCriteria:
             required_sections=tuple(str(s).strip() for s in (raw.get("required_sections") or ()) if str(s).strip()),
             min_verified_sources=max(0, _safe_int(raw.get("min_verified_sources"), 0)),
             required_checks=tuple(str(c).strip() for c in (raw.get("required_checks") or ()) if str(c).strip()),
+            contract_items=cls._normalize_contract_items(raw.get("contract_items")),
+            workspace_root=str(raw.get("workspace_root") or "").strip(),
+            require_independent_evaluator=req_eval,
         )
 
 
@@ -309,6 +344,8 @@ class MissionWaveRecord:
     elapsed_seconds: float = 0.0
     started_at: str = field(default_factory=_iso_now)
     finished_at: str = field(default_factory=_iso_now)
+    evaluation_json: dict[str, Any] = field(default_factory=dict)
+    snapshot_id: str | None = None
 
 
 @dataclass

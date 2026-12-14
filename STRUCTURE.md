@@ -26,9 +26,11 @@ Monika/
 │       │   │   │   └── tiers.py
 │       │   │   ├── harness/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _compaction_state_restoration.py
 │       │   │   │   ├── _grounding_anchors.py
 │       │   │   │   ├── _grounding_provenance.py
 │       │   │   │   ├── _remediation_playbook.py
+│       │   │   │   ├── _session_surface_wal.py
 │       │   │   │   ├── _task_completion_verifier.py
 │       │   │   │   ├── _turn_stop_faithfulness.py
 │       │   │   │   ├── action_reviewer.py
@@ -3126,6 +3128,7 @@ Monika/
 │   │   │   │   │   ├── test_context_compressor_hardening.py
 │   │   │   │   │   ├── test_continuity_memory_subagents.py
 │   │   │   │   │   ├── test_di_ws_otlp_evals.py
+│   │   │   │   │   ├── test_durable_surface_and_compaction_phase2.py
 │   │   │   │   │   ├── test_error_classifier.py
 │   │   │   │   │   ├── test_foundations_and_budgets.py
 │   │   │   │   │   ├── test_grounding_hijack_and_outbound_awareness.py
@@ -4654,4 +4657,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4154
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4157

@@ -45,7 +45,8 @@ CREATE TABLE IF NOT EXISTS mission_waves (
     id INTEGER PRIMARY KEY AUTOINCREMENT, mission_id TEXT NOT NULL REFERENCES missions(mission_id) ON DELETE CASCADE,
     wave_number INTEGER NOT NULL, status TEXT NOT NULL, summary TEXT NOT NULL, best_score_after REAL NOT NULL DEFAULT 0.0,
     trials_added INTEGER NOT NULL DEFAULT 0, paid_cost_usd REAL NOT NULL DEFAULT 0.0, free_tier_tokens INTEGER NOT NULL DEFAULT 0,
-    elapsed_seconds REAL NOT NULL DEFAULT 0.0, started_at TEXT NOT NULL, finished_at TEXT NOT NULL
+    elapsed_seconds REAL NOT NULL DEFAULT 0.0, started_at TEXT NOT NULL, finished_at TEXT NOT NULL,
+    evaluation_json TEXT NOT NULL DEFAULT '{}', snapshot_id TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_mission_waves_mission ON mission_waves(mission_id, wave_number);
 CREATE TABLE IF NOT EXISTS mission_experiments (
@@ -106,6 +107,14 @@ def _row_to_mission(row: sqlite3.Row) -> MissionRecord:
 
 
 def _row_to_wave(row: sqlite3.Row) -> MissionWaveRecord:
+    keys = set(row.keys())
+    raw_eval = str(row["evaluation_json"]) if "evaluation_json" in keys and row["evaluation_json"] is not None else "{}"
+    try:
+        parsed_eval = json.loads(raw_eval)
+        eval_dict = dict(parsed_eval) if isinstance(parsed_eval, dict) else {}
+    except json.JSONDecodeError:
+        eval_dict = {}
+    snap_raw = row["snapshot_id"] if "snapshot_id" in keys else None
     return MissionWaveRecord(
         mission_id=str(row["mission_id"]),
         wave_number=int(row["wave_number"]),
@@ -118,6 +127,8 @@ def _row_to_wave(row: sqlite3.Row) -> MissionWaveRecord:
         elapsed_seconds=float(row["elapsed_seconds"]),
         started_at=str(row["started_at"]),
         finished_at=str(row["finished_at"]),
+        evaluation_json=eval_dict,
+        snapshot_id=str(snap_raw) if snap_raw is not None else None,
     )
 
 
@@ -175,8 +186,17 @@ class SQLiteMissionStoreRepo:
             try:
                 with conn:
                     conn.executescript(_SCHEMA_SQL)
+                    self._ensure_wave_columns(conn)
             finally:
                 conn.close()
+
+    @staticmethod
+    def _ensure_wave_columns(conn: sqlite3.Connection) -> None:
+        cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(mission_waves)").fetchall()}
+        if "evaluation_json" not in cols:
+            conn.execute("ALTER TABLE mission_waves ADD COLUMN evaluation_json TEXT NOT NULL DEFAULT '{}'")
+        if "snapshot_id" not in cols:
+            conn.execute("ALTER TABLE mission_waves ADD COLUMN snapshot_id TEXT")
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self._db_path), timeout=3.0, check_same_thread=False)
@@ -359,13 +379,17 @@ class SQLiteMissionStoreRepo:
         return await self._run(_op)
 
     async def record_wave(self, wave: MissionWaveRecord) -> None:
+        payload = asdict(wave)
+        payload["evaluation_json"] = json.dumps(payload.get("evaluation_json") or {}, default=str)
         sql = (
             "INSERT INTO mission_waves (mission_id, wave_number, status, summary, best_score_after,"
-            " trials_added, paid_cost_usd, free_tier_tokens, elapsed_seconds, started_at, finished_at)"
+            " trials_added, paid_cost_usd, free_tier_tokens, elapsed_seconds, started_at, finished_at,"
+            " evaluation_json, snapshot_id)"
             " VALUES (:mission_id, :wave_number, :status, :summary, :best_score_after,"
-            " :trials_added, :paid_cost_usd, :free_tier_tokens, :elapsed_seconds, :started_at, :finished_at)"
+            " :trials_added, :paid_cost_usd, :free_tier_tokens, :elapsed_seconds, :started_at, :finished_at,"
+            " :evaluation_json, :snapshot_id)"
         )
-        await self._run(lambda c: c.execute(sql, asdict(wave)))
+        await self._run(lambda c: c.execute(sql, payload))
 
     async def list_waves(self, mission_id: str, *, limit: int = 50) -> list[MissionWaveRecord]:
         return await self._run(

@@ -1,4 +1,4 @@
-"""Multi-wave autonomous mission runner with bounded hydration, E-Stop, budget governor, and steering."""
+"""Multi-wave autonomous mission runner with bounded hydration, E-Stop, budget governor, and Dual-Gate Evaluator."""
 
 from __future__ import annotations
 
@@ -6,7 +6,9 @@ import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import logging
 import time
+from typing import TYPE_CHECKING, Any
 
 from monika.domain.ports.mission_store_port import (
     ExperimentTrialRecord,
@@ -19,7 +21,15 @@ from monika.domain.ports.mission_store_port import (
     MissionWaveRecord,
 )
 
-MAX_HYDRATED_CONTEXT_CHARS = 4000
+if TYPE_CHECKING:
+    from monika.application.agent.missions.mission_evaluator import MissionEvaluator
+
+logger = logging.getLogger("Monika.Application.Agent.Missions.MissionRunner")
+
+MAX_HYDRATED_CONTEXT_CHARS = 16000
+_TRADING_ARCHETYPES: frozenset[MissionArchetype] = frozenset(
+    {MissionArchetype.STRATEGY_DISCOVERY, MissionArchetype.MT5_PERFORMANCE_AUDIT}
+)
 
 
 def _iso_now() -> str:
@@ -40,40 +50,111 @@ class WaveExecutionOutcome:
     deliverable_paths: list[str] = field(default_factory=list)
     approval_record: MissionApprovalRecord | None = None
     transient_rate_limited: bool = False
+    transient_network_error: bool = False
     failed: bool = False
+    verified_sources_count: int = 0
+    completed_checks: dict[str, str] = field(default_factory=dict)
+    snapshot_id: str | None = None
 
 
 class MissionCapabilityPack:
-    """Focused tool allowlist per mission archetype to prevent context bloat."""
+    """Single canonical SSoT tool allowlist per mission archetype validated against UnifiedToolRegistry."""
 
     _PACKS: dict[MissionArchetype, tuple[str, ...]] = {
         MissionArchetype.STRATEGY_DISCOVERY: (
-            "backtest_runner",
-            "statistical_validator",
-            "profile_registry",
-            "mission_experiment_log",
+            "run_strategy_backtest",
+            "run_custom_strategy_backtest",
+            "list_custom_strategies",
+            "list_strategy_profiles",
+            "evaluate_custom_indicator",
+            "manage_custom_indicator",
+            "get_price_history",
+            "get_technical_indicators",
+            "search_system_docs",
+            "inspect_monika_runtime",
+            "skills_list",
+            "skill_view",
         ),
         MissionArchetype.MT5_PERFORMANCE_AUDIT: (
-            "mt5_trade_history",
-            "weekly_consistency",
-            "mission_experiment_log",
+            "get_trade_history",
+            "get_mt5_deal_history",
+            "get_mt5_order_history",
+            "audit_mt5_execution_quality",
+            "evaluate_prop_firm_readiness",
+            "run_behavioral_discipline_audit",
+            "get_price_history",
+            "get_technical_indicators",
+            "inspect_monika_runtime",
+            "search_system_docs",
         ),
         MissionArchetype.DEEP_RESEARCH_DELIVERABLE: (
             "web_search",
-            "document_reader",
-            "artifact_writer",
-            "deliverable_verifier",
+            "read_url",
+            "search_academic",
+            "read_file",
+            "write_file",
+            "patch",
+            "execute_code",
+            "delegate_task",
+            "todo_write",
+            "session_search",
+            "evaluate_custom_indicator",
+            "manage_custom_indicator",
+            "get_price_history",
+            "search_system_docs",
+            "inspect_monika_runtime",
+            "skills_list",
+            "skill_view",
+        ),
+        MissionArchetype.CODING_ENGINEERING: (
+            "read_file",
+            "write_file",
+            "patch",
+            "apply_file_patch",
+            "search_files",
+            "terminal",
+            "execute_code",
+            "lsp_query",
+            "web_search",
+            "read_url",
+            "delegate_task",
+            "todo_write",
+            "tool_search",
+            "describe_tool",
+            "invoke_deferred_tool",
+            "session_search",
+            "skills_list",
+            "skill_view",
+            "search_system_docs",
+            "inspect_monika_runtime",
         ),
         MissionArchetype.GENERAL_AUTONOMOUS: (
-            "workspace_read",
-            "workspace_write",
-            "checklist_verifier",
+            "read_file",
+            "write_file",
+            "patch",
+            "apply_file_patch",
+            "search_files",
+            "terminal",
+            "execute_code",
+            "lsp_query",
+            "web_search",
+            "read_url",
+            "delegate_task",
+            "todo_write",
+            "tool_search",
+            "describe_tool",
+            "invoke_deferred_tool",
+            "session_search",
+            "skills_list",
+            "skill_view",
+            "search_system_docs",
+            "inspect_monika_runtime",
         ),
     }
 
     @classmethod
     def tools_for(cls, archetype: MissionArchetype) -> tuple[str, ...]:
-        """Return the focused tool allowlist for the given mission archetype."""
+        """Return the focused canonical tool allowlist for the given mission archetype."""
         return cls._PACKS[archetype]
 
 
@@ -90,45 +171,98 @@ def _format_pareto_summary(pareto: Sequence[ExperimentTrialRecord]) -> str:
     return "\n".join(lines)
 
 
+def _format_contract_status(mission: MissionRecord, latest_eval: dict[str, Any] | None) -> list[str]:
+    if not mission.criteria.contract_items:
+        return []
+    passed_set = {str(x) for x in ((latest_eval or {}).get("passed_items") or [])}
+    failed_set = {str(x) for x in ((latest_eval or {}).get("failed_items") or [])}
+    lines = ["CONTRACT ITEMS:"]
+    for item in mission.criteria.contract_items:
+        cid = str(item.get("id") or "?")
+        desc = str(item.get("description") or cid)
+        if cid in passed_set or desc in passed_set:
+            st = "PASS"
+        elif cid in failed_set or desc in failed_set or f"CONTRACT_{cid}" in failed_set:
+            st = "FAIL"
+        else:
+            st = "PENDING"
+        lines.append(f"- [{st}] {cid}: {desc[:220]}")
+    return lines
+
+
 def build_hydrated_wave_context(
     mission: MissionRecord,
     pareto: Sequence[ExperimentTrialRecord],
     recent_trials: Sequence[ExperimentTrialRecord],
     steering_events: Sequence[MissionSteeringEvent],
+    *,
+    recent_waves: Sequence[MissionWaveRecord] = (),
+    evaluation_feedback: str | None = None,
+    max_chars: int = MAX_HYDRATED_CONTEXT_CHARS,
 ) -> str:
-    """Build a bounded (< 4000 char) wave prompt context from durable mission state."""
+    """Build a bounded (< 16000 char) archetype-aware wave prompt context preserving error tails."""
     tools = ", ".join(MissionCapabilityPack.tools_for(mission.archetype))
+    is_trading = mission.archetype in _TRADING_ARCHETYPES
+    latest_eval = next(
+        (w.evaluation_json for w in reversed(recent_waves) if w.evaluation_json),
+        None,
+    )
+
     parts: list[str] = [
         f"MISSION: {mission.mission_id} | ARCHETYPE: {mission.archetype.value}",
-        f"WAVE: {mission.current_wave + 1}/{mission.budget.max_waves} | BEST_SCORE: {mission.best_score:.4f}",
+        f"WAVE: {mission.current_wave + 1}/{mission.budget.max_waves}"
+        + (f" | BEST_SCORE: {mission.best_score:.4f}" if is_trading else ""),
         f"TOOLS: {tools}",
         f"GOAL: {mission.goal}",
-        f"CRITERIA: min_oos_pf={mission.criteria.min_oos_profit_factor}, "
-        f"max_dd={mission.criteria.max_drawdown_pct}%, min_trades/wk={mission.criteria.min_trades_per_week}",
-        _format_pareto_summary(pareto),
     ]
-    if recent_trials:
-        recent_lines = [
-            f"- w{t.wave_number} {t.param_hash[:8]} score={t.score:.3f} pass={t.passed_gate}" for t in recent_trials[:5]
-        ]
-        parts.append("RECENT TRIALS:\n" + "\n".join(recent_lines))
+    if mission.criteria.workspace_root:
+        parts.append(f"WORKSPACE_ROOT: {mission.criteria.workspace_root}")
+
+    if is_trading:
+        parts.append(
+            f"CRITERIA: min_oos_pf={mission.criteria.min_oos_profit_factor}, "
+            f"max_dd={mission.criteria.max_drawdown_pct}%, min_trades/wk={mission.criteria.min_trades_per_week}"
+        )
+        parts.append(_format_pareto_summary(pareto))
+        if recent_trials:
+            recent_lines = [
+                f"- w{t.wave_number} {t.param_hash[:8]} score={t.score:.3f} pass={t.passed_gate}"
+                for t in recent_trials[:5]
+            ]
+            parts.append("RECENT TRIALS:\n" + "\n".join(recent_lines))
+
+    parts.extend(_format_contract_status(mission, latest_eval))
+    if mission.deliverable_paths:
+        parts.append("DELIVERABLES:\n" + "\n".join(f"- {p}" for p in mission.deliverable_paths[:15]))
+
+    if recent_waves:
+        wave_lines = [f"- Wave {w.wave_number} [{w.status}]: {w.summary[-500:]}" for w in recent_waves[-4:]]
+        parts.append("RECENT WAVES (tail 500 chars):\n" + "\n".join(wave_lines))
+
+    remediation = (evaluation_feedback or "").strip() or str((latest_eval or {}).get("remediation_brief") or "").strip()
+    if remediation:
+        parts.append(f"EVALUATOR REMEDIATION BRIEF:\n{remediation[-500:]}")
+
     if steering_events:
         steer_lines = [f"- ({ev.actor}) {ev.instruction}" for ev in steering_events]
         parts.append("OPERATOR STEERING:\n" + "\n".join(steer_lines))
 
     rendered = "\n".join(parts)
-    if len(rendered) > MAX_HYDRATED_CONTEXT_CHARS:
-        return rendered[: MAX_HYDRATED_CONTEXT_CHARS - 3] + "..."
+    if len(rendered) > max_chars:
+        return rendered[: max_chars - 3] + "..."
     return rendered
 
 
 WaveExecutorFn = Callable[[MissionRecord, str, asyncio.Queue[str]], Awaitable[WaveExecutionOutcome]]
 EstopCheckFn = Callable[[], bool]
 NotifyFn = Callable[[MissionRecord, str, str, Sequence[str]], Awaitable[None]]
+SnapshotCaptureFn = Callable[[MissionRecord], Awaitable[str | None]]
+SnapshotDiffFn = Callable[[MissionRecord, str], Awaitable[str]]
+SnapshotRollbackFn = Callable[[MissionRecord, str], Awaitable[None]]
 
 
 class MissionRunner:
-    """Async multi-wave mission runner with budget governor, E-Stop, and steering."""
+    """Async multi-wave mission runner with budget governor, E-Stop, steering, and Dual-Gate Evaluator."""
 
     def __init__(
         self,
@@ -137,14 +271,28 @@ class MissionRunner:
         wave_executor: WaveExecutorFn,
         is_estop_fn: EstopCheckFn,
         notify_fn: NotifyFn | None = None,
+        evaluator: MissionEvaluator | None = None,
+        snapshot_capture_fn: SnapshotCaptureFn | None = None,
+        snapshot_diff_fn: SnapshotDiffFn | None = None,
+        snapshot_rollback_fn: SnapshotRollbackFn | None = None,
         max_429_retries: int = 3,
+        max_transient_retries: int = 2,
+        max_consecutive_wave_failures: int = 3,
+        max_consecutive_eval_rejections: int = 3,
         base_retry_delay_seconds: float = 0.5,
     ) -> None:
         self._store = store
         self._wave_executor = wave_executor
         self._is_estop_fn = is_estop_fn
         self._notify_fn = notify_fn
+        self._evaluator = evaluator
+        self._snapshot_capture_fn = snapshot_capture_fn
+        self._snapshot_diff_fn = snapshot_diff_fn
+        self._snapshot_rollback_fn = snapshot_rollback_fn
         self._max_429_retries = max(0, max_429_retries)
+        self._max_transient_retries = max(0, max_transient_retries)
+        self._max_consecutive_wave_failures = max(1, max_consecutive_wave_failures)
+        self._max_consecutive_eval_rejections = max(1, max_consecutive_eval_rejections)
         self._base_retry_delay_seconds = max(0.0, base_retry_delay_seconds)
         self._steering_queues: dict[str, asyncio.Queue[str]] = {}
 
@@ -183,12 +331,19 @@ class MissionRunner:
         queue: asyncio.Queue[str],
     ) -> WaveExecutionOutcome:
         outcome = await self._wave_executor(mission, prompt_ctx, queue)
-        attempt = 0
-        while outcome.transient_rate_limited and attempt < self._max_429_retries:
-            delay = self._base_retry_delay_seconds * (2**attempt)
+        attempt_429 = 0
+        attempt_net = 0
+        while (outcome.transient_rate_limited and attempt_429 < self._max_429_retries) or (
+            outcome.transient_network_error and attempt_net < self._max_transient_retries
+        ):
+            retry_idx = attempt_429 if outcome.transient_rate_limited else attempt_net
+            delay = self._base_retry_delay_seconds * (2**retry_idx)
             if delay > 0.0:
                 await asyncio.sleep(delay)
-            attempt += 1
+            if outcome.transient_rate_limited:
+                attempt_429 += 1
+            else:
+                attempt_net += 1
             outcome = await self._wave_executor(mission, prompt_ctx, queue)
         return outcome
 
@@ -206,6 +361,13 @@ class MissionRunner:
                 f"{b.max_no_improvement_waves} gelombang tanpa peningkatan)."
             )
         return None
+
+    async def _rollback_if_needed(self, mission: MissionRecord, snap_id: str | None) -> None:
+        if snap_id and self._snapshot_rollback_fn is not None:
+            try:
+                await self._snapshot_rollback_fn(mission, snap_id)
+            except Exception as exc:
+                logger.warning("Snapshot rollback failed for %s (%s): %s", mission.mission_id, snap_id, exc)
 
     async def run_mission(self, mission_id: str) -> MissionRecord:
         """Execute bounded mission waves until completion, approval, decision gate, or halt."""
@@ -225,6 +387,10 @@ class MissionRunner:
         queue: asyncio.Queue[str] = asyncio.Queue()
         self._steering_queues[mission_id] = queue
         run_t0 = time.monotonic()
+        consecutive_failures = 0
+        consecutive_eval_rejections = 0
+        last_passed_contracts = 0
+        last_eval_feedback: str | None = None
 
         try:
             while True:
@@ -241,8 +407,11 @@ class MissionRunner:
                 elapsed_hours = (time.monotonic() - run_t0) / 3600.0
                 reason = self._budget_exhausted_reason(mission, elapsed_hours)
                 if reason is not None:
-                    pareto = await self._store.list_pareto_frontier(mission_id, limit=5)
-                    summary = f"{reason}\n{_format_pareto_summary(pareto)}"
+                    if mission.archetype in _TRADING_ARCHETYPES:
+                        pareto = await self._store.list_pareto_frontier(mission_id, limit=5)
+                        summary = f"{reason}\n{_format_pareto_summary(pareto)}"
+                    else:
+                        summary = reason
                     paused = await self._store.update_mission_state(
                         mission_id,
                         status=MissionStatus.AWAITING_OPERATOR_DECISION,
@@ -253,41 +422,52 @@ class MissionRunner:
                     return final_rec
 
                 next_wave = mission.current_wave + 1
-                pareto = await self._store.list_pareto_frontier(mission_id, limit=5)
-                recent_trials = await self._store.list_experiments(mission_id, limit=10)
+                pareto = (
+                    await self._store.list_pareto_frontier(mission_id, limit=5)
+                    if mission.archetype in _TRADING_ARCHETYPES
+                    else []
+                )
+                recent_trials = (
+                    await self._store.list_experiments(mission_id, limit=10)
+                    if mission.archetype in _TRADING_ARCHETYPES
+                    else []
+                )
+                recent_waves = await self._store.list_waves(mission_id, limit=5)
                 steering_events = await self._store.pop_pending_steering_events(mission_id)
-                prompt_ctx = build_hydrated_wave_context(mission, pareto, recent_trials, steering_events)
+                prompt_ctx = build_hydrated_wave_context(
+                    mission,
+                    pareto,
+                    recent_trials,
+                    steering_events,
+                    recent_waves=recent_waves,
+                    evaluation_feedback=last_eval_feedback,
+                )
+
+                snap_id: str | None = None
+                if self._snapshot_capture_fn is not None:
+                    try:
+                        snap_id = await self._snapshot_capture_fn(mission)
+                    except Exception as snap_err:
+                        logger.debug("Snapshot capture skipped for %s: %s", mission_id, snap_err)
 
                 wave_started_at = _iso_now()
                 wave_t0 = time.monotonic()
+                wave_timed_out = False
                 try:
                     async with asyncio.timeout(mission.budget.wave_timeout_seconds):
                         outcome = await self._execute_wave_with_retry(mission, prompt_ctx, queue)
                 except asyncio.CancelledError:
                     raise
                 except TimeoutError:
-                    elapsed_s = time.monotonic() - wave_t0
-                    await self._store.record_wave(
-                        MissionWaveRecord(
-                            mission_id=mission_id,
-                            wave_number=next_wave,
-                            status="TIMED_OUT",
-                            summary=f"Gelombang {next_wave} melewati batas waktu.",
-                            best_score_after=mission.best_score,
-                            elapsed_seconds=elapsed_s,
-                            started_at=wave_started_at,
-                        )
+                    wave_timed_out = True
+                    outcome = WaveExecutionOutcome(
+                        summary=f"Gelombang {next_wave} melewati batas waktu.",
+                        transient_network_error=True,
+                        failed=True,
                     )
-                    await self._store.update_mission_state(
-                        mission_id,
-                        current_wave=next_wave,
-                        no_improvement_waves=mission.no_improvement_waves + 1,
-                        summary_text=f"Gelombang {next_wave} timed out; lanjut ke gelombang berikutnya.",
-                    )
-                    continue
                 except Exception as exc:
                     outcome = WaveExecutionOutcome(
-                        summary=f"Gelombang {next_wave} gagal: {exc}",
+                        summary=f"Gelombang {next_wave} gagal: {str(exc)[-500:]}",
                         failed=True,
                     )
 
@@ -295,31 +475,148 @@ class MissionRunner:
                     return await self._halt_by_estop(mission)
 
                 elapsed_s = time.monotonic() - wave_t0
-                improved = (not outcome.failed) and (outcome.best_score > mission.best_score)
-                new_best = max(mission.best_score, outcome.best_score) if not outcome.failed else mission.best_score
+                eff_snap_id = outcome.snapshot_id or snap_id
+
+                if wave_timed_out or outcome.failed:
+                    await self._rollback_if_needed(mission, eff_snap_id)
+                    if wave_timed_out or outcome.transient_network_error:
+                        consecutive_failures += 1
+                        circuit_tripped = consecutive_failures >= self._max_consecutive_wave_failures
+                    else:
+                        consecutive_failures += 1
+                        circuit_tripped = True
+
+                    await self._store.record_wave(
+                        MissionWaveRecord(
+                            mission_id=mission_id,
+                            wave_number=next_wave,
+                            status="TIMED_OUT" if wave_timed_out else "FAILED",
+                            summary=outcome.summary,
+                            best_score_after=mission.best_score,
+                            trials_added=outcome.trials_added,
+                            paid_cost_usd=outcome.paid_cost_usd,
+                            free_tier_tokens=outcome.free_tier_tokens,
+                            elapsed_seconds=elapsed_s,
+                            started_at=wave_started_at,
+                            snapshot_id=eff_snap_id,
+                        )
+                    )
+                    if not circuit_tripped:
+                        await self._store.update_mission_state(
+                            mission_id,
+                            current_wave=next_wave,
+                            no_improvement_waves=mission.no_improvement_waves + 1,
+                            paid_cost_usd_delta=outcome.paid_cost_usd,
+                            free_tier_tokens_delta=outcome.free_tier_tokens,
+                            summary_text=f"{outcome.summary}; lanjut ke gelombang berikutnya.",
+                        )
+                        continue
+
+                    failed_rec = await self._store.update_mission_state(
+                        mission_id,
+                        status=MissionStatus.FAILED,
+                        current_wave=next_wave,
+                        no_improvement_waves=mission.no_improvement_waves + 1,
+                        paid_cost_usd_delta=outcome.paid_cost_usd,
+                        free_tier_tokens_delta=outcome.free_tier_tokens,
+                        summary_text=outcome.summary,
+                        last_error=outcome.summary[-500:],
+                    )
+                    final_rec = failed_rec if failed_rec is not None else mission
+                    await self._notify(final_rec, "failed", outcome.summary, outcome.deliverable_paths)
+                    return final_rec
+
+                consecutive_failures = 0
+                eval_dict: dict[str, Any] = {}
+                effective_completed = outcome.completed
+                effective_summary = outcome.summary
+                eval_score_delta = False
+
+                if (
+                    outcome.completed
+                    and self._evaluator is not None
+                    and self._evaluator.should_enforce(mission, outcome.deliverable_paths)
+                ):
+                    diff_summary = ""
+                    if eff_snap_id and self._snapshot_diff_fn is not None:
+                        try:
+                            diff_summary = await self._snapshot_diff_fn(mission, eff_snap_id)
+                        except Exception as diff_err:
+                            logger.debug("Snapshot diff failed for %s: %s", mission_id, diff_err)
+
+                    verdict = await self._evaluator.evaluate_mission(
+                        mission,
+                        generator_summary=outcome.summary,
+                        deliverable_paths=outcome.deliverable_paths,
+                        completed_checks=outcome.completed_checks,
+                        verified_sources_count=outcome.verified_sources_count,
+                        diff_summary=diff_summary,
+                        recent_waves=recent_waves,
+                    )
+                    eval_dict = verdict.to_dict()
+                    if len(verdict.passed_items) > last_passed_contracts:
+                        last_passed_contracts = len(verdict.passed_items)
+                        eval_score_delta = True
+
+                    if verdict.passed:
+                        consecutive_eval_rejections = 0
+                        last_eval_feedback = None
+                    else:
+                        consecutive_eval_rejections += 1
+                        effective_completed = False
+                        last_eval_feedback = verdict.remediation_brief or verdict.evaluator_mode
+                        effective_summary = f"[Evaluator REJECTED #{consecutive_eval_rejections}] {last_eval_feedback}"
+
+                is_trading = mission.archetype in _TRADING_ARCHETYPES
+                if is_trading:
+                    improved = outcome.best_score > mission.best_score
+                else:
+                    new_delivs = set(outcome.deliverable_paths) - set(mission.deliverable_paths)
+                    has_checks = any(str(v).strip() for v in outcome.completed_checks.values())
+                    improved = (
+                        outcome.best_score > mission.best_score or eval_score_delta or bool(new_delivs) or has_checks
+                    )
+
+                new_best = max(mission.best_score, outcome.best_score)
                 new_no_imp = 0 if improved else mission.no_improvement_waves + 1
 
                 await self._store.record_wave(
                     MissionWaveRecord(
                         mission_id=mission_id,
                         wave_number=next_wave,
-                        status="FAILED" if outcome.failed else "COMPLETED",
-                        summary=outcome.summary,
+                        status="EVAL_REJECTED" if (outcome.completed and not effective_completed) else "COMPLETED",
+                        summary=effective_summary,
                         best_score_after=new_best,
                         trials_added=outcome.trials_added,
                         paid_cost_usd=outcome.paid_cost_usd,
                         free_tier_tokens=outcome.free_tier_tokens,
                         elapsed_seconds=elapsed_s,
                         started_at=wave_started_at,
+                        evaluation_json=eval_dict,
+                        snapshot_id=eff_snap_id,
                     )
                 )
 
-                if outcome.failed:
-                    target_status = MissionStatus.FAILED
-                elif outcome.completed and outcome.approval_record is not None:
+                if not effective_completed and consecutive_eval_rejections >= self._max_consecutive_eval_rejections:
+                    paused = await self._store.update_mission_state(
+                        mission_id,
+                        status=MissionStatus.AWAITING_OPERATOR_DECISION,
+                        current_wave=next_wave,
+                        no_improvement_waves=new_no_imp,
+                        best_score=new_best,
+                        paid_cost_usd_delta=outcome.paid_cost_usd,
+                        free_tier_tokens_delta=outcome.free_tier_tokens,
+                        deliverable_paths=outcome.deliverable_paths or None,
+                        summary_text=effective_summary,
+                    )
+                    final_rec = paused if paused is not None else mission
+                    await self._notify(final_rec, "decision", effective_summary, outcome.deliverable_paths)
+                    return final_rec
+
+                if effective_completed and outcome.approval_record is not None:
                     await self._store.create_approval(outcome.approval_record)
                     target_status = MissionStatus.AWAITING_APPROVAL
-                elif outcome.completed:
+                elif effective_completed:
                     target_status = MissionStatus.COMPLETED
                 else:
                     target_status = MissionStatus.RUNNING
@@ -334,19 +631,16 @@ class MissionRunner:
                     free_tier_tokens_delta=outcome.free_tier_tokens,
                     winning_profile_id=outcome.winning_profile_id,
                     deliverable_paths=outcome.deliverable_paths or None,
-                    summary_text=outcome.summary,
+                    summary_text=effective_summary,
                 )
                 mission = updated if updated is not None else mission
 
-                if target_status == MissionStatus.FAILED:
-                    await self._notify(mission, "failed", outcome.summary, outcome.deliverable_paths)
-                    return mission
                 if target_status == MissionStatus.AWAITING_APPROVAL:
-                    await self._notify(mission, "approval", outcome.summary, outcome.deliverable_paths)
+                    await self._notify(mission, "approval", effective_summary, outcome.deliverable_paths)
                     return mission
                 if target_status == MissionStatus.COMPLETED:
-                    await self._notify(mission, "completed", outcome.summary, outcome.deliverable_paths)
+                    await self._notify(mission, "completed", effective_summary, outcome.deliverable_paths)
                     return mission
-                await self._notify(mission, "progress", outcome.summary)
+                await self._notify(mission, "progress", effective_summary)
         finally:
             self._steering_queues.pop(mission_id, None)

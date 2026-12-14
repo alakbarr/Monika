@@ -7192,6 +7192,14 @@
 #### `__init__.py`
 - **Path**: [`src/monika/application/agent/harness/__init__.py`](src/monika/application/agent/harness/__init__.py)
 
+#### `_compaction_state_restoration.py` - *Safety-net spill persistence and Post-Compaction State Restoration helpers.*
+- **Path**: [`src/monika/application/agent/harness/_compaction_state_restoration.py`](src/monika/application/agent/harness/_compaction_state_restoration.py)
+- **Top-Level Functions**:
+  - `save_spill_safety_net(session_id: str, tool_name: str, content: str) -> str`: Persist oversized unspilled tool output via SandboxAndStoragePort before pruning.
+  - `build_post_compaction_restoration_message(harness: Any, guard_context: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]`: Build structured `<post_compaction_state_restoration>` block when live execution state exists.
+  - `resolve_ssot_compaction_engine(settings: Any, domain_profile: Optional[str]) -> Any`: Resolve canonical ContextCompactionEngine through AgentRuntimeOpsPort.
+  - `async proactively_compact_surface(harness: Any, ctx: Any, system_prompt: Any) -> List[Dict[str, Any]]`: Proactively compact SessionSurface before overflow, emit telemetry, and restore working state.
+
 #### `_grounding_anchors.py` - *Symbol extraction, wrapper-stripping, and trusted outbound-anchor helpers*
 - **Path**: [`src/monika/application/agent/harness/_grounding_anchors.py`](src/monika/application/agent/harness/_grounding_anchors.py)
 - **Top-Level Functions**:
@@ -7221,6 +7229,16 @@
   - `is_security_denial_outcome(error_code: Optional[str], content: str) -> bool`: Return True strictly for security/RBAC/policy violations rather than routine debugging errors.
   - `format_unknown_tool_error(tool_name: str, registered_names: Iterable[str]) -> Dict[str, Any]`: Build actionable UnknownToolError payload with top-3 fuzzy suggestions.
   - `classify_tool_error(tool_name: str, error_msg: str) -> Tuple[ToolErrorClass, str, str]`: Classify runtime tool errors into one of 10 deterministic remediation classes.
+
+#### `_session_surface_wal.py` - *Durable JSONL WAL serialization, secret redaction, and crash recovery helpers for SessionSurface.*
+- **Path**: [`src/monika/application/agent/harness/_session_surface_wal.py`](src/monika/application/agent/harness/_session_surface_wal.py)
+- **Classes**:
+  - `class SessionEvent(BaseModel)`: Durable crash-safe JSONL record for SessionSurface.
+  - `class CrashRepairAction`: Deterministic startup repair outcome for an interrupted session.
+- **Top-Level Functions**:
+  - `load_valid_events_tolerant(path: Path) -> tuple[list[SessionEvent], int]`: Load JSONL SessionEvents from disk, skipping corrupt/truncated crash-tail lines safely.
+  - `read_session_events_since(session_id: str, since_seq: int, start_byte_offset: int, ...) -> list[SessionEvent]`: Read persisted SessionEvent rows from JSONL starting at byte_offset and filtering seq > since_seq.
+  - `recover_session(last_marker: str | None, tool_capability: str, session_id: str, ...) -> CrashRepairAction`: Apply the Phase 1 crash-repair decision table deterministically.
 
 #### `_task_completion_verifier.py` - *ThinkingTimeoutGuidance live hook & deterministic post-action completion verifier.*
 - **Path**: [`src/monika/application/agent/harness/_task_completion_verifier.py`](src/monika/application/agent/harness/_task_completion_verifier.py)
@@ -7997,19 +8015,20 @@
   - `verify_strategy_8_point_proof(profile_id: str, verified_run_id: str, mission_id: str | None, ...) -> VerificationResult`: Evaluate all 8 institutional statistical proof gates and sign certification on pass.
   - `verify_deliverable_mission(deliverable_paths: Sequence[str | Path], criteria: MissionAcceptanceCriteria) -> VerificationResult`: Verify deep-research deliverables for existence, extensions, placeholders, sections, and sources.
   - `verify_general_checklist_mission(completed_checks: Mapping[str, str], criteria: MissionAcceptanceCriteria) -> VerificationResult`: Verify that every required checklist item has non-empty evidence.
+  - `verify_coding_or_contract_mission(deliverable_paths: Sequence[str | Path], criteria: MissionAcceptanceCriteria) -> VerificationResult`: Deterministic acceptance verifier for coding/engineering and structured contract missions.
 
-#### `mission_runner.py` - *Multi-wave autonomous mission runner with bounded hydration, E-Stop, budget governor, and steering.*
+#### `mission_runner.py` - *Multi-wave autonomous mission runner with bounded hydration, E-Stop, budget governor, and Dual-Gate Evaluator.*
 - **Path**: [`src/monika/application/agent/missions/mission_runner.py`](src/monika/application/agent/missions/mission_runner.py)
 - **Classes**:
   - `class WaveExecutionOutcome`: Result returned by a single bounded wave execution.
-  - `class MissionCapabilityPack`: Focused tool allowlist per mission archetype to prevent context bloat.
-    - `tools_for(archetype: MissionArchetype) -> tuple[str, ...]` - *Return the focused tool allowlist for the given mission archetype.*
-  - `class MissionRunner`: Async multi-wave mission runner with budget governor, E-Stop, and steering.
+  - `class MissionCapabilityPack`: Single canonical SSoT tool allowlist per mission archetype validated against UnifiedToolRegistry.
+    - `tools_for(archetype: MissionArchetype) -> tuple[str, ...]` - *Return the focused canonical tool allowlist for the given mission archetype.*
+  - `class MissionRunner`: Async multi-wave mission runner with budget governor, E-Stop, steering, and Dual-Gate Evaluator.
     - `__init__() -> None`
     - `async push_steering(mission_id: str, instruction: str) -> int` - *Persist a steering directive and enqueue it for an active wave if running.*
     - `async run_mission(mission_id: str) -> MissionRecord` - *Execute bounded mission waves until completion, approval, decision gate, or halt.*
 - **Top-Level Functions**:
-  - `build_hydrated_wave_context(mission: MissionRecord, pareto: Sequence[ExperimentTrialRecord], recent_trials: Sequence[ExperimentTrialRecord], ...) -> str`: Build a bounded (< 4000 char) wave prompt context from durable mission state.
+  - `build_hydrated_wave_context(mission: MissionRecord, pareto: Sequence[ExperimentTrialRecord], recent_trials: Sequence[ExperimentTrialRecord], ...) -> str`: Build a bounded (< 16000 char) archetype-aware wave prompt context preserving error tails.
 
 #### `mission_service.py` - *Autonomous mission lifecycle service, deduplication, concurrency cap, and recovery.*
 - **Path**: [`src/monika/application/agent/missions/mission_service.py`](src/monika/application/agent/missions/mission_service.py)
