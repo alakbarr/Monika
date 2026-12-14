@@ -22,6 +22,7 @@ from monika.application.analysis.tools.tools_definitions import (
 )
 from monika.domain.ports.runtime_ports import PromptCapacityTier
 
+from monika.application.agent.chat._interactive_prompt_blocks import apply_free_tier_session_tag
 from monika.application.agent.chat.base import _ChatAgentBase, _get_chat_runtime, _get_chat_store, logger
 
 
@@ -182,6 +183,18 @@ class ExecutionTiersComponent(_ChatAgentBase):
             client=client,
         )
 
+    def _apply_free_tier_session_tag(self, *, client: Any, tool_executor: Any, message_payload: Any) -> Any:
+        """Delegate zero-ROI free-tier session tagging cleanly without breaking static prompt prefix."""
+        sess_scope = str(
+            getattr(tool_executor, "session_id", None) or getattr(self, "_active_session_id", None) or ""
+        ).strip()
+        return apply_free_tier_session_tag(
+            session_id=sess_scope,
+            model_name=self._safe_client_str(client, "model_name", "model", "primary"),
+            settings=getattr(self, "settings", None),
+            message_payload=message_payload,
+        )
+
     async def _execute_tier_via_harness(
         self,
         *,
@@ -280,25 +293,15 @@ class ExecutionTiersComponent(_ChatAgentBase):
             task_role=task_role,
             guard_context=guard_context,
         )
-        eff_system_prompt = system_prompt
-        sess_scope = str(
-            getattr(tool_executor, "session_id", None) or getattr(self, "_active_session_id", None) or ""
-        ).strip()
-        client_model = self._safe_client_str(client, "model_name", "model", "primary")
-        if sess_scope and client_model:
-            from monika.core.llm.cache_breakpoint_manager import CacheBreakpointManager
-
-            if CacheBreakpointManager._is_free_tier_catalog_model(
-                settings=getattr(self, "settings", None),
-                model_name=client_model,
-            ):
-                scope_tag = f"[Session:{sess_scope}]"
-                if isinstance(eff_system_prompt, str) and not eff_system_prompt.startswith("[Session:"):
-                    eff_system_prompt = f"{scope_tag}\n{eff_system_prompt}"
+        eff_message_payload = self._apply_free_tier_session_tag(
+            client=client,
+            tool_executor=tool_executor,
+            message_payload=message_payload,
+        )
 
         messages: List[Dict[str, Any]] = [
             *(history or []),
-            {"role": "user", "content": message_payload},
+            {"role": "user", "content": eff_message_payload},
         ]
         from monika.application.agent.harness.dynamic_tool_loader import DynamicToolLoader
 
@@ -309,7 +312,7 @@ class ExecutionTiersComponent(_ChatAgentBase):
         )
         result = await loop.run_loop(
             session=session,
-            system_prompt=eff_system_prompt,
+            system_prompt=system_prompt,
             messages=messages,
             tools=run_tools,
             stage_name=stage_name,
@@ -599,6 +602,8 @@ class ExecutionTiersComponent(_ChatAgentBase):
                             "allow_broker_write": False,
                             "domain_profile": normalized_domain,
                             "task_role": task_role or "",
+                            "is_plan_mode": bool(task_role == "plan_architect"),
+                            "plan_mode": bool(task_role == "plan_architect"),
                             "interactive_chat": True,
                             "original_user_query": clean_original_q,
                             "hitl_interceptor_active": bool(getattr(tool_executor, "_monika_hitl_instrumented", False)),
@@ -608,19 +613,32 @@ class ExecutionTiersComponent(_ChatAgentBase):
                                 else False
                             ),
                             "is_admin": bool(getattr(self, "is_admin", False)),
+                            "user_id": str(getattr(self, "user_id", "") or ""),
                         },
                     )
                     setattr(loop, "_prefer_native_stream", not bool(selected_tools))
+                    eff_stream_user = self._apply_free_tier_session_tag(
+                        client=client,
+                        tool_executor=tool_executor,
+                        message_payload=prepared_user,
+                    )
                     messages: List[Dict[str, Any]] = [
                         *(history or []),
-                        {"role": "user", "content": prepared_user},
+                        {"role": "user", "content": eff_stream_user},
                     ]
+                    from monika.application.agent.harness.dynamic_tool_loader import DynamicToolLoader
+
+                    stream_tools = DynamicToolLoader.ensure_deferred_dispatch_tool_if_caching(
+                        selected_tools,
+                        client,
+                        getattr(self, "settings", None),
+                    )
                     effective_session = session if session is not None else getattr(tool_executor, "session", None)
                     res = await loop.run_loop(
                         session=effective_session,
                         system_prompt=prepared_sys,
                         messages=messages,
-                        tools=selected_tools,
+                        tools=stream_tools,
                         max_turns=eff_max_turns,
                         stage_name="tier_stream",
                         on_text_delta=_push_delta,

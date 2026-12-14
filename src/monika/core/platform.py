@@ -347,6 +347,40 @@ def normalize_shell_command_for_platform(command: str) -> str:
         pattern = m_pipe_grep.group(2)
         return f"({prefix}) | Select-String -Pattern {pattern}"
 
+    # Pattern 9: Split POSIX `&&` command chaining outside quotes for PowerShell 5.1
+    if "&&" in cmd:
+        segments: list[str] = []
+        buf: list[str] = []
+        quote: str | None = None
+        i = 0
+        while i < len(cmd):
+            ch = cmd[i]
+            if ch in ("'", '"') and (i == 0 or cmd[i - 1] != "`"):
+                quote = None if quote == ch else (ch if quote is None else quote)
+                buf.append(ch)
+                i += 1
+            elif quote is None and cmd[i : i + 2] == "&&":
+                seg = "".join(buf).strip()
+                if seg:
+                    segments.append(_prefix_ps_call_operator_if_quoted(seg))
+                buf = []
+                i += 2
+            else:
+                buf.append(ch)
+                i += 1
+        tail = "".join(buf).strip()
+        if tail:
+            segments.append(_prefix_ps_call_operator_if_quoted(tail))
+        if len(segments) > 1:
+            return "; if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; ".join(segments)
+
+    return _prefix_ps_call_operator_if_quoted(cmd)
+
+
+def _prefix_ps_call_operator_if_quoted(cmd: str) -> str:
+    """Prefix leading quoted executable with PowerShell `& ` operator when invoked with arguments."""
+    if re.match(r"""^(?:"[^"\r\n]+"|'[^'\r\n]+')\s+\S""", cmd):
+        return f"& {cmd}"
     return cmd
 
 

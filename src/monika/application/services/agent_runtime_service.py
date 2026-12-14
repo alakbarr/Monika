@@ -61,11 +61,13 @@ class AgentRuntimeFacade:
     @staticmethod
     def create_acp_default_loop(settings: Optional[Dict[str, Any]] = None) -> UnifiedAgentLoop:
         from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
+        from monika.core.config.role_profiles import get_role_capability_profile
 
         loaded_settings = dict(settings) if isinstance(settings, dict) else load_settings()
         return UnifiedAgentLoop(
             llm_client=None,
             settings=loaded_settings,
+            max_tool_turns=get_role_capability_profile("coding_agent").max_turns,
             domain_profile="coding",
             task_role="coding_agent",
             guard_context={"allow_broker_write": False, "domain_profile": "coding"},
@@ -103,11 +105,15 @@ class AgentRuntimeFacade:
         )
 
         if isinstance(unified_loop, UnifiedAgentLoop):
+            from monika.core.config.role_profiles import get_role_capability_profile
+
+            role_max_turns = int(get_role_capability_profile(acp_role).max_turns)
+            base_turns = int(getattr(unified_loop, "max_tool_turns", role_max_turns) or role_max_turns)
             run_target = UnifiedAgentLoop(
                 llm_client=llm_client,
                 tool_executor=session_executor,
                 fallback_client=getattr(unified_loop, "fallback_client", None),
-                max_tool_turns=int(getattr(unified_loop, "max_tool_turns", 5) or 5),
+                max_tool_turns=max(base_turns, role_max_turns),
                 max_steps_per_turn=int(getattr(unified_loop, "max_steps_per_turn", 12) or 12),
                 per_turn_timeout_seconds=getattr(unified_loop, "per_turn_timeout_seconds", None),
                 settings=eff_settings,
@@ -137,13 +143,19 @@ class AgentRuntimeFacade:
             include_workspace_instructions=True,
             workspace_cwd=Path(workspace_cwd),
         )
-        acp_tools = list(
-            ChatToolRouter(list(OPERATOR_INTERACTIVE_TOOLS)).route_tools_for_query(
-                prompt,
-                domain="coding",
-                model_name=model_str or None,
-                provider_name=prov_str or None,
-            )
+        from monika.application.agent.harness.dynamic_tool_loader import DynamicToolLoader
+
+        acp_tools = DynamicToolLoader.ensure_deferred_dispatch_tool_if_caching(
+            list(
+                ChatToolRouter(list(OPERATOR_INTERACTIVE_TOOLS)).route_tools_for_query(
+                    prompt,
+                    domain="coding",
+                    model_name=model_str or None,
+                    provider_name=prov_str or None,
+                )
+            ),
+            llm_client,
+            eff_settings,
         )
         messages_payload = compiled.apply_to_messages(prior_history, task_text=prompt)
         run_kwargs: Dict[str, Any] = {
@@ -272,6 +284,9 @@ class AgentRuntimeFacade:
             include_skills_index=True,
             include_workspace_instructions=True,
         )
+        from monika.application.agent.harness.dynamic_tool_loader import DynamicToolLoader
+
+        routed_tools = DynamicToolLoader.ensure_deferred_dispatch_tool_if_caching(routed_tools, client, settings)
         messages_payload = compiled.apply_to_messages(conversation_msgs[:-1], task_text=user_text)
 
         async with order_store.open_transaction() as raw_session:

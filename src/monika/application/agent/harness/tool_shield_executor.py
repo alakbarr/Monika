@@ -26,7 +26,7 @@ from monika.application.agent.harness.tool_scheduler import (
     extract_media_blocks_from_tool_result,
 )
 from monika.application.agent.harness.turn_failure_diagnostics import TurnFailureDiagnosticBuilder
-from monika.application.agent.harness.turn_tool_pipeline import record_observed_state_side_effect
+from monika.application.agent.harness.turn_tool_guards import record_observed_state_side_effect
 from monika.application.analysis.tools.tool_guardrails import ReadBeforeMutateGuard
 from monika.core.security.tool_classification import FILE_WRITE_TOOLS, is_broker_write_tool, is_tool_error_payload
 
@@ -137,6 +137,17 @@ class ToolShieldExecutor:
         """Execute tool call under asyncio.shield when broker-mutating, returning structured outcome."""
         is_protected = is_broker_write_tool(tool_name)
         active_exec = loop_executor if loop_executor is not None else harness.tool_executor
+        if (
+            active_exec is not None
+            and tool_name in ("enter_plan_mode", "exit_plan_mode")
+            and getattr(active_exec, "plan_mode_guard", None) is None
+        ):
+            plan_guard = getattr(getattr(harness, "guardrail_controller", None), "plan_mode", None)
+            if plan_guard is not None:
+                try:
+                    setattr(active_exec, "plan_mode_guard", plan_guard)
+                except Exception:
+                    logger.debug("Unable to bind plan_mode_guard on executor %s", type(active_exec).__name__)
 
         async def _run() -> Any:
             if active_exec is not None:
@@ -249,11 +260,15 @@ class ToolShieldExecutor:
                 turn_state.stop_gate_context.has_unverified_file_edits = True
 
         if is_substantive_verification_command(call.name, call_args):
-            rc_ok = not isinstance(res_obj, dict) or (
-                res_obj.get("returncode", 0) == 0
-                and res_obj.get("exit_code", 0) == 0
-                and res_obj.get("passed", True) is not False
-                and str(res_obj.get("status") or "").lower() not in ("failed", "error", "blocked")
+            rc_ok = not outcome.is_error and (
+                not isinstance(res_obj, dict)
+                or (
+                    res_obj.get("returncode", 0) == 0
+                    and res_obj.get("exit_code", 0) == 0
+                    and res_obj.get("passed", True) is not False
+                    and res_obj.get("success", True) is not False
+                    and str(res_obj.get("status") or "").lower() not in ("failed", "error", "blocked")
+                )
             )
             if rc_ok:
                 turn_state.stop_gate_context.verification_commands_run.append(call.name)

@@ -49,12 +49,23 @@ class KanbanBoardInput(BaseModel):
     notes: Optional[str] = Field(default=None, description="Detailed description, checklist, or findings.")
 
 
-def _load_board() -> Dict[str, List[Dict[str, Any]]]:
+def _resolve_kanban_file(context: Optional[Any] = None) -> Path:
+    """Resolve session-scoped Kanban JSON file while preserving default path."""
+    from monika.application.analysis.tools.session_scope import resolve_tool_session_id
+
+    sid = resolve_tool_session_id(context=context)
+    if not sid or sid == "default":
+        return _KANBAN_FILE
+    return _KANBAN_DIR / f"kanban_board_{sid}.json"
+
+
+def _load_board(board_file: Optional[Path] = None) -> Dict[str, List[Dict[str, Any]]]:
     """Load kanban board data from disk."""
-    if not _KANBAN_FILE.exists():
+    target = board_file or _KANBAN_FILE
+    if not target.exists():
         return {col: [] for col in VALID_COLUMNS}
     try:
-        data = json.loads(_KANBAN_FILE.read_text(encoding="utf-8"))
+        data = json.loads(target.read_text(encoding="utf-8"))
         for col in VALID_COLUMNS:
             if col not in data:
                 data[col] = []
@@ -64,12 +75,13 @@ def _load_board() -> Dict[str, List[Dict[str, Any]]]:
         return {col: [] for col in VALID_COLUMNS}
 
 
-def _save_board(data: Dict[str, List[Dict[str, Any]]]) -> None:
+def _save_board(data: Dict[str, List[Dict[str, Any]]], board_file: Optional[Path] = None) -> None:
     """Save kanban board data to disk atomically."""
-    _KANBAN_DIR.mkdir(parents=True, exist_ok=True)
-    tmp_path = _KANBAN_FILE.with_suffix(".tmp")
+    target = board_file or _KANBAN_FILE
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.with_suffix(".tmp")
     tmp_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    tmp_path.replace(_KANBAN_FILE)
+    tmp_path.replace(target)
 
 
 @unified_tool_registry.register(
@@ -83,7 +95,8 @@ async def handle_manage_kanban_board(
 ) -> str:
     """Execute Kanban board state manipulation."""
     action = params.action.lower().strip()
-    board = _load_board()
+    board_file = _resolve_kanban_file(context)
+    board = _load_board(board_file)
 
     if action == "list":
         lines = ["# Kanban Board Status\n"]
@@ -115,7 +128,7 @@ async def handle_manage_kanban_board(
             "created_at": time.time(),
         }
         board[target_col].append(task)
-        _save_board(board)
+        _save_board(board, board_file)
         return f"Task '{task_id}' successfully added to column '{target_col}': {params.title}"
 
     elif action == "move":
@@ -142,7 +155,7 @@ async def handle_manage_kanban_board(
             target_task["notes"] = f"{target_task.get('notes', '')}\n[Update]: {params.notes}".strip()
 
         board[target_col].append(target_task)
-        _save_board(board)
+        _save_board(board, board_file)
         return f"Task '{params.task_id}' ('{target_task['title']}') moved to '{target_col}'."
 
     elif action == "delete":
@@ -162,7 +175,7 @@ async def handle_manage_kanban_board(
         if not deleted:
             return f"Error: Task with ID '{params.task_id}' not found."
 
-        _save_board(board)
+        _save_board(board, board_file)
         return f"Task '{params.task_id}' deleted from kanban board."
 
     return f"Error: Unknown action '{action}'. Supported: 'list', 'add', 'move', 'delete'."

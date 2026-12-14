@@ -259,6 +259,14 @@ class IsolatedSubagentRunner:
             depth=current_depth + 1,
         )
 
+        from monika.application.agent.harness.dynamic_tool_loader import DynamicToolLoader
+
+        prepared_isolated_tools = DynamicToolLoader.ensure_deferred_dispatch_tool_if_caching(
+            list(isolated_tools),
+            llm_client,
+            self.settings,
+        )
+
         async def _run_child_with_slot() -> Dict[str, Any]:
             async with self.coordinator.llm_slot():
                 raw_result = await asyncio.wait_for(
@@ -266,7 +274,7 @@ class IsolatedSubagentRunner:
                         session=session,
                         system_prompt=system_prompt,
                         messages=active_messages,
-                        tools=isolated_tools,
+                        tools=prepared_isolated_tools,
                         stage_name=f"{stage_name}_{role_name}",
                         guard_context=merged_guard_context,
                         **kwargs,

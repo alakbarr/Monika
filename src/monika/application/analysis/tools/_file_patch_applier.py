@@ -148,11 +148,8 @@ def engine_read_file(
         return False, f"File not found: '{path}'"
 
     try:
-        with open(norm_path, "r", encoding="utf-8", errors="replace") as f:
+        with open(norm_path, "r", encoding="utf-8", errors="replace", newline="") as f:
             lines = f.readlines()
-
-        engine.guard.record_read(norm_path)
-        _fpe.record_file_observation(norm_path)
 
         start = max(0, offset - 1)
         end = min(len(lines), start + limit)
@@ -172,6 +169,10 @@ def engine_read_file(
             parts.append(formatted)
             total_len += len(formatted)
             last_included_line = i + 1
+
+        if not truncated:
+            engine.guard.record_read(norm_path)
+        _fpe.record_file_observation(norm_path, truncated=truncated)
 
         if truncated:
             parts.append(
@@ -218,7 +219,7 @@ def engine_write_file(engine: Any, path: str, content: str, allow_overwrite: boo
         os.makedirs(os.path.dirname(norm_path), exist_ok=True)
 
         try:
-            with open(norm_path, "w", encoding="utf-8") as f:
+            with open(norm_path, "w", encoding="utf-8", newline="") as f:
                 f.write(content)
             engine.guard.record_read(norm_path)
             _fpe.record_file_observation(norm_path)
@@ -243,7 +244,7 @@ def engine_patch_file(
             return False, f"File not found: '{path}'"
 
         try:
-            with open(norm_path, "r", encoding="utf-8", errors="replace") as f:
+            with open(norm_path, "r", encoding="utf-8", errors="replace", newline="") as f:
                 original_content = f.read()
 
             match_span, stage = _fpe.FuzzyMatcher.find_match(original_content, old_string)
@@ -254,10 +255,13 @@ def engine_patch_file(
                 )
 
             start, end = match_span
+            eff_new = new_string
+            if "\r\n" in original_content and "\r\n" not in eff_new and "\n" in eff_new:
+                eff_new = eff_new.replace("\n", "\r\n")
             if replace_all:
-                patched_content = original_content.replace(old_string, new_string)
+                patched_content = original_content.replace(old_string, eff_new)
             else:
-                patched_content = original_content[:start] + new_string + original_content[end:]
+                patched_content = original_content[:start] + eff_new + original_content[end:]
 
             lint_err = _fpe.SyntaxLinter.lint_content(path, patched_content)
             if lint_err:
@@ -266,7 +270,7 @@ def engine_patch_file(
                     f"Patch resulted in syntax error (stage matched: {stage}). Aborting write:\n{lint_err}",
                 )
 
-            with open(norm_path, "w", encoding="utf-8") as f:
+            with open(norm_path, "w", encoding="utf-8", newline="") as f:
                 f.write(patched_content)
 
             engine.guard.record_read(norm_path)

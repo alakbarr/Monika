@@ -17,6 +17,9 @@ from pydantic import BaseModel, Field, model_validator
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
+from monika.core.security.log_redactor import redact_sensitive_text
+from monika.core.security.nt_guard import is_dangerous_nt_namespace
+from monika.core.security.terminal_guard import is_secret_credential_file
 from monika.domain.ports.tool_trade_intel_store_port import ToolTradeIntelStorePort
 
 logger = logging.getLogger("TradingAgent.Tools.SpillReader")
@@ -106,26 +109,110 @@ class RetrieveSpilledContextInput(BaseModel):
 
 
 def _spill_search_dirs() -> List[Path]:
-    from monika.core.paths import DATA_DIR
+    from monika.core.paths import DATA_DIR, get_data_dir
 
-    return [
-        DATA_DIR / "spill",
-        DATA_DIR / "cache" / "spillover",
-        DATA_DIR / "tool_spill",
-        DATA_DIR / "tool_results",
-        Path("data/spill"),
-        Path("data/cache/spillover"),
-        Path("data/tool_spill"),
-        Path("data/tool_results"),
+    data_root = get_data_dir()
+    dirs = [
+        data_root / "spill",
+        data_root / "cache" / "spillover",
+        data_root / "tool_spill",
+        data_root / "tool_results",
+        data_root / "compaction_spill",
     ]
+    if data_root != DATA_DIR:
+        dirs.extend(
+            [
+                DATA_DIR / "spill",
+                DATA_DIR / "cache" / "spillover",
+                DATA_DIR / "tool_spill",
+                DATA_DIR / "tool_results",
+                DATA_DIR / "compaction_spill",
+            ]
+        )
+    dirs.extend(
+        [
+            Path("data/spill"),
+            Path("data/cache/spillover"),
+            Path("data/tool_spill"),
+            Path("data/tool_results"),
+            Path("data/compaction_spill"),
+        ]
+    )
+    return dirs
+
+
+def _has_unsafe_path_syntax(raw_path: str) -> bool:
+    """Reject NT-namespace tricks, NTFS ADS streams, and credential filename aliases."""
+    if not raw_path or is_dangerous_nt_namespace(raw_path):
+        return True
+    no_drive = raw_path[2:] if len(raw_path) >= 2 and raw_path[1] == ":" and raw_path[0].isalpha() else raw_path
+    if ":" in no_drive:
+        return True
+    for seg in re.split(r"[\\/]+", no_drive):
+        cleaned = seg.rstrip(". ")
+        if cleaned and is_secret_credential_file(cleaned):
+            return True
+    return False
+
+
+_SPILL_TEMP_FILENAME_RE = re.compile(
+    r"^(?:spill_[a-zA-Z0-9_.\-]+|[a-z][a-z0-9_]*_[0-9a-f]{4,64})\.(?:json|txt)$",
+    re.IGNORECASE,
+)
+
+
+def _is_allowed_spill_file(p_obj: Path, *, executor: Optional[Any] = None) -> bool:
+    """Verify candidate path resolves strictly inside spill directories, active executor blobs, or hash-addressed temp spill artifacts."""
+    if _has_unsafe_path_syntax(str(p_obj)):
+        return False
+    try:
+        resolved = p_obj.resolve()
+    except OSError:
+        return False
+    if p_obj.is_symlink() or is_secret_credential_file(resolved.name.rstrip(". ")):
+        return False
+    for sdir in _spill_search_dirs():
+        try:
+            dir_res = sdir.resolve()
+            if resolved == dir_res or resolved.is_relative_to(dir_res):
+                return True
+        except OSError:
+            continue
+    import tempfile
+
+    try:
+        temp_root = Path(tempfile.gettempdir()).resolve()
+        if resolved.is_relative_to(temp_root) and _SPILL_TEMP_FILENAME_RE.match(resolved.name):
+            return True
+    except OSError as temp_err:
+        logger.debug(f"[SpillReader] Temp dir check skipped: {temp_err}")
+    list_fn = getattr(executor, "list_spilled_blobs", None) if executor is not None else None
+    if callable(list_fn):
+        raw_entries = list_fn()
+        if isinstance(raw_entries, (list, tuple, set)):
+            for entry in raw_entries:
+                if isinstance(entry, dict):
+                    cand = str(entry.get("file_path") or entry.get("blob_id") or "").strip()
+                    if cand:
+                        try:
+                            if resolved == Path(cand).resolve():
+                                return True
+                        except OSError, ValueError:
+                            continue
+    return False
 
 
 async def _load_spilled_content(
     clean_id: str,
     *,
     effective_session: Optional[Any],
+    executor: Optional[Any] = None,
 ) -> tuple[Optional[str], str]:
-    """Load spilled content by ID or path from PostgreSQL first, then disk spill caches."""
+    """Load spilled content strictly from PostgreSQL or confined disk spill caches."""
+    if _has_unsafe_path_syntax(clean_id):
+        logger.warning(f"[SpillReader] Blocked unsafe spill identifier: {clean_id!r}")
+        return None, "blocked"
+
     content: Optional[str] = None
     source = "unknown"
 
@@ -143,6 +230,9 @@ async def _load_spilled_content(
         p_obj = Path(clean_id)
 
         if p_obj.exists() and p_obj.is_file():
+            if not _is_allowed_spill_file(p_obj, executor=executor):
+                logger.warning(f"[SpillReader] Denied arbitrary file read outside spill dirs: {clean_id!r}")
+                return None, "blocked"
             try:
                 content = await asyncio.to_thread(p_obj.read_text, encoding="utf-8", errors="replace")
                 source = f"disk:{name_id}"
@@ -154,7 +244,7 @@ async def _load_spilled_content(
                 if not pdir.exists():
                     continue
                 for f in pdir.iterdir():
-                    if not f.is_file():
+                    if not f.is_file() or f.is_symlink() or is_secret_credential_file(f.name):
                         continue
                     if (
                         clean_id in f.name
@@ -173,6 +263,8 @@ async def _load_spilled_content(
                 if content is not None:
                     break
 
+    if content is not None:
+        content = redact_sensitive_text(content)
     return content, source
 
 
@@ -353,7 +445,14 @@ async def handle_retrieve_spilled_context(
         except ValueError, TypeError:
             logging.getLogger("monika.suppressed").debug("suppressed")
 
-    content, source = await _load_spilled_content(clean_id, effective_session=effective_session)
+    content, source = await _load_spilled_content(clean_id, effective_session=effective_session, executor=executor)
+
+    if source == "blocked":
+        return {
+            "success": False,
+            "blob_id": clean_id,
+            "error": f"Security violation: Spilled context path '{clean_id}' is outside authorized spill directories or targets restricted files.",
+        }
 
     if content is None:
         return {

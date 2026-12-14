@@ -23,7 +23,7 @@ from monika.application.agent.harness._remediation_playbook import (
 )
 from monika.application.agent.harness._task_completion_verifier import record_turn_outcome_effect
 from monika.application.agent.harness.tool_scheduler import ToolCallOutcome, ToolCallRecovery
-from monika.application.agent.harness.turn_tool_pipeline import UNTRUSTED_EXTERNAL_TOOLS
+from monika.application.agent.harness.turn_tool_guards import UNTRUSTED_EXTERNAL_TOOLS
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 
 logger = logging.getLogger("Monika.Application.Agent.ToolOutcomeProcessor")
@@ -109,6 +109,56 @@ def _client_supports_vision(harness: Any) -> bool:
 
 class ToolOutcomeProcessor:
     """Processes executed tool outcomes onto SessionSurface and updates dynamic tool registries."""
+
+    @staticmethod
+    def _sync_plan_and_todo_state(
+        *,
+        harness: Any,
+        tool_name: str,
+        payload: str,
+        merged_guard_ctx: Optional[Dict[str, Any]] = None,
+        loop_executor: Optional[Any] = None,
+    ) -> None:
+        """Synchronize PlanModeGuard and TodoListState onto harness/guard_context after tool execution."""
+        if tool_name in ("enter_plan_mode", "exit_plan_mode"):
+            parsed: Any = None
+            try:
+                parsed = json.loads(payload)
+            except ValueError, TypeError:
+                parsed = None
+            if tool_name == "enter_plan_mode":
+                active_pm = bool(parsed.get("is_plan_mode", True)) if isinstance(parsed, dict) else True
+            elif isinstance(parsed, dict) and parsed.get("success") is True and parsed.get("is_plan_mode") is False:
+                active_pm = False
+            else:
+                return
+            plan_guard = getattr(getattr(harness, "guardrail_controller", None), "plan_mode", None)
+            if plan_guard is not None and hasattr(plan_guard, "is_plan_mode"):
+                plan_guard.is_plan_mode = active_pm
+            for ctx_dict in (getattr(harness, "guard_context", None), merged_guard_ctx):
+                if isinstance(ctx_dict, dict):
+                    ctx_dict["is_plan_mode"] = active_pm
+                    ctx_dict["plan_mode"] = active_pm
+            return
+
+        if tool_name in ("todo_write", "manage_todo"):
+            from monika.application.agent.harness.interactive_todo import TodoListState
+
+            for ex_cand in (loop_executor, getattr(harness, "tool_executor", None)):
+                ex_todos = getattr(ex_cand, "todo_state", None) if ex_cand is not None else None
+                if isinstance(ex_todos, TodoListState):
+                    harness.todo_state = ex_todos
+                    return
+            try:
+                parsed_todo = json.loads(payload)
+            except ValueError, TypeError:
+                parsed_todo = None
+            if isinstance(parsed_todo, dict) and isinstance(parsed_todo.get("todos"), list):
+                from monika.application.agent.harness.interactive_todo import TodoListState
+
+                state = getattr(harness, "todo_state", None) or TodoListState()
+                state.update_todos(parsed_todo["todos"])
+                harness.todo_state = state
 
     @staticmethod
     def handle_dynamic_tool_load(
@@ -301,6 +351,8 @@ class ToolOutcomeProcessor:
         tool_calls_made: int,
         escalation_steps: int,
         turn_state: Optional[Any] = None,
+        merged_guard_ctx: Optional[Dict[str, Any]] = None,
+        loop_executor: Optional[Any] = None,
     ) -> Tuple[int, int]:
         """Process tool outcomes, append tool/result events, and forward multimodal image blocks."""
         turn_media_blocks: List[Dict[str, Any]] = []
@@ -342,6 +394,13 @@ class ToolOutcomeProcessor:
                     )
                     if updated_payload is not None:
                         effective_content = updated_payload
+                cls._sync_plan_and_todo_state(
+                    harness=harness,
+                    tool_name=outcome.name,
+                    payload=effective_content,
+                    merged_guard_ctx=merged_guard_ctx,
+                    loop_executor=loop_executor,
+                )
             harness.stall_guard.record_call(
                 outcome.name,
                 effective_content,
@@ -612,7 +671,7 @@ class ToolOutcomeProcessor:
         """
         is_stalled, should_abort, stall_reason = harness.stall_guard.check_stall()
         if should_abort:
-            return ("break", f"StallGuard aborted loop: {stall_reason}", "completed", False)
+            return ("break", f"StallGuard aborted loop: {stall_reason}", "stalled_aborted", False)
         if is_stalled and ctx.stall_reminders_sent < 3:
             ctx.stall_reminders_sent += 1
             ctx.active_surface.append_event(
@@ -631,7 +690,7 @@ class ToolOutcomeProcessor:
             return (
                 "break",
                 f"StallGuard blocked no-progress loop after 3 reminders: {stall_reason}",
-                "completed",
+                "stalled_aborted",
                 False,
             )
 

@@ -129,8 +129,21 @@ class PhysicalDeliverableGate:
     )
 
     def __init__(self, workspace_root: Optional[str] = None):
-        self.workspace_root = workspace_root or os.getcwd()
+        self._explicit_workspace_root = workspace_root
         self._initial_git_snapshot: Optional[Set[str]] = None
+
+    @property
+    def workspace_root(self) -> str:
+        """Resolve explicit root, bound workspace ContextVar (e.g. SubagentWorktree), or CWD."""
+        if self._explicit_workspace_root:
+            return self._explicit_workspace_root
+        from monika.application.analysis.tools.session_scope import get_active_workspace_cwd
+
+        return get_active_workspace_cwd() or os.getcwd()
+
+    @workspace_root.setter
+    def workspace_root(self, value: Optional[str]) -> None:
+        self._explicit_workspace_root = value
 
     async def capture_git_snapshot_async(self) -> Optional[Set[str]]:
         """Non-blocking wrapper for capture_git_snapshot inside async event loops."""

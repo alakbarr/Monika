@@ -204,6 +204,9 @@ class UnifiedAgentLoop:
         self.stall_guard = StallGuard(
             warning_threshold=self._default_stall_warning_threshold,
             force_terminate_threshold=int(self.settings.get("stall_terminate_threshold", 15)),
+            novel_workspace_read_allowance=64
+            if str(domain_profile or "").strip().lower() in ("coding", "devops", "research", "general", "subagent")
+            else 0,
         )
         self._default_stall_guard_ref = self.stall_guard
         self.compactor: Any = resolve_port(

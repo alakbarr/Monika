@@ -32,11 +32,11 @@ from monika.application.agent.harness.tool_scheduler import (
     ToolCallRecovery,
 )
 from monika.application.agent.harness.tool_shield_executor import ToolShieldExecutor
-from monika.application.agent.harness.turn_tool_guards import invoke_tool_family_quota_check
-from monika.application.agent.harness.turn_tool_pipeline import (
+from monika.application.agent.harness.turn_tool_guards import (
     check_broker_reconciliation_lock,
     check_observed_state_write,
     emit_pre_tool_call_hook,
+    invoke_tool_family_quota_check,
 )
 from monika.application.analysis.tools.tool_guardrails import TERMINAL_ACTION_TOOLS
 from monika.core.security.log_redactor import redact_sensitive_text
@@ -270,6 +270,8 @@ class ToolDispatchCoordinator:
         tool_calls_made: int,
         escalation_steps: int,
         turn_state: Optional[Any] = None,
+        merged_guard_ctx: Optional[Dict[str, Any]] = None,
+        loop_executor: Optional[Any] = None,
     ) -> Tuple[int, int]:
         return ToolOutcomeProcessor.process_and_append_tool_outcomes(
             harness,
@@ -288,6 +290,8 @@ class ToolDispatchCoordinator:
             tool_calls_made=tool_calls_made,
             escalation_steps=escalation_steps,
             turn_state=turn_state,
+            merged_guard_ctx=merged_guard_ctx,
+            loop_executor=loop_executor,
         )
 
     @staticmethod
@@ -729,6 +733,8 @@ class ToolDispatchCoordinator:
                 tool_calls_made=ctx.tool_calls_made,
                 escalation_steps=ctx.escalation_steps,
                 turn_state=ctx.turn_state,
+                merged_guard_ctx=ctx.merged_guard_ctx,
+                loop_executor=ctx.loop_executor,
             )
             await ToolOutcomeProcessor.flush_pending_vision_fallback(
                 harness,

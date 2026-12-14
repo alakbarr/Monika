@@ -44,7 +44,11 @@ class TodoActionInput(BaseModel):
 class TodoTracker:
     """Manages persistent checklist items on disk."""
 
-    def __init__(self, file_path: str = DEFAULT_TODO_FILE):
+    def __init__(self, file_path: Optional[str] = None):
+        if file_path is None:
+            from monika.core.paths import get_data_dir
+
+            file_path = str(get_data_dir() / "todos.json")
         self.file_path = file_path
         self._todos: Dict[int, TodoItem] = {}
         self._next_id = 1

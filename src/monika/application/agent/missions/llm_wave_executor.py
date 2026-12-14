@@ -354,7 +354,13 @@ class LlmMissionWaveExecutor:
             bullet_steer = "\n".join(f"- {item}" for item in live_steering)
             user_prompt = f"{prompt_ctx}\n\n[LIVE OPERATOR STEERING]\n{bullet_steer}"
 
-        tools = _select_tools_for_archetype(mission.archetype)
+        from monika.application.agent.harness.dynamic_tool_loader import DynamicToolLoader
+
+        tools = DynamicToolLoader.ensure_deferred_dispatch_tool_if_caching(
+            list(_select_tools_for_archetype(mission.archetype)),
+            client,
+            settings,
+        )
         tool_executor = ToolExecutor(session=None, settings=settings)
         loop = UnifiedAgentLoop(
             llm_client=client,

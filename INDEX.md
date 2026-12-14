@@ -2116,6 +2116,35 @@
     - `is_terminal() -> bool` - *Returns True if state is terminal and cannot transition further.*
     - `can_transition_to(target: Union[OrderStatus, str]) -> bool` - *Check if target state is a valid transition from current state.*
 
+#### `payload_contracts.py` - *Canonical TypedDict contracts for cross-layer internal dictionary boundaries.*
+- **Path**: [`src/monika/domain/entities/payload_contracts.py`](src/monika/domain/entities/payload_contracts.py)
+- **Classes**:
+  - `class StructuralRunwayMetrics(TypedDict)`: Distance in ATR multiples to nearest opposing structural support & resistance.
+  - `class UsdStrengthProxyResult(TypedDict)`: Result payload from `compute_usd_strength_proxy`.
+  - `class LiquiditySweepContext(TypedDict)`: Result payload from `detect_liquidity_sweep`.
+  - `class DebateBucketStats(TypedDict)`: Per-bucket win rate & PnL metrics for `analyze_debate_impact`.
+  - `class DebateImpactReport(TypedDict)`: Result payload from `analyze_debate_impact`.
+  - `class FactorEffectItem(TypedDict)`: Per-factor statistical significance entry in `FactorEffectivenessReport`.
+  - `class FactorEffectivenessReport(TypedDict)`: Result payload from `compute_factor_effectiveness`.
+  - `class BreakevenUpdatedItem(TypedDict)`: Single updated position entry returned by `apply_immediate_breakeven`.
+  - `class BreakevenSkippedItem(TypedDict)`: Single skipped position entry returned by `apply_immediate_breakeven`.
+  - `class BreakevenActionResult(TypedDict)`: Canonical result payload from `apply_immediate_breakeven`.
+  - `class OrderReconcileStats(TypedDict)`: Counters produced by `OrderReconciler.reconcile_orders`.
+  - `class PositionReconcileStats(TypedDict)`: Counters produced by `OrderReconciler.reconcile_positions`.
+  - `class ReconcilePassStats(TypedDict)`: Merged order + position stats or skip notice produced by `reconcile_once`.
+  - `class GraphTokenUsage(TypedDict)`: Per-asset token counters emitted in workflow graph summaries.
+  - `class PerAssetNodeItem(TypedDict)`: Per-symbol entry emitted inside `PerAssetNodeSummary['per_asset']`.
+  - `class PrefetchNodeSummary(TypedDict)`: Summary payload for workflow `data_gathering` / `prefetch_data`.
+  - `class FundamentalNodeSummary(TypedDict)`: Summary payload for workflow `fundamental_analysis`.
+  - `class PerAssetNodeSummary(TypedDict)`: Summary payload for workflow `per_asset_analysis`.
+  - `class DebateNodeItem(TypedDict)`: Per-symbol summary entry emitted inside `DebateNodeSummary['debate_states']`.
+  - `class DebateNodeSummary(TypedDict)`: Summary payload for workflow debate nodes (`bull_advocate`, `bear_dissent`, `debate_judge`).
+  - `class ReflectionNodeSummary(TypedDict)`: Summary payload for workflow `reflection`.
+  - `class RiskGateEvaluatedItem(TypedDict)`: Per-symbol approval/rejection entry emitted inside `RiskGateNodeSummary`.
+  - `class RiskGateNodeSummary(TypedDict)`: Summary payload for workflow `risk_gate`.
+  - `class ExecutionOrderItem(TypedDict)`: Per-order execution status emitted inside `ExecutionNodeSummary`.
+  - `class ExecutionNodeSummary(TypedDict)`: Summary payload for workflow `execution`.
+
 #### `position.py` - *Position Domain Entity.*
 - **Path**: [`src/monika/domain/entities/position.py`](src/monika/domain/entities/position.py)
 - **Classes**:
@@ -6995,6 +7024,10 @@
     - `evaluate(context: StopGateContext) -> Tuple[bool, Optional[str]]`
 - **Top-Level Functions**:
   - `apply_stop_gates(final_text: str, context: StopGateContext) -> Tuple[bool, Optional[str]]`: Runs all stop gates in priority sequence. Returns (can_proceed, nudge_message).
+  - `get_active_todo_state(harness: Any) -> Optional[Any]`: Return active non-mock TodoListState on harness when items exist.
+  - `is_stop_gate_retry_exhausted(harness: Any, gate_name: str, reason: str) -> bool`: Return True when the given gate rejection reason hit MAX_STOP_GATE_RETRIES.
+  - `record_stop_gate_retry(harness: Any, gate_name: str, reason: str) -> None`: Increment per-reason stop-gate retry counter stored on harness.
+  - `resolve_stop_gate_retry(harness: Any) -> Tuple[bool, bool, int]`: Handle per-reason retry limit, emergency turn grant, and nudge injection for a stop gate.
 
 ### Folder: `src/monika/application/agent/chat` <a id="folder-srcmonikaapplicationagentchat"></a>
 
@@ -7022,6 +7055,7 @@
   - `build_intent_cache_key(clean_key: str) -> tuple[str, bool, str, str]`: Compute context-isolated intent cache key separating text, image, reply, and domain.
   - `async invoke_and_cache_intent_signals(host: Any, msg: str) -> Optional[dict[str, Any]]`: Invoke Stage-1 Decision Model intent classifier and store context-keyed cache.
   - `async ensure_cached_intent_signals(host: Any, msg: str) -> Optional[dict[str, Any]]`: Return cached Decision Model intent signals for `msg`, invoking classifier at most once per context.
+  - `apply_free_tier_session_tag() -> Any`: Scope zero-ROI free-tier requests in volatile user tail without breaking static system prefix.
 
 #### `_tier_deep_research.py` - *Coordinator-Worker Dynamic Deep Research tier runner for ChatAgent.*
 - **Path**: [`src/monika/application/agent/chat/_tier_deep_research.py`](src/monika/application/agent/chat/_tier_deep_research.py)
@@ -7397,6 +7431,8 @@
   - `class DeliverableVerdict`
   - `class PhysicalDeliverableGate`: Physical Ground-Truth Probing Gate for Agent Harness Deliverables.
     - `__init__(workspace_root: Optional[str])`
+    - `workspace_root() -> str` - *Resolve explicit root, bound workspace ContextVar (e.g. SubagentWorktree), or CWD.*
+    - `workspace_root(value: Optional[str]) -> None`
     - `async capture_git_snapshot_async() -> Optional[Set[str]]` - *Non-blocking wrapper for capture_git_snapshot inside async event loops.*
     - `capture_git_snapshot() -> Optional[Set[str]]` - *Captures working tree porcelain status at turn start.*
     - `async get_git_diff_changes_async() -> Set[str]` - *Non-blocking wrapper for get_git_diff_changes inside async event loops.*
@@ -7512,7 +7548,7 @@
 - **Path**: [`src/monika/application/agent/harness/stall_guard.py`](src/monika/application/agent/harness/stall_guard.py)
 - **Classes**:
   - `class StallGuard`: State-Aware Stall Guard (H-8).
-    - `__init__(warning_threshold: int, force_terminate_threshold: int, novel_research_allowance: int)`
+    - `__init__(warning_threshold: int, force_terminate_threshold: int, novel_research_allowance: int, ...)`
     - `is_read_only(tool_name: str) -> bool`
     - `record_call(tool_name: str, tool_result: Any, turn_idx: Optional[int], ...) -> None` - *Record execution of a tool and update stall counters per reasoning turn.*
     - `check_stall() -> Tuple[bool, bool, Optional[str]]` - *Evaluate current execution state for stall conditions.*
@@ -10158,7 +10194,7 @@
 - **Classes**:
   - `class ProcessEntry`
   - `class TerminalProcessEngine`: Manages terminal execution, process lifecycle, output buffering, and background notifications.
-    - `__init__(checkpoint_path: str)`
+    - `__init__(checkpoint_path: Optional[str])`
     - `register_notification_callback(cb: Callable[[str, str], None]) -> None` - *Registers a callback function invoked when a process finishes or pattern matches.*
     - `execute(command: str, background: bool, timeout: int, ...) -> Dict[str, Any]` - *Executes a shell command either in foreground (blocking up to timeout) or*
     - `poll_process(session_id: str) -> Dict[str, Any]` - *Polls current status of a background process.*
@@ -10726,7 +10762,7 @@
 - **Classes**:
   - `class TodoActionInput(BaseModel)`: Schema for managing task checklist items.
   - `class TodoTracker`: Manages persistent checklist items on disk.
-    - `__init__(file_path: str)`
+    - `__init__(file_path: Optional[str])`
     - `add(title: str, priority: str) -> TodoItem`
     - `list_items(status: Optional[str]) -> List[TodoItem]`
     - `update(task_id: int, status: str) -> Optional[TodoItem]`

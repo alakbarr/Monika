@@ -25,14 +25,26 @@ from monika.application.agent.harness.shared_task_board import (
     BoardError,
     CASConflictError,
     CycleDependencyError,
+    SharedTaskBoard,
     TaskDependencyUnsatisfiedError,
     TaskNotFoundError,
     WriteScopeConflictError,
     get_shared_task_board,
 )
+from monika.application.analysis.tools.session_scope import resolve_tool_session_id
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
 logger = logging.getLogger("TradingAgent.Tools.TaskBoard")
+
+
+def _resolve_board_for_context(context: Optional[Any]) -> tuple[Any, bool]:
+    """Return (board, should_close_after) scoped to the active tool context."""
+    sid = resolve_tool_session_id(context=context) or "default"
+    raw_tid = context.get("team_id") if isinstance(context, dict) else getattr(context, "team_id", None)
+    tid = str(raw_tid or "").strip() or "default"
+    board = get_shared_task_board(session_id=sid, team_id=tid)
+    is_scoped_instance = (sid != "default" or tid != "default") and isinstance(board, SharedTaskBoard)
+    return board, is_scoped_instance
 
 
 class CreateBoardTaskInput(BaseModel):
@@ -83,7 +95,7 @@ async def handle_create_board_task(
     context: Optional[Any] = None,
 ) -> str:
     """Create a new task on the shared multi-agent board, enforcing DAG cycle-free invariants."""
-    board = get_shared_task_board()
+    board, should_close = _resolve_board_for_context(context)
     try:
         task = board.create_task(
             task_id=params.task_id,
@@ -103,6 +115,9 @@ async def handle_create_board_task(
         return json.dumps({"status": "rejected", "error": f"CycleDependencyError: {e}"})
     except BoardError as e:
         return json.dumps({"status": "rejected", "error": f"BoardError: {e}"})
+    finally:
+        if should_close:
+            board.close()
 
 
 @unified_tool_registry.register(
@@ -115,7 +130,7 @@ async def handle_claim_board_task(
     context: Optional[Any] = None,
 ) -> str:
     """Claim a task using Compare-And-Swap (CAS) revision matching and write-scope validation."""
-    board = get_shared_task_board()
+    board, should_close = _resolve_board_for_context(context)
     try:
         task = board.claim_task(
             task_id=params.task_id,
@@ -138,6 +153,9 @@ async def handle_claim_board_task(
         return json.dumps({"status": "dependencies_unsatisfied", "error": f"TaskDependencyUnsatisfiedError: {e}"})
     except (TaskNotFoundError, BoardError) as e:
         return json.dumps({"status": "error", "error": str(e)})
+    finally:
+        if should_close:
+            board.close()
 
 
 @unified_tool_registry.register(
@@ -150,7 +168,7 @@ async def handle_complete_board_task(
     context: Optional[Any] = None,
 ) -> str:
     """Mark a task completed or failed with CAS verification and failure cascading."""
-    board = get_shared_task_board()
+    board, should_close = _resolve_board_for_context(context)
     try:
         task = board.update_task_status(
             task_id=params.task_id,
@@ -170,6 +188,9 @@ async def handle_complete_board_task(
         return json.dumps({"status": "conflict", "error": f"CASConflictError: {e}"})
     except (TaskNotFoundError, BoardError, ValueError) as e:
         return json.dumps({"status": "error", "error": str(e)})
+    finally:
+        if should_close:
+            board.close()
 
 
 @unified_tool_registry.register(
@@ -182,12 +203,16 @@ async def handle_list_board_tasks(
     context: Optional[Any] = None,
 ) -> str:
     """List tasks on the shared board filtered by status or owner."""
-    board = get_shared_task_board()
-    tasks = board.list_tasks(status=params.status, owner_agent_id=params.owner_agent_id)
-    return json.dumps(
-        {
-            "count": len(tasks),
-            "tasks": [t.to_dict() for t in tasks],
-        },
-        indent=2,
-    )
+    board, should_close = _resolve_board_for_context(context)
+    try:
+        tasks = board.list_tasks(status=params.status, owner_agent_id=params.owner_agent_id)
+        return json.dumps(
+            {
+                "count": len(tasks),
+                "tasks": [t.to_dict() for t in tasks],
+            },
+            indent=2,
+        )
+    finally:
+        if should_close:
+            board.close()

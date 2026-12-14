@@ -470,6 +470,7 @@ def init_loop_run_state(
     active_surface = surface or SessionSurface()
     harness._active_surface = active_surface
     harness._fallback_used = False
+    harness._stop_gate_retry_counts = {}
     harness._next_turn_tool_choice = tool_choice
     harness._active_response_schema = response_schema
     harness._active_temperature = temperature

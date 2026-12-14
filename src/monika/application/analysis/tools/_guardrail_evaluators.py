@@ -339,7 +339,7 @@ class PlanModeGuard:
         )
 
         ctx_plan = is_in_plan_mode(context)
-        if ctx_plan is False:
+        if ctx_plan is False and not self.is_plan_mode:
             return _verdict(allowed=True, guard_name="PlanModeGuard", reason="Plan Mode disabled in context")
         effective_plan = self.is_plan_mode or (ctx_plan is True)
         if not effective_plan:

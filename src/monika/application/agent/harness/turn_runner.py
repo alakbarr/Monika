@@ -372,6 +372,14 @@ class TurnRunner:
         ctx.loop_executor = ToolDispatchCoordinator.resolve_loop_executor(
             harness, session, ctx.prefetch_tools, ctx.target_symbol_ctx
         )
+        if getattr(harness, "todo_state", None) is None:
+            from monika.application.agent.harness.interactive_todo import TodoListState
+
+            for ex_cand in (ctx.loop_executor, getattr(harness, "tool_executor", None)):
+                ex_todos = getattr(ex_cand, "todo_state", None) if ex_cand is not None else None
+                if isinstance(ex_todos, TodoListState):
+                    harness.todo_state = ex_todos
+                    break
         loop_budget = ContextBudgetManager.compute_loop_deadline_budget(
             effective_timeout, effective_wall_clock_limit, ctx.effective_max_turns
         )

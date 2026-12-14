@@ -34,7 +34,11 @@ from monika.application.agent.harness.trade_stop_gates import TradeStopGate
 from monika.application.agent.harness.turn_budget import resolve_domain_quality_policy
 from monika.application.agent.harness.turn_failure_diagnostics import TurnFailureDiagnosticBuilder
 from monika.application.agent.turn_phase_machine import TurnPhase, TurnState
-from monika.application.agent.turn_stop_gates import apply_stop_gates
+from monika.application.agent.turn_stop_gates import (
+    apply_stop_gates,
+    get_active_todo_state,
+    resolve_stop_gate_retry,
+)
 
 logger = logging.getLogger("TradingAgent.AgentHarness.TurnStopAuditor")
 
@@ -48,6 +52,7 @@ class StopAuditVerdict:
     unverified_stop_gate_error: Optional[str] = None
     emergency_recovery_turns_added: int = 0
     slop_retried: bool = False
+    stop_gate_retry_exhausted: bool = False
 
 
 class TurnStopAuditor:
@@ -88,7 +93,7 @@ class TurnStopAuditor:
         if not (guard_ctx.get("interactive_chat") or guard_ctx.get("autonomous_cron")):
             return None, None
         domain_profile = str(guard_ctx.get("domain_profile") or "").strip().lower()
-        if domain_profile in ("coding", "devops", "cua"):
+        if domain_profile in ("coding", "devops", "cua", "general", "research"):
             return None, None
         active_tools = getattr(harness, "_active_tools_ref", None)
         if not isinstance(active_tools, list) or not active_tools:
@@ -311,33 +316,33 @@ class TurnStopAuditor:
         can_stop_modular, modular_nudge = apply_stop_gates(final_text, turn_state.stop_gate_context)
         if not can_stop_modular and modular_nudge:
             unverified_stop_gate_error = modular_nudge
-            current_effective_max = effective_max_turns
-            if (
-                turns >= current_effective_max
-                and (emergency_recovery_turns_used + turns_added) < max_emergency_recovery_turns
-            ):
-                turns_added += 1
-                current_effective_max += 1
-            if turns < current_effective_max:
-                diag = TurnFailureDiagnosticBuilder.from_stop_gate_rejection(
-                    turn_number=turns,
-                    gate_name="ModularStopGate",
-                    reason=modular_nudge,
-                    remaining_turns=max(1, current_effective_max - turns),
+            exhausted, nudged, turns_added = resolve_stop_gate_retry(
+                harness,
+                gate_name="ModularStopGate",
+                reason=modular_nudge,
+                stage_name=stage_name,
+                turns=turns,
+                effective_max_turns=effective_max_turns,
+                turns_added=turns_added,
+                emergency_recovery_turns_used=emergency_recovery_turns_used,
+                max_emergency_recovery_turns=max_emergency_recovery_turns,
+                current_messages=current_messages,
+                diag_builder=TurnFailureDiagnosticBuilder.from_stop_gate_rejection,
+            )
+            if exhausted or nudged:
+                verdict = StopAuditVerdict(
+                    can_break=exhausted,
+                    final_text=final_text,
+                    unverified_stop_gate_error=unverified_stop_gate_error,
+                    emergency_recovery_turns_added=turns_added,
+                    stop_gate_retry_exhausted=exhausted,
                 )
-                logger.info(f"[{stage_name}][AgentHarness] Modular Stop Gate intercepted: {modular_nudge}")
-                current_messages.append({"role": "user", "content": f"{modular_nudge}\n\n{diag.format_directive()}"})
                 return (
-                    StopAuditVerdict(
-                        can_break=False,
-                        final_text=final_text,
-                        unverified_stop_gate_error=unverified_stop_gate_error,
-                        emergency_recovery_turns_added=turns_added,
-                    ),
+                    verdict,
                     final_text,
                     unverified_stop_gate_error,
                     turns_added,
-                    can_stop_modular,
+                    (False if exhausted else can_stop_modular),
                 )
 
         return None, final_text, unverified_stop_gate_error, turns_added, can_stop_modular
@@ -364,73 +369,60 @@ class TurnStopAuditor:
         """Evaluate deliverable verdict and stop gates 5-7."""
         if not deliverable_verdict.is_valid and deliverable_verdict.message:
             unverified_stop_gate_error = deliverable_verdict.message
-            current_effective_max = effective_max_turns + turns_added
-            if (
-                turns >= current_effective_max
-                and (emergency_recovery_turns_used + turns_added) < max_emergency_recovery_turns
-            ):
-                turns_added += 1
-                current_effective_max += 1
-            if turns < current_effective_max:
-                diag = TurnFailureDiagnosticBuilder.from_stop_gate_rejection(
-                    turn_number=turns,
-                    gate_name="PhysicalDeliverableGate",
-                    reason=deliverable_verdict.message,
-                    remaining_turns=max(1, current_effective_max - turns),
-                )
-                logger.info(
-                    f"[{stage_name}][AgentHarness] Physical deliverable stop gate intercepted: "
-                    f"{deliverable_verdict.message}"
-                )
-                current_messages.append(
-                    {"role": "user", "content": f"{deliverable_verdict.message}\n\n{diag.format_directive()}"}
-                )
+            exhausted, nudged, turns_added = resolve_stop_gate_retry(
+                harness,
+                gate_name="PhysicalDeliverableGate",
+                reason=deliverable_verdict.message,
+                stage_name=stage_name,
+                turns=turns,
+                effective_max_turns=effective_max_turns,
+                turns_added=turns_added,
+                emergency_recovery_turns_used=emergency_recovery_turns_used,
+                max_emergency_recovery_turns=max_emergency_recovery_turns,
+                current_messages=current_messages,
+                diag_builder=TurnFailureDiagnosticBuilder.from_stop_gate_rejection,
+            )
+            if exhausted or nudged:
                 return StopAuditVerdict(
-                    can_break=False,
+                    can_break=exhausted,
                     final_text=final_text,
                     unverified_stop_gate_error=unverified_stop_gate_error,
                     emergency_recovery_turns_added=turns_added,
+                    stop_gate_retry_exhausted=exhausted,
                 )
 
         # ── 5. Interactive TODO List Audit (Ensure no unfinished tasks before exit) ──
-        if hasattr(harness, "todo_state") and harness.todo_state and harness.todo_state.has_items():
-            all_done, todo_audit_msg = harness.todo_state.audit_completion()
+        todo_state = get_active_todo_state(harness)
+        if todo_state is not None:
+            all_done, todo_audit_msg = todo_state.audit_completion()
             if not all_done:
                 unverified_stop_gate_error = f"Unfinished TODO items: {todo_audit_msg}"
-                current_effective_max = effective_max_turns + turns_added
-                if (
-                    turns >= current_effective_max
-                    and (emergency_recovery_turns_used + turns_added) < max_emergency_recovery_turns
-                ):
-                    turns_added += 1
-                    current_effective_max += 1
-                if turns < current_effective_max:
-                    diag = TurnFailureDiagnosticBuilder.from_stop_gate_rejection(
-                        turn_number=turns,
-                        gate_name="InteractiveTodoAudit",
-                        reason=todo_audit_msg,
-                        remaining_turns=max(1, current_effective_max - turns),
-                    )
-                    logger.info(
-                        f"[{stage_name}][AgentHarness] Active TODOs incomplete: {todo_audit_msg}. "
-                        f"Nudging agent on turn {turns}/{current_effective_max}..."
-                    )
-                    current_messages.append(
-                        {
-                            "role": "user",
-                            "content": (
-                                f"[CRITICAL TODO AUDIT]: You have unfinished items in your TODO list:\n"
-                                f"{todo_audit_msg}\n"
-                                f"Please finish the in-progress tasks or mark them completed/cancelled using 'todo_write' / 'manage_todo'.\n\n"
-                                f"{diag.format_directive()}"
-                            ),
-                        }
-                    )
+                todo_lead = (
+                    f"[CRITICAL TODO AUDIT]: You have unfinished items in your TODO list:\n"
+                    f"{todo_audit_msg}\n"
+                    f"Please finish the in-progress tasks or mark them completed/cancelled using 'todo_write' / 'manage_todo'."
+                )
+                exhausted, nudged, turns_added = resolve_stop_gate_retry(
+                    harness,
+                    gate_name="InteractiveTodoAudit",
+                    reason=todo_audit_msg,
+                    stage_name=stage_name,
+                    turns=turns,
+                    effective_max_turns=effective_max_turns,
+                    turns_added=turns_added,
+                    emergency_recovery_turns_used=emergency_recovery_turns_used,
+                    max_emergency_recovery_turns=max_emergency_recovery_turns,
+                    current_messages=current_messages,
+                    diag_builder=TurnFailureDiagnosticBuilder.from_stop_gate_rejection,
+                    prompt_body=todo_lead,
+                )
+                if exhausted or nudged:
                     return StopAuditVerdict(
-                        can_break=False,
+                        can_break=exhausted,
                         final_text=final_text,
                         unverified_stop_gate_error=unverified_stop_gate_error,
                         emergency_recovery_turns_added=turns_added,
+                        stop_gate_retry_exhausted=exhausted,
                     )
 
         # ── 5b. COMPACT Model Pre-Final Self-Verification Guard ──
@@ -553,15 +545,11 @@ class TurnStopAuditor:
             else:
                 final_text = AntiSlopQualityGate.sanitize_surface_slop(final_text)
 
+        todo_state = get_active_todo_state(harness)
         if (
             can_stop_modular
             and deliverable_verdict.is_valid
-            and (
-                not hasattr(harness, "todo_state")
-                or not harness.todo_state
-                or not harness.todo_state.has_items()
-                or harness.todo_state.audit_completion()[0]
-            )
+            and (todo_state is None or todo_state.audit_completion()[0])
             and ((final_text or "").strip() or called_tools)
         ):
             unverified_stop_gate_error = None

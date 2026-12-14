@@ -20,15 +20,26 @@ from monika.core.container import (
 logger = logging.getLogger("TradingAgent.ToolResultStorage")
 
 
+_FALLBACK_STORAGE_DIR = Path("data/tool_results")
+
+
 class ToolResultStorage(metaclass=ContainerSingletonMeta):
     """Manages disk-based spillover for large analytical tool execution outputs."""
 
     _singleton_key = "singleton:tool_result_storage"
     DEFAULT_SPILL_THRESHOLD_BYTES = 24 * 1024  # 24 KB
-    DEFAULT_STORAGE_DIR = Path("data/tool_results")
+    DEFAULT_STORAGE_DIR = _FALLBACK_STORAGE_DIR
 
     def __init__(self, storage_dir: Optional[Path] = None, threshold_bytes: int = DEFAULT_SPILL_THRESHOLD_BYTES):
-        self.storage_dir = storage_dir or self.DEFAULT_STORAGE_DIR
+        if storage_dir is not None:
+            resolved_dir = storage_dir
+        elif self.DEFAULT_STORAGE_DIR != _FALLBACK_STORAGE_DIR:
+            resolved_dir = self.DEFAULT_STORAGE_DIR
+        else:
+            from monika.core.paths import get_data_dir
+
+            resolved_dir = get_data_dir() / "tool_results"
+        self.storage_dir = resolved_dir
         self.threshold_bytes = threshold_bytes
         self._ensure_dir()
 

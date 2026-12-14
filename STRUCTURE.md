@@ -1267,6 +1267,7 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   ├── order.py
 │       │   │   ├── order_status.py
+│       │   │   ├── payload_contracts.py
 │       │   │   ├── position.py
 │       │   │   └── trade_trigger.py
 │       │   ├── execution/
@@ -2864,6 +2865,7 @@ Monika/
 │   │   ├── test_canonical_domain_ports.py
 │   │   ├── test_ci_and_deploy_parity.py
 │   │   ├── test_contract10_decoupling.py
+│   │   ├── test_cross_layer_key_parity.py
 │   │   ├── test_delegate_and_worktree_parity.py
 │   │   ├── test_deployment_configs.py
 │   │   ├── test_design_token_drift.py
@@ -3745,6 +3747,7 @@ Monika/
 │   │   │   ├── test_data_integrity_app_remediation.py
 │   │   │   ├── test_hitl_mt5_pnl_integrity_regressions.py
 │   │   │   ├── test_incident_2026_12_09_regressions.py
+│   │   │   ├── test_key_mismatch_regressions.py
 │   │   │   ├── test_macro_brief_incident_regressions.py
 │   │   │   ├── test_macro_council_brief_hardening.py
 │   │   │   ├── test_phase4_security_turnstop_compaction_missions_scorer.py
@@ -4648,4 +4651,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4148
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4151

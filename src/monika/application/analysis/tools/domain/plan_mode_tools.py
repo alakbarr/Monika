@@ -38,6 +38,17 @@ def _resolve_plan_guard(context: Optional[Any]) -> Optional[Any]:
     return getattr(context, "plan_mode_guard", None)
 
 
+def _set_plan_mode_state(context: Optional[Any], active: bool) -> None:
+    guard = _resolve_plan_guard(context)
+    if guard is None and context is not None and hasattr(context, "is_plan_mode"):
+        guard = context
+    if guard is not None:
+        guard.is_plan_mode = active
+    if isinstance(context, dict):
+        context["is_plan_mode"] = active
+        context["plan_mode"] = active
+
+
 @unified_tool_registry.register(
     name="enter_plan_mode",
     category="SYSTEM",
@@ -45,9 +56,7 @@ def _resolve_plan_guard(context: Optional[Any]) -> Optional[Any]:
 )
 async def handle_enter_plan_mode(params: EnterPlanModeInput, context: Optional[Any] = None) -> Dict[str, Any]:
     """Activate read-only Plan Mode so mutating tools are blocked until plan approval."""
-    guard = _resolve_plan_guard(context)
-    if guard is not None and hasattr(guard, "is_plan_mode"):
-        guard.is_plan_mode = True
+    _set_plan_mode_state(context, True)
     return {
         "success": True,
         "is_plan_mode": True,
@@ -95,9 +104,7 @@ async def handle_exit_plan_mode(params: ExitPlanModeInput, context: Optional[Any
             "status": "pending_operator_approval",
             "error": "exit_plan_mode requires explicit operator confirmation before unlocking mutating tools.",
         }
-    guard = _resolve_plan_guard(context)
-    if guard is not None and hasattr(guard, "is_plan_mode"):
-        guard.is_plan_mode = False
+    _set_plan_mode_state(context, False)
     return {
         "success": True,
         "is_plan_mode": False,

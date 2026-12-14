@@ -106,7 +106,11 @@ class TerminalProcessEngine:
     Manages terminal execution, process lifecycle, output buffering, and background notifications.
     """
 
-    def __init__(self, checkpoint_path: str = DEFAULT_CHECKPOINT_FILE):
+    def __init__(self, checkpoint_path: Optional[str] = None):
+        if checkpoint_path is None:
+            from monika.core.paths import get_data_dir
+
+            checkpoint_path = str(get_data_dir() / "processes.json")
         self.checkpoint_path = checkpoint_path
         self._processes: Dict[str, ProcessEntry] = {}
         self._subprocesses: Dict[str, subprocess.Popen] = {}

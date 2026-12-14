@@ -408,7 +408,9 @@ class TurnResponseGuards:
             )
             return "break", updated_final, err, effective_max_turns, new_slop_done, new_recovery_used
 
-        if stop_verdict.unverified_stop_gate_error and turns >= effective_max_turns:
+        if stop_verdict.unverified_stop_gate_error and (
+            turns >= effective_max_turns or bool(getattr(stop_verdict, "stop_gate_retry_exhausted", False))
+        ):
             active_surface.append_event(
                 event_type="turn/end",
                 metadata={"turn": turns, "steps": total_steps, "status": "stop_gate_failed"},

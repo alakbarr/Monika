@@ -375,11 +375,18 @@ class TeamCompiler:
             )
             try:
                 async with asyncio.timeout(overall_timeout):
+                    from monika.application.agent.harness.dynamic_tool_loader import DynamicToolLoader
+
+                    prepared_role_tools = DynamicToolLoader.ensure_deferred_dispatch_tool_if_caching(
+                        list(role_tools),
+                        client,
+                        settings,
+                    )
                     loop_res = await loop.run_loop(
                         session=None,
                         system_prompt=compiled.system_prompt,
                         messages=[{"role": "user", "content": compiled.user_message}],
-                        tools=role_tools,
+                        tools=prepared_role_tools,
                         max_turns=max_turns,
                         stage_name=f"desk_{role.role_id}",
                         timeout_seconds=turn_timeout,

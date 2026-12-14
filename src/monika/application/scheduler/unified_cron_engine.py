@@ -542,11 +542,18 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
                                     "domain_profile": domain_profile,
                                 },
                             )
+                            from monika.application.agent.harness.dynamic_tool_loader import DynamicToolLoader
+
+                            prepared_cron_tools = DynamicToolLoader.ensure_deferred_dispatch_tool_if_caching(
+                                list(safe_tools),
+                                client,
+                                settings,
+                            )
                             loop_res = await harness.run_loop(
                                 session=db_tx,
                                 system_prompt=compiled.system_prompt,
                                 messages=cron_messages,
-                                tools=safe_tools,
+                                tools=prepared_cron_tools,
                                 stage_name=f"cron_{domain_profile}",
                             )
                         is_ok = (

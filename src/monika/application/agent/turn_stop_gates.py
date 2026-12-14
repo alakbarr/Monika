@@ -12,7 +12,33 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
+import os
 from typing import Any, Dict, List, Optional, Tuple
+
+_CODE_FILE_EXTENSIONS = frozenset(
+    {
+        ".py",
+        ".pyi",
+        ".ts",
+        ".tsx",
+        ".js",
+        ".jsx",
+        ".rs",
+        ".go",
+        ".mq5",
+        ".mqh",
+        ".sql",
+        ".sh",
+        ".ps1",
+        ".c",
+        ".cpp",
+        ".cc",
+        ".h",
+        ".hpp",
+        ".java",
+        ".rb",
+    }
+)
 
 logger = logging.getLogger("TradingAgent.Agent.TurnStopGates")
 
@@ -108,11 +134,17 @@ class CodeVerifyStopGate:
 
     @classmethod
     def evaluate(cls, context: StopGateContext) -> Tuple[bool, Optional[str]]:
-        if context.mutated_files and (context.has_unverified_file_edits or not context.verification_commands_run):
-            files_str = ", ".join(context.mutated_files[:3])
+        code_files = [
+            str(f)
+            for f in (context.mutated_files or [])
+            if os.path.splitext(str(f).strip())[1].lower() in _CODE_FILE_EXTENSIONS
+        ]
+        if code_files and (context.has_unverified_file_edits or not context.verification_commands_run):
+            files_str = ", ".join(code_files[:3])
             return False, (
-                f"Verification Invariant: Files ({files_str}) were modified during this turn without passing "
-                "syntax/test verification. You must run 'run_verification_gate' or 'verify_syntax' and ensure "
+                f"Verification Invariant: Code file(s) ({files_str}) were modified during this turn without passing "
+                "syntax/test verification. Run a verification command via `terminal` "
+                "(e.g. `python -m py_compile`, `ruff check`, or `pytest`) or `execute_code` and ensure "
                 "it succeeds (exit code 0) before concluding this turn."
             )
         return True, None
@@ -138,3 +170,84 @@ def apply_stop_gates(
         return False, msg
 
     return True, None
+
+
+MAX_STOP_GATE_RETRIES = 2
+
+
+def get_active_todo_state(harness: Any) -> Optional[Any]:
+    """Return active non-mock TodoListState on harness when items exist."""
+    todo_state = getattr(harness, "todo_state", None)
+    if todo_state is None or hasattr(todo_state, "assert_called"):
+        return None
+    if callable(getattr(todo_state, "has_items", None)) and todo_state.has_items() is True:
+        return todo_state
+    return None
+
+
+def _stop_gate_retry_key(gate_name: str, reason: str) -> str:
+    return f"{gate_name}:{reason[:120]}"
+
+
+def is_stop_gate_retry_exhausted(harness: Any, gate_name: str, reason: str) -> bool:
+    """Return True when the given gate rejection reason hit MAX_STOP_GATE_RETRIES."""
+    counts = getattr(harness, "_stop_gate_retry_counts", None)
+    if not isinstance(counts, dict):
+        return False
+    return int(counts.get(_stop_gate_retry_key(gate_name, reason), 0) or 0) >= MAX_STOP_GATE_RETRIES
+
+
+def record_stop_gate_retry(harness: Any, gate_name: str, reason: str) -> None:
+    """Increment per-reason stop-gate retry counter stored on harness."""
+    key = _stop_gate_retry_key(gate_name, reason)
+    try:
+        counts = getattr(harness, "_stop_gate_retry_counts", None)
+        if not isinstance(counts, dict):
+            counts = {}
+            setattr(harness, "_stop_gate_retry_counts", counts)
+        counts[key] = int(counts.get(key, 0) or 0) + 1
+    except Exception as exc:
+        logger.debug("Skipping stop-gate retry counter persistence: %s", exc)
+
+
+def resolve_stop_gate_retry(
+    harness: Any,
+    *,
+    gate_name: str,
+    reason: str,
+    stage_name: str,
+    turns: int,
+    effective_max_turns: int,
+    turns_added: int,
+    emergency_recovery_turns_used: int,
+    max_emergency_recovery_turns: int,
+    current_messages: List[dict],
+    diag_builder: Any,
+    prompt_body: Optional[str] = None,
+) -> Tuple[bool, bool, int]:
+    """Handle per-reason retry limit, emergency turn grant, and nudge injection for a stop gate."""
+    if is_stop_gate_retry_exhausted(harness, gate_name, reason):
+        logger.warning(
+            "[%s][AgentHarness] %s retry limit (%d) reached; failing closed.",
+            stage_name,
+            gate_name,
+            MAX_STOP_GATE_RETRIES,
+        )
+        return True, False, turns_added
+    current_effective_max = effective_max_turns + turns_added
+    if turns >= current_effective_max and (emergency_recovery_turns_used + turns_added) < max_emergency_recovery_turns:
+        turns_added += 1
+        current_effective_max += 1
+    if turns < current_effective_max:
+        record_stop_gate_retry(harness, gate_name, reason)
+        diag = diag_builder(
+            turn_number=turns,
+            gate_name=gate_name,
+            reason=reason,
+            remaining_turns=max(1, current_effective_max - turns),
+        )
+        logger.info("[%s][AgentHarness] %s intercepted: %s", stage_name, gate_name, reason)
+        lead = prompt_body if prompt_body is not None else reason
+        current_messages.append({"role": "user", "content": f"{lead}\n\n{diag.format_directive()}"})
+        return False, True, turns_added
+    return False, False, turns_added

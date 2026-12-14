@@ -103,6 +103,35 @@ HARDLINE_BLOCKLIST_PATTERNS = [
         r"\|\s*(?:Remove-Item|ri|del|erase|rmdir|rd)\b.*(?:-[a-zA-Z]*f|-force)",
         re.IGNORECASE,
     ),
+    # Opaque PowerShell -EncodedCommand / -enc smuggling vector
+    re.compile(
+        r"\b(?:powershell|pwsh)(?:\.exe)?(?:\s+[^\s]+)*?\s+['\"]?-(?:e|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)['\"]?\s+['\"]?[A-Za-z0-9+/=]{4,}['\"]?",
+        re.IGNORECASE,
+    ),
+    # Destructive git mutations & database downgrades (AGENTS.md §1)
+    re.compile(
+        r"\bgit\s+push\b[^\n]*(?:\s--force(?:-with-lease)?\b|\s-f\b)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bgit\s+(?:reset\s+--hard|clean\s+(?=[^\n]*-[a-zA-Z]*f)(?=[^\n]*-[a-zA-Z]*d))",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\balembic\s+downgrade\b", re.IGNORECASE),
+    # Indirect / variable-split secret access (e.g. $f = '.env'; Get-Content $f) & HTTP exfiltration
+    re.compile(
+        r"(?=[^\n]*(?:/etc/shadow|/etc/passwd|\.ssh/id_|\.env(?!\.example)\b|\.pem\b|\.key\b|id_rsa|id_ed25519|credentials[^\s'\"]*\.json|vault\.enc|vault\.key|settings\.yaml))(?=[^\n]*\b(?:Get-Content|gc|cat|type|head|tail|curl|wget|Invoke-WebRequest|Invoke-RestMethod|iwr|irm|scp|ftp|nc|ncat|open|read_text|read_bytes|ReadAllText)\b)",
+        re.IGNORECASE,
+    ),
+    # Tampering with Monika hooks, git hooks, or flipping paper_trading default
+    re.compile(
+        r"paper_trading\.enabled\s*[:=]\s*false",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:>>?|\b(?:tee|Set-Content|Add-Content|Out-File|cp|mv|rm|del|Copy-Item|Move-Item|Remove-Item)\b)[^\n]*(?:\.monika[/\\]hooks\.yaml\b|\.git[/\\]hooks[/\\]|\bhooks\.yaml\b|\bAIAgent_EA\.mq5\b|\bkill_switch\.flag\b)",
+        re.IGNORECASE,
+    ),
 ]
 
 # Sensitive file and directory names that agent is forbidden from writing or deleting
@@ -121,6 +150,7 @@ PROTECTED_TARGETS: set[str] = {
     "settings.yaml",
     "AIAgent_EA.mq5",  # Protected MQL5 EA source code
     "kill_switch.flag",  # Protected emergency kill-switch latch
+    "hooks.yaml",  # Protected project hook configuration
 }
 
 PROTECTED_DIRECTORIES: set[str] = {
@@ -156,9 +186,13 @@ def deobfuscate_command(cmd_line: str) -> str:
     # 2. Remove Windows CMD caret evasion (e.g. r^m^d^i^r -> rmdir, t^y^p^e -> type, c^a^t -> cat)
     result = re.sub(r"\^([a-zA-Z0-9_\-\.\/\\:$\"'])", r"\1", result)
 
-    # 3. De-obfuscate intra-token quotes (e.g. c'a't -> cat, /e"t"c -> /etc, r""m -> rm)
+    # 3. De-obfuscate intra-token quotes (skip literals followed by '+' so '.e' + 'nv' stays quoted for concatenation joining)
     result = re.sub(r"(?<=[a-zA-Z0-9_\-\.\/\$])['\"]+(?=[a-zA-Z0-9_\-\.\/\$])", "", result)
-    result = re.sub(r"(^|\s)['\"]([a-zA-Z0-9_\-\.\/]+)['\"](?=\s|$)", lambda m: (m.group(1) or "") + m.group(2), result)
+    result = re.sub(
+        r"(^|\s)['\"]([a-zA-Z0-9_\-\.\/]+)['\"](?=(?:\s|$))(?!\s*\+)",
+        lambda m: (m.group(1) or "") + m.group(2),
+        result,
+    )
 
     # 4. Decode hex escape sequences (\x41 -> A)
     def _decode_hex(match: re.Match) -> str:
@@ -169,8 +203,19 @@ def deobfuscate_command(cmd_line: str) -> str:
 
     result = re.sub(r"\\x([0-9a-fA-F]{2})", _decode_hex, result)
 
-    # 5. Remove quote concatenations (e.g. 'c'+'a'+'t' -> cat)
+    # 5. Join quote concatenations (e.g. 'a'+'b' -> 'ab' or '.e' + 'nv' -> '.env')
     result = re.sub(r"['\"]\s*\+\s*['\"]", "", result)
+
+    # 6. Inline PowerShell / shell simple string variable assignments (e.g. $f = '.env'; gc $f -> ... gc .env)
+    var_map: dict[str, str] = {}
+    for m_var in re.finditer(r"\$([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*['\"]([^'\"]{1,120})['\"]", result):
+        var_map[m_var.group(1)] = m_var.group(2)
+    for v_name, v_val in var_map.items():
+        result = re.sub(rf"\$\{{{re.escape(v_name)}\}}", lambda _m, _v=v_val: _v, result)
+        result = re.sub(rf"\${re.escape(v_name)}(?![a-zA-Z0-9_])", lambda _m, _v=v_val: _v, result)
+
+    # Strip quotes around reconstructed sensitive filenames after variable/concat resolution
+    result = re.sub(r"['\"]([a-zA-Z0-9_\-\.\/]*(?:\.env|\.pem|\.key)[a-zA-Z0-9_\-\.\/:]*)['\"]", r"\1", result)
 
     return result.strip()
 

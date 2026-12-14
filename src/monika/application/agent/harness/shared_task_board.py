@@ -29,7 +29,8 @@ from typing import Any, Dict, List, Optional, Set
 
 logger = logging.getLogger("TradingAgent.Harness.SharedTaskBoard")
 
-_DEFAULT_BOARD_DIR = Path("data/task_board")
+_FALLBACK_BOARD_DIR = Path("data/task_board")
+_DEFAULT_BOARD_DIR = _FALLBACK_BOARD_DIR
 _DEFAULT_BOARD_FILE = _DEFAULT_BOARD_DIR / "shared_tasks.db"
 
 
@@ -90,8 +91,16 @@ class SharedTaskBoard:
         self.session_id = session_id or "default"
         self.team_id = team_id or "default"
         if db_path is None:
-            _DEFAULT_BOARD_DIR.mkdir(parents=True, exist_ok=True)
-            self.db_path = str(_DEFAULT_BOARD_FILE)
+            if _DEFAULT_BOARD_DIR != _FALLBACK_BOARD_DIR:
+                board_dir = _DEFAULT_BOARD_DIR
+                board_file = _DEFAULT_BOARD_FILE
+            else:
+                from monika.core.paths import get_data_dir
+
+                board_dir = get_data_dir() / "task_board"
+                board_file = board_dir / "shared_tasks.db"
+            board_dir.mkdir(parents=True, exist_ok=True)
+            self.db_path = str(board_file)
         else:
             self.db_path = str(db_path)
             if self.db_path != ":memory:":

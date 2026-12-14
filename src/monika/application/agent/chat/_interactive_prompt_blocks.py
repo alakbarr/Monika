@@ -367,8 +367,36 @@ async def ensure_cached_intent_signals(
         return None
 
 
+def apply_free_tier_session_tag(
+    *,
+    session_id: str,
+    model_name: str,
+    settings: Optional[Dict[str, Any]],
+    message_payload: Any,
+) -> Any:
+    """Scope zero-ROI free-tier requests in volatile user tail without breaking static system prefix."""
+    if not (session_id and model_name):
+        return message_payload
+    from monika.core.llm.cache_breakpoint_manager import CacheBreakpointManager
+
+    if not CacheBreakpointManager._is_free_tier_catalog_model(settings=settings, model_name=model_name):
+        return message_payload
+    scope_tag = f"[Session:{session_id}]"
+    if isinstance(message_payload, str):
+        return message_payload if message_payload.startswith("[Session:") else f"{scope_tag}\n{message_payload}"
+    if isinstance(message_payload, list):
+        for part in message_payload:
+            if isinstance(part, dict) and part.get("type") == "text":
+                if str(part.get("text") or "").startswith("[Session:"):
+                    return message_payload
+                break
+        return [{"type": "text", "text": scope_tag}, *message_payload]
+    return message_payload
+
+
 __all__ = [
     "MONIKA_SELF_HELP_GUIDANCE",
+    "apply_free_tier_session_tag",
     "build_concise_runtime_snapshot",
     "build_intent_cache_key",
     "build_interactive_chat_role_directive",

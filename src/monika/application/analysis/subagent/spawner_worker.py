@@ -3,6 +3,7 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set
 
 from monika.core.config.role_profiles import (
@@ -138,6 +139,9 @@ class SubagentWorker:
             f"tools={len(scoped_tools)}, timeout={self.spec.timeout_seconds}s)."
         )
 
+        workspace_cwd_val = (
+            (self.spec.metadata or {}).get("workspace_cwd") if isinstance(self.spec.metadata, dict) else None
+        )
         # Preserve caller-compiled prompt when already 4-block compiled; otherwise compile cleanly
         raw_sys = str(self.spec.system_prompt or "").strip()
         model_name = UnifiedAgentLoop._get_client_str_attr(client, "model_name", "model")
@@ -185,11 +189,13 @@ class SubagentWorker:
             compiled_system_prompt = compile_four_block_prompt(
                 task_role=canonical_role or self.spec.task_role or "deep_research",
                 domain_profile=resolved_domain,
-                role_directive=raw_sys or f"You are {self.spec.role}. Execute the delegated task rigorously.",
+                role_directive=f"You are {self.spec.role}. Execute the delegated task rigorously.",
                 task_prompt=self.spec.query,
                 settings=self.settings,
                 model_name=model_name,
                 provider_name=provider_name,
+                include_workspace_instructions=(resolved_domain in ("coding", "devops", "general", "research")),
+                workspace_cwd=Path(str(workspace_cwd_val)) if workspace_cwd_val else None,
                 inject_cache_anchor=False,
             )
 
@@ -206,9 +212,6 @@ class SubagentWorker:
             role_name=self.spec.role,
             depth=current_depth + 1,
             run_id=self.spec.worker_id,
-        )
-        workspace_cwd_val = (
-            (self.spec.metadata or {}).get("workspace_cwd") if isinstance(self.spec.metadata, dict) else None
         )
         depth_token = _subagent_depth.set(current_depth + 1)
         ws_token = bind_workspace_cwd(workspace_cwd_val) if workspace_cwd_val else None
@@ -248,12 +251,19 @@ class SubagentWorker:
                         if hasattr(compiled_system_prompt, "apply_to_messages")
                         else [{"role": "user", "content": self.spec.query}]
                     )
+                    from monika.application.agent.harness.dynamic_tool_loader import DynamicToolLoader
+
+                    prepared_scoped_tools = DynamicToolLoader.ensure_deferred_dispatch_tool_if_caching(
+                        list(scoped_tools),
+                        client,
+                        self.settings,
+                    )
                     try:
                         loop_res = await harness.run_loop(
                             session=None,
                             system_prompt=compiled_system_prompt,
                             messages=sub_messages,
-                            tools=scoped_tools,
+                            tools=prepared_scoped_tools,
                             stage_name=f"subagent_{self.spec.role.lower().replace(' ', '_')}",
                             timeout_seconds=float(self.spec.timeout_seconds),
                         )

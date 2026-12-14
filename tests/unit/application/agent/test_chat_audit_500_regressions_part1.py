@@ -488,11 +488,13 @@ async def test_tiers_stream_fallback_and_free_tier_session_scoping() -> None:
         ]
         assert "streamed_ok" in "".join(collected)
 
-    # Free-tier [Session:<id>] prefixing in UnifiedAgentLoop path (both unprefixed and already prefixed)
+    # Free-tier [Session:<id>] prefixing belongs in volatile user message tail (preserving static system_prompt KV prefix)
     captured_sys: list[str] = []
+    captured_msgs: list[list[dict[str, object]]] = []
 
-    async def _fake_run_loop(self, *, system_prompt, **kw):
+    async def _fake_run_loop(self, *, system_prompt, messages=None, **kw):
         captured_sys.append(str(system_prompt))
+        captured_msgs.append(list(messages or []))
         return SimpleNamespace(
             final_text="ok",
             tool_calls_made=0,
@@ -523,16 +525,18 @@ async def test_tiers_stream_fallback_and_free_tier_session_scoping() -> None:
         )
         await probe._execute_tier_via_harness(
             client=fake_client,
-            system_prompt="[Session:s42]\nALREADY",
+            system_prompt="PLAIN_SYS",
             history=[],
-            message_payload="hi",
+            message_payload="[Session:s42]\nALREADY_USER",
             tools=[],
             tool_executor=SimpleNamespace(session_id="s42"),
             stage_name="tier_lite",
             task_role="chat_telegram",
         )
-    assert captured_sys[0].startswith("[Session:s42]\nPLAIN_SYS")
-    assert captured_sys[1].startswith("[Session:s42]\nALREADY")
+    assert captured_sys[0] == "PLAIN_SYS"
+    assert captured_sys[1] == "PLAIN_SYS"
+    assert str(captured_msgs[0][-1]["content"]).startswith("[Session:s42]\nhi")
+    assert str(captured_msgs[1][-1]["content"]).startswith("[Session:s42]\nALREADY_USER")
 
 
 # ---------------------------------------------------------------------------

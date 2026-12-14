@@ -96,14 +96,23 @@ class PromptBuilderComponent(_ChatAgentBase):
         text_lower = text.lower()
         effective_plan = plan_mode or bool(re.match(r"^/plan\b", text_lower))
 
+        _coding_mutation = bool(
+            re.search(
+                r"\b(fix|perbaiki|buat\w*|refactor\w*|implement\w*|tulis|write|edit|patch|ubah|commit)\b",
+                text_lower,
+            )
+        )
         if explicit_domain:
             dom = explicit_domain.strip().lower()
             if dom == "coding":
                 if effective_plan:
                     return ("coding", "plan_architect")
-                if re.search(r"\b(review|audit|pr\b|diff)\b", text_lower):
+                if re.search(r"\b(review|audit|pr\b|diff)\b", text_lower) and not _coding_mutation:
                     return ("coding", "code_reviewer")
-                if re.search(r"\b(repo_research|cari\s+di\s+codebase|search\s+codebase|trace\s+code)\b", text_lower):
+                if (
+                    re.search(r"\b(repo_research|cari\s+di\s+codebase|search\s+codebase|trace\s+code)\b", text_lower)
+                    and not _coding_mutation
+                ):
                     return ("coding", "repo_researcher")
                 return ("coding", "coding_agent")
             if dom == "cua":
@@ -118,9 +127,20 @@ class PromptBuilderComponent(_ChatAgentBase):
 
         default_role = "chat_medium" if is_cli else "chat_fast"
 
-        if ChatToolRouter.CODING_PATTERNS.search(text):
+        _coding_script_with_workspace_intent = bool(
+            ChatToolRouter.SCRIPTING_PATTERNS.search(text)
+            and _coding_mutation
+            and re.search(
+                r"\b(?:tulis\s+(?:ke\s+)?file|write\s+to\s+file|ke\s+file|prototipe|prototype|"
+                r"unit\s*test|jalankan\s+test|run\s+tests?|pytest|repository|codebase|\.py)\b",
+                text_lower,
+            )
+        )
+        if ChatToolRouter.CODING_PATTERNS.search(text) or _coding_script_with_workspace_intent:
             if effective_plan:
                 return ("coding", "plan_architect")
+            if _coding_mutation:
+                return ("coding", "coding_agent")
             if ChatToolRouter.SYMBOL_PATTERNS.search(text) or ChatToolRouter.TRADE_KEYWORDS.search(text):
                 return ("coding", default_role)
             if re.search(r"\b(code\s*review|review\s+(?:diff|pr|code|kode)|audit\s+(?:diff|code))\b", text_lower):
@@ -606,7 +626,7 @@ class PromptBuilderComponent(_ChatAgentBase):
 
         # Non-trading domains (coding, CUA, general research): crisp 4-block compilation
         # WITHOUT MT5 trading persona or portfolio snapshot bleed.
-        if normalized_domain in ("coding", "cua", "research"):
+        if normalized_domain in ("coding", "devops", "cua", "research", "general"):
             host_ctx = (
                 f"Active Host OS: {platform_info['os_name']} | Shell: {platform_info['shell_name']}\n"
                 "Respond in the operator's language (Bahasa Indonesia or English) with adaptive Markdown depth "
@@ -622,7 +642,7 @@ class PromptBuilderComponent(_ChatAgentBase):
                 model_name=model_name,
                 provider_name=provider_name,
                 include_skills_index=True,
-                include_workspace_instructions=(normalized_domain == "coding"),
+                include_workspace_instructions=(normalized_domain in ("coding", "devops", "general")),
             )
             return (
                 _CompiledPromptPair(

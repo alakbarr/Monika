@@ -61,11 +61,18 @@ async def execute_two_phase_judge(
                     "domain_profile": domain_profile,
                 },
             )
+            from monika.application.agent.harness.dynamic_tool_loader import DynamicToolLoader
+
+            prepared_tools = DynamicToolLoader.ensure_deferred_dispatch_tool_if_caching(
+                list(tools),
+                client,
+                settings if isinstance(settings, dict) else {},
+            )
             loop_res = await harness.run_loop(
                 session=None,
                 system_prompt=system_prompt,
                 messages=[{"role": "user", "content": agentic_prompt}],
-                tools=tools,
+                tools=prepared_tools,
                 stage_name=stage_name,
             )
             content = str(loop_res.get("final_text") or "").strip()
