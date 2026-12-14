@@ -458,7 +458,7 @@ def test_find_tool_pairing_balanced_cut():
 
 @pytest.mark.asyncio
 async def test_compact_with_summary_model_forwards_warm_prefix():
-    """Verify compact_with_summary_model forwards system_prompt and tools to run_tool_agent."""
+    """Verify compact_with_summary_model forwards system_prompt while enforcing tools=[]."""
     compactor = ContextCompactionEngine({})
 
     # Build 8 messages to exceed len(messages) > 6
@@ -489,7 +489,9 @@ async def test_compact_with_summary_model_forwards_warm_prefix():
         assert mock_client.run_tool_agent.called
         call_kwargs = mock_client.run_tool_agent.call_args.kwargs
         assert call_kwargs.get("system_prompt") == passed_system_prompt
-        assert call_kwargs.get("tools") == passed_tools
+        assert call_kwargs.get("tools") == []
+        sent_messages = call_kwargs.get("messages") or []
+        assert sent_messages and "Do NOT call or emit any tool calls" in sent_messages[0]["content"]
 
         # Verify compacted structure preserves first turn and summary
         assert compacted[0] == messages[0]
