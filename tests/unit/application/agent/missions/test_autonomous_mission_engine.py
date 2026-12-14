@@ -463,7 +463,7 @@ def test_capability_packs_and_bounded_hydration() -> None:
 
     mission = MissionRecord(
         mission_id="msn_ctx",
-        goal="G" * 5000,
+        goal="G" * 17000,
         goal_hash=compute_goal_hash("test", MissionArchetype.STRATEGY_DISCOVERY),
         archetype=MissionArchetype.STRATEGY_DISCOVERY,
         status=MissionStatus.RUNNING,
@@ -512,7 +512,18 @@ def test_capability_packs_and_bounded_hydration() -> None:
     )
     short_ctx = build_hydrated_wave_context(short_mission, [], [], [])
     assert len(short_ctx) < MAX_HYDRATED_CONTEXT_CHARS
-    assert "Belum ada kandidat Pareto Frontier." in short_ctx
+    assert "Pareto Frontier" not in short_ctx
+
+    trading_empty = MissionRecord(
+        mission_id="msn_trade_empty",
+        goal="Cari strategi XAUUSD",
+        goal_hash="hash2",
+        archetype=MissionArchetype.STRATEGY_DISCOVERY,
+        status=MissionStatus.QUEUED,
+        origin_channel="chat",
+        origin_chat_id="c1",
+    )
+    assert "Belum ada kandidat Pareto Frontier." in build_hydrated_wave_context(trading_empty, [], [], [])
 
 
 @pytest.mark.asyncio
