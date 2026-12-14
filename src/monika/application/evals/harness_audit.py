@@ -52,12 +52,23 @@ from monika.application.evals.audit_wiring_checks import (
     _check_wiring_block4_scaffold_delivery,
     _check_wiring_canonical_task_roles_src,
     _check_wiring_chat_streaming_and_cli_identity,
+    _check_wiring_coding_engineering_dual_gate,
     _check_wiring_compact_free_prompt_compilation,
     _check_wiring_cua_skills_isolation,
     _check_wiring_delegate_worktree_isolation,
+    _check_wiring_durable_tree_session_surface,
     _check_wiring_has_sl_and_sizing_gate,
+    _check_wiring_mast_14_taxonomy_telemetry,
+    _check_wiring_permission_policy_ssot,
+    _check_wiring_post_edit_diagnostics_bounded,
+    _check_wiring_process_tree_confinement,
+    _check_wiring_shadow_git_workspace_snapshot,
     _check_wiring_shared_harness_singleton_di,
+    _check_wiring_unified_25_hooks_and_project_loader,
+    _check_wiring_unified_spill_and_compaction_ssot,
+    _check_wiring_worktree_dirty_and_session_recall,
 )
+from monika.application.evals.mast_telemetry import get_mast_telemetry_collector
 
 CHECKS: tuple[Callable[[], Awaitable[AuditResult]], ...] = (
     _check_ledger_proposal_integrity,
@@ -89,6 +100,16 @@ WIRING_CHECKS: tuple[Callable[[], Awaitable[AuditResult]], ...] = (
     _check_wiring_canonical_task_roles_src,
     _check_wiring_compact_free_prompt_compilation,
     _check_wiring_shared_harness_singleton_di,
+    _check_wiring_permission_policy_ssot,
+    _check_wiring_process_tree_confinement,
+    _check_wiring_durable_tree_session_surface,
+    _check_wiring_unified_spill_and_compaction_ssot,
+    _check_wiring_coding_engineering_dual_gate,
+    _check_wiring_shadow_git_workspace_snapshot,
+    _check_wiring_post_edit_diagnostics_bounded,
+    _check_wiring_unified_25_hooks_and_project_loader,
+    _check_wiring_worktree_dirty_and_session_recall,
+    _check_wiring_mast_14_taxonomy_telemetry,
 )
 
 
@@ -115,6 +136,7 @@ async def _run_check_list(checks: tuple[Callable[[], Awaitable[AuditResult]], ..
         generated_at=datetime.now(timezone.utc).isoformat(),
         duration_ms=elapsed_ms,
         checks=results,
+        mast_telemetry=get_mast_telemetry_collector().summarize(),
     )
 
 

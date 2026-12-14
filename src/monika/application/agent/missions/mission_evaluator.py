@@ -12,15 +12,11 @@ import re
 import subprocess
 from typing import Any
 
-from monika.application.agent.harness.session_surface import SessionSurface
-from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
 from monika.application.agent.missions.mission_acceptance_verifier import (
     VerificationResult,
     verify_coding_or_contract_mission,
     verify_deliverable_mission,
 )
-from monika.application.analysis.tools.executor import ToolExecutor
-from monika.application.analysis.tools.unified_registry import unified_tool_registry
 from monika.core.config.settings import load_all_config
 from monika.core.container import get_container
 from monika.domain.ports.mission_store_port import (
@@ -29,6 +25,10 @@ from monika.domain.ports.mission_store_port import (
     MissionWaveRecord,
 )
 from monika.domain.ports.runtime_ports import create_llm_client, resolve_task_client_or_fallback
+
+# Lazy-bound on demand to preserve cold-start import boundaries while supporting test patching
+ToolExecutor: Any = None
+UnifiedAgentLoop: Any = None
 
 logger = logging.getLogger("Monika.Application.Agent.Missions.MissionEvaluator")
 
@@ -154,6 +154,8 @@ def _extract_eval_json(text: str) -> dict[str, Any] | None:
 
 
 def _select_readonly_eval_tools() -> list[dict[str, Any]]:
+    from monika.application.analysis.tools.unified_registry import unified_tool_registry
+
     unified_tool_registry._ensure_builtins_loaded()
     allowed = set(EVALUATOR_READONLY_TOOLS)
     all_schemas = unified_tool_registry.get_anthropic_tools()
@@ -348,10 +350,23 @@ class MissionEvaluator:
             ]
         )
 
+        from monika.application.agent.harness.session_surface import SessionSurface
+
+        loop_cls = UnifiedAgentLoop
+        if loop_cls is None:
+            from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as _UnifiedAgentLoop
+
+            loop_cls = _UnifiedAgentLoop
+        executor_cls = ToolExecutor
+        if executor_cls is None:
+            from monika.application.analysis.tools.executor import ToolExecutor as _ToolExecutor
+
+            executor_cls = _ToolExecutor
+
         fresh_surface = SessionSurface(session_id=f"{mission.mission_id}_eval_w{mission.current_wave + 1}")
-        loop = UnifiedAgentLoop(
+        loop = loop_cls(
             llm_client=client,
-            tool_executor=ToolExecutor(session=None, settings=settings),
+            tool_executor=executor_cls(session=None, settings=settings),
             settings=settings,
             max_tool_turns=self._max_turns,
             domain_profile="coding"

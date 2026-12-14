@@ -13,6 +13,7 @@ from . import (
     base as base,
     chat_cases as chat_cases,
     debate_cases as debate_cases,
+    general_autonomous_cases as general_autonomous_cases,
     macro_cases as macro_cases,
     news_cases as news_cases,
     reflex_cases as reflex_cases,
@@ -22,6 +23,12 @@ from . import (
     stage2_cases as stage2_cases,
 )
 from .base import BenchmarkCase, TaskSpec, _sym
+from .general_autonomous_cases import (
+    _case_autonomous_cli_workflow,
+    _case_autonomous_coding_repair,
+    _case_autonomous_multi_turn_research,
+    _case_autonomous_workspace_recovery,
+)
 from .macro_cases import _case_stage1_delta_revision
 from .chat_cases import (
     _FALLBACK_CHAT_QUESTIONS,
@@ -203,4 +210,9 @@ __all__ = [
     "_case_harness_hallucination_detect",
     "_case_harness_context_efficiency",
     "_case_harness_self_correction",
+    "_case_autonomous_coding_repair",
+    "_case_autonomous_multi_turn_research",
+    "_case_autonomous_cli_workflow",
+    "_case_autonomous_workspace_recovery",
+    "general_autonomous_cases",
 ]

@@ -26,6 +26,7 @@ class AuditReport:
     generated_at: str
     duration_ms: float
     checks: List[AuditResult]
+    mast_telemetry: Dict[str, Any] = field(default_factory=dict)
 
     @property
     def passed(self) -> int:
@@ -40,7 +41,7 @@ class AuditReport:
         return self.failed == 0
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        payload: Dict[str, Any] = {
             "version": AUDIT_VERSION,
             "generated_at": self.generated_at,
             "duration_ms": self.duration_ms,
@@ -61,6 +62,9 @@ class AuditReport:
                 for c in self.checks
             ],
         }
+        if self.mast_telemetry:
+            payload["mast_telemetry"] = dict(self.mast_telemetry)
+        return payload
 
 
 # ------------------------------------------------------------------------------

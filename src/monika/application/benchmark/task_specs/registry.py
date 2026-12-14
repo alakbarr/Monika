@@ -28,6 +28,12 @@ from .debate_cases import (
     _case_debate_judge,
     _case_stage2_adjudicator,
 )
+from .general_autonomous_cases import (
+    _case_autonomous_cli_workflow,
+    _case_autonomous_coding_repair,
+    _case_autonomous_multi_turn_research,
+    _case_autonomous_workspace_recovery,
+)
 from .macro_cases import (
     _case_context_compaction,
     _case_deep_research,
@@ -166,5 +172,14 @@ TASKS: dict[str, TaskSpec] = {
     ),
     "harness_self_correction": TaskSpec(
         "harness_self_correction", "trade_decision", "json", _case_harness_self_correction
+    ),
+    # 11. General Autonomous Agent Workflows (Coding, Research, CLI, Workspace Recovery)
+    "autonomous_coding_repair": TaskSpec("autonomous_coding_repair", "coding", "text", _case_autonomous_coding_repair),
+    "autonomous_multi_turn_research": TaskSpec(
+        "autonomous_multi_turn_research", "coding", "text", _case_autonomous_multi_turn_research
+    ),
+    "autonomous_cli_workflow": TaskSpec("autonomous_cli_workflow", "coding", "text", _case_autonomous_cli_workflow),
+    "autonomous_workspace_recovery": TaskSpec(
+        "autonomous_workspace_recovery", "coding", "text", _case_autonomous_workspace_recovery
     ),
 }

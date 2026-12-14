@@ -1984,6 +1984,9 @@ harness:
   turnstop_faithfulness_enabled: true
   mission_wave_auditor_enabled: true
   autonomy_mode: null                       # null = auto per channel (autonomous_workspace on CLI/Missions/Worktrees, supervised on Telegram/Gateway)
+  # Declarative repo hooks: optional .monika/hooks.yaml (validated against SUPPORTED_HOOKS & hardline terminal blocklist; write-protected by PermissionPolicy)
+  # Container sandbox opt-in: terminal/process calls support require_docker=true (fail closed if Docker daemon unavailable) and native OS process-tree termination
+  # Workspace snapshots: bare shadow-Git store under data/snapshots/<ws_hash>.git used by MissionService and CLI `/undo` without touching user `.git/` history
   domain_budgets:
     trading:
       max_turn_cost_usd: 1.50

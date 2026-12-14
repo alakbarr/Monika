@@ -1373,6 +1373,21 @@
     - `clear() -> None` - *Clears the marker upon clean task completion.*
     - `check_interrupted(max_age_seconds: float) -> TurnMarker | None` - *Checks if an interrupted turn exists and is within the freshness window.*
 
+#### `workspace_snapshot.py` - *Bare shadow-Git workspace snapshotting independent of repository .git history.*
+- **Path**: [`src/monika/core/primitives/workspace_snapshot.py`](src/monika/core/primitives/workspace_snapshot.py)
+- **Classes**:
+  - `class SnapshotMetadata`: Immutable record for a captured shadow workspace snapshot.
+  - `class WorkspaceSnapshot`: Tracks, diffs, and reverts workspace state via an isolated bare shadow-Git store.
+    - `__init__(workspace_root: Path | str) -> None`
+    - `capture_snapshot(label: str) -> str | None` - *Capture current workspace files into an isolated shadow commit.*
+    - `diff_since(snapshot_id: str) -> str` - *Return a bounded file-status and stat diff from snapshot_id to live workspace.*
+    - `revert_to(snapshot_id: str) -> bool` - *Restore workspace files to snapshot_id without modifying user .git state.*
+    - `list_snapshots(limit: int) -> list[SnapshotMetadata]` - *List recent shadow snapshots newest-first.*
+    - `async capture_snapshot_async(label: str) -> str | None` - *Async wrapper around capture_snapshot.*
+    - `async diff_since_async(snapshot_id: str) -> str` - *Async wrapper around diff_since.*
+    - `async revert_to_async(snapshot_id: str) -> bool` - *Async wrapper around revert_to.*
+    - `async list_snapshots_async(limit: int) -> list[SnapshotMetadata]` - *Async wrapper around list_snapshots.*
+
 #### `worktree.py` - *Subagent Worktree Isolation Manager.*
 - **Path**: [`src/monika/core/primitives/worktree.py`](src/monika/core/primitives/worktree.py)
 - **Classes**:
@@ -7190,7 +7205,7 @@
 
 ### Folder: `src/monika/application/agent/harness` <a id="folder-srcmonikaapplicationagentharness"></a>
 
-#### `__init__.py`
+#### `__init__.py` - *Unified agentic execution harness package (lazy UnifiedAgentLoop export for cycle-safe startup).*
 - **Path**: [`src/monika/application/agent/harness/__init__.py`](src/monika/application/agent/harness/__init__.py)
 
 #### `_compaction_state_restoration.py` - *Safety-net spill persistence and Post-Compaction State Restoration helpers.*
@@ -7480,6 +7495,23 @@
     - `audit_claimed_completion(response_text: str, touched_files: Optional[List[str]], ledger: Optional[Any]) -> DeliverableVerdict` - *Audits model response text for claimed file operations.*
 - **Top-Level Functions**:
   - `is_substantive_verification_command(tool_name: str, tool_args: Optional[Dict[str, Any]]) -> bool`: Return True only when the verification tool ran a substantive check rather than a read-only/no-op command.
+
+#### `post_edit_diagnostics.py` - *Bounded 3-tier diff-filtered post-edit diagnostics and POST_EDIT hook emitter.*
+- **Path**: [`src/monika/application/agent/harness/post_edit_diagnostics.py`](src/monika/application/agent/harness/post_edit_diagnostics.py)
+- **Classes**:
+  - `class DiagnosticIssue`: Single structured post-edit syntax, lint, or type finding.
+    - `baseline_key() -> tuple[int, str, str]`
+    - `format_line() -> str`
+  - `class PostEditDiagnosticsReport`: Aggregated diff-filtered diagnostics attached to an edit outcome.
+    - `to_dict() -> dict[str, Any]`
+- **Top-Level Functions**:
+  - `extract_edited_paths(tool_name: str, tool_args: Mapping[str, Any] | None, outcome_content: str) -> list[Path]`: Extract unique resolved target paths touched by an editing tool call.
+  - `async capture_diagnostics_baseline(paths: Sequence[Path]) -> dict[str, set[tuple[int, str, str]]]`: Snapshot pre-existing issues for existing files so post-edit reporting is diff-filtered.
+  - `async collect_post_edit_diagnostics(paths: Sequence[Path]) -> PostEditDiagnosticsReport`: Collect diff-filtered post-edit diagnostics bounded by timeout_s and max 10 findings.
+  - `async capture_batch_edit_baselines(calls: Sequence[PlannedToolCall]) -> dict[str, set[tuple[int, str, str]]]`: Capture pre-edit baselines for all target paths referenced in a tool batch.
+  - `async enrich_outcomes_after_execution(outcomes: list[ToolCallOutcome], call_args_by_id: Mapping[str, Any]) -> list[ToolCallOutcome]`: Emit POST_TOOL_CALL/ON_TOOL_EXECUTION and run bounded POST_EDIT diagnostics.
+  - `async execute_batch_with_post_edit(scheduler: Any) -> list[ToolCallOutcome]`: Capture edit baselines, execute a planned batch, and attach diff-filtered diagnostics.
+  - `async run_single_post_edit_for_result(tool_name: str, tool_args: Mapping[str, Any] | None, res_obj: Any) -> Any`: Attach diff-filtered diagnostics and emit POST_EDIT for legacy dict/str tool results.
 
 #### `pseudo_tool_parser.py` - *File: src/monika/application/agent/harness/pseudo_tool_parser.py*
 - **Path**: [`src/monika/application/agent/harness/pseudo_tool_parser.py`](src/monika/application/agent/harness/pseudo_tool_parser.py)
@@ -8061,6 +8093,11 @@
 - **Top-Level Functions**:
   - `get_autonomous_mission_service() -> AutonomousMissionService`: Resolve the container-managed AutonomousMissionService singleton.
   - `clear_autonomous_mission_service() -> None`: Clear the container-managed AutonomousMissionService singleton for test isolation.
+
+#### `mission_skill_crystallizer.py` - *Non-blocking post-mission skill crystallization for verified multi-wave outcomes.*
+- **Path**: [`src/monika/application/agent/missions/mission_skill_crystallizer.py`](src/monika/application/agent/missions/mission_skill_crystallizer.py)
+- **Top-Level Functions**:
+  - `async crystallize_completed_mission(mission: MissionRecord) -> Path | None`: Persist a reusable Markdown skill for successful multi-wave missions (<= 30s, fail-open).
 
 #### `omnichannel_notifier.py` - *Omnichannel notification broadcaster (WebSocket + Telegram/NotifierPort) for autonomous missions.*
 - **Path**: [`src/monika/application/agent/missions/omnichannel_notifier.py`](src/monika/application/agent/missions/omnichannel_notifier.py)
@@ -13622,6 +13659,15 @@
   - `class MissingDependencyError(PluginDependencyError)`: Raised when a required plugin dependency is missing.
 - **Top-Level Functions**:
   - `load_manifest_file(path: Any) -> PluginManifest`: Parse and validate a plugin.yaml manifest file.
+
+#### `project_hooks_loader.py` - *Declarative project-local lifecycle hooks loader (.monika/hooks.yaml).*
+- **Path**: [`src/monika/application/plugins/project_hooks_loader.py`](src/monika/application/plugins/project_hooks_loader.py)
+- **Classes**:
+  - `class ProjectHookCommandRule(BaseModel)`: Single validated command rule bound to a lifecycle hook in .monika/hooks.yaml.
+  - `class ProjectHooksManifest(BaseModel)`: Schema for optional workspace .monika/hooks.yaml file.
+- **Top-Level Functions**:
+  - `load_project_hooks(workspace_root: Path | str | None) -> list[str]`: Validate and register workspace .monika/hooks.yaml rules into HookDispatcher.
+  - `async emit_lifecycle_hook_safe(hook_name: str) -> list[Any]`: Non-fatally emit a lifecycle hook on HookDispatcher without breaking callers.
 
 ### Folder: `src/monika/application/plugins/analysis_pipelines/macro_to_asset` <a id="folder-srcmonikaapplicationpluginsanalysispipelinesmacrotoasset"></a>
 

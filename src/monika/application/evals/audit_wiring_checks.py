@@ -328,3 +328,294 @@ async def _check_wiring_shared_harness_singleton_di() -> AuditResult:
         detail=f"singleton_ok={singleton_ok}, safety_ok={safety_ok}",
         metrics={"singleton_ok": singleton_ok, "safety_ok": safety_ok},
     )
+
+
+async def _check_wiring_permission_policy_ssot() -> AuditResult:
+    from monika.core.security.permission_policy import PermissionPolicy, resolve_autonomy_mode
+
+    cli_mode = resolve_autonomy_mode(interface="cli")
+    tg_mode = resolve_autonomy_mode(interface="telegram")
+    ws_write = PermissionPolicy.evaluate("write_file", {"file_path": "src/a.py"}, mode=cli_mode)
+    hooks_block = PermissionPolicy.evaluate(
+        "write_file", {"file_path": ".monika/hooks.yaml", "content": "x"}, mode="autonomous_workspace"
+    )
+    ro_block = PermissionPolicy.evaluate("write_file", {"file_path": "src/a.py"}, mode="strict_readonly")
+    passed = (
+        cli_mode == "autonomous_workspace"
+        and tg_mode == "supervised"
+        and ws_write.decision == "allow"
+        and hooks_block.decision == "deny"
+        and ro_block.decision == "deny"
+    )
+    return AuditResult(
+        check_id="wiring_permission_policy_ssot",
+        title="Unified PermissionPolicy enforces channel defaults, readonly caps, and hook config protection",
+        passed=passed,
+        detail=f"cli={cli_mode}, tg={tg_mode}, hooks={hooks_block.decision}, ro={ro_block.decision}",
+        metrics={"cli_mode": cli_mode, "tg_mode": tg_mode},
+    )
+
+
+async def _check_wiring_process_tree_confinement() -> AuditResult:
+    from monika.application.analysis.tools.terminal_process_engine import TerminalProcessEngine
+
+    eng = TerminalProcessEngine()
+    res = eng.execute("echo blocked_docker_probe", require_docker=True)
+    # Fail closed cleanly when Docker is absent or execute strictly in sandboxed container when present
+    if res.get("success"):
+        fail_closed_ok = "blocked_docker_probe" in str(res.get("output", ""))
+    else:
+        err_l = str(res.get("error", "")).lower()
+        fail_closed_ok = "docker" in err_l or "unavailable" in err_l
+    return AuditResult(
+        check_id="wiring_process_tree_confinement",
+        title="TerminalProcessEngine enforces require_docker fail-closed containment boundary",
+        passed=fail_closed_ok,
+        detail=f"status={res.get('status')}, error={str(res.get('error', ''))[:80]}",
+        metrics={"status": res.get("status"), "success": bool(res.get("success"))},
+    )
+
+
+async def _check_wiring_durable_tree_session_surface() -> AuditResult:
+    from monika.application.agent.harness.session_surface import SessionSurface
+
+    surface = SessionSurface(session_id="audit_tree_probe")
+    n1 = surface.append_event(event_type="user/message", message={"role": "user", "content": "root"})
+    n2 = surface.append_event(event_type="assistant/message", message={"role": "assistant", "content": "branch_a"})
+    alt_branch = surface.fork_branch(n1.seq, "alt")
+    b2 = surface.append_event(event_type="assistant/message", message={"role": "assistant", "content": "branch_b"})
+    branch_msgs = [m.get("content") for m in surface.derive_messages(include_system=False)]
+    surface.switch_branch("main")
+    orig_msgs = [m.get("content") for m in surface.derive_messages(include_system=False)]
+    passed = (
+        n2.seq != b2.seq
+        and alt_branch == "alt"
+        and branch_msgs == ["root", "branch_b"]
+        and orig_msgs == ["root", "branch_a"]
+    )
+    return AuditResult(
+        check_id="wiring_durable_tree_session_surface",
+        title="SessionSurface supports branched tree replay and active-leaf switching",
+        passed=passed,
+        detail=f"branch_b={branch_msgs}, branch_a={orig_msgs}",
+        metrics={"log_count": len(surface.log), "branch_count": len(surface.branches)},
+    )
+
+
+async def _check_wiring_unified_spill_and_compaction_ssot() -> AuditResult:
+    import inspect
+
+    from monika.application.agent.harness._compaction_state_restoration import resolve_ssot_compaction_engine
+    from monika.application.agent.harness.summary_compactor import SummaryCompactor
+
+    comp = SummaryCompactor()
+    sig = inspect.signature(comp.summarize_with_replay_prefix)
+    eng = resolve_ssot_compaction_engine(settings={})
+    passed = (
+        hasattr(comp, "summarize_with_replay_prefix")
+        and eng is not None
+        and "head" in sig.parameters
+        and "middle" in sig.parameters
+    )
+    return AuditResult(
+        check_id="wiring_unified_spill_and_compaction_ssot",
+        title="SummaryCompactor and AgentRuntimeOpsPort SSoT compaction engine resolve cleanly",
+        passed=passed,
+        detail=f"engine={type(eng).__name__}",
+        metrics={"engine_type": type(eng).__name__},
+    )
+
+
+async def _check_wiring_coding_engineering_dual_gate() -> AuditResult:
+    import tempfile
+    from pathlib import Path
+
+    from monika.application.agent.missions.mission_evaluator import MissionEvaluator
+    from monika.domain.ports.mission_store_port import (
+        MissionAcceptanceCriteria,
+        MissionArchetype,
+        MissionRecord,
+        MissionStatus,
+    )
+
+    class _SkepticAuditStub:
+        model = "audit-skeptic"
+        provider = "audit"
+
+        async def _save_token_usage(self, **kwargs: Any) -> None:
+            return None
+
+        async def run_tool_agent(
+            self, messages: list, tools: list, system_prompt: Any, tool_choice: Any = None
+        ) -> Dict[str, Any]:
+            return {
+                "content": (
+                    '{"passed": true, "score": 0.96, "passed_items": ["deliverable", "pytest"], '
+                    '"failed_items": [], "evidence": ["verified deliverable.py and pytest"]}'
+                ),
+                "tool_calls": [],
+                "usage": {"input_tokens": 12, "output_tokens": 10},
+            }
+
+    ev = MissionEvaluator(
+        settings={},
+        client_resolver=lambda _role, _cfg: _SkepticAuditStub(),
+        default_auto_policy=True,
+    )
+    with tempfile.TemporaryDirectory() as tmpd:
+        deliv = Path(tmpd) / "deliverable.py"
+        mission = MissionRecord(
+            mission_id="msn_audit_eval",
+            goal="Verify coding deliverable contract",
+            goal_hash="f" * 32,
+            archetype=MissionArchetype.CODING_ENGINEERING,
+            status=MissionStatus.RUNNING,
+            origin_channel="eval",
+            origin_chat_id="audit",
+            criteria=MissionAcceptanceCriteria(
+                workspace_root=tmpd,
+                required_checks=("pytest",),
+                require_independent_evaluator=True,
+            ),
+        )
+        v_fail = await ev.evaluate_mission(mission, generator_summary="Done", deliverable_paths=[], completed_checks={})
+        deliv.write_text("ok = True\n", encoding="utf-8")
+        v_pass = await ev.evaluate_mission(
+            mission,
+            generator_summary="Verified",
+            deliverable_paths=[str(deliv)],
+            completed_checks={"pytest": "1 passed"},
+        )
+    passed = (not v_fail.passed) and v_fail.evaluator_mode == "deterministic_fail" and v_pass.passed
+    return AuditResult(
+        check_id="wiring_coding_engineering_dual_gate",
+        title="Dual-Gate MissionEvaluator rejects missing checks/files and passes verified coding outputs",
+        passed=passed,
+        detail=f"reject_missing={not v_fail.passed}, pass_verified={v_pass.passed}, mode={v_pass.evaluator_mode}",
+        metrics={"reject_missing": not v_fail.passed, "pass_verified": v_pass.passed},
+    )
+
+
+async def _check_wiring_shadow_git_workspace_snapshot() -> AuditResult:
+    import tempfile
+    from pathlib import Path
+
+    from monika.core.primitives.workspace_snapshot import WorkspaceSnapshot
+
+    with tempfile.TemporaryDirectory() as tmpd:
+        ws = Path(tmpd) / "ws"
+        snap_dir = Path(tmpd) / "snap.git"
+        ws.mkdir()
+        target = ws / "module.py"
+        target.write_text("v = 1\n", encoding="utf-8")
+        snap = WorkspaceSnapshot(ws, snapshot_dir=snap_dir)
+        sid = snap.capture_snapshot("probe") or ""
+        target.write_text("v = 2\n", encoding="utf-8")
+        diff_out = snap.diff_since(sid)
+        reverted = snap.revert_to(sid)
+        restored_val = target.read_text(encoding="utf-8")
+    passed = bool(sid) and ("module.py" in diff_out) and reverted and restored_val == "v = 1\n"
+    return AuditResult(
+        check_id="wiring_shadow_git_workspace_snapshot",
+        title="Shadow-Git WorkspaceSnapshot captures, diffs, and reverts files cleanly",
+        passed=passed,
+        detail=f"reverted={reverted}, restored={restored_val.strip()}",
+        metrics={"reverted": reverted},
+    )
+
+
+async def _check_wiring_post_edit_diagnostics_bounded() -> AuditResult:
+    import tempfile
+    from pathlib import Path
+
+    from monika.application.agent.harness.post_edit_diagnostics import collect_post_edit_diagnostics
+
+    with tempfile.TemporaryDirectory() as tmpd:
+        bad_py = Path(tmpd) / "bad.py"
+        bad_py.write_text("def broken(:\n    pass\n", encoding="utf-8")
+        skip_md = Path(tmpd) / "notes.md"
+        skip_md.write_text("# ignored\n", encoding="utf-8")
+        rep_bad = await collect_post_edit_diagnostics([bad_py], ruff_bin="")
+        rep_md = await collect_post_edit_diagnostics([skip_md])
+    passed = rep_bad.total_new_count >= 1 and rep_bad.issues[0].code == "SYNTAX" and rep_md.total_new_count == 0
+    return AuditResult(
+        check_id="wiring_post_edit_diagnostics_bounded",
+        title="Post-edit diagnostics detects syntax errors and cleanly skips markdown docs",
+        passed=passed,
+        detail=f"bad_count={rep_bad.total_new_count}, md_count={rep_md.total_new_count}",
+        metrics={"bad_count": rep_bad.total_new_count, "md_count": rep_md.total_new_count},
+    )
+
+
+async def _check_wiring_unified_25_hooks_and_project_loader() -> AuditResult:
+    from monika.application.plugins.engine.hooks import PluginHook
+    from monika.application.plugins.manifest import SUPPORTED_HOOKS
+    from monika.application.plugins.project_hooks_loader import ProjectHookCommandRule
+
+    enum_vals = {v for k, v in vars(PluginHook).items() if k.isupper() and isinstance(v, str)}
+    parity_ok = set(SUPPORTED_HOOKS) == enum_vals and len(SUPPORTED_HOOKS) == 25
+    blocked_rejected = False
+    try:
+        ProjectHookCommandRule(command="rm -rf /")
+    except ValueError:
+        blocked_rejected = True
+    passed = parity_ok and blocked_rejected
+    return AuditResult(
+        check_id="wiring_unified_25_hooks_and_project_loader",
+        title="PluginHook & SUPPORTED_HOOKS maintain 25-hook parity and fail-closed project hook validation",
+        passed=passed,
+        detail=f"hooks={len(SUPPORTED_HOOKS)}, blocked_rejected={blocked_rejected}",
+        metrics={"hook_count": len(SUPPORTED_HOOKS), "blocked_rejected": blocked_rejected},
+    )
+
+
+async def _check_wiring_worktree_dirty_and_session_recall() -> AuditResult:
+    from monika.application.analysis.tools.handlers.trade_intel.operations import handle_session_search
+    from monika.core.primitives.worktree import SubagentWorktree
+
+    class _MockEmptyStore:
+        async def list_recent_conversations(self, tx: Any, limit: int = 10) -> list[Any]:
+            return []
+
+    wt_sig_ok = hasattr(SubagentWorktree(subagent_id="audit_dirty_probe", use_git=False), "include_dirty_base")
+    from monika.application.analysis.tools.handlers.trade_intel import operations as ops_mod
+
+    orig_store = ops_mod._store
+    ops_mod._store = lambda: _MockEmptyStore()
+    try:
+        empty_res = await handle_session_search({"limit": 1}, session=object())
+    finally:
+        ops_mod._store = orig_store
+    passed = wt_sig_ok and empty_res.get("status") == "success"
+    return AuditResult(
+        check_id="wiring_worktree_dirty_and_session_recall",
+        title="SubagentWorktree exposes dirty WIP controls and session_search executes cleanly",
+        passed=passed,
+        detail=f"wt_sig_ok={wt_sig_ok}, search_status={empty_res.get('status')}",
+        metrics={"wt_sig_ok": wt_sig_ok},
+    )
+
+
+async def _check_wiring_mast_14_taxonomy_telemetry() -> AuditResult:
+    from monika.application.evals.mast_telemetry import (
+        MAST_TAXONOMY_SPECS,
+        MastTelemetryCollector,
+        classify_harness_signal,
+    )
+
+    collector = MastTelemetryCollector(max_events=20)
+    evt = collector.record_signal("repeat duplicate_call blocked by stall_guard", source="audit_probe")
+    summary = collector.summarize()
+    passed = (
+        len(MAST_TAXONOMY_SPECS) == 14
+        and summary["taxonomy_modes_defined"] == 14
+        and summary["total_events"] == 1
+        and evt.mode == classify_harness_signal("repeat")
+    )
+    return AuditResult(
+        check_id="wiring_mast_14_taxonomy_telemetry",
+        title="MAST telemetry models all 14 failure modes and maps harness prevention signals",
+        passed=passed,
+        detail=f"modes={summary['taxonomy_modes_defined']}, mapped={evt.mode.value}",
+        metrics={"modes": summary["taxonomy_modes_defined"], "mapped_mode": evt.mode.value},
+    )

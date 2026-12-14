@@ -48,6 +48,7 @@ Monika/
 │       │   │   │   ├── message_repair.py
 │       │   │   │   ├── path_policy.py
 │       │   │   │   ├── physical_deliverable_gate.py
+│       │   │   │   ├── post_edit_diagnostics.py
 │       │   │   │   ├── pseudo_tool_parser.py
 │       │   │   │   ├── repeat_tool_guard.py
 │       │   │   │   ├── repetition_guard.py
@@ -93,6 +94,7 @@ Monika/
 │       │   │   │   ├── mission_evaluator.py
 │       │   │   │   ├── mission_runner.py
 │       │   │   │   ├── mission_service.py
+│       │   │   │   ├── mission_skill_crystallizer.py
 │       │   │   │   └── omnichannel_notifier.py
 │       │   │   ├── monitors/
 │       │   │   │   ├── __init__.py
@@ -874,7 +876,8 @@ Monika/
 │       │   │   │   ├── installer.py
 │       │   │   │   └── lifecycle.py
 │       │   │   ├── __init__.py
-│       │   │   └── manifest.py
+│       │   │   ├── manifest.py
+│       │   │   └── project_hooks_loader.py
 │       │   ├── protocol/
 │       │   │   ├── __init__.py
 │       │   │   ├── brief_contamination_guard.py
@@ -1188,6 +1191,7 @@ Monika/
 │       │   │   ├── retry.py
 │       │   │   ├── tick_coalescer.py
 │       │   │   ├── turn_marker.py
+│       │   │   ├── workspace_snapshot.py
 │       │   │   └── worktree.py
 │       │   ├── risk/
 │       │   │   ├── __init__.py
@@ -3143,6 +3147,7 @@ Monika/
 │   │   │   │   │   ├── test_message_repair.py
 │   │   │   │   │   ├── test_p5_self_diagnosis_and_doctor.py
 │   │   │   │   │   ├── test_phase0_security_and_harness_fixes.py
+│   │   │   │   │   ├── test_phase4_snapshots_diagnostics_hooks_worktree.py
 │   │   │   │   │   ├── test_playwright_aria_and_acp_cancel.py
 │   │   │   │   │   ├── test_plugins_acp_telemetry.py
 │   │   │   │   │   ├── test_pre_execution_observed_gate.py
@@ -4659,4 +4664,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4159
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4164
