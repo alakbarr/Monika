@@ -382,7 +382,8 @@ async def run_compact_with_summary_model(
     active_client: Optional[Any],
     salience_client: Optional[Any] = None,
 ) -> List[Dict[str, Any]]:
-    """Layer 2 synthesis using lightweight model with warm-prefix replay."""
+    """Layer 2 synthesis using lightweight model with warm-prefix replay and tools disabled."""
+    del tools
     try:
         from monika.infrastructure.providers.llm_factory import get_client_for_task
 
@@ -435,6 +436,8 @@ async def run_compact_with_summary_model(
                     else ""
                 )
                 compaction_user_msg = (
+                    "CRITICAL INSTRUCTION: Do NOT call or emit any tool calls. "
+                    "Reply ONLY with structured text enclosed in <compacted-summary>...</compacted-summary>.\n\n"
                     "Condense the following intermediate analysis and tool observations into dense, structured XML sections:\n\n"
                     f"{turns_text}{pinned_section}\n\n"
                     "Output ONLY structured content enclosed in <compacted-summary>...</compacted-summary>."
@@ -446,7 +449,7 @@ async def run_compact_with_summary_model(
                     try:
                         resp = await client.run_tool_agent(
                             messages=compaction_messages,
-                            tools=tools if tools is not None else [],
+                            tools=[],
                             system_prompt=effective_system_prompt,
                         )
                         if resp:

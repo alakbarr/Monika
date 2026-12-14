@@ -188,6 +188,8 @@ class StreamRelay:
         tool_choice = getattr(harness, "_next_turn_tool_choice", None)
         active_max_tokens = getattr(harness, "_active_max_tokens", None)
         active_temperature = getattr(harness, "_active_temperature", None)
+        raw_prefix_hash = getattr(getattr(harness, "_active_surface", None), "prefix_hash", None)
+        surface_prefix_hash = raw_prefix_hash if isinstance(raw_prefix_hash, str) and raw_prefix_hash else None
 
         def _optional_llm_kwargs(method: Any) -> Dict[str, Any]:
             extra: Dict[str, Any] = {}
@@ -205,6 +207,8 @@ class StreamRelay:
                     extra["max_tokens"] = active_max_tokens
                 if isinstance(active_temperature, (int, float)) and ("temperature" in params or has_var_kw):
                     extra["temperature"] = float(active_temperature)
+                if surface_prefix_hash is not None and ("prefix_hash" in params or has_var_kw):
+                    extra["prefix_hash"] = surface_prefix_hash
                 return extra
             except ValueError, TypeError:
                 return {}

@@ -275,66 +275,9 @@ class ContextBudgetManager:
         system_prompt: Any = "",
     ) -> List[Dict[str, Any]]:
         """Proactively compact SessionSurface before context overflow when compactor triggers."""
-        current_messages = ctx.active_surface.derive_messages(include_system=False)
-        compactor = getattr(harness, "compactor", None)
-        if compactor is None or not current_messages:
-            return current_messages
-        try:
-            raw_h_cw = getattr(harness, "context_window", 0)
-            ctx_win = (
-                int(raw_h_cw)
-                if isinstance(raw_h_cw, (int, float)) and not isinstance(raw_h_cw, bool) and raw_h_cw > 0
-                else 0
-            )
-            if ctx_win <= 0:
-                client = getattr(harness, "llm_client", None)
-                raw_c_cw = getattr(client, "context_window", 0)
-                ctx_win = (
-                    int(raw_c_cw)
-                    if isinstance(raw_c_cw, (int, float)) and not isinstance(raw_c_cw, bool) and raw_c_cw > 0
-                    else 0
-                )
-            if ctx_win <= 0:
-                from monika.domain.ports.runtime_ports import get_model_capabilities
+        from monika.application.agent.harness._compaction_state_restoration import proactively_compact_surface
 
-                client = getattr(harness, "llm_client", None)
-                m_id = str(getattr(client, "model_name", None) or getattr(client, "model", None) or "")
-                ctx_win = int(getattr(get_model_capabilities(m_id), "context_window", 128000) or 128000)
-            # Fast char pre-check before touching compactor on short interactive turns
-            est_chars = sum(len(str(m.get("content", ""))) for m in current_messages)
-            if est_chars < int(ctx_win * 2.4):
-                return current_messages
-            domain_profile = getattr(harness, "domain_profile", None)
-            if hasattr(compactor, "check_and_compact_async"):
-                compacted = await compactor.check_and_compact_async(
-                    current_messages,
-                    context_window=ctx_win,
-                    system_prompt=system_prompt,
-                    tools=ctx.active_tools,
-                    settings=getattr(harness, "settings", None),
-                    domain_profile=domain_profile,
-                )
-            elif hasattr(compactor, "check_and_compact"):
-                compacted = compactor.check_and_compact(
-                    current_messages,
-                    context_window=ctx_win,
-                    domain_profile=domain_profile,
-                )
-            else:
-                return current_messages
-            if (
-                isinstance(compacted, list)
-                and compacted is not current_messages
-                and len(compacted) <= len(current_messages)
-            ):
-                from monika.application.agent.harness.message_repair import repair_message_history
-
-                repaired = repair_message_history(compacted)
-                ctx.active_surface.replace_non_system_messages(repaired, event_type="compaction/summary")
-                return ctx.active_surface.derive_messages(include_system=False)
-        except Exception as exc:
-            logger.debug(f"[ContextBudgetManager] Proactive compaction check skipped: {exc}")
-        return current_messages
+        return await proactively_compact_surface(harness, ctx, system_prompt=system_prompt)
 
     @staticmethod
     def capture_client_thinking_state(client: Any) -> Dict[str, Any]:

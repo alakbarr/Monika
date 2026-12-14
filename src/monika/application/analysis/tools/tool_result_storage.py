@@ -39,6 +39,7 @@ class ToolResultStorage(metaclass=ContainerSingletonMeta):
             from monika.core.paths import get_data_dir
 
             resolved_dir = get_data_dir() / "tool_results"
+        self._use_canonical_port = storage_dir is None and self.DEFAULT_STORAGE_DIR == _FALLBACK_STORAGE_DIR
         self.storage_dir = resolved_dir
         self.threshold_bytes = threshold_bytes
         self._ensure_dir()
@@ -103,13 +104,26 @@ class ToolResultStorage(metaclass=ContainerSingletonMeta):
 
             digest = hashlib.sha256(content_bytes).hexdigest()[:16]
             file_name = f"{tool_name}_{digest}.json"
-            file_path = self.storage_dir / file_name
+            file_pos = ""
+            if self._use_canonical_port:
+                try:
+                    from monika.application.bootstrap import resolve_port
+                    from monika.domain.ports.sandbox_storage_port import SandboxAndStoragePort
 
-            with open(file_path, "w", encoding="utf-8") as f:
-                f.write(content_str)
+                    rec = resolve_port("sandbox_storage_port", SandboxAndStoragePort).save_spill_text(
+                        "tool_results", tool_name or "tool", content_str
+                    )
+                    file_pos = str(rec.path)
+                except Exception as port_err:
+                    logger.debug(f"[ToolResultStorage] SandboxAndStoragePort fallback to dir: {port_err}")
+
+            if not file_pos:
+                file_path = self.storage_dir / file_name
+                with open(file_path, "w", encoding="utf-8") as f:
+                    f.write(content_str)
+                file_pos = str(file_path.as_posix())
 
             preview = content_str[:1200]
-            file_pos = str(file_path.as_posix())
             omitted_items = max(0, total_items - 3) if isinstance(total_items, int) else None
             summary_payload: Dict[str, Any] = {
                 "status": "spilled_to_disk",
@@ -129,7 +143,7 @@ class ToolResultStorage(metaclass=ContainerSingletonMeta):
                 ),
                 "preview": preview,
             }
-            logger.info(f"[ToolResultStorage] Spilled {len(content_bytes):,} bytes for '{tool_name}' -> {file_path}")
+            logger.info(f"[ToolResultStorage] Spilled {len(content_bytes):,} bytes for '{tool_name}' -> {file_pos}")
             return summary_payload, True
         except Exception as e:
             logger.warning(f"[ToolResultStorage] Spillover error for '{tool_name}': {e}")

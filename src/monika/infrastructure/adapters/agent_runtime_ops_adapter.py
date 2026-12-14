@@ -348,5 +348,10 @@ class InfrastructureAgentRuntimeOpsAdapter(AgentRuntimeOpsPort):
             retrieval_hint=retrieval_hint,
         )
 
+    def note_cache_compaction(self, caller_id: str) -> None:
+        from monika.infrastructure.llm.cache_miss_detector import global_cache_miss_detector
+
+        global_cache_miss_detector.note_compaction(caller_id)
+
 
 __all__ = ["InfrastructureAgentRuntimeOpsAdapter"]

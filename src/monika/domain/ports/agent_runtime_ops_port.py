@@ -197,5 +197,9 @@ class AgentRuntimeOpsPort(Protocol):
         """Construct a canonical SpillRef instance for a spilled tool output."""
         ...
 
+    def note_cache_compaction(self, caller_id: str) -> None:
+        """Notify KV-cache miss telemetry that compaction replaced messages on `caller_id`."""
+        ...
+
 
 __all__ = ["AgentRuntimeOpsPort"]

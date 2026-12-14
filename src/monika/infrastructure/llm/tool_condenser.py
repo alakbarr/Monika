@@ -125,11 +125,19 @@ class ToolObservationCondenser:
                 logger.debug(f"Failed to spill tool output to Postgres: {e}")
         else:
             try:
-                disk_receipt = spill_tool_output(raw_str, tool_name=tool_name, threshold_chars=24000)
+                disk_threshold = max(1, min(24000, self.threshold_tokens * 3))
+                disk_receipt = spill_tool_output(raw_str, tool_name=tool_name, threshold_chars=disk_threshold)
                 if disk_receipt != raw_str:
-                    parsed_disk = json.loads(disk_receipt)
-                    if isinstance(parsed_disk, dict):
-                        spill_pointer = str(parsed_disk.get("blob_id") or parsed_disk.get("full_output_file") or "")
+                    try:
+                        parsed_disk = json.loads(disk_receipt)
+                        if isinstance(parsed_disk, dict):
+                            spill_pointer = str(parsed_disk.get("blob_id") or parsed_disk.get("full_output_file") or "")
+                    except ValueError:
+                        import re as _re
+
+                        m_spill = _re.search(r"Full raw output spilled to disk:\s*([^\s\]]+)", disk_receipt)
+                        if m_spill:
+                            spill_pointer = m_spill.group(1)
             except Exception as e:
                 logger.debug(f"Disk spill fallback skipped for '{tool_name}': {e}")
 

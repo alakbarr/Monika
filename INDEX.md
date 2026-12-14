@@ -1588,6 +1588,18 @@
   - `get_configured_owner_principal_id(settings: Optional[Mapping[str, Any]]) -> str`: Resolve the canonical configured `owner_principal_id` from settings or environment.
   - `resolve_owner_principal_id(raw_user_id: Any) -> str`: Resolve canonical memory/ownership principal ID without breaking non-owner isolation.
 
+#### `permission_policy.py` - *Unified Permission Policy & Autonomy Mode Resolution (Phase 1 SSoT).*
+- **Path**: [`src/monika/core/security/permission_policy.py`](src/monika/core/security/permission_policy.py)
+- **Classes**:
+  - `class PermissionDecision`: Deterministic result from evaluating a single tool invocation.
+  - `class PermissionPolicy`: Unified fail-closed authorization gate for Harness and Chat Safety Fortress.
+    - `classify_action_type(tool_name: str, arguments: Optional[Mapping[str, Any]]) -> Tuple[Optional[str], str]` - *Classify whether `tool_name` + `arguments` requires HITL approval under `mode`.*
+    - `evaluate(tool_name: str, arguments: Optional[Mapping[str, Any]]) -> PermissionDecision` - *Evaluate tool execution permission fail-closed across all autonomy modes.*
+- **Top-Level Functions**:
+  - `resolve_autonomy_mode() -> AutonomyMode`: Resolve active AutonomyMode fail-closed from guard_context, config, or channel.
+  - `extract_candidate_target_paths(arguments: Optional[Mapping[str, Any]]) -> list[str]`: Extract filesystem path arguments from flat or patch-style tool payloads.
+  - `is_path_within_workspace(target_path: str, workspace_cwd: str) -> bool`: Return True if `target_path` resolves strictly within `workspace_cwd`.
+
 #### `prompt_injection_scanner.py` - *Prompt Injection & Jailbreak Defensive Scanner.*
 - **Path**: [`src/monika/core/security/prompt_injection_scanner.py`](src/monika/core/security/prompt_injection_scanner.py)
 - **Classes**:
@@ -4399,6 +4411,7 @@
     - `create_notifier() -> NotifierPort` - *Construct a fresh concrete outbound notifier instance.*
     - `get_spill_store_symbol(name: str) -> object` - *Resolve a canonical spill-store class or helper (`SpillRef`, `SpillStore`, etc.).*
     - `create_spill_ref() -> object` - *Construct a canonical SpillRef instance for a spilled tool output.*
+    - `note_cache_compaction(caller_id: str) -> None` - *Notify KV-cache miss telemetry that compaction replaced messages on `caller_id`.*
 
 #### `agent_runtime_store_port.py` - *Typed Domain Persistence Port for Agent Runtime, Harness, Monitors, and Startup Checks*
 - **Path**: [`src/monika/domain/ports/agent_runtime_store_port.py`](src/monika/domain/ports/agent_runtime_store_port.py)
@@ -6814,6 +6827,7 @@
   - `class ChatMicroCompactor`: Per-turn micro-compaction for unlimited chat conversations.
     - `__init__(max_history_tokens: int, evict_older_turns: bool)`
     - `compact_history(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]` - *Compact chat history, preserving all user messages verbatim.*
+    - `async check_and_compact_async(messages: List[Dict[str, Any]], context_window: int, settings: Optional[dict], ...) -> List[Dict[str, Any]]` - *Thin delegation to canonical ContextCompactionEngine via AgentRuntimeOpsPort.*
 
 #### `chat_intent_fusion.py` - *Unified Decision-Model Intent Fusion & Semantic-First Tool Ranking.*
 - **Path**: [`src/monika/application/agent/chat_intent_fusion.py`](src/monika/application/agent/chat_intent_fusion.py)
@@ -6981,6 +6995,7 @@
 - **Classes**:
   - `class ThreePartContextCompressor`: Manages bounded context compaction while protecting foundational instructions,
     - `__init__(protect_first_n: int, protect_last_n: int, max_tool_output_chars: int, ...)`
+    - `async check_and_compact_async(messages: List[Dict[str, Any]], context_window: int, system_prompt: Optional[Any], ...) -> List[Dict[str, Any]]` - *Thin delegation to canonical ContextCompactionEngine via ContextCompressor shim.*
     - `estimate_tokens(messages: List[Dict[str, Any]]) -> int` - *Rough 4-char per token heuristic for fast preflight evaluation.*
     - `prune_tool_results_determinist(messages: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], int]` - *Replaces long tool output bodies in older messages with concise head/tail stubs.*
     - `micro_compact_exchange(messages: List[Dict[str, Any]], exchange_summarizer: Optional[Callable[[str], str]]) -> List[Dict[str, Any]]` - *Scans messages for completed historical assistant+tool exchanges and compacts*
@@ -7277,6 +7292,7 @@
     - `clear() -> None`
   - `class ContextCompressor`: Multi-Phase Hierarchical Context Compressor for multi-turn LLM ReAct loops.
     - `__init__(settings: Optional[dict], aux_client: Optional[Any], domain_profile: Optional[str])`
+    - `async check_and_compact_async(messages: List[dict], context_window: int, system_prompt: Optional[Any], ...) -> List[dict]` - *Thin delegation to canonical ContextCompactionEngine via AgentRuntimeOpsPort.*
     - `prune_oversized_tool_results(messages: List[dict], threshold_chars: int, head_chars: int, ...) -> List[dict]` - *Stage 0: Deterministic model-free pruning of individual oversized tool results.*
     - `prune_deterministic_tools(messages: List[dict]) -> List[dict]` - *Phase 1: Deterministic Tool Pruning & Deduplication.*
     - `distill_initial_bundle_after_turn_1(messages: List[dict], turn: int, preserve_kv_cache: bool) -> List[dict]` - *Prune verbose raw prefetch bundle from messages[0] once Turn 1 has completed.*
@@ -7481,13 +7497,16 @@
 - **Classes**:
   - `class ReplaceOp(TypedDict)`
   - `class SurfaceEvent`
-  - `class SessionEvent(BaseModel)`: Durable crash-safe JSONL record for SessionSurface.
-  - `class CrashRepairAction`: Deterministic startup repair outcome for an interrupted session.
   - `class SessionSurface`: Append-only session surface with KV-cache-preserving active node list.
     - `__init__(session_id: str | None, epoch: int, persist_dir: Path | None) -> None`
+    - `branches() -> dict[str, list[int]]` - *Return shallow copy of all branch node sequences.*
     - `prefix_hash() -> str` - *Cached SHA-256 hash of derived messages, updated on surface edits.*
     - `log() -> list[SurfaceEvent]`
     - `nodes() -> list[int]`
+    - `fork_branch(from_seq: int, branch_id: str) -> str` - *Fork a new conversation branch from `from_seq` and switch active branch to it.*
+    - `switch_branch(branch_id: str) -> list[int]` - *Switch active node pointer to an existing branch and return its active sequence list.*
+    - `load_or_create(session_id: str) -> SessionSurface` - *Load persisted JSONL WAL tolerating corrupt/truncated crash tails, or create a fresh surface.*
+    - `async flush_nonfatal() -> None` - *Persist queued WAL events at turn boundaries without failing the active agent turn.*
     - `async flush_to_disk(index_in_db: bool) -> list[tuple[SessionEvent, int]]` - *Flush buffered SessionEvents to JSONL atomically via per-session asyncio.Lock + fsync.*
     - `get_event(seq: int) -> SurfaceEvent | None`
     - `append_event(event_type: SurfaceEventType, message: dict[str, Any] | None, surface_op: str | dict[str, Any] | None, ...) -> SurfaceEvent`
@@ -7505,8 +7524,6 @@
     - `project(now_ts: float | None, as_of_iso: str | None) -> dict[str, Any] | None`
 - **Top-Level Functions**:
   - `deep_freeze_message(msg: dict[str, Any]) -> dict[str, Any]`: Return a deep-copied message dict so caller mutations cannot corrupt stored surface messages.
-  - `read_session_events_since(session_id: str, since_seq: int, start_byte_offset: int, ...) -> list[SessionEvent]`: Read persisted SessionEvent rows from JSONL starting at byte_offset and filtering seq > since_seq.
-  - `recover_session(last_marker: str | None, tool_capability: str, session_id: str, ...) -> CrashRepairAction`: Apply the Phase 1 crash-repair decision table deterministically.
 
 #### `shared_task_board.py` - *Multi-Agent Shared Task Board with CAS Concurrency & Dependency DAG.*
 - **Path**: [`src/monika/application/agent/harness/shared_task_board.py`](src/monika/application/agent/harness/shared_task_board.py)
@@ -15535,6 +15552,7 @@
     - `create_notifier() -> NotifierPort`
     - `get_spill_store_symbol(name: str) -> object`
     - `create_spill_ref() -> object`
+    - `note_cache_compaction(caller_id: str) -> None`
 
 #### `auth_mcp_adapter.py` - *Concrete Infrastructure Adapter for Canonical Domain Port #8 (AuthAndMcpPort).*
 - **Path**: [`src/monika/infrastructure/adapters/auth_mcp_adapter.py`](src/monika/infrastructure/adapters/auth_mcp_adapter.py)
@@ -19339,7 +19357,7 @@
     - `check_and_compact(messages: List[Dict[str, Any]], context_window: int, reserved_output_tokens: int, ...) -> List[Dict[str, Any]]` - *Evaluate context pressure and apply Layer 1/2/3 defense.*
     - `emergency_compact(messages: List[Dict[str, Any]], context_window: int, target_reduction: float, ...) -> List[Dict[str, Any]]`
     - `async compact_with_summary_model(messages: List[Dict[str, Any]], context_window: int, settings: Optional[dict], ...) -> List[Dict[str, Any]]` - *Layer 2 synthesis with model offload and warm-prefix replay.*
-    - `async check_and_compact_async(messages: List[Dict[str, Any]], context_window: int, reserved_output_tokens: int, ...) -> List[Dict[str, Any]]` - *Async context evaluation with Layer 2 synthesis offload.*
+    - `async check_and_compact_async(messages: List[Dict[str, Any]], context_window: int, reserved_output_tokens: int, ...) -> List[Dict[str, Any]]` - *Async context evaluation with Layer 2 synthesis offload and deterministic fallback.*
 
 #### `pruning.py` - *Layer-1 deterministic rule-based micro-pruning helpers for raw tool outputs.*
 - **Path**: [`src/monika/infrastructure/llm/compaction/pruning.py`](src/monika/infrastructure/llm/compaction/pruning.py)
@@ -19376,7 +19394,7 @@
   - `run_emergency_compact(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]`: Emergency compaction for context overflow recovery.
   - `async score_turns_salience_with_decision_model(turns_to_score: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]`: Score compaction candidate turns in 1 pass (0..3) so SL/TP/risk rules are never dropped.
   - `extract_salience_pinned_facts(scored_turns: Sequence[Mapping[str, Any]]) -> List[str]`: Return compact pinned constraint/state bullets exceeding salience `min_score`.
-  - `async run_compact_with_summary_model(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]`: Layer 2 synthesis using lightweight model with warm-prefix replay.
+  - `async run_compact_with_summary_model(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]`: Layer 2 synthesis using lightweight model with warm-prefix replay and tools disabled.
 
 ### Folder: `src/monika/infrastructure/llm/rate_limiting` <a id="folder-srcmonikainfrastructurellmratelimiting"></a>
 

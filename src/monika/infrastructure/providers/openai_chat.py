@@ -238,6 +238,21 @@ class OpenAIChatComponent(BaseLLMClient):
                 norm_messages.append(m_copy)
             else:
                 norm_messages.append(dict(m))
+
+        is_deepseek = (
+            getattr(self, "_is_deepseek", False) is True
+            or str(getattr(self, "provider_name", "") or "").lower() == "deepseek"
+            or "deepseek" in str(getattr(self, "model", "") or "").lower()
+            or "deepseek" in str(getattr(getattr(self, "client", None), "base_url", "") or "").lower()
+        )
+        if is_deepseek:
+            # DeepSeek V3.2 reasoning_content hygiene: preserve on active user turn tool-use steps,
+            # strip from assistant messages on prior completed user turns.
+            last_user_idx = max((i for i, msg in enumerate(norm_messages) if msg.get("role") == "user"), default=-1)
+            if last_user_idx > 0:
+                for i in range(last_user_idx):
+                    if norm_messages[i].get("role") == "assistant" and "reasoning_content" in norm_messages[i]:
+                        norm_messages[i].pop("reasoning_content", None)
         return norm_messages
 
     def _supports_native_tool_calling(self) -> bool:
@@ -583,6 +598,9 @@ class OpenAIChatComponent(BaseLLMClient):
             "max_tokens": effective_max_tok,
             "temperature": eff_temp,
         }
+        req_prefix_hash = kwargs.get("prefix_hash")
+        if isinstance(req_prefix_hash, str) and req_prefix_hash:
+            call_kwargs["prefix_hash"] = req_prefix_hash
         if openai_tools:
             call_kwargs["tools"] = openai_tools
             if tool_choice is not None:

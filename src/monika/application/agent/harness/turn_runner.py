@@ -712,6 +712,7 @@ class TurnRunner:
                         event_type="turn/end",
                         metadata={"turn": ctx.turns, "steps": ctx.total_steps, "status": "truncated_tool_refused"},
                     )
+                    await ctx.active_surface.flush_nonfatal(index_in_db=(session is not None))
                     continue
 
                 batch_res = await ToolDispatchCoordinator.dispatch_tool_batch(harness, ctx, tool_calls, extracted_text)
@@ -723,6 +724,7 @@ class TurnRunner:
                 TurnResponseGuards.maybe_inject_final_turn_wrapup(harness, ctx)
                 if cls._try_grant_mandatory_grace_turn(harness, ctx, stage_name, deadline, grace_submission_used):
                     grace_submission_used = True
+                await ctx.active_surface.flush_nonfatal(index_in_db=(session is not None))
                 if batch_res.action == "continue":
                     continue
 
@@ -748,6 +750,7 @@ class TurnRunner:
             total_output_tokens += fs_out
             total_thinking_tokens += fs_think
             total_cached_tokens += fs_cache
+            await ctx.active_surface.flush_nonfatal(index_in_db=(session is not None))
         except asyncio.CancelledError:
             logger.warning(f"[UnifiedAgentLoop] Turn loop cancelled on turn {ctx.turns}.")
             termination_reason, error_msg = "cancelled", "Execution cancelled."

@@ -114,6 +114,26 @@ class ChatMicroCompactor:
 
         return result
 
+    async def check_and_compact_async(
+        self,
+        messages: List[Dict[str, Any]],
+        context_window: int = 128000,
+        settings: Optional[dict] = None,
+        domain_profile: Optional[str] = None,
+        active_client: Optional[Any] = None,
+    ) -> List[Dict[str, Any]]:
+        """Thin delegation to canonical ContextCompactionEngine via AgentRuntimeOpsPort."""
+        from monika.application.agent.harness._compaction_state_restoration import resolve_ssot_compaction_engine
+
+        engine = resolve_ssot_compaction_engine(settings=settings, domain_profile=domain_profile)
+        return await engine.check_and_compact_async(
+            messages,
+            context_window=context_window,
+            settings=settings,
+            domain_profile=domain_profile,
+            active_client=active_client,
+        )
+
     def _summarize_assistant(self, content: str) -> str:
         """Extract key information and deterministic financial anchors for compact summary."""
         from monika.application.agent.harness.context_compressor import FinancialAnchorExtractor

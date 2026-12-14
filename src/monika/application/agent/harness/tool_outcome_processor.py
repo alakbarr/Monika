@@ -16,6 +16,7 @@ import json
 import logging
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from monika.application.agent.harness._compaction_state_restoration import save_spill_safety_net
 from monika.application.agent.harness._remediation_playbook import (
     classify_tool_error,
     extract_error_message_from_outcome,
@@ -412,18 +413,39 @@ class ToolOutcomeProcessor:
                 or '"status": "spilled_to_disk"' in str(effective_content)[:600]
                 or "db://spill/" in str(effective_content)
             )
-            if is_spilled_envelope and len(str(effective_content)) <= max(max_tool_result_chars, 24000):
-                pruned_content = str(effective_content)
+            raw_text = str(effective_content)
+            safety_net_spill_path = ""
+            if (
+                not outcome.is_error
+                and not is_spilled_envelope
+                and outcome.name != "retrieve_spilled_context"
+                and len(raw_text) > max(max_tool_result_chars, 5000)
+            ):
+                safety_net_spill_path = save_spill_safety_net(
+                    session_id=str(getattr(active_surface, "session_id", None) or "harness"),
+                    tool_name=outcome.name,
+                    content=raw_text,
+                )
+
+            if is_spilled_envelope and len(raw_text) <= max(max_tool_result_chars, 24000):
+                pruned_content = raw_text
             else:
                 pruned_content = harness.general_tool_pruner.prune_by_tool_type(
                     outcome.name,
                     effective_content,
                     max_chars=max_tool_result_chars,
                 )
+            if safety_net_spill_path and safety_net_spill_path not in pruned_content:
+                pruned_content = (
+                    f"{pruned_content}\n"
+                    f'[Full output ({len(raw_text)} chars) spilled to disk: "{safety_net_spill_path}". '
+                    f'Inspect via retrieve_spilled_context(blob_id="{safety_net_spill_path}") or read_file.]'
+                )
             if (
                 not outcome.is_error
                 and (
-                    is_spilled_envelope
+                    bool(safety_net_spill_path)
+                    or is_spilled_envelope
                     or '"_spill_status": "truncated"' in pruned_content
                     or '"status": "spilled_to_disk"' in pruned_content
                 )

@@ -260,33 +260,44 @@ class ContextCompactionEngine:
         tools: Optional[List[Dict[str, Any]]] = None,
         settings: Optional[dict] = None,
         domain_profile: Optional[str] = None,
+        active_client: Optional[Any] = None,
     ) -> List[Dict[str, Any]]:
-        """Async context evaluation with Layer 2 synthesis offload."""
+        """Async context evaluation with Layer 2 synthesis offload and deterministic fallback."""
         if not messages or context_window <= 0:
             return messages
 
         resolved_profile = self._resolve_profile(domain_profile, messages=messages)
         current_tokens = self.calculate_history_tokens(messages)
-        ratio = current_tokens / context_window
-        if ratio >= self.SYNTHESIS_THRESHOLD or current_tokens >= self.SYNTHESIS_THRESHOLD_ABSOLUTE:
+        trigger_tokens = min(int(context_window * self.SYNTHESIS_THRESHOLD), self.SYNTHESIS_THRESHOLD_ABSOLUTE)
+        if current_tokens >= trigger_tokens:
             compacted = await self.compact_with_summary_model(
                 messages,
                 context_window=context_window,
                 settings=settings,
                 system_prompt=system_prompt,
                 tools=tools,
+                active_client=active_client,
                 domain_profile=resolved_profile,
             )
-            if compacted is not messages:
+            if compacted is not messages and len(compacted) <= len(messages):
                 return compacted
 
-        return self.check_and_compact(
+        checked = self.check_and_compact(
             messages,
             context_window=context_window,
             reserved_output_tokens=reserved_output_tokens,
             headroom_tokens=headroom_tokens,
             domain_profile=resolved_profile,
         )
+        if checked is not messages:
+            return checked
+        if current_tokens >= trigger_tokens and len(messages) > 4:
+            return self.emergency_compact(
+                messages,
+                context_window=context_window,
+                domain_profile=resolved_profile,
+            )
+        return messages
 
 
 __all__ = ["ContextCompactionEngine"]

@@ -15,12 +15,47 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import sys
 from typing import Any, Literal, TypedDict
 
-from pydantic import BaseModel, Field
+from monika.application.agent.harness._session_surface_wal import (
+    CrashRepairAction as CrashRepairAction,
+    SessionEvent as SessionEvent,
+    _get_session_lock as _get_session_lock,
+    _redact_payload as _redact_payload,
+    _resolve_session_jsonl_path as _resolve_session_jsonl_path,
+    load_valid_events_tolerant,
+    read_session_events_since as read_session_events_since,
+    recover_session as recover_session,
+)
+
+logger = logging.getLogger("TradingAgent.Agent.Harness.SessionSurface")
+
+
+def _append_jsonl_sync(path: Path, lines: list[str]) -> list[int]:
+    """Synchronously append JSONL lines with O_CREAT|O_WRONLY|O_APPEND, 0o600, and fsync."""
+    flags = os.O_CREAT | os.O_WRONLY | os.O_APPEND
+    fd = os.open(str(path), flags, 0o600)
+    offsets: list[int] = []
+    try:
+        if sys.platform != "win32":
+            try:
+                os.chmod(path, 0o600)
+            except OSError as exc:
+                logger.debug("[SessionSurface] chmod 0600 warning for %s: %s", path, exc)
+        for line in lines:
+            offset = os.lseek(fd, 0, os.SEEK_END)
+            offsets.append(offset)
+            data = (line + "\n").encode("utf-8")
+            os.write(fd, data)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    return offsets
+
 
 SurfaceEventType = Literal[
     "system/message",
@@ -71,215 +106,11 @@ class SurfaceEvent:
     surface_op: str | dict[str, Any] | None
     source_event_seqs: tuple[int, ...] = ()
     metadata: dict[str, Any] = field(default_factory=dict)
+    parent_seq: int | None = None
+    branch_id: str = "main"
 
 
-class SessionEvent(BaseModel):
-    """Durable crash-safe JSONL record for SessionSurface."""
-
-    seq: int
-    epoch: int = 1
-    session_id: str
-    turn_id: str
-    step_id: str
-    kind: Literal[
-        "request_header",
-        "user_delta",
-        "assistant_msg",
-        "tool_call",
-        "tool_result",
-        "compaction_summary",
-        "image_offload",
-        "turn_end",
-    ]
-    surface_op: Literal["append", "compact", "offload", "repair"] = "append"
-    source_event_seqs: list[int] = Field(default_factory=list)
-    created_at_utc: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
-    payload: dict[str, Any] = Field(default_factory=dict)
-
-
-def _redact_payload(obj: Any) -> Any:
-    """Recursively redact secrets in payload before flushing to disk."""
-    from monika.core.security.log_redactor import redact_sensitive_text
-
-    if isinstance(obj, str):
-        return redact_sensitive_text(obj)
-    if isinstance(obj, dict):
-        return {k: _redact_payload(v) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [_redact_payload(v) for v in obj]
-    return obj
-
-
-_SESSION_FILE_LOCKS: dict[str, asyncio.Lock] = {}
-
-
-def _get_session_lock(session_id: str) -> asyncio.Lock:
-    lock = _SESSION_FILE_LOCKS.get(session_id)
-    if lock is None:
-        lock = asyncio.Lock()
-        _SESSION_FILE_LOCKS[session_id] = lock
-    return lock
-
-
-def _resolve_session_jsonl_path(session_id: str, persist_dir: Path | None = None) -> Path:
-    from monika.core.paths import get_data_dir
-
-    safe_id = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in session_id)
-    base_dir = persist_dir if persist_dir is not None else (get_data_dir() / "sessions")
-    base_dir.mkdir(parents=True, exist_ok=True)
-    return base_dir / f"{safe_id}.events.jsonl"
-
-
-def _append_jsonl_sync(path: Path, lines: list[str]) -> list[int]:
-    """Synchronously append JSONL lines with O_CREAT|O_WRONLY|O_APPEND, 0o600, and fsync."""
-    flags = os.O_CREAT | os.O_WRONLY | os.O_APPEND
-    fd = os.open(str(path), flags, 0o600)
-    offsets: list[int] = []
-    try:
-        if sys.platform != "win32":
-            try:
-                os.chmod(path, 0o600)
-            except OSError:
-                import logging as _logging
-
-                _logging.getLogger("monika.suppressed").debug("suppressed")
-        for line in lines:
-            offset = os.lseek(fd, 0, os.SEEK_END)
-            offsets.append(offset)
-            data = (line + "\n").encode("utf-8")
-            os.write(fd, data)
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    return offsets
-
-
-def read_session_events_since(
-    session_id: str,
-    since_seq: int = 0,
-    start_byte_offset: int = 0,
-    persist_dir: Path | None = None,
-) -> list[SessionEvent]:
-    """Read persisted SessionEvent rows from JSONL starting at byte_offset and filtering seq > since_seq."""
-    path = _resolve_session_jsonl_path(session_id, persist_dir=persist_dir)
-    if not path.is_file():
-        return []
-    events: list[SessionEvent] = []
-    with open(path, "rb") as fh:
-        if start_byte_offset > 0:
-            fh.seek(start_byte_offset)
-        for raw_line in fh:
-            line = raw_line.decode("utf-8", errors="replace").strip()
-            if not line:
-                continue
-            try:
-                evt = SessionEvent.model_validate_json(line)
-            except Exception:
-                continue
-            if evt.seq > since_seq:
-                events.append(evt)
-    return events
-
-
-@dataclass(frozen=True, slots=True)
-class CrashRepairAction:
-    """Deterministic startup repair outcome for an interrupted session."""
-
-    session_id: str
-    last_marker: str
-    tool_capability: str
-    outcome_code: str
-    reconciliation_required: bool = False
-    retry_recommended: bool = False
-    halt_turn: bool = False
-    synthetic_tool_result: dict[str, Any] | None = None
-
-
-def recover_session(
-    last_marker: str | None,
-    tool_capability: str = "READ",
-    session_id: str = "",
-    tool_call_id: str = "recovered_call",
-) -> CrashRepairAction:
-    """Apply the Phase 1 crash-repair decision table deterministically."""
-    marker = (last_marker or "").upper().strip()
-    cap = (tool_capability or "READ").upper().strip()
-
-    if marker == "INTENT_LOGGED":
-        return CrashRepairAction(
-            session_id=session_id,
-            last_marker=marker,
-            tool_capability=cap,
-            outcome_code="TOOL_NOT_STARTED",
-            reconciliation_required=False,
-            retry_recommended=False,
-            halt_turn=False,
-            synthetic_tool_result={
-                "role": "tool",
-                "tool_call_id": tool_call_id,
-                "content": "[RECOVERY: TOOL_NOT_STARTED] Tool execution did not dispatch before interruption (cancelled=True).",
-            },
-        )
-
-    if marker == "ABORTED_BEFORE_DISPATCH":
-        return CrashRepairAction(
-            session_id=session_id,
-            last_marker=marker,
-            tool_capability=cap,
-            outcome_code="ABORTED_BEFORE_DISPATCH",
-            reconciliation_required=False,
-            retry_recommended=False,
-            halt_turn=True,
-            synthetic_tool_result={
-                "role": "tool",
-                "tool_call_id": tool_call_id,
-                "content": "[RECOVERY: ABORTED_BEFORE_DISPATCH] Turn halted before dispatch without retry.",
-            },
-        )
-
-    if marker == "DISPATCHED":
-        if cap == "BROKER_WRITE":
-            return CrashRepairAction(
-                session_id=session_id,
-                last_marker=marker,
-                tool_capability=cap,
-                outcome_code="BROKER_RECONCILIATION_REQUIRED",
-                reconciliation_required=True,
-                retry_recommended=False,
-                halt_turn=True,
-                synthetic_tool_result={
-                    "role": "tool",
-                    "tool_call_id": tool_call_id,
-                    "content": (
-                        "[RECOVERY: BROKER_RECONCILIATION_REQUIRED] Broker write was dispatched before crash. "
-                        "Further trading is blocked until order_reconciler.reconcile_once() resolves state."
-                    ),
-                },
-            )
-        return CrashRepairAction(
-            session_id=session_id,
-            last_marker=marker,
-            tool_capability=cap,
-            outcome_code="TOOL_OUTCOME_UNKNOWN",
-            reconciliation_required=False,
-            retry_recommended=(cap == "READ"),
-            halt_turn=False,
-            synthetic_tool_result={
-                "role": "tool",
-                "tool_call_id": tool_call_id,
-                "content": (
-                    f"[RECOVERY: TOOL_OUTCOME_UNKNOWN] Tool ({cap}) was dispatched before crash; "
-                    f"retry_recommended={cap == 'READ'}."
-                ),
-            },
-        )
-
-    return CrashRepairAction(
-        session_id=session_id,
-        last_marker=marker or "CLEAN",
-        tool_capability=cap,
-        outcome_code="CLEAN",
-    )
+# Extract WAL helpers moved to _session_surface_wal and re-exported above.
 
 
 class SessionSurface:
@@ -294,9 +125,12 @@ class SessionSurface:
         self.session_id = session_id
         self.epoch = epoch
         self.persist_dir = persist_dir
+        self.active_branch: str = "main"
         self._pending_disk_events: list[SessionEvent] = []
         self._log: list[SurfaceEvent] = []
         self._nodes: list[int] = []
+        self._branches: dict[str, list[int]] = {"main": self._nodes}
+        self._last_seq_by_branch: dict[str, int | None] = {"main": None}
         self._event_by_seq: dict[int, SurfaceEvent] = {}
         self.replace_generation: int = 0
         self.content_generation: int = 0
@@ -306,6 +140,14 @@ class SessionSurface:
         self._cached_prefix_hash: str | None = None
         self._cached_prefix_hash_generation: int = -1
         self._cached_prefix_hash_node_count: int = -1
+        self.last_corrupt_tail_count: int = 0
+
+    @property
+    def branches(self) -> dict[str, list[int]]:
+        """Return shallow copy of all branch node sequences."""
+        out = {b: list(nodes) for b, nodes in self._branches.items()}
+        out[self.active_branch] = list(self._nodes)
+        return out
 
     @property
     def prefix_hash(self) -> str:
@@ -366,11 +208,12 @@ class SessionSurface:
             return
         turn_id = str(event.metadata.get("turn_id") or event.metadata.get("turn") or "turn_0")
         step_id = str(event.metadata.get("step_id") or event.metadata.get("step") or "step_0")
-        op: Literal["append", "compact", "offload", "repair"] = "append"
+        op: Literal["append", "compact", "offload", "repair", "branch"] = "append"
         if event.event_type.startswith("compaction/"):
             op = "compact"
         raw_payload: dict[str, Any] = {
             "event_type": event.event_type,
+            "surface_op": event.surface_op,
             "message": event.message,
             "metadata": event.metadata,
         }
@@ -385,9 +228,165 @@ class SessionSurface:
                 kind=kind,
                 surface_op=op,
                 source_event_seqs=list(event.source_event_seqs),
+                parent_seq=event.parent_seq,
+                branch_id=event.branch_id,
                 payload=redacted if isinstance(redacted, dict) else {"data": redacted},
             )
         )
+
+    def _record_branch_event(self, payload: dict[str, Any], *, branch_id: str, parent_seq: int | None) -> None:
+        if not self.session_id:
+            return
+        self._pending_disk_events.append(
+            SessionEvent(
+                seq=len(self._log),
+                epoch=self.epoch,
+                session_id=self.session_id,
+                turn_id="branch_op",
+                step_id="branch_op",
+                kind="branch_meta",
+                surface_op="branch",
+                source_event_seqs=[],
+                parent_seq=parent_seq,
+                branch_id=branch_id,
+                payload=payload,
+            )
+        )
+
+    def fork_branch(self, from_seq: int, branch_id: str) -> str:
+        """Fork a new conversation branch from `from_seq` and switch active branch to it."""
+        clean_id = (branch_id or "").strip()
+        if not clean_id:
+            raise ValueError("branch_id must be non-empty.")
+        if clean_id in self._branches or clean_id == self.active_branch:
+            raise ValueError(f"Branch '{clean_id}' already exists.")
+        if from_seq not in self._event_by_seq:
+            raise ValueError(f"Cannot fork from unknown seq {from_seq}.")
+
+        self._branches[self.active_branch] = list(self._nodes)
+        if from_seq in self._nodes:
+            fork_nodes = list(self._nodes[: self._nodes.index(from_seq) + 1])
+        else:
+            ancestry: list[int] = []
+            cur: int | None = from_seq
+            seen: set[int] = set()
+            while cur is not None and cur not in seen:
+                seen.add(cur)
+                ev = self._event_by_seq.get(cur)
+                if ev is None:
+                    break
+                if ev.event_type in SURFACE_EVENT_TYPES:
+                    ancestry.append(ev.seq)
+                cur = ev.parent_seq
+            ancestry.reverse()
+            fork_nodes = ancestry
+
+        self._branches[clean_id] = fork_nodes
+        self.active_branch = clean_id
+        self._nodes = fork_nodes
+        self._last_seq_by_branch[clean_id] = from_seq
+        self.content_generation += 1
+        self._record_branch_event(
+            {"action": "fork", "branch_id": clean_id, "from_seq": from_seq},
+            branch_id=clean_id,
+            parent_seq=from_seq,
+        )
+        return clean_id
+
+    def switch_branch(self, branch_id: str) -> list[int]:
+        """Switch active node pointer to an existing branch and return its active sequence list."""
+        clean_id = (branch_id or "").strip()
+        if clean_id != self.active_branch and clean_id not in self._branches:
+            raise ValueError(f"Unknown branch '{clean_id}'.")
+        self._branches[self.active_branch] = list(self._nodes)
+        target_nodes = list(self._branches[clean_id])
+        self.active_branch = clean_id
+        self._nodes = target_nodes
+        self._branches[clean_id] = target_nodes
+        self._last_seq_by_branch[clean_id] = target_nodes[-1] if target_nodes else None
+        self.content_generation += 1
+        self._record_branch_event(
+            {"action": "switch", "branch_id": clean_id},
+            branch_id=clean_id,
+            parent_seq=self._last_seq_by_branch[clean_id],
+        )
+        return list(target_nodes)
+
+    @classmethod
+    def load_or_create(
+        cls,
+        session_id: str,
+        *,
+        epoch: int = 1,
+        persist_dir: Path | None = None,
+    ) -> SessionSurface:
+        """Load persisted JSONL WAL tolerating corrupt/truncated crash tails, or create a fresh surface."""
+        surface = cls(session_id=session_id, epoch=epoch, persist_dir=persist_dir)
+        path = _resolve_session_jsonl_path(session_id, persist_dir=persist_dir)
+        events, corrupt_count = load_valid_events_tolerant(path)
+        surface.last_corrupt_tail_count = corrupt_count
+        if not events:
+            return surface
+
+        kind_fallback: dict[str, SurfaceEventType] = {
+            "request_header": "system/message",
+            "user_delta": "user/message",
+            "assistant_msg": "assistant/message",
+            "tool_call": "tool/call",
+            "tool_result": "tool/result",
+            "compaction_summary": "compaction/summary",
+            "turn_end": "turn/end",
+        }
+        for ev in events:
+            surface.epoch = max(surface.epoch, ev.epoch)
+            if ev.kind == "branch_meta":
+                action = str(ev.payload.get("action") or "")
+                target_branch = str(ev.payload.get("branch_id") or ev.branch_id or "main")
+                if action == "fork":
+                    from_seq = int(ev.payload.get("from_seq") or 0)
+                    if from_seq in surface._event_by_seq and target_branch not in surface._branches:
+                        surface.fork_branch(from_seq, target_branch)
+                elif action == "switch" and target_branch in surface._branches:
+                    surface.switch_branch(target_branch)
+                continue
+
+            target_branch = str(ev.branch_id or "main")
+            if target_branch != surface.active_branch and target_branch in surface._branches:
+                surface.switch_branch(target_branch)
+
+            raw_type = ev.payload.get("event_type") or kind_fallback.get(ev.kind, "user/message")
+            ev_type: SurfaceEventType = raw_type
+            raw_msg = ev.payload.get("message")
+            msg_dict = raw_msg if isinstance(raw_msg, dict) else None
+            raw_meta = ev.payload.get("metadata")
+            meta_dict = raw_meta if isinstance(raw_meta, dict) else {}
+            sop = ev.payload.get("surface_op")
+            if sop is None and ev_type in SURFACE_EVENT_TYPES:
+                sop = "append"
+            restored = surface.append_event(
+                event_type=ev_type,
+                message=msg_dict,
+                surface_op=sop,
+                source_event_seqs=tuple(ev.source_event_seqs),
+                metadata=meta_dict,
+                parent_seq=ev.parent_seq,
+                branch_id=target_branch,
+            )
+            if ev.seq != restored.seq:
+                surface._event_by_seq[ev.seq] = restored
+
+        surface._pending_disk_events.clear()
+        surface.content_generation += 1
+        return surface
+
+    async def flush_nonfatal(self, *, index_in_db: bool = False) -> None:
+        """Persist queued WAL events at turn boundaries without failing the active agent turn."""
+        if not self.session_id or not self._pending_disk_events:
+            return
+        try:
+            await self.flush_to_disk(index_in_db=index_in_db)
+        except Exception as exc:
+            logger.warning("[SessionSurface] Non-fatal WAL flush failure for '%s': %s", self.session_id, exc)
 
     async def flush_to_disk(self, index_in_db: bool = False) -> list[tuple[SessionEvent, int]]:
         """Flush buffered SessionEvents to JSONL atomically via per-session asyncio.Lock + fsync."""
@@ -437,10 +436,14 @@ class SessionSurface:
         surface_op: str | dict[str, Any] | None = "append",
         source_event_seqs: tuple[int, ...] = (),
         metadata: dict[str, Any] | None = None,
+        parent_seq: int | None = None,
+        branch_id: str | None = None,
     ) -> SurfaceEvent:
         seq = len(self._log) + 1
         frozen_msg = deep_freeze_message(message) if message is not None else None
         meta = dict(metadata) if metadata is not None else {}
+        eff_branch = (branch_id or self.active_branch or "main").strip() or "main"
+        eff_parent = parent_seq if parent_seq is not None else self._last_seq_by_branch.get(eff_branch)
 
         # Non-surface events never enter active nodes and carry surface_op=None
         if event_type not in SURFACE_EVENT_TYPES:
@@ -451,9 +454,12 @@ class SessionSurface:
                 surface_op=None,
                 source_event_seqs=source_event_seqs,
                 metadata=meta,
+                parent_seq=eff_parent,
+                branch_id=eff_branch,
             )
             self._log.append(event)
             self._event_by_seq[seq] = event
+            self._last_seq_by_branch[eff_branch] = seq
             self._record_for_disk(event)
             return event
 
@@ -465,10 +471,14 @@ class SessionSurface:
                 surface_op="append",
                 source_event_seqs=source_event_seqs,
                 metadata=meta,
+                parent_seq=eff_parent,
+                branch_id=eff_branch,
             )
             self._log.append(event)
             self._event_by_seq[seq] = event
             self._nodes.append(seq)
+            self._branches[self.active_branch] = self._nodes
+            self._last_seq_by_branch[eff_branch] = seq
             self._record_for_disk(event)
             return event
 
@@ -526,10 +536,14 @@ class SessionSurface:
                 surface_op=surface_op,
                 source_event_seqs=source_event_seqs,
                 metadata=meta,
+                parent_seq=eff_parent,
+                branch_id=eff_branch,
             )
             self._log.append(event)
             self._event_by_seq[seq] = event
             self._nodes[start_idx : end_idx + 1] = [seq]
+            self._branches[self.active_branch] = self._nodes
+            self._last_seq_by_branch[eff_branch] = seq
             self.replace_generation += 1
             self.content_generation += 1
             self._record_for_disk(event)

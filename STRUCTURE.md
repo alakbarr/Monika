@@ -1204,6 +1204,7 @@ Monika/
 │       │   │   ├── log_redactor.py
 │       │   │   ├── nt_guard.py
 │       │   │   ├── owner_principal.py
+│       │   │   ├── permission_policy.py
 │       │   │   ├── prompt_injection_scanner.py
 │       │   │   ├── ssrf_guard.py
 │       │   │   ├── supply_chain_quarantine.py
@@ -3852,6 +3853,7 @@ Monika/
 │   │   │   │   ├── test_log_streamer.py
 │   │   │   │   ├── test_p0_security_and_foundation_fortress.py
 │   │   │   │   ├── test_p6_redteam_and_api_bypass.py
+│   │   │   │   ├── test_permission_policy_and_sandbox.py
 │   │   │   │   ├── test_security_full_coverage.py
 │   │   │   │   ├── test_security_guards.py
 │   │   │   │   ├── test_security_hardening.py
@@ -4652,4 +4654,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4152
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4154

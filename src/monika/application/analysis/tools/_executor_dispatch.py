@@ -627,8 +627,9 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
 
         _record_spill_from_payload(result)
 
+        was_str = isinstance(result, str)
         if normalized_name not in ("submit_asset_analysis", "submit_fundamental_brief") and isinstance(
-            result, (dict, list)
+            result, (dict, list, str)
         ):
             try:
                 async with session_lock_scope(executor.session, fallback_lock=session_lock):
@@ -639,7 +640,7 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
                         symbol=executor.symbol,
                         settings=executor.settings,
                     )
-                if isinstance(condensed_str, str) and condensed_str.strip().startswith(("{", "[")):
+                if not was_str and isinstance(condensed_str, str) and condensed_str.strip().startswith(("{", "[")):
                     try:
                         result = json.loads(condensed_str)
                     except Exception:

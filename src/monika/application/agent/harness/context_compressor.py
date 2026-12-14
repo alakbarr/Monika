@@ -151,6 +151,36 @@ class ContextCompressor:
             domain_profile=self.domain_profile,
         )
 
+    def _resolve_ssot_engine(self, domain_profile: Optional[str] = None) -> Any:
+        from monika.application.agent.harness._compaction_state_restoration import resolve_ssot_compaction_engine
+
+        return resolve_ssot_compaction_engine(
+            settings=self.settings,
+            domain_profile=self._resolve_profile(domain_profile),
+        )
+
+    async def check_and_compact_async(
+        self,
+        messages: List[dict],
+        context_window: int = 128000,
+        system_prompt: Optional[Any] = None,
+        tools: Optional[List[dict]] = None,
+        settings: Optional[dict] = None,
+        domain_profile: Optional[str] = None,
+        active_client: Optional[Any] = None,
+    ) -> List[dict]:
+        """Thin delegation to canonical ContextCompactionEngine via AgentRuntimeOpsPort."""
+        engine = self._resolve_ssot_engine(domain_profile=domain_profile)
+        return await engine.check_and_compact_async(
+            messages,
+            context_window=context_window,
+            system_prompt=system_prompt,
+            tools=tools,
+            settings=settings or self.settings,
+            domain_profile=domain_profile or self.domain_profile,
+            active_client=active_client or self.aux_client,
+        )
+
     def _sync_compactor(self) -> SummaryCompactor:
         self.summary_compactor.settings = self.settings
         self.summary_compactor.aux_client = self.aux_client
@@ -420,10 +450,7 @@ class ContextCompressor:
                 latest_user_orig = dict(orig_m, content=str(orig_m["content"])[:1500])
                 break
         prev_chars = MediaTokenEstimator.estimate_messages_chars(system_msgs + non_sys)
-        max_halvings = len(non_sys) + 2
-        for _ in range(max_halvings):
-            if len(non_sys) <= 3 or prev_chars <= max_context_chars:
-                break
+        while len(non_sys) > 3 and prev_chars > max_context_chars:
             mid = max(1, len(non_sys) // 2)
             snapped = min(max(1, self._snap_boundary(non_sys, mid)), len(non_sys) - 1)
             if snapped == 1 and len(non_sys) > 2:
@@ -438,7 +465,7 @@ class ContextCompressor:
             }
             candidate = [marker] + non_sys[snapped:]
             new_chars = MediaTokenEstimator.estimate_messages_chars(system_msgs + candidate)
-            if len(candidate) >= len(non_sys) and new_chars >= prev_chars:
+            if new_chars >= prev_chars:
                 break
             non_sys = candidate
             prev_chars = new_chars

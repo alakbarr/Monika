@@ -57,6 +57,27 @@ class ThreePartContextCompressor:
         self._canonical_compressor = ContextCompressor(domain_profile=domain_profile)
         self._commit_fence_lock = threading.Lock()
 
+    async def check_and_compact_async(
+        self,
+        messages: List[Dict[str, Any]],
+        context_window: int = 128000,
+        system_prompt: Optional[Any] = None,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        settings: Optional[dict] = None,
+        domain_profile: Optional[str] = None,
+        active_client: Optional[Any] = None,
+    ) -> List[Dict[str, Any]]:
+        """Thin delegation to canonical ContextCompactionEngine via ContextCompressor shim."""
+        return await self._canonical_compressor.check_and_compact_async(
+            messages,
+            context_window=context_window,
+            system_prompt=system_prompt,
+            tools=tools,
+            settings=settings,
+            domain_profile=domain_profile or self.domain_profile,
+            active_client=active_client,
+        )
+
     def estimate_tokens(self, messages: List[Dict[str, Any]]) -> int:
         """Rough 4-char per token heuristic for fast preflight evaluation."""
         total_chars = 0
