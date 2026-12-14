@@ -81,6 +81,7 @@ class HarnessConfig(SubscriptableConfig):
     unified_loop_enabled: bool | None = True
     turnstop_faithfulness_enabled: bool | None = True
     mission_wave_auditor_enabled: bool | None = True
+    autonomy_mode: Literal["autonomous_workspace", "supervised", "strict_readonly"] | None = None
     domain_budgets: dict[str, DomainBudgetConfig] = Field(default_factory=_default_domain_budgets)
 
 

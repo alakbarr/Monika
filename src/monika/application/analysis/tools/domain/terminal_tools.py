@@ -74,6 +74,8 @@ class TerminalInput(BaseModel):
         description="List of regex patterns to watch for in stdout/stderr to trigger notifications.",
     )
     owner_agent_id: str = Field("main", description="Identifier of the executing agent or subagent.")
+    sandbox: Optional[str] = Field(None, description="Optional isolation backend: None (host confined) or 'docker'.")
+    require_docker: bool = Field(False, description="If True, fail closed when Docker daemon is unavailable.")
 
 
 class ProcessManageInput(BaseModel):
@@ -106,15 +108,19 @@ async def handle_terminal(
         if params.workdir
         else get_active_workspace_cwd(context=context)
     )
-    result = await asyncio.to_thread(
-        engine.execute,
-        command=params.command,
-        workdir=effective_workdir,
-        timeout=int(params.timeout),
-        background=params.background,
-        notify=params.notify_patterns,
-        owner_agent_id=params.owner_agent_id,
-    )
+    exec_kwargs: dict[str, Any] = {
+        "command": params.command,
+        "workdir": effective_workdir,
+        "timeout": int(params.timeout),
+        "background": params.background,
+        "notify": params.notify_patterns,
+        "owner_agent_id": params.owner_agent_id,
+    }
+    if params.sandbox is not None:
+        exec_kwargs["sandbox"] = params.sandbox
+    if params.require_docker:
+        exec_kwargs["require_docker"] = True
+    result = await asyncio.to_thread(engine.execute, **exec_kwargs)
 
     st = str(result.get("status", "")).lower()
     if params.background or st in ("running_background", "promoted_to_background") or result.get("timed_out"):

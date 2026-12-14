@@ -38,6 +38,8 @@ class ToolRuntimePort(Protocol):
         env: Mapping[str, str],
         memory_limit_bytes: int,
         active_process_limit: int = 1,
+        stderr_to_stdout: bool = False,
+        bufsize: int = -1,
     ) -> tuple[subprocess.Popen[str], Optional[object]]: ...
 
     def terminate_win32_job(self, job_handle: object) -> None: ...

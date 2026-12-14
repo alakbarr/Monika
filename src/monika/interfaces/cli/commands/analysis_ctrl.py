@@ -42,6 +42,8 @@ async def _cmd_ask(args: Any) -> None:
 
     settings = cli_main.load_all_config()
     agent = ChatAgent(settings, user_id="cli_user", is_admin=True)
+    if hasattr(agent, "interface"):
+        agent.interface = "cli"
 
     reply_text, pending = await agent.handle(question)
     if is_raw:

@@ -3137,6 +3137,7 @@ Monika/
 │   │   │   │   │   ├── test_mandatory_tool_enforcement.py
 │   │   │   │   │   ├── test_message_repair.py
 │   │   │   │   │   ├── test_p5_self_diagnosis_and_doctor.py
+│   │   │   │   │   ├── test_phase0_security_and_harness_fixes.py
 │   │   │   │   │   ├── test_playwright_aria_and_acp_cancel.py
 │   │   │   │   │   ├── test_plugins_acp_telemetry.py
 │   │   │   │   │   ├── test_pre_execution_observed_gate.py
@@ -4651,4 +4652,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4151
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4152

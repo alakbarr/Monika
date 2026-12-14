@@ -226,10 +226,12 @@ class SubagentWorker:
                             "(run_tool_agent/generate_with_tools/generate_content/generate)."
                         )
 
+                    raw_meta = self.spec.metadata if isinstance(self.spec.metadata, dict) else {}
                     sub_guard_ctx: Dict[str, Any] = {
                         "allow_broker_write": bool(self.spec.allow_broker_write),
                         "domain_profile": resolved_domain,
                         "subagent_worker_id": self.spec.worker_id,
+                        "autonomy_mode": str(raw_meta.get("autonomy_mode") or "autonomous_workspace"),
                     }
                     if workspace_cwd_val:
                         sub_guard_ctx["workspace_cwd"] = str(workspace_cwd_val)

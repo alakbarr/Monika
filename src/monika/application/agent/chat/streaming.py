@@ -14,15 +14,31 @@ from monika.application.agent.chat.pending_actions import PendingAction
 from typing import Any, AsyncContextManager, Optional
 
 from monika.application.agent.chat.base import _ChatAgentBase, _get_chat_runtime, _get_chat_store, logger
+from monika.application.analysis.tools.session_scope import get_active_workspace_cwd
+from monika.core.security.permission_policy import PermissionPolicy, resolve_autonomy_mode
 from monika.core.security.tool_classification import (
-    FILE_WRITE_TOOLS,
-    MUTATING_ACTIONS_MAP,
-    classify_extended_hitl_tool,
-    is_mutating_mcp_tool,
-    is_safe_read_only_terminal,
+    FILE_WRITE_TOOLS as FILE_WRITE_TOOLS,
+    MUTATING_ACTIONS_MAP as MUTATING_ACTIONS_MAP,
+    classify_extended_hitl_tool as classify_extended_hitl_tool,
+    is_mutating_mcp_tool as is_mutating_mcp_tool,
+    is_safe_read_only_terminal as is_safe_read_only_terminal,
 )
 
 _FILE_WRITE_TOOLS = FILE_WRITE_TOOLS
+_MUTATING_ACTION_VALUES = frozenset(MUTATING_ACTIONS_MAP.values())
+
+__all__ = [
+    "FILE_WRITE_TOOLS",
+    "MUTATING_ACTIONS_MAP",
+    "PendingAction",
+    "StreamingComponent",
+    "StreamingMixin",
+    "_FILE_WRITE_TOOLS",
+    "classify_extended_hitl_tool",
+    "get_session",
+    "is_mutating_mcp_tool",
+    "is_safe_read_only_terminal",
+]
 
 
 def get_session() -> AsyncContextManager[Any]:
@@ -46,6 +62,105 @@ class StreamingComponent(_ChatAgentBase):
         """Register a callback for tool events ('start' and 'result')."""
         self.tool_event_listener = listener
 
+    def _evaluate_hitl_gate(
+        self,
+        executor: Any,
+        tool_name: str,
+        tool_input: Optional[dict],
+    ) -> Optional[dict[str, Any]]:
+        if not (tool_name or "").strip():
+            return None
+        args = tool_input or {}
+        cua_cfg = (getattr(self, "settings", None) or {}).get("cua") or {}
+        allow_unprompted = bool(
+            cua_cfg.get("allow_unprompted_screenshot", False) if isinstance(cua_cfg, dict) else False
+        )
+        eff_ctx: dict[str, Any] = {
+            "interface": getattr(self, "interface", "telegram"),
+            "allow_unprompted_screenshot": allow_unprompted,
+        }
+        ws_cwd = get_active_workspace_cwd(eff_ctx)
+        if ws_cwd:
+            eff_ctx["workspace_cwd"] = ws_cwd
+        mode = resolve_autonomy_mode(
+            guard_context=eff_ctx,
+            settings=getattr(self, "settings", None),
+            interface=getattr(self, "interface", "telegram"),
+        )
+        decision = PermissionPolicy.evaluate(
+            tool_name,
+            args,
+            mode=mode,
+            guard_context=eff_ctx,
+            allow_unprompted_screenshot=allow_unprompted,
+            untrusted_content_ingested=bool(getattr(executor, "untrusted_content_ingested", False)),
+            defer_hardline_in_supervised=True,
+        )
+        if decision.decision == "allow":
+            return None
+        if decision.decision == "deny":
+            return {
+                "status": "blocked_by_safety_fortress",
+                "reason": decision.reason,
+                "error": decision.detail,
+            }
+
+        action_type = str(decision.action_type or tool_name)
+        if action_type in ("mcp_write", "file_write", "exit_plan_mode") or (
+            action_type not in ("execute_terminal_command", "desktop_gui_action")
+            and action_type not in _MUTATING_ACTION_VALUES
+        ):
+            payload_params: Any = {"tool_name": tool_name, "args": args}
+        else:
+            payload_params = args
+
+        pending = self._create_pending_action(
+            {
+                "action_type": action_type,
+                "params": payload_params,
+                "description": decision.detail or f"Protected tool execution: {tool_name}",
+            }
+        )
+        if pending is None:
+            if action_type == "execute_terminal_command" and getattr(self, "is_admin", None) is False:
+                logger.warning("[SafetyFortress] Non-admin terminal call rejected by RBAC.")
+                return {
+                    "status": "blocked_by_safety_fortress",
+                    "blocked_by_rbac": True,
+                    "error": "Akses Ditolak: eksekusi terminal mutating hanya diizinkan untuk Admin.",
+                }
+            if (
+                action_type == "desktop_gui_action"
+                or (
+                    action_type not in ("mcp_write", "file_write", "exit_plan_mode", "execute_terminal_command")
+                    and action_type not in _MUTATING_ACTION_VALUES
+                )
+            ) and not getattr(self, "is_admin", False):
+                logger.warning(f"[SafetyFortress] Non-admin protected tool '{tool_name}' rejected by RBAC.")
+                return {
+                    "status": "blocked_by_rbac",
+                    "error": f"Akses Ditolak: tool terproteksi '{tool_name}' hanya diizinkan untuk Admin.",
+                }
+            logger.warning(f"[SafetyFortress] Tool '{tool_name}' blocked: approval channel unavailable.")
+            return {
+                "status": "blocked_by_safety_fortress",
+                "error": f"Tool '{tool_name}' requires operator approval, but no approval channel is available.",
+            }
+
+        self._last_intercepted_pending = pending
+        logger.info(
+            f"[SafetyFortress] Intercepted tool '{tool_name}' ({action_type}) -> PendingAction #{pending.action_id}"
+        )
+        return {
+            "status": "pending_operator_approval",
+            "action_id": pending.action_id,
+            "action_type": action_type,
+            "message": (
+                f"{decision.detail or tool_name} requires operator authorization. "
+                f"Proposal #{pending.action_id} generated for operator confirmation."
+            ),
+        }
+
     def _instrument_executor(self, executor: Any):
         """Wrap ToolExecutor.execute to notify tool_event_listener if set and enforce Safety Fortress gating."""
         if getattr(self, "principal_id", None) and not getattr(executor, "principal_id", None):
@@ -60,273 +175,6 @@ class StreamingComponent(_ChatAgentBase):
             resolved_name = unified_tool_registry.resolve_name(tool_name)
             if resolved_name:
                 tool_name = resolved_name
-
-            # Safety Fortress Gate: MCP tools that can mutate external state require approval.
-            if is_mutating_mcp_tool(tool_name):
-                pending = self._create_pending_action(
-                    {
-                        "action_type": "mcp_write",
-                        "params": {"tool_name": tool_name, "args": tool_input or {}},
-                        "description": f"MCP write tool: {tool_name}",
-                    }
-                )
-                if pending is None:
-                    logger.warning(f"[SafetyFortress] MCP tool '{tool_name}' blocked: approval channel unavailable.")
-                    return {
-                        "status": "blocked_by_safety_fortress",
-                        "error": (
-                            f"MCP tool '{tool_name}' requires operator approval, but no approval channel is available."
-                        ),
-                    }
-                self._last_intercepted_pending = pending
-                logger.info(
-                    f"[SafetyFortress] Intercepted MCP write tool '{tool_name}' -> PendingAction #{pending.action_id}"
-                )
-                return {
-                    "status": "pending_operator_approval",
-                    "action_id": pending.action_id,
-                    "action_type": "mcp_write",
-                    "message": (
-                        f"MCP tool '{tool_name}' can mutate external state and requires operator authorization. "
-                        f"Proposal #{pending.action_id} generated for operator confirmation."
-                    ),
-                }
-
-            # Safety Fortress Gate: Local file writes mutate the workspace and require approval.
-            if tool_name in _FILE_WRITE_TOOLS:
-                pending = self._create_pending_action(
-                    {
-                        "action_type": "file_write",
-                        "params": {"tool_name": tool_name, "args": tool_input or {}},
-                        "description": f"File write tool: {tool_name}",
-                    }
-                )
-                if pending is None:
-                    logger.warning(
-                        f"[SafetyFortress] File write tool '{tool_name}' blocked: approval channel unavailable."
-                    )
-                    return {
-                        "status": "blocked_by_safety_fortress",
-                        "error": (
-                            f"File write tool '{tool_name}' requires operator approval, "
-                            "but no approval channel is available."
-                        ),
-                    }
-                self._last_intercepted_pending = pending
-                logger.info(
-                    f"[SafetyFortress] Intercepted file write tool '{tool_name}' -> PendingAction #{pending.action_id}"
-                )
-                return {
-                    "status": "pending_operator_approval",
-                    "action_id": pending.action_id,
-                    "action_type": "file_write",
-                    "message": (
-                        f"File write tool '{tool_name}' requires operator authorization. "
-                        f"Proposal #{pending.action_id} generated for operator confirmation."
-                    ),
-                }
-
-            # Safety Fortress Gate: Exiting Plan Mode requires explicit operator approval (HITL)
-            if tool_name == "exit_plan_mode":
-                pending = self._create_pending_action(
-                    {
-                        "action_type": "exit_plan_mode",
-                        "params": {"tool_name": tool_name, "args": tool_input or {}},
-                        "description": "Keluar dari Plan Mode dan mengaktifkan eksekusi mutasi penuh",
-                    }
-                )
-                if pending is None:
-                    logger.warning("[SafetyFortress] exit_plan_mode blocked: approval channel unavailable.")
-                    return {
-                        "status": "blocked_by_safety_fortress",
-                        "error": ("exit_plan_mode requires operator approval, but no approval channel is available."),
-                    }
-                self._last_intercepted_pending = pending
-                logger.info(f"[SafetyFortress] Intercepted exit_plan_mode -> PendingAction #{pending.action_id}")
-                return {
-                    "status": "pending_operator_approval",
-                    "action_id": pending.action_id,
-                    "action_type": "exit_plan_mode",
-                    "message": (
-                        f"exit_plan_mode requires operator confirmation. "
-                        f"Proposal #{pending.action_id} generated for operator confirmation."
-                    ),
-                }
-
-            # Safety Fortress Gate: Intercept direct mutating calls from chat LLM
-            if tool_name in MUTATING_ACTIONS_MAP:
-                action_type = MUTATING_ACTIONS_MAP[tool_name]
-                pending = self._create_pending_action(
-                    {
-                        "action_type": action_type,
-                        "params": tool_input or {},
-                        "description": f"Mutasi {tool_name} ({action_type})",
-                    }
-                )
-                if pending is None:
-                    logger.warning(
-                        f"[SafetyFortress] Mutating tool '{tool_name}' blocked: approval channel unavailable."
-                    )
-                    return {
-                        "status": "blocked_by_safety_fortress",
-                        "error": (
-                            f"Action '{tool_name}' requires operator approval, but no approval channel is available."
-                        ),
-                    }
-                self._last_intercepted_pending = pending
-                logger.info(
-                    f"[SafetyFortress] Intercepted mutating tool '{tool_name}' -> Created PendingAction #{pending.action_id}"
-                )
-                return {
-                    "status": "pending_operator_approval",
-                    "action_id": pending.action_id,
-                    "action_type": action_type,
-                    "message": (
-                        f"Action '{tool_name}' involves capital mutation and cannot be executed directly. "
-                        f"Proposal #{pending.action_id} has been generated and presented to the operator for confirmation."
-                    ),
-                }
-
-            # Safety Fortress Gate: Intercept mutating terminal execution
-            if tool_name == "terminal":
-                cmd = str((tool_input or {}).get("command", "")).strip()
-                if not is_safe_read_only_terminal(cmd):
-                    action_type = "execute_terminal_command"
-                    pending = self._create_pending_action(
-                        {
-                            "action_type": action_type,
-                            "params": tool_input or {},
-                            "description": f"Eksekusi Shell Command:\n• Command: `{cmd}`",
-                        }
-                    )
-                    if pending is None:
-                        if getattr(self, "is_admin", None) is False:
-                            logger.warning(f"[SafetyFortress] Non-admin terminal command '{cmd}' rejected by RBAC.")
-                            return {
-                                "status": "blocked_by_safety_fortress",
-                                "blocked_by_rbac": True,
-                                "error": "Akses Ditolak: eksekusi terminal mutating hanya diizinkan untuk Admin.",
-                            }
-                        logger.warning(
-                            f"[SafetyFortress] Terminal command '{cmd}' blocked: approval channel unavailable."
-                        )
-                        return {
-                            "status": "blocked_by_safety_fortress",
-                            "error": (
-                                f"Terminal command '{cmd}' requires operator approval, "
-                                "but no approval channel is available."
-                            ),
-                        }
-                    self._last_intercepted_pending = pending
-                    logger.info(
-                        f"[SafetyFortress] Intercepted terminal command '{cmd}' -> PendingAction #{pending.action_id}"
-                    )
-                    return {
-                        "status": "pending_operator_approval",
-                        "action_id": pending.action_id,
-                        "action_type": action_type,
-                        "message": (
-                            f"Terminal command '{cmd}' requires operator authorization. "
-                            f"Proposal #{pending.action_id} generated for operator confirmation."
-                        ),
-                    }
-
-            # Safety Fortress Gate: Intercept interactive computer_use GUI actions
-            if tool_name == "computer_use":
-                gui_action = str((tool_input or {}).get("action", "")).lower().strip()
-                cua_cfg = (getattr(self, "settings", None) or {}).get("cua") or {}
-                allow_unprompted_ss = bool(
-                    cua_cfg.get("allow_unprompted_screenshot", False) if isinstance(cua_cfg, dict) else False
-                )
-                if gui_action != "screenshot" or not allow_unprompted_ss:
-                    action_type = "desktop_gui_action"
-                    coord = (tool_input or {}).get("coordinate")
-                    txt = (tool_input or {}).get("text")
-                    key = (tool_input or {}).get("key")
-                    detail = f"• Aksi: {gui_action}"
-                    if coord:
-                        detail += f"\n• Koordinat: {coord}"
-                    if txt:
-                        detail += f"\n• Input Teks: {txt}"
-                    if key:
-                        detail += f"\n• Tombol Key: {key}"
-                    pending = self._create_pending_action(
-                        {
-                            "action_type": action_type,
-                            "params": tool_input or {},
-                            "description": f"Desktop GUI Interaction:\n{detail}",
-                        }
-                    )
-                    if pending is None:
-                        if not getattr(self, "is_admin", False):
-                            logger.warning("[SafetyFortress] Non-admin computer_use call rejected by RBAC.")
-                            return {
-                                "status": "blocked_by_rbac",
-                                "error": "Akses Ditolak: kontrol desktop GUI (computer_use) hanya diizinkan untuk Admin.",
-                            }
-                        logger.warning(
-                            f"[SafetyFortress] GUI action '{gui_action}' blocked: approval channel unavailable."
-                        )
-                        return {
-                            "status": "blocked_by_safety_fortress",
-                            "error": (
-                                f"Desktop GUI action '{gui_action}' requires operator approval, "
-                                "but no approval channel is available."
-                            ),
-                        }
-                    self._last_intercepted_pending = pending
-                    logger.info(
-                        f"[SafetyFortress] Intercepted GUI action '{gui_action}' -> PendingAction #{pending.action_id}"
-                    )
-                    return {
-                        "status": "pending_operator_approval",
-                        "action_id": pending.action_id,
-                        "action_type": action_type,
-                        "message": (
-                            f"Desktop GUI action '{gui_action}' requires operator authorization. "
-                            f"Proposal #{pending.action_id} generated for operator confirmation."
-                        ),
-                    }
-
-            # Safety Fortress Gate: Intercept extended HITL-protected tools (PTY, browser mutations, cron/skill/db writes)
-            ext_action_type, ext_desc = classify_extended_hitl_tool(tool_name, tool_input or {})
-            if ext_action_type is not None:
-                pending = self._create_pending_action(
-                    {
-                        "action_type": ext_action_type,
-                        "params": {"tool_name": tool_name, "args": tool_input or {}},
-                        "description": ext_desc or f"Protected tool execution: {tool_name}",
-                    }
-                )
-                if pending is None:
-                    if not getattr(self, "is_admin", False):
-                        logger.warning(f"[SafetyFortress] Non-admin protected tool '{tool_name}' rejected by RBAC.")
-                        return {
-                            "status": "blocked_by_rbac",
-                            "error": f"Akses Ditolak: tool terproteksi '{tool_name}' hanya diizinkan untuk Admin.",
-                        }
-                    logger.warning(
-                        f"[SafetyFortress] Protected tool '{tool_name}' blocked: approval channel unavailable."
-                    )
-                    return {
-                        "status": "blocked_by_safety_fortress",
-                        "error": (
-                            f"Tool '{tool_name}' requires operator approval, but no approval channel is available."
-                        ),
-                    }
-                self._last_intercepted_pending = pending
-                logger.info(
-                    f"[SafetyFortress] Intercepted protected tool '{tool_name}' -> PendingAction #{pending.action_id}"
-                )
-                return {
-                    "status": "pending_operator_approval",
-                    "action_id": pending.action_id,
-                    "action_type": ext_action_type,
-                    "message": (
-                        f"Tool '{tool_name}' requires operator authorization. "
-                        f"Proposal #{pending.action_id} generated for operator confirmation."
-                    ),
-                }
 
             # Safety Fortress Gate: Block propose_action immediately when Denial Circuit Breaker is tripped
             if tool_name == "propose_action":
@@ -354,6 +202,10 @@ class StreamingComponent(_ChatAgentBase):
                             "live market quote is stale or unavailable (Fail-Closed)."
                         ),
                     }
+
+            gate_result = self._evaluate_hitl_gate(executor, tool_name, tool_input)
+            if gate_result is not None:
+                return gate_result
 
             if listener:
                 try:

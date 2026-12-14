@@ -61,7 +61,7 @@ async def submit_cli_decision(ws: Any, local_agent: Any, action_id: str, decisio
             from monika.application.agent.chat_agent import ChatAgent
 
             settings = load_settings()
-            local_agent = ChatAgent(settings=settings, user_id="cli:repl_user")
+            local_agent = ChatAgent(settings=settings, user_id="cli:repl_user", interface="cli")
         if decision == "allow_once":
             _ok, res = await local_agent.confirm_action(action_id)
         elif decision == "allow_session":

@@ -235,6 +235,7 @@ class IsolatedSubagentRunner:
 
         merged_guard_context = dict(kwargs.pop("guard_context", {}) or {})
         merged_guard_context["allow_broker_write"] = False
+        merged_guard_context.setdefault("autonomy_mode", "autonomous_workspace")
         isolated_harness = UnifiedAgentLoop(
             llm_client=llm_client,
             settings=self.settings,

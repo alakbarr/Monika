@@ -372,6 +372,11 @@ class LlmMissionWaveExecutor:
             else "research",
             task_role=task_role,
             require_approval=False,
+            guard_context={
+                "allow_broker_write": False,
+                "autonomy_mode": "autonomous_workspace",
+                "mission_id": mission.mission_id,
+            },
         )
 
         try:

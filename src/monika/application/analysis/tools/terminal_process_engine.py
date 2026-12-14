@@ -26,10 +26,12 @@ Key Architectural Capabilities:
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import json
 import logging
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -99,6 +101,8 @@ class ProcessEntry:
     notifications_fired: int = 0
     auto_demoted: bool = False
     owner_agent_id: str = "main"
+    sandbox_backend: str = "host"
+    job_handle: Optional[object] = field(default=None, repr=False, compare=False)
 
 
 class TerminalProcessEngine:
@@ -128,8 +132,11 @@ class TerminalProcessEngine:
             try:
                 with open(self.checkpoint_path, "r", encoding="utf-8") as f:
                     data = json.load(f)
+                    valid_fields = set(ProcessEntry.__dataclass_fields__.keys())
                     for sid, pdata in data.items():
-                        self._processes[sid] = ProcessEntry(**pdata)
+                        if isinstance(pdata, dict):
+                            filtered = {k: v for k, v in pdata.items() if k in valid_fields and k != "job_handle"}
+                            self._processes[sid] = ProcessEntry(**filtered)
             except Exception as exc:
                 logger.debug(f"[TerminalProcessEngine] Could not load process checkpoint: {exc}")
 
@@ -142,13 +149,197 @@ class TerminalProcessEngine:
                     sid: {
                         k: v
                         for k, v in asdict(entry).items()
-                        if k != "output_buffer"  # Exclude heavy output buffer from json checkpoint
+                        if k not in ("output_buffer", "job_handle")  # Exclude heavy buffer & non-JSON kernel handle
                     }
                     for sid, entry in self._processes.items()
                 }
                 json.dump(serializable, f, indent=2)
         except Exception as exc:
             logger.debug(f"[TerminalProcessEngine] Error saving process checkpoint: {exc}")
+
+    @staticmethod
+    def _resolve_runtime_port() -> Optional[ToolRuntimePort]:
+        try:
+            return resolve_port("tool_runtime_port", ToolRuntimePort)
+        except RuntimeError, KeyError, LookupError:
+            return None
+
+    def _close_job_handle(self, entry: Optional[ProcessEntry]) -> None:
+        if entry is None or entry.job_handle is None:
+            return
+        handle = entry.job_handle
+        entry.job_handle = None
+        port = self._resolve_runtime_port()
+        if port is not None:
+            try:
+                port.terminate_win32_job(handle)
+            except Exception as exc:
+                logger.debug(f"[TerminalProcessEngine] Win32 job termination failed: {exc}")
+
+    def _terminate_process_tree(
+        self,
+        proc: subprocess.Popen[Any],
+        entry: Optional[ProcessEntry] = None,
+        *,
+        propagate_errors: bool = False,
+    ) -> None:
+        had_job = entry is not None and entry.job_handle is not None
+        self._close_job_handle(entry)
+        if sys.platform == "win32":
+            if not had_job or proc.poll() is None:
+                try:
+                    subprocess.run(
+                        ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                        capture_output=True,
+                        timeout=5,
+                    )
+                except Exception as exc:
+                    if propagate_errors:
+                        raise
+                    logger.debug(f"[TerminalProcessEngine] taskkill fallback error: {exc}")
+                try:
+                    proc.kill()
+                except Exception as exc:
+                    logger.debug(f"[TerminalProcessEngine] proc.kill fallback error: {exc}")
+        else:
+            getpgid_fn = getattr(os, "getpgid", None)
+            killpg_fn = getattr(os, "killpg", None)
+            sig = getattr(signal, "SIGKILL", getattr(signal, "SIGTERM", 9))
+            killed_pg = False
+            if callable(getpgid_fn) and callable(killpg_fn) and isinstance(getattr(proc, "pid", None), int):
+                try:
+                    killpg_fn(getpgid_fn(proc.pid), sig)
+                    killed_pg = True
+                except OSError as exc:
+                    logger.debug(f"[TerminalProcessEngine] killpg failed for PID {proc.pid}: {exc}")
+            if not killed_pg:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+
+    def _try_execute_docker(
+        self,
+        *,
+        command: str,
+        cwd: str,
+        env: Dict[str, str],
+        timeout: int,
+        session_id: str,
+        owner_agent_id: str,
+        require_docker: bool,
+    ) -> Optional[Dict[str, Any]]:
+        port = self._resolve_runtime_port()
+        backend = None
+        if port is not None:
+            try:
+                backend = port.create_docker_sandbox(
+                    image="python:3.11-slim",
+                    memory_limit="512m",
+                    cpu_limit="1.0",
+                    pids_limit=64,
+                    ephemeral=True,
+                )
+            except Exception as exc:
+                logger.warning(f"[TerminalProcessEngine] Failed to initialize Docker sandbox: {exc}")
+                backend = None
+
+        if backend is None or not backend.is_available():
+            if require_docker:
+                return {
+                    "success": False,
+                    "exit_code": -1,
+                    "status": "docker_unavailable",
+                    "error": "Docker sandbox requested (require_docker=True), but Docker CLI/daemon is unavailable.",
+                    "session_id": session_id,
+                }
+            logger.warning("[TerminalProcessEngine] Docker unavailable; falling back to confined host sandbox.")
+            return None
+
+        async def _run_in_container() -> Any:
+            try:
+                return await backend.aexecute(
+                    command,
+                    cwd=cwd,
+                    timeout=float(timeout),
+                    env=env,
+                    session_id=session_id,
+                )
+            finally:
+                try:
+                    await backend.aclose()
+                except Exception as close_exc:
+                    logger.debug(f"[TerminalProcessEngine] Docker cleanup error: {close_exc}")
+
+        try:
+            try:
+                asyncio.get_running_loop()
+                has_loop = True
+            except RuntimeError:
+                has_loop = False
+            if has_loop:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                    res = pool.submit(lambda: asyncio.run(_run_in_container())).result(timeout=float(timeout) + 10.0)
+            else:
+                res = asyncio.run(_run_in_container())
+        except Exception as exc:
+            if require_docker:
+                return {
+                    "success": False,
+                    "exit_code": -1,
+                    "status": "docker_error",
+                    "error": f"Docker execution failed: {exc}",
+                    "session_id": session_id,
+                }
+            logger.warning(f"[TerminalProcessEngine] Docker execution failed ({exc}); falling back to host sandbox.")
+            return None
+
+        if getattr(res, "daemon_unavailable", False):
+            if require_docker:
+                return {
+                    "success": False,
+                    "exit_code": -1,
+                    "status": "docker_unavailable",
+                    "error": getattr(res, "stderr", "") or "Docker daemon unavailable (require_docker=True).",
+                    "session_id": session_id,
+                }
+            logger.warning("[TerminalProcessEngine] Docker daemon unavailable; falling back to confined host sandbox.")
+            return None
+
+        stdout_txt = str(getattr(res, "stdout", "") or "")
+        stderr_txt = str(getattr(res, "stderr", "") or "")
+        combined_output = f"{stdout_txt}\n{stderr_txt}".strip() if stderr_txt else stdout_txt
+        exit_code = int(getattr(res, "exit_code", -1))
+        timed_out = bool(getattr(res, "timed_out", False))
+        blocked = bool(getattr(res, "blocked_by_guard", False))
+        entry = ProcessEntry(
+            session_id=session_id,
+            pid=0,
+            command=command,
+            workdir=cwd,
+            start_time=time.time(),
+            is_running=False,
+            exit_code=exit_code,
+            output_buffer=combined_output[-MAX_OUTPUT_CHARS:],
+            owner_agent_id=owner_agent_id,
+            sandbox_backend="docker",
+        )
+        with self._lock:
+            self._processes[session_id] = entry
+            self._save_checkpoints()
+
+        out: Dict[str, Any] = {
+            "success": exit_code == 0 and not timed_out and not blocked,
+            "exit_code": exit_code,
+            "output": combined_output,
+            "timed_out": timed_out,
+            "sandbox_backend": "docker",
+            "session_id": session_id,
+        }
+        if not out["success"]:
+            out["error"] = stderr_txt or f"Docker container exited with code {exit_code}"
+        return out
 
     def execute(
         self,
@@ -160,6 +351,8 @@ class TerminalProcessEngine:
         notify: Any = False,
         owner_agent_id: str = "main",
         promote_on_timeout: bool = True,
+        sandbox: Optional[str] = None,
+        require_docker: bool = False,
     ) -> Dict[str, Any]:
         """
         Executes a shell command either in foreground (blocking up to timeout) or
@@ -227,19 +420,49 @@ class TerminalProcessEngine:
         # Choose shell based on platform
         shell = ["powershell.exe", "-NoProfile", "-Command"] if sys.platform == "win32" else ["/bin/bash", "-c"]
 
-        try:
-            proc = subprocess.Popen(
-                shell + [command],
+        if (isinstance(sandbox, str) and sandbox.strip().lower() == "docker") or require_docker:
+            docker_res = self._try_execute_docker(
+                command=command,
                 cwd=cwd,
                 env=clean_env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                stdin=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
+                timeout=timeout,
+                session_id=session_id,
+                owner_agent_id=owner_agent_id,
+                require_docker=require_docker,
             )
+            if docker_res is not None:
+                return docker_res
+
+        job_handle: Optional[object] = None
+        sandbox_backend = "win32_job" if sys.platform == "win32" else "posix_pgid"
+        try:
+            port = self._resolve_runtime_port()
+            if port is not None and getattr(subprocess.Popen, "__module__", "") == "subprocess":
+                proc, job_handle = port.spawn_in_win32_confined_job(
+                    shell + [command],
+                    cwd=cwd,
+                    env=clean_env,
+                    memory_limit_bytes=2 * 1024 * 1024 * 1024,
+                    active_process_limit=0,
+                    stderr_to_stdout=True,
+                    bufsize=1,
+                )
+            else:
+                popen_kwargs: Dict[str, Any] = {
+                    "cwd": cwd,
+                    "env": clean_env,
+                    "stdout": subprocess.PIPE,
+                    "stderr": subprocess.STDOUT,
+                    "stdin": subprocess.PIPE,
+                    "text": True,
+                    "encoding": "utf-8",
+                    "errors": "replace",
+                    "bufsize": 1,
+                }
+                if sys.platform != "win32" and getattr(subprocess.Popen, "__module__", "") == "subprocess":
+                    popen_kwargs["start_new_session"] = True
+                proc = subprocess.Popen(shell + [command], **popen_kwargs)
+                sandbox_backend = "host"
         except Exception as exc:
             return {
                 "success": False,
@@ -257,6 +480,8 @@ class TerminalProcessEngine:
             notify_patterns=patterns,
             auto_demoted=auto_demoted,
             owner_agent_id=owner_agent_id,
+            sandbox_backend=sandbox_backend,
+            job_handle=job_handle,
         )
 
         with self._lock:
@@ -327,8 +552,10 @@ class TerminalProcessEngine:
                     "message": f"Command exceeded foreground timeout ({timeout}s). Demoted to background process '{session_id}'.",
                 }
             else:
+                with self._lock:
+                    entry = self._processes.get(session_id)
                 try:
-                    proc.kill()
+                    self._terminate_process_tree(proc, entry, propagate_errors=True)
                     proc.wait(timeout=2)
                 except Exception:
                     logging.getLogger("monika.suppressed").debug("suppressed")
@@ -405,6 +632,7 @@ class TerminalProcessEngine:
             with self._lock:
                 entry = self._processes.get(session_id)
                 if entry:
+                    self._close_job_handle(entry)
                     entry.is_running = False
                     entry.exit_code = proc.returncode
                     self._save_checkpoints()
@@ -467,31 +695,28 @@ class TerminalProcessEngine:
                 return {"success": False, "error": f"Process '{session_id}' not active."}
 
         try:
-            # Safely close open pipes to avoid leaking handles
-            for stream in (proc.stdin, proc.stdout, proc.stderr):
-                if stream and not stream.closed:
-                    try:
-                        stream.close()
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
-
-            if sys.platform == "win32":
-                subprocess.run(
-                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                    capture_output=True,
-                    timeout=5,
-                )
-            else:
-                proc.terminate()
+            # Close stdin before killing; wait until tree is dead before closing stdout/stderr
+            # so _reader_worker's blocking readline() does not deadlock on CPython's TextIOWrapper lock.
+            stdin_stream = getattr(proc, "stdin", None)
+            if stdin_stream and not getattr(stdin_stream, "closed", True):
                 try:
-                    proc.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
+                    stdin_stream.close()
+                except Exception as exc:
+                    logger.debug(f"[TerminalProcessEngine] stdin close error: {exc}")
+
+            self._terminate_process_tree(proc, entry, propagate_errors=True)
 
             try:
                 proc.wait(timeout=1)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug(f"[TerminalProcessEngine] wait after kill error: {exc}")
+
+            for stream in (getattr(proc, "stdout", None), getattr(proc, "stderr", None)):
+                if stream and not getattr(stream, "closed", True):
+                    try:
+                        stream.close()
+                    except Exception as exc:
+                        logger.debug(f"[TerminalProcessEngine] stream close error: {exc}")
 
             with self._lock:
                 entry.is_running = False

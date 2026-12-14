@@ -60,6 +60,8 @@ class InfrastructureToolRuntimeAdapter(ToolRuntimePort):
         env: Mapping[str, str],
         memory_limit_bytes: int,
         active_process_limit: int = 1,
+        stderr_to_stdout: bool = False,
+        bufsize: int = -1,
     ) -> tuple[subprocess.Popen[str], Optional[object]]:
         from monika.infrastructure.sandboxes import win32_job as win32_job_mod
 
@@ -71,10 +73,11 @@ class InfrastructureToolRuntimeAdapter(ToolRuntimePort):
             active_process_limit=active_process_limit,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.STDOUT if stderr_to_stdout else subprocess.PIPE,
             text=True,
             encoding="utf-8",
             errors="replace",
+            bufsize=bufsize,
         )
         return proc, h_job
 

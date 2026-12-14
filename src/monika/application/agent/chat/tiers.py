@@ -258,25 +258,15 @@ class ExecutionTiersComponent(_ChatAgentBase):
                 "(run_tool_agent/generate_with_tools/generate_content/generate)."
             )
 
-        normalized_domain = (domain_profile or "trading").strip().lower()
-        plan_mode = task_role == "plan_architect"
-        cua_cfg = (getattr(self, "settings", None) or {}).get("cua") or {}
-        guard_context: Dict[str, Any] = {
-            "allow_broker_write": False,
-            "domain_profile": normalized_domain,
-            "task_role": task_role,
-            "is_plan_mode": plan_mode,
-            "plan_mode": plan_mode,
-            "interactive_chat": True,
-            "hitl_interceptor_active": bool(getattr(tool_executor, "_monika_hitl_instrumented", False)),
-            "allow_unprompted_screenshot": bool(
-                cua_cfg.get("allow_unprompted_screenshot", False) if isinstance(cua_cfg, dict) else False
-            ),
-            "user_id": str(getattr(self, "user_id", "")),
-            "is_admin": bool(getattr(self, "is_admin", False)),
-        }
-        if isinstance(extra_guard_context, dict) and extra_guard_context:
-            guard_context.update(extra_guard_context)
+        from monika.application.agent.chat._tier_tool_selection import build_tier_guard_context
+
+        normalized_domain, guard_context = build_tier_guard_context(
+            self,
+            domain_profile=domain_profile,
+            task_role=task_role,
+            tool_executor=tool_executor,
+            extra_guard_context=extra_guard_context,
+        )
 
         gc = getattr(self, "guardrail_controller", None)
         if gc is not None and hasattr(gc, "reset_interactive_turn"):

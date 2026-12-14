@@ -25,6 +25,7 @@ from monika.application.agent.harness.user_approval_service import (
     get_user_approval_service,
 )
 from monika.application.analysis.tools.tool_guardrails import ReadBeforeMutateGuard
+from monika.core.security.permission_policy import PermissionPolicy, resolve_autonomy_mode
 from monika.core.security.terminal_guard import (
     SecurityViolationError,
     assert_safe_read_path,
@@ -76,6 +77,20 @@ class ToolSafetyPolicy:
         Determine (action_type, action_description) if tool requires approval; else (None, None).
         """
         guard_ctx = guard_context or {}
+        eff_mode = resolve_autonomy_mode(guard_context=guard_ctx)
+        if eff_mode == "autonomous_workspace":
+            act_type, act_desc = PermissionPolicy.classify_action_type(
+                tool_name=tool_name,
+                arguments=arguments,
+                mode="autonomous_workspace",
+                allow_unprompted_screenshot=bool(guard_ctx.get("allow_unprompted_screenshot", False)),
+                untrusted_content_ingested=(guard_ctx.get("untrusted_content_ingested") is True),
+                scoped_deliverable_allowed=scoped_deliverable_allowed,
+                require_plan_approval=bool(guard_ctx.get("require_plan_approval", False))
+                or (require_approval is True and tool_name == "exit_plan_mode"),
+            )
+            return act_type, (act_desc or None)
+
         action_type: Optional[str] = None
         action_desc: Optional[str] = None
 
@@ -157,6 +172,8 @@ class ToolSafetyPolicy:
         guard_context: Optional[Dict[str, Any]] = None,
         scoped_deliverable_allowed: bool = False,
         surface_messages: Optional[List[Dict[str, Any]]] = None,
+        override_action_type: Optional[str] = None,
+        override_action_desc: Optional[str] = None,
     ) -> Optional[ToolCallOutcome]:
         """
         Evaluates the SafetyFortress approval gate for a tool call.
@@ -165,14 +182,17 @@ class ToolSafetyPolicy:
         if require_approval is False:
             return None
 
-        action_type, action_desc = cls.classify_action_type(
-            tool_name=tool_name,
-            arguments=arguments,
-            domain_profile=domain_profile,
-            require_approval=require_approval,
-            guard_context=guard_context,
-            scoped_deliverable_allowed=scoped_deliverable_allowed,
-        )
+        if override_action_type:
+            action_type, action_desc = override_action_type, override_action_desc
+        else:
+            action_type, action_desc = cls.classify_action_type(
+                tool_name=tool_name,
+                arguments=arguments,
+                domain_profile=domain_profile,
+                require_approval=require_approval,
+                guard_context=guard_context,
+                scoped_deliverable_allowed=scoped_deliverable_allowed,
+            )
 
         if action_type is None:
             return None
@@ -468,15 +488,46 @@ class ToolSafetyPolicy:
                 "ROLE_CAPABILITY_DENIED",
             )
 
-        if hitl_interceptor_active and effective_approval_cb is None and effective_require_approval is not False:
-            deferred_action_type, _ = cls.classify_action_type(
-                tool_name=tool_name,
-                arguments=arguments or {},
-                domain_profile=domain_profile,
-                require_approval=effective_require_approval,
-                guard_context=effective_guard_ctx,
+        eff_mode = resolve_autonomy_mode(guard_context=effective_guard_ctx)
+        perm_override_type: Optional[str] = None
+        perm_override_desc: Optional[str] = None
+        if eff_mode in ("autonomous_workspace", "strict_readonly"):
+            from monika.application.analysis.tools.session_scope import get_active_workspace_cwd
+
+            ws_cwd = get_active_workspace_cwd(effective_guard_ctx)
+            perm_ctx = dict(effective_guard_ctx)
+            if ws_cwd:
+                perm_ctx["workspace_cwd"] = ws_cwd
+            perm = PermissionPolicy.evaluate(
+                tool_name,
+                arguments or {},
+                mode=eff_mode,
+                guard_context=perm_ctx,
+                allow_unprompted_screenshot=bool(effective_guard_ctx.get("allow_unprompted_screenshot", False)),
+                untrusted_content_ingested=(effective_guard_ctx.get("untrusted_content_ingested") is True),
                 scoped_deliverable_allowed=scoped_deliverable_allowed,
             )
+            if perm.decision == "deny":
+                return _blk(
+                    {"status": "blocked_by_permission_policy", "reason": perm.reason, "error": perm.detail},
+                    perm.reason,
+                )
+            if perm.decision == "allow":
+                return None
+            perm_override_type = perm.action_type
+            perm_override_desc = perm.detail
+
+        if hitl_interceptor_active and effective_approval_cb is None and effective_require_approval is not False:
+            deferred_action_type = perm_override_type
+            if deferred_action_type is None:
+                deferred_action_type, _ = cls.classify_action_type(
+                    tool_name=tool_name,
+                    arguments=arguments or {},
+                    domain_profile=domain_profile,
+                    require_approval=effective_require_approval,
+                    guard_context=effective_guard_ctx,
+                    scoped_deliverable_allowed=scoped_deliverable_allowed,
+                )
             if deferred_action_type is not None:
                 return None
 
@@ -491,6 +542,8 @@ class ToolSafetyPolicy:
             guard_context=effective_guard_ctx,
             scoped_deliverable_allowed=scoped_deliverable_allowed,
             surface_messages=surface_messages or [],
+            override_action_type=perm_override_type,
+            override_action_desc=perm_override_desc,
         )
         if gate_out is not None and gate_out.name != raw_tool_name:
             return _blk(json.loads(gate_out.content), gate_out.error_code or "APPROVAL_REQUIRED")

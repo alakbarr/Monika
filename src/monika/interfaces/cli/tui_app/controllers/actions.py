@@ -254,7 +254,7 @@ class TuiActionDispatcher:
                 from monika.application.agent.chat_agent import ChatAgent
 
                 settings = getattr(self.app, "settings", None) or await asyncio.to_thread(load_settings)
-                self.app._inline_chat_agent = ChatAgent(settings=settings, user_id="cli:tui_inline")
+                self.app._inline_chat_agent = ChatAgent(settings=settings, user_id="cli:tui_inline", interface="cli")
             reply_text, pending = await self.app._inline_chat_agent.handle(prompt)
             inline_log.write(f"[bold {self.app.theme_pack.accent}]Monika:[/] {escape(str(reply_text))}\n")
             if pending:

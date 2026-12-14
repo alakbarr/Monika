@@ -1983,6 +1983,7 @@ harness:
   unified_loop_enabled: true
   turnstop_faithfulness_enabled: true
   mission_wave_auditor_enabled: true
+  autonomy_mode: null                       # null = auto per channel (autonomous_workspace on CLI/Missions/Worktrees, supervised on Telegram/Gateway)
   domain_budgets:
     trading:
       max_turn_cost_usd: 1.50

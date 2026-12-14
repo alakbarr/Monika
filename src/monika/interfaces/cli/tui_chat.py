@@ -327,7 +327,7 @@ class ChatScreen(Screen):
                 from monika.application.agent.chat_agent import ChatAgent
 
                 settings = load_settings()
-                self._local_agent = ChatAgent(settings=settings, user_id=self.session_id)
+                self._local_agent = ChatAgent(settings=settings, user_id=self.session_id, interface="cli")
 
             transcript.write("[dim yellow]Thinking...[/]")
             reply_text, pending = await self._local_agent.handle(text)

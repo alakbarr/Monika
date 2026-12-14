@@ -6,6 +6,7 @@ import inspect
 from typing import Any, Callable, Dict, List, Optional
 
 from monika.application.agent.chat_intent_fusion import strip_internal_routing_wrappers
+from monika.core.security.permission_policy import resolve_autonomy_mode
 
 
 def _resolve_turn_tool_context(
@@ -123,3 +124,43 @@ async def select_tools_for_turn_async(
     )
     res = await raw_res if inspect.isawaitable(raw_res) else raw_res
     return list(res) if isinstance(res, (list, tuple)) else []
+
+
+def build_tier_guard_context(
+    host: Any,
+    *,
+    domain_profile: str,
+    task_role: str,
+    tool_executor: Any,
+    extra_guard_context: Optional[Dict[str, Any]] = None,
+) -> tuple[str, Dict[str, Any]]:
+    """Build merged guard_context for interactive tiers including resolved autonomy_mode."""
+    normalized_domain = (domain_profile or "trading").strip().lower()
+    plan_mode = task_role == "plan_architect"
+    settings = getattr(host, "settings", None)
+    cua_cfg = (settings or {}).get("cua") or {}
+    eff_interface = str(getattr(host, "interface", "telegram") or "telegram").strip().lower()
+    guard_context: Dict[str, Any] = {
+        "allow_broker_write": False,
+        "domain_profile": normalized_domain,
+        "task_role": task_role,
+        "interface": eff_interface,
+        "is_plan_mode": plan_mode,
+        "plan_mode": plan_mode,
+        "interactive_chat": True,
+        "hitl_interceptor_active": bool(getattr(tool_executor, "_monika_hitl_instrumented", False)),
+        "allow_unprompted_screenshot": bool(
+            cua_cfg.get("allow_unprompted_screenshot", False) if isinstance(cua_cfg, dict) else False
+        ),
+        "user_id": str(getattr(host, "user_id", "")),
+        "is_admin": bool(getattr(host, "is_admin", False)),
+    }
+    if isinstance(extra_guard_context, dict) and extra_guard_context:
+        guard_context.update(extra_guard_context)
+    if "autonomy_mode" not in guard_context:
+        guard_context["autonomy_mode"] = resolve_autonomy_mode(
+            guard_context=guard_context,
+            settings=settings,
+            interface=eff_interface,
+        )
+    return normalized_domain, guard_context

@@ -7068,6 +7068,7 @@
 - **Top-Level Functions**:
   - `select_tools_for_turn(host: Any, message: str) -> List[Dict[str, Any]]`: Route turn tools via ChatToolRouter (`<= 16` default, adaptive `<= 8` for compact models).
   - `async select_tools_for_turn_async(host: Any, message: str) -> List[Dict[str, Any]]`: Async wrapper enabling two-stage Decision Model reranking when candidates exceed turn budget.
+  - `build_tier_guard_context(host: Any) -> tuple[str, Dict[str, Any]]`: Build merged guard_context for interactive tiers including resolved autonomy_mode.
 
 #### `action_execution.py` - *Trade action execution, order dispatcher, and database mutation execution.*
 - **Path**: [`src/monika/application/agent/chat/action_execution.py`](src/monika/application/agent/chat/action_execution.py)
