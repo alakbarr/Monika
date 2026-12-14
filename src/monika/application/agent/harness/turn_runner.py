@@ -42,6 +42,8 @@ from monika.application.agent.harness.turn_liveness import (
     start_turn_liveness_watchdog,
 )
 from monika.application.agent.harness.turn_response_guards import TurnResponseGuards
+from monika.application.plugins.engine.hooks import PluginHook
+from monika.application.plugins.project_hooks_loader import emit_lifecycle_hook_safe
 from monika.application.analysis.tools.session_scope import bind_tool_session_id, reset_tool_session_id
 from monika.application.plugins.engine.hooks import PluginHook, get_plugin_manager
 
@@ -199,71 +201,28 @@ class TurnRunner:
                         step_error = fb_exc
                         response = None
 
+            if step_error is not None or response is None:
+                await emit_lifecycle_hook_safe(
+                    PluginHook.ON_LLM_ERROR,
+                    stage_name=stage_name,
+                    turn=turns,
+                    error=str(step_error or "empty_response"),
+                )
+            else:
+                await emit_lifecycle_hook_safe(
+                    PluginHook.POST_LLM_CALL, stage_name=stage_name, turn=turns, response=response
+                )
             return response, step_error, total_steps
         finally:
             harness._next_turn_tool_choice = None
 
     @staticmethod
-    def evaluate_anti_slop_retry(
-        harness: Any,
-        active_surface: SessionSurface,
-        final_text: str,
-        stage_name: str,
-        turns: int,
-        total_steps: int,
-        effective_max_turns: int,
-        slop_retry_done: bool,
-        min_chars: int = 0,
-    ) -> Tuple[bool, str, bool]:
-        return TurnResponseGuards.evaluate_anti_slop_retry(
-            harness,
-            active_surface,
-            final_text,
-            stage_name,
-            turns,
-            total_steps,
-            effective_max_turns,
-            slop_retry_done,
-            min_chars=min_chars,
-        )
+    def evaluate_anti_slop_retry(*args: Any, **kwargs: Any) -> Tuple[bool, str, bool]:
+        return TurnResponseGuards.evaluate_anti_slop_retry(*args, **kwargs)
 
     @staticmethod
-    async def handle_no_tool_calls_turn(
-        harness: Any,
-        active_surface: SessionSurface,
-        active_tools: List[Dict[str, Any]],
-        stage_name: str,
-        enforce_mandatory_when_unequipped: bool,
-        extracted_text: str,
-        final_text: str,
-        turns: int,
-        total_steps: int,
-        effective_max_turns: int,
-        called_tools: Set[str],
-        unpersisted_validation_failures: Set[str],
-        turn_state: Any,
-        tool_calls_made: int,
-        slop_retry_done: bool,
-        emergency_recovery_turns_used: int = 0,
-    ) -> Tuple[str, str, Optional[str], int, bool, int]:
-        return await TurnResponseGuards.handle_no_tool_calls_turn(
-            harness,
-            active_surface,
-            active_tools,
-            stage_name,
-            enforce_mandatory_when_unequipped,
-            extracted_text,
-            final_text,
-            turns,
-            total_steps,
-            effective_max_turns,
-            called_tools,
-            unpersisted_validation_failures,
-            turn_state,
-            tool_calls_made,
-            slop_retry_done,
-            emergency_recovery_turns_used=emergency_recovery_turns_used,
-        )
+    async def handle_no_tool_calls_turn(*args: Any, **kwargs: Any) -> Tuple[str, str, Optional[str], int, bool, int]:
+        return await TurnResponseGuards.handle_no_tool_calls_turn(*args, **kwargs)
 
     @staticmethod
     def _try_grant_mandatory_grace_turn(
@@ -434,6 +393,9 @@ class TurnRunner:
         )
 
         try:
+            await emit_lifecycle_hook_safe(
+                PluginHook.ON_SESSION_START, session_id=ctx.raw_sess_id, stage_name=stage_name
+            )
             while ctx.turns < ctx.effective_max_turns and ctx.total_steps < ctx.max_total_steps:
                 liveness_watchdog.record_activity(f"turn_{ctx.turns}_step_{ctx.total_steps}")
                 if harness._is_cancel_requested(cancel_event):
@@ -756,6 +718,13 @@ class TurnRunner:
             termination_reason, error_msg = "cancelled", "Execution cancelled."
             raise
         finally:
+            await emit_lifecycle_hook_safe(
+                PluginHook.ON_SESSION_END,
+                session_id=ctx.raw_sess_id,
+                stage_name=stage_name,
+                termination_reason=termination_reason,
+                turns=ctx.turns,
+            )
             streamed_already = cls._cleanup_loop_exit(
                 harness,
                 ctx,

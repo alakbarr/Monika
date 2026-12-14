@@ -158,9 +158,6 @@ async def handle_session_search(
     """Unified portable cross-session search across canonical chat sessions and legacy transcripts."""
     effective_session = session or getattr(executor, "session", None)
     limit = max(1, min(int(args.get("limit", 10) or 10), 25))
-    if not effective_session:
-        return {"status": "empty", "hits": [], "history": []}
-
     query = args.get("query")
     session_id = args.get("session_id")
     around_id = args.get("around_message_id")
@@ -168,57 +165,68 @@ async def handle_session_search(
     before_dt = _parse_time_filter(args.get("before"))
     caller_uid = getattr(executor, "user_id", None) if executor is not None else None
 
+    async def _run_with_tx(tx: Any) -> dict:
+        try:
+            from monika.application.bootstrap import resolve_port
+            from monika.domain.ports.agent_chat_store_port import AgentChatStorePort
+
+            chat_store = resolve_port("agent_chat_store", AgentChatStorePort)
+            if hasattr(chat_store, "search_sessions"):
+                hits = await chat_store.search_sessions(
+                    tx=tx,
+                    user_id=str(caller_uid) if caller_uid else None,
+                    query=str(query).strip() if query else None,
+                    session_id=str(session_id).strip() if session_id else None,
+                    around_message_id=int(around_id) if around_id is not None else None,
+                    after=after_dt,
+                    before=before_dt,
+                    limit=limit,
+                )
+                serialized = [
+                    {
+                        "session_id": h.session_id,
+                        "platform": h.platform,
+                        "title": h.title,
+                        "message_id": h.message_id,
+                        "role": h.role,
+                        "message": h.snippet,
+                        "snippet": h.snippet,
+                        "score": h.score,
+                        "timestamp": h.created_at.isoformat() if h.created_at else None,
+                    }
+                    for h in hits
+                ]
+                if serialized or query or session_id or after_dt or before_dt:
+                    return {
+                        "status": "success",
+                        "count": len(serialized),
+                        "hits": serialized,
+                        "history": serialized,
+                    }
+        except Exception as exc:
+            logger.debug("session_search via AgentChatStorePort fell back to legacy store: %s", exc)
+
+        rows: list[Any] = await _store().list_recent_conversations(tx=tx, limit=limit)
+        legacy_items = [
+            {
+                "role": r.role,
+                "message": r.message,
+                "snippet": str(r.message or "")[:2000],
+                "timestamp": r.timestamp.isoformat() if r.timestamp else None,
+            }
+            for r in reversed(rows)
+        ]
+        return {"status": "success", "count": len(legacy_items), "hits": legacy_items, "history": legacy_items}
+
+    if effective_session is not None:
+        return await _run_with_tx(effective_session)
+
     try:
-        from monika.application.bootstrap import resolve_port
-        from monika.domain.ports.agent_chat_store_port import AgentChatStorePort
-
-        chat_store = resolve_port("agent_chat_store", AgentChatStorePort)
-        if hasattr(chat_store, "search_sessions"):
-            hits = await chat_store.search_sessions(
-                tx=effective_session,
-                user_id=str(caller_uid) if caller_uid else None,
-                query=str(query).strip() if query else None,
-                session_id=str(session_id).strip() if session_id else None,
-                around_message_id=int(around_id) if around_id is not None else None,
-                after=after_dt,
-                before=before_dt,
-                limit=limit,
-            )
-            serialized = [
-                {
-                    "session_id": h.session_id,
-                    "platform": h.platform,
-                    "title": h.title,
-                    "message_id": h.message_id,
-                    "role": h.role,
-                    "message": h.snippet,
-                    "snippet": h.snippet,
-                    "score": h.score,
-                    "timestamp": h.created_at.isoformat() if h.created_at else None,
-                }
-                for h in hits
-            ]
-            if serialized or query or session_id or after_dt or before_dt:
-                return {
-                    "status": "success",
-                    "count": len(serialized),
-                    "hits": serialized,
-                    "history": serialized,
-                }
+        async with _store().open_tx() as scoped_tx:
+            return await _run_with_tx(scoped_tx)
     except Exception as exc:
-        logger.debug("session_search via AgentChatStorePort fell back to legacy store: %s", exc)
-
-    rows: list[Any] = await _store().list_recent_conversations(tx=effective_session, limit=limit)
-    legacy_items = [
-        {
-            "role": r.role,
-            "message": r.message,
-            "snippet": str(r.message or "")[:2000],
-            "timestamp": r.timestamp.isoformat() if r.timestamp else None,
-        }
-        for r in reversed(rows)
-    ]
-    return {"status": "success", "count": len(legacy_items), "hits": legacy_items, "history": legacy_items}
+        logger.debug("session_search without active session fell back empty cleanly: %s", exc)
+        return {"status": "empty", "hits": [], "history": []}
 
 
 handle_get_conversation_history = handle_session_search

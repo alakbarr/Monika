@@ -4,7 +4,7 @@
 
 """
 Plugin Manifest Definition & Schema Validation.
-Defines metadata, dependencies, custom tools, and 12 lifecycle hook endpoints.
+Defines metadata, dependencies, custom tools, and 25 unified lifecycle hook endpoints.
 """
 
 from datetime import date, datetime
@@ -12,27 +12,33 @@ from typing import Any, Dict, List, Optional, Union
 
 from pydantic import BaseModel, Field, field_validator
 
-# Core Monika lifecycle hooks
+# Core & agentic Monika lifecycle hooks (1-to-1 parity with PluginHook)
 SUPPORTED_HOOKS = [
     "pre_tool_call",
     "post_tool_call",
+    "post_edit",
     "pre_llm_call",
     "post_llm_call",
     "on_llm_error",
     "pre_risk_gate",
+    "on_risk_check",
     "post_cycle",
     "pre_order",
     "post_order",
     "on_startup",
     "on_shutdown",
-    "on_risk_check",
-    # Extended session and pipeline stage hooks
     "on_session_start",
     "on_session_end",
     "pre_stage1",
     "post_stage1",
     "pre_stage2",
     "post_stage2",
+    "on_tool_execution",
+    "pre_compact",
+    "post_compact",
+    "subagent_start",
+    "subagent_stop",
+    "stop_audit",
 ]
 
 

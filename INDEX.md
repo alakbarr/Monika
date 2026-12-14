@@ -1596,6 +1596,7 @@
     - `classify_action_type(tool_name: str, arguments: Optional[Mapping[str, Any]]) -> Tuple[Optional[str], str]` - *Classify whether `tool_name` + `arguments` requires HITL approval under `mode`.*
     - `evaluate(tool_name: str, arguments: Optional[Mapping[str, Any]]) -> PermissionDecision` - *Evaluate tool execution permission fail-closed across all autonomy modes.*
 - **Top-Level Functions**:
+  - `is_protected_harness_config_path(path_str: str) -> bool`: Return True if path points to declarative project hook config (.monika/hooks.yaml).
   - `resolve_autonomy_mode() -> AutonomyMode`: Resolve active AutonomyMode fail-closed from guard_context, config, or channel.
   - `extract_candidate_target_paths(arguments: Optional[Mapping[str, Any]]) -> list[str]`: Extract filesystem path arguments from flat or patch-style tool payloads.
   - `is_path_within_workspace(target_path: str, workspace_cwd: str) -> bool`: Return True if `target_path` resolves strictly within `workspace_cwd`.
@@ -7893,8 +7894,8 @@
     - `is_transient_error(exc: Exception) -> bool` - *Determine if an LLM or network error is transient and eligible for in-step retry.*
     - `is_billing_error(exc: Optional[Exception]) -> bool` - *Determine if an error is a non-retryable billing/quota failure.*
     - `async execute_llm_turn_with_retries(harness: Any, active_surface: SessionSurface, current_messages: List[Dict[str, Any]], ...) -> Tuple[Any, Optional[Exception], int]` - *Run an LLM step with bounded retries, emergency compaction, and fallback swap.*
-    - `evaluate_anti_slop_retry(harness: Any, active_surface: SessionSurface, final_text: str, ...) -> Tuple[bool, str, bool]`
-    - `async handle_no_tool_calls_turn(harness: Any, active_surface: SessionSurface, active_tools: List[Dict[str, Any]], ...) -> Tuple[str, str, Optional[str], int, bool, int]`
+    - `evaluate_anti_slop_retry() -> Tuple[bool, str, bool]`
+    - `async handle_no_tool_calls_turn() -> Tuple[str, str, Optional[str], int, bool, int]`
     - `async run_loop(harness: Any) -> Any` - *Execute the unified ReAct loop with decoupled Macro Turns and Micro Steps.*
 
 #### `turn_state.py` - *Turn State & Phase Machine.*
@@ -8016,6 +8017,18 @@
   - `verify_deliverable_mission(deliverable_paths: Sequence[str | Path], criteria: MissionAcceptanceCriteria) -> VerificationResult`: Verify deep-research deliverables for existence, extensions, placeholders, sections, and sources.
   - `verify_general_checklist_mission(completed_checks: Mapping[str, str], criteria: MissionAcceptanceCriteria) -> VerificationResult`: Verify that every required checklist item has non-empty evidence.
   - `verify_coding_or_contract_mission(deliverable_paths: Sequence[str | Path], criteria: MissionAcceptanceCriteria) -> VerificationResult`: Deterministic acceptance verifier for coding/engineering and structured contract missions.
+
+#### `mission_evaluator.py` - *Independent Skeptic Evaluator (Planner -> Generator -> Skeptic Evaluator Dual Gate).*
+- **Path**: [`src/monika/application/agent/missions/mission_evaluator.py`](src/monika/application/agent/missions/mission_evaluator.py)
+- **Classes**:
+  - `class MissionEvaluationVerdict`: Structured Dual-Gate acceptance verdict persisted in mission_waves.evaluation_json.
+    - `to_dict() -> dict[str, Any]`
+  - `class MissionEvaluator`: Clean-context Dual-Gate Skeptic Evaluator (deterministic checks + read-only LLM audit).
+    - `__init__() -> None`
+    - `should_enforce(mission: MissionRecord, deliverable_paths: Sequence[str]) -> bool` - *Return True when Dual Gate enforcement applies for this mission completion claim.*
+    - `async evaluate_mission(mission: MissionRecord) -> MissionEvaluationVerdict` - *Execute deterministic acceptance checks + fresh read-only LLM skeptic audit.*
+- **Top-Level Functions**:
+  - `async capture_workspace_diff_summary(workspace_root: str | None) -> str`: Capture bounded read-only git status/diff summary for Skeptic Evaluator context.
 
 #### `mission_runner.py` - *Multi-wave autonomous mission runner with bounded hydration, E-Stop, budget governor, and Dual-Gate Evaluator.*
 - **Path**: [`src/monika/application/agent/missions/mission_runner.py`](src/monika/application/agent/missions/mission_runner.py)
@@ -13769,7 +13782,7 @@
 #### `hooks.py` - *Unified Hook Dispatcher & Lifecycle Hooks for Monika Trading Engine.*
 - **Path**: [`src/monika/application/plugins/engine/hooks.py`](src/monika/application/plugins/engine/hooks.py)
 - **Classes**:
-  - `class PluginHook`: Standard lifecycle hook identifiers.
+  - `class PluginHook`: Standard lifecycle hook identifiers (1-to-1 parity with SUPPORTED_HOOKS).
   - `class BasePlugin`: Abstract base class for modular plugins.
     - `__init__(config: Optional[Dict[str, Any]])`
     - `setup(manager: 'HookDispatcher') -> None` - *Register hooks and tools with HookDispatcher.*
@@ -13779,6 +13792,7 @@
     - `registered_tools() -> List[str]` - *Return list of tool names registered through this dispatcher.*
     - `get_handlers(event: str) -> List[Callable]` - *Return all registered callbacks for an event.*
     - `register_hook(event: str, handler: Callable) -> Callable[[], bool]` - *Register a sync or async callback for a specific lifecycle event.*
+    - `unregister_owner(owner: str) -> int` - *Unregister all lifecycle hooks owned by the specified owner identifier.*
     - `unregister_hook(event: str, handler: Callable) -> bool` - *Unregister a previously registered hook.*
     - `async emit(event: str, timeout_seconds: float) -> List[Any]` - *Emit a lifecycle event to all registered hooks.*
     - `async emit_waterfall(event: str, payload: Any, timeout_seconds: float) -> Tuple[bool, Any]` - *Waterfall interceptor middleware for critical lifecycle events (e.g. PRE_ORDER, PRE_RISK_GATE).*
@@ -19597,7 +19611,7 @@
     - `async start() -> bool` - *Launch the server subprocess and perform the initialize handshake.*
     - `async sync_file(file_path: Path, text: Optional[str]) -> str` - *Ensure the document is opened in the language server with bounded LRU eviction.*
     - `async close_file(file_path: Path) -> None` - *Send textDocument/didClose and release server document tracking.*
-    - `async query(operation: str, file_path: Path, line: int, ...) -> Optional[Dict[str, Any]]` - *Execute an LSP query operation against the active document position.*
+    - `async query(operation: str, file_path: Path, line: int, ...) -> Optional[Dict[str, Any]]` - *Execute an LSP query operation against the active document or workspace.*
     - `async stop() -> None` - *Terminate the language server cleanly under lifecycle lock.*
 
 #### `coordinator.py` - *Central Language Server Protocol Coordinator and process singleton.*
@@ -19605,7 +19619,8 @@
 - **Classes**:
   - `class LspService`: Central Language Server Protocol Coordinator.
     - `__init__(workspace_root: Optional[Union[str, Path]])`
-    - `async query(operation: str, file_path: Union[str, Path], line: int, ...) -> LspQueryResult` - *Query code intelligence for definition, references, implementation, or hover.*
+    - `has_active_server(ext: str) -> bool` - *Return True if a live language server process is already warm for ext.*
+    - `async query(operation: str, file_path: Union[str, Path], line: int, ...) -> LspQueryResult` - *Query code intelligence for definitions, references, implementations, hover, diagnostics, or symbols.*
     - `async close() -> None` - *Shut down all active language server processes.*
 - **Top-Level Functions**:
   - `get_lsp_service() -> LspService`: Return lazily initialized process singleton LspService.

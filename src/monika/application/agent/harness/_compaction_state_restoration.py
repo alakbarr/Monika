@@ -190,6 +190,16 @@ async def proactively_compact_surface(
 
         domain_profile = getattr(harness, "domain_profile", None)
         active_client = getattr(harness, "llm_client", None)
+        from monika.application.plugins.engine.hooks import PluginHook
+        from monika.application.plugins.project_hooks_loader import emit_lifecycle_hook_safe
+
+        await emit_lifecycle_hook_safe(
+            PluginHook.PRE_COMPACT,
+            session_id=str(getattr(ctx.active_surface, "session_id", None) or "harness"),
+            message_count=len(current_messages),
+            estimated_tokens=est_tokens,
+            context_window=ctx_win,
+        )
         if hasattr(compactor, "check_and_compact_async"):
             async_fn = compactor.check_and_compact_async
             compact_kw: Dict[str, Any] = {
@@ -235,6 +245,12 @@ async def proactively_compact_surface(
 
             repaired = repair_message_history(compacted)
             ctx.active_surface.replace_non_system_messages(repaired, event_type="compaction/summary")
+            await emit_lifecycle_hook_safe(
+                PluginHook.POST_COMPACT,
+                session_id=str(getattr(ctx.active_surface, "session_id", None) or "harness"),
+                before_count=len(current_messages),
+                after_count=len(repaired),
+            )
             restoration = build_post_compaction_restoration_message(harness, getattr(harness, "guard_context", None))
             if restoration is not None:
                 ctx.active_surface.append_event(

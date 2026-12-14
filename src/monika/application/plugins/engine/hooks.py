@@ -26,27 +26,37 @@ logger = logging.getLogger("TradingAgent.Plugins.Hooks")
 
 
 class PluginHook:
-    """Standard lifecycle hook identifiers."""
+    """Standard lifecycle hook identifiers (1-to-1 parity with SUPPORTED_HOOKS)."""
 
     PRE_TOOL_CALL = "pre_tool_call"
     POST_TOOL_CALL = "post_tool_call"
+    POST_EDIT = "post_edit"
     PRE_LLM_CALL = "pre_llm_call"
     POST_LLM_CALL = "post_llm_call"
     ON_LLM_ERROR = "on_llm_error"
     PRE_RISK_GATE = "pre_risk_gate"
+    ON_RISK_CHECK = "on_risk_check"
     POST_CYCLE = "post_cycle"
     PRE_ORDER = "pre_order"
     POST_ORDER = "post_order"
     ON_STARTUP = "on_startup"
     ON_SHUTDOWN = "on_shutdown"
 
-    # Core workflow lifecycle hooks
+    # Session & workflow lifecycle hooks
+    ON_SESSION_START = "on_session_start"
+    ON_SESSION_END = "on_session_end"
     PRE_STAGE1 = "pre_stage1"
     POST_STAGE1 = "post_stage1"
     PRE_STAGE2 = "pre_stage2"
     POST_STAGE2 = "post_stage2"
     ON_TOOL_EXECUTION = "on_tool_execution"
-    ON_RISK_CHECK = "on_risk_check"
+
+    # Autonomous agentic harness lifecycle hooks
+    PRE_COMPACT = "pre_compact"
+    POST_COMPACT = "post_compact"
+    SUBAGENT_START = "subagent_start"
+    SUBAGENT_STOP = "subagent_stop"
+    STOP_AUDIT = "stop_audit"
 
 
 class BasePlugin:
@@ -109,6 +119,7 @@ class HookDispatcher(metaclass=ContainerSingletonMeta):
 
     def __init__(self):
         self._hooks: Dict[str, List[Callable]] = defaultdict(list)
+        self._hook_owners: Dict[str, List[Tuple[str, Callable]]] = defaultdict(list)
         self._registered_tools: List[str] = []
 
     @property
@@ -120,13 +131,15 @@ class HookDispatcher(metaclass=ContainerSingletonMeta):
         """Return all registered callbacks for an event."""
         return list(self._hooks.get(event, []))
 
-    def register_hook(self, event: str, handler: Callable) -> Callable[[], bool]:
+    def register_hook(self, event: str, handler: Callable, *, owner: Optional[str] = None) -> Callable[[], bool]:
         """
         Register a sync or async callback for a specific lifecycle event.
         Returns a disposer function that unregisters the hook when called.
         """
         if handler not in self._hooks[event]:
             self._hooks[event].append(handler)
+            if owner:
+                self._hook_owners[owner].append((event, handler))
             logger.debug(
                 f"[HookDispatcher] Registered hook for '{event}': {getattr(handler, '__name__', str(handler))}"
             )
@@ -135,6 +148,15 @@ class HookDispatcher(metaclass=ContainerSingletonMeta):
             return self.unregister_hook(event, handler)
 
         return disposer
+
+    def unregister_owner(self, owner: str) -> int:
+        """Unregister all lifecycle hooks owned by the specified owner identifier."""
+        entries = self._hook_owners.pop(owner, [])
+        removed = 0
+        for event, handler in entries:
+            if self.unregister_hook(event, handler):
+                removed += 1
+        return removed
 
     def unregister_hook(self, event: str, handler: Callable) -> bool:
         """Unregister a previously registered hook."""

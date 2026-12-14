@@ -38,6 +38,7 @@ class SubagentWorktree:
         base_dir: Path | None = None,
         use_git: bool = True,
         auto_cleanup: bool = True,
+        include_dirty_base: bool = False,
     ):
         if subagent_id is not None:
             if not SUBAGENT_ID_REGEX.match(subagent_id):
@@ -49,6 +50,7 @@ class SubagentWorktree:
         self.base_dir = Path(base_dir or Path.cwd()).resolve()
         self.use_git = use_git
         self.auto_cleanup = auto_cleanup
+        self.include_dirty_base = include_dirty_base
 
         worktree_root = (self.base_dir / ".worktrees").resolve()
         self.worktree_dir = (worktree_root / f"subagent-{self.subagent_id}").resolve()
@@ -58,6 +60,9 @@ class SubagentWorktree:
         self.branch_name = f"subagent/{self.subagent_id}"
         self._is_git_worktree = False
         self._created = False
+        self.parent_dirty_files: list[str] = []
+        self.dirty_base_warning: str = ""
+        self.dirty_sync_applied: bool = False
 
     def _is_in_git_repo(self) -> bool:
         """Check if base_dir is inside a valid git repository."""
@@ -74,6 +79,81 @@ class SubagentWorktree:
         except Exception:
             return False
 
+    def _detect_parent_dirty_files(self) -> list[str]:
+        """Inspect uncommitted tracked/untracked files in base_dir (ignoring .worktrees/)."""
+        res = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=str(self.base_dir),
+            capture_output=True,
+            text=True,
+            timeout=15.0,
+            check=False,
+        )
+        if res.returncode != 0 or not res.stdout.strip():
+            return []
+        dirty: list[str] = []
+        for raw_line in res.stdout.splitlines():
+            path_part = raw_line[3:].strip() if len(raw_line) > 3 else ""
+            if " -> " in path_part:
+                path_part = path_part.split(" -> ", 1)[1].strip()
+            norm = path_part.replace("\\", "/")
+            if not norm or norm.startswith(".worktrees/"):
+                continue
+            dirty.append(norm)
+        return dirty
+
+    def _sync_dirty_parent_state(self) -> bool:
+        """Overlay uncommitted parent tracked diffs and untracked workspace files into worktree_dir."""
+        applied_any = False
+        diff_res = subprocess.run(
+            ["git", "diff", "HEAD", "--binary"],
+            cwd=str(self.base_dir),
+            capture_output=True,
+            text=True,
+            timeout=30.0,
+            check=False,
+        )
+        if diff_res.returncode == 0 and diff_res.stdout.strip():
+            apply_res = subprocess.run(
+                ["git", "apply", "--allow-empty", "-"],
+                cwd=str(self.worktree_dir),
+                input=diff_res.stdout,
+                capture_output=True,
+                text=True,
+                timeout=30.0,
+                check=False,
+            )
+            if apply_res.returncode == 0:
+                applied_any = True
+            else:
+                logger.warning("[SubagentWorktree] Applying dirty parent diff failed: %s", apply_res.stderr.strip())
+
+        untracked_res = subprocess.run(
+            ["git", "ls-files", "--others", "--exclude-standard"],
+            cwd=str(self.base_dir),
+            capture_output=True,
+            text=True,
+            timeout=15.0,
+            check=False,
+        )
+        if untracked_res.returncode == 0 and untracked_res.stdout.strip():
+            for raw_rel in untracked_res.stdout.splitlines():
+                rel = raw_rel.strip().replace("\\", "/")
+                if not rel or rel.startswith(".worktrees/"):
+                    continue
+                src = (self.base_dir / rel).resolve()
+                dst = (self.worktree_dir / rel).resolve()
+                if (
+                    not src.is_file()
+                    or not src.is_relative_to(self.base_dir)
+                    or not dst.is_relative_to(self.worktree_dir)
+                ):
+                    continue
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+                applied_any = True
+        return applied_any
+
     def setup(self) -> Path:
         """Create the worktree directory and branch."""
         if self._created:
@@ -83,6 +163,14 @@ class SubagentWorktree:
 
         if self.use_git and self._is_in_git_repo():
             try:
+                self.parent_dirty_files = self._detect_parent_dirty_files()
+                if self.parent_dirty_files:
+                    preview = ", ".join(self.parent_dirty_files[:5])
+                    self.dirty_base_warning = (
+                        f"Parent workspace has {len(self.parent_dirty_files)} uncommitted path(s) ({preview}); "
+                        "worktree branches from committed HEAD unless include_dirty_base=True."
+                    )
+                    logger.warning("[SubagentWorktree] %s", self.dirty_base_warning)
                 # Add git worktree on a dedicated branch
                 cmd = ["git", "worktree", "add", "-b", self.branch_name, str(self.worktree_dir)]
                 proc = subprocess.run(
@@ -96,6 +184,8 @@ class SubagentWorktree:
                 if proc.returncode == 0:
                     self._is_git_worktree = True
                     self._created = True
+                    if self.include_dirty_base and self.parent_dirty_files:
+                        self.dirty_sync_applied = self._sync_dirty_parent_state()
                     logger.info(
                         f"[SubagentWorktree] Created git worktree at {self.worktree_dir} (branch: {self.branch_name})"
                     )

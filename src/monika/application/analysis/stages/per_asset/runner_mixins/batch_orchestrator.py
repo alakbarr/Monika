@@ -13,6 +13,8 @@ from monika.application.analysis.stages.per_asset.runner_mixins.base import (
 )
 from monika.domain.ports.analysis_repository import get_analysis_data_port
 from monika.domain.ports.memory_store_port import get_memory_store_port
+from monika.application.plugins.engine.hooks import PluginHook
+from monika.application.plugins.project_hooks_loader import emit_lifecycle_hook_safe
 
 logger = logging.getLogger("TradingAgent.PerAssetStage")
 
@@ -162,6 +164,7 @@ class BatchOrchestratorComponent(_RunnerComponentBase):
             else (scanner_targets if scanner_targets is not None else self.asset_universe)
         )
         logger.info(f"Running per-asset analysis for {len(targets)} symbols: {targets}")
+        await emit_lifecycle_hook_safe(PluginHook.PRE_STAGE2, symbols=targets)
         try:
             from monika.application.analysis.event_broadcaster import emit_analysis_event
 
@@ -210,6 +213,7 @@ class BatchOrchestratorComponent(_RunnerComponentBase):
                         "symbol": sym,
                         "error": "Unhandled exception during parallel execution",
                     }
+            await emit_lifecycle_hook_safe(PluginHook.POST_STAGE2, symbols=targets, results=results)
             return results
         else:
             # Berurutan
@@ -259,6 +263,7 @@ class BatchOrchestratorComponent(_RunnerComponentBase):
             except Exception:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 
+            await emit_lifecycle_hook_safe(PluginHook.POST_STAGE2, symbols=targets, results=results)
             return results
 
     async def _log(self, session: Any, description: str, category: str = "analysis") -> None:

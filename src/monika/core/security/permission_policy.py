@@ -69,6 +69,18 @@ _OUTBOUND_EXFIL_RE = re.compile(
 )
 
 
+def is_protected_harness_config_path(path_str: str) -> bool:
+    """Return True if path points to declarative project hook config (.monika/hooks.yaml)."""
+    norm = str(path_str or "").replace("\\", "/").strip().lower()
+    while "//" in norm:
+        norm = norm.replace("//", "/")
+    return (
+        norm.endswith("/.monika/hooks.yaml")
+        or norm.endswith("/.monika/hooks.yml")
+        or norm in (".monika/hooks.yaml", ".monika/hooks.yml")
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class PermissionDecision:
     """Deterministic result from evaluating a single tool invocation."""
@@ -273,6 +285,16 @@ class PermissionPolicy:
 
         if t_lower in _SHELL_TOOL_NAMES:
             cmd = str(args.get("command") or args.get("cmd") or "").strip()
+            cmd_norm = cmd.replace("\\", "/").lower()
+            if (".monika/hooks.yaml" in cmd_norm or ".monika/hooks.yml" in cmd_norm) and not is_safe_read_only_terminal(
+                cmd
+            ):
+                return PermissionDecision(
+                    "deny",
+                    mode,
+                    reason="SECURITY_PATH_BLOCKED",
+                    detail="Modifying declarative hook config (.monika/hooks.yaml) via terminal is forbidden.",
+                )
             if not (defer_hardline_in_supervised and mode == "supervised"):
                 blocked, reason = is_hardline_blocked_command(cmd)
                 if blocked:
@@ -302,6 +324,13 @@ class PermissionPolicy:
                         mode,
                         reason="SECURITY_PATH_BLOCKED",
                         detail=f"Protected secret file write blocked: {p_str}",
+                    )
+                if is_protected_harness_config_path(p_str):
+                    return PermissionDecision(
+                        "deny",
+                        mode,
+                        reason="SECURITY_PATH_BLOCKED",
+                        detail=f"Protected declarative hooks config write blocked: {p_str}",
                     )
                 try:
                     assert_safe_write_path(p_str)
@@ -367,5 +396,6 @@ __all__ = [
     "VALID_AUTONOMY_MODES",
     "extract_candidate_target_paths",
     "is_path_within_workspace",
+    "is_protected_harness_config_path",
     "resolve_autonomy_mode",
 ]

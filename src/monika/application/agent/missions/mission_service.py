@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
+from pathlib import Path
 import uuid
 
 from monika.application.agent.missions.mission_evaluator import MissionEvaluator
 from monika.application.agent.missions.mission_runner import (
+    CompletedHookFn,
     EstopCheckFn,
     MissionRunner,
     NotifyFn,
@@ -16,9 +18,11 @@ from monika.application.agent.missions.mission_runner import (
     SnapshotRollbackFn,
     WaveExecutorFn,
 )
+from monika.application.agent.missions.mission_skill_crystallizer import crystallize_completed_mission
 from monika.application.agent.missions.omnichannel_notifier import dispatch_mission_notification
 from monika.application.bootstrap import resolve_port
 from monika.core.container import clear_container_singleton, resolve_container_singleton
+from monika.core.primitives.workspace_snapshot import WorkspaceSnapshot
 from monika.core.security.estop import is_estop_active
 from monika.domain.ports.mission_store_port import (
     MissionAcceptanceCriteria,
@@ -31,6 +35,36 @@ from monika.domain.ports.mission_store_port import (
 )
 
 _MISSION_SERVICE_KEY = "autonomous_mission_service"
+
+
+def _resolve_workspace_snapshot(mission: MissionRecord) -> WorkspaceSnapshot | None:
+    root_raw = str(mission.criteria.workspace_root or "").strip()
+    if not root_raw:
+        return None
+    root_path = Path(root_raw)
+    if not root_path.is_dir():
+        return None
+    return WorkspaceSnapshot(root_path)
+
+
+async def _default_snapshot_capture(mission: MissionRecord) -> str | None:
+    snap = _resolve_workspace_snapshot(mission)
+    if snap is None:
+        return None
+    return await snap.capture_snapshot_async(label=f"{mission.mission_id}-w{mission.current_wave + 1}")
+
+
+async def _default_snapshot_diff(mission: MissionRecord, snapshot_id: str) -> str:
+    snap = _resolve_workspace_snapshot(mission)
+    if snap is None:
+        return ""
+    return await snap.diff_since_async(snapshot_id)
+
+
+async def _default_snapshot_rollback(mission: MissionRecord, snapshot_id: str) -> None:
+    snap = _resolve_workspace_snapshot(mission)
+    if snap is not None:
+        await snap.revert_to_async(snapshot_id)
 
 
 class AutonomousMissionService:
@@ -48,6 +82,7 @@ class AutonomousMissionService:
         snapshot_capture_fn: SnapshotCaptureFn | None = None,
         snapshot_diff_fn: SnapshotDiffFn | None = None,
         snapshot_rollback_fn: SnapshotRollbackFn | None = None,
+        on_completed_fn: CompletedHookFn | None = None,
         max_concurrent_missions: int = 2,
     ) -> None:
         self._store = resolve_port("mission_store_port", MissionStorePort, explicit=store)
@@ -66,9 +101,14 @@ class AutonomousMissionService:
                 is_estop_fn=is_estop_fn or is_estop_active,
                 notify_fn=notify_fn if notify_fn is not None else dispatch_mission_notification,
                 evaluator=eff_eval,
-                snapshot_capture_fn=snapshot_capture_fn,
-                snapshot_diff_fn=snapshot_diff_fn,
-                snapshot_rollback_fn=snapshot_rollback_fn,
+                snapshot_capture_fn=(
+                    snapshot_capture_fn if snapshot_capture_fn is not None else _default_snapshot_capture
+                ),
+                snapshot_diff_fn=snapshot_diff_fn if snapshot_diff_fn is not None else _default_snapshot_diff,
+                snapshot_rollback_fn=(
+                    snapshot_rollback_fn if snapshot_rollback_fn is not None else _default_snapshot_rollback
+                ),
+                on_completed_fn=on_completed_fn if on_completed_fn is not None else crystallize_completed_mission,
             )
         self._running_tasks: dict[str, asyncio.Task[MissionRecord]] = {}
 

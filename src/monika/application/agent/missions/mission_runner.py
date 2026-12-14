@@ -259,6 +259,7 @@ NotifyFn = Callable[[MissionRecord, str, str, Sequence[str]], Awaitable[None]]
 SnapshotCaptureFn = Callable[[MissionRecord], Awaitable[str | None]]
 SnapshotDiffFn = Callable[[MissionRecord, str], Awaitable[str]]
 SnapshotRollbackFn = Callable[[MissionRecord, str], Awaitable[None]]
+CompletedHookFn = Callable[[MissionRecord], Awaitable[Any]]
 
 
 class MissionRunner:
@@ -275,6 +276,7 @@ class MissionRunner:
         snapshot_capture_fn: SnapshotCaptureFn | None = None,
         snapshot_diff_fn: SnapshotDiffFn | None = None,
         snapshot_rollback_fn: SnapshotRollbackFn | None = None,
+        on_completed_fn: CompletedHookFn | None = None,
         max_429_retries: int = 3,
         max_transient_retries: int = 2,
         max_consecutive_wave_failures: int = 3,
@@ -289,6 +291,8 @@ class MissionRunner:
         self._snapshot_capture_fn = snapshot_capture_fn
         self._snapshot_diff_fn = snapshot_diff_fn
         self._snapshot_rollback_fn = snapshot_rollback_fn
+        self._on_completed_fn = on_completed_fn
+        self._post_completion_tasks: set[asyncio.Task[Any]] = set()
         self._max_429_retries = max(0, max_429_retries)
         self._max_transient_retries = max(0, max_transient_retries)
         self._max_consecutive_wave_failures = max(1, max_consecutive_wave_failures)
@@ -640,7 +644,23 @@ class MissionRunner:
                     return mission
                 if target_status == MissionStatus.COMPLETED:
                     await self._notify(mission, "completed", effective_summary, outcome.deliverable_paths)
+                    self._schedule_on_completed(mission)
                     return mission
                 await self._notify(mission, "progress", effective_summary)
         finally:
             self._steering_queues.pop(mission_id, None)
+
+    def _schedule_on_completed(self, mission: MissionRecord) -> None:
+        if self._on_completed_fn is None:
+            return
+        cb = self._on_completed_fn
+
+        async def _safe_run() -> None:
+            try:
+                await cb(mission)
+            except Exception as exc:
+                logger.debug("Post-completion mission hook skipped for %s: %s", mission.mission_id, exc)
+
+        task = asyncio.create_task(_safe_run(), name=f"mission-complete-hook-{mission.mission_id}")
+        self._post_completion_tasks.add(task)
+        task.add_done_callback(self._post_completion_tasks.discard)

@@ -39,6 +39,8 @@ from monika.application.analytics.agent_performance_monitor import (
 from monika.domain.ports.analysis_repository import get_analysis_data_port
 from monika.domain.ports.macro_data_port import get_macro_data_port
 from monika.domain.ports.memory_store_port import get_memory_store_port
+from monika.application.plugins.engine.hooks import PluginHook
+from monika.application.plugins.project_hooks_loader import emit_lifecycle_hook_safe
 from monika.domain.ports.runtime_ports import (
     commit_session,
     create_llm_client as create_client,
@@ -137,6 +139,9 @@ class FundamentalStage:
         """
         logger.info("Starting Fundamental Analysis Stage 1...")
         start_time = clock.now()
+        await emit_lifecycle_hook_safe(
+            PluginHook.PRE_STAGE1, forced=forced, weekend_btc_only_mode=weekend_btc_only_mode
+        )
         try:
             from monika.application.analysis.event_broadcaster import emit_analysis_event
 
@@ -557,7 +562,7 @@ class FundamentalStage:
             stage1_max_turns=stage1_max_turns,
             start_time=start_time,
         )
-        return await self._finalize_stage1_brief(
+        final_brief = await self._finalize_stage1_brief(
             session=session,
             brief=brief,
             result=result,
@@ -572,6 +577,8 @@ class FundamentalStage:
             start_time=start_time,
             escalated=escalated,
         )
+        await emit_lifecycle_hook_safe(PluginHook.POST_STAGE1, result=final_brief, escalated=escalated)
+        return final_brief
 
     async def _log(self, session: Any, description: str, category: str = "analysis") -> None:
         """Mencatat aktivitas ke `activity_log`."""

@@ -29,6 +29,8 @@ from monika.application.analysis.subagent.spawner_models import (
     SubagentSpec,
     _extract_tool_name,
 )
+from monika.application.plugins.engine.hooks import PluginHook
+from monika.application.plugins.project_hooks_loader import emit_lifecycle_hook_safe
 
 
 class SubagentWorker:
@@ -216,6 +218,13 @@ class SubagentWorker:
         depth_token = _subagent_depth.set(current_depth + 1)
         ws_token = bind_workspace_cwd(workspace_cwd_val) if workspace_cwd_val else None
 
+        await emit_lifecycle_hook_safe(
+            PluginHook.SUBAGENT_START,
+            worker_id=self.spec.worker_id,
+            role=self.spec.role,
+            parent_session_id=parent_session_id,
+            depth=current_depth + 1,
+        )
         try:
 
             async def _execute_in_slot() -> Dict[str, Any]:
@@ -426,6 +435,12 @@ class SubagentWorker:
                 error=str(e),
             )
         finally:
+            await emit_lifecycle_hook_safe(
+                PluginHook.SUBAGENT_STOP,
+                worker_id=self.spec.worker_id,
+                role=self.spec.role,
+                parent_session_id=parent_session_id,
+            )
             self._active_harness = None
             if ws_token is not None:
                 reset_workspace_cwd(ws_token)

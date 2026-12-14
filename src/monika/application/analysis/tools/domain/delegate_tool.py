@@ -224,6 +224,10 @@ class DelegateTaskInput(BaseModel):
     isolated_worktree: bool = Field(
         default=True, description="Whether to isolate file operations within a dedicated git worktree."
     )
+    include_dirty_base: bool = Field(
+        default=False,
+        description="Overlay uncommitted parent WIP edits/files into the isolated worktree when True.",
+    )
     timeout_seconds: float = Field(
         default=120.0, ge=10.0, le=600.0, description="Execution timeout in seconds (default 120s)."
     )
@@ -334,12 +338,25 @@ async def handle_delegate_task(
 
     try:
         if params.isolated_worktree:
-            worktree_mgr = SubagentWorktree(subagent_id=subagent_id, use_git=True)
+            if params.include_dirty_base:
+                worktree_mgr = SubagentWorktree(
+                    subagent_id=subagent_id,
+                    use_git=True,
+                    include_dirty_base=True,
+                )
+            else:
+                worktree_mgr = SubagentWorktree(subagent_id=subagent_id, use_git=True)
             worktree_path = worktree_mgr.setup()
+            dirty_warn = str(getattr(worktree_mgr, "dirty_base_warning", "") or "")
+            dirty_synced = bool(getattr(worktree_mgr, "dirty_sync_applied", False))
             live_writer.emit_event(
                 "worktree_setup",
                 f"Isolated workspace established at {worktree_path}",
-                {"worktree_dir": str(worktree_path)},
+                {
+                    "worktree_dir": str(worktree_path),
+                    "dirty_base_warning": dirty_warn,
+                    "dirty_sync_applied": dirty_synced,
+                },
             )
 
         # Build subagent instruction
@@ -351,6 +368,12 @@ async def handle_delegate_task(
             prompt_lines.append(f"Context:\n{params.context}")
         if worktree_path:
             prompt_lines.append(f"Working Directory: {worktree_path}")
+        if (
+            worktree_mgr is not None
+            and getattr(worktree_mgr, "dirty_base_warning", "")
+            and not getattr(worktree_mgr, "dirty_sync_applied", False)
+        ):
+            prompt_lines.append(f"Worktree Notice: {getattr(worktree_mgr, 'dirty_base_warning', '')}")
 
         full_prompt = "\n\n".join(prompt_lines)
         live_writer.emit_event("thought", "Beginning task execution in isolated environment")

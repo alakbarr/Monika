@@ -22,6 +22,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from monika.application.agent.harness.harness_state import LoopRunState
+from monika.application.agent.harness.post_edit_diagnostics import execute_batch_with_post_edit
 from monika.application.agent.harness.stream_relay import StreamRelay
 from monika.application.agent.harness.tool_outcome_processor import ToolOutcomeProcessor
 from monika.application.agent.harness.tool_safety_policy import ToolSafetyPolicy
@@ -696,7 +697,13 @@ class ToolDispatchCoordinator:
                     deferred_batch_denials=deferred_batch_denials,
                 )
 
-            outcomes = await scheduler.execute_batch(calls=planned_calls, execute_fn=_execute_single_call)
+            outcomes = await execute_batch_with_post_edit(
+                scheduler,
+                calls=planned_calls,
+                execute_fn=_execute_single_call,
+                stage_name=ctx.stage_name,
+                guard_context=ctx.merged_guard_ctx,
+            )
             if deferred_batch_denials:
                 any_advancing_success = any(
                     not o.is_error
@@ -737,9 +744,7 @@ class ToolDispatchCoordinator:
                 loop_executor=ctx.loop_executor,
             )
             await ToolOutcomeProcessor.flush_pending_vision_fallback(
-                harness,
-                active_surface=ctx.active_surface,
-                user_query=str(getattr(ctx, "task_prompt", "") or ""),
+                harness, active_surface=ctx.active_surface, user_query=str(getattr(ctx, "task_prompt", "") or "")
             )
 
             stall_verdict = ToolOutcomeProcessor.evaluate_stall_and_completion(harness, ctx, outcomes, mandatory_tool)

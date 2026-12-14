@@ -33,6 +33,8 @@ from monika.application.agent.harness.anti_slop_gate import AntiSlopQualityGate
 from monika.application.agent.harness.trade_stop_gates import TradeStopGate
 from monika.application.agent.harness.turn_budget import resolve_domain_quality_policy
 from monika.application.agent.harness.turn_failure_diagnostics import TurnFailureDiagnosticBuilder
+from monika.application.plugins.engine.hooks import PluginHook
+from monika.application.plugins.project_hooks_loader import emit_lifecycle_hook_safe
 from monika.application.agent.turn_phase_machine import TurnPhase, TurnState
 from monika.application.agent.turn_stop_gates import (
     apply_stop_gates,
@@ -697,6 +699,13 @@ class TurnStopAuditor:
             current_unverified_error=current_unverified_error,
         )
         if early is not None:
+            await emit_lifecycle_hook_safe(
+                PluginHook.STOP_AUDIT,
+                stage_name=stage_name,
+                turn=turns,
+                can_break=early.can_break,
+                reason=early.unverified_stop_gate_error,
+            )
             return early
 
         gate = harness.physical_deliverable_gate
@@ -742,11 +751,26 @@ class TurnStopAuditor:
                 harness._faithfulness_verify_retried = True
                 logger.info(f"[{stage_name}][AgentHarness] {faith_msg}")
                 current_messages.append({"role": "user", "content": faith_msg})
-                return StopAuditVerdict(
+                verdict_out = StopAuditVerdict(
                     can_break=False,
                     final_text=post_verdict.final_text,
                     unverified_stop_gate_error=faith_msg,
                     emergency_recovery_turns_added=post_verdict.emergency_recovery_turns_added,
                     slop_retried=post_verdict.slop_retried,
                 )
+                await emit_lifecycle_hook_safe(
+                    PluginHook.STOP_AUDIT,
+                    stage_name=stage_name,
+                    turn=turns,
+                    can_break=verdict_out.can_break,
+                    reason=verdict_out.unverified_stop_gate_error,
+                )
+                return verdict_out
+        await emit_lifecycle_hook_safe(
+            PluginHook.STOP_AUDIT,
+            stage_name=stage_name,
+            turn=turns,
+            can_break=post_verdict.can_break,
+            reason=post_verdict.unverified_stop_gate_error,
+        )
         return post_verdict

@@ -50,6 +50,7 @@ SLASH_COMMANDS: List[Tuple[str, str, List[str]]] = [
     ("/deny", "Reject pending order execution proposal", []),
     ("/cron", "View and manage autonomous background cron jobs", ["list", "add", "remove"]),
     ("/export", "Export conversation transcript to Markdown or JSON", []),
+    ("/undo", "Revert workspace files to a shadow snapshot or list snapshots", ["list"]),
     ("/clear", "Clear terminal screen while keeping conversation context", []),
     ("/reset", "Reset conversation history and in-memory session state", []),
     ("/new", "Alias for /reset (clear conversation history and start fresh)", []),

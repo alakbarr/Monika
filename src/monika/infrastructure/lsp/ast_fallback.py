@@ -65,6 +65,32 @@ def search_workspace_for_symbol(
     return results
 
 
+def _collect_ast_symbols(tree: ast.Module, file_uri: str, file_path_str: str) -> List[Dict[str, Any]]:
+    """Collect function, async function, method, and class definitions with locations."""
+    symbols: List[Dict[str, Any]] = []
+
+    def _visit(nodes: List[ast.stmt], inside_class: bool) -> None:
+        for node in nodes:
+            if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                kind = "class" if isinstance(node, ast.ClassDef) else ("method" if inside_class else "function")
+                symbols.append(
+                    {
+                        "name": node.name,
+                        "kind": kind,
+                        "uri": file_uri,
+                        "path": file_path_str,
+                        "start_line": node.lineno,
+                        "start_character": node.col_offset + 1,
+                        "end_line": getattr(node, "end_lineno", node.lineno),
+                        "end_character": getattr(node, "end_col_offset", node.col_offset) + 1,
+                    }
+                )
+                _visit(node.body, inside_class=isinstance(node, ast.ClassDef))
+
+    _visit(tree.body, inside_class=False)
+    return symbols
+
+
 def query_python_ast_fallback(
     workspace_root: Path,
     allow_temp_dir: bool,
@@ -72,19 +98,87 @@ def query_python_ast_fallback(
     file_path: Path,
     line: int,
     character: int,
+    query_symbol: str = "",
 ) -> LspQueryResult:
     """Pure Python AST fallback for code intelligence."""
     try:
         safe_path = validate_workspace_file(file_path, workspace_root, allow_temp_dir=allow_temp_dir)
         content = read_bounded_text(safe_path)
-        tree = ast.parse(content, filename=str(safe_path))
-        lines = content.splitlines()
     except Exception as e:
         return LspQueryResult(
             status="error",
             operation=operation,
             server="python-ast-fallback",
             error=f"Failed to parse Python AST: {e}",
+        )
+
+    try:
+        tree = ast.parse(content, filename=str(safe_path))
+        lines = content.splitlines()
+    except SyntaxError as syn_err:
+        if operation == "diagnostics":
+            ln = int(syn_err.lineno or 1)
+            col = int(syn_err.offset or 1)
+            return LspQueryResult(
+                status="ok",
+                operation=operation,
+                server="python-ast-fallback",
+                locations=[
+                    {
+                        "uri": path_to_uri(safe_path),
+                        "path": str(safe_path),
+                        "start_line": ln,
+                        "start_character": col,
+                        "end_line": ln,
+                        "end_character": col + 1,
+                        "message": str(syn_err.msg),
+                        "severity": "error",
+                    }
+                ],
+                details={"diagnostics_count": 1},
+            )
+        return LspQueryResult(
+            status="error",
+            operation=operation,
+            server="python-ast-fallback",
+            error=f"Failed to parse Python AST: {syn_err}",
+        )
+
+    if operation == "diagnostics":
+        return LspQueryResult(
+            status="ok",
+            operation=operation,
+            server="python-ast-fallback",
+            locations=[],
+            details={"diagnostics_count": 0},
+        )
+
+    if operation == "documentSymbol":
+        syms = _collect_ast_symbols(tree, path_to_uri(safe_path), str(safe_path))
+        return LspQueryResult(
+            status="ok",
+            operation=operation,
+            server="python-ast-fallback",
+            locations=syms,
+            details={"found": len(syms)},
+        )
+
+    if operation == "workspaceSymbol":
+        sym_q = query_symbol.strip()
+        hits = search_workspace_for_symbol(workspace_root, sym_q, max_results=20) if sym_q else []
+        if not hits and sym_q:
+            q_low = sym_q.lower()
+            hits = [
+                sym
+                for sym in _collect_ast_symbols(tree, path_to_uri(safe_path), str(safe_path))
+                if q_low in sym["name"].lower()
+            ]
+        return LspQueryResult(
+            status="ok",
+            operation=operation,
+            server="python-ast-fallback",
+            locations=hits,
+            details={"symbol": sym_q, "found": len(hits)},
         )
 
     target_symbol = ""

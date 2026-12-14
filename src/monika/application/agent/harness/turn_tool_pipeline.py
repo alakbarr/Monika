@@ -13,6 +13,12 @@ import logging
 from typing import Any, Dict, List, Optional, Set
 
 from monika.application.agent.estop import is_estop_active
+from monika.application.agent.harness.post_edit_diagnostics import (
+    EDIT_TOOLS,
+    capture_diagnostics_baseline,
+    extract_edited_paths,
+    run_single_post_edit_for_result,
+)
 from monika.application.agent.harness.tool_batch_planner import ToolBatchPlanner
 from monika.application.agent.harness.tool_repair import (
     coerce_tool_arguments,
@@ -388,6 +394,11 @@ class TurnToolPipeline:
                     if hook_block is not None:
                         res_obj = hook_block
                     else:
+                        edit_baselines = (
+                            await capture_diagnostics_baseline(extract_edited_paths(c_name, c_input))
+                            if c_name in EDIT_TOOLS
+                            else None
+                        )
                         with tool_span(c_name, symbol=stage_symbol):
                             res_obj = await executor.execute(c_name, c_input)
                         from monika.application.analysis.tools.composite_tools import COMPOSITE_BUNDLE_SUBTOOLS_MAP
@@ -397,13 +408,14 @@ class TurnToolPipeline:
                         if hasattr(executor, "called_tools"):
                             tracking.called_tools.update(executor.called_tools)
 
-                        await get_plugin_manager().emit(
-                            PluginHook.POST_TOOL_CALL,
-                            tool_name=c_name,
-                            args=c_input,
-                            result=res_obj,
-                            stage_name=stage_name,
+                        res_obj = await run_single_post_edit_for_result(
+                            c_name, c_input, res_obj, baselines=edit_baselines, stage_name=stage_name
                         )
+                        plugin_mgr = get_plugin_manager()
+                        for hook_ev in (PluginHook.POST_TOOL_CALL, PluginHook.ON_TOOL_EXECUTION):
+                            await plugin_mgr.emit(
+                                hook_ev, tool_name=c_name, args=c_input, result=res_obj, stage_name=stage_name
+                            )
                         if is_read_tool and isinstance(res_obj, dict) and "error" not in res_obj:
                             harness.replay_cache.put(c_name, c_input, res_obj)
                 except Exception as ex:

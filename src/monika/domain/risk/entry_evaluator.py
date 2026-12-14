@@ -415,6 +415,19 @@ async def run_entry_evaluation(
         checks_failed=checks_failed,
         rejection_reasons=rejections,
     )
+    try:
+        from monika.domain.ports import emit_risk_hook
+
+        await emit_risk_hook(
+            "ON_RISK_CHECK",
+            symbol=symbol,
+            direction=direction,
+            verdict=verdict,
+            approved=approved,
+            checks_failed=checks_failed,
+        )
+    except Exception as e:
+        logger.debug(f"Plugin ON_RISK_CHECK error: {e}")
 
     if not is_backtest:
         await dispatch_post_eval_effects(gate, session, symbol, direction, sizing, verdict)

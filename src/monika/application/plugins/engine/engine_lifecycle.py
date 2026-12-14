@@ -17,6 +17,8 @@ import sys
 
 from monika.application.agent.task_registry import TaskRegistry
 from monika.application.plugins.engine.contract import PluginState, TradingPlugin
+from monika.application.plugins.engine.hooks import PluginHook, get_plugin_manager
+from monika.application.plugins.project_hooks_loader import emit_lifecycle_hook_safe, load_project_hooks
 from monika.core.primitives.event_bus import (
     BarClosedEvent,
     CircuitBreakerEvent,
@@ -68,6 +70,10 @@ async def initialize(self, settings: dict) -> bool:
 
     # 2. Overrides
     self.apply_settings_overrides(settings)
+    try:
+        load_project_hooks()
+    except Exception as ph_err:
+        logger.warning(f"[PluginEngine] Skipping invalid .monika/hooks.yaml: {ph_err}")
 
     # 3. Filter enabled & check package dependencies
     active_list = []
@@ -260,11 +266,14 @@ async def start(self) -> None:
             plugin.state = PluginState.START_FAILED
 
     self._is_started = True
+    await emit_lifecycle_hook_safe(PluginHook.ON_STARTUP, engine=self)
 
 
 async def stop(self) -> None:
     """Stop all plugins in reverse topological order and execute all disposers."""
     self._is_started = False
+    await emit_lifecycle_hook_safe(PluginHook.ON_SHUTDOWN, engine=self)
+    get_plugin_manager().unregister_owner("project_hooks")
     for plugin in reversed(self.ordered_plugins):
         pid = plugin.metadata.id
         try:

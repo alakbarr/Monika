@@ -119,15 +119,26 @@ class LspService:
             self._restart_backoff_until[server_name] = now + delay
             return None
 
+    def has_active_server(self, ext: str) -> bool:
+        """Return True if a live language server process is already warm for ext."""
+        ext_map = {".py": "pyright", ".pyi": "pyright", ".ts": "tsserver", ".tsx": "tsserver", ".js": "tsserver"}
+        srv_name = ext_map.get(ext.lower())
+        if not srv_name:
+            return False
+        client = self._servers.get(srv_name)
+        return bool(client and getattr(client, "_initialized", False))
+
     async def query(
         self,
         operation: str,
         file_path: Union[str, Path],
-        line: int,
-        character: int,
+        line: int = 1,
+        character: int = 1,
+        *,
+        query_symbol: str = "",
     ) -> LspQueryResult:
         """
-        Query code intelligence for definition, references, implementation, or hover.
+        Query code intelligence for definitions, references, implementations, hover, diagnostics, or symbols.
         Falls back to local Python AST parser if the language server is not available.
         """
         try:
@@ -162,7 +173,10 @@ class LspService:
 
         if server:
             try:
-                resp = await server.query(operation, p, line, character)
+                if query_symbol:
+                    resp = await server.query(operation, p, line, character, query_symbol=query_symbol)
+                else:
+                    resp = await server.query(operation, p, line, character)
                 if resp and "result" in resp:
                     raw_result = resp["result"]
                     return self._format_lsp_result(operation, server.name, raw_result)
@@ -172,7 +186,7 @@ class LspService:
                 logger.warning(f"[LspService] Server query failed ({server.name}): {e}")
 
         if ext in (".py", ".pyi"):
-            return await asyncio.to_thread(self._query_python_ast_fallback, operation, p, line, character)
+            return await asyncio.to_thread(self._query_python_ast_fallback, operation, p, line, character, query_symbol)
 
         return LspQueryResult(
             status="error",
@@ -210,6 +224,68 @@ class LspService:
                 details={"raw_range": raw_result.get("range")},
             )
 
+        if operation == "diagnostics":
+            diag_items = raw_result.get("items", []) if isinstance(raw_result, dict) else raw_result
+            diag_locs: List[Dict[str, Any]] = []
+            for d in diag_items if isinstance(diag_items, list) else []:
+                if not isinstance(d, dict):
+                    continue
+                rg = d.get("range", {})
+                diag_locs.append(
+                    {
+                        "start_line": rg.get("start", {}).get("line", 0) + 1,
+                        "start_character": rg.get("start", {}).get("character", 0) + 1,
+                        "end_line": rg.get("end", {}).get("line", 0) + 1,
+                        "end_character": rg.get("end", {}).get("character", 0) + 1,
+                        "message": str(d.get("message", "")),
+                        "severity": d.get("severity", "error"),
+                        "code": d.get("code"),
+                    }
+                )
+            return LspQueryResult(
+                status="ok",
+                operation=operation,
+                server=server_name,
+                locations=diag_locs,
+                details={"diagnostics_count": len(diag_locs)},
+            )
+
+        if operation in ("documentSymbol", "workspaceSymbol"):
+            sym_locs: List[Dict[str, Any]] = []
+
+            def _collect_lsp_symbols(entries: Any) -> None:
+                for it in entries if isinstance(entries, list) else []:
+                    if not isinstance(it, dict):
+                        continue
+                    raw_loc = it.get("location")
+                    loc: Dict[str, Any] = raw_loc if isinstance(raw_loc, dict) else {}
+                    uri = str(loc.get("uri") or it.get("uri") or "")
+                    rg_cand = loc.get("range") or it.get("selectionRange") or it.get("range")
+                    rg: Dict[str, Any] = rg_cand if isinstance(rg_cand, dict) else {}
+                    sym_locs.append(
+                        {
+                            "name": str(it.get("name", "")),
+                            "kind": it.get("kind"),
+                            "uri": uri,
+                            "path": uri_to_path(uri) if uri else "",
+                            "start_line": rg.get("start", {}).get("line", 0) + 1,
+                            "start_character": rg.get("start", {}).get("character", 0) + 1,
+                            "end_line": rg.get("end", {}).get("line", 0) + 1,
+                            "end_character": rg.get("end", {}).get("character", 0) + 1,
+                        }
+                    )
+                    if isinstance(it.get("children"), list):
+                        _collect_lsp_symbols(it["children"])
+
+            _collect_lsp_symbols(raw_result)
+            return LspQueryResult(
+                status="ok",
+                operation=operation,
+                server=server_name,
+                locations=sym_locs,
+                details={"found": len(sym_locs)},
+            )
+
         locs: List[Dict[str, Any]] = []
         items = raw_result if isinstance(raw_result, list) else [raw_result]
         for it in items:
@@ -243,6 +319,7 @@ class LspService:
         file_path: Path,
         line: int,
         character: int,
+        query_symbol: str = "",
     ) -> LspQueryResult:
         return query_python_ast_fallback(
             self.workspace_root,
@@ -251,6 +328,7 @@ class LspService:
             file_path,
             line,
             character,
+            query_symbol=query_symbol,
         )
 
     def _search_workspace_for_symbol(self, symbol_name: str, max_results: int = 5) -> List[Dict[str, Any]]:

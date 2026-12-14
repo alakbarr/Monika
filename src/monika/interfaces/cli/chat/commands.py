@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from rich import box
@@ -136,6 +137,8 @@ class ChatCommandRouter:
         api_key: Optional[str] = None,
         session_id: str = "cli:repl_user",
         reset_callback: Optional[Callable[[], Awaitable[None]]] = None,
+        workspace_root: Optional[Path] = None,
+        snapshot_dir: Optional[Path] = None,
     ):
         self.renderer = renderer
         self.prompt_manager = prompt_manager
@@ -143,6 +146,8 @@ class ChatCommandRouter:
         self.api_key = api_key or os.getenv("DASHBOARD_API_KEY", "")
         self.session_id = session_id
         self.reset_callback = reset_callback
+        self.workspace_root = workspace_root
+        self.snapshot_dir = snapshot_dir
 
     def _build_headers(self) -> Dict[str, str]:
         """Build authenticated HTTP headers for daemon API calls."""
@@ -270,6 +275,10 @@ class ChatCommandRouter:
             handle_cron(self, arg)
             return CommandResult(handled=True)
 
+        if cmd == "/undo":
+            await self._handle_undo_command(arg)
+            return CommandResult(handled=True)
+
         self.renderer.render_notice(
             f"Unrecognized command '{escape(cmd)}'. Type [bold]/help[/] for command catalog.",
             level="warn",
@@ -310,6 +319,7 @@ class ChatCommandRouter:
             ("/deny", "[action_id?]", "Reject proposed trade execution"),
             ("/cron", "[list|add|remove]", "View and manage autonomous background cron jobs"),
             ("/export", "[filepath?]", "Export conversation transcript to Markdown or JSON"),
+            ("/undo", "[list | snapshot_id?]", "Revert workspace files to latest/selected shadow snapshot"),
             ("/clear", "None", "Clear terminal screen display"),
             ("/reset, /new", "None", "Reset conversation history and in-memory session memory"),
             ("/exit, /quit", "None", "Terminate interactive session and disconnect"),
@@ -431,6 +441,42 @@ class ChatCommandRouter:
 
     def _handle_cron(self, arg: str) -> None:
         handle_cron(self, arg)
+
+    async def _handle_undo_command(self, arg: str) -> None:
+        """List or revert workspace shadow snapshots without touching .git history."""
+        from monika.core.primitives.workspace_snapshot import WorkspaceSnapshot
+
+        ws_root = self.workspace_root if self.workspace_root is not None else Path.cwd()
+        snap = WorkspaceSnapshot(ws_root, snapshot_dir=self.snapshot_dir)
+        sub_arg = arg.strip()
+        if sub_arg.lower() == "list":
+            records = await snap.list_snapshots_async(limit=10)
+            if not records:
+                self.renderer.render_notice("No workspace snapshots available.", level="info")
+                return
+            for rec in records:
+                self.renderer.console.print(f"- {rec.snapshot_id[:10]} | {rec.label} | {rec.created_at}")
+            return
+
+        target_id = sub_arg
+        if not target_id:
+            records = await snap.list_snapshots_async(limit=1)
+            if not records:
+                self.renderer.render_notice("No workspace snapshot available to revert.", level="warn")
+                return
+            target_id = records[0].snapshot_id
+
+        ok = await snap.revert_to_async(target_id)
+        if ok:
+            self.renderer.render_notice(
+                f"Workspace reverted to snapshot '{escape(target_id[:12])}'.",
+                level="success",
+            )
+        else:
+            self.renderer.render_notice(
+                f"Failed to revert workspace to snapshot '{escape(target_id)}'.",
+                level="warn",
+            )
 
     async def _handle_status_query(self) -> None:
         await handle_status_query(self)

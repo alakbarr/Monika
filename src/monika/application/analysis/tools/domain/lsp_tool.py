@@ -34,23 +34,38 @@ def get_lsp_service() -> Any:
 class LspQueryInput(BaseModel):
     """Input parameters for Language Server Protocol code intelligence queries."""
 
-    operation: Literal["goToDefinition", "findReferences", "goToImplementation", "hover"] = Field(
+    operation: Literal[
+        "goToDefinition",
+        "findReferences",
+        "goToImplementation",
+        "hover",
+        "diagnostics",
+        "documentSymbol",
+        "workspaceSymbol",
+    ] = Field(
         ...,
-        description="Query operation to execute: 'goToDefinition', 'findReferences', 'goToImplementation', or 'hover'.",
+        description=(
+            "Query operation: 'goToDefinition', 'findReferences', 'goToImplementation', "
+            "'hover', 'diagnostics', 'documentSymbol', or 'workspaceSymbol'."
+        ),
     )
     file_path: str = Field(
         ...,
         description="Relative or absolute path to the target source code file.",
     )
     line: int = Field(
-        ...,
+        default=1,
         ge=1,
         description="1-based line number where the target symbol is positioned.",
     )
     character: int = Field(
-        ...,
+        default=1,
         ge=1,
         description="1-based character column offset where the target symbol is positioned.",
+    )
+    query_symbol: str = Field(
+        default="",
+        description="Optional symbol query string for workspaceSymbol search.",
     )
 
 
@@ -70,10 +85,19 @@ async def handle_lsp_query(
         return json.dumps({"status": "error", "error": f"Path access denied: {exc}", "locations": []})
 
     service = get_lsp_service()
-    res = await service.query(
-        operation=params.operation,
-        file_path=safe_file_path,
-        line=params.line,
-        character=params.character,
-    )
+    if params.query_symbol:
+        res = await service.query(
+            operation=params.operation,
+            file_path=safe_file_path,
+            line=params.line,
+            character=params.character,
+            query_symbol=params.query_symbol,
+        )
+    else:
+        res = await service.query(
+            operation=params.operation,
+            file_path=safe_file_path,
+            line=params.line,
+            character=params.character,
+        )
     return json.dumps(res.to_dict(), indent=2)

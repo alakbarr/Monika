@@ -40,6 +40,7 @@ class LspClientProcess:
         self._reader_task: Optional[asyncio.Task[None]] = None
         self._stderr_task: Optional[asyncio.Task[None]] = None
         self._opened_files: OrderedDict[str, int] = OrderedDict()
+        self._diagnostics_by_uri: Dict[str, List[Dict[str, Any]]] = {}
         self._initialized: bool = False
         self.position_encoding: str = "utf-16"
         self._lock = asyncio.Lock()
@@ -77,7 +78,12 @@ class LspClientProcess:
                             "references": {"dynamicRegistration": True},
                             "implementation": {"dynamicRegistration": True},
                             "hover": {"contentFormat": ["markdown", "plaintext"]},
+                            "documentSymbol": {"hierarchicalDocumentSymbolSupport": True},
+                            "diagnostic": {"dynamicRegistration": True},
                             "synchronization": {"didSave": True, "dynamicRegistration": True},
+                        },
+                        "workspace": {
+                            "symbol": {"dynamicRegistration": True},
                         },
                     },
                     "workspaceFolders": [{"uri": root_uri, "name": self.root_dir.name}],
@@ -175,6 +181,12 @@ class LspClientProcess:
                     fut = self._pending_requests.pop(msg_id)
                     if not fut.done():
                         fut.set_result(msg)
+                elif msg_id is None and msg.get("method") == "textDocument/publishDiagnostics":
+                    params = msg.get("params")
+                    if isinstance(params, dict) and isinstance(params.get("uri"), str):
+                        diags = params.get("diagnostics")
+                        if isinstance(diags, list):
+                            self._diagnostics_by_uri[params["uri"]] = [d for d in diags if isinstance(d, dict)]
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -289,10 +301,35 @@ class LspClientProcess:
             self._opened_files.pop(uri, None)
             await self._send_notification("textDocument/didClose", {"textDocument": {"uri": uri}})
 
-    async def query(self, operation: str, file_path: Path, line: int, character: int) -> Optional[Dict[str, Any]]:
-        """Execute an LSP query operation against the active document position."""
+    async def query(
+        self,
+        operation: str,
+        file_path: Path,
+        line: int = 1,
+        character: int = 1,
+        *,
+        query_symbol: str = "",
+    ) -> Optional[Dict[str, Any]]:
+        """Execute an LSP query operation against the active document or workspace."""
         text = await asyncio.to_thread(read_bounded_text, file_path)
         uri = await self.sync_file(file_path, text=text)
+
+        if operation == "diagnostics":
+            try:
+                pull_resp = await self._send_request("textDocument/diagnostic", {"textDocument": {"uri": uri}})
+                if pull_resp and "result" in pull_resp:
+                    return pull_resp
+            except Exception as exc:
+                logger.debug(f"[LSP:{self.name}] Pull diagnostic fell back to cached notifications: {exc}")
+            cached = list(self._diagnostics_by_uri.get(uri, []))
+            return {"jsonrpc": "2.0", "result": {"items": cached}}
+
+        if operation == "documentSymbol":
+            return await self._send_request("textDocument/documentSymbol", {"textDocument": {"uri": uri}})
+
+        if operation == "workspaceSymbol":
+            return await self._send_request("workspace/symbol", {"query": query_symbol})
+
         pos = to_lsp_position(text, line, character, self.position_encoding)
 
         method_map = {
