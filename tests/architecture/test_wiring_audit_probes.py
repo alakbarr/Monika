@@ -17,29 +17,29 @@ from monika.interfaces.cli.harness_audit import main as cli_main
 
 @pytest.mark.asyncio
 async def test_wiring_audit_probes_all_pass_deterministically() -> None:
-    """All extended non-stub Wave 1-4 wiring probes execute and pass cleanly."""
+    """All extended non-stub Wave 1-5 & Phase 5 wiring probes execute and pass cleanly."""
     assert len(CHECKS) == 18
-    assert len(WIRING_CHECKS) == 8
+    assert len(WIRING_CHECKS) == 18
 
     report = await run_wiring_audit()
-    assert len(report.checks) == 8
+    assert len(report.checks) == 18
     assert report.failed == 0, [c.detail for c in report.checks if not c.passed]
     assert report.all_passed is True
 
     full_report = await run_full_harness_audit()
-    assert len(full_report.checks) == 26
+    assert len(full_report.checks) == 36
     assert full_report.failed == 0
-    assert full_report.passed == 26
+    assert full_report.passed == 36
 
 
 def test_harness_audit_cli_include_wiring_strict(capsys: pytest.CaptureFixture[str]) -> None:
-    """CLI --strict --include-wiring executes all 26 checks and exits 0."""
+    """CLI --strict --include-wiring executes all 36 checks and exits 0."""
     exit_code = cli_main(["--json", "--strict", "--include-wiring"])
     assert exit_code == 0
     captured = capsys.readouterr()
     payload = json.loads(captured.out)
-    assert payload["summary"]["total"] == 26
-    assert payload["summary"]["passed"] == 26
+    assert payload["summary"]["total"] == 36
+    assert payload["summary"]["passed"] == 36
     assert payload["summary"]["failed"] == 0
 
 

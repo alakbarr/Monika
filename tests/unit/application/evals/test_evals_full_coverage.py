@@ -457,7 +457,7 @@ async def test_llm_replay_and_audit_and_eval_runners_full_coverage(
 
 def test_harness_audit_sync_apis() -> None:
     wiring_rep = harness_audit.run_wiring_audit_sync()
-    assert wiring_rep.failed == 0 and json.loads(harness_audit.report_to_json(wiring_rep))["summary"]["total"] == 8
+    assert wiring_rep.failed == 0 and json.loads(harness_audit.report_to_json(wiring_rep))["summary"]["total"] == 18
 
     core_rep = harness_audit.run_harness_audit_sync()
     assert len(core_rep.checks) == 18
@@ -465,7 +465,7 @@ def test_harness_audit_sync_apis() -> None:
 
 def test_full_harness_audit_sync() -> None:
     full_rep = harness_audit.run_full_harness_audit_sync()
-    assert len(full_rep.checks) == 26
+    assert len(full_rep.checks) == 36
     assert all(c.passed for c in full_rep.checks if c.check_id != "skill_index_core")
 
 

@@ -343,8 +343,13 @@ async def test_trade_intel_operations(monkeypatch: pytest.MonkeyPatch, tmp_path:
 
     assert (await ti_ops.GetActiveTriggersHandler().execute({}, None))["status"] == "no_session"
     assert (await ti_ops.GetActiveTriggersHandler().execute({"symbol": "EUR/USD"}, object()))["count"] == 2
-    assert (await ti_ops.GetConversationHistoryHandler().execute({}, None))["history"] == []
+    assert len((await ti_ops.GetConversationHistoryHandler().execute({}, None))["history"]) == 1
     assert len((await ti_ops.GetConversationHistoryHandler().execute({}, object()))["history"]) == 1
+    with monkeypatch.context() as mp_broken:
+        mp_broken.setattr(
+            ti_ops, "_store", lambda: SimpleNamespace(open_tx=lambda: (_ for _ in ()).throw(RuntimeError("offline")))
+        )
+        assert (await ti_ops.GetConversationHistoryHandler().execute({}, None))["history"] == []
 
     async def fake_spread(symbol: str = "EURUSD") -> dict[str, object]:
         return {"spread": 1.0}
