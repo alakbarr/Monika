@@ -701,6 +701,7 @@ Monika/
 │       │   │   │   ├── base.py
 │       │   │   │   ├── chat_cases.py
 │       │   │   │   ├── debate_cases.py
+│       │   │   │   ├── general_autonomous_cases.py
 │       │   │   │   ├── macro_cases.py
 │       │   │   │   ├── news_cases.py
 │       │   │   │   ├── reflex_cases.py
@@ -759,6 +760,7 @@ Monika/
 │       │   │   ├── harness_audit.py
 │       │   │   ├── hostile_market_probe.py
 │       │   │   ├── llm_replay.py
+│       │   │   ├── mast_telemetry.py
 │       │   │   ├── runner.py
 │       │   │   └── simulation_clock.py
 │       │   ├── execution/
@@ -3602,6 +3604,7 @@ Monika/
 │   │   │   │   ├── test_llm_replay.py
 │   │   │   │   ├── test_offline_evals.py
 │   │   │   │   ├── test_offline_oracles.py
+│   │   │   │   ├── test_phase5_audit_mast_and_benchmarks.py
 │   │   │   │   └── test_simulation_and_oracles.py
 │   │   │   ├── execution/
 │   │   │   │   ├── effect_gate/
@@ -4664,4 +4667,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4164
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4167

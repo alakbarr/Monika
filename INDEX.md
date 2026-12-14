@@ -12771,6 +12771,9 @@
 #### `debate_cases.py` - *Dialectical debate and adjudication benchmark task specs.*
 - **Path**: [`src/monika/application/benchmark/task_specs/debate_cases.py`](src/monika/application/benchmark/task_specs/debate_cases.py)
 
+#### `general_autonomous_cases.py` - *General autonomous agent benchmark specs (coding, multi-turn research, CLI workflow, repair).*
+- **Path**: [`src/monika/application/benchmark/task_specs/general_autonomous_cases.py`](src/monika/application/benchmark/task_specs/general_autonomous_cases.py)
+
 #### `macro_cases.py` - *Macro analysis, escalation, verification, and synthesis benchmark task specs.*
 - **Path**: [`src/monika/application/benchmark/task_specs/macro_cases.py`](src/monika/application/benchmark/task_specs/macro_cases.py)
 
@@ -12965,6 +12968,26 @@
   - `async run_decision_replay(provider: ToolAgentProvider, record: Mapping[str, Any]) -> JsonDict`: Replay the final decision turn for one stored analysis.
   - `summarize_results(results: Sequence[Mapping[str, Any]]) -> JsonDict`: Aggregate raw and risk-gated replay parity, deltas, and token usage.
   - `async load_replay_record_via_port(session: Any, analysis_id: int) -> JsonDict | None`: Load an analysis record for replay through AnalysisRepositoryPort.
+
+#### `mast_telemetry.py` - *UC Berkeley MAST 14-mode multi-agent failure taxonomy & telemetry collector.*
+- **Path**: [`src/monika/application/evals/mast_telemetry.py`](src/monika/application/evals/mast_telemetry.py)
+- **Classes**:
+  - `class MastCategory(str, Enum)`: Three high-level failure clusters from UC Berkeley MAST taxonomy.
+  - `class MastFailureMode(str, Enum)`: All 14 canonical MAST failure mode codes (FM-1.1 .. FM-3.3).
+  - `class MastModeSpec`: Descriptor for one MAST failure mode and Monika's harness defense.
+  - `class MastTelemetryEvent`: Single observed or prevented MAST failure-mode incident.
+    - `to_dict() -> dict[str, Any]`
+  - `class MastTelemetryCollector`: Bounded thread-safe collector tracking all 14 MAST failure modes across runs.
+    - `__init__() -> None`
+    - `record(mode: MastFailureMode) -> MastTelemetryEvent`
+    - `record_signal(signal_text: str) -> MastTelemetryEvent`
+    - `list_events(limit: int) -> list[MastTelemetryEvent]`
+    - `clear() -> None`
+    - `summarize() -> dict[str, Any]`
+- **Top-Level Functions**:
+  - `classify_harness_signal(signal_text: str) -> MastFailureMode`: Deterministically map a harness failure signal string onto a MAST mode code.
+  - `get_mast_telemetry_collector() -> MastTelemetryCollector`: Resolve process-wide container singleton MastTelemetryCollector.
+  - `clear_mast_telemetry_collector() -> None`: Clear MastTelemetryCollector singleton cleanly in tests.
 
 #### `runner.py`
 - **Path**: [`src/monika/application/evals/runner.py`](src/monika/application/evals/runner.py)
