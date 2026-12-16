@@ -927,7 +927,9 @@ async def test_mission_service_default_executor_and_container_singleton() -> Non
             svc = get_autonomous_mission_service()
             m, created = await svc.start_mission("Default real LLM executor test", auto_launch=True)
             assert created is True
-            await asyncio.sleep(0.05)
+            running_task = svc._running_tasks.get(m.mission_id)
+            if running_task is not None:
+                await asyncio.wait_for(asyncio.shield(running_task), timeout=5.0)
             final = await svc.get_status(m.mission_id)
             assert final is not None and final.status == MissionStatus.COMPLETED
 
