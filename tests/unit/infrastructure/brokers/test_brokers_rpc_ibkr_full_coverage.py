@@ -27,6 +27,8 @@ from cryptography.x509.oid import NameOID
 import numpy as np
 import pytest
 
+from monika.core.exceptions import BrokerQueryError
+
 import monika.infrastructure.brokers._ibkr_execution_helpers as ibkr_helpers
 import monika.infrastructure.brokers.ibkr_adapter as ibkr_mod
 from monika.infrastructure.brokers.ibkr_adapter import IBKRBrokerAdapter
@@ -810,9 +812,12 @@ async def test_ibkr_adapter_and_helpers_full_coverage(monkeypatch: pytest.Monkey
     dis_adapter = IBKRBrokerAdapter()
     assert (await dis_adapter.submit_order({"symbol": "EURUSD", "direction": "buy", "volume": 0.1}))["success"] is False
     assert await dis_adapter.cancel_order("123") is False
-    assert await dis_adapter.get_orders() == []
-    assert await dis_adapter.get_positions() == []
-    assert (await dis_adapter.get_account_info())["connected"] is False
+    with pytest.raises(BrokerQueryError):
+        await dis_adapter.get_orders()
+    with pytest.raises(BrokerQueryError):
+        await dis_adapter.get_positions()
+    with pytest.raises(BrokerQueryError):
+        await dis_adapter.get_account_info()
 
     # Connected helper edge paths
     class _FakeTrade:
@@ -1028,18 +1033,21 @@ async def test_ibkr_adapter_and_helpers_full_coverage(monkeypatch: pytest.Monkey
     assert len(eur_orders) == 1
     assert eur_orders[0]["symbol"] == "EURUSD"
     helper_ib.openTrades = MagicMock(side_effect=RuntimeError("orders boom"))
-    assert await h_adapter.get_orders() == []
+    with pytest.raises(BrokerQueryError):
+        await h_adapter.get_orders()
 
     # get_positions (0 pos skipped, unknown spec fallback) + exception
     pos_res = await h_adapter.get_positions()
     assert len(pos_res) == 1
     assert pos_res[0]["symbol"] == "TOTALLY_UNKNOWN_XYZ"
     helper_ib.positions = MagicMock(side_effect=RuntimeError("pos boom"))
-    assert await h_adapter.get_positions() == []
+    with pytest.raises(BrokerQueryError):
+        await h_adapter.get_positions()
 
     # get_account_info (non-float + nan skipped) + exception
     acc_res = await h_adapter.get_account_info()
     assert acc_res["free_margin"] == 1000.0
     helper_ib.accountSummary = MagicMock(side_effect=RuntimeError("acc boom"))
-    assert (await h_adapter.get_account_info())["connected"] is False
+    with pytest.raises(BrokerQueryError):
+        await h_adapter.get_account_info()
     assert isinstance(ibkr_helpers.submit_order.__name__, str)

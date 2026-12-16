@@ -635,6 +635,6 @@ class TestExecutionService:
         svc.gate.resume_trading.assert_awaited_once_with(
             mock_session,
             allow_clear_emergency=True,
-            clear_disk_flag=True,
+            clear_disk_flag=False,
         )
         assert cfg_kill.value == "false"

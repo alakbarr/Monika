@@ -11,6 +11,8 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+
+from monika.core.exceptions import BrokerQueryError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -699,11 +701,15 @@ async def test_mt5_live_adapter_full_coverage() -> None:
     assert await min_live.cancel_order("123") is False
     assert await min_live.get_bars("EURUSD") == []
     assert await min_live.get_orders() == []
-    assert await min_live.get_open_positions() == []
-    assert await min_live.get_positions() == []
+    with pytest.raises(BrokerQueryError):
+        await min_live.get_open_positions()
+    with pytest.raises(BrokerQueryError):
+        await min_live.get_positions()
     assert await min_live.ensure_connected() is True
-    assert await min_live.get_account_info() == {}
-    assert (await min_live.close_all_positions())["total"] == 0
+    with pytest.raises(BrokerQueryError):
+        await min_live.get_account_info()
+    with pytest.raises(BrokerQueryError):
+        await min_live.close_all_positions()
 
     failing_conn = SimpleNamespace(
         ensure_connected=AsyncMock(side_effect=RuntimeError("conn err")),
@@ -711,7 +717,8 @@ async def test_mt5_live_adapter_full_coverage() -> None:
     )
     fc_live = MT5LiveAdapter(mt5_client=failing_conn, dry_run=False)
     assert await fc_live.ensure_connected() is False
-    assert await fc_live.get_orders() == []
+    with pytest.raises(BrokerQueryError):
+        await fc_live.get_orders()
 
 
 # ---------------------------------------------------------------------------

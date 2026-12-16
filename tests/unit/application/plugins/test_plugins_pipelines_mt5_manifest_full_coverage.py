@@ -12,6 +12,8 @@ from typing import Any, Dict, List
 
 import pytest
 
+from monika.core.exceptions import BrokerQueryError
+
 from monika.application import bootstrap as bootstrap_mod
 from monika.application.plugins.analysis_pipelines.macro_to_asset.macro_to_asset_pipeline import (
     MacroToAssetPipeline,
@@ -204,8 +206,10 @@ async def test_mt5_plugin_full_coverage(monkeypatch: pytest.MonkeyPatch) -> None
     assert await p.is_connected() is False
     assert await p.ensure_connected() is False
     assert await p.get_tick("EURUSD") is None
-    assert await p.get_open_positions() == []
-    assert (await p.get_account_info()).balance == 0.0
+    with pytest.raises(BrokerQueryError):
+        await p.get_open_positions()
+    with pytest.raises(BrokerQueryError):
+        await p.get_account_info()
     assert (await p.submit_order({"symbol": "EURUSD", "volume": 0.1}))["success"] is False
     assert await p.cancel_order("cid", 1) is False
     assert await p.modify_position(1) is False
@@ -320,7 +324,8 @@ async def test_mt5_plugin_full_coverage(monkeypatch: pytest.MonkeyPatch) -> None
         await p.get_symbol_spec("ERR")
 
     assert len(await p.get_open_positions("EURUSD")) == 1
-    assert await p.get_open_positions("ERR") == []
+    with pytest.raises(BrokerQueryError):
+        await p.get_open_positions("ERR")
     assert (await p.get_account_info()).balance == 5000.0
 
     # account info None and error branches
@@ -329,14 +334,16 @@ async def test_mt5_plugin_full_coverage(monkeypatch: pytest.MonkeyPatch) -> None
             return None
 
     p.mt5_client = _BadAccClient()
-    assert (await p.get_account_info()).balance == 0.0
+    with pytest.raises(BrokerQueryError):
+        await p.get_account_info()
 
     class _ErrAccClient(_EnsureClient):
         async def get_account_info(self) -> Any:
             raise RuntimeError("acc boom")
 
     p.mt5_client = _ErrAccClient()
-    assert (await p.get_account_info()).balance == 0.0
+    with pytest.raises(BrokerQueryError):
+        await p.get_account_info()
     p.mt5_client = _EnsureClient()
 
     # submit_order input variants + fail-closed checks

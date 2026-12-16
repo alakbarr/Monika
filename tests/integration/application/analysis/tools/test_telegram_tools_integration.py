@@ -282,5 +282,7 @@ class TestTelegramToolsIntegration:
             assert "spreads" in res
             assert "EURUSD" in res["spreads"]
             assert "XAUUSD" in res["spreads"]
-            assert res["spreads"]["EURUSD"]["current_spread_pips"] == 1.0
-            assert res["spreads"]["XAUUSD"]["current_spread_pips"] == 2.5
+            assert res["spreads"]["EURUSD"]["current_spread_pips"] is None
+            assert res["spreads"]["EURUSD"]["spread_status"] == "unavailable"
+            assert res["spreads"]["XAUUSD"]["current_spread_pips"] is None
+            assert res["spreads"]["XAUUSD"]["spread_status"] == "unavailable"

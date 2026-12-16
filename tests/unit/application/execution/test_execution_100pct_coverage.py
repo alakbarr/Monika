@@ -1386,7 +1386,10 @@ async def test_position_sync_breakeven_and_emergency_100pct(
         flag_path.write_text("1", encoding="utf-8")
         svc_res.gate = None
         with patch.object(Path, "unlink", side_effect=OSError("perm denied")):
-            assert (await svc_res.resume_trading(session=bound_db))["success"] is True
+            res_fail_disarm = await svc_res.resume_trading(session=bound_db)
+            assert res_fail_disarm["success"] is False
+            assert "perm denied" in res_fail_disarm["message"]
+        flag_path.unlink(missing_ok=True)
 
     # close_positions_batch: neither adapter nor mt5, failed live close without error key, non-paper skipped in paper loop
     svc_batch = ExecutionService(

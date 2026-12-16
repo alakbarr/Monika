@@ -614,6 +614,8 @@ class _FakeUoW(_FakeSession2D):
 
 @pytest.mark.asyncio
 async def test_risk_control_service_full_coverage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import monika.core.security.kill_switch as ks_mod
+
     container = get_container()
     op_store = _FakeOpStore2D()
     t_store = _FakeTradingStore2D()
@@ -623,14 +625,15 @@ async def test_risk_control_service_full_coverage(tmp_path: Path, monkeypatch: p
 
     try:
         # latch_disk_kill_flag failure branches (arm_estop error + file write error + tmp unlink error)
-        monkeypatch.setattr(rcs_mod, "arm_estop", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("estop fail")))
+        orig_arm_estop = ks_mod.arm_estop
+        monkeypatch.setattr(ks_mod, "arm_estop", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("estop fail")))
         tmp_flag = tmp_path / "kill_switch.flag.tmp"
         tmp_flag.mkdir()
         estop_ok, disk_ok = rcs_mod.latch_disk_kill_flag("test", "op")
         assert estop_ok is False and disk_ok is False
         tmp_flag.rmdir()
 
-        monkeypatch.setattr(rcs_mod, "arm_estop", arm_estop)
+        monkeypatch.setattr(ks_mod, "arm_estop", orig_arm_estop)
         op_store.persist_kill_err = RuntimeError("db lock")
         out_unbound = await rcs_mod.RiskControlService.emergency_kill(reason="halt", actor="tester")
         assert out_unbound.unbound_executor is True and out_unbound.db_persisted is False
@@ -670,13 +673,13 @@ async def test_risk_control_service_full_coverage(tmp_path: Path, monkeypatch: p
             lambda settings: SimpleNamespace(resume_trading=lambda s, **kw: _ret(True)),
         )
         orig_unlink = Path.unlink
-        monkeypatch.setattr(rcs_mod.Path, "unlink", lambda self_p, **kw: (_ for _ in ()).throw(OSError("busy")))
+        monkeypatch.setattr(Path, "unlink", lambda self_p, **kw: (_ for _ in ()).throw(OSError("busy")))
         assert "kill_switch.flag" in (await rcs_mod.RiskControlService.resume_trading(op_store.session))["message"]
-        monkeypatch.setattr(rcs_mod.Path, "unlink", orig_unlink)
+        monkeypatch.setattr(Path, "unlink", orig_unlink)
 
-        monkeypatch.setattr(rcs_mod, "is_estop_active", lambda: True)
+        monkeypatch.setattr(ks_mod, "is_estop_active", lambda: True)
         assert "remains active" in (await rcs_mod.RiskControlService.resume_trading(op_store.session))["message"]
-        monkeypatch.setattr(rcs_mod, "is_estop_active", lambda: False)
+        monkeypatch.setattr(ks_mod, "is_estop_active", lambda: False)
 
         ok_res = await rcs_mod.RiskControlService.resume_trading(
             op_store.session,
