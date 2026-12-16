@@ -586,16 +586,51 @@ def build_v6_bracket_options(
     atr_f = _to_finite_float(atr)
     if px is None or px <= 0.0 or atr_f is None or atr_f <= 0.0:
         return {"valid": False, "error": "invalid_price_or_atr"}
-    if sl_atr_mult <= 0.0 or tp1_atr_mult <= 0.0 or tp2_atr_mult <= tp1_atr_mult:
+    if (
+        not math.isfinite(sl_atr_mult)
+        or not math.isfinite(tp1_atr_mult)
+        or not math.isfinite(tp2_atr_mult)
+        or sl_atr_mult <= 0.0
+        or tp1_atr_mult <= 0.0
+        or tp2_atr_mult <= tp1_atr_mult
+    ):
         raise ValueError("Bracket ATR multipliers must satisfy sl > 0 and tp2 > tp1 > 0")
-    if partial_tp1_fraction <= 0.0 or partial_tp1_fraction >= 1.0:
+    if not math.isfinite(partial_tp1_fraction) or partial_tp1_fraction <= 0.0 or partial_tp1_fraction >= 1.0:
         raise ValueError("partial_tp1_fraction must lie strictly within (0, 1)")
 
     prec = extract_price_precision(symbol)
     sl_dist = atr_f * sl_atr_mult
     tp1_dist = atr_f * tp1_atr_mult
     tp2_dist = atr_f * tp2_atr_mult
-    rr_runner = round(tp2_dist / sl_dist, 4)
+    rr_raw = tp2_atr_mult / sl_atr_mult
+    if not (
+        math.isfinite(sl_dist)
+        and math.isfinite(tp1_dist)
+        and math.isfinite(tp2_dist)
+        and math.isfinite(px + sl_dist)
+        and math.isfinite(px + tp2_dist)
+        and math.isfinite(rr_raw)
+        and sl_dist > 0.0
+        and tp1_dist > 0.0
+        and tp2_dist > tp1_dist
+        and rr_raw > 0.0
+    ):
+        return {"valid": False, "error": "nonfinite_or_overflow_bracket"}
+
+    entry_q = round(px, prec)
+    long_sl = round(px - sl_dist, prec)
+    long_tp1 = round(px + tp1_dist, prec)
+    long_tp2 = round(px + tp2_dist, prec)
+    short_sl = round(px + sl_dist, prec)
+    short_tp1 = round(px - tp1_dist, prec)
+    short_tp2 = round(px - tp2_dist, prec)
+    rr_runner = round(rr_raw, 4)
+    if (
+        not (0.0 < long_sl < entry_q < long_tp1 < long_tp2)
+        or not (0.0 < short_tp2 < short_tp1 < entry_q < short_sl)
+        or rr_runner <= 0.0
+    ):
+        return {"valid": False, "error": "degenerate_bracket_after_rounding"}
 
     return {
         "valid": True,
@@ -604,10 +639,10 @@ def build_v6_bracket_options(
         "partial_tp1_fraction": partial_tp1_fraction,
         "long_option_v7": {
             "direction": "buy",
-            "entry": round(px, prec),
-            "stop_loss": round(px - sl_dist, prec),
-            "tp1_partial": round(px + tp1_dist, prec),
-            "tp2_runner": round(px + tp2_dist, prec),
+            "entry": entry_q,
+            "stop_loss": long_sl,
+            "tp1_partial": long_tp1,
+            "tp2_runner": long_tp2,
             "sl_atr_mult": sl_atr_mult,
             "tp1_atr_mult": tp1_atr_mult,
             "tp2_atr_mult": tp2_atr_mult,
@@ -615,10 +650,10 @@ def build_v6_bracket_options(
         },
         "short_option_v7": {
             "direction": "sell",
-            "entry": round(px, prec),
-            "stop_loss": round(px + sl_dist, prec),
-            "tp1_partial": round(px - tp1_dist, prec),
-            "tp2_runner": round(px - tp2_dist, prec),
+            "entry": entry_q,
+            "stop_loss": short_sl,
+            "tp1_partial": short_tp1,
+            "tp2_runner": short_tp2,
             "sl_atr_mult": sl_atr_mult,
             "tp1_atr_mult": tp1_atr_mult,
             "tp2_atr_mult": tp2_atr_mult,

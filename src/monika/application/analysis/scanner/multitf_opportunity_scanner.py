@@ -191,6 +191,9 @@ def scan_multitf_opportunities(
 
         px = float(h1_ssr["close"])
         brackets = build_v6_bracket_options(canon, px, float(h4_atr))
+        if not brackets.get("valid"):
+            rejected.append({"symbol": raw_sym, "reason": str(brackets.get("error") or "invalid_bracket")})
+            continue
         bracket_key = "long_option_v7" if best_dir == "BUY" else "short_option_v7"
         cluster = str(sym_meta.get("cluster") or classify_macro_cluster(canon))
 

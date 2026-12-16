@@ -307,6 +307,36 @@ def test_runway_anti_knife_quantitative_checks_and_v6_brackets() -> None:
     assert brk["long_option_v7"]["rr_runner"] == 1.5
     assert brk["short_option_v7"]["stop_loss"] == 2730.0
 
+    # Regression: subnormal ATR (Hypothesis crash), sub-tick ATR, negative SL/TP, and overflow fail closed
+    assert build_v6_bracket_options("EURUSD", 1.0, 5e-324) == {
+        "valid": False,
+        "error": "degenerate_bracket_after_rounding",
+    }
+    assert build_v6_bracket_options("EURUSD", 1.0, 1e-8) == {
+        "valid": False,
+        "error": "degenerate_bracket_after_rounding",
+    }
+    assert build_v6_bracket_options("EURUSD", 1.0, 2.0) == {
+        "valid": False,
+        "error": "degenerate_bracket_after_rounding",
+    }
+    assert build_v6_bracket_options("EURUSD", 1.0, 0.5) == {
+        "valid": False,
+        "error": "degenerate_bracket_after_rounding",
+    }
+    assert build_v6_bracket_options("XAUUSD", 1e308, 1e308) == {
+        "valid": False,
+        "error": "nonfinite_or_overflow_bracket",
+    }
+    assert build_v6_bracket_options("XAUUSD", 1.7e308, 1e307) == {
+        "valid": False,
+        "error": "nonfinite_or_overflow_bracket",
+    }
+    with pytest.raises(ValueError):
+        build_v6_bracket_options("XAUUSD", 2700.0, 20.0, sl_atr_mult=float("nan"))
+    with pytest.raises(ValueError):
+        build_v6_bracket_options("XAUUSD", 2700.0, 20.0, partial_tp1_fraction=float("nan"))
+
 
 @h_settings(max_examples=80, deadline=None)
 @given(
@@ -322,13 +352,33 @@ def test_property_causal_telemetry_fail_closed_and_finite(
     bounded_p = price if (not math.isfinite(price) or abs(price) <= 1e9) else math.copysign(1e6, price)
     bounded_a = atr if (not math.isfinite(atr) or abs(atr) <= 1e7) else math.copysign(1e4, atr)
     brk = build_v6_bracket_options("EURUSD", bounded_p, bounded_a)
-    if not (math.isfinite(bounded_p) and bounded_p > 0.0 and math.isfinite(bounded_a) and bounded_a > 0.0):
-        assert brk["valid"] is False
+    if not brk["valid"]:
+        assert isinstance(brk.get("error"), str) and brk["error"]
+        if math.isfinite(bounded_p) and bounded_p > 0.0 and math.isfinite(bounded_a) and bounded_a > 0.0:
+            assert brk["error"] in {"degenerate_bracket_after_rounding", "nonfinite_or_overflow_bracket"}
+        else:
+            assert brk["error"] == "invalid_price_or_atr"
     else:
-        assert brk["valid"] is True
+        assert math.isfinite(bounded_p) and bounded_p > 0.0
+        assert math.isfinite(bounded_a) and bounded_a > 0.0
         lg = brk["long_option_v7"]
-        assert lg["stop_loss"] <= lg["entry"] <= lg["tp1_partial"] <= lg["tp2_runner"]
+        sh = brk["short_option_v7"]
+        assert 0.0 < lg["stop_loss"] < lg["entry"] < lg["tp1_partial"] < lg["tp2_runner"]
+        assert 0.0 < sh["tp2_runner"] < sh["tp1_partial"] < sh["entry"] < sh["stop_loss"]
+        assert all(
+            math.isfinite(float(v))
+            for v in (
+                lg["stop_loss"],
+                lg["entry"],
+                lg["tp1_partial"],
+                lg["tp2_runner"],
+                sh["stop_loss"],
+                sh["tp1_partial"],
+                sh["tp2_runner"],
+            )
+        )
         assert lg["rr_runner"] == 1.5
+        assert sh["rr_runner"] == 1.5
 
     rw = compute_structural_runway_atr(bounded_p, bounded_a, sr_zones=noise)
     for val in rw.values():

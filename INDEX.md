@@ -13069,6 +13069,20 @@
 - **Top-Level Functions**:
   - `get_default_golden_candidates() -> Dict[str, Dict[str, Any]]`: Golden candidate decisions that satisfy all scenario constraints 100%.
 
+#### `sandboxed_agent_evals.py` - *Hermetic Sandboxed Agent Execution Eval Suite, MAST-14 Regression Gate & Probes 1-28.*
+- **Path**: [`src/monika/application/evals/sandboxed_agent_evals.py`](src/monika/application/evals/sandboxed_agent_evals.py)
+- **Classes**:
+  - `class SandboxedEvalReport`: Consolidated verdict across 8 sandboxed E2E scenarios, MAST-14 gate, and Probes 1-28.
+    - `all_checks() -> list[AuditResult]`
+    - `passed() -> int`
+    - `failed() -> int`
+    - `all_passed() -> bool`
+- **Top-Level Functions**:
+  - `evaluate_mast_regression_gate(collector: MastTelemetryCollector | None) -> AuditResult`: Verify full 14-mode MAST taxonomy coverage and zero unmitigated critical failures.
+  - `run_empirical_probes_1_to_28() -> list[AuditResult]`: Run deterministic regression checks mapped to Probes 1-28 across P0-P2 fixes.
+  - `async run_sandboxed_agent_evals() -> SandboxedEvalReport`: Execute all 8 sandboxed E2E scenarios, MAST-14 regression gate, and Probes 1-28.
+  - `to_audit_report(eval_report: SandboxedEvalReport) -> AuditReport`: Convert SandboxedEvalReport into standard AuditReport schema.
+
 #### `simulation_clock.py` - *Deterministic Virtual Market Clock & Step Simulator.*
 - **Path**: [`src/monika/application/evals/simulation_clock.py`](src/monika/application/evals/simulation_clock.py)
 - **Classes**:

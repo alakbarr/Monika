@@ -266,6 +266,20 @@ def test_multitf_opportunity_scanner_all_sleeves_spread_knife_and_dedup() -> Non
     )
     assert isinstance(res_metal_empty["candidates"], list)
 
+    # Sub-tick H4 ATR collapses bracket after precision rounding -> fail-closed rejection (no KeyError)
+    micro_h4 = _series_bars([60000.0] * 18 + [59999.997, 59999.994, 59999.990], spread=0.0030)
+    micro_h1 = _series_bars([59999.999] * 17 + [59999.997, 59999.995, 59999.991, 59999.989], spread=0.0025)
+    micro_h1[-1]["low"] = 59999.986
+    micro_h1[-1]["high"] = 59999.9915
+    micro_h1[-1]["close"] = 59999.990
+    res_subtick = scan_multitf_opportunities(
+        universe=[{"symbol": "BTCUSD", "spread_price": 1e-4}],
+        bars_by_symbol={"BTCUSD": {"H4": micro_h4, "H1": micro_h1}},
+        profile="dual_tf_core",
+    )
+    assert res_subtick["passed_count"] == 0
+    assert res_subtick["rejected"] == [{"symbol": "BTCUSD", "reason": "degenerate_bracket_after_rounding"}]
+
 
 @pytest.mark.asyncio
 async def test_load_and_scan_from_store_and_decision_triage() -> None:

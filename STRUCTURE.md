@@ -761,6 +761,7 @@ Monika/
 │       │   │   ├── llm_replay.py
 │       │   │   ├── mast_telemetry.py
 │       │   │   ├── runner.py
+│       │   │   ├── sandboxed_agent_evals.py
 │       │   │   └── simulation_clock.py
 │       │   ├── execution/
 │       │   │   ├── service/
@@ -3607,6 +3608,7 @@ Monika/
 │   │   │   │   ├── test_eval_reliability.py
 │   │   │   │   ├── test_evals_and_observability.py
 │   │   │   │   ├── test_evals_full_coverage.py
+│   │   │   │   ├── test_fase5_crystallizer_sandbox_evals.py
 │   │   │   │   ├── test_harness_audit.py
 │   │   │   │   ├── test_llm_replay.py
 │   │   │   │   ├── test_offline_evals.py
@@ -4675,4 +4677,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4175
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4177
