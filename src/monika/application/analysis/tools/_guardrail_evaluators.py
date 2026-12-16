@@ -12,7 +12,8 @@ from __future__ import annotations
 import json
 import logging
 import os
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
+import re
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
 
 from monika.core.security.tool_classification import unwrap_deferred_tool_call
 
@@ -165,17 +166,73 @@ class DenialCircuitBreakerGuard:
         self._is_tripped = False
 
 
+_HEX_ADDR_RE = re.compile(r"0x[0-9a-fA-F]{4,}")
+_LINE_COL_RE = re.compile(r"(?:\bline\s+\d+|:\d+(?::\d+)?\b)")
+_NUM_NOISE_RE = re.compile(r"\b\d+(?:\.\d+)?s\b")
+_WS_RE = re.compile(r"\s+")
+
+
 class TransientToolErrorBudget:
     """Soft per-signature retry budget preventing session lockout during legitimate debugging."""
 
     def __init__(self, max_identical_errors: int = 2):
         self.max_identical_errors = max(1, int(max_identical_errors))
         self._error_counts: Dict[str, int] = {}
+        self._error_sig_counts: Dict[Tuple[str, str], int] = {}
+        self._max_repeated_error_sig_count: int = 0
+
+    @property
+    def max_repeated_error_signature_count(self) -> int:
+        return self._max_repeated_error_sig_count
 
     @staticmethod
     def _sig(tool_name: str, args: Optional[Dict[str, Any]]) -> str:
         raw = json.dumps({"t": tool_name, "a": args or {}}, sort_keys=True, default=str)
         return raw[:400]
+
+    @staticmethod
+    def extract_target_key(tool_name: str, args: Optional[Dict[str, Any]]) -> str:
+        """Canonicalize failing target (filepath, shell command, or tool name) across cycles."""
+        t_clean = (tool_name or "").strip().lower()
+        arg_map = args if isinstance(args, dict) else {}
+        if t_clean in ("terminal", "execute_code", "run_saved_script", "terminal_interactive_send"):
+            cmd = str(arg_map.get("command") or arg_map.get("cmd") or arg_map.get("input_text") or t_clean).strip()
+            return f"{t_clean}:{_WS_RE.sub(' ', cmd)[:140]}"
+        for key in ("path", "filepath", "file_path", "target_path", "target_file", "file", "symbol"):
+            val = arg_map.get(key)
+            if isinstance(val, str) and val.strip():
+                norm = os.path.normcase(os.path.normpath(val.strip())).replace("\\", "/")
+                return f"{t_clean}:{norm[:140]}"
+        return t_clean
+
+    @staticmethod
+    def normalize_error_signature(error_output: Any) -> str:
+        """Normalize volatile error text (memory addresses, line offsets, timings) into a stable signature."""
+        txt = ""
+        if isinstance(error_output, dict):
+            txt = str(
+                error_output.get("stderr") or error_output.get("error") or error_output.get("message") or error_output
+            )
+        else:
+            raw = str(error_output or "")
+            stripped = raw.strip()
+            if stripped.startswith("{"):
+                try:
+                    parsed = json.loads(stripped)
+                except ValueError, TypeError:
+                    parsed = None
+                if isinstance(parsed, dict):
+                    txt = str(parsed.get("stderr") or parsed.get("error") or parsed.get("message") or raw)
+                else:
+                    txt = raw
+            else:
+                txt = raw
+        lines = [ln.strip() for ln in txt.splitlines() if ln.strip() and not ln.strip().startswith("[SELF-DIAGNOSIS")]
+        core = "\n".join(lines[-4:]) if lines else txt
+        core = _HEX_ADDR_RE.sub("0xADDR", core)
+        core = _LINE_COL_RE.sub(":LINE", core)
+        core = _NUM_NOISE_RE.sub("Ns", core)
+        return _WS_RE.sub(" ", core).strip().lower()[:180]
 
     def record_error(self, tool_name: str, args: Optional[Dict[str, Any]] = None) -> tuple[int, Optional[str]]:
         """Record a non-security transient/debug tool failure and emit diagnostic guidance on repeats."""
@@ -190,11 +247,47 @@ class TransientToolErrorBudget:
             )
         return count, None
 
+    def record_error_signature(
+        self,
+        tool_name: str,
+        args: Optional[Dict[str, Any]],
+        error_output: Any,
+    ) -> tuple[int, Optional[str]]:
+        """Track `(target_key, normalized_error_signature)` across edit/test cycles."""
+        target_key = self.extract_target_key(tool_name, args)
+        err_sig = self.normalize_error_signature(error_output)
+        if not err_sig:
+            return 0, None
+        sig_key = (target_key, err_sig)
+        count = self._error_sig_counts.get(sig_key, 0) + 1
+        self._error_sig_counts[sig_key] = count
+        if count > self._max_repeated_error_sig_count:
+            self._max_repeated_error_sig_count = count
+        if count >= 3:
+            return (
+                count,
+                f"Identical failure repeated {count}x on target '{target_key}' ({err_sig[:100]}). "
+                "Stop making incremental tweaks: diagnose root cause, re-read failing code/tests, or pivot strategy.",
+            )
+        return count, None
+
+    def clear_target_error_signatures(self, tool_name: str, args: Optional[Dict[str, Any]] = None) -> None:
+        """Reset error-signature streaks once the failing command/target succeeds."""
+        target_key = self.extract_target_key(tool_name, args)
+        removed = False
+        for key in [k for k in self._error_sig_counts if k[0] == target_key]:
+            del self._error_sig_counts[key]
+            removed = True
+        if removed:
+            self._max_repeated_error_sig_count = max(self._error_sig_counts.values(), default=0)
+
     def count_for(self, tool_name: str, args: Optional[Dict[str, Any]] = None) -> int:
         return self._error_counts.get(self._sig(tool_name, args), 0)
 
     def reset(self) -> None:
         self._error_counts.clear()
+        self._error_sig_counts.clear()
+        self._max_repeated_error_sig_count = 0
 
 
 class ReadBeforeMutateGuard:

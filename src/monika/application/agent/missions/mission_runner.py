@@ -36,6 +36,12 @@ def _iso_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _record_mission_mast(mode_name: str, detail: str, *, prevented: bool, **meta: Any) -> None:
+    from monika.application.agent.harness._mast_runtime_hooks import record_mast_event
+
+    record_mast_event(mode_name, source="MissionRunner", detail=detail, prevented=prevented, metadata=meta)
+
+
 @dataclass(frozen=True)
 class WaveExecutionOutcome:
     """Result returned by a single bounded wave execution."""
@@ -489,6 +495,13 @@ class MissionRunner:
                     else:
                         consecutive_failures += 1
                         circuit_tripped = True
+                    _record_mission_mast(
+                        "FM_1_5" if wave_timed_out else "FM_3_2",
+                        outcome.summary,
+                        prevented=not circuit_tripped,
+                        mission_id=mission_id,
+                        wave=next_wave,
+                    )
 
                     await self._store.record_wave(
                         MissionWaveRecord(
@@ -570,6 +583,13 @@ class MissionRunner:
                         effective_completed = False
                         last_eval_feedback = verdict.remediation_brief or verdict.evaluator_mode
                         effective_summary = f"[Evaluator REJECTED #{consecutive_eval_rejections}] {last_eval_feedback}"
+                        _record_mission_mast(
+                            "FM_3_2",
+                            effective_summary,
+                            prevented=consecutive_eval_rejections < self._max_consecutive_eval_rejections,
+                            mission_id=mission_id,
+                            wave=next_wave,
+                        )
 
                 is_trading = mission.archetype in _TRADING_ARCHETYPES
                 if is_trading:

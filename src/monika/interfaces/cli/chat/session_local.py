@@ -88,6 +88,9 @@ async def execute_local_turn(session: Any, text: str, model: str, t0: float) -> 
                 session.renderer.render_thinking_card(thinking_text, scrubber.elapsed_time or (time.time() - t0))
 
         session.history.append({"sender": "agent", "text": final_text})
+        active_surf = getattr(getattr(session.local_agent, "agent_harness", None), "_active_surface", None)
+        if active_surf is not None and hasattr(session, "command_router"):
+            session.command_router.surface = active_surf
         save_local_agent_artifacts(session.local_agent, session.renderer)
 
         if pending:

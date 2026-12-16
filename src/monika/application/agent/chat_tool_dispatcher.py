@@ -211,7 +211,16 @@ class ChatToolDispatcher:
     def infer_intent_domain(self, tools: List[Dict[str, Any]], explicit_domain: Optional[str] = None) -> str:
         if explicit_domain and explicit_domain.strip():
             return explicit_domain.strip().lower()
-        names = {t.get("name") for t in tools if isinstance(t, dict) and t.get("name")}
+        names = {str(n) for t in tools if isinstance(t, dict) for n in (t.get("name"),) if isinstance(n, str) and n}
+        has_tr = bool(names & ChatToolPolicy.TRADING_EXCLUSIVE_TOOLS) or any(n.startswith("get_mt5_") for n in names)
+        if names & ChatToolPolicy.CODING_EXCLUSIVE_TOOLS:
+            return "coding"
+        if names & ChatToolPolicy.CUA_EXCLUSIVE_TOOLS:
+            return "cua"
+        if names & ChatToolPolicy.RESEARCH_EXCLUSIVE_TOOLS:
+            return "trading" if has_tr else "research"
+        if has_tr:
+            return "trading"
         if names & set(self._router.CODING_TOOL_NAMES):
             return "coding"
         if names & set(self._router.CUA_TOOL_NAMES):
@@ -236,7 +245,7 @@ class ChatToolDispatcher:
         re.IGNORECASE,
     )
     _BROWSER_SESSION_RE = re.compile(
-        r"\b(?:browser_session\w*|halaman\s+web|kolom\s+pencarian|tombol\s+submit)\b|https?://",
+        r"\b(?:browser(?:_session\w*)?|playwright|halaman\s+web|localhost:\d+|kolom\s+pencarian|tombol\s+submit)\b|https?://",
         re.IGNORECASE,
     )
 
@@ -246,6 +255,10 @@ class ChatToolDispatcher:
         q_str = query if isinstance(query, str) else ""
         if dom == "coding":
             coding_names: List[str] = list(r.CODING_TOOL_NAMES)
+            if q_str and (ChatToolPolicy.MISSION_START_PATTERNS.search(q_str) or len(q_str) >= 240):
+                coding_names = ["start_autonomous_mission", "get_mission_status", *coding_names]
+            if q_str and self._BROWSER_SESSION_RE.search(q_str):
+                coding_names = [*ChatToolPolicy.BROWSER_SESSION_TOOLS, *coding_names]
             if q_str and r.BACKTEST_PATTERNS.search(q_str):
                 coding_names = [
                     "run_parameter_plateau_optimization",
@@ -343,14 +356,7 @@ class ChatToolDispatcher:
         elif dom == "cua":
             cua_names: List[str] = list(r.CUA_TOOL_NAMES)
             if q_str and self._BROWSER_SESSION_RE.search(q_str):
-                cua_names = [
-                    "browser_session_navigate",
-                    "browser_session_snapshot",
-                    "browser_session_type",
-                    "browser_session_click",
-                    "browser_session_close",
-                    *cua_names,
-                ]
+                cua_names = [*ChatToolPolicy.BROWSER_SESSION_TOOLS, *cua_names]
             if q_str and re.search(r"\b(mt5|metatrader|chart|deal|broker|ticket)\b", q_str, re.I):
                 cua_names = [
                     "get_mt5_deal_history",
@@ -582,6 +588,10 @@ class ChatToolDispatcher:
                 ]
             if r.MEMORY_PATTERNS.search(q_clean):
                 coding_names = ["memory", *coding_names]
+            if self._BROWSER_SESSION_RE.search(q_clean):
+                coding_names = [*ChatToolPolicy.BROWSER_SESSION_TOOLS, *coding_names]
+            if ChatToolPolicy.MISSION_START_PATTERNS.search(q_clean) or len(q_clean) >= 240:
+                coding_names = ["start_autonomous_mission", "get_mission_status", *coding_names]
             selected = r._get_tools_by_names(coding_names)
             if selected:
                 logger.info(
@@ -651,15 +661,7 @@ class ChatToolDispatcher:
                 else []
             )
             if self._BROWSER_SESSION_RE.search(q_clean):
-                cua_names.extend(
-                    [
-                        "browser_session_navigate",
-                        "browser_session_snapshot",
-                        "browser_session_type",
-                        "browser_session_click",
-                        "browser_session_close",
-                    ]
-                )
+                cua_names.extend(ChatToolPolicy.BROWSER_SESSION_TOOLS)
             cua_names.extend(r.CUA_TOOL_NAMES)
             selected = r._get_tools_by_names(cua_names)
             if selected:

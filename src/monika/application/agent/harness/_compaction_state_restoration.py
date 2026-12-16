@@ -185,7 +185,12 @@ async def proactively_compact_surface(
                 est_chars += len(json.dumps(m["tool_calls"], default=str))
         est_tokens = max(len(current_messages), est_chars // 4)
         compact_trigger_tokens = min(int(ctx_win * 0.50), 28000)
-        if est_tokens < compact_trigger_tokens:
+        calc_fn = getattr(compactor, "calculate_history_tokens", None)
+        raw_probe = calc_fn(current_messages) if callable(calc_fn) else None
+        trigger_probe_tokens = (
+            int(raw_probe) if isinstance(raw_probe, (int, float)) and not isinstance(raw_probe, bool) else est_tokens
+        )
+        if trigger_probe_tokens < compact_trigger_tokens:
             return current_messages
 
         domain_profile = getattr(harness, "domain_profile", None)
@@ -227,6 +232,7 @@ async def proactively_compact_surface(
         else:
             return current_messages
 
+        used_emergency = False
         if (not isinstance(compacted, list) or compacted is current_messages) and hasattr(
             compactor, "emergency_compact"
         ):
@@ -235,16 +241,30 @@ async def proactively_compact_surface(
                 context_window=ctx_win,
                 domain_profile=domain_profile,
             )
+            used_emergency = isinstance(compacted, list) and compacted is not current_messages
 
         if (
             isinstance(compacted, list)
             and compacted is not current_messages
             and len(compacted) <= len(current_messages)
         ):
+            from monika.application.agent.harness._mast_runtime_hooks import record_mast_event
             from monika.application.agent.harness.message_repair import repair_message_history
 
-            repaired = repair_message_history(compacted)
+            repaired = [
+                m
+                for m in repair_message_history(compacted)
+                if "<post_compaction_state_restoration>" not in str(m.get("content", ""))
+            ]
             ctx.active_surface.replace_non_system_messages(repaired, event_type="compaction/summary")
+            tier = str(getattr(compactor, "last_compaction_mode", "") or ("emergency" if used_emergency else "compact"))
+            record_mast_event(
+                "FM_1_4",
+                source="ContextCompactionEngine",
+                detail=f"Compacted history ({len(current_messages)} -> {len(repaired)} msgs via {tier})",
+                prevented=(not used_emergency and tier != "emergency"),
+                metadata={"tier": tier, "before_count": len(current_messages), "after_count": len(repaired)},
+            )
             await emit_lifecycle_hook_safe(
                 PluginHook.POST_COMPACT,
                 session_id=str(getattr(ctx.active_surface, "session_id", None) or "harness"),

@@ -33,6 +33,12 @@ from monika.application.agent.harness.tool_scheduler import (
     ToolCallRecovery,
 )
 from monika.application.agent.harness.tool_shield_executor import ToolShieldExecutor
+from monika.application.agent.harness._mast_runtime_hooks import (
+    emit_turn_pre_execute_event,
+    has_pending_steering,
+    maybe_capture_interactive_workspace_snapshot,
+    record_mast_event,
+)
 from monika.application.agent.harness.turn_tool_guards import (
     check_broker_reconciliation_lock,
     check_observed_state_write,
@@ -46,18 +52,9 @@ from monika.core.security.log_redactor import redact_sensitive_text
 logger = logging.getLogger("Monika.Application.Agent.ToolDispatchCoordinator")
 
 
-def _error_outcome(
-    call_id: str,
-    tool_name: str,
-    payload: Dict[str, Any],
-    error_code: str,
-) -> ToolCallOutcome:
+def _error_outcome(call_id: str, tool_name: str, payload: Dict[str, Any], error_code: str) -> ToolCallOutcome:
     return ToolCallOutcome(
-        call_id=call_id,
-        name=tool_name,
-        content=json.dumps(payload),
-        is_error=True,
-        error_code=error_code,
+        call_id=call_id, name=tool_name, content=json.dumps(payload), is_error=True, error_code=error_code
     )
 
 
@@ -293,10 +290,15 @@ class ToolDispatchCoordinator:
 
     @staticmethod
     def _record_batch_or_immediate_denial(
-        harness: Any,
-        tool_name: str,
-        deferred_batch_denials: Optional[List[str]],
+        harness: Any, tool_name: str, deferred_batch_denials: Optional[List[str]]
     ) -> None:
+        record_mast_event(
+            "FM_1_2",
+            source="ToolDispatchCoordinator",
+            detail=f"Blocked tool '{tool_name}'",
+            prevented=True,
+            metadata={"tool": tool_name},
+        )
         if deferred_batch_denials is not None:
             deferred_batch_denials.append(tool_name)
         else:
@@ -537,6 +539,7 @@ class ToolDispatchCoordinator:
             ToolDispatchCoordinator._record_batch_or_immediate_denial(harness, call.name, deferred_batch_denials)
             return _error_outcome(call.call_id, call.name, hook_block, "PRE_TOOL_CALL_ABORT")
 
+        await maybe_capture_interactive_workspace_snapshot(call.name, args_dict, merged_guard_ctx, turn_state)
         recovery.mark_dispatched(call.call_id)
         outcome = await harness._execute_tool_with_financial_shield(
             call_id=call.call_id,
@@ -631,19 +634,7 @@ class ToolDispatchCoordinator:
         extracted_text: str,
     ) -> ToolBatchDispatchResult:
         """Dispatch a tool batch via OrderedToolScheduler, update guards, and handle mandatory completion."""
-        if ctx.session is not None:
-            try:
-                from monika.application.bootstrap import resolve_port
-                from monika.domain.ports.agent_runtime_store_port import AgentRuntimeStorePort
-
-                await resolve_port("agent_runtime_store", AgentRuntimeStorePort).emit_trading_event(
-                    tx=ctx.session,
-                    event_type="agent.turn.pre_execute",
-                    payload={"turn_index": ctx.turns, "tool_calls": tool_calls},
-                    correlation_id=ctx.cycle_id or "system",
-                )
-            except Exception as emit_err:
-                logger.warning(f"[UnifiedAgentLoop] pre_execute event emit failed: {emit_err}")
+        await emit_turn_pre_execute_event(ctx, tool_calls)
 
         recovery = ToolCallRecovery()
         recovery.register_assistant_tool_calls(tool_calls)
@@ -705,6 +696,7 @@ class ToolDispatchCoordinator:
                 execute_fn=_execute_single_call,
                 stage_name=ctx.stage_name,
                 guard_context=ctx.merged_guard_ctx,
+                steering_check_fn=lambda: has_pending_steering(harness, getattr(ctx, "steering_queue", None)),
             )
             if deferred_batch_denials:
                 any_advancing_success = any(

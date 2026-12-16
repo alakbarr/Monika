@@ -430,6 +430,7 @@ class LoopRunState:
     final_text: str = ""
     last_substantive_draft: str = ""
     cancel_event: Optional[Any] = None
+    steering_queue: Optional[Any] = None
     phase_latencies: Dict[str, float] = field(default_factory=dict)
     turn_run_id: str = ""
 
@@ -457,6 +458,7 @@ def init_loop_run_state(
     on_text_delta: Optional[Callable[[str], Any]],
     cancel_event: Optional[Any],
     loop_executor: Any = None,
+    steering_queue: Optional[Any] = None,
 ) -> LoopRunState:
     """Initialize LoopRunState, surface events, guard context, and turn state cleanly."""
     from monika.application.agent.harness.session_surface import SessionSurface
@@ -572,5 +574,6 @@ def init_loop_run_state(
         effective_max_turns=effective_max_turns,
         max_total_steps=max_total_steps,
         cancel_event=cancel_event,
+        steering_queue=steering_queue,
         turn_run_id=turn_run_id,
     )

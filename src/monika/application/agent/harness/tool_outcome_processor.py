@@ -24,7 +24,11 @@ from monika.application.agent.harness._remediation_playbook import (
 )
 from monika.application.agent.harness._task_completion_verifier import record_turn_outcome_effect
 from monika.application.agent.harness.tool_scheduler import ToolCallOutcome, ToolCallRecovery
-from monika.application.agent.harness.turn_tool_guards import UNTRUSTED_EXTERNAL_TOOLS, sync_plan_and_todo_state
+from monika.application.agent.harness.turn_tool_guards import (
+    UNTRUSTED_EXTERNAL_TOOLS,
+    record_doom_loop_outcome_and_pivot,
+    sync_plan_and_todo_state,
+)
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 from monika.core.security.tool_classification import unwrap_deferred_tool_call
 
@@ -267,26 +271,35 @@ class ToolOutcomeProcessor:
                 getattr(harness, "settings", None),
                 active_tool_name_set=active_tool_name_set,
             )
+            already_promoted = (
+                "retrieve_spilled_context" in active_tool_name_set or "retrieve_spilled_context" in dynamic_tool_schemas
+            )
             if freeze_prefix:
-                added = [schema] if "retrieve_spilled_context" not in active_tool_name_set else []
+                added = [] if already_promoted else [schema]
             else:
-                added = harness._promote_dynamic_tools_with_lru(
-                    active_tools,
-                    active_tool_name_set,
-                    [schema],
-                    dynamic_promoted_lru,
+                added = (
+                    []
+                    if already_promoted
+                    else harness._promote_dynamic_tools_with_lru(
+                        active_tools,
+                        active_tool_name_set,
+                        [schema],
+                        dynamic_promoted_lru,
+                    )
                 )
-                if not added and "retrieve_spilled_context" not in active_tool_name_set:
+                if not added and not already_promoted:
                     active_tools.append(schema)
                     active_tool_name_set.add("retrieve_spilled_context")
                     dynamic_promoted_lru.append("retrieve_spilled_context")
                     added = [schema]
             if added:
                 dynamic_tool_schemas["retrieve_spilled_context"] = schema
+                dispatch_attr = ' dispatch_via="invoke_deferred_tool"' if freeze_prefix else ""
                 schema_msg = {
                     "role": "user",
                     "content": (
-                        f'<loaded_tool_schemas category="spillover">\n{json.dumps(added)}\n</loaded_tool_schemas>'
+                        f'<loaded_tool_schemas category="spillover"{dispatch_attr}>\n'
+                        f"{json.dumps(added)}\n</loaded_tool_schemas>"
                     ),
                 }
                 if deferred_schema_events is not None:
@@ -333,6 +346,16 @@ class ToolOutcomeProcessor:
             effective_content = outcome.content
             if turn_state is not None:
                 record_turn_outcome_effect(turn_state, outcome.name, outcome.content, outcome.is_error)
+            record_doom_loop_outcome_and_pivot(
+                harness,
+                outcome.name,
+                call_args_by_id.get(outcome.call_id),
+                outcome.content,
+                is_error=outcome.is_error,
+                error_code=getattr(outcome, "error_code", None),
+                active_surface=active_surface,
+                deferred_user_events=deferred_schema_events,
+            )
             if outcome.is_error:
                 escalation_steps += 1
                 if not has_embedded_diagnostic(effective_content):
@@ -418,6 +441,7 @@ class ToolOutcomeProcessor:
                     or '"status": "spilled_to_disk"' in pruned_content
                 )
                 and "retrieve_spilled_context" not in active_tool_name_set
+                and "retrieve_spilled_context" not in dynamic_tool_schemas
             ):
                 cls._auto_promote_spilled_reader(
                     harness=harness,
@@ -687,8 +711,10 @@ class ToolOutcomeProcessor:
                 False,
             )
 
+        raw_err_rep = getattr(getattr(harness, "guardrail_controller", None), "max_repeated_error_signature_count", 0)
+        repeat_err_cnt = raw_err_rep if isinstance(raw_err_rep, int) and not isinstance(raw_err_rep, bool) else 0
         ctx.effective_max_turns, ctx.max_total_steps = harness._maybe_extend_elastic_turns(
-            is_stalled=is_stalled,
+            is_stalled=bool(is_stalled or repeat_err_cnt >= 3),
             base_max_turns=ctx.base_max_turns,
             turns=ctx.turns,
             effective_max_turns=ctx.effective_max_turns,
@@ -696,6 +722,7 @@ class ToolOutcomeProcessor:
             max_total_steps=ctx.max_total_steps,
             unpersisted_validation_failures=ctx.unpersisted_validation_failures,
             has_unverified_edits=bool(ctx.turn_state.stop_gate_context.has_unverified_file_edits),
+            repeated_error_signature_count=repeat_err_cnt,
         )
 
         if ctx.dedup_refunds_used < 2 and any(

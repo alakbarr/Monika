@@ -245,7 +245,7 @@ class HistoryComponent(_ChatAgentBase):
             )
         from monika.application.agent.chat_compaction import ChatMicroCompactor
 
-        compactor = ChatMicroCompactor(max_history_tokens=MAX_HISTORY_CHARS // 4, evict_older_turns=False)
+        compactor = ChatMicroCompactor(max_history_tokens=MAX_HISTORY_CHARS // 4, evict_older_turns=True)
         messages = compactor.compact_history(messages)
         return messages
 

@@ -192,7 +192,7 @@ class UnifiedAgentLoop:
 
         from monika.application.agent.empty_response_guard import EmptyResponseGuard
         from monika.application.agent.harness.general_tool_pruner import GeneralToolPruner
-        from monika.application.agent.harness.stall_guard import StallGuard
+        from monika.application.agent.harness.stall_guard import StallGuard, resolve_workspace_read_allowance
         from monika.application.agent.harness.verification_evidence_ledger import VerificationEvidenceLedger
         from monika.application.bootstrap import resolve_port
         from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
@@ -204,9 +204,7 @@ class UnifiedAgentLoop:
         self.stall_guard = StallGuard(
             warning_threshold=self._default_stall_warning_threshold,
             force_terminate_threshold=int(self.settings.get("stall_terminate_threshold", 15)),
-            novel_workspace_read_allowance=64
-            if str(domain_profile or "").strip().lower() in ("coding", "devops", "research", "general", "subagent")
-            else 0,
+            novel_workspace_read_allowance=resolve_workspace_read_allowance(domain_profile),
         )
         self._default_stall_guard_ref = self.stall_guard
         self.compactor: Any = resolve_port(

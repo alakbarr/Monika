@@ -568,10 +568,12 @@ class ContextBudgetManager:
         max_total_steps: int,
         unpersisted_validation_failures: Set[str],
         has_unverified_edits: bool = False,
+        repeated_error_signature_count: int = 0,
     ) -> Tuple[int, int]:
         """Extend turn horizon by +2 when making non-stalled progress near the turn boundary."""
         if (
             is_stalled
+            or repeated_error_signature_count >= 2
             or base_max_turns < 4
             or turns < effective_max_turns - 1
             or effective_max_turns >= elastic_max_turns_ceiling

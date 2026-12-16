@@ -139,6 +139,8 @@ class ChatCommandRouter:
         reset_callback: Optional[Callable[[], Awaitable[None]]] = None,
         workspace_root: Optional[Path] = None,
         snapshot_dir: Optional[Path] = None,
+        surface: Optional[Any] = None,
+        surface_dir: Optional[Path] = None,
     ):
         self.renderer = renderer
         self.prompt_manager = prompt_manager
@@ -148,6 +150,8 @@ class ChatCommandRouter:
         self.reset_callback = reset_callback
         self.workspace_root = workspace_root
         self.snapshot_dir = snapshot_dir
+        self.surface = surface
+        self.surface_dir = surface_dir
 
     def _build_headers(self) -> Dict[str, str]:
         """Build authenticated HTTP headers for daemon API calls."""
@@ -279,6 +283,18 @@ class ChatCommandRouter:
             await self._handle_undo_command(arg)
             return CommandResult(handled=True)
 
+        if cmd == "/tree":
+            self._handle_tree_command()
+            return CommandResult(handled=True)
+
+        if cmd == "/branch":
+            await self._handle_branch_command(arg)
+            return CommandResult(handled=True)
+
+        if cmd == "/checkout":
+            await self._handle_checkout_command(arg)
+            return CommandResult(handled=True)
+
         self.renderer.render_notice(
             f"Unrecognized command '{escape(cmd)}'. Type [bold]/help[/] for command catalog.",
             level="warn",
@@ -320,6 +336,9 @@ class ChatCommandRouter:
             ("/cron", "[list|add|remove]", "View and manage autonomous background cron jobs"),
             ("/export", "[filepath?]", "Export conversation transcript to Markdown or JSON"),
             ("/undo", "[list | snapshot_id?]", "Revert workspace files to latest/selected shadow snapshot"),
+            ("/tree", "None", "Display conversation DAG branches and node counts"),
+            ("/branch", "[branch_id] [seq?]", "Create a new conversation branch from latest or given seq"),
+            ("/checkout", "<branch_id>", "Switch active conversation head to an existing branch"),
             ("/clear", "None", "Clear terminal screen display"),
             ("/reset, /new", "None", "Reset conversation history and in-memory session memory"),
             ("/exit, /quit", "None", "Terminate interactive session and disconnect"),
@@ -477,6 +496,81 @@ class ChatCommandRouter:
                 f"Failed to revert workspace to snapshot '{escape(target_id)}'.",
                 level="warn",
             )
+
+    def _resolve_surface(self) -> Any:
+        """Return active SessionSurface, lazily loading persisted WAL when needed."""
+        if self.surface is None:
+            from monika.application.agent.harness.session_surface import SessionSurface
+
+            self.surface = SessionSurface.load_or_create(self.session_id, persist_dir=self.surface_dir)
+        return self.surface
+
+    def _handle_tree_command(self) -> None:
+        """Render SessionSurface branch DAG summary in a compact table."""
+        surface = self._resolve_surface()
+        branches = surface.branches
+        active = getattr(surface, "active_branch", "main")
+        p = self.renderer.palette
+        table = Table(
+            title=f"[bold {p.primary}]SESSION BRANCH TREE ({escape(self.session_id)})[/]",
+            box=box.SIMPLE,
+            border_style=p.border,
+            header_style=f"bold {p.accent}",
+        )
+        table.add_column("Active", width=6)
+        table.add_column("Branch", style=f"bold {p.text}")
+        table.add_column("Nodes", justify="right")
+        table.add_column("Head Seq", justify="right")
+        for b_name, nodes in branches.items():
+            mark = "*" if b_name == active else ""
+            head_seq = str(nodes[-1]) if nodes else "-"
+            table.add_row(mark, b_name, str(len(nodes)), head_seq)
+        self.renderer.console.print(table)
+
+    async def _handle_branch_command(self, arg: str) -> None:
+        """List branches or fork a new branch on SessionSurface."""
+        clean = arg.strip()
+        if not clean:
+            self._handle_tree_command()
+            return
+        parts = clean.split(maxsplit=1)
+        branch_id = parts[0].strip()
+        surface = self._resolve_surface()
+        from_seq: Optional[int] = None
+        if len(parts) > 1:
+            try:
+                from_seq = int(parts[1].strip())
+            except ValueError:
+                self.renderer.render_notice(f"Invalid seq '{escape(parts[1])}'. Expected integer.", level="warn")
+                return
+        elif surface.nodes:
+            from_seq = int(surface.nodes[-1])
+        if from_seq is None:
+            self.renderer.render_notice("Cannot fork an empty session; send at least one message first.", level="warn")
+            return
+        try:
+            created = surface.fork_branch(from_seq, branch_id)
+            await surface.flush_nonfatal(index_in_db=False)
+            self.renderer.render_notice(f"Branched '{escape(created)}' at seq {from_seq}.", level="success")
+        except ValueError as exc:
+            self.renderer.render_notice(escape(str(exc)), level="warn")
+
+    async def _handle_checkout_command(self, arg: str) -> None:
+        """Switch active SessionSurface branch head."""
+        branch_id = arg.strip()
+        if not branch_id:
+            self.renderer.render_notice("Usage: /checkout <branch_id>", level="warn")
+            return
+        surface = self._resolve_surface()
+        try:
+            nodes = surface.switch_branch(branch_id)
+            await surface.flush_nonfatal(index_in_db=False)
+            self.renderer.render_notice(
+                f"Checked out branch '{escape(branch_id)}' ({len(nodes)} nodes).",
+                level="success",
+            )
+        except ValueError as exc:
+            self.renderer.render_notice(escape(str(exc)), level="warn")
 
     async def _handle_status_query(self) -> None:
         await handle_status_query(self)

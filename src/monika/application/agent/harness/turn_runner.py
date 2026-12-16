@@ -322,6 +322,7 @@ class TurnRunner:
             tool_choice=tool_choice,
             on_text_delta=on_text_delta,
             cancel_event=cancel_event,
+            steering_queue=steering_queue,
         )
         if not getattr(harness, "_explicit_stall_warning", True) and harness.stall_guard is getattr(
             harness, "_default_stall_guard_ref", None

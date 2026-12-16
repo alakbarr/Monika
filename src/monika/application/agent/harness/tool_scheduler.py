@@ -392,6 +392,7 @@ class OrderedToolScheduler:
         execute_fn: Callable[[PlannedToolCall], Awaitable[ToolCallOutcome]] | None = None,
         commit_fn: Callable[[ToolCallOutcome], Awaitable[None] | None] | None = None,
         cancel_event: asyncio.Event | None = None,
+        steering_check_fn: Callable[[], bool] | None = None,
     ) -> list[ToolCallOutcome]:
         if execute_fn is None:
             raise ValueError("execute_fn must be provided to execute_batch.")
@@ -419,6 +420,7 @@ class OrderedToolScheduler:
 
         all_outcomes: list[ToolCallOutcome] = []
 
+        steered = False
         for group in groups:
             if cancel_event is not None and cancel_event.is_set():
                 for call in group:
@@ -430,6 +432,19 @@ class OrderedToolScheduler:
                         error_code="CANCELLED",
                     )
                     all_outcomes.append(cancelled_outcome)
+                continue
+            if steered or (steering_check_fn is not None and steering_check_fn()):
+                steered = True
+                for call in group:
+                    all_outcomes.append(
+                        ToolCallOutcome(
+                            call_id=call.call_id,
+                            name=call.name,
+                            content="Tool execution preempted by immediate steering directive.",
+                            is_error=True,
+                            error_code="STEERING_INTERRUPTED",
+                        )
+                    )
                 continue
 
             # Stage 1: Serial preparation in model emission order
@@ -524,6 +539,15 @@ class OrderedToolScheduler:
                             content="Tool execution cancelled.",
                             is_error=True,
                             error_code="CANCELLED",
+                        )
+                    elif steered or (steering_check_fn is not None and steering_check_fn()):
+                        steered = True
+                        outcome = ToolCallOutcome(
+                            call_id=call.call_id,
+                            name=call.name,
+                            content="Tool execution preempted by immediate steering directive.",
+                            is_error=True,
+                            error_code="STEERING_INTERRUPTED",
                         )
                     else:
                         try:

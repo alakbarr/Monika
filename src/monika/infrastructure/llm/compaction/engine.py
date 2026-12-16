@@ -93,6 +93,7 @@ class ContextCompactionEngine:
         self.domain_profile = (
             domain_profile if domain_profile is not None else self.settings.get("domain_profile", "trading")
         )
+        self.last_compaction_mode: str = "noop"
 
     def _resolve_profile(
         self,
@@ -263,15 +264,28 @@ class ContextCompactionEngine:
         active_client: Optional[Any] = None,
     ) -> List[Dict[str, Any]]:
         """Async context evaluation with Layer 2 synthesis offload and deterministic fallback."""
+        self.last_compaction_mode = "noop"
         if not messages or context_window <= 0:
             return messages
 
         resolved_profile = self._resolve_profile(domain_profile, messages=messages)
         current_tokens = self.calculate_history_tokens(messages)
         trigger_tokens = min(int(context_window * self.SYNTHESIS_THRESHOLD), self.SYNTHESIS_THRESHOLD_ABSOLUTE)
+        active_messages = messages
+        if current_tokens >= trigger_tokens:
+            # Tier 1: zero-cost observation masking with spill pointers before invoking summary LLM.
+            masked = self.mask_aged_observations(messages, keep_recent_turns=2)
+            post_mask_tokens = self.calculate_history_tokens(masked)
+            if post_mask_tokens < current_tokens:
+                active_messages = masked
+                current_tokens = post_mask_tokens
+                self.last_compaction_mode = "observation_mask"
+                if current_tokens < trigger_tokens:
+                    return active_messages
+
         if current_tokens >= trigger_tokens:
             compacted = await self.compact_with_summary_model(
-                messages,
+                active_messages,
                 context_window=context_window,
                 settings=settings,
                 system_prompt=system_prompt,
@@ -279,25 +293,28 @@ class ContextCompactionEngine:
                 active_client=active_client,
                 domain_profile=resolved_profile,
             )
-            if compacted is not messages and len(compacted) <= len(messages):
+            if compacted is not active_messages and len(compacted) <= len(active_messages):
+                self.last_compaction_mode = "summary_model"
                 return compacted
 
         checked = self.check_and_compact(
-            messages,
+            active_messages,
             context_window=context_window,
             reserved_output_tokens=reserved_output_tokens,
             headroom_tokens=headroom_tokens,
             domain_profile=resolved_profile,
         )
-        if checked is not messages:
+        if checked is not active_messages:
+            self.last_compaction_mode = "heuristic_fallback"
             return checked
-        if current_tokens >= trigger_tokens and len(messages) > 4:
+        if current_tokens >= trigger_tokens and len(active_messages) > 4:
+            self.last_compaction_mode = "emergency"
             return self.emergency_compact(
-                messages,
+                active_messages,
                 context_window=context_window,
                 domain_profile=resolved_profile,
             )
-        return messages
+        return active_messages
 
 
 __all__ = ["ContextCompactionEngine"]

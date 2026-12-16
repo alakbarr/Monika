@@ -13,11 +13,12 @@ from monika.core.primitives.decision_primitives import (
     safe_finite_float,
 )
 from monika.domain.ports.runtime_ports import resolve_native_decision_client
+from monika.infrastructure.llm.compaction.pruning import _extract_spill_blob_id
 from monika.infrastructure.llm.compaction.spill import (
     CODING_RESEARCH_COMPACTION_SYSTEM_PROMPT,
     COMPACTION_SYSTEM_PROMPT,
 )
-from monika.infrastructure.llm.compaction.state_anchors import extract_decisive_state
+from monika.infrastructure.llm.compaction.state_anchors import extract_decisive_state, snap_tool_boundary
 
 logger = logging.getLogger("TradingAgent.ContextCompaction")
 
@@ -82,9 +83,15 @@ def run_mask_aged_observations(
             if tool_name not in immutable_tools and isinstance(content, str) and len(content) > 250:
                 pruned_msg = dict(msg)
                 state_summary = extract_decisive_state(tool_name, content)
-                pruned_msg["content"] = json.dumps(
-                    {"status": "completed", "summary": f"[Observation: {tool_name} {state_summary}]"}
-                )
+                spill_id = _extract_spill_blob_id(content)
+                spill_suffix = f" [spill_id={spill_id}]" if spill_id else ""
+                payload_out: Dict[str, Any] = {
+                    "status": "completed",
+                    "summary": f"[Observation: {tool_name} {state_summary}]{spill_suffix}",
+                }
+                if spill_id:
+                    payload_out["spill_id"] = spill_id
+                pruned_msg["content"] = json.dumps(payload_out)
                 updated.append(pruned_msg)
                 continue
 
@@ -110,9 +117,15 @@ def run_mask_aged_observations(
                         )
                         if not is_immutable and len(str(raw_content)) > 250:
                             state_summary = extract_decisive_state(resolved_tool_name, raw_content)
-                            receipt = json.dumps(
-                                {"status": "completed", "summary": f"[Prior tool output observed: {state_summary}]"}
-                            )
+                            spill_id = _extract_spill_blob_id(str(raw_content))
+                            spill_suffix = f" [spill_id={spill_id}]" if spill_id else ""
+                            payload_blk: Dict[str, Any] = {
+                                "status": "completed",
+                                "summary": f"[Prior tool output observed: {state_summary}]{spill_suffix}",
+                            }
+                            if spill_id:
+                                payload_blk["spill_id"] = spill_id
+                            receipt = json.dumps(payload_blk)
                             new_blocks.append({"type": "tool_result", "tool_use_id": tool_id, "content": receipt})
                             continue
                     new_blocks.append(block)
@@ -372,6 +385,61 @@ def extract_salience_pinned_facts(
     return pinned
 
 
+def _extract_summary_response_text(resp: Any) -> Optional[str]:
+    """Extract assistant summary text across client response formats (dict, choices, content, text, str)."""
+    if resp is None:
+        return None
+    if isinstance(resp, str):
+        return resp
+    if isinstance(resp, Mapping):
+        for key in ("content", "text"):
+            val = resp.get(key)
+            if isinstance(val, str) and val.strip():
+                return val
+            if isinstance(val, list):
+                joined = "".join(b.get("text", "") for b in val if isinstance(b, Mapping))
+                if joined.strip():
+                    return joined
+        choices = resp.get("choices")
+        if isinstance(choices, Sequence) and not isinstance(choices, (str, bytes)) and choices:
+            first = choices[0]
+            if isinstance(first, Mapping):
+                msg = first.get("message")
+                if isinstance(msg, Mapping) and isinstance(msg.get("content"), str):
+                    return str(msg["content"])
+                if isinstance(first.get("text"), str) and str(first.get("text")).strip():
+                    return str(first["text"])
+        return None
+    if hasattr(resp, "choices") and resp.choices:
+        choice0 = resp.choices[0]
+        msg_obj = choice0.get("message") if isinstance(choice0, Mapping) else getattr(choice0, "message", None)
+        content_val = msg_obj.get("content") if isinstance(msg_obj, Mapping) else getattr(msg_obj, "content", None)
+        if not (isinstance(content_val, str) and content_val.strip()):
+            content_val = choice0.get("text") if isinstance(choice0, Mapping) else getattr(choice0, "text", None)
+        if isinstance(content_val, str) and content_val.strip():
+            return content_val
+    if hasattr(resp, "content"):
+        c = resp.content
+        if isinstance(c, list):
+            return "".join(
+                (
+                    b
+                    if isinstance(b, str)
+                    else b.get("text", "")
+                    if isinstance(b, Mapping)
+                    else str(getattr(b, "text", ""))
+                )
+                for b in c
+                if isinstance(b, (str, Mapping)) or hasattr(b, "text")
+            )
+        if c is not None:
+            return str(c)
+    text_attr = getattr(resp, "text", None)
+    if isinstance(text_attr, str) and text_attr.strip():
+        return text_attr
+    return None
+
+
 async def run_compact_with_summary_model(
     messages: List[Dict[str, Any]],
     *,
@@ -393,8 +461,12 @@ async def run_compact_with_summary_model(
             non_sys = [m for m in messages if m.get("role") not in ("system", "developer")]
             if len(non_sys) > 4:
                 first_turn = non_sys[0]
-                recent_turns = non_sys[-3:]
-                turns_to_compact = non_sys[1:-3]
+                target_split = max(1, len(non_sys) - 3)
+                split_idx = snap_tool_boundary(non_sys, target_split, min_idx=1, max_idx=len(non_sys) - 1)
+                if split_idx <= 1 or split_idx >= len(non_sys):
+                    return messages
+                recent_turns = non_sys[split_idx:]
+                turns_to_compact = non_sys[1:split_idx]
 
                 base_compaction_prompt = (
                     CODING_RESEARCH_COMPACTION_SYSTEM_PROMPT
@@ -435,6 +507,13 @@ async def run_compact_with_summary_model(
                     if pinned_facts
                     else ""
                 )
+                warm_instruction = (
+                    "CRITICAL INSTRUCTION: Do NOT call or emit any tool calls. "
+                    "Reply ONLY with structured text enclosed in <compacted-summary>...</compacted-summary>.\n\n"
+                    "Condense the earlier analysis and tool observations above into dense, structured XML sections"
+                    f"{pinned_section}\n\n"
+                    "Output ONLY structured content enclosed in <compacted-summary>...</compacted-summary>."
+                )
                 compaction_user_msg = (
                     "CRITICAL INSTRUCTION: Do NOT call or emit any tool calls. "
                     "Reply ONLY with structured text enclosed in <compacted-summary>...</compacted-summary>.\n\n"
@@ -442,7 +521,8 @@ async def run_compact_with_summary_model(
                     f"{turns_text}{pinned_section}\n\n"
                     "Output ONLY structured content enclosed in <compacted-summary>...</compacted-summary>."
                 )
-                compaction_messages = [{"role": "user", "content": compaction_user_msg}]
+                # Preserve original conversation prefix so provider KV cache hits parent turn prefix.
+                compaction_messages = [*list(non_sys[:split_idx]), {"role": "user", "content": warm_instruction}]
 
                 summary = None
                 if hasattr(client, "run_tool_agent"):
@@ -452,15 +532,7 @@ async def run_compact_with_summary_model(
                             tools=[],
                             system_prompt=effective_system_prompt,
                         )
-                        if resp:
-                            if hasattr(resp, "choices") and resp.choices:
-                                summary = getattr(resp.choices[0].message, "content", None)
-                            elif hasattr(resp, "content"):
-                                c = resp.content
-                                if isinstance(c, list):
-                                    summary = "".join(b.get("text", "") for b in c if isinstance(b, dict))
-                                else:
-                                    summary = str(c)
+                        summary = _extract_summary_response_text(resp)
                     except Exception:
                         logging.getLogger("monika.suppressed").debug("suppressed")
 
@@ -470,16 +542,14 @@ async def run_compact_with_summary_model(
                             system_prompt=effective_system_prompt,
                             user_message=compaction_user_msg,
                         )
-                        if isinstance(resp, dict):
-                            summary = resp.get("content") or resp.get("text")
-                        elif isinstance(resp, str):
-                            summary = resp
+                        summary = _extract_summary_response_text(resp)
                     except Exception:
                         logging.getLogger("monika.suppressed").debug("suppressed")
 
                 if not summary and hasattr(client, "generate"):
                     try:
-                        summary = await client.generate(prompt=f"{effective_system_prompt}\n\n{compaction_user_msg}")
+                        resp = await client.generate(prompt=f"{effective_system_prompt}\n\n{compaction_user_msg}")
+                        summary = _extract_summary_response_text(resp)
                     except Exception:
                         logging.getLogger("monika.suppressed").debug("suppressed")
 

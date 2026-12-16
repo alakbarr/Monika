@@ -28,9 +28,15 @@ class ChatMicroCompactor:
     ASSISTANT_SUMMARY_MAX_CHARS = 300  # Max chars for compacted assistant turn
     MIN_MESSAGES_TO_COMPACT = 6  # Don't compact if fewer messages
 
-    def __init__(self, max_history_tokens: int = 12000, evict_older_turns: bool = False):
+    def __init__(
+        self,
+        max_history_tokens: int = 12000,
+        evict_older_turns: bool = False,
+        domain_profile: Optional[str] = None,
+    ):
         self.max_history_tokens = max_history_tokens
         self.evict_older_turns = evict_older_turns
+        self.domain_profile = domain_profile
 
     def compact_history(
         self,
@@ -144,15 +150,19 @@ class ChatMicroCompactor:
 
         lines = content.split("\n")
         key_lines = []
+        is_coding_or_research = self.domain_profile in ("coding", "research", "general_coding_research")
+        anchor_re = (
+            r"(?:src|tests|config|scripts|docs)/[\w./\-]+\.\w+|\b(?:def|class)\s+\w+|"
+            r"\b\d+\s+(?:passed|failed)\b|Error|Exception|Traceback|"
+            r"\d+\.\d+|buy|sell|hold|bullish|bearish|support|resistance|"
+            r"stop.?loss|take.?profit|ATR|RSI|trend|breakout|consolidat"
+        )
         for line in lines:
             line_stripped = line.strip()
             if not line_stripped:
                 continue
-            if re.search(
-                r"\d+\.\d+|buy|sell|hold|bullish|bearish|support|resistance|"
-                r"stop.?loss|take.?profit|ATR|RSI|trend|breakout|consolidat",
-                line_stripped,
-                re.IGNORECASE,
+            if re.search(anchor_re, line_stripped, re.IGNORECASE) or (
+                is_coding_or_research and ("`" in line_stripped or "pytest" in line_stripped.lower())
             ):
                 key_lines.append(line_stripped)
 

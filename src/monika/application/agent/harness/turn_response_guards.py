@@ -51,6 +51,12 @@ class TurnResponseGuards:
     """Evaluates post-LLM response recovery guards cleanly outside TurnRunner."""
 
     @staticmethod
+    def _record_mast(mode_name: str, detail: str, *, prevented: bool, **meta: Any) -> None:
+        from monika.application.agent.harness._mast_runtime_hooks import record_mast_event
+
+        record_mast_event(mode_name, source="TurnResponseGuards", detail=detail, prevented=prevented, metadata=meta)
+
+    @staticmethod
     def handle_post_response_guards(
         *,
         harness: Any,
@@ -94,6 +100,12 @@ class TurnResponseGuards:
             if is_rep:
                 repetition_strikes += 1
                 ctx.escalation_steps += 1
+                TurnResponseGuards._record_mast(
+                    "FM_1_3",
+                    f"Degenerate repetition strike {repetition_strikes}: {rep_snippet}",
+                    prevented=(repetition_strikes < 3 and ctx.turns < ctx.effective_max_turns),
+                    strikes=repetition_strikes,
+                )
                 logger.warning(
                     f"[UnifiedAgentLoop] Degenerate repetition detected on turn {ctx.turns} "
                     f"(strike {repetition_strikes}, snippet={rep_snippet!r})."
@@ -154,6 +166,13 @@ class TurnResponseGuards:
             harness.empty_response_guard.record_empty_response(prov_name, model_str, stop_reason or "empty")
             empty_attempts += 1
             ctx.escalation_steps += 1
+            if empty_attempts >= 2 or ctx.turns >= ctx.effective_max_turns:
+                TurnResponseGuards._record_mast(
+                    "FM_1_5",
+                    f"Empty response attempt {empty_attempts} ({stop_reason or 'empty'})",
+                    prevented=(ctx.turns < ctx.effective_max_turns),
+                    attempts=empty_attempts,
+                )
             eligible, retry_reason = harness.empty_response_guard.evaluate_retry_eligibility(
                 provider=prov_name,
                 model=model_str,
@@ -297,6 +316,11 @@ class TurnResponseGuards:
                 tool_calls_made=tool_calls_made,
             )
             if not slop_verdict.passed:
+                TurnResponseGuards._record_mast(
+                    "FM_3_2",
+                    f"AntiSlopQualityGate rejected: {'; '.join(slop_verdict.violations)}",
+                    prevented=True,
+                )
                 active_surface.append_event(
                     event_type="user/message",
                     message={
@@ -470,6 +494,7 @@ class TurnResponseGuards:
                         f"Mandatory submission tool '{mandatory_final}' was never called before max turns "
                         f"({ctx.effective_max_turns})."
                     )
+                    TurnResponseGuards._record_mast("FM_1_5", error_msg, prevented=False)
             if error_msg is None and ctx.turn_state.stop_gate_context.has_unverified_file_edits:
                 if termination_reason == "completed":
                     termination_reason = "unverified_file_edits"
@@ -477,6 +502,7 @@ class TurnResponseGuards:
                     f"Task reached turn/step limit ({ctx.turns}/{ctx.effective_max_turns}) with unverified file edits "
                     "pending verification."
                 )
+                TurnResponseGuards._record_mast("FM_3_2", error_msg, prevented=False)
             if (
                 error_msg is None
                 and harness.todo_state is not None
@@ -488,6 +514,7 @@ class TurnResponseGuards:
                 error_msg = (
                     f"Task reached turn/step limit ({ctx.turns}/{ctx.effective_max_turns}) with unfinished TODO items."
                 )
+                TurnResponseGuards._record_mast("FM_3_1", error_msg, prevented=False)
             if error_msg is None and (ctx.turns >= ctx.effective_max_turns or ctx.total_steps >= ctx.max_total_steps):
                 error_msg = (
                     f"Agent loop exhausted max turns/steps ({ctx.turns}/{ctx.effective_max_turns}, "

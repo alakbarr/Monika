@@ -505,11 +505,29 @@ class ToolGuardrailController:
         """Record an external or internal denial/rejection event."""
         return self.denial_breaker.record_denial()
 
+    @property
+    def max_repeated_error_signature_count(self) -> int:
+        """Maximum identical `(target, error_signature)` streak observed since last reset/recovery."""
+        return self.transient_error_budget.max_repeated_error_signature_count
+
     def record_transient_error(
         self, tool_name: str, args: Optional[Dict[str, Any]] = None
     ) -> tuple[int, Optional[str]]:
         """Record a non-security transient execution failure without tripping the security breaker."""
         return self.transient_error_budget.record_error(tool_name, args)
+
+    def record_error_signature(
+        self,
+        tool_name: str,
+        args: Optional[Dict[str, Any]],
+        error_output: Any,
+    ) -> tuple[int, Optional[str]]:
+        """Track normalized `(target, error_signature)` streaks across edit-test-fail cycles."""
+        return self.transient_error_budget.record_error_signature(tool_name, args, error_output)
+
+    def record_command_success(self, tool_name: str, args: Optional[Dict[str, Any]] = None) -> None:
+        """Clear error-signature streaks for `tool_name` + `args` when execution recovers."""
+        self.transient_error_budget.clear_target_error_signatures(tool_name, args)
 
     def record_success(self) -> None:
         """Record a successful advancing tool execution."""

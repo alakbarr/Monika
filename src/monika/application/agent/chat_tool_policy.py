@@ -255,6 +255,25 @@ class ChatToolPolicy:
         "present_deliverables",
     )
 
+    BROWSER_SESSION_TOOLS = tuple(
+        "browser_session_navigate browser_session_snapshot browser_session_click browser_session_type browser_session_close".split()
+    )
+    CODING_EXCLUSIVE_TOOLS: FrozenSet[str] = frozenset(
+        "apply_file_patch edit_file patch lsp_query compile_mql5_ea".split()
+    )
+    CUA_EXCLUSIVE_TOOLS: FrozenSet[str] = frozenset(
+        {"computer_use", "capture_terminal_screenshot", *BROWSER_SESSION_TOOLS}
+    )
+    RESEARCH_EXCLUSIVE_TOOLS: FrozenSet[str] = frozenset(
+        "search_academic search_social_sentiment web_search read_url".split()
+    )
+    TRADING_EXCLUSIVE_TOOLS: FrozenSet[str] = frozenset(
+        "get_market_quote get_verified_market_snapshot get_asset_analysis get_smc_zones "
+        "get_technical_indicators get_open_positions get_portfolio_state get_account_info "
+        "get_risk_state propose_action calculate_position_size run_strategy_backtest "
+        "get_economic_calendar get_fundamental_brief get_pnl_summary".split()
+    )
+
     MAX_ROUTED_TOOLS = 16
 
     DOMAIN_BASELINES: Dict[str, tuple[str, ...]] = {
@@ -331,7 +350,9 @@ class ChatToolPolicy:
     MISSION_START_PATTERNS = re.compile(
         r"\b(?:start\s+autonomous\s+mission|autonomous\s+mission|mulai\s+misi|jalankan\s+misi|misi\s+otonom|"
         r"jangan\s+berhenti\s+sampai|iterasi\s+riset|backtest\s+otonom|continuous\s+research|"
-        r"riset\s+(?:strategi\s+)?(?:mendalam|otonom)|audit\s+menyeluruh\s*(?:\+|dan)\s*(?:docx|excel)|"
+        r"riset\s+(?:strategi\s+)?(?:mendalam|otonom)|audit\s+menyeluruh|"
+        r"comprehensive\s+(?:audit|research|investigation|refactor)|"
+        r"(?:kerjakan|eksekusi|refactor\w*)\s+.*\b(?:otonom|menyeluruh|komprehensif|end[- ]?to[- ]?end|sampai\s+(?:tuntas|selesai\s+semua|sempurna))|"
         r"cari\s+strategi\s+terbaik)\b",
         re.IGNORECASE,
     )

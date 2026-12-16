@@ -544,13 +544,23 @@ async def execute_batch_with_post_edit(
     guard_context: Mapping[str, Any] | None = None,
     workspace_root: Path | None = None,
     timeout_s: float = DEFAULT_DIAGNOSTICS_TIMEOUT_S,
+    steering_check_fn: Callable[[], bool] | None = None,
 ) -> list[ToolCallOutcome]:
     """Capture edit baselines, execute a planned batch, and attach diff-filtered diagnostics."""
     eff_root = workspace_root
     if eff_root is None and isinstance(guard_context, Mapping) and guard_context.get("workspace_cwd"):
         eff_root = Path(str(guard_context["workspace_cwd"]))
     baselines = await capture_batch_edit_baselines(calls, workspace_root=eff_root)
-    outcomes = await scheduler.execute_batch(calls=calls, execute_fn=execute_fn)
+    batch_kwargs: dict[str, Any] = {"calls": calls, "execute_fn": execute_fn}
+    if steering_check_fn is not None:
+        try:
+            import inspect
+
+            if "steering_check_fn" in inspect.signature(scheduler.execute_batch).parameters:
+                batch_kwargs["steering_check_fn"] = steering_check_fn
+        except (TypeError, ValueError) as sig_exc:
+            logger.debug("Skipped steering_check_fn inspection on execute_batch: %s", sig_exc)
+    outcomes = await scheduler.execute_batch(**batch_kwargs)
     call_args_by_id = {c.call_id: c.arguments for c in calls}
     return await enrich_outcomes_after_execution(
         outcomes,

@@ -15,6 +15,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
+from monika.application.agent.harness._mast_runtime_hooks import record_mast_event
 from monika.application.agent.harness.turn_failure_diagnostics import TurnFailureDiagnosticBuilder
 from monika.application.plugins.engine.hooks import PluginHook, get_plugin_manager
 from monika.core.security.tool_classification import unwrap_deferred_tool_call
@@ -269,6 +270,8 @@ def check_observed_state_write(
     target_paths, parse_block = _extract_mutation_target_paths(eff_name, eff_args)
     if parse_block is not None:
         return parse_block
+    if not target_paths:
+        return None
     if obs_gate and hasattr(obs_gate, "check_write_allowed"):
         for tp in target_paths:
             allowed, err_code, err_msg = obs_gate.check_write_allowed(tp, session_id=session_id)
@@ -278,6 +281,13 @@ def check_observed_state_write(
                     allowed, err_code, err_msg = allowed_def, err_code_def, err_msg_def
             if not allowed:
                 logger.warning(f"[{stage_name}][AgentHarness] Blocked mutation on '{tp}': {err_code} - {err_msg}")
+                record_mast_event(
+                    "FM_1_2",
+                    source="ToolDispatchCoordinator",
+                    detail=f"Blocked '{tp}': {err_code}",
+                    prevented=True,
+                    metadata={"tool": eff_name},
+                )
                 return {
                     "error": f"Mechanical Invariant Rejection: {err_msg}",
                     "code": err_code or "FS_UNREAD",
@@ -341,6 +351,13 @@ def check_broker_reconciliation_lock(
     if eff_name in FINANCIAL_MUTATION_TOOLS and journal and journal.is_broker_reconciliation_required(session_id):
         logger.critical(
             f"[{stage_name}][AgentHarness] FAIL-CLOSED: Tool '{eff_name}' blocked by active broker reconciliation lock."
+        )
+        record_mast_event(
+            "FM_1_2",
+            source="ToolDispatchCoordinator",
+            detail=f"Broker lock blocked '{eff_name}'",
+            prevented=True,
+            metadata={"tool": eff_name},
         )
         return {
             "error": (
@@ -639,3 +656,90 @@ def _check_turn1_anti_laziness(
             "is_error": True,
         }
     return None
+
+
+_EXEC_TOOLS_CHECK_RC: frozenset[str] = frozenset(
+    {"terminal", "execute_code", "run_saved_script", "terminal_interactive_send"}
+)
+
+
+def _is_execution_failure(tool_name: str, content: Any, is_error: bool) -> bool:
+    if is_error:
+        return True
+    if (tool_name or "").strip().lower() not in _EXEC_TOOLS_CHECK_RC:
+        return False
+    txt = str(content or "").strip()
+    if txt.startswith("{"):
+        try:
+            parsed = json.loads(txt)
+        except ValueError, TypeError:
+            parsed = None
+        if isinstance(parsed, dict):
+            rc = parsed.get("returncode", parsed.get("exit_code"))
+            if isinstance(rc, int) and rc != 0:
+                return True
+            if str(parsed.get("status") or "").strip().lower() in ("failed", "error", "timeout"):
+                return True
+    if re.search(
+        r"(?:traceback\s*\(most\s+recent\s+call\s+last\)|(?:exit[_\s]?code|returncode)\s*[:=]\s*[1-9]\d*|assertionerror:|failed\s+\d+)",
+        txt,
+        re.IGNORECASE,
+    ):
+        return True
+    return False
+
+
+def record_doom_loop_outcome_and_pivot(
+    harness: Any,
+    tool_name: str,
+    tool_args: Any,
+    content: Any,
+    *,
+    is_error: bool,
+    error_code: Optional[str] = None,
+    active_surface: Any = None,
+    deferred_user_events: Optional[List[Dict[str, Any]]] = None,
+) -> int:
+    """Record edit-test-fail error signatures, emit `<system-reminder type="doom-loop-pivot">`, and log MAST."""
+    gc = getattr(harness, "guardrail_controller", None)
+    if gc is None:
+        return 0
+    eff_name, eff_args = unwrap_deferred_tool_call(tool_name, tool_args)
+    if _is_execution_failure(eff_name, content, is_error):
+        from monika.application.agent.harness._remediation_playbook import is_security_denial_outcome
+
+        if is_security_denial_outcome(error_code, str(content or "")):
+            return 0
+        rec_fn = getattr(gc, "record_error_signature", None)
+        if not callable(rec_fn):
+            return 0
+        res = rec_fn(eff_name, eff_args, content)
+        if isinstance(res, tuple) and len(res) == 2 and isinstance(res[0], int):
+            cnt, pivot_msg = res[0], res[1]
+            if cnt >= 3 and pivot_msg:
+                reminder_msg = {
+                    "role": "user",
+                    "content": f'<system-reminder type="doom-loop-pivot">\n{pivot_msg}\n</system-reminder>',
+                }
+                if deferred_user_events is not None:
+                    deferred_user_events.append(reminder_msg)
+                elif active_surface is not None and hasattr(active_surface, "append_event"):
+                    active_surface.append_event(
+                        event_type="user/message",
+                        message=reminder_msg,
+                        surface_op="append",
+                    )
+                record_mast_event(
+                    "FM_1_3",
+                    source="ToolGuardrailController",
+                    detail=str(pivot_msg)[:300],
+                    prevented=True,
+                    metadata={"tool": eff_name, "repeat_count": cnt},
+                )
+            return cnt
+        return 0
+    if eff_name in ("terminal", "execute_code", "run_saved_script"):
+        clear_fn = getattr(gc, "record_command_success", None)
+        if callable(clear_fn):
+            clear_fn(eff_name, eff_args)
+    return 0

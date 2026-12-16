@@ -413,6 +413,7 @@ class ChatReplSession:
 
         self.history.clear()
         self.pending_action_id = None
+        self.command_router.surface = None
         self.renderer.console.clear()
 
         if self.ws is not None and _is_ws_alive(self.ws):

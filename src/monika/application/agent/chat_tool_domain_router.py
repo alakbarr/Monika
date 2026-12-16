@@ -11,6 +11,8 @@ import logging
 import re
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
+from monika.application.agent.chat_tool_policy import ChatToolPolicy
+
 if TYPE_CHECKING:
     from monika.application.agent.chat_tool_router import ChatToolRouter
 
@@ -20,14 +22,28 @@ logger = logging.getLogger("Monika.Application.ChatToolRouter")
 class ChatToolDomainRouter:
     """Selects tools for domain-vertical intents and multi-domain fallback queries."""
 
+    _ARCH_RESEARCH_RE = re.compile(
+        r"\b(arsitektur|architecture|agentic|harness|codebase|microservices?|compaction|llm|agent|software|refactor\w*)\b",
+        re.IGNORECASE,
+    )
+    _MARKET_ENTITY_RE = re.compile(
+        r"\b(fomc|cpi|nfp|gdp|pce|fedwatch|treasury|yield|dxy|vix|forex|saham|crypto|gold|xau|eurusd|portfolio|order|entry|broker|mt5|interest\s*rate|suku\s*bunga)\b",
+        re.IGNORECASE,
+    )
+
     def __init__(self, router: ChatToolRouter) -> None:
         self._router = router
 
     def route_domain_verticals(self, q_clean: str) -> Optional[List[Dict[str, Any]]]:
         r = self._router
         q_lower = q_clean.lower()
-        if r.RESEARCH_PATTERNS.search(q_clean) and not r.POWER_TOOL_PATTERNS.search(q_clean):
-            is_market_research = bool(
+        is_arch_topic = bool(self._ARCH_RESEARCH_RE.search(q_clean)) and not bool(
+            r.SYMBOL_PATTERNS.search(q_clean)
+            or r.PORTFOLIO_PATTERNS.search(q_clean)
+            or self._MARKET_ENTITY_RE.search(q_clean)
+        )
+        if r.RESEARCH_PATTERNS.search(q_clean) and (not r.POWER_TOOL_PATTERNS.search(q_clean) or is_arch_topic):
+            is_market_research = not is_arch_topic and bool(
                 r.MACRO_PATTERNS.search(q_clean)
                 or r.SYMBOL_PATTERNS.search(q_clean)
                 or r.TRADE_KEYWORDS.search(q_clean)
@@ -35,7 +51,14 @@ class ChatToolDomainRouter:
                 or any(k in q_lower for k in ("market", "pasar", "trading", "strategy", "strategi", "mean reversion"))
             )
             if not is_market_research:
-                selected = r._get_tools_by_names(list(r.GENERAL_RESEARCH_TOOL_NAMES))
+                res_names: List[str] = list(r.GENERAL_RESEARCH_TOOL_NAMES)
+                if is_arch_topic:
+                    res_names = ["search_files", *res_names]
+                if r.POWER_TOOL_PATTERNS.search(q_clean):
+                    res_names = ["delegate_task", "todo_write", *res_names]
+                if ChatToolPolicy.MISSION_START_PATTERNS.search(q_clean) or len(q_clean) >= 240:
+                    res_names = ["start_autonomous_mission", "get_mission_status", *res_names]
+                selected = r._get_tools_by_names(res_names)
                 if selected:
                     logger.info(f"ChatToolRouter: Selected GENERAL RESEARCH intent ({len(selected)} tools)")
                     return r._finalize_selected(selected, intent_domain="research")

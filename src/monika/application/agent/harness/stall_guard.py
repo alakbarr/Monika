@@ -324,6 +324,14 @@ class StallGuard:
         self.seen_content_hashes.clear()
 
 
+def resolve_workspace_read_allowance(domain_profile: Optional[str] = None) -> int:
+    """Return domain-aware novel workspace exploration read allowance."""
+    norm = str(domain_profile or "").strip().lower()
+    if norm in ("coding", "devops", "research", "general", "subagent"):
+        return 25
+    return 8
+
+
 __all__ = [
     "COMPUTATION_EXPERIMENT_TOOLS",
     "READ_ONLY_TOOLS",
@@ -331,4 +339,5 @@ __all__ = [
     "STATE_ADVANCING_TOOLS",
     "WORKSPACE_EXPLORATION_TOOLS",
     "StallGuard",
+    "resolve_workspace_read_allowance",
 ]

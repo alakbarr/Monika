@@ -6842,7 +6842,7 @@
 - **Path**: [`src/monika/application/agent/chat_compaction.py`](src/monika/application/agent/chat_compaction.py)
 - **Classes**:
   - `class ChatMicroCompactor`: Per-turn micro-compaction for unlimited chat conversations.
-    - `__init__(max_history_tokens: int, evict_older_turns: bool)`
+    - `__init__(max_history_tokens: int, evict_older_turns: bool, domain_profile: Optional[str])`
     - `compact_history(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]` - *Compact chat history, preserving all user messages verbatim.*
     - `async check_and_compact_async(messages: List[Dict[str, Any]], context_window: int, settings: Optional[dict], ...) -> List[Dict[str, Any]]` - *Thin delegation to canonical ContextCompactionEngine via AgentRuntimeOpsPort.*
 
@@ -7598,6 +7598,8 @@
     - `record_call(tool_name: str, tool_result: Any, turn_idx: Optional[int], ...) -> None` - *Record execution of a tool and update stall counters per reasoning turn.*
     - `check_stall() -> Tuple[bool, bool, Optional[str]]` - *Evaluate current execution state for stall conditions.*
     - `reset() -> None` - *Reset stall counters upon state-advancing actions.*
+- **Top-Level Functions**:
+  - `resolve_workspace_read_allowance(domain_profile: Optional[str]) -> int`: Return domain-aware novel workspace exploration read allowance.
 
 #### `stream_relay.py` - *LLM Transport, Streaming Delta Relay, Surface Event Seeding, and Response Normalization.*
 - **Path**: [`src/monika/application/agent/harness/stream_relay.py`](src/monika/application/agent/harness/stream_relay.py)
@@ -7947,6 +7949,7 @@
   - `evaluate_guardrail_verdict(harness: Any, c_name: str, c_input: Dict[str, Any], ...) -> Optional[dict]`: Validate call against GuardrailController; returns error tool_result dict or None.
   - `invoke_tool_family_quota_check(compactor: Any, tool_name: str, scoped_calls: List[str]) -> Tuple[bool, Optional[str]]`: Invoke compactor.check_tool_family_quota safely across real engines and 2-arg test lambdas.
   - `check_submission_safety_gates(harness: Any, c_name: str, c_input: Dict[str, Any], ...) -> Optional[dict]`: Enforce Turn-1 technical inspection and verification ledger checks on submit_asset_analysis.
+  - `record_doom_loop_outcome_and_pivot(harness: Any, tool_name: str, tool_args: Any, ...) -> int`: Record edit-test-fail error signatures, emit `<system-reminder type="doom-loop-pivot">`, and log MAST.
 
 #### `unified_agent_loop.py` - *Unified Multi-Turn ReAct Agent Loop (Next-Generation) Coordinator Facade.*
 - **Path**: [`src/monika/application/agent/harness/unified_agent_loop.py`](src/monika/application/agent/harness/unified_agent_loop.py)
@@ -10098,7 +10101,12 @@
     - `reset() -> None`
   - `class TransientToolErrorBudget`: Soft per-signature retry budget preventing session lockout during legitimate debugging.
     - `__init__(max_identical_errors: int)`
+    - `max_repeated_error_signature_count() -> int`
+    - `extract_target_key(tool_name: str, args: Optional[Dict[str, Any]]) -> str` - *Canonicalize failing target (filepath, shell command, or tool name) across cycles.*
+    - `normalize_error_signature(error_output: Any) -> str` - *Normalize volatile error text (memory addresses, line offsets, timings) into a stable signature.*
     - `record_error(tool_name: str, args: Optional[Dict[str, Any]]) -> tuple[int, Optional[str]]` - *Record a non-security transient/debug tool failure and emit diagnostic guidance on repeats.*
+    - `record_error_signature(tool_name: str, args: Optional[Dict[str, Any]], error_output: Any) -> tuple[int, Optional[str]]` - *Track `(target_key, normalized_error_signature)` across edit/test cycles.*
+    - `clear_target_error_signatures(tool_name: str, args: Optional[Dict[str, Any]]) -> None` - *Reset error-signature streaks once the failing command/target succeeds.*
     - `count_for(tool_name: str, args: Optional[Dict[str, Any]]) -> int`
     - `reset() -> None`
   - `class ReadBeforeMutateGuard`: Enforces that existing files must be observed/read before being modified in the current session.
@@ -10294,7 +10302,10 @@
   - `class ToolGuardrailController`: Unified Tool Guardrail Controller.
     - `__init__(settings: Optional[Dict[str, Any]])`
     - `record_denial() -> bool` - *Record an external or internal denial/rejection event.*
+    - `max_repeated_error_signature_count() -> int` - *Maximum identical `(target, error_signature)` streak observed since last reset/recovery.*
     - `record_transient_error(tool_name: str, args: Optional[Dict[str, Any]]) -> tuple[int, Optional[str]]` - *Record a non-security transient execution failure without tripping the security breaker.*
+    - `record_error_signature(tool_name: str, args: Optional[Dict[str, Any]], error_output: Any) -> tuple[int, Optional[str]]` - *Track normalized `(target, error_signature)` streaks across edit-test-fail cycles.*
+    - `record_command_success(tool_name: str, args: Optional[Dict[str, Any]]) -> None` - *Clear error-signature streaks for `tool_name` + `args` when execution recovers.*
     - `record_success() -> None` - *Record a successful advancing tool execution.*
     - `validate_tool_call(tool_name: str, args: Dict[str, Any], context: Optional[Dict[str, Any]]) -> GuardrailVerdict` - *Validasi menyeluruh panggilan tool sebelum dieksekusi.*
     - `record_tool_call(tool_name: str, args: Dict[str, Any], result: Any) -> None` - *Catat eksekusi tool untuk memperbarui state pembacaan dan penghitungan kuota.*
