@@ -29,6 +29,7 @@ Monika/
 │       │   │   │   ├── _compaction_state_restoration.py
 │       │   │   │   ├── _grounding_anchors.py
 │       │   │   │   ├── _grounding_provenance.py
+│       │   │   │   ├── _mast_runtime_hooks.py
 │       │   │   │   ├── _remediation_playbook.py
 │       │   │   │   ├── _session_surface_wal.py
 │       │   │   │   ├── _task_completion_verifier.py
@@ -3134,6 +3135,7 @@ Monika/
 │   │   │   │   │   ├── test_durable_surface_and_compaction_phase2.py
 │   │   │   │   │   ├── test_error_classifier.py
 │   │   │   │   │   ├── test_fase0a_safety_patch_ptc_regressions.py
+│   │   │   │   │   ├── test_fase0c_compaction_loop_routing_telemetry.py
 │   │   │   │   │   ├── test_foundations_and_budgets.py
 │   │   │   │   │   ├── test_grounding_hijack_and_outbound_awareness.py
 │   │   │   │   │   ├── test_harness_and_registry_consolidation.py
@@ -4664,4 +4666,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4164
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4166

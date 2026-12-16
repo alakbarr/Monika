@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 import math
@@ -468,4 +469,87 @@ def verify_coding_or_contract_mission(
             "contract_items_total": len(criteria.contract_items),
             "contract_items_passed": len(criteria.contract_items) - len(missing_contracts),
         },
+    )
+
+
+async def verify_coding_or_contract_mission_async(
+    deliverable_paths: Sequence[str | Path],
+    criteria: MissionAcceptanceCriteria,
+    *,
+    completed_checks: Mapping[str, str] | None = None,
+    diff_summary: str = "",
+    verified_sources_count: int = 0,
+    verified_evidence: Sequence[Mapping[str, Any]] | None = None,
+) -> VerificationResult:
+    """Enforce deterministic checks, SSoT VerificationEvidenceLedger proof, and `verification_commands`."""
+    base = verify_coding_or_contract_mission(
+        deliverable_paths,
+        criteria,
+        completed_checks=completed_checks,
+        diff_summary=diff_summary,
+        verified_sources_count=verified_sources_count,
+    )
+    failed_gates = list(base.failed_gates)
+    scorecard = list(base.scorecard_lines_id)
+    metrics = dict(base.metrics_summary)
+
+    checks_map = dict(completed_checks or {})
+    claims_execution = bool(criteria.contract_items or criteria.required_checks or checks_map)
+    if verified_evidence is not None and claims_execution and not criteria.verification_commands:
+        passed_records = [
+            ev
+            for ev in verified_evidence
+            if isinstance(ev, Mapping)
+            and ev.get("status") == "passed"
+            and ev.get("category")
+            in {"test_execution", "file_mutation", "execution", "code_syntax", "browser_observation"}
+        ]
+        if not passed_records:
+            failed_gates.append("LEDGER_EVIDENCE_MISSING")
+            scorecard.append(
+                "❌ VerificationEvidenceLedger: klaim checks/kontrak ditolak karena tidak ada bukti eksekusi nyata berstatus passed."
+            )
+        metrics["ledger_passed_records"] = len(passed_records)
+
+    ws_root = str(criteria.workspace_root or "").strip()
+    if criteria.verification_commands:
+        if not ws_root or not Path(ws_root).is_dir():
+            failed_gates.append("VERIFY_CMD_NO_WORKSPACE")
+            scorecard.append(
+                "❌ Perintah Verifikasi: workspace_root tidak valid untuk menjalankan verification_commands."
+            )
+        else:
+            from monika.application.analysis.tools.terminal_process_engine import TerminalProcessEngine
+
+            ckpt = Path(ws_root) / ".monika" / "verify_processes.json"
+            engine = TerminalProcessEngine(checkpoint_path=str(ckpt))
+            cmd_pass_count = 0
+            for idx, cmd in enumerate(criteria.verification_commands, start=1):
+                clean_cmd = str(cmd or "").strip()
+                if not clean_cmd:
+                    continue
+                res = await asyncio.to_thread(
+                    engine.execute,
+                    command=clean_cmd,
+                    timeout=60,
+                    workdir=ws_root,
+                    promote_on_timeout=False,
+                )
+                rc = res.get("exit_code", res.get("returncode"))
+                ok = bool(res.get("success", False)) and (rc is None or rc == 0)
+                if ok:
+                    cmd_pass_count += 1
+                    scorecard.append(f"✅ Verify Cmd #{idx}: {clean_cmd[:80]} (exit=0)")
+                else:
+                    failed_gates.append(f"VERIFY_CMD_FAILED:{idx}")
+                    err_snip = str(res.get("error") or res.get("stderr") or res.get("output") or "")[:180]
+                    scorecard.append(f"❌ Verify Cmd #{idx} gagal (rc={rc}): {clean_cmd[:60]} -> {err_snip}")
+            metrics["verification_commands_passed"] = cmd_pass_count
+            metrics["verification_commands_total"] = len(criteria.verification_commands)
+
+    return VerificationResult(
+        passed=len(failed_gates) == 0,
+        failed_gates=failed_gates,
+        scorecard_lines_id=scorecard,
+        metrics_summary=metrics,
     )

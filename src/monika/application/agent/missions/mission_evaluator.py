@@ -15,8 +15,10 @@ from typing import Any
 from monika.application.agent.missions.mission_acceptance_verifier import (
     VerificationResult,
     verify_coding_or_contract_mission,
+    verify_coding_or_contract_mission_async,
     verify_deliverable_mission,
 )
+from monika.application.agent.missions.mission_initializer import format_head_tail
 from monika.core.config.settings import load_all_config
 from monika.core.container import get_container
 from monika.domain.ports.mission_store_port import (
@@ -106,12 +108,23 @@ def _git_diff_summary_sync(workspace_root: str) -> str:
         timeout=5.0,
         check=False,
     )
+    hunk_proc = subprocess.run(
+        ["git", "-C", str(ws), "diff", "-U3"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=5.0,
+        check=False,
+    )
     parts: list[str] = []
     if status_proc.stdout.strip():
-        parts.append("STATUS:\n" + status_proc.stdout.strip()[:1500])
+        parts.append("STATUS:\n" + format_head_tail(status_proc.stdout.strip(), max_chars=1800))
     if diff_proc.stdout.strip():
-        parts.append("DIFF:\n" + diff_proc.stdout.strip()[:2000])
-    return "\n".join(parts)[:3800]
+        parts.append("DIFF:\n" + format_head_tail(diff_proc.stdout.strip(), max_chars=2000))
+    if hunk_proc.stdout.strip():
+        parts.append("PATCH:\n" + format_head_tail(hunk_proc.stdout.strip(), max_chars=8000))
+    return format_head_tail("\n".join(parts), max_chars=12000)
 
 
 async def capture_workspace_diff_summary(workspace_root: str | None) -> str:
@@ -162,14 +175,10 @@ def _select_readonly_eval_tools() -> list[dict[str, Any]]:
     return [dict(schema) for schema in all_schemas if str(schema.get("name") or "") in allowed]
 
 
-def _run_deterministic_gate(
+def _resolve_deterministic_gate_kind(
     mission: MissionRecord,
-    *,
     deliverable_paths: Sequence[str],
-    completed_checks: Mapping[str, str],
-    diff_summary: str,
-    verified_sources_count: int,
-) -> VerificationResult | None:
+) -> str:
     criteria = mission.criteria
     if mission.archetype == MissionArchetype.DEEP_RESEARCH_DELIVERABLE and not criteria.contract_items:
         has_deliv_reqs = bool(
@@ -178,30 +187,66 @@ def _run_deterministic_gate(
             or criteria.required_sections
             or criteria.min_verified_sources > 0
         )
-        if not has_deliv_reqs:
-            return None
-        return verify_deliverable_mission(
-            deliverable_paths,
-            criteria,
-            verified_sources_count=verified_sources_count,
-        )
-
+        return "deliverable" if has_deliv_reqs else "none"
     if mission.archetype in {MissionArchetype.CODING_ENGINEERING, MissionArchetype.GENERAL_AUTONOMOUS} or (
         bool(criteria.contract_items) or bool(criteria.workspace_root) or bool(criteria.required_checks)
     ):
+        return "coding_contract"
+    if deliverable_paths or criteria.required_deliverable_extensions or criteria.required_sections:
+        return "deliverable"
+    return "none"
+
+
+def _run_deterministic_gate(
+    mission: MissionRecord,
+    *,
+    deliverable_paths: Sequence[str],
+    completed_checks: Mapping[str, str],
+    diff_summary: str,
+    verified_sources_count: int,
+) -> VerificationResult | None:
+    kind = _resolve_deterministic_gate_kind(mission, deliverable_paths)
+    if kind == "deliverable":
+        return verify_deliverable_mission(
+            deliverable_paths,
+            mission.criteria,
+            verified_sources_count=verified_sources_count,
+        )
+    if kind == "coding_contract":
         return verify_coding_or_contract_mission(
             deliverable_paths,
-            criteria,
+            mission.criteria,
             completed_checks=completed_checks,
             diff_summary=diff_summary,
             verified_sources_count=verified_sources_count,
         )
+    return None
 
-    if deliverable_paths or criteria.required_deliverable_extensions or criteria.required_sections:
+
+async def _run_deterministic_gate_async(
+    mission: MissionRecord,
+    *,
+    deliverable_paths: Sequence[str],
+    completed_checks: Mapping[str, str],
+    diff_summary: str,
+    verified_sources_count: int,
+    verified_evidence: Sequence[Mapping[str, Any]] | None = None,
+) -> VerificationResult | None:
+    kind = _resolve_deterministic_gate_kind(mission, deliverable_paths)
+    if kind == "deliverable":
         return verify_deliverable_mission(
             deliverable_paths,
-            criteria,
+            mission.criteria,
             verified_sources_count=verified_sources_count,
+        )
+    if kind == "coding_contract":
+        return await verify_coding_or_contract_mission_async(
+            deliverable_paths,
+            mission.criteria,
+            completed_checks=completed_checks,
+            diff_summary=diff_summary,
+            verified_sources_count=verified_sources_count,
+            verified_evidence=verified_evidence,
         )
     return None
 
@@ -214,13 +259,13 @@ class MissionEvaluator:
         *,
         settings: Mapping[str, Any] | None = None,
         client_resolver: EvaluatorClientResolverFn | None = None,
-        max_turns: int = 6,
+        max_turns: int = 12,
         task_role: str = "plan_architect",
         default_auto_policy: bool = False,
     ) -> None:
         self._explicit_settings = dict(settings) if settings is not None else None
         self._client_resolver = client_resolver
-        self._max_turns = max(1, min(15, int(max_turns)))
+        self._max_turns = max(1, min(25, int(max_turns)))
         self._task_role = task_role
         self._default_auto_policy = bool(default_auto_policy)
 
@@ -281,18 +326,20 @@ class MissionEvaluator:
         verified_sources_count: int = 0,
         diff_summary: str = "",
         recent_waves: Sequence[MissionWaveRecord] = (),
+        verified_evidence: Sequence[Mapping[str, Any]] | None = None,
     ) -> MissionEvaluationVerdict:
         """Execute deterministic acceptance checks + fresh read-only LLM skeptic audit."""
         eff_diff = diff_summary.strip() or await capture_workspace_diff_summary(mission.criteria.workspace_root)
         checks_map = dict(completed_checks or {})
         delivs = [str(p) for p in deliverable_paths if str(p).strip()]
 
-        det = _run_deterministic_gate(
+        det = await _run_deterministic_gate_async(
             mission,
             deliverable_paths=delivs,
             completed_checks=checks_map,
             diff_summary=eff_diff,
             verified_sources_count=verified_sources_count,
+            verified_evidence=verified_evidence,
         )
         if det is not None and not det.passed:
             brief = "; ".join(det.scorecard_lines_id) if det.scorecard_lines_id else ", ".join(det.failed_gates)
@@ -302,7 +349,7 @@ class MissionEvaluator:
                 passed_items=[],
                 failed_items=list(det.failed_gates),
                 evidence=list(det.scorecard_lines_id),
-                remediation_brief=f"Deterministic acceptance gate failed: {brief[-500:]}",
+                remediation_brief=f"Deterministic acceptance gate failed: {format_head_tail(brief, max_chars=500)}",
                 diff_summary=eff_diff,
                 deterministic_passed=False,
                 evaluator_mode="deterministic_fail",
@@ -316,7 +363,9 @@ class MissionEvaluator:
                 passed=False,
                 score=0.0,
                 failed_items=["EVALUATOR_UNAVAILABLE"],
-                remediation_brief=f"Evaluator client resolution failed (default FAIL): {str(exc)[-500:]}",
+                remediation_brief=(
+                    f"Evaluator client resolution failed (default FAIL): {format_head_tail(str(exc), max_chars=500)}"
+                ),
                 diff_summary=eff_diff,
                 deterministic_passed=(det.passed if det is not None else True),
                 evaluator_mode="default_fail",
@@ -336,16 +385,19 @@ class MissionEvaluator:
         contract_lines = [
             f"- [{item.get('id', '?')}] {item.get('description', '')}" for item in mission.criteria.contract_items
         ]
-        wave_notes = [f"- w{w.wave_number} [{w.status}]: {w.summary[-250:]}" for w in recent_waves[-3:]]
+        wave_notes = [
+            f"- w{w.wave_number} [{w.status}]: {format_head_tail(w.summary, max_chars=250)}" for w in recent_waves[-3:]
+        ]
         eval_prompt = "\n".join(
             [
                 f"GOAL: {mission.goal}",
                 f"ARCHETYPE: {mission.archetype.value}",
-                f"GENERATOR SUMMARY: {generator_summary[:3000]}",
+                f"GENERATOR SUMMARY: {format_head_tail(generator_summary, max_chars=3000)}",
                 f"DELIVERABLE PATHS: {delivs}",
                 "CONTRACT ITEMS:\n" + ("\n".join(contract_lines) if contract_lines else "(none)"),
                 "DETERMINISTIC SCORECARD:\n" + ("\n".join(det.scorecard_lines_id) if det else "(none)"),
-                "WORKSPACE DIFF:\n" + (eff_diff or "(no diff provided)"),
+                "WORKSPACE DIFF:\n"
+                + (format_head_tail(eff_diff, max_chars=12000) if eff_diff else "(no diff provided)"),
                 "RECENT WAVES:\n" + ("\n".join(wave_notes) if wave_notes else "(first wave)"),
             ]
         )
@@ -400,7 +452,7 @@ class MissionEvaluator:
                 passed=False,
                 score=0.0,
                 failed_items=["EVALUATOR_RUNTIME_ERROR"],
-                remediation_brief=f"Independent Evaluator error (default FAIL): {str(exc)[-500:]}",
+                remediation_brief=f"Independent Evaluator error (default FAIL): {format_head_tail(str(exc), max_chars=500)}",
                 diff_summary=eff_diff,
                 deterministic_passed=(det.passed if det is not None else True),
                 evaluator_mode="default_fail",
@@ -411,9 +463,10 @@ class MissionEvaluator:
             res.get("final_text", "") if isinstance(res, Mapping) else getattr(res, "final_text", "") or ""
         )
         if not res_ok:
-            err_tail = str(res.get("error") if isinstance(res, Mapping) else getattr(res, "error", "") or final_text)[
-                -500:
-            ]
+            err_tail = format_head_tail(
+                str(res.get("error") if isinstance(res, Mapping) else getattr(res, "error", "") or final_text),
+                max_chars=500,
+            )
             return MissionEvaluationVerdict(
                 passed=False,
                 score=0.0,
@@ -430,7 +483,9 @@ class MissionEvaluator:
                 passed=False,
                 score=0.0,
                 failed_items=["EVALUATOR_UNPARSEABLE_VERDICT"],
-                remediation_brief=f"Evaluator omitted strict JSON verdict (default FAIL): {final_text[-500:]}",
+                remediation_brief=(
+                    f"Evaluator omitted strict JSON verdict (default FAIL): {format_head_tail(final_text, max_chars=500)}"
+                ),
                 diff_summary=eff_diff,
                 deterministic_passed=(det.passed if det is not None else True),
                 evaluator_mode="default_fail",
@@ -449,14 +504,17 @@ class MissionEvaluator:
         remediation = str(parsed.get("remediation_brief") or "").strip()
         explicit_pass = parsed.get("passed") is True and len(failed_items) == 0
         if not explicit_pass and not remediation:
-            remediation = f"Rejected by Independent Evaluator: {', '.join(failed_items) or final_text[-350:]}"
+            remediation = (
+                f"Rejected by Independent Evaluator: "
+                f"{', '.join(failed_items) or format_head_tail(final_text, max_chars=350)}"
+            )
         return MissionEvaluationVerdict(
             passed=explicit_pass,
             score=score_val,
             passed_items=passed_items,
             failed_items=failed_items if not explicit_pass else [],
             evidence=evidence,
-            remediation_brief=remediation[-500:] if remediation else "",
+            remediation_brief=format_head_tail(remediation, max_chars=500) if remediation else "",
             diff_summary=eff_diff,
             deterministic_passed=(det.passed if det is not None else True),
             evaluator_mode="dual_gate",

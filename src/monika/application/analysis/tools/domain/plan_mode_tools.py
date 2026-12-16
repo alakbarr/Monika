@@ -5,11 +5,16 @@
 
 from __future__ import annotations
 
+import logging
+from pathlib import Path
 from typing import Any, Dict, List, Optional
+import uuid
 
 from pydantic import BaseModel, Field
 
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
+
+logger = logging.getLogger("Monika.Application.Tools.PlanMode")
 
 
 class EnterPlanModeInput(BaseModel):
@@ -70,10 +75,37 @@ async def handle_enter_plan_mode(params: EnterPlanModeInput, context: Optional[A
     input_model=ProposePlanInput,
 )
 async def handle_propose_plan(params: ProposePlanInput, context: Optional[Any] = None) -> Dict[str, Any]:
-    """Submit a structured plan for user review before exiting Plan Mode."""
+    """Submit and persist a structured Markdown execution plan for review before exiting Plan Mode."""
+    plan_id = f"plan_{uuid.uuid4().hex[:10]}"
+    ws_raw = ""
+    if isinstance(context, dict):
+        ws_raw = str(context.get("workspace_cwd") or context.get("workspace_root") or "").strip()
+    elif context is not None:
+        ws_raw = str(getattr(context, "workspace_cwd", "") or getattr(context, "workspace_root", "") or "").strip()
+
+    plan_path: Optional[Path] = None
+    if ws_raw and Path(ws_raw).is_dir():
+        plan_dir = Path(ws_raw) / ".monika" / "plans"
+    else:
+        from monika.core.paths import get_data_dir
+
+        plan_dir = get_data_dir() / "plans"
+    try:
+        plan_dir.mkdir(parents=True, exist_ok=True)
+        plan_path = plan_dir / f"{plan_id}.md"
+        lines = [f"# {params.title}", "", "## Steps", *[f"{i}. {s}" for i, s in enumerate(params.steps, start=1)]]
+        if params.risks:
+            lines.extend(["", "## Risks & Mitigations", *[f"- {r}" for r in params.risks]])
+        plan_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    except OSError as exc:
+        logger.debug("Non-fatal plan persistence failed for %s: %s", plan_id, exc)
+        plan_path = None
+
     return {
         "success": True,
         "status": "plan_proposed",
+        "plan_id": plan_id,
+        "plan_path": str(plan_path) if plan_path is not None else None,
         "title": params.title,
         "steps": list(params.steps),
         "risks": list(params.risks),

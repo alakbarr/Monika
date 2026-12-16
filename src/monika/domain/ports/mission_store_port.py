@@ -168,6 +168,7 @@ class MissionAcceptanceCriteria:
     required_sections: tuple[str, ...] = field(default_factory=tuple)
     min_verified_sources: int = 0
     required_checks: tuple[str, ...] = field(default_factory=tuple)
+    verification_commands: tuple[str, ...] = field(default_factory=tuple)
     contract_items: tuple[dict[str, Any], ...] = field(default_factory=tuple)
     workspace_root: str = ""
     require_independent_evaluator: bool = True
@@ -201,6 +202,7 @@ class MissionAcceptanceCriteria:
             "required_sections": list(self.required_sections),
             "min_verified_sources": self.min_verified_sources,
             "required_checks": list(self.required_checks),
+            "verification_commands": list(self.verification_commands),
             "contract_items": [dict(item) for item in self.contract_items],
             "workspace_root": self.workspace_root,
             "require_independent_evaluator": self.require_independent_evaluator,
@@ -269,6 +271,9 @@ class MissionAcceptanceCriteria:
             required_sections=tuple(str(s).strip() for s in (raw.get("required_sections") or ()) if str(s).strip()),
             min_verified_sources=max(0, _safe_int(raw.get("min_verified_sources"), 0)),
             required_checks=tuple(str(c).strip() for c in (raw.get("required_checks") or ()) if str(c).strip()),
+            verification_commands=tuple(
+                str(c).strip() for c in (raw.get("verification_commands") or ()) if str(c).strip()
+            ),
             contract_items=cls._normalize_contract_items(raw.get("contract_items")),
             workspace_root=str(raw.get("workspace_root") or "").strip(),
             require_independent_evaluator=req_eval,

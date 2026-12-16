@@ -642,7 +642,7 @@ class PromptBuilderComponent(_ChatAgentBase):
                 model_name=model_name,
                 provider_name=provider_name,
                 include_skills_index=True,
-                include_workspace_instructions=(normalized_domain in ("coding", "devops", "general")),
+                include_workspace_instructions=(normalized_domain in ("coding", "devops", "general", "research")),
             )
             return (
                 _CompiledPromptPair(

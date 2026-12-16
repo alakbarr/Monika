@@ -6,9 +6,19 @@ import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import inspect
 import logging
 import time
 from typing import TYPE_CHECKING, Any
+
+from monika.application.agent.missions.mission_initializer import (
+    compute_workspace_content_digest,
+    count_feature_list_status,
+    format_head_tail,
+    initialize_mission_artifacts,
+    read_mission_progress_snapshot,
+    update_mission_artifacts,
+)
 
 from monika.domain.ports.mission_store_port import (
     ExperimentTrialRecord,
@@ -61,6 +71,8 @@ class WaveExecutionOutcome:
     verified_sources_count: int = 0
     completed_checks: dict[str, str] = field(default_factory=dict)
     snapshot_id: str | None = None
+    verified_evidence: tuple[dict[str, Any], ...] | None = None
+    timed_out: bool = False
 
 
 class MissionCapabilityPack:
@@ -78,6 +90,9 @@ class MissionCapabilityPack:
             "get_technical_indicators",
             "search_system_docs",
             "inspect_monika_runtime",
+            "tool_search",
+            "describe_tool",
+            "invoke_deferred_tool",
             "skills_list",
             "skill_view",
         ),
@@ -92,6 +107,9 @@ class MissionCapabilityPack:
             "get_technical_indicators",
             "inspect_monika_runtime",
             "search_system_docs",
+            "tool_search",
+            "describe_tool",
+            "invoke_deferred_tool",
         ),
         MissionArchetype.DEEP_RESEARCH_DELIVERABLE: (
             "web_search",
@@ -103,6 +121,9 @@ class MissionCapabilityPack:
             "execute_code",
             "delegate_task",
             "todo_write",
+            "tool_search",
+            "describe_tool",
+            "invoke_deferred_tool",
             "session_search",
             "evaluate_custom_indicator",
             "manage_custom_indicator",
@@ -131,8 +152,15 @@ class MissionCapabilityPack:
             "session_search",
             "skills_list",
             "skill_view",
+            "skill_manage",
             "search_system_docs",
             "inspect_monika_runtime",
+            "clarify_with_user",
+            "browser_session_navigate",
+            "browser_session_snapshot",
+            "propose_plan",
+            "create_board_task",
+            "memory",
         ),
         MissionArchetype.GENERAL_AUTONOMOUS: (
             "read_file",
@@ -153,8 +181,15 @@ class MissionCapabilityPack:
             "session_search",
             "skills_list",
             "skill_view",
+            "skill_manage",
             "search_system_docs",
             "inspect_monika_runtime",
+            "clarify_with_user",
+            "browser_session_navigate",
+            "browser_session_snapshot",
+            "propose_plan",
+            "create_board_task",
+            "memory",
         ),
     }
 
@@ -223,6 +258,9 @@ def build_hydrated_wave_context(
     ]
     if mission.criteria.workspace_root:
         parts.append(f"WORKSPACE_ROOT: {mission.criteria.workspace_root}")
+        ws_state = read_mission_progress_snapshot(mission.criteria.workspace_root, max_chars=2400)
+        if ws_state:
+            parts.append(ws_state)
 
     if is_trading:
         parts.append(
@@ -242,12 +280,15 @@ def build_hydrated_wave_context(
         parts.append("DELIVERABLES:\n" + "\n".join(f"- {p}" for p in mission.deliverable_paths[:15]))
 
     if recent_waves:
-        wave_lines = [f"- Wave {w.wave_number} [{w.status}]: {w.summary[-500:]}" for w in recent_waves[-4:]]
-        parts.append("RECENT WAVES (tail 500 chars):\n" + "\n".join(wave_lines))
+        wave_lines = [
+            f"- Wave {w.wave_number} [{w.status}]: {format_head_tail(w.summary, max_chars=3000)}"
+            for w in recent_waves[-4:]
+        ]
+        parts.append("RECENT WAVES (head+tail bounded):\n" + "\n".join(wave_lines))
 
     remediation = (evaluation_feedback or "").strip() or str((latest_eval or {}).get("remediation_brief") or "").strip()
     if remediation:
-        parts.append(f"EVALUATOR REMEDIATION BRIEF:\n{remediation[-500:]}")
+        parts.append(f"EVALUATOR REMEDIATION BRIEF:\n{format_head_tail(remediation, max_chars=3000)}")
 
     if steering_events:
         steer_lines = [f"- ({ev.actor}) {ev.instruction}" for ev in steering_events]
@@ -401,6 +442,10 @@ class MissionRunner:
         consecutive_eval_rejections = 0
         last_passed_contracts = 0
         last_eval_feedback: str | None = None
+        if mission.current_wave == 0 and mission.criteria.workspace_root:
+            initialize_mission_artifacts(mission)
+        prev_passed_features, _ = count_feature_list_status(mission.criteria.workspace_root)
+        prev_ws_digest = compute_workspace_content_digest(mission.criteria.workspace_root)
 
         try:
             while True:
@@ -473,11 +518,12 @@ class MissionRunner:
                     outcome = WaveExecutionOutcome(
                         summary=f"Gelombang {next_wave} melewati batas waktu.",
                         transient_network_error=True,
-                        failed=True,
+                        timed_out=True,
+                        failed=False,
                     )
                 except Exception as exc:
                     outcome = WaveExecutionOutcome(
-                        summary=f"Gelombang {next_wave} gagal: {str(exc)[-500:]}",
+                        summary=f"Gelombang {next_wave} gagal: {format_head_tail(str(exc), max_chars=1500)}",
                         failed=True,
                     )
 
@@ -486,17 +532,30 @@ class MissionRunner:
 
                 elapsed_s = time.monotonic() - wave_t0
                 eff_snap_id = outcome.snapshot_id or snap_id
+                is_timeout = wave_timed_out or outcome.timed_out
+                cur_ws_digest = compute_workspace_content_digest(mission.criteria.workspace_root)
+                ws_changed = bool(cur_ws_digest and prev_ws_digest and cur_ws_digest != prev_ws_digest)
 
-                if wave_timed_out or outcome.failed:
-                    await self._rollback_if_needed(mission, eff_snap_id)
-                    if wave_timed_out or outcome.transient_network_error:
+                if is_timeout or outcome.failed:
+                    # Preserve partial workspace edits on wave timeouts (non-destructive checkpoint & resume A16)
+                    if outcome.failed and not is_timeout:
+                        await self._rollback_if_needed(mission, eff_snap_id)
+                    if is_timeout or outcome.transient_network_error:
                         consecutive_failures += 1
                         circuit_tripped = consecutive_failures >= self._max_consecutive_wave_failures
                     else:
                         consecutive_failures += 1
                         circuit_tripped = True
+                    update_mission_artifacts(
+                        mission.criteria.workspace_root,
+                        mission_id,
+                        wave_number=next_wave,
+                        status="TIMED_OUT" if is_timeout else "FAILED",
+                        summary=outcome.summary,
+                        verified_evidence=outcome.verified_evidence,
+                    )
                     _record_mission_mast(
-                        "FM_1_5" if wave_timed_out else "FM_3_2",
+                        "FM_1_5" if is_timeout else "FM_3_2",
                         outcome.summary,
                         prevented=not circuit_tripped,
                         mission_id=mission_id,
@@ -507,7 +566,7 @@ class MissionRunner:
                         MissionWaveRecord(
                             mission_id=mission_id,
                             wave_number=next_wave,
-                            status="TIMED_OUT" if wave_timed_out else "FAILED",
+                            status="TIMED_OUT" if is_timeout else "FAILED",
                             summary=outcome.summary,
                             best_score_after=mission.best_score,
                             trials_added=outcome.trials_added,
@@ -519,10 +578,12 @@ class MissionRunner:
                         )
                     )
                     if not circuit_tripped:
+                        no_imp_delta = 0 if (is_timeout and ws_changed) else mission.no_improvement_waves + 1
+                        prev_ws_digest = cur_ws_digest
                         await self._store.update_mission_state(
                             mission_id,
                             current_wave=next_wave,
-                            no_improvement_waves=mission.no_improvement_waves + 1,
+                            no_improvement_waves=no_imp_delta,
                             paid_cost_usd_delta=outcome.paid_cost_usd,
                             free_tier_tokens_delta=outcome.free_tier_tokens,
                             summary_text=f"{outcome.summary}; lanjut ke gelombang berikutnya.",
@@ -537,7 +598,7 @@ class MissionRunner:
                         paid_cost_usd_delta=outcome.paid_cost_usd,
                         free_tier_tokens_delta=outcome.free_tier_tokens,
                         summary_text=outcome.summary,
-                        last_error=outcome.summary[-500:],
+                        last_error=format_head_tail(outcome.summary, max_chars=1500),
                     )
                     final_rec = failed_rec if failed_rec is not None else mission
                     await self._notify(final_rec, "failed", outcome.summary, outcome.deliverable_paths)
@@ -561,15 +622,20 @@ class MissionRunner:
                         except Exception as diff_err:
                             logger.debug("Snapshot diff failed for %s: %s", mission_id, diff_err)
 
-                    verdict = await self._evaluator.evaluate_mission(
-                        mission,
-                        generator_summary=outcome.summary,
-                        deliverable_paths=outcome.deliverable_paths,
-                        completed_checks=outcome.completed_checks,
-                        verified_sources_count=outcome.verified_sources_count,
-                        diff_summary=diff_summary,
-                        recent_waves=recent_waves,
-                    )
+                    eval_kw: dict[str, Any] = {
+                        "generator_summary": outcome.summary,
+                        "deliverable_paths": outcome.deliverable_paths,
+                        "completed_checks": outcome.completed_checks,
+                        "verified_sources_count": outcome.verified_sources_count,
+                        "diff_summary": diff_summary,
+                        "recent_waves": recent_waves,
+                    }
+                    try:
+                        if "verified_evidence" in inspect.signature(self._evaluator.evaluate_mission).parameters:
+                            eval_kw["verified_evidence"] = outcome.verified_evidence
+                    except (TypeError, ValueError) as sig_err:
+                        logger.debug("Evaluator signature inspection skipped: %s", sig_err)
+                    verdict = await self._evaluator.evaluate_mission(mission, **eval_kw)
                     eval_dict = verdict.to_dict()
                     if len(verdict.passed_items) > last_passed_contracts:
                         last_passed_contracts = len(verdict.passed_items)
@@ -591,15 +657,41 @@ class MissionRunner:
                             wave=next_wave,
                         )
 
+                cur_passed_features, _ = update_mission_artifacts(
+                    mission.criteria.workspace_root,
+                    mission_id,
+                    wave_number=next_wave,
+                    status="EVAL_REJECTED" if (outcome.completed and not effective_completed) else "COMPLETED",
+                    summary=effective_summary,
+                    passed_items=eval_dict.get("passed_items") or (),
+                    failed_items=eval_dict.get("failed_items") or (),
+                    verified_evidence=outcome.verified_evidence,
+                )
                 is_trading = mission.archetype in _TRADING_ARCHETYPES
                 if is_trading:
                     improved = outcome.best_score > mission.best_score
                 else:
                     new_delivs = set(outcome.deliverable_paths) - set(mission.deliverable_paths)
-                    has_checks = any(str(v).strip() for v in outcome.completed_checks.values())
-                    improved = (
-                        outcome.best_score > mission.best_score or eval_score_delta or bool(new_delivs) or has_checks
+                    feature_delta = cur_passed_features > prev_passed_features
+                    has_ledger_pass = any(
+                        isinstance(ev, dict) and ev.get("status") == "passed"
+                        for ev in (outcome.verified_evidence or ())
                     )
+                    has_checks = (
+                        any(str(v).strip() for v in outcome.completed_checks.values())
+                        if outcome.verified_evidence is None
+                        else has_ledger_pass
+                    )
+                    improved = (
+                        outcome.best_score > mission.best_score
+                        or eval_score_delta
+                        or feature_delta
+                        or ws_changed
+                        or bool(new_delivs)
+                        or has_checks
+                    )
+                prev_passed_features = cur_passed_features
+                prev_ws_digest = cur_ws_digest
 
                 new_best = max(mission.best_score, outcome.best_score)
                 new_no_imp = 0 if improved else mission.no_improvement_waves + 1

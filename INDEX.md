@@ -7225,6 +7225,14 @@
   - `extract_claimed_prices(reply_text: str) -> List[Tuple[float, bool]]`: Extract candidate price claims `(value, is_target_level)` while filtering non-price metrics.
   - `audit_grounding_and_coverage() -> GroundingVerdict`: Audit an interactive or cron reply for symbol coverage, zero-tool fabrication, and price provenance.
 
+#### `_mast_runtime_hooks.py` - *Lightweight runtime MAST telemetry, mid-batch steering, and snapshot hooks for AgentHarness.*
+- **Path**: [`src/monika/application/agent/harness/_mast_runtime_hooks.py`](src/monika/application/agent/harness/_mast_runtime_hooks.py)
+- **Top-Level Functions**:
+  - `record_mast_event(mode_name: str, source: str, detail: str) -> None`: Safely record a runtime MAST telemetry failure/prevention event without interrupting execution.
+  - `has_pending_steering(harness: Any, steering_queue: Any) -> bool`: Return True when harness or external steering queue holds unread mid-batch steering messages.
+  - `async maybe_capture_interactive_workspace_snapshot(tool_name: str, tool_args: Dict[str, Any], merged_guard_ctx: Optional[Dict[str, Any]], ...) -> Optional[str]`: Non-fatally capture a shadow WorkspaceSnapshot before the first interactive file mutation of a turn.
+  - `async emit_turn_pre_execute_event(ctx: Any, tool_calls: list[dict[str, Any]]) -> None`: Emit non-fatal agent.turn.pre_execute event before dispatching a tool batch.
+
 #### `_remediation_playbook.py` - *10-Class Deterministic Remediation Playbook Matrix & FailoverReason diagnostics bridge.*
 - **Path**: [`src/monika/application/agent/harness/_remediation_playbook.py`](src/monika/application/agent/harness/_remediation_playbook.py)
 - **Classes**:
@@ -7995,6 +8003,7 @@
     - `has_passed_evidence(symbol: Optional[str]) -> bool` - *Check if passing verification evidence exists (optionally for a specific symbol).*
     - `verify_proposal_integrity(symbol: Optional[str], entry_price: Optional[float], stop_loss: Optional[float], ...) -> tuple[bool, str]` - *Verifies that trade proposal parameters match verified risk calculation evidence.*
     - `get_passed_records(symbol: Optional[str]) -> List[VerificationRecord]` - *Return list of passed records for a symbol.*
+    - `export_general_records() -> List[Dict[str, Any]]` - *Serialize recorded generalized execution/mutation/test evidence for external mission verifiers.*
 - **Top-Level Functions**:
   - `compute_evidence_hash(symbol: str, entry: float, stop_loss: float, ...) -> str`: Produces canonical SHA-256 fingerprint for verified trading parameters.
 
@@ -8020,6 +8029,7 @@
   - `verify_deliverable_mission(deliverable_paths: Sequence[str | Path], criteria: MissionAcceptanceCriteria) -> VerificationResult`: Verify deep-research deliverables for existence, extensions, placeholders, sections, and sources.
   - `verify_general_checklist_mission(completed_checks: Mapping[str, str], criteria: MissionAcceptanceCriteria) -> VerificationResult`: Verify that every required checklist item has non-empty evidence.
   - `verify_coding_or_contract_mission(deliverable_paths: Sequence[str | Path], criteria: MissionAcceptanceCriteria) -> VerificationResult`: Deterministic acceptance verifier for coding/engineering and structured contract missions.
+  - `async verify_coding_or_contract_mission_async(deliverable_paths: Sequence[str | Path], criteria: MissionAcceptanceCriteria) -> VerificationResult`: Enforce deterministic checks, SSoT VerificationEvidenceLedger proof, and `verification_commands`.
 
 #### `mission_evaluator.py` - *Independent Skeptic Evaluator (Planner -> Generator -> Skeptic Evaluator Dual Gate).*
 - **Path**: [`src/monika/application/agent/missions/mission_evaluator.py`](src/monika/application/agent/missions/mission_evaluator.py)
@@ -10691,7 +10701,7 @@
   - `class ExitPlanModeInput(BaseModel)`: Input schema for exiting plan mode after plan approval.
 - **Top-Level Functions**:
   - `async handle_enter_plan_mode(params: EnterPlanModeInput, context: Optional[Any]) -> Dict[str, Any]`: Activate read-only Plan Mode so mutating tools are blocked until plan approval.
-  - `async handle_propose_plan(params: ProposePlanInput, context: Optional[Any]) -> Dict[str, Any]`: Submit a structured plan for user review before exiting Plan Mode.
+  - `async handle_propose_plan(params: ProposePlanInput, context: Optional[Any]) -> Dict[str, Any]`: Submit and persist a structured Markdown execution plan for review before exiting Plan Mode.
   - `async handle_exit_plan_mode(params: ExitPlanModeInput, context: Optional[Any]) -> Dict[str, Any]`: Exit Plan Mode when approved by operator HITL, restoring full tool execution.
 
 #### `position_handlers.py` - *Position, portfolio, and risk inspection tool handlers.*

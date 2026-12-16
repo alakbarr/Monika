@@ -346,7 +346,8 @@ class LlmMissionWaveExecutor:
 
                 ws_instr, _ = build_instruction_reminder(cwd=Path(ws_root) if ws_root else None)
                 if ws_instr:
-                    sys_prompt = f"{sys_prompt}\n\n{ws_instr}"
+                    # Place static workspace instructions (AGENTS.md) at the prefix head for KV-cache hits (P26B)
+                    sys_prompt = f"{ws_instr}\n\n{sys_prompt}"
             except Exception as instr_err:
                 logger.debug("Workspace instructions load skipped in mission wave: %s", instr_err)
 
@@ -394,6 +395,28 @@ class LlmMissionWaveExecutor:
             )
         except asyncio.CancelledError:
             raise
+        except TimeoutError as exc:
+            tail = _format_error_tail(exc)
+            partial_ev = (
+                tuple(loop.verification_ledger.export_general_records())
+                if getattr(loop, "verification_ledger", None) is not None
+                else ()
+            )
+            msg = (
+                f"Eksekusi gelombang timeout (checkpoint non-destruktif; {len(partial_ev)} bukti tercatat): {tail}"
+                if tail
+                else (
+                    f"Gelombang {mission.current_wave + 1} mencapai batas waktu "
+                    f"(checkpoint non-destruktif; {len(partial_ev)} bukti tercatat)."
+                )
+            )
+            return WaveExecutionOutcome(
+                summary=msg,
+                verified_evidence=partial_ev,
+                transient_network_error=True,
+                timed_out=True,
+                failed=True,
+            )
         except Exception as exc:
             tail = _format_error_tail(exc)
             if _is_rate_limit_error(exc):
@@ -406,6 +429,12 @@ class LlmMissionWaveExecutor:
                 transient_network_error=_is_transient_network_error(exc),
                 failed=True,
             )
+
+        ledger_ev = (
+            tuple(loop.verification_ledger.export_general_records())
+            if getattr(loop, "verification_ledger", None) is not None
+            else ()
+        )
 
         res_get = (
             (lambda k, d=None: res.get(k, d)) if isinstance(res, Mapping) else (lambda k, d=None: getattr(res, k, d))
@@ -447,6 +476,7 @@ class LlmMissionWaveExecutor:
                 paid_cost_usd=paid_cost,
                 free_tier_tokens=free_tokens,
                 completed=False,
+                verified_evidence=ledger_ev,
             )
         else:
             raw_profile = envelope.get("winning_profile_id")
@@ -480,6 +510,7 @@ class LlmMissionWaveExecutor:
                 approval_record=approval_rec,
                 verified_sources_count=_safe_nonneg_int(envelope.get("verified_sources_count"), 0),
                 completed_checks=checks_map,
+                verified_evidence=ledger_ev,
             )
 
         audit_res = await audit_mission_wave_with_decision_model(
@@ -511,6 +542,7 @@ class LlmMissionWaveExecutor:
                 verified_sources_count=raw_outcome.verified_sources_count,
                 completed_checks=raw_outcome.completed_checks,
                 snapshot_id=raw_outcome.snapshot_id,
+                verified_evidence=raw_outcome.verified_evidence,
             )
         return raw_outcome
 

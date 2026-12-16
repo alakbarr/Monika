@@ -6,11 +6,14 @@ multi-turn reasoning cycle.
 """
 
 import hashlib
+import json
 import logging
 import math
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set
+
+from monika.core.security.tool_classification import unwrap_deferred_tool_call
 
 logger = logging.getLogger("TradingAgent.Harness.VerificationEvidence")
 
@@ -106,13 +109,14 @@ class VerificationEvidenceLedger:
     }
 
     GENERAL_VERIFICATION_TOOLS: Set[str] = {
-        "run_test",
-        "run_command",
-        "git_status",
-        "read_file",
-        "inspect_code",
+        "terminal",
+        "apply_file_patch",
         "write_file",
-        "edit_file",
+        "read_file",
+        "execute_code",
+        "run_saved_script",
+        "search_files",
+        "browser_session_snapshot",
         "calculate_position_size",
         "validate_risk_limits",
         "check_risk_gate",
@@ -135,6 +139,10 @@ class VerificationEvidenceLedger:
 
     def record_tool_execution(self, tool_name: str, tool_input: dict, result: dict) -> Optional[VerificationRecord]:
         """Record evidence from a tool execution if it is a verification tool."""
+        eff_name, eff_input = unwrap_deferred_tool_call(tool_name, tool_input if isinstance(tool_input, dict) else {})
+        tool_name = eff_name
+        if isinstance(eff_input, dict) and eff_input:
+            tool_input = eff_input
         # Preserve explicit risk/sizing records AND record advisory grounding cleanly for chat responses
         if tool_name in self.CHAT_ADVISORY_EVIDENCE_TOOLS and isinstance(result, dict):
             target_sym = str(
@@ -151,30 +159,56 @@ class VerificationEvidenceLedger:
 
         # 1. Generalized evidence recording for broad auditability
         if tool_name in self.GENERAL_VERIFICATION_TOOLS:
-            category = "financial_risk" if tool_name in self.VERIFICATION_TOOLS else "execution"
+            if tool_name in self.VERIFICATION_TOOLS:
+                category = "financial_risk"
+            elif tool_name in ("write_file", "apply_file_patch"):
+                category = "file_mutation"
+            elif tool_name in ("terminal", "execute_code", "run_saved_script"):
+                category = "test_execution"
+            elif tool_name == "browser_session_snapshot":
+                category = "browser_observation"
+            else:
+                category = "execution"
             target_val = ""
+            cmd_val = ""
             if isinstance(tool_input, dict):
+                cmd_val = str(tool_input.get("command") or tool_input.get("cmd") or "").strip()
                 target_val = str(
                     tool_input.get("symbol")
                     or tool_input.get("path")
+                    or tool_input.get("filepath")
                     or tool_input.get("target")
-                    or tool_input.get("command")
-                    or ""
+                    or tool_input.get("url")
+                    or cmd_val
+                    or tool_name
                 )
             status_val = "passed"
             if isinstance(result, dict):
-                if result.get("status") in ("failed", "rejected", "error"):
+                rc = result.get("exit_code", result.get("returncode"))
+                if result.get("status") in ("failed", "rejected", "error", "timeout"):
+                    status_val = "failed"
+                elif isinstance(rc, int) and not isinstance(rc, bool) and rc != 0:
                     status_val = "failed"
                 elif result.get("approved") is False or result.get("success") is False:
                     status_val = "failed"
                 elif "error" in result and not result.get("success", True):
                     status_val = "failed"
 
+            raw_serialized = (
+                json.dumps(result, sort_keys=True, default=str) if isinstance(result, dict) else str(result)
+            )
+            out_digest = hashlib.sha256(raw_serialized.encode("utf-8", errors="replace")).hexdigest()[:16]
+            details_map: Dict[str, Any] = dict(result) if isinstance(result, dict) else {"raw": raw_serialized[:400]}
+            details_map.setdefault("tool", tool_name)
+            if cmd_val:
+                details_map.setdefault("command", cmd_val[:300])
+            details_map["output_digest"] = out_digest
+
             self.record_general_evidence(
                 category=category,
                 target=target_val,
                 status=status_val,
-                details=result if isinstance(result, dict) else {"raw": str(result)},
+                details=details_map,
             )
 
         # 2. Financial verification path
@@ -415,3 +449,20 @@ class VerificationEvidenceLedger:
         """Return list of passed records for a symbol."""
         clean_sym = str(symbol).upper() if symbol else None
         return [r for r in self.records if r.status == "passed" and (clean_sym is None or r.symbol == clean_sym)]
+
+    def export_general_records(self) -> List[Dict[str, Any]]:
+        """Serialize recorded generalized execution/mutation/test evidence for external mission verifiers."""
+        exported: List[Dict[str, Any]] = []
+        for rec in self.general_records:
+            exported.append(
+                {
+                    "category": rec.category,
+                    "target": rec.target,
+                    "status": rec.status,
+                    "evidence_hash": rec.evidence_hash,
+                    "command": str(rec.details.get("command") or ""),
+                    "output_digest": str(rec.details.get("output_digest") or ""),
+                    "tool": str(rec.details.get("tool") or ""),
+                }
+            )
+        return exported
