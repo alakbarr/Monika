@@ -17,6 +17,9 @@ from __future__ import annotations
 
 import json
 import logging
+from pathlib import Path
+import re
+import tempfile
 from typing import Any, Optional
 
 from pydantic import BaseModel, Field
@@ -34,7 +37,17 @@ def get_playwright_browser_controller() -> Any:
 
 class BrowserSessionNavigateInput(BaseModel):
     session_id: str = Field(..., description="Unique identifier of the persistent browser session.")
-    url: str = Field(..., description="Public HTTP or HTTPS web URL to load.")
+    url: str = Field(
+        ..., description="Public HTTP or HTTPS web URL (or scoped localhost URL when dev_server_port is given)."
+    )
+    dev_server_port: Optional[int] = Field(
+        default=None,
+        description="Optional scoped localhost dev-server port (>=1024, outside Monika/Postgres/MT5 denylist).",
+    )
+    capture_screenshot: bool = Field(
+        default=False,
+        description="Capture a visual PNG screenshot after navigating to inspect layout or UI regressions.",
+    )
 
 
 class BrowserSessionClickInput(BaseModel):
@@ -72,8 +85,22 @@ async def handle_browser_session_navigate(
 ) -> str:
     """Navigate to a public HTTP(S) web page and return a token-compressed semantic DOM snapshot."""
     controller = get_playwright_browser_controller()
+    if params.dev_server_port is not None:
+        try:
+            controller.allow_dev_server_port(params.dev_server_port)
+        except ValueError as port_err:
+            return json.dumps(
+                {"status": "blocked", "session_id": params.session_id, "error": str(port_err)},
+                indent=2,
+            )
     try:
         snapshot = await controller.navigate(params.session_id, params.url)
+        if params.capture_screenshot:
+            safe_sid = re.sub(r"[^A-Za-z0-9_.-]+", "_", params.session_id)[:40] or "session"
+            shot_file = str(Path(tempfile.gettempdir()) / f"monika_qa_{safe_sid}.png")
+            resolved_shot = await controller.screenshot(params.session_id, shot_file)
+            if getattr(snapshot, "screenshot_path", None) is None:
+                snapshot.screenshot_path = resolved_shot
     except Exception as sec_err:
         if not resolve_port("tool_runtime_port", ToolRuntimePort).is_browser_session_error(sec_err):
             raise

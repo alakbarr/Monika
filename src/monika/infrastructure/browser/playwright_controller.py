@@ -14,11 +14,20 @@ from pathlib import Path
 import psutil
 import re
 import time
-from typing import Any, Dict, List, Literal, Optional, Union
+from typing import Any, Dict, Iterable, List, Literal, Optional, Set, Union
 from urllib.parse import urlparse
 
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 from monika.core.security.ssrf_guard import SSRFViolationError, async_validate_request_url, quiet_dns_warnings
+from monika.infrastructure.browser._browser_telemetry import (
+    ARIA_DISCOVERY_JS as _ARIA_DISCOVERY_JS,
+    SessionTelemetryBuffer,
+    TELEMETRY_HOST_SUFFIXES,
+    attach_page_telemetry_listeners,
+    is_route_request_allowed,
+    validate_browser_navigation_url,
+    validate_scoped_dev_port,
+)
 from monika.infrastructure.browser.ssrf_proxy import SSRFEnforcingProxy
 from monika.infrastructure.browser.stealth_helpers import (
     STEALTH_INIT_SCRIPT,
@@ -44,82 +53,7 @@ DEFAULT_BROWSER_TIER_MODE: Literal["auto", "chrome", "chromium"] = "auto"
 _RAM_CHECK_CACHE_TTL_SECONDS = 5.0
 DEFAULT_BLOCK_TYPES = frozenset({"image", "media", "font"})
 SCRAPER_BLOCK_TYPES = frozenset({"image", "media", "font", "stylesheet"})
-TELEMETRY_HOST_SUFFIXES: frozenset[str] = frozenset(
-    {
-        "googlesyndication.com",
-        "doubleclick.net",
-        "googletagmanager.com",
-        "google-analytics.com",
-        "amazon-adsystem.com",
-        "taboola.com",
-        "outbrain.com",
-        "criteo.com",
-        "pubmatic.com",
-        "adnxs.com",
-        "rubiconproject.com",
-        "openx.net",
-        "casalemedia.com",
-        "quantserve.com",
-        "scorecardresearch.com",
-        "moatads.com",
-        "hotjar.com",
-        "clarity.ms",
-        "facebook.net",
-        "omtrdc.net",
-        "demdex.net",
-        "adobedtm.com",
-        "sentry.io",
-        "newrelic.com",
-        "nr-data.net",
-        "datadoghq.com",
-        "optimizely.com",
-        "chartbeat.com",
-        "teads.tv",
-        "smartadserver.com",
-        "yieldmo.com",
-        "bidswitch.net",
-        "adsrvr.org",
-    }
-)
-
 _ARIA_REF_PATTERN = re.compile(r"^@?(e\d+)$")
-_ARIA_DISCOVERY_JS = """
-() => {
-  const candidates = Array.from(
-    document.querySelectorAll(
-      'a[href], button, input, select, textarea, [role="button"], [role="link"], [role="textbox"], [tabindex]'
-    )
-  );
-  const out = [];
-  for (const el of candidates) {
-    if (out.length >= 100) break;
-    const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
-    if (rect && rect.width === 0 && rect.height === 0) continue;
-    const idx = out.length + 1;
-    const ref = 'e' + idx;
-    try { el.setAttribute('data-monika-aria-ref', ref); } catch (e) {}
-    const label = (
-      el.getAttribute('aria-label')
-      || el.innerText
-      || el.value
-      || el.getAttribute('placeholder')
-      || el.getAttribute('name')
-      || ''
-    ).trim().slice(0, 120);
-    out.push({
-      tag: (el.tagName || '').toLowerCase(),
-      role: el.getAttribute('role') || (el.tagName || '').toLowerCase(),
-      label: label,
-      name: el.getAttribute('name') || '',
-      id: el.id || '',
-      placeholder: el.getAttribute('placeholder') || '',
-      href: el.getAttribute('href') || '',
-      selector: "[data-monika-aria-ref='" + ref + "']",
-    });
-  }
-  return out;
-}
-"""
 
 
 @dataclass
@@ -132,6 +66,10 @@ class BrowserPageSnapshot:
     text_excerpt: str = ""
     interactive_elements_count: int = 0
     aria_refs: List[Dict[str, Any]] = field(default_factory=list)
+    console_errors: List[str] = field(default_factory=list)
+    page_errors: List[str] = field(default_factory=list)
+    failed_requests: List[Dict[str, Any]] = field(default_factory=list)
+    screenshot_path: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
@@ -151,36 +89,37 @@ class BrowserSessionError(SSRFViolationError):
     """Raised fail-closed when a browser session URL violates zero-trust navigation policy."""
 
 
-async def _validate_browser_url(url: str) -> str:
-    """Enforce unconditional HTTP(S)-only scheme & SSRF validation on browser URLs."""
-    cleaned = (url or "").strip()
-    if not cleaned:
-        raise BrowserSessionError("Empty browser navigation URL rejected.")
-    parsed = urlparse(cleaned)
-    scheme = parsed.scheme.lower()
-    if scheme not in _ALLOWED_BROWSER_SCHEMES:
-        raise BrowserSessionError(
-            f"Unsupported browser URI scheme '{scheme}'. Only public http/https URLs are permitted."
-        )
-    try:
-        return await async_validate_request_url(cleaned)
-    except SSRFViolationError as exc:
-        raise BrowserSessionError(str(exc)) from exc
+async def _validate_browser_url(
+    url: str,
+    *,
+    allowed_loopback_ports: Optional[Iterable[int]] = None,
+) -> str:
+    """Enforce unconditional HTTP(S)-only scheme & SSRF validation on browser URLs (with optional scoped loopback)."""
+    return await validate_browser_navigation_url(
+        url,
+        allowed_schemes=_ALLOWED_BROWSER_SCHEMES,
+        allowed_loopback_ports=allowed_loopback_ports,
+        error_cls=BrowserSessionError,
+        async_validator=async_validate_request_url,
+    )
 
 
-async def _ssrf_route_guard(route: Any) -> None:
+async def _ssrf_route_guard(
+    route: Any,
+    *,
+    allowed_loopback_ports: Optional[Iterable[int]] = None,
+) -> None:
     """Intercept subresource/navigation requests inside Playwright contexts and block non-HTTP(S) or private IPs."""
     req = getattr(route, "request", None)
     req_url = str(getattr(req, "url", "") or "")
-    parsed = urlparse(req_url)
-    scheme = parsed.scheme.lower()
-    if scheme not in _ALLOWED_BROWSER_SCHEMES:
-        await route.abort("blockedbyclient")
-        return
-    try:
-        with quiet_dns_warnings():
-            await async_validate_request_url(req_url)
-    except SSRFViolationError:
+    with quiet_dns_warnings():
+        ok = await is_route_request_allowed(
+            req_url,
+            allowed_schemes=_ALLOWED_BROWSER_SCHEMES,
+            allowed_loopback_ports=allowed_loopback_ports,
+            async_validator=async_validate_request_url,
+        )
+    if not ok:
         await route.abort("blockedbyclient")
         return
     await route.continue_()
@@ -200,18 +139,19 @@ async def _guarded_context_route(
     blocked_types: frozenset[str],
     *,
     block_telemetry: bool = False,
+    allowed_loopback_ports: Optional[Iterable[int]] = None,
 ) -> None:
     """Enforce SSRF URL check first, then optional telemetry host and heavy resource blocking."""
     req = getattr(route, "request", None)
     req_url = str(getattr(req, "url", "") or "")
-    parsed = urlparse(req_url)
-    if parsed.scheme.lower() not in _ALLOWED_BROWSER_SCHEMES:
-        await route.abort("blockedbyclient")
-        return
-    try:
-        with quiet_dns_warnings():
-            await async_validate_request_url(req_url)
-    except SSRFViolationError:
+    with quiet_dns_warnings():
+        ok = await is_route_request_allowed(
+            req_url,
+            allowed_schemes=_ALLOWED_BROWSER_SCHEMES,
+            allowed_loopback_ports=allowed_loopback_ports,
+            async_validator=async_validate_request_url,
+        )
+    if not ok:
         await route.abort("blockedbyclient")
         return
     if block_telemetry and is_blocked_telemetry_host(req_url):
@@ -243,6 +183,8 @@ class PlaywrightBrowserController:
         self._session_last_used: Dict[str, float] = {}
         self._session_aria_selectors: Dict[str, Dict[str, str]] = {}
         self._session_block_prefs: Dict[str, Dict[str, bool]] = {}
+        self._session_telemetry: Dict[str, SessionTelemetryBuffer] = {}
+        self._allowed_loopback_ports: Set[int] = set()
         self._playwright: Any = None
         self._browser: Any = None
         self._proxy: Optional[SSRFEnforcingProxy] = None
@@ -417,7 +359,10 @@ class PlaywrightBrowserController:
                     "Playwright is required for live browser interaction (pip install playwright)."
                 ) from exc
             if self._proxy is None:
-                self._proxy = SSRFEnforcingProxy(require_auth=True)
+                self._proxy = SSRFEnforcingProxy(
+                    require_auth=True,
+                    allowed_loopback_ports=self._allowed_loopback_ports,
+                )
                 await self._proxy.start()
             before_pids = snapshot_child_pids()
             self._playwright = await pw_async.async_playwright().start()
@@ -448,11 +393,26 @@ class PlaywrightBrowserController:
             self._start_idle_reaper_unlocked()
             return self._browser
 
+    def allow_dev_server_port(self, port: int) -> int:
+        """Allow scoped loopback QA navigation on an ephemeral local dev-server port."""
+        validated = validate_scoped_dev_port(port)
+        self._allowed_loopback_ports.add(validated)
+        if self._proxy is not None:
+            self._proxy.allow_loopback_port(validated)
+        return validated
+
+    def revoke_dev_server_port(self, port: int) -> None:
+        """Revoke a previously scoped local dev-server port from controller and proxy."""
+        self._allowed_loopback_ports.discard(port)
+        if self._proxy is not None:
+            self._proxy.revoke_loopback_port(port)
+
     async def _reset_browser_unlocked(self) -> None:
         self._pages.clear()
         self._session_last_used.clear()
         self._session_aria_selectors.clear()
         self._session_block_prefs.clear()
+        self._session_telemetry.clear()
         if self._browser is not None:
             try:
                 await self._browser.close()
@@ -480,7 +440,7 @@ class PlaywrightBrowserController:
     ) -> Any:
         validated_url: Optional[str] = None
         if url is not None:
-            validated_url = await _validate_browser_url(url)
+            validated_url = await _validate_browser_url(url, allowed_loopback_ports=self._allowed_loopback_ports)
 
         self._last_activity_at = time.monotonic()
         page = self._pages.get(session_id)
@@ -504,17 +464,19 @@ class PlaywrightBrowserController:
 
                 async def _session_route_guard(route: Any) -> None:
                     if not prefs["block_heavy_assets"]:
-                        await _ssrf_route_guard(route)
+                        await _ssrf_route_guard(route, allowed_loopback_ports=self._allowed_loopback_ports)
                         return
                     blocked = (
                         DEFAULT_BLOCK_TYPES if prefs["allow_stylesheets"] else DEFAULT_BLOCK_TYPES | {"stylesheet"}
                     )
-                    await _guarded_context_route(route, blocked)
+                    await _guarded_context_route(route, blocked, allowed_loopback_ports=self._allowed_loopback_ports)
 
                 await context.route("**/*", _session_route_guard)
 
             page = await context.new_page()
             self._pages[session_id] = page
+            tel = self._session_telemetry.setdefault(session_id, SessionTelemetryBuffer())
+            attach_page_telemetry_listeners(page, tel)
         else:
             prefs = self._session_block_prefs.setdefault(
                 session_id,
@@ -542,7 +504,7 @@ class PlaywrightBrowserController:
         default_cookie_domain: str = ".x.com",
     ) -> str:
         """Fetch SSRF-validated HTML via an isolated ephemeral Playwright context under Semaphore(1)."""
-        validated_url = await _validate_browser_url(url)
+        validated_url = await _validate_browser_url(url, allowed_loopback_ports=self._allowed_loopback_ports)
         norm_cookies = normalize_playwright_cookies(cookies, default_domain=default_cookie_domain)
         async with self.acquire_browser(priority=priority) as browser:
             context = await browser.new_context(**build_stealth_context_kwargs())
@@ -554,7 +516,9 @@ class PlaywrightBrowserController:
                 if hasattr(context, "route"):
 
                     async def _ephemeral_route(route: Any) -> None:
-                        await _guarded_context_route(route, block_types)
+                        await _guarded_context_route(
+                            route, block_types, allowed_loopback_ports=self._allowed_loopback_ports
+                        )
 
                     await context.route("**/*", _ephemeral_route)
 
@@ -625,7 +589,9 @@ class PlaywrightBrowserController:
         finally:
             if prefs is not None and prev_block is not None:
                 prefs["block_heavy_assets"] = prev_block
-        return str(Path(path).resolve())
+        resolved = str(Path(path).resolve())
+        self._session_telemetry.setdefault(session_id, SessionTelemetryBuffer()).last_screenshot_path = resolved
+        return resolved
 
     async def click(self, session_id: str, selector: str) -> bool:
         page = self._pages.get(session_id)
@@ -656,6 +622,7 @@ class PlaywrightBrowserController:
         self._session_last_used.pop(session_id, None)
         self._session_aria_selectors.pop(session_id, None)
         self._session_block_prefs.pop(session_id, None)
+        self._session_telemetry.pop(session_id, None)
         if page is None:
             return False
         try:
@@ -746,6 +713,7 @@ class PlaywrightBrowserController:
                     source="browser_dom",
                 )
         aria_refs = await self._extract_aria_refs(session_id, page)
+        tel = self._session_telemetry.get(session_id)
         return BrowserPageSnapshot(
             url=getattr(page, "url", default_url) or default_url,
             title=title,
@@ -753,6 +721,10 @@ class PlaywrightBrowserController:
             text_excerpt=text[:4000],
             interactive_elements_count=len(aria_refs),
             aria_refs=aria_refs,
+            console_errors=list(tel.console_errors) if tel is not None else [],
+            page_errors=list(tel.page_errors) if tel is not None else [],
+            failed_requests=list(tel.failed_requests) if tel is not None else [],
+            screenshot_path=tel.last_screenshot_path if tel is not None else None,
         )
 
     async def navigate(self, session_id: str, url: str) -> BrowserPageSnapshot:

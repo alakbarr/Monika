@@ -13,7 +13,7 @@ import base64
 import hmac
 import logging
 import secrets
-from typing import Optional, Set, Tuple
+from typing import Iterable, Optional, Set, Tuple
 from urllib.parse import urlsplit
 
 from monika.core.security.ssrf_guard import (
@@ -21,6 +21,10 @@ from monika.core.security.ssrf_guard import (
     SSRFViolationError,
     async_resolve_and_validate_ips,
     canonicalize_ip_or_host,
+)
+from monika.infrastructure.browser._browser_telemetry import (
+    is_scoped_loopback_allowed,
+    validate_scoped_dev_port,
 )
 
 logger = logging.getLogger("TradingAgent.Infrastructure.Browser.SSRFProxy")
@@ -38,13 +42,18 @@ async def resolve_and_validate_host(
     allowed_ports: Optional[Set[int]] = None,
     *,
     resolver: Optional[SSRFPinningResolver] = None,
+    allowed_loopback_ports: Optional[Iterable[int]] = None,
 ) -> Tuple[str, int]:
-    """Resolve `host` asynchronously and return the first safe non-private IP address."""
+    """Resolve `host` asynchronously and return the first safe non-private IP (or scoped dev loopback)."""
+    clean_host = host.strip().strip("[]").rstrip(".").lower()
+    if clean_host and is_scoped_loopback_allowed(clean_host, port, allowed_loopback_ports):
+        canon_loop = canonicalize_ip_or_host(clean_host)
+        return ("::1" if canon_loop == "::1" else "127.0.0.1"), port
+
     ports = allowed_ports if allowed_ports is not None else _ALLOWED_PROXY_PORTS
     if port not in ports:
         raise PermissionError(f"SSRF Proxy blocked disallowed port {port} (allowed: {sorted(ports)})")
 
-    clean_host = host.strip().strip("[]").rstrip(".").lower()
     if not clean_host or clean_host in ("localhost", "localhost.localdomain") or clean_host.endswith(".localhost"):
         raise PermissionError(f"SSRF Proxy blocked loopback hostname '{clean_host}'")
 
@@ -65,15 +74,31 @@ async def resolve_and_validate_host(
 class SSRFEnforcingProxy:
     """Loopback HTTP/CONNECT proxy enforcing `ssrf_guard` IP pinning and strict HTTP framing."""
 
-    def __init__(self, require_auth: bool = True, allowed_ports: Optional[Set[int]] = None) -> None:
+    def __init__(
+        self,
+        require_auth: bool = True,
+        allowed_ports: Optional[Set[int]] = None,
+        allowed_loopback_ports: Optional[Iterable[int]] = None,
+    ) -> None:
         self.username: str = "monika"
         self.password: str = secrets.token_hex(16)
         self.require_auth: bool = require_auth
         self.allowed_ports: Set[int] = set(allowed_ports) if allowed_ports is not None else set(_ALLOWED_PROXY_PORTS)
+        self.allowed_loopback_ports: Set[int] = {validate_scoped_dev_port(p) for p in (allowed_loopback_ports or ())}
         self._server: Optional[asyncio.AbstractServer] = None
         self.port: int = 0
         self._conn_semaphore: asyncio.Semaphore = asyncio.Semaphore(_MAX_CONCURRENT_CONNECTIONS)
         self._dns_resolver: SSRFPinningResolver = SSRFPinningResolver(cache_ttl_seconds=60.0)
+
+    def allow_loopback_port(self, port: int) -> int:
+        """Register a validated ephemeral dev-server loopback port on this proxy."""
+        validated = validate_scoped_dev_port(port)
+        self.allowed_loopback_ports.add(validated)
+        return validated
+
+    def revoke_loopback_port(self, port: int) -> None:
+        """Remove a previously allowed dev-server loopback port from this proxy."""
+        self.allowed_loopback_ports.discard(port)
 
     @property
     def proxy_url(self) -> str:
@@ -262,7 +287,11 @@ class SSRFEnforcingProxy:
                     return
 
                 pinned_ip, pinned_port = await resolve_and_validate_host(
-                    host, port, self.allowed_ports, resolver=self._dns_resolver
+                    host,
+                    port,
+                    self.allowed_ports,
+                    resolver=self._dns_resolver,
+                    allowed_loopback_ports=self.allowed_loopback_ports,
                 )
                 remote_reader, remote_writer = await asyncio.wait_for(
                     asyncio.open_connection(pinned_ip, pinned_port),
@@ -294,7 +323,11 @@ class SSRFEnforcingProxy:
                 return
 
             pinned_ip, pinned_port = await resolve_and_validate_host(
-                parsed.hostname, port, self.allowed_ports, resolver=self._dns_resolver
+                parsed.hostname,
+                port,
+                self.allowed_ports,
+                resolver=self._dns_resolver,
+                allowed_loopback_ports=self.allowed_loopback_ports,
             )
 
             content_length = 0

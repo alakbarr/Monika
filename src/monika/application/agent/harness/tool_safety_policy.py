@@ -23,6 +23,7 @@ from monika.application.agent.harness.tool_scheduler import ToolCallOutcome
 from monika.application.agent.harness.user_approval_service import (
     ApprovalOutcome,
     get_user_approval_service,
+    is_allowed_approval_outcome,
 )
 from monika.application.analysis.tools.tool_guardrails import ReadBeforeMutateGuard
 from monika.core.security.permission_policy import PermissionPolicy, resolve_autonomy_mode
@@ -177,35 +178,82 @@ class ToolSafetyPolicy:
             pending_tool_name=tool_name,
             pending_args=arguments or {},
         )
+        justification = str(
+            (arguments or {}).get("reason") or (arguments or {}).get("justification") or action_desc or ""
+        ).strip()
         details = {
             "tool_name": tool_name,
             "args": arguments or {},
             "session_id": session_id,
             "filtered_review_history": filtered_review,
+            "justification": justification,
         }
 
+        approval_svc = get_user_approval_service()
+        grant_check = getattr(approval_svc, "has_session_or_pattern_grant", None)
+        cached_grant = (
+            grant_check(session_id, action_type, tool_name=tool_name, arguments=arguments)
+            if callable(grant_check)
+            else None
+        )
+        if cached_grant is not None:
+            audit_fn = getattr(approval_svc, "_record_audit", None)
+            if callable(audit_fn):
+                res_audit = audit_fn(
+                    action_type,
+                    action_desc or f"Operation: {tool_name}",
+                    cached_grant,
+                    details,
+                    reason="Cached session/pattern approval grant",
+                    justification=justification or None,
+                )
+                if inspect.isawaitable(res_audit):
+                    await res_audit
+            return None
+
         approved = False
+        granted_outcome: Any = ApprovalOutcome.UNAVAILABLE
         if approval_callback is not None:
             try:
                 cb_res = approval_callback(action_type, action_desc, details)
                 if inspect.isawaitable(cb_res):
                     cb_res = await cb_res
-                if isinstance(cb_res, bool):
-                    approved = cb_res
-                elif cb_res == ApprovalOutcome.ALLOWED_ONCE:
-                    approved = True
-                elif isinstance(cb_res, str):
-                    approved = cb_res.strip().lower() in ("allow", "allowed", "allowed-once", "approved", "yes", "true")
+                granted_outcome = cb_res
+                approved = is_allowed_approval_outcome(cb_res)
             except Exception as cb_err:
                 logger.warning(f"[ToolSafetyPolicy] Approval callback error for '{tool_name}' (fail-closed): {cb_err}")
                 approved = False
         else:
-            outcome = await get_user_approval_service().request_approval(
+            outcome = await approval_svc.request_approval(
                 action_type=action_type,
                 description=action_desc or f"Operation: {tool_name}",
                 details=details,
+                justification=justification or None,
             )
-            approved = outcome == ApprovalOutcome.ALLOWED_ONCE
+            granted_outcome = outcome
+            approved = is_allowed_approval_outcome(outcome)
+
+        if approved:
+            norm_out = (
+                str(granted_outcome.value if isinstance(granted_outcome, ApprovalOutcome) else granted_outcome)
+                .strip()
+                .lower()
+            )
+            if norm_out == ApprovalOutcome.ALLOWED_SESSION.value:
+                grant_sess = getattr(approval_svc, "grant_session_approval", None)
+                if callable(grant_sess):
+                    grant_sess(session_id, action_type, tool_name=tool_name, arguments=arguments)
+            elif norm_out == ApprovalOutcome.ALLOWED_PATTERN.value:
+                pat = str((arguments or {}).get("approval_pattern") or f"{tool_name.strip().lower()}*")
+                grant_pat = getattr(approval_svc, "grant_pattern_approval", None)
+                if callable(grant_pat):
+                    grant_pat(
+                        session_id,
+                        pat,
+                        action_type=action_type,
+                        tool_name=tool_name,
+                        arguments=arguments,
+                    )
 
         if not approved:
             return _blocked_outcome(

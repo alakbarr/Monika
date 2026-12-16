@@ -23,16 +23,17 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 import logging
-from pathlib import PurePosixPath
+import os
+from pathlib import Path, PurePosixPath
 import re
 import shutil
 import subprocess
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Literal, Optional, Tuple
 import uuid
 
 from monika.core.security.env_sanitizer import DANGEROUS_INJECTION_KEYS, SENSITIVE_PATTERNS
 from monika.core.security.nt_guard import is_dangerous_nt_namespace
-from monika.core.security.terminal_guard import is_hardline_blocked_command
+from monika.core.security.terminal_guard import is_hardline_blocked_command, is_secret_credential_file
 from monika.infrastructure.sandboxes.base import BaseTerminalBackend
 
 logger = logging.getLogger("TradingAgent.Execution.DockerBackend")
@@ -45,6 +46,24 @@ _SAFE_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 
 MAX_DOCKER_OUTPUT_BYTES = 2 * 1024 * 1024  # 2 MiB host OOM shield
 _ALLOWED_CONTAINER_WRITE_ROOTS = (PurePosixPath("/tmp"), PurePosixPath("/work"))
+WorkspaceMountMode = Literal["ephemeral_tmpfs", "readonly", "workspace_write"]
+_VALID_WORKSPACE_MOUNT_MODES = frozenset({"ephemeral_tmpfs", "readonly", "workspace_write"})
+
+
+def _validate_workspace_host_dir(workspace_host_dir: Optional[str]) -> str:
+    """Validate and resolve a host workspace directory for Docker bind-mounting."""
+    cleaned = (workspace_host_dir or "").strip()
+    if not cleaned or is_dangerous_nt_namespace(cleaned):
+        raise ValueError(f"Unsafe or empty workspace_host_dir rejected: {workspace_host_dir!r}")
+    resolved = os.path.realpath(cleaned)
+    path_obj = Path(resolved)
+    if path_obj.parent == path_obj:
+        raise ValueError(f"Refusing to mount filesystem root into container: {resolved!r}")
+    if is_secret_credential_file(path_obj.name):
+        raise ValueError(f"Refusing to mount secret path into container: {resolved!r}")
+    if not path_obj.is_dir():
+        raise ValueError(f"workspace_host_dir does not exist or is not a directory: {resolved!r}")
+    return resolved
 
 
 @dataclass(frozen=True)
@@ -134,6 +153,8 @@ class DockerTerminalBackend(BaseTerminalBackend):
         pids_limit: int = 64,
         ephemeral: bool = True,
         auto_start: bool = True,
+        workspace_mount_mode: WorkspaceMountMode = "ephemeral_tmpfs",
+        workspace_host_dir: Optional[str] = None,
     ):
         self.container_id = _validate_token(container_name_or_id, _SAFE_SESSION_RE, "container name")
         self.image = _validate_token(image, _SAFE_IMAGE_RE, "image")
@@ -142,6 +163,13 @@ class DockerTerminalBackend(BaseTerminalBackend):
         self.pids_limit = max(8, min(int(pids_limit), 512))
         self.ephemeral = bool(ephemeral)
         self.auto_start = bool(auto_start)
+        mode_clean = str(workspace_mount_mode or "ephemeral_tmpfs").strip().lower()
+        if mode_clean not in _VALID_WORKSPACE_MOUNT_MODES:
+            raise ValueError(f"Invalid Docker workspace_mount_mode: {workspace_mount_mode!r}")
+        self.workspace_mount_mode: str = mode_clean
+        self.workspace_host_dir: Optional[str] = (
+            None if mode_clean == "ephemeral_tmpfs" else _validate_workspace_host_dir(workspace_host_dir)
+        )
         self._docker_bin = shutil.which("docker")
         self._active_containers: Dict[str, str] = {}  # session_id -> container_name
         self._default_session_id: Optional[str] = None if ephemeral else self.container_id
@@ -212,8 +240,15 @@ class DockerTerminalBackend(BaseTerminalBackend):
                 f"--cpus={self.cpu_limit}",
                 "--tmpfs",
                 "/tmp:rw,noexec,nosuid,size=64m,uid=65534,gid=65534",
-                "--tmpfs",
-                "/work:rw,noexec,nosuid,size=64m,uid=65534,gid=65534",
+            ]
+        )
+        if self.workspace_mount_mode == "ephemeral_tmpfs":
+            flags.extend(["--tmpfs", "/work:rw,noexec,nosuid,size=64m,uid=65534,gid=65534"])
+        else:
+            ro_flag = "ro" if self.workspace_mount_mode == "readonly" else "rw"
+            flags.extend(["-v", f"{self.workspace_host_dir}:/work:{ro_flag}"])
+        flags.extend(
+            [
                 "-w",
                 "/work",
                 "-e",
@@ -344,7 +379,18 @@ class DockerTerminalBackend(BaseTerminalBackend):
         safe_env = _sanitize_container_env(env)
         safe_cwd: Optional[str] = None
         if cwd is not None:
-            safe_cwd = _normalize_container_path(cwd)
+            if self.workspace_mount_mode != "ephemeral_tmpfs" and self.workspace_host_dir:
+                host_real = Path(self.workspace_host_dir)
+                cwd_path = Path(os.path.realpath(cwd))
+                if cwd_path == host_real:
+                    safe_cwd = "/work"
+                elif cwd_path.is_relative_to(host_real):
+                    rel_posix = cwd_path.relative_to(host_real).as_posix()
+                    safe_cwd = _normalize_container_path(f"/work/{rel_posix}")
+                else:
+                    safe_cwd = "/work"
+            else:
+                safe_cwd = _normalize_container_path(cwd)
 
         eff_session = session_id or self._default_session_id
         container_name: Optional[str] = None

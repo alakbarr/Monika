@@ -24,11 +24,20 @@ class ToolRuntimePort(Protocol):
         cpu_limit: str,
         pids_limit: int,
         ephemeral: bool = True,
+        workspace_mount_mode: str = "ephemeral_tmpfs",
+        workspace_host_dir: Optional[str] = None,
     ) -> ContainerSandboxPort: ...
 
     def create_win32_confined_job(self) -> Optional[object]: ...
 
     def assign_process_to_win32_job(self, job_handle: object, proc: object) -> bool: ...
+
+    def confine_existing_pid_to_win32_job(
+        self,
+        pid: int,
+        *,
+        memory_limit_bytes: Optional[int] = None,
+    ) -> Optional[object]: ...
 
     def spawn_in_win32_confined_job(
         self,

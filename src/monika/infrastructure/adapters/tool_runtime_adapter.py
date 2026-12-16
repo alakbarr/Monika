@@ -29,15 +29,22 @@ class InfrastructureToolRuntimeAdapter(ToolRuntimePort):
         cpu_limit: str,
         pids_limit: int,
         ephemeral: bool = True,
+        workspace_mount_mode: str = "ephemeral_tmpfs",
+        workspace_host_dir: Optional[str] = None,
     ) -> ContainerSandboxPort:
         from monika.infrastructure.sandboxes import docker_backend as docker_mod
 
+        extra: dict[str, Any] = {}
+        if workspace_mount_mode != "ephemeral_tmpfs":
+            extra["workspace_mount_mode"] = workspace_mount_mode
+            extra["workspace_host_dir"] = workspace_host_dir
         return docker_mod.DockerTerminalBackend(
             image=image,
             memory_limit=memory_limit,
             cpu_limit=cpu_limit,
             pids_limit=pids_limit,
             ephemeral=ephemeral,
+            **extra,
         )
 
     def create_win32_confined_job(self) -> Optional[object]:
@@ -51,6 +58,18 @@ class InfrastructureToolRuntimeAdapter(ToolRuntimePort):
         handle: Any = job_handle
         process: Any = proc
         return bool(win32_job_mod.assign_process_to_job(handle, process))
+
+    def confine_existing_pid_to_win32_job(
+        self,
+        pid: int,
+        *,
+        memory_limit_bytes: Optional[int] = None,
+    ) -> Optional[object]:
+        from monika.infrastructure.sandboxes import win32_job as win32_job_mod
+
+        if memory_limit_bytes is not None:
+            return win32_job_mod.assign_existing_pid_with_priority(pid, memory_limit_bytes=memory_limit_bytes)
+        return win32_job_mod.assign_existing_pid_with_priority(pid)
 
     def spawn_in_win32_confined_job(
         self,

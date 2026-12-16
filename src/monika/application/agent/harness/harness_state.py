@@ -539,6 +539,10 @@ def init_loop_run_state(
         merged_guard_ctx.update(guard_context)
     if getattr(harness.tool_executor, "untrusted_content_ingested", False) is True:
         merged_guard_ctx["untrusted_content_ingested"] = True
+    exec_prov_tags = getattr(harness.tool_executor, "provenance_tags", None)
+    if isinstance(exec_prov_tags, list) and exec_prov_tags:
+        existing_tags = list(merged_guard_ctx.get("provenance_tags") or ())
+        merged_guard_ctx["provenance_tags"] = [*existing_tags, *exec_prov_tags]
     merged_guard_ctx.setdefault("stage_name", stage_name)
     merged_guard_ctx.setdefault("task_role", harness.task_role or stage_name)
     merged_guard_ctx.setdefault("domain_profile", harness.domain_profile)

@@ -26,6 +26,8 @@ from monika.core.security._tool_safety_predicates import (
     is_safe_read_only_terminal,
 )
 from monika.core.security.nt_guard import SecurityViolationError, is_dangerous_nt_namespace
+from monika.core.security.permission_rules import evaluate_permission_rules
+from monika.core.security.provenance_taint import has_tainted_provenance
 from monika.core.security.terminal_guard import (
     assert_safe_read_path,
     assert_safe_write_path,
@@ -70,15 +72,17 @@ _OUTBOUND_EXFIL_RE = re.compile(
 
 
 def is_protected_harness_config_path(path_str: str) -> bool:
-    """Return True if path points to declarative project hook config (.monika/hooks.yaml)."""
+    """Return True if path points to declarative hook or permission config (.monika/{hooks,permissions}.yaml)."""
     norm = str(path_str or "").replace("\\", "/").strip().lower()
     while "//" in norm:
         norm = norm.replace("//", "/")
-    return (
-        norm.endswith("/.monika/hooks.yaml")
-        or norm.endswith("/.monika/hooks.yml")
-        or norm in (".monika/hooks.yaml", ".monika/hooks.yml")
+    protected_suffixes = (
+        ".monika/hooks.yaml",
+        ".monika/hooks.yml",
+        ".monika/permissions.yaml",
+        ".monika/permissions.yml",
     )
+    return any(norm == rel or norm.endswith(f"/{rel}") for rel in protected_suffixes)
 
 
 @dataclass(frozen=True, slots=True)
@@ -290,14 +294,18 @@ class PermissionPolicy:
         if t_lower in _SHELL_TOOL_NAMES:
             cmd = str(args.get("command") or args.get("cmd") or "").strip()
             cmd_norm = cmd.replace("\\", "/").lower()
-            if (".monika/hooks.yaml" in cmd_norm or ".monika/hooks.yml" in cmd_norm) and not is_safe_read_only_terminal(
-                cmd
-            ):
+            protected_cfg_tokens = (
+                ".monika/hooks.yaml",
+                ".monika/hooks.yml",
+                ".monika/permissions.yaml",
+                ".monika/permissions.yml",
+            )
+            if any(tok in cmd_norm for tok in protected_cfg_tokens) and not is_safe_read_only_terminal(cmd):
                 return PermissionDecision(
                     "deny",
                     mode,
                     reason="SECURITY_PATH_BLOCKED",
-                    detail="Modifying declarative hook config (.monika/hooks.yaml) via terminal is forbidden.",
+                    detail="Modifying declarative .monika config via terminal is forbidden.",
                 )
             if not (defer_hardline_in_supervised and mode == "supervised"):
                 blocked, reason = is_hardline_blocked_command(cmd)
@@ -357,12 +365,22 @@ class PermissionPolicy:
                         detail=f"Write outside workspace requires operator approval: {p_str}",
                     )
 
+        effective_untrusted = bool(
+            untrusted_content_ingested
+            or ctx.get("untrusted_content_ingested") is True
+            or has_tainted_provenance(ctx.get("provenance_tags"))
+        )
+
+        rule_match = evaluate_permission_rules(t_lower, args, workspace_cwd=ws_cwd)
+        if rule_match is not None and rule_match.decision == "deny":
+            return PermissionDecision("deny", mode, reason=rule_match.reason, detail=rule_match.detail)
+
         action_type, action_desc = cls.classify_action_type(
             t_lower,
             args,
             mode=mode,
             allow_unprompted_screenshot=allow_unprompted_screenshot,
-            untrusted_content_ingested=untrusted_content_ingested,
+            untrusted_content_ingested=effective_untrusted,
             scoped_deliverable_allowed=scoped_deliverable_allowed,
             require_plan_approval=bool(ctx.get("require_plan_approval", False)),
         )
@@ -379,6 +397,23 @@ class PermissionPolicy:
                 reason="STRICT_READONLY_MODE",
                 detail=f"Mutating tool '{t_lower}' blocked in strict_readonly mode.",
             )
+
+        if rule_match is not None and rule_match.decision == "ask_approval":
+            return PermissionDecision(
+                "ask_approval",
+                mode,
+                action_type=action_type or t_lower,
+                reason=rule_match.reason,
+                detail=rule_match.detail,
+            )
+
+        is_capital_or_taint_locked = (
+            t_lower in MUTATING_ACTIONS_MAP
+            or is_broker_write_tool(t_lower)
+            or (effective_untrusted and t_lower in _TAINT_CODE_SINKS)
+        )
+        if rule_match is not None and rule_match.decision == "allow" and not is_capital_or_taint_locked:
+            return PermissionDecision("allow", mode, reason=rule_match.reason, detail=rule_match.detail)
 
         if action_type:
             return PermissionDecision(

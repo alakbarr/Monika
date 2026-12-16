@@ -376,17 +376,29 @@ async def emit_pre_tool_call_hook(
     stage_name: str = "general",
     *,
     plugin_mgr_fn: Callable[[], Any] = get_plugin_manager,
+    additional_context_out: Optional[List[str]] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Emit PluginHook.PRE_TOOL_CALL and return a fail-closed blocked dict if any plugin aborts."""
+    """Emit PluginHook.PRE_TOOL_CALL and apply structured decisions, input rewrites, or fail-closed blocks."""
     hook_results = await plugin_mgr_fn().emit(
         PluginHook.PRE_TOOL_CALL, tool_name=tool_name, args=tool_args, stage_name=stage_name
     )
     abort_reason = None
+    ask_reason = None
     for hr in hook_results or []:
-        if isinstance(hr, dict) and hr.get("abort") is True:
-            abort_reason = str(hr.get("reason") or "Blocked by pre_tool_call hook")
-            break
-        if hr is False:
+        if isinstance(hr, dict):
+            upd = hr.get("updated_input")
+            if isinstance(upd, dict):
+                tool_args.update(upd)
+            add_ctx = hr.get("additional_context")
+            if add_ctx and additional_context_out is not None:
+                additional_context_out.append(str(add_ctx))
+            dec = str(hr.get("decision") or "").strip().lower()
+            if hr.get("abort") is True or dec in ("deny", "block"):
+                abort_reason = str(hr.get("reason") or "Blocked by pre_tool_call hook")
+                break
+            if str(hr.get("permission_decision") or "").strip().lower() == "ask":
+                ask_reason = str(hr.get("reason") or "Hook requested operator confirmation")
+        elif hr is False:
             abort_reason = "Blocked by pre_tool_call hook"
             break
     if abort_reason is not None:
@@ -395,6 +407,14 @@ async def emit_pre_tool_call_hook(
             "error": abort_reason,
             "status": "blocked",
             "code": "PRE_TOOL_CALL_ABORT",
+            "tool": tool_name,
+        }
+    if ask_reason is not None:
+        return {
+            "error": ask_reason,
+            "status": "blocked",
+            "code": "PRE_TOOL_CALL_ASK",
+            "require_approval": True,
             "tool": tool_name,
         }
     return None

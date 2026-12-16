@@ -3445,6 +3445,7 @@ Monika/
 │   │   │   │   │   ├── test_domain_universal_tools.py
 │   │   │   │   │   ├── test_enhancements_verification.py
 │   │   │   │   │   ├── test_execution_invariants.py
+│   │   │   │   │   ├── test_fase3_registry_precision_ssot.py
 │   │   │   │   │   ├── test_fedwatch_chronological_and_sticky_sync.py
 │   │   │   │   │   ├── test_fedwatch_comparison.py
 │   │   │   │   │   ├── test_handlers_regression.py
@@ -4670,4 +4671,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4170
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4171

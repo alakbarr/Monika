@@ -110,8 +110,8 @@ class ChatAgent(
 
         self.guardrail_controller = ToolGuardrailController(self.settings)
 
-        # HIGH-3: Session-Level Tool Approval Gate (TTL 4h)
-        self._session_approvals: dict[str, datetime] = {}
+        # HIGH-3: Session-Level Tool Approval Gate delegated to UserApprovalService SSoT (TTL 4h)
+        self._approval_scope_id: str = f"chat:{self.user_id}:{id(self)}"
         self.SESSION_APPROVAL_TTL_HOURS: int = 4
 
         # M3: Denial Circuit Breaker
@@ -139,6 +139,20 @@ class ChatAgent(
         self._active_session_tier: Optional[str] = None
         self._active_session_model: Optional[str] = None
         self._last_intent_decision: Optional[tuple[str, dict[str, Any]]] = None
+
+    @property
+    def _session_approvals(self) -> dict[str, datetime]:
+        from monika.application.agent.harness.user_approval_service import get_user_approval_service
+
+        scope_id = getattr(self, "_approval_scope_id", f"chat:{getattr(self, 'user_id', 'anon')}:{id(self)}")
+        return get_user_approval_service().get_symbol_grant_store(scope_id)
+
+    @_session_approvals.setter
+    def _session_approvals(self, value: dict[str, datetime]) -> None:
+        store = self._session_approvals
+        store.clear()
+        if isinstance(value, dict):
+            store.update(value)
 
     @property
     def _last_intercepted_pending(self) -> Optional[PendingAction]:
@@ -192,7 +206,9 @@ class ChatAgent(
         self._pending_actions.clear()
         self._pending_charts.clear()
         self._pending_files.clear()
-        self._session_approvals.clear()
+        from monika.application.agent.harness.user_approval_service import get_user_approval_service
+
+        get_user_approval_service().clear_symbol_session_store(self._approval_scope_id)
         self._consecutive_denials = 0
         self._proposals_paused = False
         self._steer_queue.clear()
@@ -648,7 +664,12 @@ class ChatAgent(
                 executor.session_id = str(session_id) if session_id else None
                 executor.is_admin = getattr(self, "is_admin", False)
                 if "<untrusted_document" in clean_message:
+                    from monika.core.security.provenance_taint import ProvenanceTag
+
                     executor.untrusted_content_ingested = True
+                    executor.provenance_tags.append(
+                        ProvenanceTag(kind="untrusted_external", source_tool="chat_document")
+                    )
                 self._instrument_executor(executor)
 
                 if preference == "deep_research":

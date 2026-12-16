@@ -71,26 +71,22 @@ class ActionStateComponent(_ChatAgentBase):
         return action
 
     def is_symbol_session_approved(self, symbol: str) -> bool:
-        """Periksa apakah simbol memiliki izin approval aktif pada level sesi."""
-        if not symbol:
-            return False
-        sym_clean = symbol.strip().upper().replace("/", "")
-        expiry = self._session_approvals.get(sym_clean)
-        if expiry is None:
-            return False
-        if datetime.now(timezone.utc) > expiry:
-            del self._session_approvals[sym_clean]
-            return False
-        return True
+        """Periksa apakah simbol memiliki izin approval aktif pada level sesi via UserApprovalService SSoT."""
+        from monika.application.agent.harness.user_approval_service import get_user_approval_service
+
+        scope_id = getattr(self, "_approval_scope_id", f"chat:{getattr(self, 'user_id', 'anon')}:{id(self)}")
+        return get_user_approval_service().is_symbol_session_approved(scope_id, symbol)
 
     def add_session_approval(self, symbol: str) -> datetime:
-        """Berikan izin sesi berdurasi 4 jam untuk simbol tertentu."""
-        sym_clean = symbol.strip().upper().replace("/", "")
-        expiry = datetime.now(timezone.utc) + timedelta(hours=self.SESSION_APPROVAL_TTL_HOURS)
-        self._session_approvals[sym_clean] = expiry
+        """Berikan izin sesi berdurasi 4 jam untuk simbol tertentu via UserApprovalService SSoT."""
+        from monika.application.agent.harness.user_approval_service import get_user_approval_service
+
+        scope_id = getattr(self, "_approval_scope_id", f"chat:{getattr(self, 'user_id', 'anon')}:{id(self)}")
+        ttl = getattr(self, "SESSION_APPROVAL_TTL_HOURS", 4)
+        expiry = get_user_approval_service().grant_symbol_session_approval(scope_id, symbol, ttl_hours=ttl)
         logger.info(
-            f"[ChatAgent] Session approval granted for {sym_clean} "
-            f"until {expiry.isoformat()} (TTL: {self.SESSION_APPROVAL_TTL_HOURS}h)"
+            f"[ChatAgent] Session approval granted for {symbol.strip().upper().replace('/', '')} "
+            f"until {expiry.isoformat()} (TTL: {ttl}h)"
         )
         return expiry
 

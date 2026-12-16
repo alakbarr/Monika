@@ -454,12 +454,13 @@ class ToolOutcomeProcessor:
                 )
             eff_outcome_name, _ = unwrap_deferred_tool_call(outcome.name, call_args_by_id.get(outcome.call_id))
             if eff_outcome_name in UNTRUSTED_EXTERNAL_TOOLS and "<untrusted_external_content" not in pruned_content:
-                exec_ref = getattr(harness, "tool_executor", None)
-                if exec_ref is not None and hasattr(exec_ref, "untrusted_content_ingested"):
-                    setattr(exec_ref, "untrusted_content_ingested", True)
-                harness_guard_ctx = getattr(harness, "guard_context", None)
-                if isinstance(harness_guard_ctx, dict):
-                    harness_guard_ctx["untrusted_content_ingested"] = True
+                from monika.core.security.provenance_taint import record_untrusted_provenance
+
+                record_untrusted_provenance(
+                    eff_outcome_name,
+                    tool_executor=getattr(harness, "tool_executor", None),
+                    guard_context=getattr(harness, "guard_context", None),
+                )
                 try:
                     pruned_content = PromptInjectionScanner.sanitize_or_block(pruned_content, source=eff_outcome_name)
                 except Exception as ex:
@@ -480,6 +481,9 @@ class ToolOutcomeProcessor:
                 message={"role": "tool", "tool_call_id": outcome.call_id, "content": pruned_content},
                 surface_op="append",
             )
+            for extra_ctx in getattr(outcome, "additional_contexts", None) or ():
+                if isinstance(extra_ctx, dict) and extra_ctx:
+                    deferred_schema_events.append(extra_ctx)
             if outcome.media_blocks:
                 turn_media_blocks.extend(outcome.media_blocks)
                 turn_media_sources.append(outcome.name)
@@ -736,13 +740,8 @@ class ToolOutcomeProcessor:
             o.name == mandatory_tool
             and not o.is_error
             and any(
-                tok in (o.content or "")
-                for tok in (
-                    '"status": "saved"',
-                    '"status": "recorded"',
-                    '"status": "submitted"',
-                    '"status": "success"',
-                )
+                t in (o.content or "")
+                for t in ('"status": "saved"', '"status": "recorded"', '"status": "submitted"', '"status": "success"')
             )
             for o in outcomes
         ):
@@ -754,15 +753,13 @@ class ToolOutcomeProcessor:
             if harness.todo_state and harness.todo_state.has_items():
                 all_done, todo_audit_msg = harness.todo_state.audit_completion()
                 if not all_done and ctx.turns < ctx.effective_max_turns:
+                    audit_content = (
+                        f"[CRITICAL TODO AUDIT]: You have unfinished items in your TODO list:\n"
+                        f"{todo_audit_msg}\nPlease complete or resolve them before finalizing."
+                    )
                     ctx.active_surface.append_event(
                         event_type="user/message",
-                        message={
-                            "role": "user",
-                            "content": (
-                                f"[CRITICAL TODO AUDIT]: You have unfinished items in your TODO list:\n"
-                                f"{todo_audit_msg}\nPlease complete or resolve them before finalizing."
-                            ),
-                        },
+                        message={"role": "user", "content": audit_content},
                         surface_op="append",
                     )
                     ctx.active_surface.append_event(

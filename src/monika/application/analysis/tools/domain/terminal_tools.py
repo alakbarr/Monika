@@ -76,6 +76,9 @@ class TerminalInput(BaseModel):
     owner_agent_id: str = Field("main", description="Identifier of the executing agent or subagent.")
     sandbox: Optional[str] = Field(None, description="Optional isolation backend: None (host confined) or 'docker'.")
     require_docker: bool = Field(False, description="If True, fail closed when Docker daemon is unavailable.")
+    sandbox_mode: Optional[str] = Field(
+        None, description="Optional sandbox policy: 'ephemeral_tmpfs', 'readonly', or 'workspace_write'."
+    )
 
 
 class ProcessManageInput(BaseModel):
@@ -124,6 +127,8 @@ async def handle_terminal(
         exec_kwargs["sandbox"] = params.sandbox
     if params.require_docker:
         exec_kwargs["require_docker"] = True
+    if params.sandbox_mode is not None:
+        exec_kwargs["sandbox_mode"] = params.sandbox_mode
     result = await asyncio.to_thread(engine.execute, **exec_kwargs)
 
     st = str(result.get("status", "")).lower()

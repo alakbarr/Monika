@@ -34,7 +34,9 @@ from monika.application.agent.harness.tool_scheduler import (
 )
 from monika.application.agent.harness.tool_shield_executor import ToolShieldExecutor
 from monika.application.agent.harness._mast_runtime_hooks import (
+    attach_outcome_hint_and_card,
     emit_turn_pre_execute_event,
+    evaluate_pre_tool_hook_block,
     has_pending_steering,
     maybe_capture_interactive_workspace_snapshot,
     record_mast_event,
@@ -187,6 +189,9 @@ class ToolDispatchCoordinator:
             getattr(harness, "tool_executor", None), "untrusted_content_ingested", False
         ) is True:
             eff_guard["untrusted_content_ingested"] = True
+        exec_tags = getattr(getattr(harness, "tool_executor", None), "provenance_tags", None)
+        if isinstance(exec_tags, list) and exec_tags:
+            eff_guard["provenance_tags"] = [*list(eff_guard.get("provenance_tags") or ()), *exec_tags]
         return await ToolSafetyPolicy.evaluate_fortress(
             call_id=call_id,
             tool_name=tool_name,
@@ -305,6 +310,22 @@ class ToolDispatchCoordinator:
             harness.guardrail_controller.record_denial()
 
     @staticmethod
+    def _reject_call(
+        harness: Any,
+        call: PlannedToolCall,
+        recovery: ToolCallRecovery,
+        deferred_batch_denials: Optional[List[str]],
+        payload: Optional[Dict[str, Any]] = None,
+        error_code: str = "BLOCKED",
+        *,
+        outcome: Optional[ToolCallOutcome] = None,
+    ) -> ToolCallOutcome:
+        recovery.mark_dispatched(call.call_id)
+        recovery.mark_completed(call.call_id)
+        ToolDispatchCoordinator._record_batch_or_immediate_denial(harness, call.name, deferred_batch_denials)
+        return outcome if outcome is not None else _error_outcome(call.call_id, call.name, payload or {}, error_code)
+
+    @staticmethod
     async def execute_planned_tool_call(
         harness: Any,
         call: PlannedToolCall,
@@ -361,10 +382,9 @@ class ToolDispatchCoordinator:
             guard_context=merged_guard_ctx,
         )
         if safety_block is not None:
-            recovery.mark_dispatched(call.call_id)
-            recovery.mark_completed(call.call_id)
-            ToolDispatchCoordinator._record_batch_or_immediate_denial(harness, call.name, deferred_batch_denials)
-            return safety_block
+            return ToolDispatchCoordinator._reject_call(
+                harness, call, recovery, deferred_batch_denials, outcome=safety_block
+            )
 
         sig = harness.compute_tool_signature(call.name, call.arguments)
         call_count = signature_counts.get(sig, 0) + 1
@@ -506,10 +526,9 @@ class ToolDispatchCoordinator:
             session_id=raw_sess_id,
         )
         if obs_block is not None:
-            recovery.mark_dispatched(call.call_id)
-            recovery.mark_completed(call.call_id)
-            ToolDispatchCoordinator._record_batch_or_immediate_denial(harness, call.name, deferred_batch_denials)
-            return _error_outcome(call.call_id, call.name, obs_block, str(obs_block.get("code") or "FS_UNREAD"))
+            return ToolDispatchCoordinator._reject_call(
+                harness, call, recovery, deferred_batch_denials, obs_block, str(obs_block.get("code") or "FS_UNREAD")
+            )
 
         journal = getattr(harness, "journal", None)
         recon_block = check_broker_reconciliation_lock(
@@ -520,24 +539,35 @@ class ToolDispatchCoordinator:
             tool_args=args_dict,
         )
         if recon_block is not None:
-            recovery.mark_dispatched(call.call_id)
-            recovery.mark_completed(call.call_id)
-            ToolDispatchCoordinator._record_batch_or_immediate_denial(harness, call.name, deferred_batch_denials)
-            return _error_outcome(call.call_id, call.name, recon_block, "BROKER_RECONCILIATION_REQUIRED")
+            return ToolDispatchCoordinator._reject_call(
+                harness, call, recovery, deferred_batch_denials, recon_block, "BROKER_RECONCILIATION_REQUIRED"
+            )
 
         if journal is not None:
             journal.record_tool_dispatched(turn_state.turn_id, raw_sess_id, call.call_id, call.name, args_dict)
 
-        hook_block = await emit_pre_tool_call_hook(call.name, args_dict, stage_name=stage_ctx)
+        hook_context_notes: List[str] = []
+        hook_block = await emit_pre_tool_call_hook(
+            call.name, args_dict, stage_name=stage_ctx, additional_context_out=hook_context_notes
+        )
         if hook_block is not None:
-            if journal is not None:
-                journal.record_tool_completed(
-                    turn_state.turn_id, raw_sess_id, call.call_id, call.name, True, hook_block
+            hook_outcome = await evaluate_pre_tool_hook_block(
+                hook_block,
+                call_id=call.call_id,
+                tool_name=call.name,
+                args_dict=args_dict,
+                session_id=raw_sess_id,
+                domain_profile=str(getattr(harness, "domain_profile", None) or "trading"),
+                approval_cb=effective_approval_cb,
+            )
+            if hook_outcome is not None:
+                if journal is not None:
+                    journal.record_tool_completed(
+                        turn_state.turn_id, raw_sess_id, call.call_id, call.name, True, hook_outcome.content
+                    )
+                return ToolDispatchCoordinator._reject_call(
+                    harness, call, recovery, deferred_batch_denials, outcome=hook_outcome
                 )
-            recovery.mark_dispatched(call.call_id)
-            recovery.mark_completed(call.call_id)
-            ToolDispatchCoordinator._record_batch_or_immediate_denial(harness, call.name, deferred_batch_denials)
-            return _error_outcome(call.call_id, call.name, hook_block, "PRE_TOOL_CALL_ABORT")
 
         await maybe_capture_interactive_workspace_snapshot(call.name, args_dict, merged_guard_ctx, turn_state)
         recovery.mark_dispatched(call.call_id)
@@ -570,9 +600,11 @@ class ToolDispatchCoordinator:
                 call_count=call_count,
                 repeat_suppress_threshold=effective_repeat_threshold,
             )
+            attach_hint = False
         else:
             from monika.application.agent.harness._remediation_playbook import is_security_denial_outcome
 
+            attach_hint = False
             if harness._is_mandatory_stage_tool(call.name, stage_ctx):
                 unpersisted_validation_failures.add(call.name)
             elif is_security_denial_outcome(outcome.error_code, outcome.content):
@@ -580,50 +612,16 @@ class ToolDispatchCoordinator:
             else:
                 if deferred_read_errors is not None and ToolDispatchCoordinator.is_read_only_planned_call(call):
                     deferred_read_errors.append(call.name)
-                rec_trans = getattr(harness.guardrail_controller, "record_transient_error", None)
-                if callable(rec_trans):
-                    raw_tr = rec_trans(call.name, args_dict)
-                    hint = raw_tr[1] if isinstance(raw_tr, tuple) and len(raw_tr) == 2 else None
-                    if hint and isinstance(hint, str) and hint not in outcome.content:
-                        outcome = ToolCallOutcome(
-                            call_id=outcome.call_id,
-                            name=outcome.name,
-                            content=f"{hint}\n{outcome.content}",
-                            is_error=outcome.is_error,
-                            error_code=outcome.error_code,
-                            additional_contexts=outcome.additional_contexts,
-                            media_blocks=outcome.media_blocks,
-                            presentation_card=outcome.presentation_card,
-                        )
+                if callable(getattr(harness.guardrail_controller, "record_transient_error", None)):
+                    attach_hint = True
                 elif deferred_read_errors is None or not ToolDispatchCoordinator.is_read_only_planned_call(call):
                     ToolDispatchCoordinator._record_batch_or_immediate_denial(
                         harness, call.name, deferred_batch_denials
                     )
         recovery.mark_completed(call.call_id)
-
-        if outcome.presentation_card is None:
-            try:
-                from monika.application.analysis.tools.tool_presentation import (
-                    build_presentation_card,
-                    wrap_presentation_card,
-                )
-
-                card = build_presentation_card(call.name, args_dict, outcome.content)
-                if card is not None:
-                    outcome = ToolCallOutcome(
-                        call_id=outcome.call_id,
-                        name=outcome.name,
-                        content=outcome.content,
-                        is_error=outcome.is_error,
-                        error_code=outcome.error_code,
-                        additional_contexts=outcome.additional_contexts,
-                        media_blocks=outcome.media_blocks,
-                        presentation_card=wrap_presentation_card(card),
-                    )
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
-
-        return outcome
+        return attach_outcome_hint_and_card(
+            harness, outcome, call.name, args_dict, attach_hint=attach_hint, notes=hook_context_notes
+        )
 
     @classmethod
     async def dispatch_tool_batch(
@@ -775,13 +773,14 @@ class ToolDispatchCoordinator:
     def _outcomes_have_pending_approval(outcomes: List[ToolCallOutcome]) -> bool:
         """Return True when any successful tool outcome yielded for interactive operator HITL confirmation."""
         for outcome in outcomes:
-            if outcome.is_error:
-                continue
-            raw = outcome.content
-            if not isinstance(raw, str) or "pending_operator_approval" not in raw:
+            if (
+                outcome.is_error
+                or not isinstance(outcome.content, str)
+                or "pending_operator_approval" not in outcome.content
+            ):
                 continue
             try:
-                parsed = json.loads(raw)
+                parsed = json.loads(outcome.content)
             except ValueError, TypeError:
                 return True
             if isinstance(parsed, dict) and parsed.get("status") == "pending_operator_approval":

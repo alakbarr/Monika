@@ -58,7 +58,6 @@ class _ChatAgentBase:
         interface: str
         _active_stream_delta_cb: Optional[Any]
         _domain_role_clients: dict[str, Any]
-        _session_approvals: dict[str, datetime]
         _active_session_tier: Optional[str]
         _active_session_model: Optional[str]
         _last_intent_decision: Optional[tuple[str, dict[str, Any]]]
@@ -75,6 +74,10 @@ class _ChatAgentBase:
         _turn_pending_actions: list[PendingAction]
         _last_turn_extra_pendings: list[PendingAction]
 
+        @property
+        def _session_approvals(self) -> dict[str, datetime]: ...
+        @_session_approvals.setter
+        def _session_approvals(self, value: dict[str, datetime]) -> None: ...
         @property
         def _last_intercepted_pending(self) -> Optional[PendingAction]: ...
         @_last_intercepted_pending.setter

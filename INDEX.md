@@ -1615,7 +1615,7 @@
     - `classify_action_type(tool_name: str, arguments: Optional[Mapping[str, Any]]) -> Tuple[Optional[str], str]` - *Classify whether `tool_name` + `arguments` requires HITL approval under `mode`.*
     - `evaluate(tool_name: str, arguments: Optional[Mapping[str, Any]]) -> PermissionDecision` - *Evaluate tool execution permission fail-closed across all autonomy modes.*
 - **Top-Level Functions**:
-  - `is_protected_harness_config_path(path_str: str) -> bool`: Return True if path points to declarative project hook config (.monika/hooks.yaml).
+  - `is_protected_harness_config_path(path_str: str) -> bool`: Return True if path points to declarative hook or permission config (.monika/{hooks,permissions}.yaml).
   - `resolve_autonomy_mode() -> AutonomyMode`: Resolve active AutonomyMode fail-closed from guard_context, config, or channel.
   - `extract_candidate_target_paths(arguments: Optional[Mapping[str, Any]]) -> list[str]`: Extract filesystem path arguments from flat or patch-style tool payloads.
   - `is_path_within_workspace(target_path: str, workspace_cwd: str) -> bool`: Return True if `target_path` resolves strictly within `workspace_cwd`.
@@ -6132,6 +6132,7 @@
     - `create_docker_sandbox() -> ContainerSandboxPort`
     - `create_win32_confined_job() -> Optional[object]`
     - `assign_process_to_win32_job(job_handle: object, proc: object) -> bool`
+    - `confine_existing_pid_to_win32_job(pid: int) -> Optional[object]`
     - `spawn_in_win32_confined_job(cmd: list[str]) -> tuple[subprocess.Popen[str], Optional[object]]`
     - `terminate_win32_job(job_handle: object) -> None`
     - `scan_pty_query_reply(line: str) -> Optional[str]`
@@ -7107,8 +7108,8 @@
 - **Classes**:
   - `class ActionStateComponent(_ChatAgentBase)`: Mixin managing pending action state, session approval gates, and confirmations.
     - `async mark_pending_presented(action_id: str) -> Optional[PendingAction]` - *Stamp UI presentation time so confirmation countdown begins when buttons appear, then persist.*
-    - `is_symbol_session_approved(symbol: str) -> bool` - *Periksa apakah simbol memiliki izin approval aktif pada level sesi.*
-    - `add_session_approval(symbol: str) -> datetime` - *Berikan izin sesi berdurasi 4 jam untuk simbol tertentu.*
+    - `is_symbol_session_approved(symbol: str) -> bool` - *Periksa apakah simbol memiliki izin approval aktif pada level sesi via UserApprovalService SSoT.*
+    - `add_session_approval(symbol: str) -> datetime` - *Berikan izin sesi berdurasi 4 jam untuk simbol tertentu via UserApprovalService SSoT.*
     - `async get_pending_action(action_id: str) -> Optional[PendingAction]` - *Fetch pending action from memory or restore from DB.*
     - `has_pending_action_in_memory(action_id: str) -> bool` - *Return True if `action_id` is currently tracked in the in-memory pending map.*
     - `async expire_pending_action(action_id: str) -> Optional[PendingAction]` - *Expire an unconfirmed pending action from memory and persistent store, returning it if cleared.*
@@ -7236,6 +7237,9 @@
   - `has_pending_steering(harness: Any, steering_queue: Any) -> bool`: Return True when harness or external steering queue holds unread mid-batch steering messages.
   - `async maybe_capture_interactive_workspace_snapshot(tool_name: str, tool_args: Dict[str, Any], merged_guard_ctx: Optional[Dict[str, Any]], ...) -> Optional[str]`: Non-fatally capture a shadow WorkspaceSnapshot before the first interactive file mutation of a turn.
   - `async emit_turn_pre_execute_event(ctx: Any, tool_calls: list[dict[str, Any]]) -> None`: Emit non-fatal agent.turn.pre_execute event before dispatching a tool batch.
+  - `async evaluate_pre_tool_hook_block(hook_block: Dict[str, Any]) -> Any`: Resolve a PRE_TOOL_CALL hook block: escalate `require_approval` via SafetyFortress or return error outcome.
+  - `apply_hook_context_notes(outcome: Any, tool_name: str, notes: List[str]) -> Any`: Attach PRE_TOOL_CALL additional_context notes onto ToolCallOutcome.additional_contexts.
+  - `attach_outcome_hint_and_card(harness: Any, outcome: Any, tool_name: str, ...) -> Any`: Attach transient-error hint (optional), presentation card, and hook context notes to an outcome.
 
 #### `_remediation_playbook.py` - *10-Class Deterministic Remediation Playbook Matrix & FailoverReason diagnostics bridge.*
 - **Path**: [`src/monika/application/agent/harness/_remediation_playbook.py`](src/monika/application/agent/harness/_remediation_playbook.py)
@@ -7969,7 +7973,7 @@
   - `check_observed_state_write(obs_gate: Any, tool_name: str, tool_args: Dict[str, Any], ...) -> Optional[Dict[str, Any]]`: Verify via ObservedStateGate that any existing file being mutated was previously read in full.
   - `record_observed_state_side_effect(obs_gate: Any, tool_name: str, tool_args: Dict[str, Any], ...) -> List[str]`: Record file writes and reads in ObservedStateGate; returns successfully mutated file paths.
   - `check_broker_reconciliation_lock(journal: Any, tool_name: str, session_id: str, ...) -> Optional[Dict[str, Any]]`: Fail-closed block when a financial mutation is attempted while broker reconciliation is pending.
-  - `async emit_pre_tool_call_hook(tool_name: str, tool_args: Dict[str, Any], stage_name: str) -> Optional[Dict[str, Any]]`: Emit PluginHook.PRE_TOOL_CALL and return a fail-closed blocked dict if any plugin aborts.
+  - `async emit_pre_tool_call_hook(tool_name: str, tool_args: Dict[str, Any], stage_name: str) -> Optional[Dict[str, Any]]`: Emit PluginHook.PRE_TOOL_CALL and apply structured decisions, input rewrites, or fail-closed blocks.
   - `evaluate_guardrail_verdict(harness: Any, c_name: str, c_input: Dict[str, Any], ...) -> Optional[dict]`: Validate call against GuardrailController; returns error tool_result dict or None.
   - `invoke_tool_family_quota_check(compactor: Any, tool_name: str, scoped_calls: List[str]) -> Tuple[bool, Optional[str]]`: Invoke compactor.check_tool_family_quota safely across real engines and 2-arg test lambdas.
   - `check_submission_safety_gates(harness: Any, c_name: str, c_input: Dict[str, Any], ...) -> Optional[dict]`: Enforce Turn-1 technical inspection and verification ledger checks on submit_asset_analysis.
@@ -7997,11 +8001,21 @@
   - `class ApprovalAuditRecord`: Historical audit entry for authorization requests.
   - `class UserApprovalService`: Coordinates interactive operator approvals across multi-surface interfaces.
     - `__init__(default_timeout_seconds: float)`
+    - `get_symbol_grant_store(scope_key: str) -> Dict[str, datetime]` - *Return SSoT symbol session-approval mapping for a chat/channel scope.*
+    - `is_symbol_session_approved(scope_key: str, symbol: str) -> bool` - *Check whether `symbol` has a valid non-expired session grant under `scope_key`.*
+    - `grant_symbol_session_approval(scope_key: str, symbol: str) -> datetime` - *Grant a bounded-TTL session approval for non-capital actions on `symbol`.*
+    - `clear_symbol_session_store(scope_key: str) -> None` - *Clear all symbol session approvals associated with `scope_key`.*
+    - `clear_session_grants(session_id: Optional[str]) -> None` - *Clear cached session and pattern approval grants for `session_id` or all sessions.*
+    - `grant_session_approval(session_id: str, action_type: str) -> bool` - *Cache a session-level approval grant unless action is broker-write or secret-sensitive.*
+    - `grant_pattern_approval(session_id: str, pattern: str) -> bool` - *Cache a wildcard pattern approval grant unless action is broker-write or secret-sensitive.*
+    - `has_session_or_pattern_grant(session_id: str, action_type: str) -> Optional[ApprovalOutcome]` - *Return ALLOWED_SESSION or ALLOWED_PATTERN if a valid non-expired grant matches.*
     - `register_answerer(answerer_fn: Callable[[str, str, Dict[str, Any]], Awaitable[ApprovalOutcome]], scope: Optional[str]) -> None` - *Registers an interactive human-in-the-loop answerer callback (global or scoped by session/surface).*
     - `unregister_answerer(scope: Optional[str]) -> None` - *Removes the active answerer callback (global or for a specific scope).*
     - `async request_approval(action_type: str, description: str, details: Optional[Dict[str, Any]], ...) -> ApprovalOutcome` - *Requests explicit operator authorization.*
     - `async get_audit_history(limit: int) -> List[Dict[str, Any]]` - *Returns recent authorization audit records.*
 - **Top-Level Functions**:
+  - `is_allowed_approval_outcome(outcome: Any) -> bool`: Return True for any positive approval outcome (once, session, or pattern).
+  - `is_never_cached_approval(action_type: str, tool_name: str, arguments: Optional[Mapping[str, Any]]) -> bool`: Return True if approval must stay single-use (broker/capital writes, secret paths, hardline shell).
   - `get_user_approval_service() -> UserApprovalService`: Return process singleton UserApprovalService.
 
 #### `verification_evidence_ledger.py` - *Verification Evidence Ledger for Trading Agent Harness.*
@@ -15938,6 +15952,7 @@
     - `create_docker_sandbox() -> ContainerSandboxPort`
     - `create_win32_confined_job() -> Optional[object]`
     - `assign_process_to_win32_job(job_handle: object, proc: object) -> bool`
+    - `confine_existing_pid_to_win32_job(pid: int) -> Optional[object]`
     - `spawn_in_win32_confined_job(cmd: list[str]) -> tuple[subprocess.Popen[str], Optional[object]]`
     - `terminate_win32_job(job_handle: object) -> None`
     - `scan_pty_query_reply(line: str) -> Optional[str]`
@@ -16701,6 +16716,8 @@
     - `async acquire_browser(priority: Literal['release_critical', 'normal']) -> AsyncIterator[Any]` - *Serialize access through the single Chromium tree with `release_critical` priority preemption.*
     - `async prune_idle() -> bool` - *Close idle browser + SSRF proxy atomically when no page, active op, or waiter is held.*
     - `apply_scraping_config(scraping_cfg: Mapping[str, Any]) -> None` - *Apply validated scraping config limits (idle TTL, free RAM guard, browser tier mode).*
+    - `allow_dev_server_port(port: int) -> int` - *Allow scoped loopback QA navigation on an ephemeral local dev-server port.*
+    - `revoke_dev_server_port(port: int) -> None` - *Revoke a previously scoped local dev-server port from controller and proxy.*
     - `async get_or_open_page(session_id: str, url: Optional[str]) -> Any`
     - `async fetch_page(url: str) -> str` - *Fetch SSRF-validated HTML via an isolated ephemeral Playwright context under Semaphore(1).*
     - `resolve_selector(session_id: str, selector: str) -> str` - *Resolve an ARIA ref token (`e1` or `@e1`) to a CSS selector when registered.*
@@ -16722,12 +16739,14 @@
 - **Path**: [`src/monika/infrastructure/browser/ssrf_proxy.py`](src/monika/infrastructure/browser/ssrf_proxy.py)
 - **Classes**:
   - `class SSRFEnforcingProxy`: Loopback HTTP/CONNECT proxy enforcing `ssrf_guard` IP pinning and strict HTTP framing.
-    - `__init__(require_auth: bool, allowed_ports: Optional[Set[int]]) -> None`
+    - `__init__(require_auth: bool, allowed_ports: Optional[Set[int]], allowed_loopback_ports: Optional[Iterable[int]]) -> None`
+    - `allow_loopback_port(port: int) -> int` - *Register a validated ephemeral dev-server loopback port on this proxy.*
+    - `revoke_loopback_port(port: int) -> None` - *Remove a previously allowed dev-server loopback port from this proxy.*
     - `proxy_url() -> str`
     - `async start() -> int`
     - `async stop() -> None`
 - **Top-Level Functions**:
-  - `async resolve_and_validate_host(host: str, port: int, allowed_ports: Optional[Set[int]]) -> Tuple[str, int]`: Resolve `host` asynchronously and return the first safe non-private IP address.
+  - `async resolve_and_validate_host(host: str, port: int, allowed_ports: Optional[Set[int]]) -> Tuple[str, int]`: Resolve `host` asynchronously and return the first safe non-private IP (or scoped dev loopback).
 
 #### `stealth_helpers.py` - *Stealth Playwright launch helpers, cookie normalizer, and profile cache reaper.*
 - **Path**: [`src/monika/infrastructure/browser/stealth_helpers.py`](src/monika/infrastructure/browser/stealth_helpers.py)

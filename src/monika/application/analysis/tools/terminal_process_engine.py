@@ -65,25 +65,15 @@ PtyQueryResponder = _PtyQueryResponderBridge
 
 
 def rewrite_sudo_command(command: str) -> str:
-    """
-    Sanitizes or rewrites 'sudo' commands for environments without sudo or running as root/Windows.
-    """
+    """Sanitizes or rewrites 'sudo' commands for environments without sudo or running as root/Windows."""
     if not command:
         return command
-
-    # On Windows: sudo does not exist natively
-    if sys.platform == "win32":
-        cleaned = re.sub(r"(^|[;&|]\s*)sudo(\s+-[A-Za-z0-9]+)*\s+", r"\1", command)
-        return cleaned.strip()
-
-    # On POSIX: if running as UID 0 (root), strip sudo
     try:
-        if hasattr(os, "geteuid") and os.geteuid() == 0:
-            cleaned = re.sub(r"(^|[;&|]\s*)sudo(\s+-[A-Za-z0-9]+)*\s+", r"\1", command)
-            return cleaned.strip()
+        strip_sudo = sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0)
     except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
-
+        strip_sudo = False
+    if strip_sudo:
+        return re.sub(r"(^|[;&|]\s*)sudo(\s+-[A-Za-z0-9]+)*\s+", r"\1", command).strip()
     return command
 
 
@@ -103,6 +93,27 @@ class ProcessEntry:
     owner_agent_id: str = "main"
     sandbox_backend: str = "host"
     job_handle: Optional[object] = field(default=None, repr=False, compare=False)
+
+
+def _docker_unavailable_or_fallback(
+    require_docker: bool,
+    status: str,
+    error: str,
+    session_id: str,
+    warn_msg: str,
+) -> Optional[Dict[str, Any]]:
+    if require_docker:
+        return {"success": False, "exit_code": -1, "status": status, "error": error, "session_id": session_id}
+    logger.warning(warn_msg)
+    return None
+
+
+def _close_stream_quietly(stream: Any, label: str) -> None:
+    if stream and not getattr(stream, "closed", True):
+        try:
+            stream.close()
+        except Exception as exc:
+            logger.debug(f"[TerminalProcessEngine] {label} close error: {exc}")
 
 
 class TerminalProcessEngine:
@@ -229,43 +240,44 @@ class TerminalProcessEngine:
         session_id: str,
         owner_agent_id: str,
         require_docker: bool,
+        workspace_mount_mode: str = "ephemeral_tmpfs",
     ) -> Optional[Dict[str, Any]]:
+        import inspect
+
         port = self._resolve_runtime_port()
         backend = None
         if port is not None:
             try:
-                backend = port.create_docker_sandbox(
-                    image="python:3.11-slim",
-                    memory_limit="512m",
-                    cpu_limit="1.0",
-                    pids_limit=64,
-                    ephemeral=True,
-                )
+                docker_kwargs: Dict[str, Any] = {
+                    "image": "python:3.11-slim",
+                    "memory_limit": "512m",
+                    "cpu_limit": "1.0",
+                    "pids_limit": 64,
+                    "ephemeral": True,
+                }
+                if workspace_mount_mode != "ephemeral_tmpfs":
+                    sig_params = inspect.signature(port.create_docker_sandbox).parameters
+                    if "workspace_mount_mode" in sig_params:
+                        docker_kwargs["workspace_mount_mode"] = workspace_mount_mode
+                    if "workspace_host_dir" in sig_params:
+                        docker_kwargs["workspace_host_dir"] = cwd
+                backend = port.create_docker_sandbox(**docker_kwargs)
             except Exception as exc:
                 logger.warning(f"[TerminalProcessEngine] Failed to initialize Docker sandbox: {exc}")
                 backend = None
 
         if backend is None or not backend.is_available():
-            if require_docker:
-                return {
-                    "success": False,
-                    "exit_code": -1,
-                    "status": "docker_unavailable",
-                    "error": "Docker sandbox requested (require_docker=True), but Docker CLI/daemon is unavailable.",
-                    "session_id": session_id,
-                }
-            logger.warning("[TerminalProcessEngine] Docker unavailable; falling back to confined host sandbox.")
-            return None
+            return _docker_unavailable_or_fallback(
+                require_docker,
+                "docker_unavailable",
+                "Docker sandbox requested (require_docker=True), but Docker CLI/daemon is unavailable.",
+                session_id,
+                "[TerminalProcessEngine] Docker unavailable; falling back to confined host sandbox.",
+            )
 
         async def _run_in_container() -> Any:
             try:
-                return await backend.aexecute(
-                    command,
-                    cwd=cwd,
-                    timeout=float(timeout),
-                    env=env,
-                    session_id=session_id,
-                )
+                return await backend.aexecute(command, cwd=cwd, timeout=float(timeout), env=env, session_id=session_id)
             finally:
                 try:
                     await backend.aclose()
@@ -284,28 +296,22 @@ class TerminalProcessEngine:
             else:
                 res = asyncio.run(_run_in_container())
         except Exception as exc:
-            if require_docker:
-                return {
-                    "success": False,
-                    "exit_code": -1,
-                    "status": "docker_error",
-                    "error": f"Docker execution failed: {exc}",
-                    "session_id": session_id,
-                }
-            logger.warning(f"[TerminalProcessEngine] Docker execution failed ({exc}); falling back to host sandbox.")
-            return None
+            return _docker_unavailable_or_fallback(
+                require_docker,
+                "docker_error",
+                f"Docker execution failed: {exc}",
+                session_id,
+                f"[TerminalProcessEngine] Docker execution failed ({exc}); falling back to host sandbox.",
+            )
 
         if getattr(res, "daemon_unavailable", False):
-            if require_docker:
-                return {
-                    "success": False,
-                    "exit_code": -1,
-                    "status": "docker_unavailable",
-                    "error": getattr(res, "stderr", "") or "Docker daemon unavailable (require_docker=True).",
-                    "session_id": session_id,
-                }
-            logger.warning("[TerminalProcessEngine] Docker daemon unavailable; falling back to confined host sandbox.")
-            return None
+            return _docker_unavailable_or_fallback(
+                require_docker,
+                "docker_unavailable",
+                getattr(res, "stderr", "") or "Docker daemon unavailable (require_docker=True).",
+                session_id,
+                "[TerminalProcessEngine] Docker daemon unavailable; falling back to confined host sandbox.",
+            )
 
         stdout_txt = str(getattr(res, "stdout", "") or "")
         stderr_txt = str(getattr(res, "stderr", "") or "")
@@ -353,6 +359,8 @@ class TerminalProcessEngine:
         promote_on_timeout: bool = True,
         sandbox: Optional[str] = None,
         require_docker: bool = False,
+        sandbox_mode: Optional[str] = None,
+        workspace_mount_mode: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Executes a shell command either in foreground (blocking up to timeout) or
@@ -420,6 +428,26 @@ class TerminalProcessEngine:
         # Choose shell based on platform
         shell = ["powershell.exe", "-NoProfile", "-Command"] if sys.platform == "win32" else ["/bin/bash", "-c"]
 
+        norm_sbox_mode = (sandbox_mode or "").strip().lower().replace("-", "_")
+        if norm_sbox_mode in ("readonly", "strict_readonly"):
+            from monika.core.security._tool_safety_predicates import is_safe_read_only_terminal
+
+            if not is_safe_read_only_terminal(command) and not (
+                isinstance(sandbox, str) and sandbox.strip().lower() == "docker"
+            ):
+                return {
+                    "success": False,
+                    "exit_code": 126,
+                    "status": "sandbox_readonly_blocked",
+                    "error": "Read-only sandbox mode blocks mutating host terminal commands.",
+                    "session_id": session_id,
+                }
+
+        eff_mount_mode = (workspace_mount_mode or "").strip().lower() or (
+            "readonly"
+            if norm_sbox_mode in ("readonly", "strict_readonly")
+            else ("workspace_write" if norm_sbox_mode == "workspace_write" else "ephemeral_tmpfs")
+        )
         if (isinstance(sandbox, str) and sandbox.strip().lower() == "docker") or require_docker:
             docker_res = self._try_execute_docker(
                 command=command,
@@ -429,6 +457,7 @@ class TerminalProcessEngine:
                 session_id=session_id,
                 owner_agent_id=owner_agent_id,
                 require_docker=require_docker,
+                workspace_mount_mode=eff_mount_mode,
             )
             if docker_res is not None:
                 return docker_res
@@ -697,26 +726,14 @@ class TerminalProcessEngine:
         try:
             # Close stdin before killing; wait until tree is dead before closing stdout/stderr
             # so _reader_worker's blocking readline() does not deadlock on CPython's TextIOWrapper lock.
-            stdin_stream = getattr(proc, "stdin", None)
-            if stdin_stream and not getattr(stdin_stream, "closed", True):
-                try:
-                    stdin_stream.close()
-                except Exception as exc:
-                    logger.debug(f"[TerminalProcessEngine] stdin close error: {exc}")
-
+            _close_stream_quietly(getattr(proc, "stdin", None), "stdin")
             self._terminate_process_tree(proc, entry, propagate_errors=True)
-
             try:
                 proc.wait(timeout=1)
             except Exception as exc:
                 logger.debug(f"[TerminalProcessEngine] wait after kill error: {exc}")
-
             for stream in (getattr(proc, "stdout", None), getattr(proc, "stderr", None)):
-                if stream and not getattr(stream, "closed", True):
-                    try:
-                        stream.close()
-                    except Exception as exc:
-                        logger.debug(f"[TerminalProcessEngine] stream close error: {exc}")
+                _close_stream_quietly(stream, "stream")
 
             with self._lock:
                 entry.is_running = False
@@ -764,8 +781,7 @@ def run_terminal_command(
     promote_on_timeout: bool = True,
 ) -> Dict[str, Any]:
     """Execute shell command with auto-promotion on timeout."""
-    engine = get_terminal_engine()
-    return engine.execute(
+    return get_terminal_engine().execute(
         command=command,
         background=background,
         timeout=timeout,

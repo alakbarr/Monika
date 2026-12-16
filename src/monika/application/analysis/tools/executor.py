@@ -116,6 +116,7 @@ class ToolExecutor(
         self.principal_id: Optional[str] = None
         self.session_id: Optional[str] = str(session_id) if session_id is not None and str(session_id).strip() else None
         self.untrusted_content_ingested: bool = False
+        self.provenance_tags: list[Any] = []
         self._submitted_analysis_id: Optional[int] = None
         self._submitted_brief_id: Optional[int] = None
         self._pending_charts: dict[str, Any] = {}

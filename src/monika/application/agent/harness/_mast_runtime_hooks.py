@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+import json
 import logging
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from monika.core.security.tool_classification import unwrap_deferred_tool_call
 
@@ -101,3 +103,80 @@ async def emit_turn_pre_execute_event(ctx: Any, tool_calls: list[dict[str, Any]]
         )
     except Exception as emit_err:
         logger.warning(f"[UnifiedAgentLoop] pre_execute event emit failed: {emit_err}")
+
+
+async def evaluate_pre_tool_hook_block(
+    hook_block: Dict[str, Any],
+    *,
+    call_id: str,
+    tool_name: str,
+    args_dict: Dict[str, Any],
+    session_id: str,
+    domain_profile: str,
+    approval_cb: Any,
+) -> Any:
+    """Resolve a PRE_TOOL_CALL hook block: escalate `require_approval` via SafetyFortress or return error outcome."""
+    from monika.application.agent.harness.tool_safety_policy import ToolSafetyPolicy
+    from monika.application.agent.harness.tool_scheduler import ToolCallOutcome
+
+    if hook_block.get("require_approval"):
+        return await ToolSafetyPolicy.evaluate_gate(
+            call_id=call_id,
+            tool_name=tool_name,
+            arguments=args_dict,
+            session_id=session_id,
+            domain_profile=domain_profile,
+            require_approval=True,
+            approval_callback=approval_cb,
+            override_action_type="pre_tool_call_hook",
+            override_action_desc=str(hook_block.get("error") or f"Hook confirmation for {tool_name}"),
+        )
+    return ToolCallOutcome(
+        call_id=call_id,
+        name=tool_name,
+        content=json.dumps(hook_block),
+        is_error=True,
+        error_code=str(hook_block.get("code") or "PRE_TOOL_CALL_ABORT"),
+    )
+
+
+def apply_hook_context_notes(outcome: Any, tool_name: str, notes: List[str]) -> Any:
+    """Attach PRE_TOOL_CALL additional_context notes onto ToolCallOutcome.additional_contexts."""
+    clean = [str(n).strip() for n in notes if n and str(n).strip()]
+    if not clean:
+        return outcome
+    ctx_msg = {"role": "user", "content": f"[Hook context for {tool_name}]: " + " | ".join(clean)}
+    existing = list(getattr(outcome, "additional_contexts", None) or ())
+    return replace(outcome, additional_contexts=[*existing, ctx_msg])
+
+
+def attach_outcome_hint_and_card(
+    harness: Any,
+    outcome: Any,
+    tool_name: str,
+    args_dict: Dict[str, Any],
+    *,
+    attach_hint: bool = False,
+    notes: Optional[List[str]] = None,
+) -> Any:
+    """Attach transient-error hint (optional), presentation card, and hook context notes to an outcome."""
+    if attach_hint:
+        rec_trans = getattr(getattr(harness, "guardrail_controller", None), "record_transient_error", None)
+        if callable(rec_trans):
+            raw_tr = rec_trans(tool_name, args_dict)
+            hint = raw_tr[1] if isinstance(raw_tr, tuple) and len(raw_tr) == 2 else None
+            if hint and isinstance(hint, str) and hint not in outcome.content:
+                outcome = replace(outcome, content=f"{hint}\n{outcome.content}")
+    if getattr(outcome, "presentation_card", None) is None:
+        try:
+            from monika.application.analysis.tools.tool_presentation import (
+                build_presentation_card,
+                wrap_presentation_card,
+            )
+
+            card = build_presentation_card(tool_name, args_dict, outcome.content)
+            if card is not None:
+                outcome = replace(outcome, presentation_card=wrap_presentation_card(card))
+        except Exception:
+            logging.getLogger("monika.suppressed").debug("suppressed")
+    return apply_hook_context_notes(outcome, tool_name, notes or [])
