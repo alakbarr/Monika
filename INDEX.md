@@ -1397,6 +1397,10 @@
     - `get_diff() -> str` - *Return git diff plus untracked/created file summary inside the worktree.*
     - `land_changes() -> Dict[str, Any]` - *Land clean worktree edits onto `base_dir` or save a `.patch` artifact before cleanup.*
     - `cleanup() -> None` - *Prune and safely delete the worktree and temporary branch.*
+    - `async asetup() -> Path` - *Non-blocking async wrapper for `setup()` via `asyncio.to_thread`.*
+    - `async aget_diff() -> str` - *Non-blocking async wrapper for `get_diff()` via `asyncio.to_thread`.*
+    - `async aland_changes() -> Dict[str, Any]` - *Non-blocking async wrapper for `land_changes()` via `asyncio.to_thread`.*
+    - `async acleanup() -> None` - *Non-blocking async wrapper for `cleanup()` via `asyncio.to_thread`.*
 
 ### Folder: `src/monika/core/risk` <a id="folder-srcmonikacorerisk"></a>
 
@@ -7402,6 +7406,7 @@
     - `is_turn_limit_reached() -> bool` - *Check if max allowed turns have been consumed.*
   - `class LoopRunState`: Mutable per-run execution context shared across TurnRunner and ToolDispatchCoordinator.
 - **Top-Level Functions**:
+  - `push_steering_message(target: Any, msg: SteeringMessage) -> bool`: Push a SteeringMessage onto HarnessState, UnifiedAgentLoop, asyncio.Queue, or deque/list.
   - `prepare_turn_phase(state: HarnessState, current_messages: List[dict]) -> PhaseVerdict`: Pre-LLM phase: Validate turn bounds and enforce role alternation.
   - `evaluate_response_phase(state: HarnessState, response: Any, stop_reason: str, ...) -> PhaseVerdict`: Post-LLM phase: Check truncation, safety refusals, and response quality.
   - `handle_error_phase(state: HarnessState, exc: Exception) -> PhaseVerdict`: Error handling phase: Classify exception and assign recovery verdict.
@@ -8043,6 +8048,16 @@
 - **Top-Level Functions**:
   - `async capture_workspace_diff_summary(workspace_root: str | None) -> str`: Capture bounded read-only git status/diff summary for Skeptic Evaluator context.
 
+#### `mission_initializer.py` - *Wave-0 Mission Initializer, Default-FAIL feature_list.json, progress.md & objective delta helpers.*
+- **Path**: [`src/monika/application/agent/missions/mission_initializer.py`](src/monika/application/agent/missions/mission_initializer.py)
+- **Top-Level Functions**:
+  - `format_head_tail(text: str, max_chars: int) -> str`: Preserve both critical head failure context and recent tail within bounded char budget.
+  - `initialize_mission_artifacts(mission: MissionRecord) -> dict[str, Any]`: Initialize `.monika/feature_list.json` (Default-FAIL) and `.monika/progress.md` for a mission workspace.
+  - `update_mission_artifacts(workspace_root: str | None, mission_id: str) -> tuple[int, int]`: Update `feature_list.json` (only on empirical evidence) and append wave checkpoint to `progress.md`.
+  - `count_feature_list_status(workspace_root: str | None) -> tuple[int, int]`: Return `(passed_count, total_count)` from `.monika/feature_list.json` when present.
+  - `read_mission_progress_snapshot(workspace_root: str | None, max_chars: int) -> str`: Read compact `.monika/feature_list.json` + `.monika/progress.md` state for next-wave hydration.
+  - `compute_workspace_content_digest(workspace_root: str | None, max_files: int) -> str`: Compute a fast deterministic digest over workspace files for objective plateau detection.
+
 #### `mission_runner.py` - *Multi-wave autonomous mission runner with bounded hydration, E-Stop, budget governor, and Dual-Gate Evaluator.*
 - **Path**: [`src/monika/application/agent/missions/mission_runner.py`](src/monika/application/agent/missions/mission_runner.py)
 - **Classes**:
@@ -8207,6 +8222,8 @@
     - `to_dict() -> Dict[str, Any]`
   - `class TeamMessagingRouter`: Coordinates asynchronous message delivery and buffering across subagents.
     - `__init__(max_inbox_size: int)`
+    - `attach_steering_queue(agent_id: str, steering_queue: Any) -> None` - *Bind a target HarnessState/UnifiedAgentLoop/Queue for reactive team message wakeups.*
+    - `detach_steering_queue(agent_id: str) -> None` - *Remove any bound reactive steering queue for an agent.*
     - `async register_agent(agent_id: str) -> None` - *Explicitly registers an active agent worker to receive team messages.*
     - `async unregister_agent(agent_id: str) -> None` - *Cleans up and removes an agent inbox upon worker retirement.*
     - `async send_message(sender_agent_id: str, recipient_agent_id: str, content: str, ...) -> TeamMessage` - *Dispatches a direct, broadcast, or interrupt message to recipient inbox(es).*

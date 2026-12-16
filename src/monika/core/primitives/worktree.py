@@ -11,6 +11,7 @@ from colliding with or corrupting the main working tree.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
@@ -24,6 +25,21 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 logger = logging.getLogger("TradingAgent.Utils.Worktree")
 
 SUBAGENT_ID_REGEX = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+_GIT_SAFE_CONFIG_FLAGS: tuple[str, ...] = (
+    "-c",
+    "filter.clean=",
+    "-c",
+    "filter.smudge=",
+    "-c",
+    "filter.process=",
+    "-c",
+    "core.fsmonitor=false",
+)
+
+
+def _git_cmd(*args: str) -> list[str]:
+    """Build a git invocation bypassing slow smudge/clean filters and fsmonitor."""
+    return ["git", *_GIT_SAFE_CONFIG_FLAGS, *args]
 
 
 class SubagentWorktree:
@@ -68,7 +84,7 @@ class SubagentWorktree:
         """Check if base_dir is inside a valid git repository."""
         try:
             res = subprocess.run(
-                ["git", "rev-parse", "--is-inside-work-tree"],
+                _git_cmd("rev-parse", "--is-inside-work-tree"),
                 cwd=str(self.base_dir),
                 capture_output=True,
                 text=True,
@@ -82,7 +98,7 @@ class SubagentWorktree:
     def _detect_parent_dirty_files(self) -> list[str]:
         """Inspect uncommitted tracked/untracked files in base_dir (ignoring .worktrees/)."""
         res = subprocess.run(
-            ["git", "status", "--porcelain"],
+            _git_cmd("status", "--porcelain"),
             cwd=str(self.base_dir),
             capture_output=True,
             text=True,
@@ -106,7 +122,7 @@ class SubagentWorktree:
         """Overlay uncommitted parent tracked diffs and untracked workspace files into worktree_dir."""
         applied_any = False
         diff_res = subprocess.run(
-            ["git", "diff", "HEAD", "--binary"],
+            _git_cmd("diff", "HEAD", "--binary"),
             cwd=str(self.base_dir),
             capture_output=True,
             text=True,
@@ -115,7 +131,7 @@ class SubagentWorktree:
         )
         if diff_res.returncode == 0 and diff_res.stdout.strip():
             apply_res = subprocess.run(
-                ["git", "apply", "--allow-empty", "-"],
+                _git_cmd("apply", "--allow-empty", "-"),
                 cwd=str(self.worktree_dir),
                 input=diff_res.stdout,
                 capture_output=True,
@@ -129,7 +145,7 @@ class SubagentWorktree:
                 logger.warning("[SubagentWorktree] Applying dirty parent diff failed: %s", apply_res.stderr.strip())
 
         untracked_res = subprocess.run(
-            ["git", "ls-files", "--others", "--exclude-standard"],
+            _git_cmd("ls-files", "--others", "--exclude-standard"),
             cwd=str(self.base_dir),
             capture_output=True,
             text=True,
@@ -172,7 +188,7 @@ class SubagentWorktree:
                     )
                     logger.warning("[SubagentWorktree] %s", self.dirty_base_warning)
                 # Add git worktree on a dedicated branch
-                cmd = ["git", "worktree", "add", "-b", self.branch_name, str(self.worktree_dir)]
+                cmd = _git_cmd("worktree", "add", "-b", self.branch_name, str(self.worktree_dir))
                 proc = subprocess.run(
                     cmd,
                     cwd=str(self.base_dir),
@@ -212,7 +228,7 @@ class SubagentWorktree:
         if self._is_git_worktree:
             try:
                 res = subprocess.run(
-                    ["git", "diff", "HEAD"],
+                    _git_cmd("diff", "HEAD"),
                     cwd=str(self.worktree_dir),
                     capture_output=True,
                     text=True,
@@ -222,7 +238,7 @@ class SubagentWorktree:
                 if res.returncode == 0 and res.stdout.strip():
                     chunks.append(res.stdout.strip())
                 untracked = subprocess.run(
-                    ["git", "ls-files", "--others", "--exclude-standard"],
+                    _git_cmd("ls-files", "--others", "--exclude-standard"),
                     cwd=str(self.worktree_dir),
                     capture_output=True,
                     text=True,
@@ -253,7 +269,7 @@ class SubagentWorktree:
         tracked: List[str] = []
         untracked: List[str] = []
         diff_names = subprocess.run(
-            ["git", "diff", "--name-only", "HEAD"],
+            _git_cmd("diff", "--name-only", "HEAD"),
             cwd=str(self.worktree_dir),
             capture_output=True,
             text=True,
@@ -264,7 +280,7 @@ class SubagentWorktree:
             tracked = [ln.strip() for ln in diff_names.stdout.splitlines() if ln.strip()]
 
         untracked_proc = subprocess.run(
-            ["git", "ls-files", "--others", "--exclude-standard"],
+            _git_cmd("ls-files", "--others", "--exclude-standard"),
             cwd=str(self.worktree_dir),
             capture_output=True,
             text=True,
@@ -335,7 +351,7 @@ class SubagentWorktree:
 
             if untracked_files:
                 subprocess.run(
-                    ["git", "add", "-N", "--", *untracked_files],
+                    _git_cmd("add", "-N", "--", *untracked_files),
                     cwd=str(self.worktree_dir),
                     capture_output=True,
                     text=True,
@@ -344,7 +360,7 @@ class SubagentWorktree:
                 )
 
             diff_proc = subprocess.run(
-                ["git", "diff", "HEAD", "--no-color"],
+                _git_cmd("diff", "HEAD", "--no-color"),
                 cwd=str(self.worktree_dir),
                 capture_output=True,
                 text=True,
@@ -381,7 +397,7 @@ class SubagentWorktree:
                     }
 
             dry = subprocess.run(
-                ["git", "apply", "--check", "-"],
+                _git_cmd("apply", "--check", "-"),
                 cwd=str(self.base_dir),
                 input=patch_text,
                 capture_output=True,
@@ -400,7 +416,7 @@ class SubagentWorktree:
                 }
 
             applied = subprocess.run(
-                ["git", "apply", "-"],
+                _git_cmd("apply", "-"),
                 cwd=str(self.base_dir),
                 input=patch_text,
                 capture_output=True,
@@ -451,7 +467,7 @@ class SubagentWorktree:
             try:
                 # Remove git worktree
                 subprocess.run(
-                    ["git", "worktree", "remove", "--force", str(self.worktree_dir)],
+                    _git_cmd("worktree", "remove", "--force", str(self.worktree_dir)),
                     cwd=str(self.base_dir),
                     capture_output=True,
                     text=True,
@@ -460,7 +476,7 @@ class SubagentWorktree:
                 )
                 # Delete temporary branch
                 subprocess.run(
-                    ["git", "branch", "-D", self.branch_name],
+                    _git_cmd("branch", "-D", self.branch_name),
                     cwd=str(self.base_dir),
                     capture_output=True,
                     text=True,
@@ -479,6 +495,35 @@ class SubagentWorktree:
                 logger.warning(f"[SubagentWorktree] Error deleting directory {self.worktree_dir}: {e}")
 
         self._created = False
+
+    async def asetup(self) -> Path:
+        """Non-blocking async wrapper for `setup()` via `asyncio.to_thread`."""
+        return await asyncio.to_thread(self.setup)
+
+    async def aget_diff(self) -> str:
+        """Non-blocking async wrapper for `get_diff()` via `asyncio.to_thread`."""
+        return await asyncio.to_thread(self.get_diff)
+
+    async def aland_changes(
+        self,
+        *,
+        apply: bool = True,
+        require_clean_checks: bool = True,
+        patch_dir: Optional[Path] = None,
+        check_runner: Optional[Callable[[Path, List[str]], Tuple[bool, str]]] = None,
+    ) -> Dict[str, Any]:
+        """Non-blocking async wrapper for `land_changes()` via `asyncio.to_thread`."""
+        return await asyncio.to_thread(
+            self.land_changes,
+            apply=apply,
+            require_clean_checks=require_clean_checks,
+            patch_dir=patch_dir,
+            check_runner=check_runner,
+        )
+
+    async def acleanup(self) -> None:
+        """Non-blocking async wrapper for `cleanup()` via `asyncio.to_thread`."""
+        await asyncio.to_thread(self.cleanup)
 
     def __enter__(self) -> Path:
         return self.setup()

@@ -90,6 +90,7 @@ Monika/
 │       │   │   │   ├── llm_wave_executor.py
 │       │   │   │   ├── mission_acceptance_verifier.py
 │       │   │   │   ├── mission_evaluator.py
+│       │   │   │   ├── mission_initializer.py
 │       │   │   │   ├── mission_runner.py
 │       │   │   │   ├── mission_service.py
 │       │   │   │   ├── mission_skill_crystallizer.py
@@ -3181,6 +3182,7 @@ Monika/
 │   │   │   │   │   └── test_windows_shell_and_multimodal_vision.py
 │   │   │   │   ├── missions/
 │   │   │   │   │   ├── test_autonomous_mission_engine.py
+│   │   │   │   │   ├── test_fase1_mission_engine_v2.py
 │   │   │   │   │   ├── test_mission_v2_and_evaluator_phase3.py
 │   │   │   │   │   └── test_p4a_llm_executor_and_notifier.py
 │   │   │   │   ├── moa_alternation/
@@ -4666,4 +4668,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4166
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4168

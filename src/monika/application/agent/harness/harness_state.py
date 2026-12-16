@@ -10,6 +10,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
+import inspect
 import json
 import re
 from typing import Any, Callable, Dict, List, Optional, Set
@@ -48,6 +49,35 @@ class SteeringMessage:
         if self.priority is not None:
             return self.priority
         return STEERING_PRIORITY_ORDER.get(self.source_channel.lower(), 1)
+
+
+def push_steering_message(target: Any, msg: SteeringMessage) -> bool:
+    """Push a SteeringMessage onto HarnessState, UnifiedAgentLoop, asyncio.Queue, or deque/list."""
+    if target is None:
+        return False
+    enqueue_fn = getattr(target, "enqueue_steering", None)
+    if callable(enqueue_fn):
+        try:
+            params = inspect.signature(enqueue_fn).parameters
+            if "content" in params:
+                enqueue_fn(msg.content, sender=msg.sender, mode=msg.mode)
+            else:
+                enqueue_fn(msg)
+            return True
+        except TypeError, ValueError:
+            enqueue_fn(msg)
+            return True
+    if isinstance(target, asyncio.Queue):
+        try:
+            target.put_nowait(msg.content)
+            return True
+        except asyncio.QueueFull:
+            return False
+    append_fn = getattr(target, "append", None)
+    if callable(append_fn):
+        append_fn(msg)
+        return True
+    return False
 
 
 @dataclass

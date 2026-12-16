@@ -143,6 +143,12 @@ class ToolShieldExecutor:
         eff_name, eff_args = unwrap_deferred_tool_call(tool_name, arguments)
         is_protected = is_broker_write_tool(eff_name)
         active_exec = loop_executor if loop_executor is not None else harness.tool_executor
+        if active_exec is not None and eff_name == "delegate_task":
+            try:
+                setattr(active_exec, "_active_harness_ref", harness)
+                setattr(active_exec, "_active_surface_ref", getattr(harness, "_active_surface", None))
+            except Exception:
+                logger.debug("Unable to bind harness refs on executor %s", type(active_exec).__name__)
         if (
             active_exec is not None
             and eff_name in ("enter_plan_mode", "exit_plan_mode")

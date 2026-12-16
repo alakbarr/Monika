@@ -21,6 +21,8 @@ from dataclasses import asdict, dataclass
 from enum import Enum
 from typing import Any, Dict, List, Optional
 
+from monika.application.agent.harness.harness_state import SteeringMessage, push_steering_message
+
 logger = logging.getLogger("TradingAgent.Team.Messaging")
 
 
@@ -57,7 +59,30 @@ class TeamMessagingRouter:
         self.max_inbox_size = max_inbox_size
         self._inboxes: Dict[str, asyncio.Queue[TeamMessage]] = {}
         self._registered_agents: set[str] = set()
+        self._steering_queues: Dict[str, Any] = {}
         self._lock = asyncio.Lock()
+
+    def attach_steering_queue(self, agent_id: str, steering_queue: Any) -> None:
+        """Bind a target HarnessState/UnifiedAgentLoop/Queue for reactive team message wakeups."""
+        clean_id = str(agent_id or "").strip()
+        if clean_id and steering_queue is not None:
+            self._steering_queues[clean_id] = steering_queue
+
+    def detach_steering_queue(self, agent_id: str) -> None:
+        """Remove any bound reactive steering queue for an agent."""
+        self._steering_queues.pop(str(agent_id or "").strip(), None)
+
+    def _forward_to_steering_queue(self, target_agent_id: str, msg: TeamMessage) -> None:
+        target_q = self._steering_queues.get(target_agent_id)
+        if target_q is None:
+            return
+        steer = SteeringMessage(
+            content=f"[team:{msg.sender_agent_id}->{target_agent_id}] {msg.content}",
+            sender=msg.sender_agent_id or "team",
+            mode="immediate",
+            source_channel="team",
+        )
+        push_steering_message(target_q, steer)
 
     def _get_or_create_inbox(self, agent_id: str) -> asyncio.Queue[TeamMessage]:
         clean_id = agent_id.strip()
@@ -77,6 +102,7 @@ class TeamMessagingRouter:
         async with self._lock:
             clean_id = agent_id.strip()
             self._registered_agents.discard(clean_id)
+            self._steering_queues.pop(clean_id, None)
             inbox = self._inboxes.pop(clean_id, None)
             if inbox:
                 # Drain queue to drop pending messages
@@ -122,6 +148,7 @@ class TeamMessagingRouter:
                             except asyncio.QueueEmpty, ValueError:
                                 logging.getLogger("monika.suppressed").debug("suppressed")
                         await inbox.put(msg)
+                        self._forward_to_steering_queue(a_id, msg)
                         delivered += 1
                 logger.info(
                     f"[TeamMessagingRouter] Broadcast from '{sender_agent_id}' delivered to {delivered} agents."
@@ -137,6 +164,7 @@ class TeamMessagingRouter:
                 except asyncio.QueueEmpty, ValueError:
                     logging.getLogger("monika.suppressed").debug("suppressed")
             await inbox.put(msg)
+            self._forward_to_steering_queue(recipient_agent_id.strip(), msg)
             logger.info(
                 f"[TeamMessagingRouter] Delivered {message_type.value} from '{sender_agent_id}' to '{recipient_agent_id}'."
             )

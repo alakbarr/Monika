@@ -23,7 +23,7 @@ class SubagentSpec:
     query: str
     tools: List[Dict[str, Any]] = field(default_factory=list)
     task_role: str = "deep_research"
-    timeout_seconds: float = 360.0
+    timeout_seconds: Optional[float] = None
     max_distilled_tokens: int = 1500
     tool_executor: Optional[Any] = None
     metadata: Dict[str, Any] = field(default_factory=dict)
@@ -34,9 +34,20 @@ class SubagentSpec:
     allow_broker_write: bool = False
     max_turns: int = 15
     domain_profile: Optional[str] = None
+    fork_parent_context: bool = False
+    parent_messages: Optional[List[Dict[str, Any]]] = None
+    model_tier: str = "auto"
+    _timeout_explicit: bool = field(init=False, repr=False, default=False)
+
+    def __post_init__(self) -> None:
+        if self.timeout_seconds is None:
+            self.timeout_seconds = 360.0
+            self._timeout_explicit = False
+        else:
+            self.timeout_seconds = float(self.timeout_seconds)
+            self._timeout_explicit = True
 
 
-@dataclass
 @dataclass
 class SubagentResult:
     """Standardized result returned by a SubagentWorker."""

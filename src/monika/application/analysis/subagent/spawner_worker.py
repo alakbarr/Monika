@@ -65,17 +65,43 @@ class SubagentWorker:
     def _get_client(self) -> Any:
         if self._client is not None:
             return self._client
-        try:
-            return get_client_for_task(self.spec.task_role, self.settings)
-        except Exception as e:
-            logger.warning(
-                f"SubagentWorker [{self.spec.worker_id}]: Failed resolving client for role "
-                f"'{self.spec.task_role}': {e}. Falling back to default deep_research."
-            )
+        tier = str(getattr(self.spec, "model_tier", "auto") or "auto").strip().lower()
+        tier_role_map = {"fast": "chat_fast", "balanced": "chat_medium", "deep": "chat_deep"}
+        candidates: list[str] = []
+        if tier in tier_role_map:
+            candidates.append(tier_role_map[tier])
+        candidates.append(self.spec.task_role)
+        if self.spec.task_role != "deep_research":
+            candidates.append("deep_research")
+        for role_cand in candidates:
             try:
-                return get_client_for_task("deep_research", self.settings)
-            except Exception:
-                return None
+                cli = get_client_for_task(role_cand, self.settings)
+                if cli is not None:
+                    return cli
+            except Exception as e:
+                logger.warning(
+                    f"SubagentWorker [{self.spec.worker_id}]: Failed resolving client for role '{role_cand}': {e}."
+                )
+        return None
+
+    def _resolve_effective_timeout(self, client: Any) -> float:
+        """Honor explicit caller timeout_seconds (P20C); apply reasoning headroom only when omitted."""
+        effective_timeout = float(self.spec.timeout_seconds or 360.0)
+        if not bool(getattr(self.spec, "_timeout_explicit", False)) and effective_timeout >= 10.0:
+            thinking_lvl = getattr(client, "thinking_level", None)
+            thinking_budget = getattr(client, "thinking_budget", None)
+            caps = getattr(client, "capabilities", None)
+            supports_native_thinking = getattr(caps, "supports_native_thinking", False) is True
+            has_lvl = isinstance(thinking_lvl, str) and thinking_lvl.lower() not in ("none", "off", "")
+            has_budget = (
+                isinstance(thinking_budget, (int, float))
+                and not isinstance(thinking_budget, bool)
+                and thinking_budget > 0
+            )
+            if has_lvl or has_budget or supports_native_thinking:
+                return max(effective_timeout, 600.0)
+            return max(effective_timeout, 360.0)
+        return effective_timeout
 
     async def run(self) -> SubagentResult:
         """
@@ -257,11 +283,24 @@ class SubagentWorker:
                     self._active_harness = harness
                     while self._pending_steer_notes:
                         harness.enqueue_steering(self._pending_steer_notes.pop(0), sender="parent_agent")
-                    sub_messages = (
-                        compiled_system_prompt.apply_to_messages(task_text=self.spec.query)
-                        if hasattr(compiled_system_prompt, "apply_to_messages")
-                        else [{"role": "user", "content": self.spec.query}]
-                    )
+                    forked_prefix: List[Dict[str, Any]] = []
+                    if self.spec.fork_parent_context and self.spec.parent_messages:
+                        from monika.application.analysis.subagent.isolated_harness import (
+                            extract_completed_turn_prefix,
+                        )
+
+                        forked_prefix = extract_completed_turn_prefix(list(self.spec.parent_messages))
+                    if forked_prefix:
+                        sub_messages: List[Dict[str, Any]] = [
+                            *forked_prefix,
+                            {"role": "user", "content": self.spec.query},
+                        ]
+                    else:
+                        sub_messages = (
+                            compiled_system_prompt.apply_to_messages(task_text=self.spec.query)
+                            if hasattr(compiled_system_prompt, "apply_to_messages")
+                            else [{"role": "user", "content": self.spec.query}]
+                        )
                     from monika.application.agent.harness.dynamic_tool_loader import DynamicToolLoader
 
                     prepared_scoped_tools = DynamicToolLoader.ensure_deferred_dispatch_tool_if_caching(
@@ -269,6 +308,7 @@ class SubagentWorker:
                         client,
                         self.settings,
                     )
+                    loop_timeout = self._resolve_effective_timeout(client)
                     try:
                         loop_res = await harness.run_loop(
                             session=None,
@@ -276,7 +316,7 @@ class SubagentWorker:
                             messages=sub_messages,
                             tools=prepared_scoped_tools,
                             stage_name=f"subagent_{self.spec.role.lower().replace(' ', '_')}",
-                            timeout_seconds=float(self.spec.timeout_seconds),
+                            timeout_seconds=loop_timeout,
                         )
                     finally:
                         self._active_harness = None
@@ -292,23 +332,8 @@ class SubagentWorker:
                         "run_id": run_id,
                     }
 
-            # Enforce execution timeout with reasoning-aware headroom (safe on MagicMock attributes)
-            effective_timeout = float(self.spec.timeout_seconds)
-            if effective_timeout >= 10.0:
-                thinking_lvl = getattr(client, "thinking_level", None)
-                thinking_budget = getattr(client, "thinking_budget", None)
-                caps = getattr(client, "capabilities", None)
-                supports_native_thinking = getattr(caps, "supports_native_thinking", False) is True
-                has_lvl = isinstance(thinking_lvl, str) and thinking_lvl.lower() not in ("none", "off", "")
-                has_budget = (
-                    isinstance(thinking_budget, (int, float))
-                    and not isinstance(thinking_budget, bool)
-                    and thinking_budget > 0
-                )
-                if has_lvl or has_budget or supports_native_thinking:
-                    effective_timeout = max(effective_timeout, 600.0)
-                else:
-                    effective_timeout = max(effective_timeout, 360.0)
+            # Honor explicit caller timeout_seconds (P20C); only apply reasoning floor when omitted
+            effective_timeout = self._resolve_effective_timeout(client)
 
             raw_res = await asyncio.wait_for(
                 coordinator.wait_subagent(_execute_in_slot()),
