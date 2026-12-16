@@ -1620,6 +1620,14 @@
   - `extract_candidate_target_paths(arguments: Optional[Mapping[str, Any]]) -> list[str]`: Extract filesystem path arguments from flat or patch-style tool payloads.
   - `is_path_within_workspace(target_path: str, workspace_cwd: str) -> bool`: Return True if `target_path` resolves strictly within `workspace_cwd`.
 
+#### `permission_rules.py` - *Declarative Workspace Permission Rules Loader and Evaluator (.monika/permissions.yaml).*
+- **Path**: [`src/monika/core/security/permission_rules.py`](src/monika/core/security/permission_rules.py)
+- **Classes**:
+  - `class PermissionRuleMatch`: Result of matching a tool call against declarative workspace permission rules.
+- **Top-Level Functions**:
+  - `clear_permission_rules_cache() -> None`: Clear cached parsed workspace permission rulesets (for test isolation).
+  - `evaluate_permission_rules(tool_name: str, arguments: Optional[Mapping[str, Any]]) -> Optional[PermissionRuleMatch]`: Evaluate tool invocation against `.monika/permissions.yaml` (`deny` > `ask` > `allow`).
+
 #### `prompt_injection_scanner.py` - *Prompt Injection & Jailbreak Defensive Scanner.*
 - **Path**: [`src/monika/core/security/prompt_injection_scanner.py`](src/monika/core/security/prompt_injection_scanner.py)
 - **Classes**:
@@ -1635,6 +1643,21 @@
     - `semantic_tier2_enabled(settings: Mapping[str, Any] | None) -> bool` - *Resolve `security.semantic_injection_tier2_enabled` (default True).*
     - `async ascan_semantic(text: str) -> InjectionScanResult` - *Tier-1 deterministic scan followed by optional Tier-2 semantic Decision Model audit (EN+ID).*
     - `async asanitize_or_block(text: str, source: str) -> str` - *Async Tier-1 + Tier-2 counterpart of `sanitize_or_block` returning a block notice on rejection.*
+
+#### `provenance_taint.py` - *CaMeL-Lite Provenance Tagging & Monotone Taint Tracking.*
+- **Path**: [`src/monika/core/security/provenance_taint.py`](src/monika/core/security/provenance_taint.py)
+- **Classes**:
+  - `class ProvenanceTag`: Immutable CaMeL-Lite provenance metadata attached to tool outputs and context.
+  - `class ProvenanceTracker`: Session-scoped provenance accumulator propagating untrusted external taint monotonically.
+    - `record(tag: ProvenanceTag) -> None` - *Append a provenance tag while preserving bounded FIFO capacity.*
+    - `record_source(source_tool: str) -> ProvenanceTag` - *Record a provenance tag derived from a tool or data boundary.*
+    - `tainted() -> bool` - *Return True if any recorded provenance tag is tainted.*
+    - `merged_kind() -> ProvenanceKind` - *Return the lattice-joined provenance level across all recorded tags.*
+- **Top-Level Functions**:
+  - `is_tainted_provenance(tag: Any) -> bool`: Return True if a provenance tag represents untrusted external or opaque tool data.
+  - `has_tainted_provenance(tags: Optional[Sequence[Any]]) -> bool`: Return True if any provenance tag in `tags` carries untrusted taint.
+  - `merge_provenance(tags: Sequence[Any]) -> ProvenanceKind`: Combine multiple provenance tags using the monotone taint join lattice.
+  - `record_untrusted_provenance(source_tool: str) -> ProvenanceTag`: Attach an untrusted external provenance tag across active executor and guard contexts.
 
 #### `ssrf_guard.py` - *SSRF Protection Firewall & DNS Resolver Guard.*
 - **Path**: [`src/monika/core/security/ssrf_guard.py`](src/monika/core/security/ssrf_guard.py)
@@ -8115,10 +8138,14 @@
   - `get_autonomous_mission_service() -> AutonomousMissionService`: Resolve the container-managed AutonomousMissionService singleton.
   - `clear_autonomous_mission_service() -> None`: Clear the container-managed AutonomousMissionService singleton for test isolation.
 
-#### `mission_skill_crystallizer.py` - *Non-blocking post-mission skill crystallization for verified multi-wave outcomes.*
+#### `mission_skill_crystallizer.py` - *Non-blocking post-mission skill crystallization and trajectory-guided SkillManager patching.*
 - **Path**: [`src/monika/application/agent/missions/mission_skill_crystallizer.py`](src/monika/application/agent/missions/mission_skill_crystallizer.py)
+- **Classes**:
+  - `class MissionTrajectory`: Distilled execution telemetry and recovery steps from completed mission waves.
+    - `has_entries() -> bool`
 - **Top-Level Functions**:
-  - `async crystallize_completed_mission(mission: MissionRecord) -> Path | None`: Persist a reusable Markdown skill for successful multi-wave missions (<= 30s, fail-open).
+  - `extract_mission_trajectory(mission: MissionRecord, waves: Sequence[MissionWaveRecord], trace_events: Sequence[Mapping[str, Any]]) -> MissionTrajectory`: Extract sanitized tool sequence, error-recovery transitions, and checks across waves/traces.
+  - `async crystallize_completed_mission(mission: MissionRecord) -> Path | None`: Persist or patch a reusable Markdown skill for successful multi-wave missions (<= 30s, fail-closed scan).
 
 #### `omnichannel_notifier.py` - *Omnichannel notification broadcaster (WebSocket + Telegram/NotifierPort) for autonomous missions.*
 - **Path**: [`src/monika/application/agent/missions/omnichannel_notifier.py`](src/monika/application/agent/missions/omnichannel_notifier.py)
@@ -12964,6 +12991,7 @@
   - `async run_harness_audit() -> AuditReport`: Runs every core invariant probe and returns a deterministic, serializable report.
   - `async run_wiring_audit() -> AuditReport`: Run all runtime wiring and capability probes.
   - `async run_full_harness_audit() -> AuditReport`: Run all 18 core invariant probes together with all runtime wiring probes.
+  - `async run_sandboxed_evals_audit() -> AuditReport`: Run all 8 real sandboxed execution scenarios, MAST-14 gate, and Probes 1-28.
   - `report_to_json(report: AuditReport) -> str`: Serializes an audit report for CI artifacts without leaking non-JSON values.
   - `run_harness_audit_sync() -> AuditReport`: Convenience entry point for CLI scripts and synchronous callers.
   - `run_wiring_audit_sync() -> AuditReport`: Synchronous entry point for non-stub wiring probes.
@@ -16702,6 +16730,21 @@
 
 #### `__init__.py` - *Playwright-backed SSRF-isolated Browser Automation Package.*
 - **Path**: [`src/monika/infrastructure/browser/__init__.py`](src/monika/infrastructure/browser/__init__.py)
+
+#### `_browser_telemetry.py` - *Scoped Local Dev-Server URL Policy & Browser Session Telemetry Buffers.*
+- **Path**: [`src/monika/infrastructure/browser/_browser_telemetry.py`](src/monika/infrastructure/browser/_browser_telemetry.py)
+- **Classes**:
+  - `class SessionTelemetryBuffer`: Bounded per-session browser diagnostics collector for autonomous QA.
+    - `record_console_error(text: str) -> None`
+    - `record_page_error(text: str) -> None`
+    - `record_failed_request() -> None`
+- **Top-Level Functions**:
+  - `get_permanent_blocked_loopback_ports() -> frozenset[int]`: Return non-overridable denylisted internal ports (Dashboard, Gateway, DB, Redis, MT5).
+  - `validate_scoped_dev_port(port: int) -> int`: Validate an ephemeral loopback dev-server port outside privileged & denylisted ports.
+  - `is_scoped_loopback_allowed(host: str, port: int, allowed_loopback_ports: Optional[Iterable[int]]) -> bool`: Return True strictly when `(host, port)` targets an explicitly allowed ephemeral dev server.
+  - `async validate_browser_navigation_url(url: str) -> str`: Validate browser target URL enforcing HTTP(S), public SSRF checks, and scoped loopback rules.
+  - `async is_route_request_allowed(req_url: str) -> bool`: Return True when a Playwright route URL satisfies scheme, scoped-loopback, and SSRF checks.
+  - `attach_page_telemetry_listeners(page: Any, buf: SessionTelemetryBuffer) -> None`: Attach non-blocking console, pageerror, and failed-request listeners when Playwright Page supports `.on`.
 
 #### `playwright_controller.py` - *Playwright-backed live browser automation controller.*
 - **Path**: [`src/monika/infrastructure/browser/playwright_controller.py`](src/monika/infrastructure/browser/playwright_controller.py)

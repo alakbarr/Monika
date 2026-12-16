@@ -13,6 +13,7 @@ Examples:
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import sys
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from monika.application.evals.harness_audit import (
     report_to_json,
     run_full_harness_audit,
     run_harness_audit,
+    run_sandboxed_evals_audit,
 )
 from monika.interfaces.cli.platform_compat import ensure_utf8_streams
 
@@ -32,6 +34,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--include-wiring",
         action="store_true",
         help="Also run extended Wave 1-4 runtime wiring and capability probes",
+    )
+    parser.add_argument(
+        "--include-sandboxed",
+        action="store_true",
+        help="Also run 8 sandboxed E2E eval scenarios, MAST-14 gate, and Probes 1-28",
     )
     parser.add_argument("--output", default=None, help="Write the JSON report to this path")
     return parser
@@ -46,6 +53,13 @@ async def async_main(argv: list[str] | None = None) -> int:
 
     ensure_risk_ports_registered()
     report = await (run_full_harness_audit() if args.include_wiring else run_harness_audit())
+    if getattr(args, "include_sandboxed", False):
+        sbx = await run_sandboxed_evals_audit()
+        report = replace(
+            report,
+            checks=[*report.checks, *sbx.checks],
+            duration_ms=round(report.duration_ms + sbx.duration_ms, 2),
+        )
     payload = report_to_json(report)
 
     if args.output:

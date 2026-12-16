@@ -95,6 +95,8 @@ async def dispatch_cli_command(args: Any, main_mod: Any) -> None:
                 ha_argv.append("--strict")
             if getattr(args, "include_wiring", False):
                 ha_argv.append("--include-wiring")
+            if getattr(args, "include_sandboxed", False):
+                ha_argv.append("--include-sandboxed")
             if getattr(args, "output", None):
                 ha_argv.extend(["--output", str(args.output)])
             exit_code = int(await harness_audit_async_main(ha_argv))

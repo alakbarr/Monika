@@ -155,6 +155,13 @@ async def run_full_harness_audit() -> AuditReport:
     return await _run_check_list(CHECKS + WIRING_CHECKS)
 
 
+async def run_sandboxed_evals_audit() -> AuditReport:
+    """Run all 8 real sandboxed execution scenarios, MAST-14 gate, and Probes 1-28."""
+    from monika.application.evals.sandboxed_agent_evals import run_sandboxed_agent_evals, to_audit_report
+
+    return to_audit_report(await run_sandboxed_agent_evals())
+
+
 def report_to_json(report: AuditReport) -> str:
     """Serializes an audit report for CI artifacts without leaking non-JSON values."""
     return json.dumps(report.to_dict(), indent=2, sort_keys=True, default=str)
@@ -188,6 +195,7 @@ __all__ = [
     "run_full_harness_audit_sync",
     "run_harness_audit",
     "run_harness_audit_sync",
+    "run_sandboxed_evals_audit",
     "run_wiring_audit",
     "run_wiring_audit_sync",
 ]

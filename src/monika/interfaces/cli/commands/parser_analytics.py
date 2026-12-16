@@ -182,6 +182,12 @@ def register_analytics_subparsers(subparsers: Any) -> None:
     ha_parser.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Print full report as JSON")
     ha_parser.add_argument("--strict", action="store_true", default=False, help="Exit non-zero if any check fails")
     ha_parser.add_argument("--include-wiring", action="store_true", default=False, help="Run extended runtime wiring")
+    ha_parser.add_argument(
+        "--include-sandboxed",
+        action="store_true",
+        default=False,
+        help="Run 8 sandboxed E2E scenarios, MAST-14 regression gate, and Probes 1-28",
+    )
     ha_parser.add_argument("--output", type=str, default=None, help="Write JSON report inside workspace/data dir")
 
     acp_parser = subparsers.add_parser("acp", help="Run Agent Client Protocol (ACP) stdio JSON-RPC 2.0 bridge")

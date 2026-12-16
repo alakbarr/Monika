@@ -1213,7 +1213,9 @@ Monika/
 │       │   │   ├── nt_guard.py
 │       │   │   ├── owner_principal.py
 │       │   │   ├── permission_policy.py
+│       │   │   ├── permission_rules.py
 │       │   │   ├── prompt_injection_scanner.py
+│       │   │   ├── provenance_taint.py
 │       │   │   ├── ssrf_guard.py
 │       │   │   ├── supply_chain_quarantine.py
 │       │   │   ├── terminal_guard.py
@@ -1830,6 +1832,7 @@ Monika/
 │       │   │   └── simulated_broker_adapter.py
 │       │   ├── browser/
 │       │   │   ├── __init__.py
+│       │   │   ├── _browser_telemetry.py
 │       │   │   ├── playwright_controller.py
 │       │   │   ├── ssrf_proxy.py
 │       │   │   └── stealth_helpers.py
@@ -3866,6 +3869,7 @@ Monika/
 │   │   │   │   ├── test_credential_vault.py
 │   │   │   │   ├── test_device_tokens_and_node_identity.py
 │   │   │   │   ├── test_estop.py
+│   │   │   │   ├── test_fase4_security_sandbox_hooks_browser.py
 │   │   │   │   ├── test_log_redactor_and_container.py
 │   │   │   │   ├── test_log_streamer.py
 │   │   │   │   ├── test_p0_security_and_foundation_fortress.py
@@ -4671,4 +4675,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4171
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4175
