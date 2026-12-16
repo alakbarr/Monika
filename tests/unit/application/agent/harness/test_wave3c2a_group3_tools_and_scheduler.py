@@ -758,7 +758,12 @@ async def test_tool_safety_policy_all_branches(tmp_path: Path, monkeypatch: pyte
     assert TSP.classify_action_type("terminal", {"command": "pytest"})[0] == "execute_terminal_command"
     assert TSP.classify_action_type("terminal", {"command": "git status"}) == (None, None)
     assert TSP.classify_action_type("computer_use", {"action": "click"})[0] == "desktop_gui_action"
-    assert TSP.classify_action_type("computer_use", {"action": "screenshot"}) == (None, None)
+    assert TSP.classify_action_type("computer_use", {"action": "screenshot"})[0] == "desktop_gui_action"
+    assert TSP.classify_action_type(
+        "computer_use",
+        {"action": "screenshot"},
+        guard_context={"allow_unprompted_screenshot": True},
+    ) == (None, None)
     assert TSP.classify_action_type("mcp_mt5_place_order", {})[0] == "mcp_write"
     assert (
         TSP.classify_action_type("write_file", {}, domain_profile="chat", scoped_deliverable_allowed=False)[0]

@@ -531,8 +531,8 @@ async def test_remaining_branch_coverage_for_modified_modules(monkeypatch: pytes
     )
     assert no_attr_res["status"] == "success" and no_attr_res["persisted_triggers"][0]["trigger_id"] == 77
 
-    # 6. tool_safety_policy.py: empty tool_name (250->253), non-admin safe deferred tool (290->298),
-    #    hitl_interceptor_active with non-HITL tool (480->483)
+    # 6. tool_safety_policy.py: empty tool_name fails closed (EMPTY_TOOL_NAME), unknown unmapped tool (250->253),
+    #    non-admin safe deferred tool (290->298), hitl_interceptor_active with non-HITL tool (480->483)
     empty_blk = await ToolSafetyPolicy.evaluate_fortress(
         call_id="b1",
         tool_name="",
@@ -545,7 +545,21 @@ async def test_remaining_branch_coverage_for_modified_modules(monkeypatch: pytes
         domain_profile="chat",
         resolve_tool_category_fn=DynamicToolLoader.resolve_registered_tool_category,
     )
-    assert empty_blk is None
+    assert empty_blk is not None and empty_blk.error_code == "EMPTY_TOOL_NAME"
+
+    unmapped_ok = await ToolSafetyPolicy.evaluate_fortress(
+        call_id="b1b",
+        tool_name="custom_unmapped_ro_tool",
+        arguments={},
+        effective_approval_cb=None,
+        effective_require_approval=False,
+        session_id="sb1b",
+        guard_context={},
+        task_role="chat_deep",
+        domain_profile="chat",
+        resolve_tool_category_fn=DynamicToolLoader.resolve_registered_tool_category,
+    )
+    assert unmapped_ok is None
 
     safe_non_adm = await ToolSafetyPolicy.evaluate_fortress(
         call_id="b2",
