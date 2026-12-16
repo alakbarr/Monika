@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, FrozenSet, Iterator, List, Optional
 
 from monika.core.paths import get_data_dir
+from monika.core.security.tool_classification import unwrap_deferred_tool_call
 
 logger = logging.getLogger("TradingAgent.Harness.TurnJournal")
 
@@ -194,6 +195,7 @@ class TurnJournal:
         tool_name: str,
         tool_args: Dict[str, Any],
     ) -> int:
+        eff_name, _ = unwrap_deferred_tool_call(tool_name, tool_args)
         return self.record_event(
             turn_id=turn_id,
             session_id=session_id,
@@ -201,8 +203,9 @@ class TurnJournal:
             payload={
                 "call_id": call_id,
                 "tool_name": tool_name,
+                "effective_tool_name": eff_name,
                 "tool_args": tool_args,
-                "is_financial": tool_name in FINANCIAL_MUTATION_TOOLS,
+                "is_financial": eff_name in FINANCIAL_MUTATION_TOOLS,
             },
         )
 
@@ -271,6 +274,21 @@ class TurnJournal:
                 row = cur.fetchone()
                 return bool(row and row[0] == 1)
 
+    def mark_broker_reconciliation_required(self, session_id: str, reason: str) -> None:
+        """Persist an active fail-closed broker reconciliation lock for `session_id`."""
+        with self._lock:
+            with self._connection_scope() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO reconciliation_locks (session_id, reason, active, created_at)
+                    VALUES (?, ?, 1, ?)
+                    ON CONFLICT(session_id) DO UPDATE SET active = 1, reason = excluded.reason
+                    """,
+                    (session_id, reason, time.time()),
+                )
+                conn.commit()
+                logger.critical(f"[TurnJournal] Broker reconciliation lock set for '{session_id}': {reason}")
+
     def clear_broker_reconciliation(self, session_id: str, reconciliation_evidence: str) -> None:
         """Clear active reconciliation lock upon verified state reconciliation."""
         with self._lock:
@@ -311,51 +329,62 @@ class TurnJournal:
                 for r in rows:
                     t_id, s_id = r["turn_id"], r["session_id"]
                     entries_cur = conn.execute(
-                        "SELECT * FROM journal_entries WHERE turn_id = ? ORDER BY sequence_num ASC",
-                        (t_id,),
+                        "SELECT * FROM journal_entries WHERE turn_id = ? AND session_id = ? ORDER BY sequence_num ASC",
+                        (t_id, s_id),
                     )
                     entries = entries_cur.fetchall()
 
                     event_types = [e["event_type"] for e in entries]
                     has_start = "TURN_STARTED" in event_types
-                    has_end = "TURN_COMPLETED" in event_types or "TURN_INTERRUPTED" in event_types
+                    has_completed = "TURN_COMPLETED" in event_types
 
-                    if has_start and not has_end:
+                    # Inspect dispatch vs completed calls and prior crash recovery markers
+                    dispatched: Dict[str, Dict[str, Any]] = {}
+                    completed_ids = set()
+                    has_recovery_marker = False
+                    has_non_recovery_interrupt = False
+
+                    for e in entries:
+                        ev_type = e["event_type"]
+                        try:
+                            payload = json.loads(e["payload"])
+                        except Exception:
+                            payload = {}
+
+                        if ev_type == "TOOL_DISPATCHED":
+                            cid = payload.get("call_id")
+                            if cid:
+                                dispatched[cid] = payload
+                        elif ev_type == "TOOL_COMPLETED":
+                            cid = payload.get("call_id")
+                            if cid:
+                                completed_ids.add(cid)
+                        elif ev_type == "TURN_INTERRUPTED":
+                            if payload.get("reason") == "process_restart_crash_recovery":
+                                has_recovery_marker = True
+                            else:
+                                has_non_recovery_interrupt = True
+
+                    has_terminal_end = has_completed or has_recovery_marker
+                    orphaned = {cid: data for cid, data in dispatched.items() if cid not in completed_ids}
+
+                    if not has_terminal_end and (has_start or bool(orphaned) or has_non_recovery_interrupt):
                         unreconciled_turns.append(t_id)
 
-                        # Inspect dispatch vs completed calls
-                        dispatched: Dict[str, Dict[str, Any]] = {}
-                        completed_ids = set()
-
-                        for e in entries:
-                            ev_type = e["event_type"]
-                            try:
-                                payload = json.loads(e["payload"])
-                            except Exception:
-                                payload = {}
-
-                            if ev_type == "TOOL_DISPATCHED":
-                                cid = payload.get("call_id")
-                                if cid:
-                                    dispatched[cid] = payload
-                            elif ev_type == "TOOL_COMPLETED":
-                                cid = payload.get("call_id")
-                                if cid:
-                                    completed_ids.add(cid)
-
                         # Identify orphaned calls
-                        orphaned = {cid: data for cid, data in dispatched.items() if cid not in completed_ids}
                         for cid, data in orphaned.items():
-                            tool_name = data.get("tool_name", "")
-                            if tool_name in FINANCIAL_MUTATION_TOOLS:
+                            raw_tname = str(data.get("tool_name", "") or "")
+                            raw_targs = data.get("tool_args", {})
+                            eff_tname, _ = unwrap_deferred_tool_call(raw_tname, raw_targs)
+                            if eff_tname in FINANCIAL_MUTATION_TOOLS:
                                 broker_reconciliation_required = True
                                 orphaned_mutations.append(
                                     {
                                         "turn_id": t_id,
                                         "session_id": s_id,
                                         "call_id": cid,
-                                        "tool_name": tool_name,
-                                        "args": data.get("tool_args", {}),
+                                        "tool_name": eff_tname,
+                                        "args": raw_targs,
                                     }
                                 )
                                 # Set persistent reconciliation lock
@@ -367,12 +396,12 @@ class TurnJournal:
                                     """,
                                     (
                                         s_id,
-                                        f"Orphaned financial tool '{tool_name}' in turn '{t_id}' detected during crash recovery",
+                                        f"Orphaned financial tool '{eff_tname}' in turn '{t_id}' detected during crash recovery",
                                         time.time(),
                                     ),
                                 )
                                 logger.critical(
-                                    f"[TurnJournal] CRITICAL: In-flight financial mutation '{tool_name}' (call_id='{cid}') "
+                                    f"[TurnJournal] CRITICAL: In-flight financial mutation '{eff_tname}' (call_id='{cid}') "
                                     f"in turn '{t_id}' interrupted before completion! Broker reconciliation required."
                                 )
                             else:
@@ -382,7 +411,7 @@ class TurnJournal:
                                         "turn_id": t_id,
                                         "session_id": s_id,
                                         "call_id": cid,
-                                        "tool_name": tool_name,
+                                        "tool_name": eff_tname,
                                         "resolution": "interrupted_by_restart",
                                     }
                                 )

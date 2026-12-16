@@ -28,7 +28,12 @@ from monika.application.agent.harness.tool_scheduler import (
 from monika.application.agent.harness.turn_failure_diagnostics import TurnFailureDiagnosticBuilder
 from monika.application.agent.harness.turn_tool_guards import record_observed_state_side_effect
 from monika.application.analysis.tools.tool_guardrails import ReadBeforeMutateGuard
-from monika.core.security.tool_classification import FILE_WRITE_TOOLS, is_broker_write_tool, is_tool_error_payload
+from monika.core.security.tool_classification import (
+    FILE_WRITE_TOOLS,
+    is_broker_write_tool,
+    is_tool_error_payload,
+    unwrap_deferred_tool_call,
+)
 
 logger = logging.getLogger("Monika.Application.Agent.ToolShieldExecutor")
 
@@ -135,11 +140,12 @@ class ToolShieldExecutor:
         loop_executor: Optional[Any] = None,
     ) -> ToolCallOutcome:
         """Execute tool call under asyncio.shield when broker-mutating, returning structured outcome."""
-        is_protected = is_broker_write_tool(tool_name)
+        eff_name, eff_args = unwrap_deferred_tool_call(tool_name, arguments)
+        is_protected = is_broker_write_tool(eff_name)
         active_exec = loop_executor if loop_executor is not None else harness.tool_executor
         if (
             active_exec is not None
-            and tool_name in ("enter_plan_mode", "exit_plan_mode")
+            and eff_name in ("enter_plan_mode", "exit_plan_mode")
             and getattr(active_exec, "plan_mode_guard", None) is None
         ):
             plan_guard = getattr(getattr(harness, "guardrail_controller", None), "plan_mode", None)
@@ -170,17 +176,25 @@ class ToolShieldExecutor:
             return {"status": "error", "message": f"Tool executor not available for {tool_name}"}
 
         try:
-            if tool_name == "submit_asset_analysis" and isinstance(arguments, dict):
-                await cls.recalculate_proposal_sizing_if_needed(harness, active_exec, arguments)
+            if eff_name == "submit_asset_analysis" and isinstance(eff_args, dict):
+                prev_lot = eff_args.get("lot_size")
+                await cls.recalculate_proposal_sizing_if_needed(harness, active_exec, eff_args)
+                if eff_args.get("lot_size") != prev_lot and isinstance(arguments, dict):
+                    if tool_name.strip().lower() == "invoke_deferred_tool" and isinstance(
+                        arguments.get("arguments"), dict
+                    ):
+                        arguments["arguments"]["lot_size"] = eff_args["lot_size"]
+                    else:
+                        arguments["lot_size"] = eff_args["lot_size"]
 
             res = await (asyncio.shield(_run()) if is_protected else _run())
             is_err = is_tool_error_payload(res)
-            cleaned_res, media_blocks = extract_media_blocks_from_tool_result(res, tool_name=tool_name)
+            cleaned_res, media_blocks = extract_media_blocks_from_tool_result(res, tool_name=eff_name)
             res_dict = cleaned_res if isinstance(cleaned_res, dict) else {"content": str(cleaned_res)}
             if not is_err:
                 harness.verification_ledger.record_tool_execution(
-                    tool_name,
-                    arguments if isinstance(arguments, dict) else {},
+                    eff_name,
+                    eff_args,
                     res_dict,
                 )
             content_str = json.dumps(cleaned_res) if isinstance(cleaned_res, (dict, list)) else str(cleaned_res)
@@ -222,14 +236,15 @@ class ToolShieldExecutor:
     ) -> ToolCallOutcome:
         """Update guardrail tracking, stop-gate context, and duplicate advisories on tool success."""
         call_args = call.arguments if isinstance(call.arguments, dict) else {}
-        harness.guardrail_controller.record_tool_call(call.name, call_args)
+        eff_name, eff_args = unwrap_deferred_tool_call(call.name, call_args)
+        harness.guardrail_controller.record_tool_call(eff_name, eff_args)
         harness.guardrail_controller.record_success()
         is_mutating_file_tool = (
-            call.name in FILE_WRITE_TOOLS
-            or call.name in ReadBeforeMutateGuard.MUTATION_TOOLS
+            eff_name in FILE_WRITE_TOOLS
+            or eff_name in ReadBeforeMutateGuard.MUTATION_TOOLS
             or (
-                call.name == "file_tools"
-                and str(call_args.get("action") or "").lower()
+                eff_name == "file_tools"
+                and str(eff_args.get("action") or "").lower()
                 in ("write", "edit", "patch", "replace", "delete", "append", "mkdir", "move", "rename")
             )
         )
@@ -242,15 +257,15 @@ class ToolShieldExecutor:
 
         obs_mutated = record_observed_state_side_effect(
             getattr(harness, "fs_observation_gate", None),
-            call.name,
-            call_args,
+            eff_name,
+            eff_args,
             res_obj,
             outcome.is_error,
             session_id=getattr(turn_state, "session_id", None),
         )
         if obs_mutated or is_mutating_file_tool:
             mutated_paths = list(obs_mutated)
-            for p_extra in harness._extract_target_paths(call.name, call.arguments):
+            for p_extra in harness._extract_target_paths(eff_name, eff_args):
                 if p_extra not in mutated_paths:
                     mutated_paths.append(p_extra)
             for mp in mutated_paths:
@@ -259,7 +274,7 @@ class ToolShieldExecutor:
             if mutated_paths:
                 turn_state.stop_gate_context.has_unverified_file_edits = True
 
-        if is_substantive_verification_command(call.name, call_args):
+        if is_substantive_verification_command(eff_name, eff_args):
             rc_ok = not outcome.is_error and (
                 not isinstance(res_obj, dict)
                 or (
@@ -271,20 +286,20 @@ class ToolShieldExecutor:
                 )
             )
             if rc_ok:
-                turn_state.stop_gate_context.verification_commands_run.append(call.name)
+                turn_state.stop_gate_context.verification_commands_run.append(eff_name)
                 turn_state.stop_gate_context.has_unverified_file_edits = False
 
-        if call.name in ("propose_action", "propose_trade") or (
-            call.name == "submit_asset_analysis"
+        if eff_name in ("propose_action", "propose_trade") or (
+            eff_name == "submit_asset_analysis"
             and (
-                str(call_args.get("decision") or "").lower() in ("buy", "sell", "long", "short")
+                str(eff_args.get("decision") or "").lower() in ("buy", "sell", "long", "short")
                 or (
                     isinstance(res_obj, dict)
                     and str(res_obj.get("decision") or "").lower() in ("buy", "sell", "long", "short")
                 )
             )
         ):
-            turn_state.stop_gate_context.proposed_actions.append(call_args)
+            turn_state.stop_gate_context.proposed_actions.append(eff_args)
             turn_state.stop_gate_context.has_unregistered_trade_proposals = False
 
         seen_signatures.add(sig)

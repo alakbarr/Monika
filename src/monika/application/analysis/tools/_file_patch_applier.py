@@ -228,6 +228,86 @@ def engine_write_file(engine: Any, path: str, content: str, allow_overwrite: boo
             return False, f"Failed writing to '{path}': {exc}"
 
 
+def _find_substring_line_numbers(content: str, needle: str, *, limit: int = 5) -> List[int]:
+    lines: List[int] = []
+    start = 0
+    while len(lines) <= limit:
+        idx = content.find(needle, start)
+        if idx == -1:
+            break
+        lines.append(content[:idx].count("\n") + 1)
+        start = idx + max(1, len(needle))
+    return lines
+
+
+def _check_ambiguous_target(original_content: str, old_string: str, path: str) -> Optional[str]:
+    """Return an explicit fail-closed message when `old_string` matches multiple locations."""
+    candidates = [(original_content, old_string)]
+    if "\r\n" in original_content:
+        candidates.append((original_content.replace("\r\n", "\n"), old_string.replace("\r\n", "\n")))
+    for haystack, needle in candidates:
+        lines = _find_substring_line_numbers(haystack, needle)
+        if len(lines) > 1:
+            preview = ", ".join(str(ln) for ln in lines[:5])
+            return (
+                f"Patch rejected: ambiguous target string matched {len(lines)} locations in '{path}' "
+                f"(lines {preview}). Include more surrounding context or pass replace_all=True."
+            )
+    return None
+
+
+def _replace_all_matched_spans(
+    original_content: str,
+    old_string: str,
+    eff_new: str,
+    *,
+    fuzzy_finder: Any,
+) -> Tuple[str, int]:
+    """Replace all exact, CRLF-normalized, or fuzzy occurrences while preserving target spans."""
+    if old_string in original_content:
+        return original_content.replace(old_string, eff_new), original_content.count(old_string)
+
+    orig_lf = original_content.replace("\r\n", "\n")
+    old_lf = old_string.replace("\r\n", "\n")
+    if "\r\n" in original_content and old_lf in orig_lf:
+        import monika.application.analysis.tools.file_patch_engine as _fpe
+
+        lf_map = _fpe._lf_index_map(original_content)
+        parts: List[str] = []
+        cursor_orig = 0
+        cursor_lf = 0
+        hits = 0
+        while True:
+            idx_lf = orig_lf.find(old_lf, cursor_lf)
+            if idx_lf == -1:
+                break
+            end_lf = idx_lf + len(old_lf)
+            s_orig = lf_map[idx_lf]
+            e_orig = lf_map[end_lf]
+            parts.append(original_content[cursor_orig:s_orig])
+            parts.append(eff_new)
+            cursor_orig = e_orig
+            cursor_lf = end_lf
+            hits += 1
+        parts.append(original_content[cursor_orig:])
+        return "".join(parts), hits
+
+    parts = []
+    cursor = 0
+    hits = 0
+    while cursor < len(original_content):
+        span, _ = fuzzy_finder(original_content[cursor:], old_string)
+        if span is None or span[1] <= span[0]:
+            break
+        s, e = cursor + span[0], cursor + span[1]
+        parts.append(original_content[cursor:s])
+        parts.append(eff_new)
+        cursor = e
+        hits += 1
+    parts.append(original_content[cursor:])
+    return "".join(parts), hits
+
+
 def engine_patch_file(
     engine: Any, path: str, old_string: str, new_string: str, replace_all: bool = False
 ) -> Tuple[bool, str]:
@@ -254,12 +334,27 @@ def engine_patch_file(
                     f"Patch failed: target string not found in '{path}' across all 9 fuzzy matching stages.",
                 )
 
+            if not replace_all:
+                ambig_err = _check_ambiguous_target(original_content, old_string, path)
+                if ambig_err is not None:
+                    return False, ambig_err
+
             start, end = match_span
             eff_new = new_string
-            if "\r\n" in original_content and "\r\n" not in eff_new and "\n" in eff_new:
-                eff_new = eff_new.replace("\n", "\r\n")
+            if "\r\n" in original_content and "\n" in eff_new:
+                eff_new = eff_new.replace("\r\n", "\n").replace("\n", "\r\n")
             if replace_all:
-                patched_content = original_content.replace(old_string, eff_new)
+                patched_content, replaced_hits = _replace_all_matched_spans(
+                    original_content,
+                    old_string,
+                    eff_new,
+                    fuzzy_finder=_fpe.FuzzyMatcher.find_match,
+                )
+                if replaced_hits == 0 or patched_content == original_content:
+                    return (
+                        False,
+                        f"Patch failed: replace_all found 0 replaceable spans in '{path}'.",
+                    )
             else:
                 patched_content = original_content[:start] + eff_new + original_content[end:]
 

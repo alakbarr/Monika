@@ -92,11 +92,17 @@ def extract_pseudo_tool_calls(
     if tools_found:
         return tools_found
 
-    # 2. Markdown code fences with tool_call / JSON: ```tool_call ... ``` or ```json ... ```
-    fence_pattern = re.compile(r"```(?:tool_call|json)?\s*([\s\S]*?)\s*```", re.IGNORECASE)
+    # 2. Markdown code fences with tool_call / JSON: ```tool_call ... ``` or standalone JSON fence
+    fence_pattern = re.compile(r"```(tool_call|json)?\s*([\s\S]*?)\s*```", re.IGNORECASE)
+    non_fence_prose = fence_pattern.sub("", cleaned_text).strip()
     for m in fence_pattern.finditer(cleaned_text):
-        body = m.group(1).strip()
+        fence_lang = (m.group(1) or "").strip().lower()
+        body = m.group(2).strip()
         if not (body.startswith("{") and body.endswith("}")):
+            continue
+        # Only parse JSON/untagged fences as calls when standalone or mandatory tool mode is active;
+        # ignore illustrative JSON blocks embedded inside explanatory prose ("Do not run this").
+        if fence_lang != "tool_call" and non_fence_prose and not mandatory_tool:
             continue
         try:
             parsed = json.loads(body)

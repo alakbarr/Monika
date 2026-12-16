@@ -1689,6 +1689,7 @@
   - `normalize_tool_category(raw_category: str) -> str`: Normalize any tool category or legacy synonym into its canonical ToolCategory string.
   - `expand_category_aliases(raw_category: str) -> Tuple[str, ...]`: Return a category along with its canonical target and any legacy synonyms sharing that target.
   - `is_tool_category_allowed(tool_category: str, allowed_categories: Iterable[str]) -> bool`: Symmetrically check whether a tool category (or synonym) is permitted for a role.
+  - `unwrap_deferred_tool_call(tool_name: str, arguments: Any) -> Tuple[str, Dict[str, Any]]`: Unwrap `invoke_deferred_tool` payloads to canonical `(target_name, target_args)` once.
   - `classify_extended_hitl_tool(tool_name: str, arguments: Optional[Dict[str, Any]]) -> Tuple[Optional[str], Optional[str]]`: Classify extended stateful/mutating tools requiring HITL operator confirmation.
   - `is_in_plan_mode(context: Optional[Any]) -> Optional[bool]`: Resolve canonical Plan Mode flag from context dict/object ('is_plan_mode' or legacy 'plan_mode').
   - `is_broker_write_tool(name: str, capability: ToolCapability | None) -> bool`: Return True if tool must be protected by asyncio.shield & TurnJournal crash barrier.
@@ -7728,7 +7729,7 @@
     - `is_mandatory_stage_tool(tool_name: str, stage_name: str) -> bool` - *Return True if tool_name is the mandatory submission tool for the active stage.*
     - `is_read_only_planned_call(call: PlannedToolCall) -> bool` - *Classify read-only data calls using canonical DATA_READ_TOOLS and concurrency-safety metadata.*
     - `is_tool_concurrency_safe(tool_executor: Any, tool_name: str) -> bool` - *Determine if a tool call is safe to run concurrently via fail-closed ToolBatchPlanner.*
-    - `detect_intra_batch_dependencies(planned_calls: List[PlannedToolCall]) -> List[PlannedToolCall]` - *Demote read/write calls sharing a mutated resource to sequential barriers.*
+    - `detect_intra_batch_dependencies(planned_calls: List[PlannedToolCall]) -> List[PlannedToolCall]` - *Demote read/write calls sharing a normalized mutated resource to sequential barriers.*
     - `compute_tool_signature(tool_name: str, arguments: Any) -> str` - *Compute deterministic MD5 signature for a tool call and its arguments.*
     - `resolve_loop_executor(harness: Any, session: Optional[Any], prefetch_tools: Set[str], ...) -> Any` - *Return active tool executor or instantiate a per-run ToolExecutor bound to `session`.*
     - `async check_safety_fortress(harness: Any, call_id: str, tool_name: str, ...) -> Optional[ToolCallOutcome]` - *Enforce hardline security blocklist, path safety, and fail-closed operator approval.*
@@ -7881,6 +7882,7 @@
     - `record_turn_completed(turn_id: str, session_id: str, iteration: int, ...) -> int`
     - `record_turn_interrupted(turn_id: str, session_id: str, reason: str) -> int`
     - `is_broker_reconciliation_required(session_id: str) -> bool` - *Check if an active reconciliation lock is present for the given session.*
+    - `mark_broker_reconciliation_required(session_id: str, reason: str) -> None` - *Persist an active fail-closed broker reconciliation lock for `session_id`.*
     - `clear_broker_reconciliation(session_id: str, reconciliation_evidence: str) -> None` - *Clear active reconciliation lock upon verified state reconciliation.*
     - `recover_pending_journals(session_id: Optional[str]) -> Dict[str, Any]` - *Scan journal for uncompleted turns and orphaned tool calls.*
     - `close() -> None` - *Close any cached database connection cleanly.*
@@ -7960,6 +7962,9 @@
   - `class ToolExecutionTracking`: Mutable tracking state for tool executions across turn iterations.
   - `class ToolPipelineResult`: Outcome of executing a batch of tool use blocks.
 - **Top-Level Functions**:
+  - `normalize_resource_key(raw_path: str) -> str`: Normalize relative, slash, backslash, and case differences for batch resource keys.
+  - `extract_batch_resource_keys(tool_name: str, arguments: Any) -> List[str]`: Extract normalized resource keys (paths, V4A patch targets, symbol/ticket) for batch barrier planning.
+  - `sync_plan_and_todo_state() -> None`: Synchronize PlanModeGuard and TodoListState onto harness/guard_context after tool execution.
   - `check_observed_state_write(obs_gate: Any, tool_name: str, tool_args: Dict[str, Any], ...) -> Optional[Dict[str, Any]]`: Verify via ObservedStateGate that any existing file being mutated was previously read in full.
   - `record_observed_state_side_effect(obs_gate: Any, tool_name: str, tool_args: Dict[str, Any], ...) -> List[str]`: Record file writes and reads in ObservedStateGate; returns successfully mutated file paths.
   - `check_broker_reconciliation_lock(journal: Any, tool_name: str, session_id: str, ...) -> Optional[Dict[str, Any]]`: Fail-closed block when a financial mutation is attempted while broker reconciliation is pending.

@@ -37,6 +37,7 @@ from monika.application.agent.harness.turn_tool_guards import (
     check_broker_reconciliation_lock,
     check_observed_state_write,
     emit_pre_tool_call_hook,
+    extract_batch_resource_keys,
     invoke_tool_family_quota_check,
 )
 from monika.application.analysis.tools.tool_guardrails import TERMINAL_ACTION_TOOLS
@@ -113,22 +114,17 @@ class ToolDispatchCoordinator:
 
     @staticmethod
     def detect_intra_batch_dependencies(planned_calls: List[PlannedToolCall]) -> List[PlannedToolCall]:
-        """Demote read/write calls sharing a mutated resource to sequential barriers."""
+        """Demote read/write calls sharing a normalized mutated resource to sequential barriers."""
         written_resources: Set[str] = set()
         resolved: List[PlannedToolCall] = []
         for call in planned_calls:
-            args = call.arguments if isinstance(call.arguments, dict) else {}
-            target_res = (
-                str(args.get("file_path") or args.get("path") or args.get("symbol") or args.get("ticket") or "")
-                .strip()
-                .lower()
-            )
+            res_keys = extract_batch_resource_keys(call.name, call.arguments)
             is_safe = call.is_concurrency_safe
-            if target_res:
-                if target_res in written_resources:
+            if res_keys:
+                if any(k in written_resources for k in res_keys):
                     is_safe = False
                 if not call.is_concurrency_safe:
-                    written_resources.add(target_res)
+                    written_resources.update(res_keys)
             resolved.append(
                 PlannedToolCall(
                     call_id=call.call_id,
@@ -514,7 +510,13 @@ class ToolDispatchCoordinator:
             return _error_outcome(call.call_id, call.name, obs_block, str(obs_block.get("code") or "FS_UNREAD"))
 
         journal = getattr(harness, "journal", None)
-        recon_block = check_broker_reconciliation_lock(journal, call.name, raw_sess_id, stage_name=stage_ctx)
+        recon_block = check_broker_reconciliation_lock(
+            journal,
+            call.name,
+            raw_sess_id,
+            stage_name=stage_ctx,
+            tool_args=args_dict,
+        )
         if recon_block is not None:
             recovery.mark_dispatched(call.call_id)
             recovery.mark_completed(call.call_id)

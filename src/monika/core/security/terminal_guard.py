@@ -21,11 +21,11 @@ from monika.core.security.nt_guard import SecurityViolationError, is_dangerous_n
 HARDLINE_BLOCKLIST_PATTERNS = [
     # System destruction & formatting
     re.compile(
-        r"\brm\s+(?=.*?(?:-[a-zA-Z]*r|--recursive))(?=.*?(?:/|/etc|/usr|/bin|/var|~|\$HOME|\*))",
+        r"\b(?:Remove-Item|ri)\s+(?=.*?(?:-r\b|-recurse\b))(?=.*?(?:/|\\|C:\\|C:/|\*|env:|filesystem::|(?:^|[\s;])(?:\.(?=\s|$|;)|\.\.(?:[/\\]|\s|$|;)|(?:src|tests|config|scripts|frontend|apps|docs|\.git)(?:[/\\]|\s|$|;))))",
         re.IGNORECASE,
     ),
     re.compile(
-        r"\b(?:Remove-Item|ri)\s+(?=.*?(?:-r\b|-recurse\b))(?=.*?(?:/|\\|C:\\|C:/|\*|env:|filesystem::))",
+        r"\brm\s+(?=.*?(?:-[a-zA-Z]*r|--recursive))(?=.*?(?:/|/etc|/usr|/bin|/var|~|\$HOME|\*|(?:^|[\s;])(?:\.\.(?:[/\\]|\s|$|;)|(?:src|tests|config|scripts|frontend|apps|docs|\.git)(?:[/\\]|\s|$|;))))",
         re.IGNORECASE,
     ),
     re.compile(
@@ -108,7 +108,7 @@ HARDLINE_BLOCKLIST_PATTERNS = [
         r"\b(?:powershell|pwsh)(?:\.exe)?(?:\s+[^\s]+)*?\s+['\"]?-(?:e|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)['\"]?\s+['\"]?[A-Za-z0-9+/=]{4,}['\"]?",
         re.IGNORECASE,
     ),
-    # Destructive git mutations & database downgrades (AGENTS.md §1)
+    # Destructive git mutations, dangerous `git -c` exec overrides, & database downgrades (AGENTS.md §1)
     re.compile(
         r"\bgit\s+push\b[^\n]*(?:\s--force(?:-with-lease)?\b|\s-f\b)",
         re.IGNORECASE,
@@ -117,10 +117,28 @@ HARDLINE_BLOCKLIST_PATTERNS = [
         r"\bgit\s+(?:reset\s+--hard|clean\s+(?=[^\n]*-[a-zA-Z]*f)(?=[^\n]*-[a-zA-Z]*d))",
         re.IGNORECASE,
     ),
-    re.compile(r"\balembic\s+downgrade\b", re.IGNORECASE),
-    # Indirect / variable-split secret access (e.g. $f = '.env'; Get-Content $f) & HTTP exfiltration
     re.compile(
-        r"(?=[^\n]*(?:/etc/shadow|/etc/passwd|\.ssh/id_|\.env(?!\.example)\b|\.pem\b|\.key\b|id_rsa|id_ed25519|credentials[^\s'\"]*\.json|vault\.enc|vault\.key|settings\.yaml))(?=[^\n]*\b(?:Get-Content|gc|cat|type|head|tail|curl|wget|Invoke-WebRequest|Invoke-RestMethod|iwr|irm|scp|ftp|nc|ncat|open|read_text|read_bytes|ReadAllText)\b)",
+        r"\bgit\b[^\n]*\s-c\s+['\"]?(?:core\.(?:sshcommand|fsmonitor|askpass|editor|pager|hookspath)|credential\.helper|alias\.|filter\.|diff\.external|uploadpack)\s*=",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\balembic\s+downgrade\b", re.IGNORECASE),
+    # Environment variable & secret store dumping
+    re.compile(
+        r"\b(?:dir|ls|gci|get-childitem|get-item|gi|cat|type|gc|get-content|copy|copy-item|cp|move|move-item|mv)\b[^\n]*\benv\s*:",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:python[0-9.]*|py|node|ruby|perl|php)\b[^\n]*(?:\bos\.environ\b|\bos\.getenv\b|\bprocess\.env\b)",
+        re.IGNORECASE,
+    ),
+    # Control-plane localhost SSRF / kill-switch tampering via shell
+    re.compile(
+        r"(?:127\.0\.0\.1|localhost|0\.0\.0\.0):(?:8000|8877)\b[^\n]*/api/v1/kill\b",
+        re.IGNORECASE,
+    ),
+    # Indirect / variable-split secret access, copy, archive, or search (e.g. Copy-Item .env, $f = '.env'; Get-Content $f) & HTTP exfil
+    re.compile(
+        r"(?=[^\n]*(?:/etc/shadow|/etc/passwd|\.ssh/id_|\.env(?!\.example\b)|\.pem\b|\.key\b|id_rsa|id_ed25519|credentials[^\s'\"]*\.json|vault\.enc|vault\.key|settings\.yaml))(?=[^\n]*\b(?:Get-Content|gc|cat|type|head|tail|more|less|Copy-Item|copy|cp|Move-Item|move|mv|Compress-Archive|tar|zip|robocopy|xcopy|Select-String|findstr|rg|grep|strings|certutil|curl|wget|Invoke-WebRequest|Invoke-RestMethod|iwr|irm|scp|ftp|nc|ncat|open|read_text|read_bytes|ReadAllText)\b)",
         re.IGNORECASE,
     ),
     # Tampering with Monika hooks, git hooks, or flipping paper_trading default

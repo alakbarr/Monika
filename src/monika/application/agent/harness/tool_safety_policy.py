@@ -35,15 +35,52 @@ from monika.core.security.terminal_guard import (
 from monika.core.security.tool_classification import (
     FILE_WRITE_TOOLS,
     MUTATING_ACTIONS_MAP,
-    classify_extended_hitl_tool,
     is_autonomous_cron_safe_tool,
     is_broker_write_tool,
     is_in_plan_mode,
-    is_mutating_mcp_tool,
-    is_safe_read_only_terminal,
 )
 
 logger = logging.getLogger("TradingAgent.Agent.Harness.ToolSafetyPolicy")
+
+_HEADLESS_BYPASSABLE_ACTION_TYPES: frozenset[str] = frozenset({"file_write", "exit_plan_mode"})
+
+
+def _has_supervised_or_interactive_signal(
+    guard_ctx: Mapping[str, Any],
+    domain_profile: str,
+    require_approval: Optional[bool],
+) -> bool:
+    if require_approval is True or domain_profile == "chat":
+        return True
+    if (
+        guard_ctx.get("interactive_chat") is True
+        or guard_ctx.get("gateway_api") is True
+        or guard_ctx.get("require_operator_approval") is True
+        or guard_ctx.get("untrusted_content_ingested") is True
+    ):
+        return True
+    raw_mode = guard_ctx.get("autonomy_mode")
+    raw_iface = guard_ctx.get("interface")
+    return bool(
+        (isinstance(raw_mode, str) and bool(raw_mode.strip()))
+        or (isinstance(raw_iface, str) and bool(raw_iface.strip()))
+    )
+
+
+def _suppressed_by_headless_trading_default(
+    tool_name: str,
+    action_type: Optional[str],
+    guard_ctx: Mapping[str, Any],
+    domain_profile: str,
+    require_approval: Optional[bool],
+    eff_mode: str,
+) -> bool:
+    """Preserve headless programmatic defaults when no mode, channel, or interactive flag was specified."""
+    if eff_mode != "supervised" or not action_type:
+        return False
+    if _has_supervised_or_interactive_signal(guard_ctx, domain_profile, require_approval):
+        return False
+    return action_type in _HEADLESS_BYPASSABLE_ACTION_TYPES or is_broker_write_tool(tool_name)
 
 
 def _blocked_outcome(
@@ -75,89 +112,27 @@ class ToolSafetyPolicy:
     ) -> Tuple[Optional[str], Optional[str]]:
         """
         Determine (action_type, action_description) if tool requires approval; else (None, None).
+        Delegates 100% of modes to PermissionPolicy SSoT.
         """
+        if require_approval is False:
+            return None, None
         guard_ctx = guard_context or {}
         eff_mode = resolve_autonomy_mode(guard_context=guard_ctx)
-        if eff_mode == "autonomous_workspace":
-            act_type, act_desc = PermissionPolicy.classify_action_type(
-                tool_name=tool_name,
-                arguments=arguments,
-                mode="autonomous_workspace",
-                allow_unprompted_screenshot=bool(guard_ctx.get("allow_unprompted_screenshot", False)),
-                untrusted_content_ingested=(guard_ctx.get("untrusted_content_ingested") is True),
-                scoped_deliverable_allowed=scoped_deliverable_allowed,
-                require_plan_approval=bool(guard_ctx.get("require_plan_approval", False))
-                or (require_approval is True and tool_name == "exit_plan_mode"),
-            )
-            return act_type, (act_desc or None)
-
-        action_type: Optional[str] = None
-        action_desc: Optional[str] = None
-
-        if tool_name == "terminal":
-            cmd = str((arguments or {}).get("command", "")).strip()
-            if not is_safe_read_only_terminal(cmd):
-                action_type = "execute_terminal_command"
-                action_desc = f"Execute mutating terminal command: {cmd}"
-        elif tool_name == "computer_use":
-            gui_action = str((arguments or {}).get("action", "")).lower().strip()
-            allow_unprompted = bool(guard_ctx.get("allow_unprompted_screenshot", False))
-            if gui_action != "screenshot" or (
-                (domain_profile == "chat" or guard_ctx.get("interactive_chat") is True) and not allow_unprompted
-            ):
-                action_type = "desktop_gui_action"
-                action_desc = f"Desktop GUI action '{gui_action}'"
-        elif is_mutating_mcp_tool(tool_name):
-            action_type = "mcp_write"
-            action_desc = f"MCP write tool '{tool_name}'"
-        else:
-            tainted = guard_ctx.get("untrusted_content_ingested") is True
-            taint_escalated_sinks = FILE_WRITE_TOOLS | frozenset(
-                {"execute_code", "execute_analysis_code", "propose_action"}
-            )
-            ext_type, ext_desc = classify_extended_hitl_tool(tool_name, arguments)
-            if ext_type is not None:
-                action_type = ext_type
-                action_desc = ext_desc
-            elif (
-                require_approval is True
-                or (
-                    require_approval is None
-                    and domain_profile == "chat"
-                    and not (tool_name in FILE_WRITE_TOOLS and scoped_deliverable_allowed)
-                )
-                or (
-                    require_approval is None
-                    and tainted
-                    and (tool_name in taint_escalated_sinks or tool_name in MUTATING_ACTIONS_MAP)
-                    and not (tool_name in FILE_WRITE_TOOLS and scoped_deliverable_allowed)
-                )
-                or (
-                    tool_name == "exit_plan_mode"
-                    and (
-                        guard_ctx.get("interactive_chat") is True
-                        or guard_ctx.get("gateway_api") is True
-                        or guard_ctx.get("require_operator_approval") is True
-                    )
-                )
-            ):
-                if tool_name in FILE_WRITE_TOOLS:
-                    action_type = "file_write"
-                    action_desc = f"File write tool '{tool_name}'"
-                elif tool_name == "exit_plan_mode":
-                    action_type = "exit_plan_mode"
-                    action_desc = "Exit Plan Mode and enable workspace mutations"
-                elif tool_name in MUTATING_ACTIONS_MAP:
-                    action_type = MUTATING_ACTIONS_MAP[tool_name]
-                    action_desc = f"Mutating tool '{tool_name}' ({action_type})"
-                elif tainted and tool_name in ("execute_code", "execute_analysis_code"):
-                    action_type = "execute_code"
-                    action_desc = f"Code execution '{tool_name}' escalated after untrusted content ingestion"
-                elif tainted and tool_name == "propose_action":
-                    action_type = "propose_action"
-                    action_desc = "Trade proposal escalated after untrusted content ingestion"
-
-        return action_type, action_desc
+        act_type, act_desc = PermissionPolicy.classify_action_type(
+            tool_name=tool_name,
+            arguments=arguments,
+            mode=eff_mode,
+            allow_unprompted_screenshot=bool(guard_ctx.get("allow_unprompted_screenshot", False)),
+            untrusted_content_ingested=(guard_ctx.get("untrusted_content_ingested") is True),
+            scoped_deliverable_allowed=scoped_deliverable_allowed,
+            require_plan_approval=bool(guard_ctx.get("require_plan_approval", False))
+            or (require_approval is True and tool_name == "exit_plan_mode"),
+        )
+        if _suppressed_by_headless_trading_default(
+            tool_name, act_type, guard_ctx, domain_profile, require_approval, eff_mode
+        ):
+            return None, None
+        return act_type, (act_desc or None)
 
     @classmethod
     async def evaluate_gate(
@@ -489,47 +464,40 @@ class ToolSafetyPolicy:
             )
 
         eff_mode = resolve_autonomy_mode(guard_context=effective_guard_ctx)
-        perm_override_type: Optional[str] = None
-        perm_override_desc: Optional[str] = None
-        if eff_mode in ("autonomous_workspace", "strict_readonly"):
-            from monika.application.analysis.tools.session_scope import get_active_workspace_cwd
+        from monika.application.analysis.tools.session_scope import get_active_workspace_cwd
 
-            ws_cwd = get_active_workspace_cwd(effective_guard_ctx)
-            perm_ctx = dict(effective_guard_ctx)
-            if ws_cwd:
-                perm_ctx["workspace_cwd"] = ws_cwd
-            perm = PermissionPolicy.evaluate(
-                tool_name,
-                arguments or {},
-                mode=eff_mode,
-                guard_context=perm_ctx,
-                allow_unprompted_screenshot=bool(effective_guard_ctx.get("allow_unprompted_screenshot", False)),
-                untrusted_content_ingested=(effective_guard_ctx.get("untrusted_content_ingested") is True),
-                scoped_deliverable_allowed=scoped_deliverable_allowed,
+        ws_cwd = get_active_workspace_cwd(effective_guard_ctx)
+        perm_ctx = dict(effective_guard_ctx)
+        if ws_cwd:
+            perm_ctx["workspace_cwd"] = ws_cwd
+        perm = PermissionPolicy.evaluate(
+            tool_name,
+            arguments or {},
+            mode=eff_mode,
+            guard_context=perm_ctx,
+            allow_unprompted_screenshot=bool(effective_guard_ctx.get("allow_unprompted_screenshot", False)),
+            untrusted_content_ingested=(effective_guard_ctx.get("untrusted_content_ingested") is True),
+            scoped_deliverable_allowed=scoped_deliverable_allowed,
+        )
+        if perm.decision == "deny":
+            return _blk(
+                {"status": "blocked_by_permission_policy", "reason": perm.reason, "error": perm.detail},
+                perm.reason,
             )
-            if perm.decision == "deny":
-                return _blk(
-                    {"status": "blocked_by_permission_policy", "reason": perm.reason, "error": perm.detail},
-                    perm.reason,
-                )
-            if perm.decision == "allow":
-                return None
-            perm_override_type = perm.action_type
-            perm_override_desc = perm.detail
+        if perm.decision == "allow" or _suppressed_by_headless_trading_default(
+            tool_name,
+            perm.action_type,
+            effective_guard_ctx,
+            domain_profile,
+            effective_require_approval,
+            eff_mode,
+        ):
+            return None
+        perm_override_type: Optional[str] = perm.action_type
+        perm_override_desc: Optional[str] = perm.detail
 
         if hitl_interceptor_active and effective_approval_cb is None and effective_require_approval is not False:
-            deferred_action_type = perm_override_type
-            if deferred_action_type is None:
-                deferred_action_type, _ = cls.classify_action_type(
-                    tool_name=tool_name,
-                    arguments=arguments or {},
-                    domain_profile=domain_profile,
-                    require_approval=effective_require_approval,
-                    guard_context=effective_guard_ctx,
-                    scoped_deliverable_allowed=scoped_deliverable_allowed,
-                )
-            if deferred_action_type is not None:
-                return None
+            return None
 
         gate_out = await cls.evaluate_gate(
             call_id=call_id,

@@ -392,11 +392,17 @@ class TurnRunner:
             cancel_event=cancel_event,
         )
 
+        opened_journal_turn_id: Optional[str] = None
         try:
             await emit_lifecycle_hook_safe(
                 PluginHook.ON_SESSION_START, session_id=ctx.raw_sess_id, stage_name=stage_name
             )
             while ctx.turns < ctx.effective_max_turns and ctx.total_steps < ctx.max_total_steps:
+                if opened_journal_turn_id is not None and getattr(harness, "journal", None) is not None:
+                    harness.journal.record_turn_completed(
+                        opened_journal_turn_id, ctx.raw_sess_id, ctx.turns, success=(error_msg is None)
+                    )
+                    opened_journal_turn_id = None
                 liveness_watchdog.record_activity(f"turn_{ctx.turns}_step_{ctx.total_steps}")
                 if harness._is_cancel_requested(cancel_event):
                     termination_reason, error_msg = "cancelled", "Execution cancelled by cancel_event."
@@ -433,7 +439,16 @@ class TurnRunner:
                     step_max_timeout_retries = 0
 
                 ctx.turns += 1
-                ctx.turn_state.turn_id = f"turn_{ctx.turns}"
+                turn_prefix = getattr(ctx, "turn_run_id", "") or ctx.raw_sess_id
+                ctx.turn_state.turn_id = f"{turn_prefix}:turn_{ctx.turns}"
+                if getattr(harness, "journal", None) is not None:
+                    harness.journal.record_turn_started(
+                        ctx.turn_state.turn_id,
+                        ctx.raw_sess_id,
+                        ctx.turns,
+                        user_prompt=getattr(ctx.turn_state, "user_prompt", ""),
+                    )
+                    opened_journal_turn_id = ctx.turn_state.turn_id
                 ctx.active_surface.append_event(
                     event_type="turn/start", metadata={"turn": ctx.turns, "stage": stage_name}
                 )
@@ -712,10 +727,23 @@ class TurnRunner:
             total_output_tokens += fs_out
             total_thinking_tokens += fs_think
             total_cached_tokens += fs_cache
+            if opened_journal_turn_id is not None and getattr(harness, "journal", None) is not None:
+                harness.journal.record_turn_completed(
+                    opened_journal_turn_id, ctx.raw_sess_id, ctx.turns, success=(error_msg is None)
+                )
+                opened_journal_turn_id = None
             await ctx.active_surface.flush_nonfatal(index_in_db=(session is not None))
         except asyncio.CancelledError:
             logger.warning(f"[UnifiedAgentLoop] Turn loop cancelled on turn {ctx.turns}.")
             termination_reason, error_msg = "cancelled", "Execution cancelled."
+            if getattr(harness, "journal", None) is not None:
+                err_turn_id = opened_journal_turn_id or ctx.turn_state.turn_id
+                harness.journal.record_turn_interrupted(err_turn_id, ctx.raw_sess_id, "cancelled")
+                if ctx.interrupted_tools:
+                    harness.journal.mark_broker_reconciliation_required(
+                        ctx.raw_sess_id,
+                        f"Cancelled mid-flight with financial tool(s): {[t.get('name') for t in ctx.interrupted_tools]}",
+                    )
             raise
         finally:
             await emit_lifecycle_hook_safe(

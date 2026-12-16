@@ -13,6 +13,7 @@ from enum import Enum
 import json
 import re
 from typing import Any, Callable, Dict, List, Optional, Set
+import uuid
 
 
 STEERING_PRIORITY_ORDER: Dict[str, int] = {
@@ -430,6 +431,7 @@ class LoopRunState:
     last_substantive_draft: str = ""
     cancel_event: Optional[Any] = None
     phase_latencies: Dict[str, float] = field(default_factory=dict)
+    turn_run_id: str = ""
 
 
 def init_loop_run_state(
@@ -535,7 +537,8 @@ def init_loop_run_state(
             harness.stall_guard.reset()
         harness.empty_response_guard.reset()
     last_user_text = str(messages[-1].get("content", "") or "") if messages else ""
-    turn_state = TurnState(turn_id="turn_0", session_id=raw_sess_id, user_prompt=last_user_text)
+    turn_run_id = f"{raw_sess_id}:{uuid.uuid4().hex[:8]}"
+    turn_state = TurnState(turn_id=f"{turn_run_id}:turn_0", session_id=raw_sess_id, user_prompt=last_user_text)
 
     return LoopRunState(
         session=session,
@@ -569,4 +572,5 @@ def init_loop_run_state(
         effective_max_turns=effective_max_turns,
         max_total_steps=max_total_steps,
         cancel_event=cancel_event,
+        turn_run_id=turn_run_id,
     )

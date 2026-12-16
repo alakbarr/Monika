@@ -42,10 +42,15 @@ def is_safe_read_only_terminal(cmd: str) -> bool:
         if has_secret_ref:
             return False
 
-        # Reject mutating flags on find (-delete/-exec/-ok) and git (-o/--output/config)
+        # Reject mutating flags on find (-delete/-exec/-ok), git config overrides, and env-provider leaks
         if re.search(r"(?:^|\s)-(?:delete|exec|execdir|ok|fprint|fprintf)\b", cand_lower):
             return False
-        if re.search(r"\bgit\b[^\n]*(?:\s(?:--output|-o)(?:=|\s|$)|\bconfig\b)", cand_lower):
+        if re.search(r"\bgit\b[^\n]*(?:\s(?:--output|-o)(?:=|\s|$)|\bconfig\b|\s-c\s)", cand_lower):
+            return False
+        if re.search(
+            r"(?:\benv\s*:|\$env:|get-childitem\s+env\b|printenv\b|os\.environ|process\.env)",
+            cand_lower,
+        ):
             return False
 
     cmd_eval = deobfuscate_command(cmd_clean)

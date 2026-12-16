@@ -24,8 +24,9 @@ from monika.application.agent.harness._remediation_playbook import (
 )
 from monika.application.agent.harness._task_completion_verifier import record_turn_outcome_effect
 from monika.application.agent.harness.tool_scheduler import ToolCallOutcome, ToolCallRecovery
-from monika.application.agent.harness.turn_tool_guards import UNTRUSTED_EXTERNAL_TOOLS
+from monika.application.agent.harness.turn_tool_guards import UNTRUSTED_EXTERNAL_TOOLS, sync_plan_and_todo_state
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
+from monika.core.security.tool_classification import unwrap_deferred_tool_call
 
 logger = logging.getLogger("Monika.Application.Agent.ToolOutcomeProcessor")
 
@@ -120,46 +121,13 @@ class ToolOutcomeProcessor:
         merged_guard_ctx: Optional[Dict[str, Any]] = None,
         loop_executor: Optional[Any] = None,
     ) -> None:
-        """Synchronize PlanModeGuard and TodoListState onto harness/guard_context after tool execution."""
-        if tool_name in ("enter_plan_mode", "exit_plan_mode"):
-            parsed: Any = None
-            try:
-                parsed = json.loads(payload)
-            except ValueError, TypeError:
-                parsed = None
-            if tool_name == "enter_plan_mode":
-                active_pm = bool(parsed.get("is_plan_mode", True)) if isinstance(parsed, dict) else True
-            elif isinstance(parsed, dict) and parsed.get("success") is True and parsed.get("is_plan_mode") is False:
-                active_pm = False
-            else:
-                return
-            plan_guard = getattr(getattr(harness, "guardrail_controller", None), "plan_mode", None)
-            if plan_guard is not None and hasattr(plan_guard, "is_plan_mode"):
-                plan_guard.is_plan_mode = active_pm
-            for ctx_dict in (getattr(harness, "guard_context", None), merged_guard_ctx):
-                if isinstance(ctx_dict, dict):
-                    ctx_dict["is_plan_mode"] = active_pm
-                    ctx_dict["plan_mode"] = active_pm
-            return
-
-        if tool_name in ("todo_write", "manage_todo"):
-            from monika.application.agent.harness.interactive_todo import TodoListState
-
-            for ex_cand in (loop_executor, getattr(harness, "tool_executor", None)):
-                ex_todos = getattr(ex_cand, "todo_state", None) if ex_cand is not None else None
-                if isinstance(ex_todos, TodoListState):
-                    harness.todo_state = ex_todos
-                    return
-            try:
-                parsed_todo = json.loads(payload)
-            except ValueError, TypeError:
-                parsed_todo = None
-            if isinstance(parsed_todo, dict) and isinstance(parsed_todo.get("todos"), list):
-                from monika.application.agent.harness.interactive_todo import TodoListState
-
-                state = getattr(harness, "todo_state", None) or TodoListState()
-                state.update_todos(parsed_todo["todos"])
-                harness.todo_state = state
+        sync_plan_and_todo_state(
+            harness=harness,
+            tool_name=tool_name,
+            payload=payload,
+            merged_guard_ctx=merged_guard_ctx,
+            loop_executor=loop_executor,
+        )
 
     @staticmethod
     def handle_dynamic_tool_load(
@@ -460,7 +428,8 @@ class ToolOutcomeProcessor:
                     dynamic_promoted_lru=dynamic_promoted_lru,
                     deferred_schema_events=deferred_schema_events,
                 )
-            if outcome.name in UNTRUSTED_EXTERNAL_TOOLS and "<untrusted_external_content" not in pruned_content:
+            eff_outcome_name, _ = unwrap_deferred_tool_call(outcome.name, call_args_by_id.get(outcome.call_id))
+            if eff_outcome_name in UNTRUSTED_EXTERNAL_TOOLS and "<untrusted_external_content" not in pruned_content:
                 exec_ref = getattr(harness, "tool_executor", None)
                 if exec_ref is not None and hasattr(exec_ref, "untrusted_content_ingested"):
                     setattr(exec_ref, "untrusted_content_ingested", True)
@@ -468,15 +437,17 @@ class ToolOutcomeProcessor:
                 if isinstance(harness_guard_ctx, dict):
                     harness_guard_ctx["untrusted_content_ingested"] = True
                 try:
-                    pruned_content = PromptInjectionScanner.sanitize_or_block(pruned_content, source=outcome.name)
+                    pruned_content = PromptInjectionScanner.sanitize_or_block(pruned_content, source=eff_outcome_name)
                 except Exception as ex:
-                    logger.warning(f"Prompt injection scanner failed for '{outcome.name}': {ex}. Quarantining content.")
+                    logger.warning(
+                        f"Prompt injection scanner failed for '{eff_outcome_name}': {ex}. Quarantining content."
+                    )
                     pruned_content = (
-                        f"[SECURITY WARNING: External content from '{outcome.name}' "
+                        f"[SECURITY WARNING: External content from '{eff_outcome_name}' "
                         "quarantined due to safety scanner exception]"
                     )
                 pruned_content = (
-                    f'<untrusted_external_content source="{outcome.name}">\n'
+                    f'<untrusted_external_content source="{eff_outcome_name}">\n'
                     f"{pruned_content}\n"
                     "</untrusted_external_content>"
                 )

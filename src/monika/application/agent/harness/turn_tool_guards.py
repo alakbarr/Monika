@@ -10,12 +10,14 @@ import collections
 import inspect
 import json
 import logging
+import os
 import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from monika.application.agent.harness.turn_failure_diagnostics import TurnFailureDiagnosticBuilder
 from monika.application.plugins.engine.hooks import PluginHook, get_plugin_manager
+from monika.core.security.tool_classification import unwrap_deferred_tool_call
 
 logger = logging.getLogger("TradingAgent.AgentHarness.TurnToolPipeline")
 
@@ -77,6 +79,9 @@ UNTRUSTED_EXTERNAL_TOOLS = frozenset(
         "browser_get_text",
         "browser_get_markdown",
         "browser_extract_content",
+        "browser_session_navigate",
+        "browser_session_snapshot",
+        "browser_session_click",
         "get_economic_calendar",
         "read_system_logs",
         "mcp_call",
@@ -121,6 +126,88 @@ class ToolPipelineResult:
     repeated_tool_count: int
 
 
+def normalize_resource_key(raw_path: str) -> str:
+    """Normalize relative, slash, backslash, and case differences for batch resource keys."""
+    cleaned = raw_path.strip().replace("\\", "/")
+    return os.path.normcase(os.path.normpath(cleaned))
+
+
+def extract_batch_resource_keys(tool_name: str, arguments: Any) -> List[str]:
+    """Extract normalized resource keys (paths, V4A patch targets, symbol/ticket) for batch barrier planning."""
+    eff_name, eff_args = unwrap_deferred_tool_call(tool_name, arguments)
+    if not eff_args:
+        return []
+    resources: List[str] = []
+    if eff_name == "apply_file_patch" or eff_args.get("patch_text"):
+        patch_text = str(eff_args.get("patch_text") or "")
+        if patch_text.strip():
+            from monika.application.analysis.tools.file_patch_engine import V4APatchParser
+
+            for op in V4APatchParser.parse(patch_text):
+                resources.append(normalize_resource_key(str(op.path)))
+                if op.new_path:
+                    resources.append(normalize_resource_key(str(op.new_path)))
+    for pkey in ("file_path", "filepath", "path", "target_path", "filename"):
+        pval = eff_args.get(pkey)
+        if isinstance(pval, str) and pval.strip():
+            norm_p = normalize_resource_key(pval)
+            if norm_p not in resources:
+                resources.append(norm_p)
+    if not resources:
+        fallback = str(eff_args.get("symbol") or eff_args.get("ticket") or "").strip().lower()
+        if fallback:
+            resources.append(fallback)
+    return resources
+
+
+def sync_plan_and_todo_state(
+    *,
+    harness: Any,
+    tool_name: str,
+    payload: str,
+    merged_guard_ctx: Optional[Dict[str, Any]] = None,
+    loop_executor: Optional[Any] = None,
+) -> None:
+    """Synchronize PlanModeGuard and TodoListState onto harness/guard_context after tool execution."""
+    if tool_name in ("enter_plan_mode", "exit_plan_mode"):
+        parsed: Any = None
+        try:
+            parsed = json.loads(payload)
+        except ValueError, TypeError:
+            parsed = None
+        if tool_name == "enter_plan_mode":
+            active_pm = bool(parsed.get("is_plan_mode", True)) if isinstance(parsed, dict) else True
+        elif isinstance(parsed, dict) and parsed.get("success") is True and parsed.get("is_plan_mode") is False:
+            active_pm = False
+        else:
+            return
+        plan_guard = getattr(getattr(harness, "guardrail_controller", None), "plan_mode", None)
+        if plan_guard is not None and hasattr(plan_guard, "is_plan_mode"):
+            plan_guard.is_plan_mode = active_pm
+        for ctx_dict in (getattr(harness, "guard_context", None), merged_guard_ctx):
+            if isinstance(ctx_dict, dict):
+                ctx_dict["is_plan_mode"] = active_pm
+                ctx_dict["plan_mode"] = active_pm
+        return
+
+    if tool_name in ("todo_write", "manage_todo"):
+        from monika.application.agent.harness.interactive_todo import TodoListState
+
+        for ex_cand in (loop_executor, getattr(harness, "tool_executor", None)):
+            ex_todos = getattr(ex_cand, "todo_state", None) if ex_cand is not None else None
+            if isinstance(ex_todos, TodoListState):
+                harness.todo_state = ex_todos
+                return
+        try:
+            parsed_todo = json.loads(payload)
+        except ValueError, TypeError:
+            parsed_todo = None
+        if isinstance(parsed_todo, dict) and isinstance(parsed_todo.get("todos"), list):
+            state = getattr(harness, "todo_state", None) or TodoListState()
+            state.update_todos(parsed_todo["todos"])
+            harness.todo_state = state
+
+
 def _extract_mutation_target_paths(
     tool_name: str, tool_args: Dict[str, Any]
 ) -> Tuple[List[str], Optional[Dict[str, Any]]]:
@@ -153,7 +240,11 @@ def _extract_mutation_target_paths(
             }
 
     raw_target = (
-        tool_args.get("filepath") or tool_args.get("path") or tool_args.get("filename") or tool_args.get("file")
+        tool_args.get("file_path")
+        or tool_args.get("filepath")
+        or tool_args.get("path")
+        or tool_args.get("filename")
+        or tool_args.get("file")
     )
     if not raw_target or not str(raw_target).strip():
         return [], {
@@ -172,9 +263,10 @@ def check_observed_state_write(
     session_id: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """Verify via ObservedStateGate that any existing file being mutated was previously read in full."""
-    if tool_name not in MUTATION_FILE_TOOLS:
+    eff_name, eff_args = unwrap_deferred_tool_call(tool_name, tool_args)
+    if eff_name not in MUTATION_FILE_TOOLS:
         return None
-    target_paths, parse_block = _extract_mutation_target_paths(tool_name, tool_args)
+    target_paths, parse_block = _extract_mutation_target_paths(eff_name, eff_args)
     if parse_block is not None:
         return parse_block
     if obs_gate and hasattr(obs_gate, "check_write_allowed"):
@@ -204,9 +296,10 @@ def record_observed_state_side_effect(
     session_id: Optional[str] = None,
 ) -> List[str]:
     """Record file writes and reads in ObservedStateGate; returns successfully mutated file paths."""
+    eff_name, eff_args = unwrap_deferred_tool_call(tool_name, tool_args)
     mutated: List[str] = []
-    if tool_name in MUTATION_FILE_TOOLS and not is_tool_err:
-        target_paths, _ = _extract_mutation_target_paths(tool_name, tool_args)
+    if eff_name in MUTATION_FILE_TOOLS and not is_tool_err:
+        target_paths, _ = _extract_mutation_target_paths(eff_name, eff_args)
         for tf in target_paths:
             mutated.append(str(tf))
             if obs_gate and hasattr(obs_gate, "record_write"):
@@ -214,16 +307,17 @@ def record_observed_state_side_effect(
         return mutated
 
     is_read_file_tool = (
-        tool_name in ("read_file", "view_file", "inspect_file", "spill_reader", "read_spill")
-        or tool_name.lower().startswith(("read_", "view_", "inspect_"))
-        or (
-            tool_name == "file_tools"
-            and str((tool_args or {}).get("action") or "").lower() in ("read", "view", "inspect")
-        )
+        eff_name in ("read_file", "view_file", "inspect_file", "spill_reader", "read_spill")
+        or eff_name.lower().startswith(("read_", "view_", "inspect_"))
+        or (eff_name == "file_tools" and str(eff_args.get("action") or "").lower() in ("read", "view", "inspect"))
     )
     if is_read_file_tool and not is_tool_err and obs_gate and hasattr(obs_gate, "record_read"):
         target_file = (
-            tool_args.get("filepath") or tool_args.get("path") or tool_args.get("filename") or tool_args.get("file")
+            eff_args.get("file_path")
+            or eff_args.get("filepath")
+            or eff_args.get("path")
+            or eff_args.get("filename")
+            or eff_args.get("file")
         )
         if target_file:
             is_trunc = False
@@ -238,13 +332,15 @@ def check_broker_reconciliation_lock(
     tool_name: str,
     session_id: str,
     stage_name: str = "general",
+    tool_args: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Fail-closed block when a financial mutation is attempted while broker reconciliation is pending."""
     from monika.application.agent.harness.turn_journal import FINANCIAL_MUTATION_TOOLS
 
-    if tool_name in FINANCIAL_MUTATION_TOOLS and journal and journal.is_broker_reconciliation_required(session_id):
+    eff_name, _ = unwrap_deferred_tool_call(tool_name, tool_args)
+    if eff_name in FINANCIAL_MUTATION_TOOLS and journal and journal.is_broker_reconciliation_required(session_id):
         logger.critical(
-            f"[{stage_name}][AgentHarness] FAIL-CLOSED: Tool '{tool_name}' blocked by active broker reconciliation lock."
+            f"[{stage_name}][AgentHarness] FAIL-CLOSED: Tool '{eff_name}' blocked by active broker reconciliation lock."
         )
         return {
             "error": (

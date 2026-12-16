@@ -14,6 +14,8 @@ import logging
 import os
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
 
+from monika.core.security.tool_classification import unwrap_deferred_tool_call
+
 if TYPE_CHECKING:
     from monika.application.analysis.tools.tool_guardrails import (
         GuardrailVerdict,
@@ -345,13 +347,14 @@ class PlanModeGuard:
         if not effective_plan:
             return _verdict(allowed=True, guard_name="PlanModeGuard", reason="Plan Mode inactive")
 
-        if tool_name in PLAN_MODE_EXTRA_TOOLS or tool_name in PLAN_MODE_READONLY_TOOLS:
+        eff_tool, _ = unwrap_deferred_tool_call(tool_name, args)
+        if eff_tool in PLAN_MODE_EXTRA_TOOLS or eff_tool in PLAN_MODE_READONLY_TOOLS:
             return _verdict(
                 allowed=True, guard_name="PlanModeGuard", reason="Plan Mode control or read-only tool allowed"
             )
 
         if any(
-            tool_name.startswith(p)
+            eff_tool.startswith(p)
             for p in (
                 "get_",
                 "fetch_",
@@ -369,7 +372,7 @@ class PlanModeGuard:
             return _verdict(allowed=True, guard_name="PlanModeGuard", reason="Read-only tool allowed in Plan Mode")
 
         if any(
-            tool_name.startswith(p)
+            eff_tool.startswith(p)
             for p in (
                 "calculate_",
                 "calc_",
@@ -388,7 +391,7 @@ class PlanModeGuard:
             allowed=False,
             guard_name="PlanModeGuard",
             reason=(
-                f"Plan Mode Violation: Tool '{tool_name}' performs system mutations or executes actions with side-effects. "
+                f"Plan Mode Violation: Tool '{eff_tool}' performs system mutations or executes actions with side-effects. "
                 f"While Plan Mode is active, only exploration, read-only inspection, and analytical calculations are permitted. "
                 f"Please formulate your plan, call 'propose_plan', and obtain user approval to exit plan mode before executing mutations."
             ),
@@ -409,29 +412,30 @@ def validate_controller_tool_call(
         ToolCallSignature,
     )
 
+    eff_name, eff_args = unwrap_deferred_tool_call(tool_name, args)
     stage_name = str((context or {}).get("stage_name") or "") if isinstance(context, dict) else ""
-    v_breaker = controller.denial_breaker.evaluate(tool_name, args=args, stage_name=stage_name)
+    v_breaker = controller.denial_breaker.evaluate(eff_name, args=eff_args, stage_name=stage_name)
     if not v_breaker.allowed:
         logger.warning(f"[Guardrails] BLOCKED by {v_breaker.guard_name}: {v_breaker.reason}")
         return v_breaker
 
-    v_plan = controller.plan_mode.evaluate(tool_name, args, context)
+    v_plan = controller.plan_mode.evaluate(eff_name, eff_args, context)
     if not v_plan.allowed:
         logger.warning(f"[Guardrails] BLOCKED by {v_plan.guard_name}: {v_plan.reason}")
         return v_plan
 
-    if tool_name in ("inspect_database_schema", "read_database_records"):
+    if eff_name in ("inspect_database_schema", "read_database_records"):
         if context is None or not context.get("is_admin", False):
             return _verdict(
                 allowed=False,
                 guard_name="AdminOnlyGuard",
-                reason=f"Tool '{tool_name}' is strictly restricted to Admin.",
+                reason=f"Tool '{eff_name}' is strictly restricted to Admin.",
                 action="reject",
             )
 
-    if tool_name == "propose_action":
-        action_type = args.get("action_type")
-        params = args.get("params") or {}
+    if eff_name == "propose_action":
+        action_type = eff_args.get("action_type")
+        params = eff_args.get("params") or {}
         if action_type == "db_mutation":
             if context is None or not context.get("is_admin", False):
                 return _verdict(
@@ -464,33 +468,33 @@ def validate_controller_tool_call(
                     action="reject",
                 )
 
-    v_risk = controller.monotonic_risk.evaluate(tool_name, args, context)
+    v_risk = controller.monotonic_risk.evaluate(eff_name, eff_args, context)
     if not v_risk.allowed:
         logger.warning(f"[Guardrails] BLOCKED by {v_risk.guard_name}: {v_risk.reason}")
         return v_risk
 
-    v_cap = controller.category_turn_cap.evaluate(tool_name)
+    v_cap = controller.category_turn_cap.evaluate(eff_name)
     if not v_cap.allowed:
         logger.warning(f"[Guardrails] BLOCKED by {v_cap.guard_name}: {v_cap.reason}")
         return v_cap
 
-    v_read = controller.read_before_act.evaluate(tool_name, args, context)
+    v_read = controller.read_before_act.evaluate(eff_name, eff_args, context)
     if not v_read.allowed:
         logger.warning(f"[Guardrails] BLOCKED by {v_read.guard_name}: {v_read.reason}")
         return v_read
 
-    v_size = controller.mandatory_sizing.evaluate(tool_name, args, context)
+    v_size = controller.mandatory_sizing.evaluate(eff_name, eff_args, context)
     if not v_size.allowed:
         logger.warning(f"[Guardrails] BLOCKED by {v_size.guard_name}: {v_size.reason}")
         return v_size
 
-    sig = ToolCallSignature.compute(tool_name, args)
-    v_osc = controller.anti_oscillation.evaluate(sig, tool_name)
+    sig = ToolCallSignature.compute(eff_name, eff_args)
+    v_osc = controller.anti_oscillation.evaluate(sig, eff_name)
     if not v_osc.allowed:
         logger.warning(f"[Guardrails] SUPPRESSED by {v_osc.guard_name}: {v_osc.reason}")
         return v_osc
 
-    v_mutate = controller.read_before_mutate.evaluate(tool_name, args)
+    v_mutate = controller.read_before_mutate.evaluate(eff_name, eff_args)
     if not v_mutate.allowed:
         logger.warning(f"[Guardrails] BLOCKED by {v_mutate.guard_name}: {v_mutate.reason}")
         return v_mutate
@@ -507,17 +511,15 @@ def record_controller_tool_call(
     """Record tool execution on ToolGuardrailController guards."""
     from monika.application.analysis.tools.tool_guardrails import ToolCallSignature
 
-    sig = ToolCallSignature.compute(tool_name, args)
+    eff_name, eff_args = unwrap_deferred_tool_call(tool_name, args)
+    sig = ToolCallSignature.compute(eff_name, eff_args)
     controller.anti_oscillation.record(sig)
-    controller.read_before_act.record_call(tool_name)
-    controller.category_turn_cap.record_call(tool_name)
+    controller.read_before_act.record_call(eff_name)
+    controller.category_turn_cap.record_call(eff_name)
 
-    if (
-        tool_name in controller.read_before_mutate.READ_TOOLS
-        or tool_name in controller.read_before_mutate.MUTATION_TOOLS
-    ):
-        if tool_name == "apply_file_patch":
-            patch_text = str(args.get("patch_text") or "")
+    if eff_name in controller.read_before_mutate.READ_TOOLS or eff_name in controller.read_before_mutate.MUTATION_TOOLS:
+        if eff_name == "apply_file_patch":
+            patch_text = str(eff_args.get("patch_text") or "")
             if patch_text.strip():
                 from monika.application.analysis.tools.file_patch_engine import V4APatchParser
 
@@ -530,13 +532,13 @@ def record_controller_tool_call(
                     logging.getLogger("monika.suppressed").debug("suppressed")
         else:
             raw_path = (
-                args.get("path")
-                or args.get("Path")
-                or args.get("file_path")
-                or args.get("filepath")
-                or args.get("target_file")
-                or args.get("filename")
-                or args.get("file")
+                eff_args.get("path")
+                or eff_args.get("Path")
+                or eff_args.get("file_path")
+                or eff_args.get("filepath")
+                or eff_args.get("target_file")
+                or eff_args.get("filename")
+                or eff_args.get("file")
             )
             if raw_path:
                 controller.read_before_mutate.record_read(str(raw_path))

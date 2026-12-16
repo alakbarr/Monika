@@ -67,6 +67,16 @@ class WorkspaceSnapshot:
         env["GIT_DIR"] = str(self.snapshot_git_dir)
         env["GIT_WORK_TREE"] = str(self.workspace_root)
         env["GIT_TERMINAL_PROMPT"] = "0"
+        # Disable workspace git filters and fsmonitor via env so _run_git argv[0] stays clean.
+        env["GIT_CONFIG_COUNT"] = "4"
+        env["GIT_CONFIG_KEY_0"] = "filter.clean"
+        env["GIT_CONFIG_VALUE_0"] = ""
+        env["GIT_CONFIG_KEY_1"] = "filter.smudge"
+        env["GIT_CONFIG_VALUE_1"] = ""
+        env["GIT_CONFIG_KEY_2"] = "filter.process"
+        env["GIT_CONFIG_VALUE_2"] = ""
+        env["GIT_CONFIG_KEY_3"] = "core.fsmonitor"
+        env["GIT_CONFIG_VALUE_3"] = "false"
         return env
 
     def _run_git(self, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
@@ -104,9 +114,13 @@ class WorkspaceSnapshot:
             self._run_git("config", "core.quotepath", "false")
             self._run_git("config", "user.name", "Monika Snapshot")
             self._run_git("config", "user.email", "snapshot@monika.local")
+        exclude_patterns = list(_DEFAULT_EXCLUDES)
+        if self.snapshot_git_dir != self.workspace_root and self.snapshot_git_dir.is_relative_to(self.workspace_root):
+            rel_snap = self.snapshot_git_dir.relative_to(self.workspace_root).as_posix().strip("/")
+            exclude_patterns.extend([f"/{rel_snap}/", f"/{rel_snap}/**"])
         exclude_file = self.snapshot_git_dir / "info" / "exclude"
         exclude_file.parent.mkdir(parents=True, exist_ok=True)
-        exclude_file.write_text("\n".join(_DEFAULT_EXCLUDES) + "\n", encoding="utf-8")
+        exclude_file.write_text("\n".join(exclude_patterns) + "\n", encoding="utf-8")
         return True
 
     def _stage_workspace(self) -> bool:
@@ -204,12 +218,24 @@ class WorkspaceSnapshot:
                 if not rel:
                     continue
                 target_path = (self.workspace_root / rel).resolve()
-                if target_path.is_relative_to(self.workspace_root) and target_path.is_file():
+                if (
+                    target_path.is_relative_to(self.workspace_root)
+                    and not target_path.is_relative_to(self.snapshot_git_dir)
+                    and target_path.is_file()
+                ):
+                    target_path.chmod(0o666)
                     target_path.unlink()
                     self._prune_empty_parents(target_path.parent)
 
             tree_list = self._run_git("ls-tree", "-r", "--name-only", clean_id)
             if tree_list.returncode == 0 and tree_list.stdout.strip():
+                for rel_track in tree_list.stdout.splitlines():
+                    tp = (self.workspace_root / rel_track.strip()).resolve()
+                    if tp.is_relative_to(self.workspace_root) and tp.is_file():
+                        try:
+                            tp.chmod(0o666)
+                        except OSError:
+                            logger.debug("Skipping chmod on %s", tp)
                 co_res = self._run_git("checkout", "-f", clean_id, "--", ".")
                 if co_res.returncode != 0:
                     logger.warning("Shadow git checkout failed: %s", co_res.stderr.strip())

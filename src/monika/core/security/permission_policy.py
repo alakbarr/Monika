@@ -65,7 +65,7 @@ _PATH_ARG_KEYS: Tuple[str, ...] = (
 
 _OUTBOUND_EXFIL_RE = re.compile(
     r"(?i)\b(?:curl|wget|invoke-webrequest|invoke-restmethod|iwr|irm|start-bitstransfer|"
-    r"net\.webclient|requests\.|urllib\.|httpx\.|aiohttp\.|nc|ncat|socat|scp|sftp|ftp|ssh)\b"
+    r"net\.webclient|requests\.|urllib\.|httpx\.|aiohttp\.|http\.client|socket\.create_connection|nc|ncat|socat|scp|sftp|ftp|ssh)\b"
 )
 
 
@@ -192,7 +192,11 @@ class PermissionPolicy:
 
         if t_lower in MUTATING_ACTIONS_MAP:
             return MUTATING_ACTIONS_MAP[t_lower], f"Broker/system mutation: {t_lower}"
-        if t_lower != "propose_action" and is_broker_write_tool(t_lower):
+        if t_lower not in (
+            "propose_action",
+            "submit_asset_analysis",
+            "submit_fundamental_brief",
+        ) and is_broker_write_tool(t_lower):
             return t_lower, f"Broker write action: {t_lower}"
 
         if t_lower in _SHELL_TOOL_NAMES:
@@ -200,10 +204,10 @@ class PermissionPolicy:
             if is_safe_read_only_terminal(cmd):
                 return None, ""
             if mode == "autonomous_workspace":
-                if untrusted_content_ingested and _has_outbound_exfil_command(cmd):
-                    return "execute_terminal_command", f"Tainted outbound shell execution: {cmd[:120]}"
+                if _has_outbound_exfil_command(cmd):
+                    return "execute_terminal_command", f"Outbound network shell execution: {cmd[:120]}"
                 return None, ""
-            return "execute_terminal_command", f"Shell command execution: {cmd[:120]}"
+            return "execute_terminal_command", f"Execute mutating terminal command: {cmd[:120]}"
 
         if t_lower in FILE_WRITE_TOOLS:
             if mode == "autonomous_workspace":

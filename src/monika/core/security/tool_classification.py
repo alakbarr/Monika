@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from enum import Enum
 import re
-from typing import Any, Dict, FrozenSet, Iterable, Optional, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Iterable, Optional, Tuple
 
 
 class ToolCategory(str, Enum):
@@ -148,6 +148,31 @@ def is_tool_category_allowed(
     if canon_tool_cat == ToolCategory.GENERAL.value and ToolCategory.CORE.value in canon_allowed:
         return True
     return False
+
+
+def unwrap_deferred_tool_call(
+    tool_name: str,
+    arguments: Any = None,
+    *,
+    alias_resolver: Optional[Callable[[str], Optional[str]]] = None,
+) -> Tuple[str, Dict[str, Any]]:
+    """Unwrap `invoke_deferred_tool` payloads to canonical `(target_name, target_args)` once."""
+    clean_name = (tool_name or "").strip()
+    args_map: Dict[str, Any] = dict(arguments) if isinstance(arguments, dict) else {}
+    if clean_name.lower() != "invoke_deferred_tool":
+        resolved = alias_resolver(clean_name) if alias_resolver is not None and clean_name else None
+        return (resolved or clean_name), args_map
+
+    target_name = str(args_map.get("tool_name") or "").strip()
+    if not target_name:
+        return clean_name, {}
+    if alias_resolver is not None:
+        target_name = alias_resolver(target_name) or target_name
+    if target_name.strip().lower() == "invoke_deferred_tool":
+        return "invoke_deferred_tool", {}
+    raw_target_args = args_map.get("arguments")
+    target_args = dict(raw_target_args) if isinstance(raw_target_args, dict) else {}
+    return target_name, target_args
 
 
 class ToolCapability(str, Enum):

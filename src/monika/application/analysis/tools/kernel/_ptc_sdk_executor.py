@@ -486,6 +486,8 @@ class PTCExecutor:
         """Start a loopback CodeExecutionRpcServer bound to this executor."""
         import monika.application.analysis.tools.kernel.code_execution_rpc as _rpc_mod
 
+        parent_loop = asyncio.get_running_loop()
+
         def _sync_dispatch(tool_name: str, tool_args: Dict[str, Any]) -> str:
             if allowed_tools is not None and tool_name not in allowed_tools:
                 return json.dumps({"error": f"Tool '{tool_name}' is not in allowed_tools for this PTC call."})
@@ -493,17 +495,14 @@ class PTCExecutor:
                 return json.dumps({"error": "No tool_executor configured."})
             res = self.tool_executor.execute(tool_name, tool_args)
             if asyncio.iscoroutine(res):
-                try:
-                    running = asyncio.get_running_loop()
-                    fut = asyncio.run_coroutine_threadsafe(res, running)
-                    res = fut.result(timeout=30.0)
-                except RuntimeError:
-                    res = asyncio.run(res)
+                fut = asyncio.run_coroutine_threadsafe(res, parent_loop)
+                res = fut.result(timeout=30.0)
             return res if isinstance(res, str) else json.dumps(res, default=str)
 
         rpc_server = _rpc_mod.CodeExecutionRpcServer(
             allowed_tools=frozenset(allowed_tools) if allowed_tools is not None else None,
             dispatch_fn=_sync_dispatch,
+            loop=parent_loop,
         )
         port = rpc_server.start()
         return rpc_server, port
