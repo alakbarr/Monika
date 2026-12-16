@@ -5,7 +5,7 @@
 """
 Unit Tests for Phase 5:
   1. OFD FileLockGuard & Scratchpad Repair Ledger
-  2. TrajectoryCompressor (Semantic mode, mechanical invariants, tool pairing sanitization)
+  2. Compaction & Guardrails notes
   3. ToolSafetyOracle & Jailbreak Security Traps
   4. SystemDoctor WAL integrity checks
 """
@@ -83,7 +83,7 @@ def test_repair_ledger_scratchpad_fence_repair(temp_db_dir):
 
 
 # ==============================================================================
-# 2. TrajectoryCompressor Tests
+# 2. Additional Safeguard Checks
 # ==============================================================================
 
 

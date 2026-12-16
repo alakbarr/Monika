@@ -7007,17 +7007,6 @@
   - `set_emergency_exit_code(code: Optional[int]) -> None`
   - `mark_clean_shutdown()`: Write clean shutdown flag file to canonical data_dir so start scripts know to terminate cleanly.
 
-#### `three_part_context_compressor.py` - *Three-Part Context Compressor & Dual-Tier Compaction Engine.*
-- **Path**: [`src/monika/application/agent/three_part_context_compressor.py`](src/monika/application/agent/three_part_context_compressor.py)
-- **Classes**:
-  - `class ThreePartContextCompressor`: Manages bounded context compaction while protecting foundational instructions,
-    - `__init__(protect_first_n: int, protect_last_n: int, max_tool_output_chars: int, ...)`
-    - `async check_and_compact_async(messages: List[Dict[str, Any]], context_window: int, system_prompt: Optional[Any], ...) -> List[Dict[str, Any]]` - *Thin delegation to canonical ContextCompactionEngine via ContextCompressor shim.*
-    - `estimate_tokens(messages: List[Dict[str, Any]]) -> int` - *Rough 4-char per token heuristic for fast preflight evaluation.*
-    - `prune_tool_results_determinist(messages: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], int]` - *Replaces long tool output bodies in older messages with concise head/tail stubs.*
-    - `micro_compact_exchange(messages: List[Dict[str, Any]], exchange_summarizer: Optional[Callable[[str], str]]) -> List[Dict[str, Any]]` - *Scans messages for completed historical assistant+tool exchanges and compacts*
-    - `compact(messages: List[Dict[str, Any]], summarizer_fn: Optional[Callable[[str], str]], force: bool, ...) -> List[Dict[str, Any]]` - *Executes Three-Part Macro Compaction if token threshold is exceeded.*
-
 #### `turn_lease_manager.py` - *File: src/monika/application/agent/turn_lease_manager.py*
 - **Path**: [`src/monika/application/agent/turn_lease_manager.py`](src/monika/application/agent/turn_lease_manager.py)
 - **Classes**:
@@ -7440,7 +7429,7 @@
 - **Top-Level Functions**:
   - `offload_historical_charts(messages: List[dict], retain_recent_turns: int) -> List[dict]`: Strips heavy base64 image / chart payloads from turns older than `retain_recent_turns`
 
-#### `message_budgeter.py` - *Deterministic Message Budgeter, Tool Result Pruner, Boundary Snapping, and Trajectory Compressor.*
+#### `message_budgeter.py` - *Deterministic Message Budgeter, Tool Result Pruner, and Boundary Snapping.*
 - **Path**: [`src/monika/application/agent/harness/message_budgeter.py`](src/monika/application/agent/harness/message_budgeter.py)
 - **Classes**:
   - `class MessageBudgeter`: Deterministic message pruning, deduplication, and tool-pair-safe boundary splitting.
@@ -7451,9 +7440,6 @@
     - `snap_boundary(messages: List[dict], split_idx: int) -> int` - *Snap split index to prevent orphaned tool_use or tool_result blocks.*
     - `feasibility_skip(messages: List[dict], min_chars: int) -> bool` - *Skip auxiliary LLM summarization when middle turns are below `min_chars`.*
     - `split_boundaries(messages: List[dict], tail_turns: int) -> Tuple[List[dict], List[dict], List[dict]]` - *Phase 2: Protected Boundary Split with Warm-Prefix Preservation and Tool-Pair Snap.*
-  - `class TrajectoryCompressor`: Multi-turn transcript compressor with boundary snapping and clean wire output.
-    - `__init__(max_tool_output_chars: int, preserve_recent_turns: int, summarize_intermediate_threshold: int)`
-    - `compress_trajectory(messages: List[Dict[str, Any]], target_max_messages: Optional[int]) -> List[Dict[str, Any]]` - *Compress transcript while preserving head anchors and atomic recent turns.*
 - **Top-Level Functions**:
   - `safe_unicode_slice(text: str, max_chars: int) -> str`: Slices string by Unicode code points without corrupting multi-byte characters
   - `safe_unicode_tail(text: str, max_chars: int) -> str`: Slices string tail by Unicode code points without corrupting multi-byte characters
@@ -7518,17 +7504,6 @@
 - **Path**: [`src/monika/application/agent/harness/pseudo_tool_parser.py`](src/monika/application/agent/harness/pseudo_tool_parser.py)
 - **Top-Level Functions**:
   - `extract_pseudo_tool_calls(text: str, available_tool_names: Optional[Set[str]], mandatory_tool: Optional[str]) -> List[Dict[str, Any]]`: Extract tool calls emitted inside text/markdown instead of native API tool blocks.
-
-#### `repeat_tool_guard.py` - *Repetition guard monitoring consecutive identical tool invocations.*
-- **Path**: [`src/monika/application/agent/harness/repeat_tool_guard.py`](src/monika/application/agent/harness/repeat_tool_guard.py)
-- **Classes**:
-  - `class RepeatToolGuard`: Detects consecutive identical tool calls and injects reminders to break loops.
-    - `__init__(thresholds: tuple[int, ...], excluded_tools: frozenset[str] | None) -> None`
-    - `current_streak() -> int`
-    - `observe(tool_name: str, args: Any) -> dict[str, Any] | None`
-    - `reset_on_user_turn() -> None` - *Reset streak counter when a new user turn commences.*
-- **Top-Level Functions**:
-  - `canonicalize_tool_key(tool_name: str, args: Any) -> str`: Recursively sort dictionary keys to create deterministic tool invocation signatures.
 
 #### `repetition_guard.py` - *Monitors assistant text generation for degenerate repetition loops.*
 - **Path**: [`src/monika/application/agent/harness/repetition_guard.py`](src/monika/application/agent/harness/repetition_guard.py)
@@ -7972,18 +7947,6 @@
   - `evaluate_guardrail_verdict(harness: Any, c_name: str, c_input: Dict[str, Any], ...) -> Optional[dict]`: Validate call against GuardrailController; returns error tool_result dict or None.
   - `invoke_tool_family_quota_check(compactor: Any, tool_name: str, scoped_calls: List[str]) -> Tuple[bool, Optional[str]]`: Invoke compactor.check_tool_family_quota safely across real engines and 2-arg test lambdas.
   - `check_submission_safety_gates(harness: Any, c_name: str, c_input: Dict[str, Any], ...) -> Optional[dict]`: Enforce Turn-1 technical inspection and verification ledger checks on submit_asset_analysis.
-
-#### `turn_tool_pipeline.py` - *File: src/monika/application/agent/harness/turn_tool_pipeline.py*
-- **Path**: [`src/monika/application/agent/harness/turn_tool_pipeline.py`](src/monika/application/agent/harness/turn_tool_pipeline.py)
-- **Classes**:
-  - `class TurnToolPipeline`: Executes tool calls while strictly adhering to safety invariants and guardrails.
-    - `async execute_tools(harness: Any, session: Any, executor: Any, ...) -> ToolPipelineResult`
-
-#### `turn_tool_postprocess.py` - *Post-execution tool result normalization, dynamic schema loading, pruning, and diagnostics.*
-- **Path**: [`src/monika/application/agent/harness/turn_tool_postprocess.py`](src/monika/application/agent/harness/turn_tool_postprocess.py)
-- **Top-Level Functions**:
-  - `update_post_execution_tracking(harness: Any, c_name: str, c_input: Dict[str, Any], ...) -> Any`: Update ledger, diagnostics, dynamic tool schemas, observed fs state, and submission tracking.
-  - `serialize_prune_and_build_entry(harness: Any, c_name: str, c_input: Dict[str, Any], ...) -> dict`: Extract media blocks, handle spillover, validate/prune payload, and attach advisories.
 
 #### `unified_agent_loop.py` - *Unified Multi-Turn ReAct Agent Loop (Next-Generation) Coordinator Facade.*
 - **Path**: [`src/monika/application/agent/harness/unified_agent_loop.py`](src/monika/application/agent/harness/unified_agent_loop.py)

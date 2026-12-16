@@ -4,9 +4,9 @@
 # ==============================================================================
 
 """
-Deterministic Message Budgeter, Tool Result Pruner, Boundary Snapping, and Trajectory Compressor.
+Deterministic Message Budgeter, Tool Result Pruner, and Boundary Snapping.
 Handles code-point-safe head/tail pruning, Phase-1 deterministic tool deduplication,
-protected Head/Middle/Tail boundary splitting along tool-call pairs, and wire transcript compaction.
+and protected Head/Middle/Tail boundary splitting along tool-call pairs.
 """
 
 from __future__ import annotations
@@ -14,18 +14,11 @@ from __future__ import annotations
 import copy
 import hashlib
 import logging
-import re
 from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger("TradingAgent.ContextCompressor")
 
 TOOL_PRUNE_MARKER: str = "\n\n[... tool result middle pruned ...]\n\n"
-
-_TRAJECTORY_THINK_TAG_RE = re.compile(
-    r"<(?:think|thought|cognitive[_-]anatomy|REASONING_SCRATCHPAD)>.*?"
-    r"</(?:think|thought|cognitive[_-]anatomy|REASONING_SCRATCHPAD)>",
-    re.DOTALL | re.IGNORECASE,
-)
 
 
 def safe_unicode_slice(text: str, max_chars: int) -> str:
@@ -378,119 +371,9 @@ class MessageBudgeter:
         return head, middle, tail
 
 
-class TrajectoryCompressor:
-    """Multi-turn transcript compressor with boundary snapping and clean wire output."""
-
-    def __init__(
-        self,
-        max_tool_output_chars: int = 400,
-        preserve_recent_turns: int = 3,
-        summarize_intermediate_threshold: int = 4,
-    ):
-        self.max_tool_output_chars = max_tool_output_chars
-        self.preserve_recent_turns = preserve_recent_turns
-        self.summarize_intermediate_threshold = summarize_intermediate_threshold
-        self.last_tail_start_index: int = 0
-
-    def _snap_tail_boundary(self, messages: List[Dict[str, Any]], tail_start_idx: int) -> int:
-        """Snap tail boundary backward so tool responses never orphan from parent tool_calls."""
-        idx = tail_start_idx
-        while idx > 0:
-            msg = messages[idx]
-            role = msg.get("role")
-            if role == "tool" or msg.get("tool_call_id"):
-                idx -= 1
-                continue
-            if idx > 0 and messages[idx - 1].get("tool_calls"):
-                idx -= 1
-                continue
-            break
-        return max(0, idx)
-
-    def compress_trajectory(
-        self,
-        messages: List[Dict[str, Any]],
-        target_max_messages: Optional[int] = None,
-    ) -> List[Dict[str, Any]]:
-        """Compress transcript while preserving head anchors and atomic recent turns."""
-        if not messages or len(messages) <= (self.preserve_recent_turns * 2 + 2):
-            self.last_tail_start_index = 0
-            return copy.deepcopy(messages)
-
-        head_indices: set[int] = set()
-        first_user_found = False
-        for idx, m in enumerate(messages):
-            role = m.get("role")
-            if role == "system":
-                head_indices.add(idx)
-            elif role == "user" and not first_user_found:
-                head_indices.add(idx)
-                first_user_found = True
-            elif first_user_found:
-                break
-
-        user_indices = [i for i, m in enumerate(messages) if m.get("role") == "user"]
-        if len(user_indices) > self.preserve_recent_turns:
-            raw_tail_idx = user_indices[-self.preserve_recent_turns]
-        else:
-            raw_tail_idx = user_indices[0] if user_indices else 0
-
-        tail_start_idx = self._snap_tail_boundary(messages, raw_tail_idx)
-        self.last_tail_start_index = tail_start_idx
-        tail_indices: set[int] = set(range(tail_start_idx, len(messages)))
-
-        compressed: List[Dict[str, Any]] = [copy.deepcopy(messages[idx]) for idx in sorted(head_indices)]
-
-        intermediate_msgs: List[Dict[str, Any]] = []
-        compacted_tools = 0
-        for idx in range(len(messages)):
-            if idx in head_indices or idx in tail_indices:
-                continue
-
-            m = copy.deepcopy(messages[idx])
-            content = m.get("content", "")
-            role = m.get("role")
-
-            if isinstance(content, str):
-                content = _TRAJECTORY_THINK_TAG_RE.sub("", content).strip()
-                if role == "tool" or m.get("tool_call_id") or "Tool output:" in content:
-                    compacted_tools += 1
-                    if len(content) > self.max_tool_output_chars:
-                        content = (
-                            content[: self.max_tool_output_chars]
-                            + f"\n... [Output truncated ({len(content)} chars total)]"
-                        )
-                m["content"] = content
-
-            intermediate_msgs.append(m)
-
-        if len(intermediate_msgs) >= self.summarize_intermediate_threshold:
-            compressed.append(
-                {
-                    "role": "user",
-                    "content": (
-                        f"[Context Compaction Notice: Preserved {len(intermediate_msgs)} intermediate turns "
-                        f"with {compacted_tools} compacted tool outputs. Recent context continues below.]"
-                    ),
-                }
-            )
-
-        compressed.extend(intermediate_msgs)
-
-        for idx in sorted(tail_indices):
-            compressed.append(copy.deepcopy(messages[idx]))
-
-        logger.debug(
-            f"[TrajectoryCompressor] Compressed {len(messages)} messages -> {len(compressed)} "
-            f"(head: {len(head_indices)}, inter: {len(intermediate_msgs)}, tail: {len(tail_indices)})"
-        )
-        return compressed
-
-
 __all__ = [
     "MessageBudgeter",
     "TOOL_PRUNE_MARKER",
-    "TrajectoryCompressor",
     "prune_oversized_tool_results",
     "prune_tool_result_content",
     "safe_unicode_slice",

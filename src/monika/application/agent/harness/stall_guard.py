@@ -4,11 +4,6 @@ import logging
 from collections import deque
 from typing import Any, Optional, Set, Tuple
 
-from monika.application.agent.harness.repeat_tool_guard import (
-    RepeatToolGuard,
-    canonicalize_tool_key,
-)
-
 logger = logging.getLogger("TradingAgent.Harness.StallGuard")
 
 # Set of tools considered read-only / idempotent
@@ -335,7 +330,5 @@ __all__ = [
     "RESEARCH_DISCOVERY_TOOLS",
     "STATE_ADVANCING_TOOLS",
     "WORKSPACE_EXPLORATION_TOOLS",
-    "RepeatToolGuard",
     "StallGuard",
-    "canonicalize_tool_key",
 ]

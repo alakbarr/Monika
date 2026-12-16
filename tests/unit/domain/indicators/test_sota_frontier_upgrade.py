@@ -52,7 +52,10 @@ from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 from monika.core.security.ssrf_guard import is_url_safe, validate_request_url, SSRFViolationError
 
 # 5. Cognitive & Harness
-from monika.application.agent.three_part_context_compressor import ThreePartContextCompressor
+from monika.application.agent.harness.message_repair import (
+    TOOL_NOT_STARTED_MSG,
+    repair_message_history,
+)
 from monika.application.agent.readonly_replay_cache import ReadOnlyReplayCache
 from monika.application.analysis.debate.blackboard import DebateBlackboard
 from monika.application.analysis.debate.deterministic_risk import make_portfolio_decision_deterministic
@@ -238,13 +241,13 @@ class TestCognitiveAndHarness:
             {"role": "tool", "tool_call_id": "call_unknown", "content": "Random result"},
         ]
 
-        fixed = ThreePartContextCompressor._fix_tool_pairs(messages)
+        fixed = repair_message_history(messages, close_unanswered=True)
         # Check orphaned call_unknown is dropped
         assert not any(m.get("tool_call_id") == "call_unknown" for m in fixed)
         # Check stub inserted for call_123
         call_123_resp = [m for m in fixed if m.get("tool_call_id") == "call_123"]
         assert len(call_123_resp) == 1
-        assert "pruned" in call_123_resp[0]["content"].lower()
+        assert TOOL_NOT_STARTED_MSG[:32].lower() in call_123_resp[0]["content"].lower()
 
     def test_readonly_replay_cache(self):
         cache = ReadOnlyReplayCache(default_ttl_seconds=10.0)

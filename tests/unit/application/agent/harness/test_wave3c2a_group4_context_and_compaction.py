@@ -1066,26 +1066,7 @@ async def test_compaction_stack_all_branches(monkeypatch: pytest.MonkeyPatch) ->
     assert len(h_big) == 2 and len(t_big) >= 1
     MB.split_boundaries([{"role": "user", "content": str(i)} for i in range(12)], tail_turns=2)
 
-    # TrajectoryCompressor
-    tc = message_budgeter.TrajectoryCompressor(
-        max_tool_output_chars=20, preserve_recent_turns=1, summarize_intermediate_threshold=2
-    )
-    assert tc.compress_trajectory([{"role": "user", "content": "hi"}]) == [{"role": "user", "content": "hi"}]
-    traj = [
-        {"role": "system", "content": "s"},
-        {"role": "user", "content": "u0"},
-        {"role": "assistant", "content": "a0", "tool_calls": [{"id": "1"}]},
-        {"role": "tool", "tool_call_id": "1", "content": "<think>t</think>" + "x" * 50},
-        {"role": "user", "content": "u1"},
-        {"role": "assistant", "content": "a1", "tool_calls": [{"id": "2"}]},
-        {"role": "tool", "tool_call_id": "2", "content": "res2"},
-        {"role": "user", "content": "u2"},
-    ]
-    comp_traj = tc.compress_trajectory(traj)
-    assert any("Context Compaction Notice" in str(m.get("content")) for m in comp_traj)
-    tc.compress_trajectory([{"role": "assistant", "content": str(i)} for i in range(8)])
-
-    # Extra MessageBudgeter & TrajectoryCompressor branches
+    # Extra MessageBudgeter branches
     MB.prune_deterministic_tools(
         [
             {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "1", "content": "short"}]},
@@ -1160,41 +1141,6 @@ async def test_compaction_stack_all_branches(monkeypatch: pytest.MonkeyPatch) ->
         == 1
     )
     assert MB.split_boundaries([]) == ([], [], [])
-    tc_snap = message_budgeter.TrajectoryCompressor(
-        max_tool_output_chars=20, preserve_recent_turns=1, summarize_intermediate_threshold=1
-    )
-    assert (
-        tc_snap._snap_tail_boundary(
-            [
-                {"role": "user", "content": "u0"},
-                {"role": "assistant", "tool_calls": [{"id": "1"}]},
-                {"role": "tool", "tool_call_id": "1", "content": "r"},
-            ],
-            2,
-        )
-        == 1
-    )
-    assert (
-        tc_snap._snap_tail_boundary(
-            [
-                {"role": "user", "content": "u0"},
-                {"role": "assistant", "tool_calls": [{"id": "1"}]},
-                {"role": "user", "content": "after_tc"},
-            ],
-            2,
-        )
-        == 1
-    )
-    tc_snap.compress_trajectory(
-        [
-            {"role": "system", "content": "s"},
-            {"role": "user", "content": "u0"},
-            {"role": "assistant", "content": [{"type": "text", "text": "list_mid"}]},
-            {"role": "user", "content": "u1"},
-            {"role": "assistant", "content": "a1"},
-            {"role": "user", "content": "u2"},
-        ]
-    )
 
     # SummaryCompactor & ContextCompressor & FinancialAnchorExtractor
     fae = context_compressor.FinancialAnchorExtractor()

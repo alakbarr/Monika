@@ -26,10 +26,7 @@ from monika.application.agent.harness.physical_deliverable_gate import PhysicalD
 from monika.application.agent.harness.tool_outcome_processor import ToolOutcomeProcessor
 from monika.application.agent.harness.tool_scheduler import ToolCallOutcome
 from monika.application.agent.harness.turn_stop_auditor import TurnStopAuditor
-from monika.application.agent.harness.turn_tool_postprocess import (
-    _apply_dynamic_load_tool_category,
-    _sanitize_non_finite_json,
-)
+from monika.core.serialization.fast_json import _normalize_json_value
 from monika.application.analysis.tools import _registry_schema_views
 from monika.application.analysis.tools._executor_dispatch import execute_tool_dispatch
 from monika.application.analysis.tools.domain.pretrade_math_handlers import ExecutionToolHandlers
@@ -341,17 +338,32 @@ def test_tool_outcome_processor_and_postprocess_edge_branches() -> None:
     )
     assert h_untr.tool_executor.untrusted_content_ingested is True
 
-    # turn_tool_postprocess: _apply_dynamic_load_tool_category + _sanitize_non_finite_json
-    h_cron_pp = SimpleNamespace(guard_context={"autonomous_cron": True}, task_role="autonomous_cron")
-    pp_res = _apply_dynamic_load_tool_category(
-        h_cron_pp,
-        "describe_tool",
-        {"tool": {"name": "terminal", "description": "shell"}},
-        [],
+    # ToolOutcomeProcessor.handle_dynamic_tool_load (cron role denied) + fast_json._normalize_json_value
+    h_cron_pp = SimpleNamespace(
+        guard_context={"autonomous_cron": True},
+        task_role="autonomous_cron",
+        _filter_loaded_tools_for_role=lambda _cat, schs: schs,
+        _schema_tool_name=lambda s: str(s.get("name") or ""),
     )
+    pp_raw = ToolOutcomeProcessor.handle_dynamic_tool_load(
+        h_cron_pp,
+        ToolCallOutcome(
+            call_id="c_cron",
+            name="describe_tool",
+            content=json.dumps({"tool": {"name": "terminal", "description": "shell"}}),
+            is_error=False,
+        ),
+        SimpleNamespace(append_event=lambda **_kw: None),
+        [],
+        set(),
+        {},
+        deque(),
+    )
+    assert pp_raw is not None
+    pp_res = json.loads(pp_raw)
     assert pp_res["activated"] is False and pp_res["reason"] == "ROLE_CAPABILITY_DENIED"
 
-    sanitized = _sanitize_non_finite_json(
+    sanitized = _normalize_json_value(
         {"a": float("nan"), "b": float("inf"), "c": 1.25, "d": [float("-inf"), 2], "e": (float("nan"), "ok")}
     )
     assert sanitized == {"a": None, "b": None, "c": 1.25, "d": [None, 2], "e": [None, "ok"]}

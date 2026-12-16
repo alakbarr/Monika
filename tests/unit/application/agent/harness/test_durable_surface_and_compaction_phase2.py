@@ -20,7 +20,6 @@ from monika.application.agent.harness.session_surface import SessionSurface, _re
 from monika.application.agent.harness.stream_relay import StreamRelay
 from monika.application.agent.harness.tool_outcome_processor import ToolOutcomeProcessor
 from monika.application.agent.harness.tool_scheduler import ToolCallOutcome
-from monika.application.agent.three_part_context_compressor import ThreePartContextCompressor
 from monika.application.analysis.tools.tool_result_storage import ToolResultStorage
 from monika.domain.ports.sandbox_storage_port import SpillArtifactRecord
 from monika.infrastructure.adapters.agent_runtime_ops_adapter import InfrastructureAgentRuntimeOpsAdapter
@@ -350,8 +349,6 @@ async def test_60_turn_compaction_tools_disabled_restoration_and_telemetry(
     monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda *_a: ops_adapter)
     cc_out = await ContextCompressor(settings={}).check_and_compact_async(huge_hist, context_window=2000)
     assert len(cc_out) < len(huge_hist)
-    tp_out = await ThreePartContextCompressor().check_and_compact_async(huge_hist, context_window=2000)
-    assert len(tp_out) < len(huge_hist)
     chat_out = await ChatMicroCompactor().check_and_compact_async(huge_hist, context_window=2000)
     assert len(chat_out) < len(huge_hist)
 

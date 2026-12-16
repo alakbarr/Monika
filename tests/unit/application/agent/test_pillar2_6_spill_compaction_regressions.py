@@ -13,8 +13,11 @@ from monika.application.agent.chat.history import HistoryComponent
 from monika.application.agent.harness.context_budget_manager import ContextBudgetManager
 from monika.application.agent.harness.context_compressor import ContextCompressor
 from monika.application.agent.harness.general_tool_pruner import GeneralToolPruner
+from collections import deque
+
 from monika.application.agent.harness.session_surface import SessionSurface
-from monika.application.agent.harness.turn_tool_postprocess import serialize_prune_and_build_entry
+from monika.application.agent.harness.tool_outcome_processor import ToolOutcomeProcessor
+from monika.application.agent.harness.tool_scheduler import ToolCallOutcome
 from monika.application.analysis.tools.tool_result_storage import ToolResultStorage
 from monika.infrastructure.llm.compaction.pruning import micro_prune_output
 from monika.infrastructure.llm.compaction.spill import spill_tool_output
@@ -118,8 +121,8 @@ def test_general_tool_pruner_discloses_omitted_dict_arrays_and_limits() -> None:
     assert "30" in parsed["_pruned_notice"]
 
 
-def test_turn_tool_postprocess_preserves_spill_receipt_intact(tmp_path: Path) -> None:
-    """Verify serialize_prune_and_build_entry does not mid-slice JSON spill receipts."""
+def test_tool_outcome_processor_preserves_spill_receipt_intact(tmp_path: Path) -> None:
+    """Verify ToolOutcomeProcessor.process_and_append_tool_outcomes does not mid-slice JSON spill receipts."""
     spill_receipt = {
         "status": "spilled_to_disk",
         "_spill_status": "truncated",
@@ -129,36 +132,37 @@ def test_turn_tool_postprocess_preserves_spill_receipt_intact(tmp_path: Path) ->
         "notice": "Call retrieve_spilled_context",
     }
     harness = SimpleNamespace(
-        compactor=SimpleNamespace(micro_prune=lambda txt, tool_name="": txt),
+        stall_guard=SimpleNamespace(record_call=lambda *a, **kw: None),
         general_tool_pruner=GeneralToolPruner(),
         settings={"structured_tool_max_chars": 24000, "general_tool_max_chars": 500},
-        data_dedup=SimpleNamespace(check_and_record=lambda *a, **kw: None),
     )
-    tracking = SimpleNamespace(
-        repeated_tool_count=0,
-        total_sig_counts={},
+    surface = SessionSurface()
+    outcome = ToolCallOutcome(
+        call_id="call_1",
+        name="get_trade_history",
+        content=json.dumps(spill_receipt),
+        is_error=False,
+    )
+    ToolOutcomeProcessor.process_and_append_tool_outcomes(
+        harness,
+        outcomes=[outcome],
+        active_surface=surface,
+        active_tools=[{"name": "get_trade_history"}, {"name": "retrieve_spilled_context"}],
+        active_tool_name_set={"get_trade_history", "retrieve_spilled_context"},
+        dynamic_tool_schemas={},
+        dynamic_promoted_lru=deque(),
         called_tools=set(),
+        unpersisted_validation_failures=set(),
+        mandatory_tool=None,
+        turns=1,
+        call_args_by_id={},
+        max_tool_result_chars=500,
+        tool_calls_made=0,
+        escalation_steps=0,
     )
-    validator = SimpleNamespace(validate_and_sanitize=lambda n, obj: (obj, True, ""))
-    scanner = SimpleNamespace(sanitize_or_block=lambda txt, source="": txt)
-
-    res_entry = serialize_prune_and_build_entry(
-        harness=harness,
-        c_name="get_trade_history",
-        c_input={},
-        c_id="call_1",
-        res_obj=spill_receipt,
-        is_tool_err=False,
-        stage_name="chat",
-        call_sig="sig",
-        canonical_args="{}",
-        needs_repeat_advisory=False,
-        tracking=tracking,
-        extract_media_fn=lambda obj, tool_name="": (obj, []),
-        validator_cls=validator,
-        scanner_cls=scanner,
-    )
-    parsed = json.loads(res_entry["content"])
+    tool_events = [m["content"] for m in surface.derive_messages() if m.get("role") == "tool"]
+    assert len(tool_events) == 1
+    parsed = json.loads(tool_events[0])
     assert parsed["status"] == "spilled_to_disk"
     assert parsed["blob_id"] == spill_receipt["blob_id"]
 

@@ -11,7 +11,6 @@ from typing import Any
 import pytest
 
 from monika.application.agent.harness import action_reviewer, fs_observation_policy, path_policy
-from monika.application.agent.harness.repeat_tool_guard import RepeatToolGuard, canonicalize_tool_key
 from monika.application.agent.harness.repetition_guard import (
     _is_structural_markdown_line,
     detect_text_repetition,
@@ -22,35 +21,6 @@ from monika.application.agent.harness.symbol_segment_planner import SymbolSegmen
 from monika.application.agent.harness.tool_batch_planner import ToolBatchPlanner
 from monika.application.agent.harness.trade_stop_gates import TradeStopGate
 from monika.application.agent.harness.verification_evidence_ledger import VerificationEvidenceLedger
-
-
-# ---------------------------------------------------------------------------
-# repeat_tool_guard.py
-# ---------------------------------------------------------------------------
-
-
-def test_repeat_tool_guard_all_branches() -> None:
-    guard = RepeatToolGuard(thresholds=(2, 3), excluded_tools=frozenset({"skip_me"}))
-    assert guard.observe("skip_me", {"a": 1}) is None
-    assert guard.current_streak == 0
-
-    assert guard.observe("read_file", {"b": 2, "a": 1}) is None
-    assert guard.current_streak == 1
-
-    r1 = guard.observe("read_file", {"a": 1, "b": 2})
-    assert r1 is not None and "2 times consecutively" in r1["content"]
-
-    r2 = guard.observe("read_file", {"a": 1, "b": 2})
-    assert r2 is not None and "appear to be in a loop" in r2["content"]
-
-    assert guard.observe("read_file", {"a": 1, "b": 2}) is None
-    assert canonicalize_tool_key("t", {"x": 1}) == '["t",{"x":1}]'
-
-    guard.reset_on_user_turn()
-    assert guard.current_streak == 0
-
-    default_guard = RepeatToolGuard()
-    assert default_guard.observe("todo_write", {"items": []}) is None
 
 
 # ---------------------------------------------------------------------------

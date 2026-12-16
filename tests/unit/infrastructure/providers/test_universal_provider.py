@@ -17,7 +17,8 @@ from monika.infrastructure.providers.backend_identity import (
     FailureScope,
 )
 from monika.infrastructure.providers.streaming_think_scrubber import StreamingThinkScrubber
-from monika.application.agent.harness.context_compressor import TrajectoryCompressor
+from monika.application.agent.harness.context_compressor import MessageBudgeter
+from monika.core.streaming.stream_scrubber import StatefulStreamScrubber
 from monika.core.analytics.pricing import (
     CanonicalUsage,
     cost_usd,
@@ -125,74 +126,47 @@ def test_canonical_usage_openai_separation():
 
 
 # ==============================================================================
-# 4. Trajectory Compressor & Boundary Snapping Tests
+# 4. Message Budgeter Boundary Snapping & Stream Thinking Scrubber Tests
 # ==============================================================================
 
 
-def test_trajectory_compressor_boundary_snapping():
-    compressor = TrajectoryCompressor(max_tool_output_chars=50, preserve_recent_turns=2)
-
+def test_message_budgeter_boundary_snapping_and_tool_pruning():
     messages = [
         {"role": "system", "content": "You are Monika institutional agent."},  # Head anchor 1
         {"role": "user", "content": "Initial trade goal: backtest strategy A."},  # Head anchor 2
-        {"role": "assistant", "content": "<think>Planning analysis</think>Here is the plan."},  # Intermediate
-        {"role": "tool", "content": "A" * 200},  # Intermediate tool
-        {"role": "user", "content": "Intermediate query"},  # Intermediate
-        {"role": "assistant", "content": "Intermediate answer"},  # Intermediate
-        {"role": "user", "content": "Recent question 1"},  # Tail anchor
-        {"role": "assistant", "content": "Recent answer 1"},  # Tail anchor
-        {"role": "user", "content": "Recent question 2"},  # Tail anchor
-        {"role": "assistant", "content": "Recent answer 2"},  # Tail anchor
+        {"role": "assistant", "content": "Checking instrument specs.", "tool_calls": [{"id": "c1"}]},
+        {"role": "tool", "tool_call_id": "c1", "content": "A" * 200},
+        {"role": "user", "content": "Intermediate query"},
+        {"role": "assistant", "content": "Intermediate answer"},
+        {"role": "user", "content": "Recent question 1"},
+        {"role": "assistant", "content": "Recent answer 1"},
+        {"role": "user", "content": "Recent question 2"},
+        {"role": "assistant", "content": "Recent answer 2"},
     ]
 
-    compressed = compressor.compress_trajectory(messages)
-    assert len(compressed) == len(messages) + 1
+    head, middle, tail = MessageBudgeter.split_boundaries(messages, tail_turns=2)
+    assert head[0]["content"] == "You are Monika institutional agent."
+    assert head[1]["content"] == "Initial trade goal: backtest strategy A."
+    assert tail[-1]["content"] == "Recent answer 2"
+    assert MessageBudgeter.is_balanced_tool_boundary(head + middle + tail, len(head) + len(middle)) is True
 
-    # Head anchors preserved intact
-    assert compressed[0]["content"] == "You are Monika institutional agent."
-    assert compressed[1]["content"] == "Initial trade goal: backtest strategy A."
-
-    # Semantic compaction anchor injected
-    assert "[Context Compaction Notice:" in compressed[2]["content"]
-
-    # Intermediate message has <think> tag stripped
-    assert "<think>" not in compressed[3]["content"]
-    assert "Here is the plan." in compressed[3]["content"]
-
-    # Intermediate tool output truncated with notice
-    assert len(compressed[4]["content"]) < 150
-    assert "[Output truncated" in compressed[4]["content"]
-
-    # Tail anchors preserved intact
-    assert compressed[-1]["content"] == "Recent answer 2"
+    pruned = MessageBudgeter.prune_oversized_tool_results(messages, threshold_chars=100, head_chars=40, tail_chars=20)
+    assert len(pruned[3]["content"]) < 200
+    assert "pruned" in pruned[3]["content"]
 
 
-def test_trajectory_compressor_strips_cognitive_anatomy():
-    compressor = TrajectoryCompressor(max_tool_output_chars=50, preserve_recent_turns=1)
-
-    messages = [
-        {"role": "system", "content": "You are Monika institutional agent."},
-        {"role": "user", "content": "Analyze Gold."},
-        {
-            "role": "assistant",
-            "content": (
-                "<cognitive_anatomy>\n"
-                "[ROLE]: Senior Macro Strategist\n"
-                "[STOP CONDITIONS]: Invalidation at 2640\n"
-                "</cognitive_anatomy>\n"
-                "Gold shows institutional accumulation."
-            ),
-        },
-        {"role": "user", "content": "What about EURUSD?"},
-        {"role": "assistant", "content": "EURUSD is neutral."},
-        {"role": "user", "content": "Recent question"},
-        {"role": "assistant", "content": "Recent answer"},
-    ]
-
-    compressed = compressor.compress_trajectory(messages)
-    # Ensure intermediate message stripped cognitive_anatomy completely
-    intermediate_assistant = [m for m in compressed if "institutional accumulation" in m.get("content", "")][0]
-    assert "<cognitive_anatomy>" not in intermediate_assistant["content"]
-    assert "</cognitive_anatomy>" not in intermediate_assistant["content"]
-    assert "[ROLE]: Senior Macro Strategist" not in intermediate_assistant["content"]
-    assert "Gold shows institutional accumulation." in intermediate_assistant["content"]
+def test_stream_scrubber_strips_think_and_cognitive_anatomy():
+    raw_text = (
+        "<think>Planning internal steps</think>\n"
+        "<cognitive_anatomy>\n"
+        "[ROLE]: Senior Macro Strategist\n"
+        "[STOP CONDITIONS]: Invalidation at 2640\n"
+        "</cognitive_anatomy>\n"
+        "Gold shows institutional accumulation."
+    )
+    cleaned = StatefulStreamScrubber.scrub_text(raw_text)
+    assert "<think>" not in cleaned
+    assert "<cognitive_anatomy>" not in cleaned
+    assert "</cognitive_anatomy>" not in cleaned
+    assert "[ROLE]: Senior Macro Strategist" not in cleaned
+    assert "Gold shows institutional accumulation." in cleaned

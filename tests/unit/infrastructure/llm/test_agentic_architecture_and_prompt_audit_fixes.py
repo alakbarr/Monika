@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional
 
 import pytest
 
-from monika.application.agent.harness.turn_tool_pipeline import (
+from monika.application.agent.harness.turn_tool_guards import (
     GENERAL_PRUNE_TOOLS,
     UNTRUSTED_EXTERNAL_TOOLS,
 )

@@ -9,37 +9,22 @@ Verifies:
 - Orphaned tool call detection upon simulated crash/restart
 - Fail-closed broker reconciliation lock for financial mutations
 - Clean synthetic recovery for non-financial operations
-- Integration with TurnToolPipeline
+- Integration with ToolDispatchCoordinator
 """
 
-import collections
 import json
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from monika.application.agent.harness.harness_state import init_loop_run_state
+from monika.application.agent.harness.session_surface import SessionSurface
+from monika.application.agent.harness.tool_dispatch_coordinator import ToolDispatchCoordinator
 from monika.application.agent.harness.turn_journal import (
     FINANCIAL_MUTATION_TOOLS,
     TurnJournal,
 )
-from monika.application.agent.harness.turn_tool_pipeline import (
-    ToolExecutionTracking,
-    TurnToolPipeline,
-)
-from monika.application.agent.turn_phase_machine import TurnPhase, TurnState
-
-
-def make_tracking() -> ToolExecutionTracking:
-    return ToolExecutionTracking(
-        tool_calls_made=0,
-        consecutive_tool_sig=None,
-        repeated_tool_count=0,
-        total_sig_counts=collections.defaultdict(int),
-        sliding_window_sigs=collections.deque(),
-        called_tools=set(),
-        persisted_mandatory_tools=set(),
-        unpersisted_validation_failures=set(),
-    )
+from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
 
 
 def test_turn_journal_sequence_and_events():
@@ -122,69 +107,73 @@ def test_crash_recovery_financial_mutation_orphan_fails_closed():
 
 
 @pytest.mark.asyncio
-async def test_turn_tool_pipeline_blocks_during_active_reconciliation_lock():
-    """Verify TurnToolPipeline fail-closed rejection when broker reconciliation lock is active."""
+async def test_tool_dispatch_coordinator_blocks_during_active_reconciliation_lock():
+    """Verify ToolDispatchCoordinator fail-closed rejection when broker reconciliation lock is active."""
     journal = TurnJournal(db_path=":memory:")
-    s_id = "sess_locked_pipeline"
-    t_id = "turn_locked_pipeline"
+    try:
+        s_id = "sess_locked_pipeline"
 
-    # Set up active lock
-    journal.record_turn_started("turn_old", s_id, 1)
-    journal.record_tool_dispatched("turn_old", s_id, "call_99", "propose_trade", {"symbol": "EURUSD"})
-    journal.recover_pending_journals(session_id=s_id)
-    assert journal.is_broker_reconciliation_required(s_id) is True
+        # Set up active lock
+        journal.record_turn_started("turn_old", s_id, 1)
+        journal.record_tool_dispatched("turn_old", s_id, "call_99", "propose_trade", {"symbol": "EURUSD"})
+        journal.recover_pending_journals(session_id=s_id)
+        assert journal.is_broker_reconciliation_required(s_id) is True
 
-    # Setup mock harness
-    harness = MagicMock()
-    harness.settings = {}
-    harness.journal = journal
-    harness.guardrail_controller.validate_tool_call.return_value = MagicMock(allowed=True)
-    harness.compactor.check_tool_family_quota.return_value = (True, "")
-    harness.compactor.micro_prune = lambda c, **kw: c
-    harness.general_tool_pruner.prune_text = lambda t, **kw: t
-    harness.data_dedup.check_and_record.return_value = None
-    harness._log_tool_call = AsyncMock()
+        executor = MagicMock()
+        executor.execute = AsyncMock(return_value={"ticket": 9999})
 
-    turn_state = TurnState(
-        turn_id=t_id,
-        session_id=s_id,
-        user_prompt="Place order",
-        current_phase=TurnPhase.TOOL_ROUND,
-    )
+        harness = UnifiedAgentLoop(
+            llm_client=MagicMock(),
+            tool_executor=executor,
+            settings={},
+            journal=journal,
+            require_approval=False,
+        )
+        harness.guardrail_controller = MagicMock()
+        harness.guardrail_controller.validate_tool_call.return_value = MagicMock(allowed=True)
 
-    executor = MagicMock()
-    executor.execute = AsyncMock(return_value={"ticket": 9999})
+        surface = SessionSurface(session_id=s_id)
+        ctx = init_loop_run_state(
+            harness,
+            session=None,
+            system_prompt="System",
+            messages=[{"role": "user", "content": "Place order"}],
+            tools=[],
+            max_turns=10,
+            max_steps_per_turn=10,
+            stage_name="stage2_execution",
+            surface=surface,
+            max_parallel_tool_calls=2,
+            cycle_id=None,
+            guard_context=None,
+            approval_callback=None,
+            require_approval=False,
+            response_schema=None,
+            temperature=None,
+            max_tokens=None,
+            tool_choice=None,
+            on_text_delta=None,
+            cancel_event=None,
+        )
+        ctx.turns = 1
 
-    tool_blocks = [{"id": "call_new_trade", "name": "propose_trade", "input": {"symbol": "EURUSD", "decision": "BUY"}}]
+        tool_blocks = [
+            {"id": "call_new_trade", "name": "propose_trade", "input": {"symbol": "EURUSD", "decision": "BUY"}}
+        ]
 
-    res = await TurnToolPipeline.execute_tools(
-        harness=harness,
-        session=None,
-        executor=executor,
-        tool_use_blocks=tool_blocks,
-        final_text="",
-        stage_name="stage2_execution",
-        stage_symbol=None,
-        turns=1,
-        effective_max_turns=10,
-        tracking=make_tracking(),
-        turn_state=turn_state,
-        active_tools=[],
-        prefetch_satisfied_tools=None,
-        kwargs={},
-    )
+        await ToolDispatchCoordinator.dispatch_tool_batch(harness, ctx, tool_blocks, "")
 
-    results = res.tool_results
-    assert len(results) == 1
-    # Financial mutation MUST be blocked
-    content_str = results[0]["content"]
-    assert "Mechanical Invariant Rejection" in content_str
-    assert "BROKER_RECONCILIATION_REQUIRED" in content_str
-    assert "Financial mutation blocked" in content_str
+        tool_events = [m for m in ctx.active_surface.derive_messages() if m.get("role") == "tool"]
+        assert len(tool_events) == 1
+        # Financial mutation MUST be blocked
+        content_str = tool_events[0]["content"]
+        assert "BROKER_RECONCILIATION_REQUIRED" in content_str
+        assert "Financial mutation blocked" in content_str
 
-    # Executor MUST NOT have been called
-    executor.execute.assert_not_called()
-    journal.close()
+        # Executor MUST NOT have been called
+        executor.execute.assert_not_called()
+    finally:
+        journal.close()
 
 
 def test_turn_journal_default_path_uses_data_dir_and_closes_cleanly(tmp_path, monkeypatch):

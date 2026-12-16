@@ -8,10 +8,8 @@ import pytest
 
 from monika.application.agent.harness.action_reviewer import build_filtered_review_history
 from monika.application.agent.harness.fs_observation_policy import ObservedStateGate
-from monika.application.agent.harness.repeat_tool_guard import (
-    RepeatToolGuard,
-    canonicalize_tool_key,
-)
+from monika.application.agent.harness.stall_guard import StallGuard
+from monika.application.analysis.tools.tool_guardrails import AntiOscillationGuard, ToolCallSignature
 from monika.application.agent.harness.tool_scheduler import (
     OrderedToolScheduler,
     PlannedToolCall,
@@ -20,47 +18,35 @@ from monika.application.agent.harness.tool_scheduler import (
 )
 
 
-def test_repeat_tool_guard_and_bookkeeping_transparency() -> None:
-    # Key canonicalization sorts keys deterministically
-    k1 = canonicalize_tool_key("query", {"b": 2, "a": 1})
-    k2 = canonicalize_tool_key("query", {"a": 1, "b": 2})
+def test_tool_signature_anti_oscillation_and_stall_guard() -> None:
+    # Deterministic argument sorting in canonical signature
+    k1 = ToolCallSignature.compute("query", {"b": 2, "a": 1})
+    k2 = ToolCallSignature.compute("query", {"a": 1, "b": 2})
     assert k1 == k2
 
-    guard = RepeatToolGuard()
-    # Call 1 & 2: no reminder
-    assert guard.observe("search", {"q": "btc"}) is None
-    assert guard.current_streak == 1
-    assert guard.observe("search", {"q": "btc"}) is None
-    assert guard.current_streak == 2
+    osc = AntiOscillationGuard(threshold=3)
+    assert osc.evaluate(k1, "query").allowed is True
+    osc.record(k1)
+    assert osc.evaluate(k1, "query").allowed is True
+    osc.record(k1)
+    suppressed = osc.evaluate(k1, "query")
+    assert suppressed.allowed is False and suppressed.action == "suppress"
+    assert "identical parameters" in suppressed.reason
 
-    # Bookkeeping transparency: calling excluded planning tool does not reset streak
-    assert guard.observe("todo_write", {"task": "plan next step"}) is None
-    assert guard.current_streak == 2
+    # Changing arguments or resetting allows new calls
+    k_other = ToolCallSignature.compute("query", {"q": "eth"})
+    assert osc.evaluate(k_other, "query").allowed is True
+    osc.reset()
+    assert osc.evaluate(k1, "query").allowed is True
 
-    # Call 3: reaches threshold 3 -> emits gentle reminder
-    rem3 = guard.observe("search", {"q": "btc"})
-    assert rem3 is not None
-    assert guard.current_streak == 3
-    assert "called 3 times consecutively" in rem3["content"]
-    assert "consider an alternative approach" in rem3["content"]
-
-    # Call 4: no reminder
-    assert guard.observe("search", {"q": "btc"}) is None
-
-    # Call 5: reaches threshold 5 -> emits urgent reminder with argument preview
-    rem5 = guard.observe("search", {"q": "btc"})
-    assert rem5 is not None
-    assert "called 5 times consecutively" in rem5["content"]
-    assert "You appear to be in a loop" in rem5["content"]
-    assert '"btc"' in rem5["content"]
-
-    # Changing tool or args resets streak
-    assert guard.observe("search", {"q": "eth"}) is None
-    assert guard.current_streak == 1
-
-    # User turn resets streak
-    guard.reset_on_user_turn()
-    assert guard.current_streak == 0
+    # StallGuard warns after warning_threshold consecutive read-only turns
+    stall = StallGuard(warning_threshold=3, force_terminate_threshold=5)
+    for t in range(1, 4):
+        stall.record_call("get_price", {"p": t}, turn_idx=t, tool_args={"q": f"r{t}"})
+    warn, term, msg = stall.check_stall()
+    assert warn is True and term is False and msg is not None
+    stall.reset()
+    assert stall.check_stall() == (False, False, None)
 
 
 def test_fs_observation_policy_gate(tmp_path: Path) -> None:

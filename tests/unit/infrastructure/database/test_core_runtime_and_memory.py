@@ -8,7 +8,7 @@ Comprehensive Unit Tests for Phase 3:
   2. FTS5 with 8192 char truncation and sync triggers
   3. Session Lifecycle In-Place Soft Rewind
   4. Bounded Crash Repair Ledger
-  5. Trajectory Compressor with Boundary Snapping & Tail Watermarking
+  5. Compaction Engine Observation Masking & Boundary Snapping
 """
 
 import json
@@ -24,7 +24,8 @@ from monika.infrastructure.database.fts5_cjk import Fts5SessionSearch
 
 from monika.infrastructure.database.session_lifecycle import SessionLifecycleManager
 from monika.infrastructure.database.repair_ledger import RepairLedger
-from monika.application.agent.harness.context_compressor import TrajectoryCompressor
+from monika.application.agent.harness.message_budgeter import MessageBudgeter
+from monika.infrastructure.llm.compaction.engine import ContextCompactionEngine
 
 
 @pytest.fixture
@@ -169,48 +170,40 @@ def test_repair_ledger_orphaned_tool_calls(temp_db):
 
 
 # ==============================================================================
-# 5. Trajectory Compressor Boundary Snapping & Tail Watermarking
+# 5. Compaction Engine Boundary Snapping & Observation Masking
 # ==============================================================================
 
 
-def test_trajectory_compressor_boundary_snapping_and_watermark():
-    compressor = TrajectoryCompressor(
-        max_tool_output_chars=100,
-        preserve_recent_turns=1,
-        summarize_intermediate_threshold=2,
-    )
+def test_compaction_engine_boundary_snapping_and_observation_masking():
+    engine = ContextCompactionEngine(settings={})
 
-    # Create a conversation with system, initial user, intermediate turns, and tool calls
     messages = [
         {"role": "system", "content": "You are Monika institutional agent."},
         {"role": "user", "content": "Initialize portfolio setup."},
-        {"role": "assistant", "content": "<think>Processing...</think>Setting up database."},
+        {"role": "assistant", "content": "Setting up database."},
         {"role": "user", "content": "Query account balance."},
-        {"role": "assistant", "content": "Querying MT5.", "tool_calls": [{"id": "call_1"}]},
+        {
+            "role": "assistant",
+            "content": "Querying MT5.",
+            "tool_calls": [{"id": "call_1", "function": {"name": "get_account_balance"}}],
+        },
         {"role": "tool", "content": "Balance: $500,000 " * 50, "tool_call_id": "call_1"},
         {"role": "assistant", "content": "Balance is $500,000."},
         {"role": "user", "content": "Buy 0.1 lots EURUSD."},
         {"role": "assistant", "content": "Order placed successfully."},
     ]
 
-    compressed = compressor.compress_trajectory(messages)
+    masked = engine.mask_aged_observations(messages, keep_recent_turns=1)
 
-    # System prompt must be preserved at head
-    assert compressed[0]["role"] == "system"
-    assert "Monika" in compressed[0]["content"]
+    assert masked[0]["role"] == "system"
+    assert "Monika" in masked[0]["content"]
+    assert masked[1]["role"] == "user"
+    assert "Initialize portfolio" in masked[1]["content"]
 
-    # Initial user prompt must be preserved
-    assert compressed[1]["role"] == "user"
-    assert "Initialize portfolio" in compressed[1]["content"]
-
-    # Intermediate tool output must be truncated
-    tool_msg = [m for m in compressed if m["role"] == "tool"][0]
+    tool_msg = [m for m in masked if m["role"] == "tool"][0]
     assert len(tool_msg["content"]) < 300
-    assert "truncated" in tool_msg["content"]
+    assert "[Observation:" in tool_msg["content"]
 
-    # Intermediate summary notice should be injected cleanly as user role (no mid-history system role or wire leak)
-    notices = [m for m in compressed if "[Context Compaction Notice" in m.get("content", "")]
-    assert len(notices) == 1
-    assert notices[0]["role"] == "user"
-    assert all("_tail_watermark" not in m for m in compressed)
-    assert compressor.last_tail_start_index > 0
+    head, middle, tail = MessageBudgeter.split_boundaries(masked, tail_turns=1)
+    assert len(head) >= 1 and len(tail) >= 1
+    assert all("_tail_watermark" not in m for m in masked)

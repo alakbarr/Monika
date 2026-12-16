@@ -21,7 +21,8 @@ from monika.infrastructure.providers.capabilities import (
     get_model_capabilities,
     resolve_effective_max_tokens,
 )
-from monika.application.agent.three_part_context_compressor import ThreePartContextCompressor
+from monika.application.agent.harness.message_budgeter import MessageBudgeter
+from monika.infrastructure.llm.compaction.engine import ContextCompactionEngine
 
 
 def test_iteration_budget():
@@ -110,17 +111,13 @@ def test_canonical_adaptive_thinking_and_sanitizer():
     assert eff_max >= 6144
 
 
-def test_three_part_context_compressor():
-    compressor = ThreePartContextCompressor(
-        protect_first_n=1,
-        protect_last_n=2,
-        max_tool_output_chars=50,
-        compression_threshold_tokens=20,
-    )
+def test_compaction_engine_and_budgeter():
+    engine = ContextCompactionEngine(settings={})
 
     messages = [
         {"role": "system", "content": "Identity prompt"},  # Head
         {"role": "user", "content": "Old user prompt 1"},  # Middle
+        {"role": "user", "content": "Old follow-up question"},  # Middle
         {
             "role": "tool",
             "content": "A" * 200,  # Long tool output to be pruned
@@ -130,14 +127,10 @@ def test_three_part_context_compressor():
         {"role": "assistant", "content": "Recent reply"},  # Tail
     ]
 
-    pruned, saved = compressor.prune_tool_results_determinist(messages)
-    assert saved > 50
-    assert "[... Deterministically pruned" in pruned[2]["content"]
+    pruned = MessageBudgeter.prune_oversized_tool_results(messages, threshold_chars=100, head_chars=40, tail_chars=20)
+    assert "pruned" in pruned[3]["content"]
 
-    def mock_summarizer(text):
-        return "Compacted history summary."
-
-    compacted = compressor.compact(messages, summarizer_fn=mock_summarizer, force=True)
+    compacted = engine.emergency_compact(pruned, target_reduction=0.6)
     assert len(compacted) < len(messages)
     assert compacted[0]["role"] == "system"  # Head preserved
     assert compacted[-1]["content"] == "Recent reply"  # Tail preserved

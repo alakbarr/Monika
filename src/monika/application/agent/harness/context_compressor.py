@@ -6,7 +6,7 @@
 Multi-Phase Hierarchical Context Compressor (HIGH-4) Coordinator Facade.
 Delegates implementation across cohesive submodules:
 - MediaTokenEstimator (`media_token_estimator.py`): multimodal token accounting & chart offload.
-- MessageBudgeter (`message_budgeter.py`): deterministic pruning, boundary split, & TrajectoryCompressor.
+- MessageBudgeter (`message_budgeter.py`): deterministic pruning & protected boundary split.
 - SummaryCompactor (`summary_compactor.py`): structured domain extraction & Phase-3 summarization.
 """
 
@@ -24,7 +24,6 @@ from monika.application.agent.harness.media_token_estimator import (
 from monika.application.agent.harness.message_budgeter import (
     TOOL_PRUNE_MARKER,
     MessageBudgeter,
-    TrajectoryCompressor,
     prune_oversized_tool_results,
     prune_tool_result_content,
     safe_unicode_slice,
@@ -566,7 +565,6 @@ __all__ = [
     "SummaryCompactor",
     "TOOL_PRUNE_MARKER",
     "TRADING_SUMMARY_SECTIONS",
-    "TrajectoryCompressor",
     "compress_context",
     "get_context_compressor",
     "infer_compression_profile",

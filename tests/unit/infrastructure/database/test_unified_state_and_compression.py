@@ -10,7 +10,8 @@ from unittest.mock import MagicMock
 from monika.infrastructure.database.session_db_wal import SessionDbWal, FileLockGuard, check_fd_headroom
 from monika.infrastructure.database.models import AgentSession, AgentSessionMessage, SystemPrompt
 from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
-from monika.application.agent.three_part_context_compressor import ThreePartContextCompressor
+from monika.application.agent.harness.message_repair import repair_message_history
+from monika.infrastructure.llm.compaction.engine import ContextCompactionEngine
 from monika.application.agent.state_rewind import (
     StateRewindManager,
     RewindOutcome,
@@ -90,16 +91,11 @@ def test_prompt_cache_boundary_planner():
     assert len(long_sys) >= 4096
 
 
-def test_three_part_compressor_micro_compaction():
-    """Verify micro compaction of old exchanges and role alternation safety."""
-    compressor = ThreePartContextCompressor(
-        protect_first_n=1,
-        protect_last_n=2,
-        max_tool_output_chars=100,
-        compression_threshold_tokens=50,
-    )
+def test_compaction_engine_observation_masking_and_role_alternation():
+    """Verify aged observation masking and message repair alternation safety."""
+    engine = ContextCompactionEngine(settings={})
 
-    # Construct conversation history with tool calls
+    # Construct conversation history with tool calls (>250 chars old observation)
     history = [
         {"role": "system", "content": "You are Monika, institutional quant assistant."},
         {"role": "user", "content": "Run quick diagnostic on volatility surfaces."},
@@ -108,20 +104,19 @@ def test_three_part_compressor_micro_compaction():
             "content": "Checking orderbook",
             "tool_calls": [{"id": "c1", "function": {"name": "fetch_book", "arguments": "{}"}}],
         },
-        {"role": "tool", "content": "Bids: 100 @ 1.0850, Asks: 100 @ 1.0852", "tool_call_id": "c1"},
+        {"role": "tool", "content": "Bids: 100 @ 1.0850, Asks: 100 @ 1.0852. " * 12, "tool_call_id": "c1"},
         {"role": "assistant", "content": "Book confirms liquidity."},
         {"role": "user", "content": "Synthesize risk outlook."},
     ]
 
-    # Test micro compaction with summarizer
-    compacted = compressor.micro_compact_exchange(
-        history,
-        exchange_summarizer=lambda txt: "Checked orderbook and confirmed liquidity.",
-    )
-    assert len(compacted) < len(history)
-    # Ensure role alternation is preserved
-    for i in range(1, len(compacted)):
-        assert compacted[i]["role"] != compacted[i - 1]["role"]
+    masked = engine.mask_aged_observations(history, keep_recent_turns=1)
+    assert len(masked[3]["content"]) < len(history[3]["content"])
+    assert "[Observation:" in masked[3]["content"]
+
+    compacted = engine.emergency_compact(masked, target_reduction=0.4)
+    repaired = repair_message_history(compacted, close_unanswered=True)
+    assert repaired[0]["role"] == "system"
+    assert repaired[-1]["content"] == "Synthesize risk outlook."
 
 
 def test_state_rewind_concurrency_and_carrier_splitting(tmp_path: Path):

@@ -20,7 +20,6 @@ from monika.application.agent.harness.context_compressor import (
     normalize_compression_profile,
 )
 from monika.application.agent.harness.subagent_coordinator import SubagentCoordinator
-from monika.application.agent.three_part_context_compressor import ThreePartContextCompressor
 from monika.application.analysis.subagent.isolated_harness import (
     IsolatedSubagentRunner,
     _subagent_depth,

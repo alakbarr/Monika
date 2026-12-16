@@ -20,7 +20,6 @@ from monika.application.agent.harness.tool_outcome_processor import ToolOutcomeP
 from monika.application.agent.harness.tool_safety_policy import ToolSafetyPolicy
 from monika.application.agent.harness.tool_scheduler import ToolCallOutcome
 from monika.application.agent.harness.turn_budget import resolve_domain_turn_budgets
-from monika.application.agent.harness.turn_tool_postprocess import _apply_dynamic_load_tool_category
 from monika.application.analysis.tools.definitions.groups import OPERATOR_INTERACTIVE_TOOLS
 from monika.application.analysis.tools.domain.clarify_tool import ClarifyInput, handle_clarify_with_user
 from monika.application.analysis.tools.domain.cron_tool import (
@@ -311,7 +310,7 @@ async def test_db_tools_and_report_paths_fail_closed(tmp_path: Path, monkeypatch
 
 @pytest.mark.asyncio
 async def test_describe_tool_dual_hook_activation_and_role_fail_closed() -> None:
-    """describe_tool returns unified payload and activates into active_tools in BOTH ToolOutcomeProcessor and turn_tool_postprocess."""
+    """describe_tool returns unified payload and activates into active_tools in ToolOutcomeProcessor."""
     raw = await handle_describe_tool(DescribeToolInput(tool_name="get_smc_zones"))
     payload = json.loads(raw)
     assert payload["status"] == "success"
@@ -348,13 +347,6 @@ async def test_describe_tool_dual_hook_activation_and_role_fail_closed() -> None
     )
     assert "get_smc_zones" in active_names
     assert any("<loaded_tool_schemas" in str(ev["message"]["content"]) for ev in surface_events)
-
-    # Secondary hook in turn_tool_postprocess also supports describe_tool
-    active_tools_2: list[dict] = [{"name": "search_tools"}]
-    h2 = SimpleNamespace(settings={}, task_role="chat_interactive_fast", guard_context={})
-    res_2 = _apply_dynamic_load_tool_category(h2, "describe_tool", json.loads(raw), active_tools_2)
-    assert res_2["activated"] is True
-    assert any(t["name"] == "get_smc_zones" for t in active_tools_2)
 
     # Category enum includes all canonical categories and CATEGORY_MAP uses real names
     enum_vals = LOAD_TOOL_CATEGORY_TOOL["input_schema"]["properties"]["category"]["enum"]

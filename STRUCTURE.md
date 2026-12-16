@@ -50,7 +50,6 @@ Monika/
 │       │   │   │   ├── physical_deliverable_gate.py
 │       │   │   │   ├── post_edit_diagnostics.py
 │       │   │   │   ├── pseudo_tool_parser.py
-│       │   │   │   ├── repeat_tool_guard.py
 │       │   │   │   ├── repetition_guard.py
 │       │   │   │   ├── response_normalizer.py
 │       │   │   │   ├── session_surface.py
@@ -82,8 +81,6 @@ Monika/
 │       │   │   │   ├── turn_state.py
 │       │   │   │   ├── turn_stop_auditor.py
 │       │   │   │   ├── turn_tool_guards.py
-│       │   │   │   ├── turn_tool_pipeline.py
-│       │   │   │   ├── turn_tool_postprocess.py
 │       │   │   │   ├── unified_agent_loop.py
 │       │   │   │   ├── user_approval_service.py
 │       │   │   │   └── verification_evidence_ledger.py
@@ -134,7 +131,6 @@ Monika/
 │       │   │   ├── startup_checks.py
 │       │   │   ├── state_rewind.py
 │       │   │   ├── task_registry.py
-│       │   │   ├── three_part_context_compressor.py
 │       │   │   ├── turn_lease_manager.py
 │       │   │   ├── turn_phase_machine.py
 │       │   │   └── turn_stop_gates.py
@@ -3137,6 +3133,7 @@ Monika/
 │   │   │   │   │   ├── test_di_ws_otlp_evals.py
 │   │   │   │   │   ├── test_durable_surface_and_compaction_phase2.py
 │   │   │   │   │   ├── test_error_classifier.py
+│   │   │   │   │   ├── test_fase0a_safety_patch_ptc_regressions.py
 │   │   │   │   │   ├── test_foundations_and_budgets.py
 │   │   │   │   │   ├── test_grounding_hijack_and_outbound_awareness.py
 │   │   │   │   │   ├── test_harness_and_registry_consolidation.py
@@ -4667,4 +4664,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4167
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4164
