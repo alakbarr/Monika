@@ -491,7 +491,9 @@ async def test_compact_with_summary_model_forwards_warm_prefix():
         assert call_kwargs.get("system_prompt") == passed_system_prompt
         assert call_kwargs.get("tools") == []
         sent_messages = call_kwargs.get("messages") or []
-        assert sent_messages and "Do NOT call or emit any tool calls" in sent_messages[0]["content"]
+        assert len(sent_messages) >= 2
+        assert sent_messages[0] == messages[0]
+        assert "Do NOT call or emit any tool calls" in sent_messages[-1]["content"]
 
         # Verify compacted structure preserves first turn and summary
         assert compacted[0] == messages[0]
