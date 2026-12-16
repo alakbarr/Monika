@@ -302,7 +302,9 @@ async def check_mt5_connection(checker: Any) -> Tuple[bool, List[str]]:
                     )["enabled"] = False
             await test_client.disconnect()
         else:
-            if checker.settings.get("paper_trading", {}).get("enabled", False):
+            from monika.core.config.trading_mode import resolve_trading_mode
+
+            if resolve_trading_mode(checker.settings).is_paper:
                 logger.warning("  [WARN] MetaTrader5 connection failed, but paper trading is enabled")
             else:
                 logger.error("  [FAIL] MetaTrader5 connection failed (required for live trading)")

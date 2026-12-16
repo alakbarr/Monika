@@ -15,17 +15,18 @@ from __future__ import annotations
 import inspect
 import json
 import logging
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Set, Tuple
 
 from monika.application.agent.harness.action_reviewer import build_filtered_review_history
 from monika.application.agent.harness.path_policy import PathPolicy
-from monika.application.agent.harness.tool_scheduler import ToolCallOutcome
+from monika.application.agent.harness.tool_scheduler import PlannedToolCall, ToolCallOutcome
 from monika.application.agent.harness.user_approval_service import (
     ApprovalOutcome,
     get_user_approval_service,
     is_allowed_approval_outcome,
 )
 from monika.application.analysis.tools.tool_guardrails import ReadBeforeMutateGuard
+from monika.core.security.kill_switch import KillSwitchCoordinator, KillSwitchSnapshot
 from monika.core.security.permission_policy import PermissionPolicy, resolve_autonomy_mode
 from monika.core.security.terminal_guard import (
     SecurityViolationError,
@@ -564,6 +565,122 @@ class ToolSafetyPolicy:
         if gate_out is not None and gate_out.name != raw_tool_name:
             return _blk(json.loads(gate_out.content), gate_out.error_code or "APPROVAL_REQUIRED")
         return gate_out
+
+    @staticmethod
+    def _format_kill_switch_halt(snap: KillSwitchSnapshot) -> str:
+        src = "+".join(
+            part for part, active in (("estop", snap.estop_active), ("kill_flag", snap.disk_flag_active)) if active
+        )
+        return f"Execution halted by local kill-switch ({src}): {snap.error or 'local sentinel active'}"
+
+    @classmethod
+    def inspect_batch_kill_switch_and_duplicates(
+        cls,
+        raw_planned: List[PlannedToolCall],
+        *,
+        is_read_only_fn: Callable[[PlannedToolCall], bool],
+        compute_sig_fn: Callable[[str, Any], str],
+    ) -> Tuple[Optional[str], Dict[str, str]]:
+        """Check pre-batch kill-switch for mutating batches and index duplicate same-round mutations."""
+        if any(not is_read_only_fn(c) for c in raw_planned):
+            ks_pre = KillSwitchCoordinator.is_local_kill_active()
+            if ks_pre.is_active:
+                return cls._format_kill_switch_halt(ks_pre), {}
+
+        seen_sigs: Set[str] = set()
+        duplicate_ids: Dict[str, str] = {}
+        for planned_call in raw_planned:
+            if not is_read_only_fn(planned_call):
+                sig = compute_sig_fn(planned_call.name, planned_call.arguments)
+                if sig in seen_sigs:
+                    duplicate_ids[planned_call.call_id] = sig
+                else:
+                    seen_sigs.add(sig)
+        return None, duplicate_ids
+
+    @classmethod
+    def check_mutation_step_safety(
+        cls,
+        call: PlannedToolCall,
+        *,
+        duplicate_mutation_ids: Mapping[str, str],
+        is_read_only_fn: Callable[[PlannedToolCall], bool],
+    ) -> Tuple[Optional[ToolCallOutcome], Optional[str]]:
+        """Block duplicate same-round mutations or mid-batch kill-switch before running a mutating call."""
+        if call.call_id in duplicate_mutation_ids:
+            payload = {
+                "status": "duplicate_blocked",
+                "error": (f"Duplicate mutating tool call '{call.name}' blocked in the same batch (idempotency guard)."),
+                "signature": duplicate_mutation_ids[call.call_id],
+            }
+            return (
+                ToolCallOutcome(
+                    call_id=call.call_id,
+                    name=call.name,
+                    content=json.dumps(payload),
+                    is_error=True,
+                    error_code="DUPLICATE_MUTATION_CALL",
+                ),
+                None,
+            )
+        if not is_read_only_fn(call):
+            ks_step = KillSwitchCoordinator.is_local_kill_active()
+            if ks_step.is_active:
+                halt_msg = cls._format_kill_switch_halt(ks_step)
+                return (
+                    ToolCallOutcome(
+                        call_id=call.call_id,
+                        name=call.name,
+                        content=json.dumps({"status": "blocked", "error": halt_msg}),
+                        is_error=True,
+                        error_code="KILL_SWITCH_ACTIVE",
+                    ),
+                    halt_msg,
+                )
+        return None, None
+
+    @staticmethod
+    def outcomes_have_pending_approval(outcomes: List[ToolCallOutcome]) -> bool:
+        """Return True when any successful tool outcome yielded for interactive operator HITL confirmation."""
+        for outcome in outcomes:
+            if (
+                outcome.is_error
+                or not isinstance(outcome.content, str)
+                or "pending_operator_approval" not in outcome.content
+            ):
+                continue
+            try:
+                parsed = json.loads(outcome.content)
+            except ValueError, TypeError:
+                return True
+            if isinstance(parsed, dict) and parsed.get("status") == "pending_operator_approval":
+                return True
+        return False
+
+    @staticmethod
+    def detect_intra_batch_dependencies(planned_calls: List[PlannedToolCall]) -> List[PlannedToolCall]:
+        """Demote read/write calls sharing a normalized mutated resource to sequential barriers."""
+        from monika.application.agent.harness.turn_tool_guards import extract_batch_resource_keys
+
+        written_resources: Set[str] = set()
+        resolved: List[PlannedToolCall] = []
+        for call in planned_calls:
+            res_keys = extract_batch_resource_keys(call.name, call.arguments)
+            is_safe = call.is_concurrency_safe
+            if res_keys:
+                if any(k in written_resources for k in res_keys):
+                    is_safe = False
+                if not call.is_concurrency_safe:
+                    written_resources.update(res_keys)
+            resolved.append(
+                PlannedToolCall(
+                    call_id=call.call_id,
+                    name=call.name,
+                    arguments=call.arguments,
+                    is_concurrency_safe=is_safe,
+                )
+            )
+        return resolved
 
 
 def is_scoped_deliverable_write_allowed(

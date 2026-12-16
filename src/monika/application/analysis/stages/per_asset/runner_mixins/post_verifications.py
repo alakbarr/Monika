@@ -180,7 +180,9 @@ class PostProcessVerificationComponent(_RunnerComponentBase):
                     except Exception:
                         logging.getLogger("monika.suppressed").debug("suppressed")
                 if acc_equity is None:
-                    acc_equity = float(self.settings.get("paper_trading", {}).get("initial_balance", 10000.0))
+                    from monika.core.config.trading_mode import resolve_trading_mode
+
+                    acc_equity = float(resolve_trading_mode(self.settings).initial_balance)
                 if free_margin is None:
                     free_margin = acc_equity * 0.95
 

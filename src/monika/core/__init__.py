@@ -6,6 +6,8 @@ Primitives, configuration, security guards, and telemetry foundations.
 from monika.core.exceptions import (
     AuthenticationError,
     BrokerConnectionError,
+    BrokerQueryError,
+    BrokerUnavailableError,
     CircuitBreakerOpenError,
     ConfigurationError,
     DataIngestionError,
@@ -19,6 +21,8 @@ from monika.core.exceptions import (
 __all__ = [
     "AuthenticationError",
     "BrokerConnectionError",
+    "BrokerQueryError",
+    "BrokerUnavailableError",
     "CircuitBreakerOpenError",
     "ConfigurationError",
     "DataIngestionError",

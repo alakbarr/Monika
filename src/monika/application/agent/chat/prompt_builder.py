@@ -719,9 +719,11 @@ class PromptBuilderComponent(_ChatAgentBase):
                 "</user_memory_notes>"
             )
 
+        from monika.core.config.trading_mode import resolve_trading_mode
+
         recent_outbound_block = await self._build_recent_outbound_block()
         dynamic_snapshot = build_concise_runtime_snapshot(
-            paper_enabled=bool(self.settings.get("paper_trading", {}).get("enabled", True)),
+            paper_enabled=resolve_trading_mode(self.settings).is_paper,
             open_live_count=open_live_count,
             open_paper_count=open_paper_count,
             pending_triggers=pending_trigger_count,

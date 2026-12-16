@@ -120,8 +120,10 @@ async def per_asset_analysis_node(state: TradingState, config: Optional[Runnable
             symbols_override = [s for s in symbols_override if s in open_symbols]
 
     symbols_to_analyze_fresh = [s for s in symbols_override if s not in stale_assets]
-    paper_cfg = scheduler.settings.get("trading", {}).get("paper_trading", {})
-    streak_policy = paper_cfg.get("streak_loss_policy", "warn_and_scale")
+    from monika.core.config.trading_mode import resolve_trading_mode
+
+    mode_spec = resolve_trading_mode(scheduler.settings)
+    streak_policy = mode_spec.streak_loss_policy
     is_auto_execute = scheduler.settings.get("trading", {}).get("auto_execute", False)
 
     if not is_auto_execute and streak_policy in ("disabled", "warn_and_scale"):

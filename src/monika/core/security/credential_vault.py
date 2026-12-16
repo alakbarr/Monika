@@ -692,21 +692,23 @@ class SensitiveMaskingFilter(logging.Filter):
         self.vault = vault_instance or vault
 
     def filter(self, record: logging.LogRecord) -> bool:
+        from monika.core.security.log_redactor import redact_value_with
+
         try:
             if isinstance(record.msg, str):
                 record.msg = self.vault.mask_sensitive(record.msg)
             if record.args:
-                if isinstance(record.args, dict):
-                    record.args = {
-                        k: self.vault.mask_sensitive(str(v)) if isinstance(v, str) else v
-                        for k, v in record.args.items()
-                    }
-                elif isinstance(record.args, tuple):
-                    record.args = tuple(
-                        self.vault.mask_sensitive(str(a)) if isinstance(a, str) else a for a in record.args
-                    )
+                record.args = redact_value_with(record.args, self.vault.mask_sensitive)
+            if isinstance(record.exc_text, str):
+                record.exc_text = self.vault.mask_sensitive(record.exc_text)
+            if isinstance(record.stack_info, str):
+                record.stack_info = self.vault.mask_sensitive(record.stack_info)
         except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+            record.msg = "[REDACTED: log masking error]"
+            record.args = ()
+            record.exc_info = None
+            record.exc_text = None
+            record.stack_info = None
         return True
 
 

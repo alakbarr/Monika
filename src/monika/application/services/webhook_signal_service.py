@@ -113,12 +113,10 @@ class WebhookSignalService:
             return {"status": "intel_recorded", "symbol": symbol, "direction": direction}
 
         # Default & canonical safe mode: create TradeTrigger pending operator/RiskGate approval
+        from monika.core.config.trading_mode import resolve_trading_mode
+
         trigger_price = float(price_val) if price_val is not None else 0.0
-        is_paper_only = bool(
-            settings.get("paper_trading", {}).get("enabled", True)
-            if isinstance(settings.get("paper_trading"), dict)
-            else True
-        )
+        is_paper_only = resolve_trading_mode(settings).is_paper
         condition_payload = {
             "source": "webhook",
             "symbol": symbol,

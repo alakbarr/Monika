@@ -22,6 +22,7 @@ import math
 from typing import Any
 
 from monika.core.config.risk_defaults import DEFAULT_VIX_THRESHOLDS
+from monika.core.config.trading_mode import resolve_trading_mode
 import monika.core.primitives.clock as clock
 from monika.domain.market.direction import try_normalize_direction
 from monika.domain.risk._sizing_core import (
@@ -268,18 +269,10 @@ class PositionSizer:
         is_cent = False
         is_paper = True
         settings_dict = self.settings if isinstance(self.settings, dict) else {}
+        mode_spec = resolve_trading_mode(settings_dict)
+        is_paper = mode_spec.is_paper
         if settings_dict:
             is_cent = bool(settings_dict.get("trading", {}).get("risk", {}).get("is_cent_account", False))
-            pt_cfg = (
-                settings_dict.get("trading", {}).get("paper_trading")
-                if isinstance(settings_dict.get("trading"), dict)
-                else None
-            )
-            if pt_cfg is not None:
-                is_paper = bool(pt_cfg.get("enabled", True) if isinstance(pt_cfg, dict) else pt_cfg)
-            elif "paper_trading" in settings_dict:
-                root_pt = settings_dict.get("paper_trading")
-                is_paper = bool(root_pt.get("enabled", True) if isinstance(root_pt, dict) else root_pt)
         if kwargs.get("is_paper") is not None:
             is_paper = bool(kwargs["is_paper"])
 
@@ -342,14 +335,7 @@ class PositionSizer:
                     rp_f,
                     ["Live account equity unavailable from broker (fail-closed)"],
                 )
-            raw_bal = (
-                (settings_dict.get("trading", {}).get("paper_trading", {}) or {}).get("initial_balance")
-                if isinstance(settings_dict, dict) and isinstance(settings_dict.get("trading"), dict)
-                else None
-            )
-            if raw_bal is None and isinstance(settings_dict, dict):
-                raw_bal = (settings_dict.get("paper_trading") or {}).get("initial_balance")
-            account_equity = float(raw_bal) if raw_bal is not None else 10000.0
+            account_equity = float(mode_spec.initial_balance)
         elif is_cent and account_equity > 1000 and kwargs.get("normalize_cent", True):
             account_equity = account_equity / 100.0
 

@@ -261,13 +261,25 @@ class StartupChecker:
         ok = True
         warnings = []
         is_dry_run = "--dry-run" in sys.argv
+        from monika.core.config.trading_mode import resolve_trading_mode
+
+        mode_spec = resolve_trading_mode(self.settings)
         pt_node = self.settings.get("paper_trading")
-        explicit_live_settings = isinstance(pt_node, dict) and pt_node.get("enabled") is False
+        tr_pt_node = (
+            self.settings.get("trading", {}).get("paper_trading")
+            if isinstance(self.settings.get("trading"), dict)
+            else None
+        )
+        explicit_live_settings = (
+            (isinstance(pt_node, dict) and pt_node.get("enabled") is False)
+            or (isinstance(tr_pt_node, dict) and tr_pt_node.get("enabled") is False)
+            or (pt_node is False or tr_pt_node is False)
+        ) and not mode_spec.had_conflict
         env_paper = str(os.getenv("PAPER_TRADING_MODE", "")).strip().lower() in ("true", "1", "yes")
         mode_paper_arg = "--mode paper" in " ".join(sys.argv)
         is_trial_tier = os.getenv("MONIKA_TIER", "").strip().lower() == "trial"
         is_paper_trading = (
-            self.settings.get("paper_trading", {}).get("enabled", False)
+            (mode_spec.is_paper and not explicit_live_settings)
             or mode_paper_arg
             or is_trial_tier
             or is_dry_run
@@ -281,7 +293,7 @@ class StartupChecker:
             ok = False
             warnings.append("Conflicting PAPER_TRADING_MODE=true with live settings")
 
-        if not self.settings.get("paper_trading", {}).get("enabled", False) and not is_paper_trading:
+        if not mode_spec.is_paper and not is_paper_trading:
             logger.error("[FAIL] paper_trading.enabled must be True. Cannot monitor edge without paper trades.")
             ok = False
 
@@ -336,8 +348,15 @@ class StartupChecker:
             )
             warnings.append("max_score_discrepancy_allowed is strict")
 
-        paper_cfg = self.settings.get("paper_trading", {})
-        tp_method = paper_cfg.get("tp_detection_method", "NOT_SET")
+        tp_method = (
+            self.settings.get("paper_trading", {}).get("tp_detection_method")
+            or (
+                self.settings.get("trading", {}).get("paper_trading", {}).get("tp_detection_method")
+                if isinstance(self.settings.get("trading", {}).get("paper_trading"), dict)
+                else None
+            )
+            or "NOT_SET"
+        )
         if tp_method not in ("close_price", "high_low"):
             logger.error(f"  [FAIL] Invalid tp_detection_method: {tp_method}. Must be 'close_price' or 'high_low'.")
             ok = False

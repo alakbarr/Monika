@@ -133,10 +133,14 @@ class MT5LocalBrokerPlugin(BrokerPlugin):
         )
 
     async def get_open_positions(self, symbol: Optional[str] = None) -> List[PositionData]:
+        from monika.core.exceptions import BrokerQueryError
+
         if not self.mt5_client:
-            return []
+            raise BrokerQueryError("[MT5LocalBrokerPlugin] get_open_positions failed: MT5 client not initialized")
         try:
             raw_pos = await self.mt5_client.get_open_positions(symbol)
+            if raw_pos is None:
+                raise BrokerQueryError("[MT5LocalBrokerPlugin] get_open_positions returned None")
             result = []
             for p in raw_pos:
                 result.append(
@@ -155,26 +159,34 @@ class MT5LocalBrokerPlugin(BrokerPlugin):
                     )
                 )
             return result
+        except BrokerQueryError:
+            raise
         except Exception as e:
             logger.error(f"[MT5LocalBrokerPlugin] get_open_positions error: {e}")
-            return []
+            raise BrokerQueryError(f"[MT5LocalBrokerPlugin] get_open_positions failed: {e}") from e
 
     async def get_account_info(self) -> AccountInfo:
-        if self.mt5_client:
-            try:
-                acc = await self.mt5_client.get_account_info()
-                if acc:
-                    return AccountInfo(
-                        balance=float(acc.get("balance", 0.0)),
-                        equity=float(acc.get("equity", 0.0)),
-                        margin=float(acc.get("margin", 0.0)),
-                        free_margin=float(acc.get("margin_free", acc.get("free_margin", 0.0))),
-                        leverage=float(acc.get("leverage", 100.0)),
-                        currency=str(acc.get("currency", "USD")),
-                    )
-            except Exception as e:
-                logger.error(f"[MT5LocalBrokerPlugin] get_account_info error: {e}")
-        return AccountInfo(balance=0.0, equity=0.0, margin=0.0, free_margin=0.0, leverage=100.0)
+        from monika.core.exceptions import BrokerQueryError
+
+        if not self.mt5_client:
+            raise BrokerQueryError("[MT5LocalBrokerPlugin] get_account_info failed: MT5 client not initialized")
+        try:
+            acc = await self.mt5_client.get_account_info()
+            if not acc or not isinstance(acc, dict):
+                raise BrokerQueryError("[MT5LocalBrokerPlugin] get_account_info returned empty payload")
+            return AccountInfo(
+                balance=float(acc.get("balance", 0.0)),
+                equity=float(acc.get("equity", 0.0)),
+                margin=float(acc.get("margin", 0.0)),
+                free_margin=float(acc.get("margin_free", acc.get("free_margin", 0.0))),
+                leverage=float(acc.get("leverage", 100.0)),
+                currency=str(acc.get("currency", "USD")),
+            )
+        except BrokerQueryError:
+            raise
+        except Exception as e:
+            logger.error(f"[MT5LocalBrokerPlugin] get_account_info error: {e}")
+            raise BrokerQueryError(f"[MT5LocalBrokerPlugin] get_account_info failed: {e}") from e
 
     async def submit_order(self, order: Any, **kwargs) -> Dict[str, Any]:
         import math

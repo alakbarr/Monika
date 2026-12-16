@@ -91,8 +91,10 @@ async def check_and_suspend_poor_performers(
 ) -> list[str]:
     """Auto-suspend symbols with consecutive losses respecting streak_loss_policy."""
     repo = _resolve_store(store)
-    paper_cfg = settings.get("trading", {}).get("paper_trading", {})
-    streak_policy = paper_cfg.get("streak_loss_policy", "warn_and_scale")
+    from monika.core.config.trading_mode import resolve_trading_mode
+
+    mode_spec = resolve_trading_mode(settings)
+    streak_policy = mode_spec.streak_loss_policy
     is_auto_execute = settings.get("trading", {}).get("auto_execute", False)
 
     if not is_auto_execute and streak_policy in ("disabled", "warn_and_scale"):
@@ -105,10 +107,7 @@ async def check_and_suspend_poor_performers(
         max_consecutive_losses = max(1, int(raw_max_losses))
     except ValueError, TypeError:
         max_consecutive_losses = 3
-    suspension_hours = paper_cfg.get(
-        "suspension_hours",
-        settings.get("trading", {}).get("risk", {}).get("suspension_hours_after_consecutive_losses", 12),
-    )
+    suspension_hours = mode_spec.suspension_hours
 
     asset_universe = settings.get("trading", {}).get("asset_universe", [])
     raw_val = await repo.get_config_value("suspended_symbols", tx=session)
@@ -354,8 +353,9 @@ async def get_streak_status(
     norm_suspended = {_normalize_symbol(s) for s in suspended_list}
     is_suspended = sym_norm in norm_suspended or "*" in suspended_list
 
-    paper_cfg = (settings or {}).get("trading", {}).get("paper_trading", {})
-    streak_policy = paper_cfg.get("streak_loss_policy", "warn_and_scale")
+    from monika.core.config.trading_mode import resolve_trading_mode
+
+    streak_policy = resolve_trading_mode(settings).streak_loss_policy
 
     return {
         "symbol": sym_norm,

@@ -90,9 +90,11 @@ class MT5ConnectionComponent(MT5ClientBase):
         self.active_gateway: str = "primary"  # "primary" or "secondary"
         self.notifier: Optional[Any] = None
 
+        from monika.core.config.trading_mode import resolve_trading_mode
+
         self._connected = False
         self._timeframe_map: dict[str, int] = {}
-        self.paper_trading = self.settings.get("paper_trading", {}).get("enabled", True)
+        self.paper_trading = resolve_trading_mode(self.settings).is_paper
         # Dedicated single-thread executor for thread-affine MetaTrader5 COM API calls
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="MT5Worker")
         self._priority_queue: Optional[asyncio.PriorityQueue[Any]] = None

@@ -13,7 +13,9 @@ from __future__ import annotations
 import logging
 import re
 import traceback
-from typing import Any, List, Tuple
+from typing import Any, Callable, List, Tuple
+
+_logger = logging.getLogger(__name__)
 
 # Pre-compiled redaction patterns
 REDACTION_PATTERNS: List[Tuple[re.Pattern, str]] = [
@@ -78,8 +80,11 @@ def redact_sensitive_text(text: str) -> str:
         from monika.core.security.credential_vault import vault
 
         sanitized = vault.redact(sanitized)
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as vault_err:
+        _logger.warning(
+            "Vault dynamic redaction unavailable; regex redaction preserved: %s",
+            type(vault_err).__name__,
+        )
     return sanitized
 
 
@@ -104,42 +109,54 @@ _SENSITIVE_DICT_KEYS = frozenset(
 )
 
 
-def _redact_arg(value: Any) -> Any:
-    """Recursively redact strings and sensitive dict entries in logging args while preserving numbers."""
+def redact_value_with(value: Any, redact_fn: Callable[[str], str]) -> Any:
+    """Recursively redact strings and sensitive dict entries using `redact_fn` while preserving numbers."""
     if isinstance(value, str):
-        return redact_sensitive_text(value)
+        return redact_fn(value)
     if isinstance(value, dict):
         redacted: dict[Any, Any] = {}
         for k, v in value.items():
-            clean_k = _redact_arg(k) if isinstance(k, str) else k
+            clean_k = redact_value_with(k, redact_fn) if isinstance(k, str) else k
             if isinstance(k, str) and k.strip().lower() in _SENSITIVE_DICT_KEYS and isinstance(v, str) and v:
-                val_redacted = redact_sensitive_text(v)
+                val_redacted = redact_fn(v)
                 redacted[clean_k] = val_redacted if val_redacted != v else "[REDACTED]"
             else:
-                redacted[clean_k] = _redact_arg(v)
+                redacted[clean_k] = redact_value_with(v, redact_fn)
         return redacted
     if isinstance(value, tuple):
-        return tuple(_redact_arg(item) for item in value)
+        return tuple(redact_value_with(item, redact_fn) for item in value)
     if isinstance(value, list):
-        return [_redact_arg(item) for item in value]
+        return [redact_value_with(item, redact_fn) for item in value]
     return value
+
+
+def _redact_arg(value: Any) -> Any:
+    """Recursively redact strings and sensitive dict entries in logging args while preserving numbers."""
+    return redact_value_with(value, redact_sensitive_text)
 
 
 class SensitiveDataFilter(logging.Filter):
     """Logging filter that automatically redacts secrets in log records."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        if isinstance(record.msg, str):
-            record.msg = redact_sensitive_text(record.msg)
-        if record.args:
-            record.args = _redact_arg(record.args)
-        if isinstance(record.exc_text, str):
-            record.exc_text = redact_sensitive_text(record.exc_text)
-        elif isinstance(record.exc_info, tuple) and len(record.exc_info) == 3 and record.exc_info[0] is not None:
-            tb_text = "".join(traceback.format_exception(*record.exc_info)).rstrip("\n")
-            record.exc_text = redact_sensitive_text(tb_text)
-        if isinstance(record.stack_info, str):
-            record.stack_info = redact_sensitive_text(record.stack_info)
+        try:
+            if isinstance(record.msg, str):
+                record.msg = redact_sensitive_text(record.msg)
+            if record.args:
+                record.args = _redact_arg(record.args)
+            if isinstance(record.exc_text, str):
+                record.exc_text = redact_sensitive_text(record.exc_text)
+            elif isinstance(record.exc_info, tuple) and len(record.exc_info) == 3 and record.exc_info[0] is not None:
+                tb_text = "".join(traceback.format_exception(*record.exc_info)).rstrip("\n")
+                record.exc_text = redact_sensitive_text(tb_text)
+            if isinstance(record.stack_info, str):
+                record.stack_info = redact_sensitive_text(record.stack_info)
+        except Exception:
+            record.msg = "[REDACTED: log filter error]"
+            record.args = ()
+            record.exc_info = None
+            record.exc_text = None
+            record.stack_info = None
         return True
 
 

@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, UTC
 from typing import Any
 
 import monika.core.primitives.clock as clock
+from monika.core.config.trading_mode import resolve_trading_mode
 from monika.core.risk.quant_scorecard import (
     find_conflicting_exposure_row,
     is_macro_council_source,
@@ -71,18 +72,8 @@ class RiskExecutionChecks(RiskEvaluatorBase):
         settings = self._host_settings()
         trading_cfg = settings.get("trading", {}) if isinstance(settings.get("trading"), dict) else {}
         auto_execute = trading_cfg.get("auto_execute", False)
-        paper_raw = trading_cfg.get("paper_trading", {})
-        if isinstance(paper_raw, dict):
-            paper_cfg = paper_raw
-        elif isinstance(settings.get("paper_trading"), dict):
-            paper_cfg = settings["paper_trading"]
-        elif isinstance(paper_raw, bool):
-            paper_cfg = {"enabled": paper_raw}
-        else:
-            paper_cfg = {}
-        streak_policy = (
-            paper_cfg.get("streak_loss_policy", "warn_and_scale") if isinstance(paper_cfg, dict) else "warn_and_scale"
-        )
+        mode_spec = resolve_trading_mode(settings)
+        streak_policy = mode_spec.streak_loss_policy
         risk_cfg = trading_cfg.get("risk", {}) if isinstance(trading_cfg.get("risk"), dict) else {}
         max_consecutive = risk_cfg.get("max_consecutive_losses_per_symbol", 3)
 
@@ -106,7 +97,7 @@ class RiskExecutionChecks(RiskEvaluatorBase):
             if streak_policy == "disabled":
                 return (True, f"consecutive_losses_paper_disabled(streak={consecutive_losses})")
             elif streak_policy == "warn_and_scale":
-                scale_factor = paper_cfg.get("streak_risk_scale_factor", 0.5) if isinstance(paper_cfg, dict) else 0.5
+                scale_factor = mode_spec.streak_risk_scale_factor
                 if consecutive_losses >= max_consecutive:
                     if proposed_sizing is None:
                         return (

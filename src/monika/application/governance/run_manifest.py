@@ -146,7 +146,9 @@ class RunManifestGenerator:
 
         meta = dict(extra_metadata or {})
         if settings:
-            meta["paper_trading"] = settings.get("paper_trading", {}).get("enabled", True)
+            from monika.core.config.trading_mode import resolve_trading_mode
+
+            meta["paper_trading"] = resolve_trading_mode(settings).is_paper
             meta["market_pairs"] = list(settings.get("trading", {}).get("symbols", []))
 
         os_str = f"{platform.system()} {platform.release()} ({platform.machine()})"

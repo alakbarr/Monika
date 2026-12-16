@@ -27,6 +27,7 @@ class InstrumentSpec:
     lot_step: float = 0.01
     digits: int = 5
     stops_level_pips: float = 0.0
+    spread_pip_unit: float | None = None
     _source: str = "default"
 
     @property
@@ -58,6 +59,7 @@ DEFAULT_INSTRUMENTS: dict[str, InstrumentSpec] = {
         pip_value_usd=1.0,  # $1 per 0.01 pip per lot (100 oz * $0.01)
         contract_size=100,
         digits=2,
+        spread_pip_unit=0.10,
     ),
     "EURUSD": InstrumentSpec(
         symbol="EURUSD",
@@ -103,6 +105,7 @@ DEFAULT_INSTRUMENTS: dict[str, InstrumentSpec] = {
         max_lot=10.0,  # cap at 10 BTC
         lot_step=0.01,
         digits=2,
+        spread_pip_unit=1.0,
     ),
     "XBRUSD": InstrumentSpec(
         symbol="XBRUSD",

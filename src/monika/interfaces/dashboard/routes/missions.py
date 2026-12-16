@@ -309,11 +309,10 @@ async def approve_mission_profile(
             if not cert_ok:
                 return _validation_error(f"Certification HMAC verification failed: {cert_msg}")
 
+        from monika.core.config.trading_mode import resolve_trading_mode
+
         current_settings = await asyncio.to_thread(load_settings, str(settings_path)) if settings_path.exists() else {}
-        pt_cfg = (
-            (current_settings.get("trading", {}).get("paper_trading")) or current_settings.get("paper_trading") or {}
-        )
-        is_paper = bool(pt_cfg.get("enabled", True)) if isinstance(pt_cfg, dict) else True
+        is_paper = resolve_trading_mode(current_settings).is_paper
         is_live = not is_paper
         if is_live:
             grad_status = await ConfigManagementService.check_paper_graduation(None, current_settings)

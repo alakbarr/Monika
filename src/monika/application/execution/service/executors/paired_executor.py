@@ -68,24 +68,12 @@ class PairedOrderComponent(_ExecutionServiceBase):
             if not self.dry_run:
                 logger.error("Paired execution aborted: broker account equity unavailable in live mode")
                 return {"success": False, "reason": "Live trading requires verified broker account equity (> 0)"}
-            tr_pt = (
-                self.settings.get("trading", {}).get("paper_trading")
-                if isinstance(self.settings.get("trading"), dict)
-                else None
-            )
-            root_pt = self.settings.get("paper_trading")
-            raw_pt_bal = (
-                tr_pt.get("initial_balance")
-                if isinstance(tr_pt, dict) and tr_pt.get("initial_balance") is not None
-                else (root_pt.get("initial_balance") if isinstance(root_pt, dict) else None)
-            )
-            try:
-                candidate_pt = float(raw_pt_bal) if raw_pt_bal is not None else 0.0
-            except TypeError, ValueError:
-                candidate_pt = 0.0
-            if not math.isfinite(candidate_pt) or candidate_pt <= 0:
+            from monika.core.config.trading_mode import resolve_trading_mode
+
+            mode = resolve_trading_mode(self.settings)
+            if mode.explicit_initial_balance is None:
                 return {"success": False, "reason": "Paper trading requires positive initial_balance or account_equity"}
-            equity = candidate_pt
+            equity = float(mode.explicit_initial_balance)
 
         guard = getattr(self, "idempotency_guard", None)
         acq_idem, idem_key, idem_err = await OrderSubmissionGateway.acquire_idempotency(

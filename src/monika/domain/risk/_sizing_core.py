@@ -11,6 +11,7 @@ import logging
 import math
 from typing import Any, Callable
 
+from monika.core.config.trading_mode import resolve_trading_mode
 from monika.domain.risk._sizing_spec_resolver import (
     resolve_instrument_spec_dynamic as resolve_instrument_spec_dynamic,
     resolve_instrument_spec_sync as resolve_instrument_spec_sync,
@@ -340,12 +341,8 @@ async def apply_dynamic_session_risk_multipliers(
         logger.debug(f"[{symbol}] EVT tail risk adjustment non-fatal: {evt_err}")
 
     try:
-        paper_cfg = settings_dict.get("trading", {}).get("paper_trading", {})
-        if not paper_cfg or not isinstance(paper_cfg, dict):
-            paper_cfg = (
-                settings_dict.get("paper_trading", {}) if isinstance(settings_dict.get("paper_trading"), dict) else {}
-            )
-        if paper_cfg.get("streak_loss_policy", "warn_and_scale") == "warn_and_scale":
+        mode_spec = resolve_trading_mode(settings_dict)
+        if mode_spec.streak_loss_policy == "warn_and_scale":
             import inspect
 
             from monika.domain.ports import get_default_risk_data_provider
@@ -360,7 +357,7 @@ async def apply_dynamic_session_risk_multipliers(
                     streak_kw["source_strategy_id"] = source_strategy_id
                 streak_count = await repo.get_loss_streak(**streak_kw)
                 if streak_count >= 3:
-                    scale_mult = float(paper_cfg.get("streak_risk_scale_factor", 0.5))
+                    scale_mult = mode_spec.streak_risk_scale_factor
                     risk_pct *= scale_mult
                     streak_applied = True
                     streak_scale_mult = scale_mult

@@ -236,10 +236,12 @@ class ChatReplSession:
         try:
             from monika.application.agent.chat_agent import ChatAgent
 
+            from monika.core.config.trading_mode import resolve_trading_mode
+
             _loader = getattr(self, "_settings_loader", None) or load_settings
             settings = _loader()
             # Set mode telemetry based on paper trading setting
-            mode_str = "PAPER" if settings.get("paper_trading", {}).get("enabled", True) else "LIVE"
+            mode_str = "PAPER" if resolve_trading_mode(settings).is_paper else "LIVE"
             self.prompt_manager.update_telemetry(mode=mode_str)
 
             self.local_agent = ChatAgent(

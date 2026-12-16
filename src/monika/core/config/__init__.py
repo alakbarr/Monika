@@ -51,6 +51,10 @@ from monika.core.config.strategy_profiles import (
     StrategyProfileService,
     StrategyProfileSpec,
 )
+from monika.core.config.trading_mode import (
+    TradingModeSpec,
+    resolve_trading_mode,
+)
 
 __all__ = [
     # Settings loading
@@ -69,6 +73,8 @@ __all__ = [
     "STRATEGY_PROFILES",
     "StrategyProfileService",
     "StrategyProfileSpec",
+    "TradingModeSpec",
+    "resolve_trading_mode",
     # Schemas
     "TradingAgentConfig",
     "TradingConfig",

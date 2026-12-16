@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 import yaml
 
+from monika.core.config.trading_mode import resolve_trading_mode
 from monika.core.container import ServiceContainer
 from monika.interfaces.dashboard.routes.common import (
     broadcast_live_event,
@@ -102,15 +103,14 @@ async def list_strategy_profiles_impl(
     except Exception:
         settings = resolve_container_dependency(eff_container, "settings", get_dashboard_dependency) or {}
 
+    from monika.core.config.trading_mode import resolve_trading_mode
+
     trading_cfg = settings.get("trading", {}) if isinstance(settings, dict) else {}
     risk_cfg = trading_cfg.get("risk", {}) if isinstance(trading_cfg, dict) else {}
     edge_cfg = trading_cfg.get("edge_strategy", {}) if isinstance(trading_cfg, dict) else {}
     strats_cfg = edge_cfg.get("strategies", {}) if isinstance(edge_cfg, dict) else {}
     custom_sids_cfg = list(edge_cfg.get("custom_strategy_ids") or []) if isinstance(edge_cfg, dict) else []
-    pt_cfg = (trading_cfg.get("paper_trading") if isinstance(trading_cfg, dict) else None) or (
-        settings.get("paper_trading") if isinstance(settings, dict) else {}
-    )
-    is_paper = bool(pt_cfg.get("enabled", True)) if isinstance(pt_cfg, dict) else True
+    is_paper = resolve_trading_mode(settings).is_paper
     custom_map = load_custom_profiles()
 
     profile_items = []
@@ -229,13 +229,14 @@ async def select_strategy_profile_impl(
             "reloaded": reloaded,
         },
     )
-    pt_cfg = updated_settings.get("trading", {}).get("paper_trading") or updated_settings.get("paper_trading") or {}
+    from monika.core.config.trading_mode import resolve_trading_mode
+
     return {
         "status": "success",
         "strategy_profile": spec.profile_id,
         "decision_mode": dm_override or spec.decision_mode,
         "ai_engine": getattr(spec, "ai_engine", "classic_confluence"),
-        "paper_trading_enabled": bool(pt_cfg.get("enabled", True)) if isinstance(pt_cfg, dict) else True,
+        "paper_trading_enabled": resolve_trading_mode(updated_settings).is_paper,
         "reloaded": reloaded,
         "message": f"Profile '{spec.profile_id}' applied and hot-reloaded.",
     }
@@ -308,10 +309,7 @@ async def rollback_strategy_profile_impl(
     reloaded = reload_fn(updated_settings)
     trading_cfg = updated_settings.get("trading", {}) if isinstance(updated_settings, dict) else {}
     previous_profile = trading_cfg.get("previous_strategy_profile") if isinstance(trading_cfg, dict) else None
-    pt_cfg = (trading_cfg.get("paper_trading") if isinstance(trading_cfg, dict) else None) or (
-        updated_settings.get("paper_trading") if isinstance(updated_settings, dict) else {}
-    )
-    is_paper = bool(pt_cfg.get("enabled", True)) if isinstance(pt_cfg, dict) else True
+    is_paper = resolve_trading_mode(updated_settings).is_paper
 
     await DashboardQueryService.record_activity(
         category="system",

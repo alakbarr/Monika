@@ -362,10 +362,11 @@ async def cancel_order(adapter: Any, client_order_id: str) -> bool:
 
 async def get_orders(adapter: Any, symbol: Optional[str] = None) -> list[dict[str, Any]]:
     """Return list of active pending orders."""
+    from monika.core.exceptions import BrokerQueryError
     from monika.infrastructure.brokers import ibkr_adapter as _ibkr
 
     if not await adapter.is_connected() or adapter._ib is None:
-        return []
+        raise BrokerQueryError("[IBKR] Cannot fetch orders: adapter disconnected")
     try:
         orders: list[dict[str, Any]] = []
         target_clean = _ibkr.strip_broker_affixes(symbol).upper() if symbol else None
@@ -391,15 +392,16 @@ async def get_orders(adapter: Any, symbol: Optional[str] = None) -> list[dict[st
         return orders
     except Exception as e:
         _ibkr.logger.error("[IBKR] Error fetching orders: %s", e)
-        return []
+        raise BrokerQueryError(f"[IBKR] Error fetching orders: {e}") from e
 
 
 async def get_positions(adapter: Any) -> list[dict[str, Any]]:
     """Return open positions with cross-process deterministic positive tickets."""
+    from monika.core.exceptions import BrokerQueryError
     from monika.infrastructure.brokers import ibkr_adapter as _ibkr
 
     if not await adapter.is_connected() or adapter._ib is None:
-        return []
+        raise BrokerQueryError("[IBKR] Cannot fetch positions: adapter disconnected")
     try:
         positions: list[dict[str, Any]] = []
         for p in adapter._ib.positions():
@@ -432,23 +434,16 @@ async def get_positions(adapter: Any) -> list[dict[str, Any]]:
         return positions
     except Exception as e:
         _ibkr.logger.error("[IBKR] Error fetching positions: %s", e)
-        return []
+        raise BrokerQueryError(f"[IBKR] Error fetching positions: {e}") from e
 
 
 async def get_account_info(adapter: Any) -> dict[str, Any]:
-    """Return finite float account metrics with fail-closed zero values when disconnected."""
+    """Raise BrokerQueryError when disconnected or account summary retrieval fails."""
+    from monika.core.exceptions import BrokerQueryError
     from monika.infrastructure.brokers import ibkr_adapter as _ibkr
 
     if not await adapter.is_connected() or adapter._ib is None:
-        return {
-            "balance": 0.0,
-            "equity": 0.0,
-            "margin": 0.0,
-            "free_margin": 0.0,
-            "leverage": 0.0,
-            "connected": False,
-            "broker": "Interactive Brokers",
-        }
+        raise BrokerQueryError("[IBKR] Cannot read account info: adapter disconnected")
     try:
         summary = adapter._ib.accountSummary()
         acc_dict: dict[str, float] = {}
@@ -478,16 +473,7 @@ async def get_account_info(adapter: Any) -> dict[str, Any]:
         }
     except Exception as e:
         _ibkr.logger.error("[IBKR] Error reading account info: %s", e)
-        return {
-            "balance": 0.0,
-            "equity": 0.0,
-            "margin": 0.0,
-            "free_margin": 0.0,
-            "leverage": 0.0,
-            "connected": False,
-            "error": str(e),
-            "broker": "Interactive Brokers",
-        }
+        raise BrokerQueryError(f"[IBKR] Error reading account info: {e}") from e
 
 
 async def close_position(adapter: Any, ticket: int, lots: Optional[float] = None) -> dict[str, Any]:

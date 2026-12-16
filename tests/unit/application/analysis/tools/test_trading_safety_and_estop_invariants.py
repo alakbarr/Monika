@@ -149,3 +149,118 @@ async def test_action_state_persisted_claim_race_safety():
         ok2, msg2 = await agent.confirm_action("test_act_123")
         assert ok2 is False
         assert "already processed" in msg2 or "not found" in msg2
+
+
+@pytest.mark.asyncio
+async def test_tool_dispatch_coordinator_kill_switch_and_duplicate_mutation_guards():
+    """Verify ToolDispatchCoordinator enforces pre-batch/mid-batch kill-switch and deduplicates identical mutations."""
+    from monika.application.agent.harness.fs_observation_policy import ObservedStateGate
+    from monika.application.agent.harness.harness_state import init_loop_run_state
+    from monika.application.agent.harness.session_surface import SessionSurface
+    from monika.application.agent.harness.tool_dispatch_coordinator import ToolDispatchCoordinator
+    from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
+    from monika.core.security.kill_switch import KillSwitchCoordinator
+
+    def _make_harness_and_ctx(execute_side_effect=None):
+        executed: list[tuple[str, dict]] = []
+
+        async def _exec(name: str, args: dict):
+            executed.append((name, dict(args)))
+            if execute_side_effect is not None:
+                return execute_side_effect(name, args)
+            return {"status": "ok"}
+
+        executor = MagicMock()
+        executor.execute = AsyncMock(side_effect=_exec)
+        harness = UnifiedAgentLoop(
+            llm_client=MagicMock(),
+            tool_executor=executor,
+            settings={"repeat_tool_suppress_threshold": 10, "max_tool_result_chars": 5000},
+            fs_observation_gate=ObservedStateGate(),
+            require_approval=False,
+        )
+        harness.guardrail_controller = MagicMock()
+        harness.guardrail_controller.validate_tool_call.return_value = MagicMock(allowed=True)
+        ctx = init_loop_run_state(
+            harness,
+            session=None,
+            system_prompt="System",
+            messages=[{"role": "user", "content": "trade"}],
+            tools=[],
+            max_turns=5,
+            max_steps_per_turn=5,
+            stage_name="execution",
+            surface=SessionSurface(),
+            max_parallel_tool_calls=4,
+            cycle_id=None,
+            guard_context={},
+            approval_callback=None,
+            require_approval=False,
+            response_schema=None,
+            temperature=None,
+            max_tokens=None,
+            tool_choice=None,
+            on_text_delta=None,
+            cancel_event=asyncio.Event(),
+        )
+        ctx.turns = 1
+        return harness, ctx, executed
+
+    # 1. Pre-batch kill switch halts mutating batch cleanly without calling executor
+    KillSwitchCoordinator.arm_local_sentinels(reason="test_pre_batch_ks", actor="pytest", fsync=False)
+    try:
+        h1, ctx1, exec1 = _make_harness_and_ctx()
+        res_pre = await ToolDispatchCoordinator.dispatch_tool_batch(
+            h1,
+            ctx1,
+            [{"id": "call_mut", "name": "place_order", "input": {"symbol": "EURUSD"}}],
+            "",
+        )
+        assert res_pre.action == "break"
+        assert res_pre.termination_reason == "kill_switch"
+        assert exec1 == []
+    finally:
+        KillSwitchCoordinator.disarm_local_sentinels()
+
+    # 2. Mid-batch / pre-serial-mutation kill switch blocks mutation triggered after initial read
+    def _arm_on_read(name: str, _args: dict):
+        if name == "get_open_positions":
+            KillSwitchCoordinator.arm_local_sentinels(reason="mid_batch_ks", actor="pytest", fsync=False)
+        return {"status": "ok"}
+
+    h2, ctx2, exec2 = _make_harness_and_ctx(execute_side_effect=_arm_on_read)
+    try:
+        res_mid = await ToolDispatchCoordinator.dispatch_tool_batch(
+            h2,
+            ctx2,
+            [
+                {"id": "call_read", "name": "get_open_positions", "input": {}},
+                {"id": "call_mut2", "name": "place_order", "input": {"symbol": "EURUSD"}},
+            ],
+            "",
+        )
+        assert res_mid.action == "break"
+        assert res_mid.termination_reason == "kill_switch"
+        assert [c[0] for c in exec2] == ["get_open_positions"]
+    finally:
+        KillSwitchCoordinator.disarm_local_sentinels()
+
+    # 3. Same-round duplicate mutation calls (even reordered dict keys) execute only once
+    h3, ctx3, exec3 = _make_harness_and_ctx()
+    res_dup = await ToolDispatchCoordinator.dispatch_tool_batch(
+        h3,
+        ctx3,
+        [
+            {"id": "dup_1", "name": "place_order", "input": {"symbol": "EURUSD", "lots": 0.1}},
+            {"id": "dup_2", "name": "place_order", "input": {"lots": 0.1, "symbol": "EURUSD"}},
+            {"id": "read_1", "name": "get_open_positions", "input": {}},
+            {"id": "read_2", "name": "get_open_positions", "input": {}},
+        ],
+        "",
+    )
+    assert res_dup.action == "next"
+    assert [c[0] for c in exec3].count("place_order") == 1
+    assert [c[0] for c in exec3].count("get_open_positions") == 2
+    tool_msgs = [m for m in ctx3.active_surface.derive_messages() if m.get("role") == "tool"]
+    dup_msg = next(m for m in tool_msgs if m.get("tool_call_id") == "dup_2")
+    assert "duplicate_blocked" in dup_msg["content"]

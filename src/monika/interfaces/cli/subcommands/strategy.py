@@ -86,11 +86,12 @@ class StrategySubcommand(Subcommand):
             strats_cfg = ((trading_cfg.get("edge_strategy") or {}) if isinstance(trading_cfg, dict) else {}).get(
                 "strategies", {}
             )
+            from monika.core.config.trading_mode import resolve_trading_mode
+
             active_profile = str(trading_cfg.get("strategy_profile") or "penta_multi_asset")
             decision_mode = str(trading_cfg.get("decision_mode") or "hybrid")
             ai_engine = str(trading_cfg.get("ai_engine") or "macro_regime_council")
-            pt_cfg = trading_cfg.get("paper_trading") or settings.get("paper_trading") or {}
-            is_paper = bool(pt_cfg.get("enabled", True)) if isinstance(pt_cfg, dict) else True
+            is_paper = resolve_trading_mode(settings).is_paper
 
             console.print(
                 f"\n[bold]Active Profile:[/bold] [cyan]{active_profile}[/cyan]  |  "

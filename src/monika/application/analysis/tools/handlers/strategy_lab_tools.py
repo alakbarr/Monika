@@ -382,10 +382,10 @@ async def handle_propose_activate_strategy_profile(
         if not ok:
             return {"status": "error", "message": f"Sertifikasi profil gagal diverifikasi: {reason}"}
 
+    from monika.core.config.trading_mode import resolve_trading_mode
+
     cfg = load_all_config()
-    trading_cfg = cfg.get("trading", {}) if isinstance(cfg, dict) else {}
-    paper_cfg = trading_cfg.get("paper_trading", {}) if isinstance(trading_cfg, dict) else {}
-    is_paper = bool(paper_cfg.get("enabled", True)) if isinstance(paper_cfg, dict) else True
+    is_paper = resolve_trading_mode(cfg).is_paper
     target_mode = "PAPER" if is_paper else "LIVE"
 
     approval_id = f"apr_{uuid.uuid4().hex[:12]}"

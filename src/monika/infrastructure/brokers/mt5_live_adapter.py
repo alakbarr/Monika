@@ -316,8 +316,10 @@ class MT5LiveAdapter(BrokerAdapter):
                 return await self.mt5.get_orders(symbol=symbol)
             return []
         except Exception as e:
+            from monika.core.exceptions import BrokerQueryError
+
             logger.error(f"[MT5LiveAdapter] get_orders failed: {e}")
-            return []
+            raise BrokerQueryError(f"[MT5LiveAdapter] get_orders failed: {e}") from e
 
     async def get_deal_history(
         self,
@@ -340,8 +342,10 @@ class MT5LiveAdapter(BrokerAdapter):
                 )
             return []
         except Exception as e:
+            from monika.core.exceptions import BrokerQueryError
+
             logger.error(f"[MT5LiveAdapter] get_deal_history failed: {e}")
-            return []
+            raise BrokerQueryError(f"[MT5LiveAdapter] get_deal_history failed: {e}") from e
 
     async def get_order_history(
         self,
@@ -364,22 +368,38 @@ class MT5LiveAdapter(BrokerAdapter):
                 )
             return []
         except Exception as e:
+            from monika.core.exceptions import BrokerQueryError
+
             logger.error(f"[MT5LiveAdapter] get_order_history failed: {e}")
-            return []
+            raise BrokerQueryError(f"[MT5LiveAdapter] get_order_history failed: {e}") from e
 
     async def get_open_positions(self, symbol: Optional[str] = None) -> List[dict]:
+        from monika.core.exceptions import BrokerQueryError
+
         try:
-            return await self.mt5.get_open_positions(symbol)
+            positions = await self.mt5.get_open_positions(symbol)
+            if positions is None:
+                raise BrokerQueryError("[MT5LiveAdapter] get_open_positions returned None")
+            return positions
+        except BrokerQueryError:
+            raise
         except Exception as e:
             logger.error(f"[MT5LiveAdapter] get_open_positions failed: {e}")
-            return []
+            raise BrokerQueryError(f"[MT5LiveAdapter] get_open_positions failed: {e}") from e
 
     async def get_positions(self) -> List[dict]:
+        from monika.core.exceptions import BrokerQueryError
+
         try:
-            return await self.mt5.get_open_positions()
+            positions = await self.mt5.get_open_positions()
+            if positions is None:
+                raise BrokerQueryError("[MT5LiveAdapter] get_positions returned None")
+            return positions
+        except BrokerQueryError:
+            raise
         except Exception as e:
             logger.error(f"[MT5LiveAdapter] get_positions failed: {e}")
-            return []
+            raise BrokerQueryError(f"[MT5LiveAdapter] get_positions failed: {e}") from e
 
     async def ensure_connected(self) -> bool:
         if self.dry_run:
@@ -393,12 +413,18 @@ class MT5LiveAdapter(BrokerAdapter):
             return False
 
     async def get_account_info(self) -> dict:
+        from monika.core.exceptions import BrokerQueryError
+
         try:
             acc = await self.mt5.get_account_info()
-            return acc or {}
+            if not isinstance(acc, dict) or not acc:
+                raise BrokerQueryError("[MT5LiveAdapter] get_account_info returned empty payload")
+            return acc
+        except BrokerQueryError:
+            raise
         except Exception as e:
             logger.error(f"[MT5LiveAdapter] get_account_info failed: {e}")
-            return {}
+            raise BrokerQueryError(f"[MT5LiveAdapter] get_account_info failed: {e}") from e
 
     async def close_position(self, ticket: int, lots: Optional[float] = None) -> dict:
         if self.dry_run:

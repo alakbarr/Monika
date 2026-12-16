@@ -636,7 +636,13 @@ class ActionExecutionComponent(_ChatAgentBase):
                     broker_ticket=ticket,
                 )
             if entry_price is None and hasattr(svc, "mt5") and svc.mt5:
-                mt5_positions = await svc.mt5.get_open_positions()
+                try:
+                    mt5_positions = await svc.mt5.get_open_positions()
+                except Exception as q_err:
+                    return (
+                        f"[OK] Partial close of {vol_f} lots on #{ticket} succeeded "
+                        f"(Profit: {close_res.get('profit', 'N/A')}), but querying MT5 to set BE failed: {q_err}"
+                    )
                 for p in mt5_positions:
                     if getattr(p, "ticket", None) == ticket:
                         entry_price = getattr(p, "price_open", None)
@@ -694,10 +700,9 @@ class ActionExecutionComponent(_ChatAgentBase):
             if not cert_ok:
                 return f"[GAGAL] Verifikasi sertifikasi HMAC profil '{spec.profile_id}' ditolak: {cert_msg}"
 
-        pt_cfg = (
-            (self.settings.get("trading", {}) or {}).get("paper_trading", {}) if isinstance(self.settings, dict) else {}
-        )
-        is_currently_live = not bool(pt_cfg.get("enabled", True)) if isinstance(pt_cfg, dict) else False
+        from monika.core.config.trading_mode import resolve_trading_mode
+
+        is_currently_live = not resolve_trading_mode(self.settings).is_paper
         grad_passed = False
         if is_currently_live:
             async with get_session() as session:

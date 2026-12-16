@@ -337,19 +337,22 @@ async def heal(
             st.trading_paused = False
             st.reason = None
 
-        # 5. Check and clear physical disk kill switch flag
-        from monika.core.paths import DATA_DIR
+        # 5. Check and clear physical disk kill switch flag & ESTOP sentinel via KillSwitchCoordinator
+        from monika.core.security.kill_switch import KillSwitchCoordinator
 
-        disk_flag = DATA_DIR / "kill_switch.flag"
-        if disk_flag.exists():
+        local_snap = KillSwitchCoordinator.is_local_kill_active()
+        if local_snap.is_active:
             if dry_run:
-                logger.info(f"[DRY-RUN] Found disk kill switch flag at {disk_flag}. Would remove it with --confirm.")
+                logger.info(
+                    f"[DRY-RUN] Found active local kill switch sentinel(s) "
+                    f"(flag={local_snap.flag_path}, estop={local_snap.estop_active}). Would remove with --confirm."
+                )
             else:
-                try:
-                    disk_flag.unlink(missing_ok=True)
-                    logger.info(f"Removed disk kill switch flag at {disk_flag}")
-                except Exception as flag_err:
-                    logger.error(f"Failed removing disk kill switch flag: {flag_err}")
+                disarm_res = KillSwitchCoordinator.disarm_local_sentinels()
+                if disarm_res.success:
+                    logger.info(f"Cleared local kill switch sentinel(s) at {local_snap.flag_path}")
+                else:
+                    logger.error(f"Failed clearing local kill switch sentinel(s): {disarm_res.error}")
 
         # 6. Log audit trail
         session.add(

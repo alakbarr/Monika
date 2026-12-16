@@ -106,6 +106,9 @@ async def handle_get_system_health(
 
     ea_heartbeat = "active" if mt5_connected else ("terminal_online" if mt5_terminal_connected else "offline")
 
+    from monika.core.config.trading_mode import resolve_trading_mode
+
+    mode_str = "paper" if resolve_trading_mode(settings).is_paper else "live"
     return {
         "status": "PAUSED" if (risk and risk.trading_paused) else "HEALTHY",
         "trading_paused": risk.trading_paused if risk else False,
@@ -119,7 +122,7 @@ async def handle_get_system_health(
         "ea_heartbeat_status": ea_heartbeat,
         "recent_errors_2h_count": len(recent_errors),
         "recent_errors_sample": [e.description for e in recent_errors[:3]],
-        "mode": "paper" if settings.get("paper_trading", {}).get("enabled", True) else "live",
+        "mode": mode_str,
     }
 
 

@@ -266,8 +266,9 @@ class SystemDoctor:
     def check_configuration(self, settings: dict) -> None:
         """Check settings.yaml and modular split files."""
         try:
-            pt = settings.get("paper_trading", {})
-            if isinstance(pt, dict) and pt.get("enabled") is True:
+            from monika.core.config.trading_mode import resolve_trading_mode
+
+            if resolve_trading_mode(settings).is_paper:
                 self._record("Config", "paper_trading", "OK", "Safety guard active (paper_trading.enabled: true).")
             else:
                 self._record(

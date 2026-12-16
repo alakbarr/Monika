@@ -493,7 +493,9 @@ async def preview_manual_order(
                 )
                 resolved_eq: Optional[float] = None
                 if is_paper:
-                    pt_cfg = (getattr(risk_gate, "settings", None) or {}).get("paper_trading", {}) or {}
+                    from monika.core.config.settings import get_paper_trading_config
+
+                    pt_cfg = get_paper_trading_config(getattr(risk_gate, "settings", None))
                     raw_bal = pt_cfg.get("initial_balance")
                     if raw_bal is not None:
                         try:

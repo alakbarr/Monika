@@ -114,7 +114,14 @@ class MultiAccountBrokerAdapter:
             }
             return master_res
 
-        master_info = await asyncio.wait_for(master.get_account_info(), timeout=10.0)
+        try:
+            master_info = await asyncio.wait_for(master.get_account_info(), timeout=10.0)
+        except Exception as exc:
+            logger.error(f"[MultiAccount] Master account query failed; skipping slave replication (fail-closed): {exc}")
+            master_res["slaves_replicated"] = {
+                acc_id: {"success": False, "error": f"Master account query failed: {exc}"} for acc_id in self.slaves
+            }
+            return master_res
         raw_master_eq = master_info.get("equity") or master_info.get("balance")
         if raw_master_eq is None or not math.isfinite(float(raw_master_eq)) or float(raw_master_eq) <= 0:
             logger.error("[MultiAccount] Master equity invalid/<=0; skipping slave replication (fail-closed)")

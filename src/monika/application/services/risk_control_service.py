@@ -10,10 +10,8 @@ import asyncio
 import json
 import logging
 import math
-import os
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -23,9 +21,8 @@ from monika.application.execution.service._emergency_kill_helpers import (
     is_db_lock_or_timeout,
     kill_switch_db_locked_scope,
 )
-from monika.core import paths as core_paths
 from monika.core.config.schemas import RiskConfig, TradingAgentConfig
-from monika.core.security.estop import arm_estop, disarm_estop, is_estop_active
+from monika.core.security.kill_switch import KillSwitchCoordinator
 from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort
 
 logger = logging.getLogger("Monika.Application.RiskControlService")
@@ -91,36 +88,7 @@ def latch_disk_kill_flag(
     sync_fsync: bool = True,
 ) -> tuple[bool, bool]:
     """Step 1 (<5ms): Arm durable ESTOP sentinel and atomically write ``data/kill_switch.flag``."""
-    estop_ok = False
-    try:
-        arm_estop(reason, actor=actor, fsync=sync_fsync)
-        estop_ok = True
-    except Exception as exc:
-        logger.error("[RiskControl] Failed to arm ESTOP sentinel: %s", exc, exc_info=True)
-
-    data_dir: Path = core_paths.get_data_dir()
-    flag_path = data_dir / "kill_switch.flag"
-    tmp_flag = data_dir / "kill_switch.flag.tmp"
-    disk_ok = False
-    try:
-        data_dir.mkdir(parents=True, exist_ok=True)
-        payload = f"ACTIVATED {datetime.now(timezone.utc).isoformat()} {reason}\n"
-        with open(tmp_flag, "w", encoding="utf-8") as fh:
-            fh.write(payload)
-            fh.flush()
-            if sync_fsync:
-                os.fsync(fh.fileno())
-        os.replace(tmp_flag, flag_path)
-        disk_ok = True
-    except Exception as disk_err:
-        logger.error("[RiskControl] Failed to write kill_switch.flag: %s", disk_err, exc_info=True)
-    finally:
-        if tmp_flag.exists():
-            try:
-                tmp_flag.unlink()
-            except OSError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
-    return estop_ok, disk_ok
+    return KillSwitchCoordinator.arm_local_sentinels(reason=reason, actor=actor, fsync=sync_fsync)
 
 
 class RiskControlService:
@@ -159,7 +127,7 @@ class RiskControlService:
                 return False, is_db_lock_or_timeout(exc), str(exc)
 
         (estop_ok, disk_ok), (db_persisted, db_lock_contended, db_error) = await asyncio.gather(
-            asyncio.to_thread(latch_disk_kill_flag, reason=reason, actor=actor, sync_fsync=False),
+            asyncio.to_thread(latch_disk_kill_flag, reason=reason, actor=actor, sync_fsync=True),
             _persist_db_step(),
         )
 
@@ -226,9 +194,8 @@ class RiskControlService:
         settings: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Atomically resume trading and clear kill-switch / ESTOP flags only if authorized and verified."""
-        flag_path = core_paths.get_data_dir() / "kill_switch.flag"
-        kill_active = flag_path.exists() or is_estop_active()
-        if kill_active and not clear_kill_switch:
+        local_snap = KillSwitchCoordinator.is_local_kill_active()
+        if local_snap.is_active and not clear_kill_switch:
             return {
                 "success": False,
                 "blocked": True,
@@ -262,23 +229,16 @@ class RiskControlService:
                 "details": res,
             }
 
-        # Ensure physical disk flag and ESTOP sentinel are atomically cleared when requested
+        # Ensure physical disk flag and ESTOP sentinel are cleared & verified after DB commit
         if clear_kill_switch:
-            try:
-                flag_path.unlink(missing_ok=True)
-            except OSError as flag_err:
-                logger.error("[RiskControl] Failed unlinking kill_switch.flag: %s", flag_err)
+            disarm_res = KillSwitchCoordinator.disarm_local_sentinels()
+            if not disarm_res.success:
                 return {
                     "success": False,
                     "status": "failed",
-                    "message": f"Failed removing kill_switch.flag: {flag_err}",
-                }
-            disarm_estop()
-            if flag_path.exists() or is_estop_active():
-                return {
-                    "success": False,
-                    "status": "failed",
-                    "message": "Kill switch sentinel remains active on disk after cleanup attempt.",
+                    "message": str(
+                        disarm_res.error or "Kill switch sentinel remains active on disk after cleanup attempt."
+                    ),
                 }
 
         return {

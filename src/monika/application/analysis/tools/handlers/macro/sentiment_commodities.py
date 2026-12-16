@@ -7,6 +7,7 @@ COT report, VIX, funding rate, Fear & Greed index, EIA oil inventories, DXY, and
 """
 
 import json
+import math
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict
 
@@ -232,10 +233,24 @@ async def handle_get_vix(args: dict, **ctx) -> dict:
         }
 
     now = clock.now()
-    try:
-        close_val_vix = float(getattr(latest, "close", 0.0) or 0.0)
-    except TypeError, ValueError:
-        close_val_vix = 0.0
+    raw_close = getattr(latest, "close", None)
+    close_val_vix: float | None = None
+    if not isinstance(raw_close, bool) and raw_close is not None:
+        try:
+            parsed_vix = float(raw_close)
+            if math.isfinite(parsed_vix) and parsed_vix > 0.0:
+                close_val_vix = parsed_vix
+        except TypeError, ValueError:
+            close_val_vix = None
+
+    if close_val_vix is None:
+        return {
+            "error": "VIX data invalid or non-positive. Treat as defensive/high-risk.",
+            "latest": None,
+            "sentiment": "unknown",
+            "warning": "VIX close price is invalid or missing; failing closed to high-risk caution.",
+            "history": [],
+        }
 
     if close_val_vix > 30:
         sentiment = "high_fear_risk_off"

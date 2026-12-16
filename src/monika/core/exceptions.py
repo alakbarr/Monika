@@ -65,6 +65,18 @@ class BrokerConnectionError(ExecutionError):
     pass
 
 
+class BrokerUnavailableError(BrokerConnectionError):
+    """Raised when broker transport/session is disconnected or unreachable."""
+
+    pass
+
+
+class BrokerQueryError(BrokerUnavailableError):
+    """Raised when a state-critical broker query fails and must fail closed."""
+
+    pass
+
+
 class DataIngestionError(MonikaError):
     """Raised when market data scrapers, feeds, or normalizers encounter fatal errors."""
 

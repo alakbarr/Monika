@@ -12,6 +12,7 @@ import logging
 from typing import TYPE_CHECKING, Any, Dict, Optional, Protocol
 
 from monika.core.config.risk_defaults import DEFAULT_ALLOW_HEDGING
+from monika.core.config.trading_mode import resolve_trading_mode
 from monika.domain.market.session_info import get_daily_risk_cutoff, get_trading_day_start
 from monika.domain.ports import get_default_risk_data_provider
 
@@ -124,34 +125,12 @@ class RiskEvaluatorBase:
         settings = getattr(host, "settings", None)
         if not isinstance(settings, dict):
             return bool(getattr(host, "dry_run", True))
-        trading_cfg = settings.get("trading", {})
-        pt_cfg = (
-            trading_cfg.get("paper_trading")
-            if isinstance(trading_cfg, dict) and "paper_trading" in trading_cfg
-            else settings.get("paper_trading")
-        )
-        if isinstance(pt_cfg, dict) and "enabled" in pt_cfg:
-            return bool(pt_cfg.get("enabled", True))
-        if isinstance(pt_cfg, bool):
-            return pt_cfg
-        return bool(getattr(host, "dry_run", True))
+        return resolve_trading_mode(settings, dry_run=bool(getattr(host, "dry_run", False))).is_paper
 
     def _resolve_paper_initial_balance(self) -> float:
-        """Resolve paper initial balance consistently from trading.paper_trading or top-level."""
+        """Resolve paper initial balance consistently via canonical TradingModeSpec."""
         settings = getattr(self._host(), "settings", None)
-        if not isinstance(settings, dict):
-            return 10000.0
-        trading_cfg = settings.get("trading", {})
-        for raw_pt in (
-            trading_cfg.get("paper_trading") if isinstance(trading_cfg, dict) else None,
-            settings.get("paper_trading"),
-        ):
-            if isinstance(raw_pt, dict) and raw_pt.get("initial_balance") is not None:
-                try:
-                    return float(raw_pt["initial_balance"])
-                except TypeError, ValueError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
-        return 10000.0
+        return float(resolve_trading_mode(settings).initial_balance)
 
     def _is_hedging_allowed(self) -> bool:
         """Return False unless account or settings explicitly enable simultaneous opposite positions."""

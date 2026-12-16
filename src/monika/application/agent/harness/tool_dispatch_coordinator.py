@@ -45,7 +45,6 @@ from monika.application.agent.harness.turn_tool_guards import (
     check_broker_reconciliation_lock,
     check_observed_state_write,
     emit_pre_tool_call_hook,
-    extract_batch_resource_keys,
     invoke_tool_family_quota_check,
 )
 from monika.application.analysis.tools.tool_guardrails import TERMINAL_ACTION_TOOLS
@@ -114,25 +113,7 @@ class ToolDispatchCoordinator:
     @staticmethod
     def detect_intra_batch_dependencies(planned_calls: List[PlannedToolCall]) -> List[PlannedToolCall]:
         """Demote read/write calls sharing a normalized mutated resource to sequential barriers."""
-        written_resources: Set[str] = set()
-        resolved: List[PlannedToolCall] = []
-        for call in planned_calls:
-            res_keys = extract_batch_resource_keys(call.name, call.arguments)
-            is_safe = call.is_concurrency_safe
-            if res_keys:
-                if any(k in written_resources for k in res_keys):
-                    is_safe = False
-                if not call.is_concurrency_safe:
-                    written_resources.update(res_keys)
-            resolved.append(
-                PlannedToolCall(
-                    call_id=call.call_id,
-                    name=call.name,
-                    arguments=call.arguments,
-                    is_concurrency_safe=is_safe,
-                )
-            )
-        return resolved
+        return ToolSafetyPolicy.detect_intra_batch_dependencies(planned_calls)
 
     @staticmethod
     def compute_tool_signature(tool_name: str, arguments: Any) -> str:
@@ -643,7 +624,6 @@ class ToolDispatchCoordinator:
 
         tool_start_time = time.monotonic()
         try:
-            scheduler = OrderedToolScheduler(max_parallel_tool_calls=ctx.effective_parallel_calls)
             raw_planned = [
                 PlannedToolCall(
                     call_id=tc["id"],
@@ -653,15 +633,36 @@ class ToolDispatchCoordinator:
                 )
                 for tc in tool_calls
             ]
+            pre_ks_halt, duplicate_mutation_ids = ToolSafetyPolicy.inspect_batch_kill_switch_and_duplicates(
+                raw_planned,
+                is_read_only_fn=cls.is_read_only_planned_call,
+                compute_sig_fn=cls.compute_tool_signature,
+            )
+            if pre_ks_halt is not None:
+                ToolOutcomeProcessor.synthesize_recovery_results(ctx.active_surface, recovery, aborted=True)
+                return ToolBatchDispatchResult("break", pre_ks_halt, "kill_switch", False)
+
+            scheduler = OrderedToolScheduler(max_parallel_tool_calls=ctx.effective_parallel_calls)
             planned_calls = harness._detect_intra_batch_dependencies(raw_planned)
+            kill_switch_halt_msg: Optional[str] = None
             deferred_read_errors: List[str] = []
             deferred_batch_denials: List[str] = []
 
             async def _execute_single_call(call: PlannedToolCall) -> ToolCallOutcome:
+                nonlocal kill_switch_halt_msg
                 if harness._is_cancel_requested(ctx.cancel_event):
                     return _error_outcome(
                         call.call_id, call.name, {"status": "cancelled", "error": "Execution cancelled."}, "CANCELLED"
                     )
+                blocked_outcome, ks_msg = ToolSafetyPolicy.check_mutation_step_safety(
+                    call,
+                    duplicate_mutation_ids=duplicate_mutation_ids,
+                    is_read_only_fn=cls.is_read_only_planned_call,
+                )
+                if ks_msg is not None:
+                    kill_switch_halt_msg = ks_msg
+                if blocked_outcome is not None:
+                    return blocked_outcome
                 return await harness._execute_planned_tool_call(
                     call=call,
                     recovery=recovery,
@@ -739,6 +740,13 @@ class ToolDispatchCoordinator:
                 harness, active_surface=ctx.active_surface, user_query=str(getattr(ctx, "task_prompt", "") or "")
             )
 
+            if kill_switch_halt_msg is not None:
+                ctx.phase_latencies[f"turn_{ctx.turns}_tools"] = time.monotonic() - tool_start_time
+                ctx.active_surface.append_event(
+                    event_type="turn/end",
+                    metadata={"turn": ctx.turns, "steps": ctx.total_steps, "status": "kill_switch"},
+                )
+                return ToolBatchDispatchResult("break", kill_switch_halt_msg, "kill_switch", False)
             stall_verdict = ToolOutcomeProcessor.evaluate_stall_and_completion(harness, ctx, outcomes, mandatory_tool)
             if stall_verdict is not None:
                 return ToolBatchDispatchResult(*stall_verdict)
@@ -772,20 +780,7 @@ class ToolDispatchCoordinator:
     @staticmethod
     def _outcomes_have_pending_approval(outcomes: List[ToolCallOutcome]) -> bool:
         """Return True when any successful tool outcome yielded for interactive operator HITL confirmation."""
-        for outcome in outcomes:
-            if (
-                outcome.is_error
-                or not isinstance(outcome.content, str)
-                or "pending_operator_approval" not in outcome.content
-            ):
-                continue
-            try:
-                parsed = json.loads(outcome.content)
-            except ValueError, TypeError:
-                return True
-            if isinstance(parsed, dict) and parsed.get("status") == "pending_operator_approval":
-                return True
-        return False
+        return ToolSafetyPolicy.outcomes_have_pending_approval(outcomes)
 
 
 __all__ = ["ToolBatchDispatchResult", "ToolDispatchCoordinator", "redact_sensitive_text"]

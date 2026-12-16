@@ -329,14 +329,9 @@ async def run_preflight_entry_and_sizing(
                 timestamp=start,
                 elapsed_ms=elapsed,
             ), None
-        raw_bal = (
-            self.settings.get("trading", {}).get("paper_trading", {}).get("initial_balance")
-            if isinstance(self.settings, dict) and isinstance(self.settings.get("trading"), dict)
-            else None
-        )
-        if raw_bal is None and isinstance(self.settings, dict):
-            raw_bal = self.settings.get("paper_trading", {}).get("initial_balance")
-        account_equity = float(raw_bal if raw_bal is not None else 10000.0)
+        from monika.core.config.trading_mode import resolve_trading_mode
+
+        account_equity = float(resolve_trading_mode(self.settings).initial_balance)
 
     # Ambil level VIX terbaru untuk risiko dinamis
     vix_level = 18.0

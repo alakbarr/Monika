@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from monika.application.bootstrap import resolve_port
 from monika.core.config.settings import is_placeholder_secret
+from monika.core.security.kill_switch import KillSwitchCoordinator
 from monika.core.serialization import safe_json_loads
 from monika.domain.ports.service_dashboard_store_port import ServiceDashboardQueryStorePort
 from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort
@@ -320,8 +321,6 @@ class DashboardQueryService:
         settings: Optional[Dict[str, Any]] = None,
         session_factory: Optional[Callable[[], Any]] = None,
     ) -> Dict[str, Any]:
-        from monika.core import paths as core_paths
-
         snap = await _query_store().get_overview_db_snapshot(tx_opener=session_factory)
         pos_count = int(str(snap.get("pos_count") or 0))
         risk_obj = snap.get("risk")
@@ -343,18 +342,23 @@ class DashboardQueryService:
                 logging.getLogger("monika.suppressed").debug("suppressed")
 
         live_equity: Optional[float] = None
+        broker_status = "unconfigured"
         if mt5_client and hasattr(mt5_client, "get_account_info"):
             try:
                 acct = await mt5_client.get_account_info()
-                if isinstance(acct, dict):
+                if isinstance(acct, dict) and not acct.get("error") and acct.get("connected", True) is not False:
+                    broker_status = "connected"
                     eq_val = float(acct.get("equity") or 0.0)
                     bal_val = float(acct.get("balance") or 0.0)
                     if eq_val > 0:
                         live_equity = round(eq_val, 2)
                     if bal_val > 0 and (balance is None or balance <= 0):
                         balance = round(bal_val, 2)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                else:
+                    broker_status = "unreachable"
+            except Exception as broker_err:
+                broker_status = "unreachable"
+                logging.getLogger(__name__).warning("Dashboard broker account query unreachable: %s", broker_err)
 
         daily_pnl = round(float(risk["daily_pnl"]), 2) if risk and risk.get("daily_pnl") is not None else 0.0
         current_drawdown = (
@@ -383,14 +387,15 @@ class DashboardQueryService:
         trading_cfg = eff_settings.get("trading", {}) if isinstance(eff_settings.get("trading"), dict) else {}
 
         ks_cfg = bool(snap.get("ks_cfg", False))
-        disk_ks = (core_paths.DATA_DIR / "kill_switch.flag").exists()
-        kill_switch_active = ks_cfg or disk_ks
+        local_ks = KillSwitchCoordinator.is_local_kill_active()
+        kill_switch_active = ks_cfg or local_ks.is_active
         sys_paused_cfg = bool(snap.get("sys_paused_cfg", False))
         trading_paused = bool(risk.get("trading_paused", False)) if risk else False
         system_paused_active = sys_paused_cfg or trading_paused
 
         return {
             "agent_status": "halted" if kill_switch_active else ("paused" if system_paused_active else "active"),
+            "broker_status": broker_status,
             "is_live": not is_paper,
             "is_paper": is_paper,
             "kill_switch": kill_switch_active,

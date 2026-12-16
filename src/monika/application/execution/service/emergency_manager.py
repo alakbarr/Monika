@@ -16,10 +16,14 @@ from typing import Any, Dict, List, Literal, Optional, Tuple
 import monika.core.primitives.clock as clock
 from monika.application.bootstrap import resolve_port
 from monika.application.execution.service._emergency_kill_helpers import (
+    cancel_pending_orders_before_flatten,
     cleanup_orphaned_paper_trades_on_kill,
+    disarm_sentinels_and_rearm_db_on_failure,
     is_db_lock_or_timeout as _is_db_lock_or_timeout,
     is_kill_switch_db_locked_hint,
+    notify_kill_switch_complete,
     sync_kill_switch_db_audit,
+    verify_kill_switch_residual_positions,
 )
 from monika.application.execution.service._emergency_paper_close import (
     apply_live_ticket_close_accounting,
@@ -326,11 +330,10 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
                 tx=session,
             )
             exit_price = last_close if last_close is not None else db_pos.entry_price
+        from monika.core.config.trading_mode import resolve_trading_mode
+
         now = clock.now()
-        init_bal = float(
-            (self.settings or {}).get("trading", {}).get("paper_trading", {}).get("initial_balance", 0.0)
-            or (self.settings or {}).get("paper_trading", {}).get("initial_balance", 10000.0)
-        )
+        init_bal = float(resolve_trading_mode(self.settings).initial_balance)
         spec = get_instrument_spec(db_pos.symbol)
         is_partial, computed_profit_usd = apply_paper_close_accounting(
             db_pos=db_pos,
@@ -464,22 +467,9 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
 
             # 0. CANCEL-BEFORE-FLATTEN INVARIANT (runs BEFORE any DB write lock):
             # Quiesce the orderbook by canceling all pending/resting orders FIRST.
-            logger.info("Executing Cancel-Before-Flatten: canceling all resting pending orders...")
-            if adapter and hasattr(adapter, "get_orders") and hasattr(adapter, "cancel_order"):
-                try:
-                    pending = await adapter.get_orders()
-                    for p_ord in pending or []:
-                        cid = p_ord.get("client_order_id") or p_ord.get("ticket")
-                        if cid is not None:
-                            await adapter.cancel_order(str(cid))
-                except Exception as ace:
-                    logger.error(f"Error canceling pending orders via broker_adapter during kill switch: {ace}")
-            if hasattr(self, "mt5") and hasattr(self.mt5, "cancel_all_pending_orders"):
-                try:
-                    cancel_res = await self.mt5.cancel_all_pending_orders()
-                    logger.info(f"Cancel-Before-Flatten result: {cancel_res}")
-                except Exception as ce:
-                    logger.error(f"Error canceling pending orders during kill switch: {ce}")
+            await cancel_pending_orders_before_flatten(
+                adapter=adapter, mt5_client=getattr(self, "mt5", None), logger=logger
+            )
 
             for attempt in range(max_retries):
                 try:
@@ -624,39 +614,28 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
             # 6. Final verification - alert if any live agent positions remain on broker
             if result.get("failed", 0) > 0:
                 await asyncio.sleep(2)
-            if result.get("total", 0) > 0 or result.get("failed", 0) > 0:
-                if adapter and hasattr(adapter, "get_open_positions"):
-                    remaining_positions = await adapter.get_open_positions()
-                elif hasattr(self, "mt5") and hasattr(self.mt5, "get_open_positions"):
-                    remaining_positions = await self.mt5.get_open_positions()
-                else:
-                    remaining_positions = []
-                configured_magic = int(resolve_mt5_magic(self.settings) or 20250101)
-                agent_positions = [p for p in remaining_positions if p.get("magic") == configured_magic]
-                if agent_positions:
-                    logger.critical(
-                        f"Kill switch: {len(agent_positions)} positions STILL OPEN after {max_retries} retries!"
-                    )
-                    try:
-                        await AgentNotifier().send_critical(
-                            f"[DARURAT] KILL SWITCH INCOMPLETE\n"
-                            f"{len(agent_positions)} posisi masih terbuka!\n"
-                            f"Tutup manual segera: {[p['ticket'] for p in agent_positions]}"
-                        )
-                    except Exception as notif_err:
-                        logger.error(f"Failed to send kill switch incomplete alert: {notif_err}")
+            await verify_kill_switch_residual_positions(
+                adapter=adapter,
+                mt5_client=getattr(self, "mt5", None),
+                settings=self.settings,
+                result=result,
+                max_retries=max_retries,
+                notifier_cls=AgentNotifier,
+                resolve_magic_fn=resolve_mt5_magic,
+                logger=logger,
+            )
 
             logger.critical(f"Kill switch complete: {total_closed}/{total_cnt} positions closed")
 
-            try:
-                notifier = AgentNotifier()
-                await notifier.send_critical(
-                    f"[STOP] <b>KILL SWITCH COMPLETE</b>\n"
-                    f"Closed: {total_closed}/{total_cnt} (live={live_closed_count}, paper={paper_closed_count})\n"
-                    f"Reason: {reason}"
-                )
-            except Exception as e:
-                logger.error(f"Failed to notify kill switch completion: {e}")
+            await notify_kill_switch_complete(
+                notifier_cls=AgentNotifier,
+                total_closed=total_closed,
+                total_cnt=total_cnt,
+                live_closed_count=live_closed_count,
+                paper_closed_count=paper_closed_count,
+                reason=reason,
+                logger=logger,
+            )
 
             return result
 
@@ -686,33 +665,29 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
                     effect_gate.mark_reconciled()
             effect_gate.reset(clear_reconciliation=True)
 
-        from monika.application.agent.estop import disarm_estop
-        from monika.core.paths import get_data_dir
-
-        disarm_estop()
-        disk_flag = get_data_dir() / "kill_switch.flag"
-        if disk_flag.exists():
-            try:
-                disk_flag.unlink(missing_ok=True)
-                logger.info(f"[ExecutionService] Removed disk kill switch flag: {disk_flag}")
-            except Exception as flag_err:
-                logger.error(f"[ExecutionService] Failed removing disk kill flag: {flag_err}")
-
         sync_store = resolve_port("execution_sync_store", ExecutionSyncStorePort)
 
         async def _do_resume(sess: object):
             if hasattr(self, "gate") and self.gate is not None:
-                await self.gate.resume_trading(sess, allow_clear_emergency=True, clear_disk_flag=True)
+                await self.gate.resume_trading(sess, allow_clear_emergency=True, clear_disk_flag=False)
 
-            # Ensure all flags are cleared in SystemConfig
+            # Ensure canonical kill_switch & pause flags are cleared in SystemConfig
             await sync_store.clear_pause_and_kill_configs(
-                ("kill_switch", "manual_trading_paused", "trading_paused", "system_paused"),
+                (
+                    "kill_switch",
+                    "system_kill_switch",
+                    "emergency_kill_active",
+                    "manual_trading_paused",
+                    "trading_paused",
+                    "system_paused",
+                    "budget_pause",
+                ),
                 tx=sess,
             )
 
             sync_store.add_activity_log(
                 category="trading",
-                description=f"Trading resumed by {requested_by}: all pause & kill flags cleared, EffectGate reset.",
+                description=f"Trading resumed by {requested_by}: DB pause & kill flags cleared, EffectGate reset.",
                 actor=requested_by,
                 tx=sess,
             )
@@ -724,8 +699,15 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
             async with get_session() as new_session:
                 await _do_resume(new_session)
 
-        logger.info(f"[ExecutionService] Trading successfully resumed by {requested_by}.")
-        return {"success": True, "message": f"Trading resumed by {requested_by}."}
+        order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
+        return await disarm_sentinels_and_rearm_db_on_failure(
+            session=session,
+            order_store=order_store,
+            requested_by=requested_by,
+            get_session_fn=get_session,
+            safe_commit_fn=safe_commit,
+            logger=logger,
+        )
 
     async def close_positions_batch(
         self,
@@ -746,10 +728,23 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
         # 1. Ambil posisi live broker jika ada
         live_positions = []
         adapter = getattr(self, "broker_adapter", None)
-        if adapter and hasattr(adapter, "get_open_positions"):
-            live_positions = await adapter.get_open_positions()
-        elif hasattr(self, "mt5") and hasattr(self.mt5, "get_open_positions"):
-            live_positions = await self.mt5.get_open_positions()
+        try:
+            if adapter and hasattr(adapter, "get_open_positions"):
+                live_positions = await adapter.get_open_positions()
+            elif hasattr(self, "mt5") and hasattr(self.mt5, "get_open_positions"):
+                live_positions = await self.mt5.get_open_positions()
+        except Exception as query_err:
+            logger.error(f"[EmergencyManager] close_positions_batch broker query failed: {query_err}")
+            return {
+                "success": False,
+                "filter": filter_type,
+                "closed_count": 0,
+                "failed_count": 0,
+                "closed_tickets": [],
+                "failed_tickets": [],
+                "errors": [f"Broker position query failed: {query_err}"],
+                "error": f"Broker position query failed: {query_err}",
+            }
 
         for pos in live_positions:
             raw_ticket = pos.get("ticket")

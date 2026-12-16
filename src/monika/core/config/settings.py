@@ -183,40 +183,12 @@ def get_paper_trading_config(settings: dict[str, Any] | None) -> dict[str, Any]:
     """
     Extract and normalize paper_trading configuration safely whether specified
     as a boolean (e.g. paper_trading: true) or a dictionary.
-    Guarantees that downstream callers can safely access keys via .get() or brackets.
+    Delegates to ``monika.core.config.trading_mode.resolve_trading_mode`` so conflicting
+    root vs ``trading.paper_trading`` enabled flags fail closed to paper mode (True).
     """
-    defaults: dict[str, Any] = {
-        "enabled": True,
-        "initial_balance": 10000.0,
-        "streak_loss_policy": "warn_and_scale",
-        "streak_risk_scale_factor": 0.5,
-        "pause_system_on_daily_sl_limit": False,
-        "suspension_hours": 12,
-        "tp_detection_method": "close_price",
-        "realistic_sl_tp_conflict": "sl_wins",
-        "max_paper_trade_holding_hours": 24.0,
-        "spread_realistic_multiplier": 2.0,
-    }
-    if not isinstance(settings, dict):
-        return defaults
+    from monika.core.config.trading_mode import resolve_trading_mode
 
-    trading_cfg = settings.get("trading") if isinstance(settings.get("trading"), dict) else {}
-    trading_pt = trading_cfg.get("paper_trading") if isinstance(trading_cfg, dict) else None
-    root_pt = settings.get("paper_trading")
-
-    merged = dict(defaults)
-
-    if isinstance(root_pt, bool):
-        merged["enabled"] = root_pt
-    elif isinstance(root_pt, dict):
-        merged = _deep_merge(merged, root_pt)
-
-    if isinstance(trading_pt, bool):
-        merged["enabled"] = trading_pt
-    elif isinstance(trading_pt, dict):
-        merged = _deep_merge(merged, trading_pt)
-
-    return merged
+    return resolve_trading_mode(settings).to_config_dict()
 
 
 from monika.core.config._section_resolvers import (

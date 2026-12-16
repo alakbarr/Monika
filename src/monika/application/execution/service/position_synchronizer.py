@@ -303,9 +303,10 @@ class PositionSynchronizerComponent(_ExecutionServiceBase):
         # Pause global jika ada 3+ SL hits dalam sehari (isolate Council SL hits from Quant in hybrid mode)
         from monika.core.risk.quant_scorecard import is_macro_council_source
 
+        from monika.core.config.trading_mode import resolve_trading_mode
+
         max_daily_sl = self.settings.get("trading", {}).get("risk", {}).get("max_daily_sl_hits", 3)
-        paper_cfg = self.settings.get("trading", {}).get("paper_trading", {})
-        pause_on_limit = paper_cfg.get("pause_system_on_daily_sl_limit", False)
+        pause_on_limit = resolve_trading_mode(self.settings).pause_system_on_daily_sl_limit
         is_auto_execute = self.settings.get("trading", {}).get("auto_execute", False)
         decision_mode = str(self.settings.get("trading", {}).get("decision_mode") or "").strip().lower()
         is_council_pos = is_macro_council_source(

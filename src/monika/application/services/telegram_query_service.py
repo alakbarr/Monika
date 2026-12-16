@@ -107,8 +107,9 @@ class TelegramQueryService:
             risk: Any = await _tg_store().get_today_risk_state(tx=session, today=today)
             suspended = await PaperTracker(settings).get_suspended_symbols(session)
 
-        paper_cfg = settings.get("trading", {}).get("paper_trading", {})
-        streak_policy = paper_cfg.get("streak_loss_policy", "warn_and_scale")
+        from monika.core.config.trading_mode import resolve_trading_mode
+
+        streak_policy = resolve_trading_mode(settings).streak_loss_policy
         auto_exec = settings.get("trading", {}).get("auto_execute", False)
         reason = risk.reason if (risk and risk.reason) else None
         cb_status = "NORMAL (OFF)"

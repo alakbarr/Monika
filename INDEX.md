@@ -241,6 +241,8 @@
   - `class KillSwitchActiveError(RiskViolationError)`: Raised when an operation is blocked due to active emergency kill switch.
   - `class ExecutionError(MonikaError)`: Raised when order submission, modification, or cancellation fails.
   - `class BrokerConnectionError(ExecutionError)`: Raised when connection to broker socket (e.g. MT5, FIX) drops or fails.
+  - `class BrokerUnavailableError(BrokerConnectionError)`: Raised when broker transport/session is disconnected or unreachable.
+  - `class BrokerQueryError(BrokerUnavailableError)`: Raised when a state-critical broker query fails and must fail closed.
   - `class DataIngestionError(MonikaError)`: Raised when market data scrapers, feeds, or normalizers encounter fatal errors.
   - `class DataQualityError(MonikaError)`: Raised when market data fails integrity, canonical grid, or continuity gates.
   - `class ModelInferenceError(MonikaError)`: Raised when LLM providers, embedding models, or local time-series models fail.
@@ -505,7 +507,7 @@
   - `get_analysis_config(settings: Mapping[str, Any] | None) -> dict[str, Any]`: Merge legacy `claude` section (base) with canonical `analysis` section (override).
   - `get_edge_strategy_config(settings: Mapping[str, Any] | None, strategy_id: str) -> dict[str, Any]`: Resolve per-strategy config merging legacy `edge_strategy.<id>` under canonical `edge_strategy.strategies.<id>`.
   - `get_security_config(settings: Mapping[str, Any] | None) -> dict[str, Any]`: Return normalized `security` config with fail-closed defaults.
-  - `is_explicit_paper_mode(settings: Mapping[str, Any] | None) -> bool`: Return True only when settings explicitly specify paper_trading enabled state.
+  - `is_explicit_paper_mode(settings: Mapping[str, Any] | None) -> bool`: Return True when settings explicitly enable paper_trading (failing closed on conflict).
   - `is_live_broker_account_payload(account_info: object) -> bool`: Return True when an account dict carries live broker metadata without paper markers.
   - `resolve_mt5_config(settings: Mapping[str, Any] | None) -> dict[str, Any]`: Return normalized MT5 config preferring `trading.mt5` over legacy root `mt5`.
   - `resolve_mt5_magic(settings: Mapping[str, Any] | None) -> int | None`: Resolve canonical MT5 EA magic number across config sections and MT5_MAGIC_NUMBER.
@@ -1591,6 +1593,7 @@
     - `format(record: logging.LogRecord) -> str`
 - **Top-Level Functions**:
   - `redact_sensitive_text(text: str) -> str`: Sanitize string by masking known secret patterns and registered vault secrets.
+  - `redact_value_with(value: Any, redact_fn: Callable[[str], str]) -> Any`: Recursively redact strings and sensitive dict entries using `redact_fn` while preserving numbers.
   - `mask_credential(key: str | None) -> str`: Mask a sensitive credential to its trailing 4 characters (...xxxx).
 
 #### `nt_guard.py` - *Windows NT-Namespace & Extended UNC Path Guard.*
@@ -7795,6 +7798,10 @@
     - `classify_action_type(tool_name: str, arguments: Dict[str, Any], domain_profile: str, ...) -> Tuple[Optional[str], Optional[str]]` - *Determine (action_type, action_description) if tool requires approval; else (None, None).*
     - `async evaluate_gate(call_id: str, tool_name: str, arguments: Dict[str, Any], ...) -> Optional[ToolCallOutcome]` - *Evaluates the SafetyFortress approval gate for a tool call.*
     - `async evaluate_fortress() -> Optional[ToolCallOutcome]` - *Enforce RoleCapabilityProfile, broker-write policy, hardline terminal blocklist, path safety, and HITL.*
+    - `inspect_batch_kill_switch_and_duplicates(raw_planned: List[PlannedToolCall]) -> Tuple[Optional[str], Dict[str, str]]` - *Check pre-batch kill-switch for mutating batches and index duplicate same-round mutations.*
+    - `check_mutation_step_safety(call: PlannedToolCall) -> Tuple[Optional[ToolCallOutcome], Optional[str]]` - *Block duplicate same-round mutations or mid-batch kill-switch before running a mutating call.*
+    - `outcomes_have_pending_approval(outcomes: List[ToolCallOutcome]) -> bool` - *Return True when any successful tool outcome yielded for interactive operator HITL confirmation.*
+    - `detect_intra_batch_dependencies(planned_calls: List[PlannedToolCall]) -> List[PlannedToolCall]` - *Demote read/write calls sharing a normalized mutated resource to sequential barriers.*
 - **Top-Level Functions**:
   - `is_scoped_deliverable_write_allowed(tool_name: str, arguments: Dict[str, Any], guard_context: Mapping[str, Any]) -> bool`
 
@@ -13211,6 +13218,10 @@
   - `is_db_lock_or_timeout(exc: BaseException) -> bool`: Return True when DB persistence failed due to lock contention or timeout.
   - `async cleanup_orphaned_paper_trades_on_kill() -> tuple[int, bool]`: Close any remaining orphaned PaperTradeRecord rows best-effort during kill switch.
   - `async sync_kill_switch_db_audit() -> None`: Persist kill switch completion audit log and lockout SystemConfig flags.
+  - `async verify_kill_switch_residual_positions() -> None`: Verify broker has zero remaining agent positions after liquidation retries, failing closed on error.
+  - `async notify_kill_switch_complete() -> None`: Send final critical alert summarizing kill-switch close counts.
+  - `async disarm_sentinels_and_rearm_db_on_failure() -> dict[str, Any]`: Disarm local kill sentinels post-commit; fail closed by re-arming DB kill_switch on failure.
+  - `async cancel_pending_orders_before_flatten() -> None`: Quiesce orderbook before liquidation by canceling resting pending orders.
 
 #### `_emergency_paper_close.py` - *Pure paper-position closure accounting and UTC holding-hours helpers for EmergencyManager.*
 - **Path**: [`src/monika/application/execution/service/_emergency_paper_close.py`](src/monika/application/execution/service/_emergency_paper_close.py)
@@ -16186,7 +16197,7 @@
   - `async cancel_order(adapter: Any, client_order_id: str) -> bool`: Cancel an active order by numeric orderId/permId or client_order_id orderRef.
   - `async get_orders(adapter: Any, symbol: Optional[str]) -> list[dict[str, Any]]`: Return list of active pending orders.
   - `async get_positions(adapter: Any) -> list[dict[str, Any]]`: Return open positions with cross-process deterministic positive tickets.
-  - `async get_account_info(adapter: Any) -> dict[str, Any]`: Return finite float account metrics with fail-closed zero values when disconnected.
+  - `async get_account_info(adapter: Any) -> dict[str, Any]`: Raise BrokerQueryError when disconnected or account summary retrieval fails.
   - `async close_position(adapter: Any, ticket: int, lots: Optional[float]) -> dict[str, Any]`: Close an open position by submitting a reduce-only opposite market order.
 
 #### `audit_logger.py` - *Trade audit logging and position persistence engine.*

@@ -573,12 +573,13 @@ async def fetch_current_risk_state(session: Any | None = None, settings: dict | 
     except Exception:
         logging.getLogger("monika.suppressed").debug("suppressed")
 
+    from monika.core.config.trading_mode import resolve_trading_mode
+
+    mode_spec = resolve_trading_mode(settings)
     equity_available = live_equity is not None
-    if not equity_available and is_paper:
-        paper_bal = float(pt_cfg.get("initial_balance", 10000.0))
-        if math.isfinite(paper_bal) and paper_bal > 0:
-            live_equity = paper_bal
-            equity_available = True
+    if not equity_available and is_paper and not mode_spec.initial_balance_invalid:
+        live_equity = float(mode_spec.initial_balance)
+        equity_available = True
 
     if isinstance(risk_row, dict):
         row_date = risk_row.get("date")

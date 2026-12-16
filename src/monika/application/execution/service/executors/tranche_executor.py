@@ -91,23 +91,9 @@ class TrancheOrderComponent(_ExecutionServiceBase):
             }
 
         if account_equity is None and self.dry_run:
-            tr_pt = (
-                self.settings.get("trading", {}).get("paper_trading")
-                if isinstance(self.settings.get("trading"), dict)
-                else None
-            )
-            root_pt = self.settings.get("paper_trading")
-            raw_pt_bal = (
-                tr_pt.get("initial_balance")
-                if isinstance(tr_pt, dict) and tr_pt.get("initial_balance") is not None
-                else (root_pt.get("initial_balance") if isinstance(root_pt, dict) else None)
-            )
-            try:
-                candidate_pt = float(raw_pt_bal) if raw_pt_bal is not None else 0.0
-            except TypeError, ValueError:
-                candidate_pt = 0.0
-            if math.isfinite(candidate_pt) and candidate_pt > 0:
-                account_equity = candidate_pt
+            from monika.core.config.trading_mode import resolve_trading_mode
+
+            account_equity = float(resolve_trading_mode(self.settings).initial_balance)
 
         sizing = await self.sizer.calculate_with_session(
             session=session,

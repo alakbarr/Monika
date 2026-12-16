@@ -410,7 +410,9 @@ class SystemToolsComponent(_ToolExecutorBase):
             tx=self.session,
         )
 
-        mode = "live" if not self.settings.get("paper_trading", {}).get("enabled", True) else "paper"
+        from monika.core.config.trading_mode import resolve_trading_mode
+
+        mode = "live" if not resolve_trading_mode(self.settings).is_paper else "paper"
         trading_paused = risk.trading_paused if risk else False
 
         return {

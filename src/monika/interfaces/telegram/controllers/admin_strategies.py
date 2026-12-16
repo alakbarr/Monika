@@ -36,12 +36,11 @@ async def cmd_strategies(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYP
             if hasattr(bot, "settings") and isinstance(bot.settings, dict) and bot.settings
             else load_settings()
         )
+        from monika.core.config.trading_mode import resolve_trading_mode
+
         trading_cfg = settings.get("trading", {}) if isinstance(settings, dict) else {}
         risk_cfg = trading_cfg.get("risk", {}) if isinstance(trading_cfg, dict) else {}
-        pt_cfg = (trading_cfg.get("paper_trading") if isinstance(trading_cfg, dict) else None) or (
-            settings.get("paper_trading") if isinstance(settings, dict) else {}
-        )
-        is_paper = bool(pt_cfg.get("enabled", True)) if isinstance(pt_cfg, dict) else True
+        is_paper = resolve_trading_mode(settings).is_paper
         active_profile = html.escape(str(trading_cfg.get("strategy_profile") or "penta_multi_asset"))
         decision_mode = html.escape(str(trading_cfg.get("decision_mode") or "hybrid"))
         ai_engine = html.escape(str(trading_cfg.get("ai_engine") or "macro_regime_council"))
@@ -109,11 +108,10 @@ async def cmd_profile(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) 
             if hasattr(bot, "settings") and isinstance(bot.settings, dict) and bot.settings
             else load_settings()
         )
+        from monika.core.config.trading_mode import resolve_trading_mode
+
         trading_cfg = settings.get("trading", {}) if isinstance(settings, dict) else {}
-        pt_cfg = (trading_cfg.get("paper_trading") if isinstance(trading_cfg, dict) else None) or (
-            settings.get("paper_trading") if isinstance(settings, dict) else {}
-        )
-        is_paper = bool(pt_cfg.get("enabled", True)) if isinstance(pt_cfg, dict) else True
+        is_paper = resolve_trading_mode(settings).is_paper
         active_p = str(trading_cfg.get("strategy_profile") or "penta_multi_asset")
         active_dm = str(trading_cfg.get("decision_mode") or "hybrid")
 

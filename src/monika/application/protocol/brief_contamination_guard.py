@@ -33,7 +33,7 @@ class BriefContaminationGuard:
     }
 
     @staticmethod
-    async def get_sticky_currencies(
+    async def _query_sticky_currencies(
         session: Any,
         min_consecutive_cycles: int = 4,
         cycle_gap_seconds: int = 1800,
@@ -41,8 +41,8 @@ class BriefContaminationGuard:
         limit: int = 20,
         *,
         store: Optional[ProtocolStorePort] = None,
-    ) -> dict[str, str]:
-        """Detect currencies whose non-neutral directional bias persisted across consecutive cycles."""
+    ) -> tuple[dict[str, str], Optional[str]]:
+        """Return `(sticky_map, error_message)` failing closed with error_message on DB failure."""
         try:
             cutoff = clock.now() - timedelta(days=lookback_days)
             repo = resolve_port("protocol_store", ProtocolStorePort, store)
@@ -59,7 +59,7 @@ class BriefContaminationGuard:
                     break
 
             if len(distinct_cycle_briefs) < min_consecutive_cycles:
-                return {}
+                return {}, None
 
             parsed_biases: list[dict[str, Any]] = []
             for rb in distinct_cycle_briefs:
@@ -71,7 +71,7 @@ class BriefContaminationGuard:
                         parsed_biases.append(coerce_str_dict(b_data.get("currency_bias")))
 
             if len(parsed_biases) < min_consecutive_cycles:
-                return {}
+                return {}, None
 
             last_n_biases = parsed_biases[:min_consecutive_cycles]
             sticky_currencies: dict[str, str] = {}
@@ -83,10 +83,31 @@ class BriefContaminationGuard:
                 ):
                     sticky_currencies[cur] = str(cur_biases[0])
 
-            return sticky_currencies
+            return sticky_currencies, None
         except Exception as e:
             logger.warning("Error computing sticky currencies: %s", e)
-            return {}
+            return {}, str(e)
+
+    @staticmethod
+    async def get_sticky_currencies(
+        session: Any,
+        min_consecutive_cycles: int = 4,
+        cycle_gap_seconds: int = 1800,
+        lookback_days: int = 7,
+        limit: int = 20,
+        *,
+        store: Optional[ProtocolStorePort] = None,
+    ) -> dict[str, str]:
+        """Detect currencies whose non-neutral directional bias persisted across consecutive cycles."""
+        sticky_currencies, _ = await BriefContaminationGuard._query_sticky_currencies(
+            session,
+            min_consecutive_cycles=min_consecutive_cycles,
+            cycle_gap_seconds=cycle_gap_seconds,
+            lookback_days=lookback_days,
+            limit=limit,
+            store=store,
+        )
+        return sticky_currencies
 
     @staticmethod
     async def validate_brief_integrity(
@@ -296,6 +317,13 @@ class BriefContaminationGuard:
             logger.warning("BriefContaminationGuard: VIX check failed (fail-closed penalty): %s", e)
             issues.append(f"VIX check unavailable: {e}")
             risk_score += 0.25
+
+        # Check 5: Sticky-currency DB availability (fail-closed penalty when history query fails)
+        _, sticky_err = await BriefContaminationGuard._query_sticky_currencies(session, store=repo)
+        if sticky_err is not None:
+            logger.warning("BriefContaminationGuard: Sticky-currency check failed (fail-closed): %s", sticky_err)
+            issues.append(f"Sticky-currency check unavailable: {sticky_err}")
+            risk_score += 0.50
 
         if confidence < 0.40:
             issues.append(

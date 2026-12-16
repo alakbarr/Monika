@@ -46,9 +46,10 @@ async def get_risk(
     max_risk_pct = float(trading_risk.get("risk_percent_per_trade", 1.0))
     max_daily_dd = float(trading_risk.get("max_daily_drawdown_percent", 4.0))
     max_positions = int(trading_risk.get("max_concurrent_positions", 5))
+    from monika.core.config.trading_mode import resolve_trading_mode
+
     trading_cfg = cfg.get("trading", {})
-    pt_cfg = trading_cfg.get("paper_trading") or cfg.get("paper_trading") or {}
-    is_paper = bool(pt_cfg.get("enabled", True)) if isinstance(pt_cfg, dict) else True
+    is_paper = resolve_trading_mode(cfg).is_paper
     strategy_profile = str(trading_cfg.get("strategy_profile") or "ai_only")
     now_utc = datetime.now(timezone.utc)
     is_weekend = now_utc.weekday() >= 5

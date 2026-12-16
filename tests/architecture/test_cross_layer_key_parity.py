@@ -106,11 +106,17 @@ def test_mt5_and_paper_trading_readers_honor_canonical_resolvers() -> None:
                     f"{rel}:{idx} reads root 'mt5' without trading.mt5/resolve_mt5_config: {stripped}"
                 )
             if '.get("paper_trading"' in stripped or ".get('paper_trading'" in stripped:
-                if rel.endswith("mode_resolver.py"):
+                # Allowed only in SSOT resolvers, startup_checks shape validator, config_management_service sync writer, and api_route_policy body firewall
+                allowed_paper_readers = {
+                    "domain/risk/mode_resolver.py",
+                    "core/security/api_route_policy.py",
+                    "application/services/config_management_service.py",
+                    "application/agent/startup_checks.py",
+                }
+                if rel in allowed_paper_readers:
                     continue
-                window = "\n".join(lines[max(0, idx - 4) : min(len(lines), idx + 3)])
-                assert "trading" in window or "get_paper_trading_config" in window, (
-                    f"{rel}:{idx} reads root 'paper_trading' without trading.paper_trading: {stripped}"
+                raise AssertionError(
+                    f"{rel}:{idx} reads raw 'paper_trading' directly instead of resolve_trading_mode/get_paper_trading_config: {stripped}"
                 )
 
 

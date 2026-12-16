@@ -430,7 +430,9 @@ class TradingService:
 
                 resolved_equity: float | None = None
                 if is_paper:
-                    pt_cfg = (getattr(rg, "settings", None) or {}).get("paper_trading", {}) or {}
+                    from monika.core.config.settings import get_paper_trading_config
+
+                    pt_cfg = get_paper_trading_config(getattr(rg, "settings", None))
                     raw_bal = pt_cfg.get("initial_balance")
                     if raw_bal is not None:
                         try:

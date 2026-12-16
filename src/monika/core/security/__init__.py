@@ -18,6 +18,11 @@ from monika.core.security.env_sanitizer import (
     get_sanitized_environment,
     sanitize_environment,
 )
+from monika.core.security.kill_switch import (
+    DisarmResult,
+    KillSwitchCoordinator,
+    KillSwitchSnapshot,
+)
 from monika.core.security.credential_vault import (
     CredentialVault,
     SensitiveMaskingFilter,
@@ -59,6 +64,9 @@ from monika.core.security.terminal_guard import (
 )
 
 __all__ = [
+    "DisarmResult",
+    "KillSwitchCoordinator",
+    "KillSwitchSnapshot",
     "CredentialVault",
     "SensitiveMaskingFilter",
     "get_secret",

@@ -60,13 +60,10 @@ async def compute_unified_confluence_threshold(
 
     # 4. Consecutive SL: check if the last 3 closed trades strictly hit stop-loss (scoped to paper/live & slot)
     try:
+        from monika.core.config.trading_mode import resolve_trading_mode
         from monika.core.risk.quant_scorecard import AI_DISCRETIONARY_SLOT, resolve_effective_strategy_slot
 
-        eff_is_paper = (
-            is_paper
-            if is_paper is not None
-            else bool((settings or {}).get("trading", {}).get("paper_trading", {}).get("enabled", True))
-        )
+        eff_is_paper = is_paper if is_paper is not None else resolve_trading_mode(settings).is_paper
         slot = resolve_effective_strategy_slot(source_strategy_id, None) if source_strategy_id else None
         port = get_analysis_data_port(session)
 

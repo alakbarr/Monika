@@ -138,14 +138,9 @@ class AnalysisSubmissionComponent(_ExecutionServiceBase):
         tp_price = ctx.tp_price
         account_equity = ctx.account_equity
         is_post_release = ctx.is_post_release
-        pt_cfg = self.settings.get("trading", {}).get("paper_trading") if isinstance(self.settings, dict) else None
-        if not isinstance(pt_cfg, dict) and isinstance(self.settings, dict):
-            pt_cfg = self.settings.get("paper_trading")
-        is_paper_mode = bool(getattr(self, "dry_run", False)) or (
-            bool(pt_cfg.get("enabled", True))
-            if isinstance(pt_cfg, dict)
-            else bool(pt_cfg if pt_cfg is not None else True)
-        )
+        from monika.core.config.trading_mode import resolve_trading_mode
+
+        is_paper_mode = resolve_trading_mode(self.settings, dry_run=bool(getattr(self, "dry_run", False))).is_paper
         ana_strat_id = getattr(analysis, "source_strategy_id", None)
         ana_decision_src = getattr(analysis, "decision_source", None)
         t_override_json = getattr(analysis, "_trailing_override_json", None)

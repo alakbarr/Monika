@@ -371,8 +371,9 @@ async def handle_get_spread_snapshot(args: dict, **ctx) -> dict:
             "XBRUSD": 3.0,
         }.get(clean_sym, 2.0)
 
-        current_spread_pips = typical_spread_pips
-        status = "normal"
+        current_spread_pips: float | None = None
+        raw_spread_price: float | None = None
+        status = "unavailable"
         last_price = latest_bar.close if latest_bar else None
         last_updated = (
             latest_bar.timestamp.isoformat()
@@ -397,7 +398,8 @@ async def handle_get_spread_snapshot(args: dict, **ctx) -> dict:
                         last_updated = clock.now().isoformat()
                     else:
                         diff = ask - bid
-                        eff_pip = 0.10 if clean_sym == "XAUUSD" else (1.0 if clean_sym == "BTCUSD" else pip_size)
+                        raw_spread_price = round(diff, 6)
+                        eff_pip = getattr(spec, "spread_pip_unit", None) or pip_size
                         if eff_pip > 0:
                             current_spread_pips = round(diff / eff_pip, 1)
                         else:
@@ -408,11 +410,14 @@ async def handle_get_spread_snapshot(args: dict, **ctx) -> dict:
                             status = "extreme"
                         elif current_spread_pips > typical_spread_pips * 2.0:
                             status = "elevated"
+                        else:
+                            status = "normal"
             except Exception as tick_err:
                 logger.debug(f"[{clean_sym}] Failed to fetch live tick spread: {tick_err}")
 
         spreads[clean_sym] = {
             "current_spread_pips": current_spread_pips,
+            "raw_spread_price": raw_spread_price,
             "typical_spread_pips": typical_spread_pips,
             "spread_status": status,
             "pip_size": pip_size,
@@ -554,7 +559,7 @@ async def handle_get_market_quote(args: dict, **ctx) -> dict:
         if bid is not None and ask is not None:
             price = round((bid + ask) / 2, 5)
             spread = round(ask - bid, 5)
-            eff_pip = 0.10 if matched_sym == "XAUUSD" else (1.0 if matched_sym == "BTCUSD" else pip_size)
+            eff_pip = getattr(spec, "spread_pip_unit", None) or pip_size
             spread_pips = round(spread / eff_pip, 1) if eff_pip > 0 else round(spread, 1)
         elif last is not None:
             price = last
@@ -572,6 +577,7 @@ async def handle_get_market_quote(args: dict, **ctx) -> dict:
             "ask": ask if ask is not None else price,
             "last_price": last if last is not None else price,
             "spread": spread,
+            "raw_spread_price": spread,
             "spread_pips": spread_pips,
             "pip_size": pip_size,
             "timestamp": ts_str,

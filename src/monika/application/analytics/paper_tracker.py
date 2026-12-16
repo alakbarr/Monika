@@ -213,11 +213,10 @@ class PaperTracker:
             closed: list[dict] = []
             open_trades = await self._get_store().list_open_paper_trades(tx=session)
 
+            from monika.core.config.trading_mode import resolve_trading_mode
+
             now = clock.now()
-            pt_cfg = self.settings.get("trading", {}).get("paper_trading") or self.settings.get("paper_trading", {})
-            MAX_TRADE_AGE_HOURS = float(
-                (pt_cfg.get("max_paper_trade_holding_hours", 24) if isinstance(pt_cfg, dict) else 24)
-            )
+            MAX_TRADE_AGE_HOURS = resolve_trading_mode(self.settings).max_paper_trade_holding_hours
 
             any_sl_modified = False
             for trade in open_trades:

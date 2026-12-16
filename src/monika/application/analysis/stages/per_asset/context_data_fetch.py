@@ -320,10 +320,10 @@ async def _context_data_fetch__get_performance_context(
             if consecutive_losses >= 3:
                 scale_pct = 50
                 try:
+                    from monika.core.config.trading_mode import resolve_trading_mode
+
                     cfg_scale = (
-                        tracker.settings.get("trading", {})
-                        .get("paper_trading", {})
-                        .get("streak_risk_scale_factor", 0.5)
+                        resolve_trading_mode(tracker.settings).streak_risk_scale_factor
                         if hasattr(tracker, "settings") and tracker.settings
                         else 0.5
                     )

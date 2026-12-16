@@ -31,6 +31,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from monika.core.config.settings import is_placeholder_secret, load_settings
+from monika.core.exceptions import BrokerConnectionError
 from monika.core.paths import atomic_write_text
 from monika.domain.execution.broker_plugin import OrderRequest
 from monika.infrastructure.brokers.broker_adapter import BrokerAdapter, MT5LiveAdapter
@@ -328,6 +329,8 @@ def create_gateway_app(
                 return await coro
         except TimeoutError as exc:
             raise HTTPException(status_code=504, detail="Broker operation timed out") from exc
+        except BrokerConnectionError as exc:
+            raise HTTPException(status_code=503, detail=str(exc) or "Broker unavailable") from exc
 
     app = FastAPI(
         title="Monika Split MT5 Execution Gateway", version="1.0.0", docs_url=None, redoc_url=None, openapi_url=None

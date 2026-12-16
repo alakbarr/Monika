@@ -71,21 +71,19 @@ def get_security_config(settings: Mapping[str, Any] | None) -> dict[str, Any]:
 
 
 def is_explicit_paper_mode(settings: Mapping[str, Any] | None) -> bool:
-    """Return True only when settings explicitly specify paper_trading enabled state."""
+    """Return True when settings explicitly enable paper_trading (failing closed on conflict)."""
     if not isinstance(settings, Mapping):
         return False
     tr_cfg = settings.get("trading")
     tr_pt = tr_cfg.get("paper_trading") if isinstance(tr_cfg, Mapping) else None
-    if isinstance(tr_pt, bool):
-        return tr_pt
-    if isinstance(tr_pt, Mapping) and "enabled" in tr_pt and tr_pt.get("enabled") is not None:
-        return bool(tr_pt.get("enabled"))
     root_pt = settings.get("paper_trading")
-    if isinstance(root_pt, bool):
-        return root_pt
-    if isinstance(root_pt, Mapping) and "enabled" in root_pt and root_pt.get("enabled") is not None:
-        return bool(root_pt.get("enabled"))
-    return False
+    explicit_flags: list[bool] = []
+    for node in (tr_pt, root_pt):
+        if isinstance(node, bool):
+            explicit_flags.append(node)
+        elif isinstance(node, Mapping) and "enabled" in node and node.get("enabled") is not None:
+            explicit_flags.append(bool(node.get("enabled")))
+    return True in explicit_flags
 
 
 def is_live_broker_account_payload(account_info: object) -> bool:

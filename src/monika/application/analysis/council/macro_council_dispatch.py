@@ -84,10 +84,9 @@ async def dispatch_macro_council_cycle(
     settings = scheduler.settings or {}
     model_gateway = resolve_port("model_provider_port", ModelProviderGatewayPort)
     strategy_store = resolve_port("scheduler_risk_store", SchedulerRiskStorePort)
-    is_paper = bool(
-        getattr(scheduler, "dry_run", False)
-        or settings.get("trading", {}).get("paper_trading", {}).get("enabled", True)
-    )
+    from monika.core.config.trading_mode import resolve_trading_mode
+
+    is_paper = resolve_trading_mode(settings, dry_run=bool(getattr(scheduler, "dry_run", False))).is_paper
     auto_exec = bool(settings.get("trading", {}).get("auto_execute", False))
     exec_svc = getattr(scheduler, "_execution_service", None)
 

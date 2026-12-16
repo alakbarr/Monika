@@ -487,11 +487,10 @@ async def handle_cancel_stale_pending_orders(args: dict, **kwargs) -> dict:
 
     try:
         from monika.core.config.settings import load_settings
+        from monika.core.config.trading_mode import resolve_trading_mode
 
         settings = load_settings() or {}
-        is_paper = bool(settings.get("trading", {}).get("paper_trading", {}).get("enabled", True))
-        if "paper_trading" in settings:
-            is_paper = bool(settings.get("paper_trading", {}).get("enabled", is_paper))
+        is_paper = resolve_trading_mode(settings).is_paper
 
         if is_paper:
             # Paper mode: update pending orders in database
@@ -572,11 +571,10 @@ async def handle_close_positions_batch(
 
     try:
         from monika.core.config.settings import load_settings
+        from monika.core.config.trading_mode import resolve_trading_mode
 
         settings = load_settings() or {}
-        is_paper = bool(settings.get("trading", {}).get("paper_trading", {}).get("enabled", True))
-        if "paper_trading" in settings:
-            is_paper = bool(settings.get("paper_trading", {}).get("enabled", is_paper))
+        is_paper = resolve_trading_mode(settings).is_paper
 
         if is_paper:
             # Paper trading simulation: close open paper positions in database

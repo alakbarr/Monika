@@ -10,6 +10,7 @@ import logging
 from typing import Any, Callable, Iterator
 
 import monika.core.primitives.clock as clock
+from monika.core.security.kill_switch import KillSwitchCoordinator
 from monika.domain.risk.position_sizing import get_instrument_spec
 
 _KILL_SWITCH_DB_LOCKED_HINT: contextvars.ContextVar[bool] = contextvars.ContextVar(
@@ -89,7 +90,9 @@ async def cleanup_orphaned_paper_trades_on_kill(
                             spec = get_instrument_spec(paper_rec.symbol)
                             c_size = spec.contract_size if spec else 100_000
                             pnl_usd = move * vol * c_size
-                            eff_eq = float(settings.get("paper_trading", {}).get("initial_balance", 10000.0))
+                            from monika.core.config.trading_mode import resolve_trading_mode
+
+                            eff_eq = float(resolve_trading_mode(settings).initial_balance)
                             pnl_pct = (pnl_usd / eff_eq) * 100.0 if eff_eq > 0 else 0.0
                     else:
                         pnl_pct = 0.0
@@ -158,3 +161,132 @@ async def sync_kill_switch_db_audit(
         if not is_db_lock_or_timeout(audit_err):
             raise
         logger.error("Kill switch final DB audit skipped due to write lock/timeout: %s", audit_err)
+
+
+async def verify_kill_switch_residual_positions(
+    *,
+    adapter: Any,
+    mt5_client: Any,
+    settings: Any,
+    result: dict[str, Any],
+    max_retries: int,
+    notifier_cls: Callable[[], Any],
+    resolve_magic_fn: Callable[[Any], Any],
+    logger: logging.Logger,
+) -> None:
+    """Verify broker has zero remaining agent positions after liquidation retries, failing closed on error."""
+    if not (result.get("total", 0) > 0 or result.get("failed", 0) > 0):
+        return
+    try:
+        if adapter and hasattr(adapter, "get_open_positions"):
+            remaining_positions = await adapter.get_open_positions()
+        elif mt5_client is not None and hasattr(mt5_client, "get_open_positions"):
+            remaining_positions = await mt5_client.get_open_positions()
+        else:
+            remaining_positions = []
+    except Exception as verify_err:
+        logger.critical(f"Kill switch liquidation verification failed (broker query error): {verify_err}")
+        result["liquidation_verified"] = False
+        result["verification_error"] = str(verify_err)
+        try:
+            await notifier_cls().send_critical(
+                f"[DARURAT] KILL SWITCH VERIFICATION FAILED\n"
+                f"Broker query gagal saat verifikasi posisi terbuka: {verify_err}\n"
+                f"Harap periksa terminal MT5 secara manual!"
+            )
+        except Exception as notif_err:
+            logger.error(f"Failed to send kill switch verification alert: {notif_err}")
+        return
+
+    configured_magic = int(resolve_magic_fn(settings) or 20250101)
+    agent_positions = [p for p in remaining_positions if p.get("magic") == configured_magic]
+    if agent_positions:
+        result["liquidation_verified"] = False
+        logger.critical(f"Kill switch: {len(agent_positions)} positions STILL OPEN after {max_retries} retries!")
+        try:
+            await notifier_cls().send_critical(
+                f"[DARURAT] KILL SWITCH INCOMPLETE\n"
+                f"{len(agent_positions)} posisi masih terbuka!\n"
+                f"Tutup manual segera: {[p['ticket'] for p in agent_positions]}"
+            )
+        except Exception as notif_err:
+            logger.error(f"Failed to send kill switch incomplete alert: {notif_err}")
+    else:
+        result["liquidation_verified"] = True
+
+
+async def notify_kill_switch_complete(
+    *,
+    notifier_cls: Callable[[], Any],
+    total_closed: int,
+    total_cnt: int,
+    live_closed_count: int,
+    paper_closed_count: int,
+    reason: str,
+    logger: logging.Logger,
+) -> None:
+    """Send final critical alert summarizing kill-switch close counts."""
+    try:
+        notifier = notifier_cls()
+        await notifier.send_critical(
+            f"[STOP] <b>KILL SWITCH COMPLETE</b>\n"
+            f"Closed: {total_closed}/{total_cnt} (live={live_closed_count}, paper={paper_closed_count})\n"
+            f"Reason: {reason}"
+        )
+    except Exception as exc:
+        logger.error(f"Failed to notify kill switch completion: {exc}")
+
+
+async def disarm_sentinels_and_rearm_db_on_failure(
+    *,
+    session: object | None,
+    order_store: Any,
+    requested_by: str,
+    get_session_fn: Callable[[], Any],
+    safe_commit_fn: Callable[..., Any],
+    logger: logging.Logger,
+) -> dict[str, Any]:
+    """Disarm local kill sentinels post-commit; fail closed by re-arming DB kill_switch on failure."""
+    disarm_res = KillSwitchCoordinator.disarm_local_sentinels()
+    if not disarm_res.success:
+        err_msg = disarm_res.error or "Failed removing local kill-switch sentinel(s)"
+        logger.critical(f"[ExecutionService] Local kill sentinel disarm failed after DB resume: {err_msg}")
+        try:
+            if session is not None:
+                await order_store.upsert_config_value("kill_switch", "true", tx=session)
+                await safe_commit_fn(session, label="rearm_kill_switch_on_disarm_failure")
+            else:
+                async with get_session_fn() as rearm_sess:
+                    await order_store.upsert_config_value("kill_switch", "true", tx=rearm_sess)
+                    await safe_commit_fn(rearm_sess, label="rearm_kill_switch_on_disarm_failure")
+        except Exception as rearm_err:
+            logger.error(f"[ExecutionService] Could not re-arm DB kill_switch after disarm failure: {rearm_err}")
+        return {"success": False, "message": f"Cannot resume trading: {err_msg}"}
+
+    logger.info(f"[ExecutionService] Trading successfully resumed by {requested_by}.")
+    return {"success": True, "message": f"Trading resumed by {requested_by}."}
+
+
+async def cancel_pending_orders_before_flatten(
+    *,
+    adapter: Any,
+    mt5_client: Any,
+    logger: logging.Logger,
+) -> None:
+    """Quiesce orderbook before liquidation by canceling resting pending orders."""
+    logger.info("Executing Cancel-Before-Flatten: canceling all resting pending orders...")
+    if adapter and hasattr(adapter, "get_orders") and hasattr(adapter, "cancel_order"):
+        try:
+            pending = await adapter.get_orders()
+            for p_ord in pending or []:
+                cid = p_ord.get("client_order_id") or p_ord.get("ticket")
+                if cid is not None:
+                    await adapter.cancel_order(str(cid))
+        except Exception as ace:
+            logger.error(f"Error canceling pending orders via broker_adapter during kill switch: {ace}")
+    if mt5_client is not None and hasattr(mt5_client, "cancel_all_pending_orders"):
+        try:
+            cancel_res = await mt5_client.cancel_all_pending_orders()
+            logger.info(f"Cancel-Before-Flatten result: {cancel_res}")
+        except Exception as ce:
+            logger.error(f"Error canceling pending orders during kill switch: {ce}")

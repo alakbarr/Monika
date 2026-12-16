@@ -47,13 +47,9 @@ class _RiskStateComponent(_RiskRepositoryBase):
         is_paper: bool,
     ) -> Tuple[float, float]:
         if is_paper:
-            trading_cfg = self.settings.get("trading", {}) if isinstance(self.settings, dict) else {}
-            paper_cfg = (
-                trading_cfg.get("paper_trading", {})
-                or (self.settings.get("paper_trading", {}) if isinstance(self.settings, dict) else {})
-                or {}
-            )
-            paper_initial = float(paper_cfg.get("initial_balance", 10000.0))
+            from monika.core.config.trading_mode import resolve_trading_mode
+
+            paper_initial = float(resolve_trading_mode(getattr(self, "settings", None)).initial_balance)
             stmt = select(func.sum(PaperTradeRecord.pnl_pct)).where(PaperTradeRecord.status == "closed")
             res = await session.execute(stmt)
             total_pnl_pct = float(res.scalar() or 0.0)

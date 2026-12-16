@@ -41,16 +41,10 @@ async def _fetch_quote_best_effort(broker_adapter: Any, sym: str) -> Optional[di
 
 async def _resolve_account_equity(is_paper: bool, risk_gate: Any, broker_adapter: Any) -> Optional[float]:
     if is_paper:
-        pt_cfg = (getattr(risk_gate, "settings", None) or {}).get("paper_trading", {}) or {}
-        raw_bal = pt_cfg.get("initial_balance")
-        if raw_bal is not None:
-            try:
-                bal_f = float(raw_bal)
-                if bal_f > 0.0:
-                    return bal_f
-            except TypeError, ValueError:
-                return None
-        return None
+        from monika.core.config.trading_mode import resolve_trading_mode
+
+        explicit_bal = resolve_trading_mode(getattr(risk_gate, "settings", None)).explicit_initial_balance
+        return float(explicit_bal) if explicit_bal is not None else None
     if broker_adapter is not None and hasattr(broker_adapter, "get_account_info"):
         try:
             async with asyncio.timeout(5.0):

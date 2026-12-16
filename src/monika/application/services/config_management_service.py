@@ -104,25 +104,9 @@ class PaperGraduationStatus:
 
 def is_paper_mode_enabled(settings: Optional[Dict[str, Any]]) -> bool:
     """Resolve canonical paper_trading.enabled state (fail-closed -> True)."""
-    if not isinstance(settings, dict):
-        return True
+    from monika.core.config.trading_mode import resolve_trading_mode
 
-    def _extract(section: Any) -> Optional[bool]:
-        if isinstance(section, bool):
-            return section
-        if isinstance(section, dict) and "enabled" in section and section["enabled"] is not None:
-            return bool(section["enabled"])
-        return None
-
-    top_val = _extract(settings.get("paper_trading"))
-    trading_sec = settings.get("trading")
-    nested_val = _extract(trading_sec.get("paper_trading")) if isinstance(trading_sec, dict) else None
-
-    if top_val is True or nested_val is True:
-        return True
-    if top_val is False or nested_val is False:
-        return False
-    return True
+    return resolve_trading_mode(settings).is_paper
 
 
 def _extract_requested_paper_enabled(settings_dict: Dict[str, Any]) -> Optional[bool]:
