@@ -1033,8 +1033,16 @@ class TestWorktreeFullCoverage:
             (repo / "tracked.py").write_text("x = 1\n", encoding="utf-8")
             real_run = subprocess.run
 
+            def _git_subcmd(cmd: list[str]) -> list[str]:
+                if not cmd or cmd[0] != "git":
+                    return cmd
+                idx = 1
+                while idx + 1 < len(cmd) and cmd[idx] == "-c":
+                    idx += 2
+                return cmd[idx:]
+
             def fail_real_apply(cmd: list[str], *args: Any, **kwargs: Any) -> Any:
-                if cmd == ["git", "apply", "-"]:
+                if _git_subcmd(cmd) == ["apply", "-"]:
                     return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="apply failed")
                 return real_run(cmd, *args, **kwargs)
 
@@ -1053,7 +1061,7 @@ class TestWorktreeFullCoverage:
             real_run = subprocess.run
 
             def fail_git_apply_only(cmd: list[str], *args: Any, **kwargs: Any) -> Any:
-                if cmd == ["git", "apply", "-"]:
+                if _git_subcmd(cmd) == ["apply", "-"]:
                     return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="apply failed")
                 return real_run(cmd, *args, **kwargs)
 
@@ -1069,7 +1077,7 @@ class TestWorktreeFullCoverage:
         real_run_wt = subprocess.run
 
         def raise_on_add(cmd: list[str], *args: Any, **kwargs: Any) -> Any:
-            if cmd[:3] == ["git", "worktree", "add"]:
+            if _git_subcmd(cmd)[:2] == ["worktree", "add"]:
                 raise OSError("worktree add err")
             return real_run_wt(cmd, *args, **kwargs)
 
@@ -1096,7 +1104,7 @@ class TestWorktreeFullCoverage:
         real_run = subprocess.run
 
         def raise_on_diff(cmd: list[str], *args: Any, **kwargs: Any) -> Any:
-            if cmd[:2] == ["git", "diff"]:
+            if _git_subcmd(cmd)[:1] == ["diff"]:
                 raise OSError("diff err")
             return real_run(cmd, *args, **kwargs)
 
@@ -1108,7 +1116,7 @@ class TestWorktreeFullCoverage:
         (wt_err.worktree_dir / "tracked.py").write_text("x = 9\n", encoding="utf-8")
 
         def empty_diff_proc(cmd: list[str], *args: Any, **kwargs: Any) -> Any:
-            if cmd == ["git", "diff", "HEAD", "--no-color"]:
+            if _git_subcmd(cmd) == ["diff", "HEAD", "--no-color"]:
                 return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="err")
             return real_run(cmd, *args, **kwargs)
 
@@ -1120,7 +1128,7 @@ class TestWorktreeFullCoverage:
         import shutil
 
         def raise_on_remove(cmd: list[str], *args: Any, **kwargs: Any) -> Any:
-            if cmd[:2] == ["git", "worktree"]:
+            if _git_subcmd(cmd)[:1] == ["worktree"]:
                 raise OSError("remove err")
             return real_run(cmd, *args, **kwargs)
 
