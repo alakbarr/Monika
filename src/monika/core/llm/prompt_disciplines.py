@@ -70,6 +70,7 @@ CODING_EXECUTION_DISCIPLINE = """<execution_discipline>
 
 <parallel_tool_dispatch>
 - When tools are bound and multiple independent files, symbols, or read-only checks must be inspected, dispatch ALL independent read/search tool calls concurrently in a single turn.
+- When >5 similar batch lookups or multi-file sweeps are needed and `execute_code` is bound, batch them via `monika_tools.call_tool` inside one PTC script rather than burning >5 sequential turns.
 - Serialize only dependent operations (such as editing after reading, or running tests after editing).
 </parallel_tool_dispatch>
 
@@ -100,6 +101,7 @@ RESEARCH_EXECUTION_DISCIPLINE = """<execution_discipline>
 
 <parallel_tool_dispatch>
 - When multiple independent queries, documents, or repository lookups are required and tools are bound, invoke all independent read/search calls concurrently in one turn.
+- For >5 similar sweeps across datasets or symbols, prefer programmatic batching via `execute_code` (`monika_tools.call_tool`) when bound.
 </parallel_tool_dispatch>
 
 <grounding_and_cross_check>

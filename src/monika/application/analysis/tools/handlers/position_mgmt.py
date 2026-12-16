@@ -227,7 +227,24 @@ class GetAccountInfoHandler(ToolHandler):
         return await handle_get_account_info(session=session, settings=settings, **kwargs)
 
 
-@register_tool("propose_action", aliases=["submit_action_proposal"], category="EXECUTION", parallel_safe=False)
+@register_tool(
+    "propose_action",
+    aliases=["submit_action_proposal"],
+    category="EXECUTION",
+    parallel_safe=False,
+    input_examples=[
+        {
+            "action_type": "modify_sl_tp",
+            "params": {"ticket": 123456, "sl": 1.082, "tp": 1.092},
+            "reason": "Move stop loss to breakeven after +1.0R impulse",
+        },
+        {
+            "action_type": "partial_close_and_breakeven",
+            "params": {"ticket": 123456, "volume": 0.05, "reason": "Lock 50% at H4 liquidity"},
+            "reason": "Reduce risk ahead of CPI release",
+        },
+    ],
+)
 class ProposeActionHandler(ToolHandler):
     name = "propose_action"
     category = "EXECUTION"
@@ -238,7 +255,28 @@ class ProposeActionHandler(ToolHandler):
 
 
 @register_tool(
-    "calculate_position_size", aliases=["calculate_size", "position_size"], category="EXECUTION", parallel_safe=True
+    "calculate_position_size",
+    aliases=["calculate_size", "position_size"],
+    category="EXECUTION",
+    parallel_safe=True,
+    input_examples=[
+        {
+            "symbol": "EURUSD",
+            "entry_price": 1.085,
+            "stop_loss": 1.081,
+            "take_profit": 1.093,
+            "direction": "buy",
+            "risk_pct": 1.0,
+        },
+        {
+            "symbol": "XAUUSD",
+            "entry_price": 2650.0,
+            "stop_loss": 2670.0,
+            "take_profit": 2610.0,
+            "direction": "sell",
+            "risk_pct": 0.5,
+        },
+    ],
 )
 class CalculatePositionSizeHandler(ToolHandler):
     name = "calculate_position_size"

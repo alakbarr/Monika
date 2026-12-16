@@ -60,6 +60,11 @@ class BrowserSessionCloseInput(BaseModel):
     name="browser_session_navigate",
     category="BROWSER",
     input_model=BrowserSessionNavigateInput,
+    defer_loading=True,
+    input_examples=[
+        {"session_id": "qa_docs_1", "url": "https://example.com/docs"},
+        {"session_id": "local_qa", "url": "http://127.0.0.1:5173/dashboard"},
+    ],
 )
 async def handle_browser_session_navigate(
     params: BrowserSessionNavigateInput,

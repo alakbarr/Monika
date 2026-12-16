@@ -103,6 +103,18 @@ class ExecuteCodeInput(BaseModel):
     name="execute_code",
     category="COMPUTATION",
     input_model=ExecuteCodeInput,
+    input_examples=[
+        {
+            "code": (
+                "import monika_tools\n"
+                "quotes = [monika_tools.call_tool('get_market_quote', symbol=s) for s in ('EURUSD', 'XAUUSD')]\n"
+                "print(len(quotes), quotes)"
+            ),
+            "timeout": 60.0,
+            "session_id": "batch_scan",
+        },
+        {"code": "import math; print(round(math.sqrt(252), 4))", "reset": False, "timeout": 30.0},
+    ],
 )
 async def handle_execute_code(
     params: ExecuteCodeInput,

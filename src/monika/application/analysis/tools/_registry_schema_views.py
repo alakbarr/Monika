@@ -269,6 +269,8 @@ def register_decorator(
     timeout_seconds: float = 30.0,
     parallel_safe: Optional[bool] = None,
     capability: Optional[ToolCapability] = None,
+    input_examples: Optional[List[Dict[str, Any]]] = None,
+    defer_loading: bool = False,
 ) -> Callable:
     """Decorator to register a tool handler function with a Pydantic model."""
     import monika.application.analysis.tools.unified_registry as _ur
@@ -288,6 +290,8 @@ def register_decorator(
             timeout_seconds=timeout_seconds,
             parallel_safe=parallel_safe,
             capability=capability,
+            input_examples=input_examples,
+            defer_loading=defer_loading,
         )
         with registry._lock:
             registry._tools[name] = entry
@@ -314,6 +318,8 @@ def register_tool_entry(
     timeout_seconds: float = 30.0,
     parallel_safe: Optional[bool] = None,
     capability: Optional[ToolCapability] = None,
+    input_examples: Optional[List[Dict[str, Any]]] = None,
+    defer_loading: Optional[bool] = None,
 ) -> ToolEntry:
     """Imperative method to register a tool handler function or MCP bridge."""
     import monika.application.analysis.tools.unified_registry as _ur
@@ -329,24 +335,38 @@ def register_tool_entry(
         if input_model is None and enriched_schema:
             parameters_schema = enriched_schema
 
-    entry = _ur.ToolEntry(
-        name=name,
-        category=category,
-        description=description,
-        handler=handler,
-        input_model=input_model,
-        parameters_schema=parameters_schema,
-        check_fn=check_fn,
-        is_async=is_async,
-        aliases=aliases,
-        timeout_seconds=timeout_seconds,
-        parallel_safe=parallel_safe,
-        capability=capability,
-    )
     with registry._lock:
+        existing = registry._tools.get(name)
+        eff_examples = (
+            input_examples
+            if input_examples is not None
+            else (existing.input_examples if existing is not None else None)
+        )
+        eff_defer = (
+            bool(defer_loading)
+            if defer_loading is not None
+            else (existing.defer_loading if existing is not None else False)
+        )
+        eff_aliases = aliases if aliases is not None else (list(existing.aliases) if existing is not None else None)
+        entry = _ur.ToolEntry(
+            name=name,
+            category=category,
+            description=description,
+            handler=handler,
+            input_model=input_model,
+            parameters_schema=parameters_schema,
+            check_fn=check_fn,
+            is_async=is_async,
+            aliases=eff_aliases,
+            timeout_seconds=timeout_seconds,
+            parallel_safe=parallel_safe,
+            capability=capability,
+            input_examples=eff_examples,
+            defer_loading=eff_defer,
+        )
         registry._tools[name] = entry
-        if aliases:
-            for alias in aliases:
+        if eff_aliases:
+            for alias in eff_aliases:
                 registry._aliases[alias] = name
         registry._invalidate_schema_cache()
     return entry
@@ -407,6 +427,117 @@ def get_unbound_schema_tools_impl(registry: UnifiedToolRegistry) -> List[str]:
     return sorted(unbound)
 
 
+def _build_entry_from_default_tool_obj(
+    registry: UnifiedToolRegistry,
+    canonical: str,
+    def_tool: Any,
+    *,
+    extra_aliases: Optional[List[str]] = None,
+    input_examples: Optional[List[Dict[str, Any]]] = None,
+    defer_loading: Optional[bool] = None,
+) -> ToolEntry:
+    """Convert a default_tool_registry handler/ToolDefinition object into a bound ToolEntry."""
+    import monika.application.analysis.tools.unified_registry as _ur
+
+    desc = getattr(def_tool, "description", "") or (getattr(def_tool, "__doc__", "") or "").strip()
+    raw_handler = getattr(def_tool, "handler", def_tool)
+    if inspect.isclass(raw_handler):
+        try:
+            raw_handler = raw_handler()
+        except Exception:
+            logging.getLogger("monika.suppressed").debug("suppressed")
+    exec_attr = getattr(raw_handler, "execute", None)
+    is_async_handler = True
+    if callable(exec_attr):
+        handler: Callable[..., Any] = exec_attr
+        is_async_handler = inspect.iscoroutinefunction(handler)
+    elif callable(raw_handler):
+        handler = raw_handler
+        is_async_handler = inspect.iscoroutinefunction(handler)
+    else:
+        handler = registry._make_fail_closed_or_executor_handler(
+            canonical,
+            reason="missing callable handler on default_tool_registry entry",
+        )
+    params_schema = getattr(def_tool, "parameters", {}) or {}
+    desc, params_schema = _enrich_description_and_schema(canonical, desc, params_schema, raw_handler)
+    cat = getattr(def_tool, "category", None) or getattr(def_tool, "toolset", "TRADING")
+    merged_aliases: List[str] = [
+        str(a) for a in dict.fromkeys([*(getattr(def_tool, "aliases", []) or []), *(extra_aliases or [])])
+    ]
+    eff_examples = input_examples if input_examples is not None else getattr(def_tool, "input_examples", None)
+    eff_defer = bool(defer_loading) if defer_loading is not None else bool(getattr(def_tool, "defer_loading", False))
+    return _ur.ToolEntry(
+        name=canonical,
+        category=str(cat).upper(),
+        description=desc,
+        handler=handler,
+        parameters_schema=params_schema,
+        is_async=is_async_handler,
+        aliases=merged_aliases,
+        parallel_safe=getattr(def_tool, "parallel_safe", None),
+        capability=getattr(def_tool, "capability", None),
+        input_examples=eff_examples,
+        defer_loading=eff_defer,
+    )
+
+
+def sync_default_tool_to_unified(
+    default_reg: Any,
+    tool_name: str,
+    *,
+    aliases: Optional[List[str]] = None,
+    input_examples: Optional[List[Dict[str, Any]]] = None,
+    defer_loading: Optional[bool] = None,
+) -> None:
+    """Propagate newly registered @register_tool/ToolDefinition entries into UnifiedToolRegistry SSoT."""
+    import monika.application.analysis.tools.unified_registry as _ur
+
+    unified = _ur.unified_tool_registry
+    canonical = default_reg.resolve_name(tool_name) or tool_name
+    with unified._lock:
+        existing = unified._tools.get(canonical)
+        if existing is not None and not getattr(existing.handler, "_is_unbound_schema_handler", False):
+            if aliases:
+                for alias in aliases:
+                    if alias and alias != existing.name:
+                        unified._aliases.setdefault(alias, existing.name)
+                        if alias not in existing.aliases:
+                            existing.aliases.append(alias)
+            if not existing.input_examples and input_examples:
+                existing.input_examples = _ur._normalize_input_examples(input_examples)
+            if defer_loading is True:
+                existing.defer_loading = True
+            unified._invalidate_schema_cache()
+            return
+
+    def_tool = (
+        default_reg._tools.get(canonical)
+        or default_reg._handlers.get(canonical)
+        or default_reg._handler_classes.get(canonical)
+    )
+    if def_tool is None:
+        return
+    cat_raw = str(getattr(def_tool, "category", None) or "").strip().upper()
+    toolset_raw = str(getattr(def_tool, "toolset", "") or "").strip().lower()
+    if cat_raw == "TEST" or (hasattr(def_tool, "toolset") and toolset_raw in ("default", "test") and not cat_raw):
+        unified._invalidate_schema_cache()
+        return
+    entry = _build_entry_from_default_tool_obj(
+        unified,
+        canonical,
+        def_tool,
+        extra_aliases=aliases,
+        input_examples=input_examples,
+        defer_loading=defer_loading,
+    )
+    with unified._lock:
+        unified._tools[canonical] = entry
+        for alias in entry.aliases:
+            unified._aliases[alias] = canonical
+        unified._invalidate_schema_cache()
+
+
 def get_registry_tool(registry: UnifiedToolRegistry, name: str) -> Optional[ToolEntry]:
     """Retrieve registered tool entry by canonical name or alias."""
     import monika.application.analysis.tools.unified_registry as _ur
@@ -434,40 +565,7 @@ def get_registry_tool(registry: UnifiedToolRegistry, name: str) -> Optional[Tool
             or default_tool_registry._handler_classes.get(canonical)
         )
         if def_tool is not None:
-            desc = getattr(def_tool, "description", "") or (getattr(def_tool, "__doc__", "") or "").strip()
-            raw_handler = getattr(def_tool, "handler", def_tool)
-            if inspect.isclass(raw_handler):
-                try:
-                    raw_handler = raw_handler()
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
-            exec_attr = getattr(raw_handler, "execute", None)
-            is_async_handler = True
-            if callable(exec_attr):
-                handler: Callable[..., Any] = exec_attr
-                is_async_handler = inspect.iscoroutinefunction(handler)
-            elif callable(raw_handler):
-                handler = raw_handler
-                is_async_handler = inspect.iscoroutinefunction(handler)
-            else:
-                handler = registry._make_fail_closed_or_executor_handler(
-                    canonical,
-                    reason="missing callable handler on default_tool_registry entry",
-                )
-            params_schema = getattr(def_tool, "parameters", {}) or {}
-            desc, params_schema = _enrich_description_and_schema(canonical, desc, params_schema, raw_handler)
-            cat = getattr(def_tool, "category", None) or getattr(def_tool, "toolset", "TRADING")
-            entry = _ur.ToolEntry(
-                name=canonical,
-                category=str(cat).upper(),
-                description=desc,
-                handler=handler,
-                parameters_schema=params_schema,
-                is_async=is_async_handler,
-                aliases=list(getattr(def_tool, "aliases", []) or []),
-                parallel_safe=getattr(def_tool, "parallel_safe", None),
-                capability=getattr(def_tool, "capability", None),
-            )
+            entry = _build_entry_from_default_tool_obj(registry, canonical, def_tool)
             with registry._lock:
                 registry._tools[canonical] = entry
                 if canonical != name:
@@ -515,9 +613,12 @@ def get_registry_tool(registry: UnifiedToolRegistry, name: str) -> Optional[Tool
 
 
 def list_registry_tools(
-    registry: UnifiedToolRegistry, category: Optional[str] = None, only_available: bool = True
+    registry: UnifiedToolRegistry,
+    category: Optional[str] = None,
+    only_available: bool = True,
+    include_deferred: bool = True,
 ) -> List[ToolEntry]:
-    """List all registered tools, optionally filtered by category and availability."""
+    """List all registered tools, optionally filtered by category, availability, and deferral."""
     import monika.application.analysis.tools.unified_registry as _ur
 
     registry._ensure_builtins_loaded()
@@ -529,6 +630,8 @@ def list_registry_tools(
         if t.name in seen_names:
             continue
         seen_names.add(t.name)
+        if not include_deferred and t.defer_loading:
+            continue
         if category and t.category.upper() != category.upper():
             continue
         if only_available and not t.is_available():
@@ -549,6 +652,8 @@ def list_registry_tools(
                 entry = registry.get_tool(def_name)
                 if entry:
                     seen_names.add(def_name)
+                    if not include_deferred and entry.defer_loading:
+                        continue
                     if category and entry.category.upper() != category.upper():
                         continue
                     if only_available and not entry.is_available():

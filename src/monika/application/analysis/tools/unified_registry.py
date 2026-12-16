@@ -245,6 +245,13 @@ def _clone_schema_value(val: Any) -> Any:
     return copy.deepcopy(val)
 
 
+def _normalize_input_examples(examples: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """Return a defensively cloned list of dict input examples for schema emission."""
+    if not examples:
+        return []
+    return [_clone_schema_value(item) for item in examples if isinstance(item, dict)]
+
+
 def _sanitize_schema_for_gemini(schema: dict) -> dict:
     """Sanitize JSON Schema for Google Gemini Function Calling format."""
     if not isinstance(schema, dict):
@@ -313,6 +320,8 @@ class ToolEntry:
         timeout_seconds: float = 30.0,
         parallel_safe: Optional[bool] = None,
         capability: Optional[ToolCapability] = None,
+        input_examples: Optional[List[Dict[str, Any]]] = None,
+        defer_loading: bool = False,
     ):
         self.name = name
         self.category = category
@@ -324,6 +333,8 @@ class ToolEntry:
         self.is_async = is_async
         self.aliases = aliases or []
         self.timeout_seconds = timeout_seconds
+        self.input_examples: List[Dict[str, Any]] = _normalize_input_examples(input_examples)
+        self.defer_loading: bool = bool(defer_loading)
         from monika.core.security.tool_classification import resolve_tool_capability
 
         self.capability = resolve_tool_capability(name=name, category=category, explicit=capability)
@@ -361,7 +372,12 @@ class ToolEntry:
 
     def get_anthropic_schema(self) -> Dict[str, Any]:
         schema = self.get_parameters_schema()
-        return {"name": self.name, "description": self.description, "input_schema": schema}
+        out: Dict[str, Any] = {"name": self.name, "description": self.description, "input_schema": schema}
+        if self.input_examples:
+            out["input_examples"] = _clone_schema_value(self.input_examples)
+        if self.defer_loading:
+            out["defer_loading"] = True
+        return out
 
     def get_openai_schema(self) -> Dict[str, Any]:
         schema = self.get_parameters_schema()
@@ -493,6 +509,8 @@ class UnifiedToolRegistry:
         timeout_seconds: float = 30.0,
         parallel_safe: Optional[bool] = None,
         capability: Optional[ToolCapability] = None,
+        input_examples: Optional[List[Dict[str, Any]]] = None,
+        defer_loading: bool = False,
     ) -> Callable:
         return register_decorator(
             self,
@@ -504,6 +522,8 @@ class UnifiedToolRegistry:
             timeout_seconds=timeout_seconds,
             parallel_safe=parallel_safe,
             capability=capability,
+            input_examples=input_examples,
+            defer_loading=defer_loading,
         )
 
     def register_tool(
@@ -520,6 +540,8 @@ class UnifiedToolRegistry:
         timeout_seconds: float = 30.0,
         parallel_safe: Optional[bool] = None,
         capability: Optional[ToolCapability] = None,
+        input_examples: Optional[List[Dict[str, Any]]] = None,
+        defer_loading: Optional[bool] = None,
     ) -> ToolEntry:
         return register_tool_entry(
             self,
@@ -535,6 +557,8 @@ class UnifiedToolRegistry:
             timeout_seconds=timeout_seconds,
             parallel_safe=parallel_safe,
             capability=capability,
+            input_examples=input_examples,
+            defer_loading=defer_loading,
         )
 
     def _make_fail_closed_or_executor_handler(self, tool_name: str, reason: str) -> Callable[..., Any]:
@@ -546,8 +570,22 @@ class UnifiedToolRegistry:
     def get_tool(self, name: str) -> Optional[ToolEntry]:
         return get_registry_tool(self, name)
 
-    def list_tools(self, category: Optional[str] = None, only_available: bool = True) -> List[ToolEntry]:
-        return list_registry_tools(self, category=category, only_available=only_available)
+    def list_tools(
+        self,
+        category: Optional[str] = None,
+        only_available: bool = True,
+        include_deferred: bool = True,
+    ) -> List[ToolEntry]:
+        return list_registry_tools(
+            self,
+            category=category,
+            only_available=only_available,
+            include_deferred=include_deferred,
+        )
+
+    def get_deferred_tool_names(self) -> List[str]:
+        """Return sorted canonical names of tools marked with defer_loading=True."""
+        return [t.name for t in self.list_tools(only_available=False, include_deferred=True) if t.defer_loading]
 
     def list_entries(self, category: Optional[str] = None, only_available: bool = True) -> List[ToolEntry]:
         return self.list_tools(category=category, only_available=only_available)

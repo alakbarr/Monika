@@ -111,6 +111,11 @@ class ToolDefinition:
     protected: bool = False
     is_concurrency_safe: Optional[bool] = None
     output_schema: Optional[Dict[str, Any]] = None
+    aliases: List[str] = field(default_factory=list)
+    category: Optional[str] = None
+    parallel_safe: Optional[bool] = None
+    input_examples: List[Dict[str, Any]] = field(default_factory=list)
+    defer_loading: bool = False
     _last_check_time: float = field(default=0.0, init=False, repr=False)
     _last_check_result: bool = field(default=True, init=False, repr=False)
     _last_healthy_time: float = field(default=0.0, init=False, repr=False)
@@ -214,6 +219,36 @@ class ToolRegistry(metaclass=ContainerSingletonMeta):
         res = self.register(definition, allow_override=allow_override)
         return res if isinstance(res, ToolDefinition) else definition
 
+    def _sync_if_default(
+        self,
+        tool_name: str,
+        aliases: Optional[List[str]],
+        input_examples: Optional[List[Dict[str, Any]]],
+        defer_loading: Optional[bool],
+    ) -> None:
+        if self is globals().get("default_tool_registry"):
+            from monika.application.analysis.tools._registry_schema_views import sync_default_tool_to_unified
+
+            sync_default_tool_to_unified(
+                self, tool_name, aliases=aliases, input_examples=input_examples, defer_loading=defer_loading
+            )
+
+    def _guard_override(self, tool_name: str, existing: Any, allow_override: bool) -> None:
+        if existing and not allow_override:
+            if getattr(existing, "protected", False) or tool_name in CORE_PROTECTED_TOOLS:
+                raise PermissionError(
+                    f"Unauthorized tool override: Core execution tool '{tool_name}' is protected. "
+                    f"Pass allow_override=True to explicitly replace this tool."
+                )
+
+    def _record_aliases_and_category(self, tool_name: str, aliases: List[str], cat_raw: str) -> None:
+        for alias in aliases:
+            self._aliases[alias] = tool_name
+        cat_key = cat_raw.upper()
+        bucket = self._categories.setdefault(cat_key, [])
+        if tool_name not in bucket:
+            bucket.append(tool_name)
+
     def register(
         self,
         handler_cls_or_instance: Union[Type[ToolHandler], ToolHandler, ToolDefinition, Any],
@@ -225,59 +260,47 @@ class ToolRegistry(metaclass=ContainerSingletonMeta):
         protected: bool = False,
         is_concurrency_safe: Optional[bool] = None,
         output_schema: Optional[Dict[str, Any]] = None,
+        input_examples: Optional[List[Dict[str, Any]]] = None,
+        defer_loading: Optional[bool] = None,
     ):
         """Register a tool definition, handler class, or handler instance with core shadowing protection."""
         if isinstance(handler_cls_or_instance, ToolDefinition):
             tool = handler_cls_or_instance
             tool_name = name or tool.name
-
-            # Shadowing protection
-            existing = self._tools.get(tool_name)
-            if existing and not allow_override:
-                if getattr(existing, "protected", False) or tool_name in CORE_PROTECTED_TOOLS:
-                    raise PermissionError(
-                        f"Unauthorized tool override: Core execution tool '{tool_name}' is protected. "
-                        f"Pass allow_override=True to explicitly replace this tool."
-                    )
-            if protected:
-                tool.protected = True
-            if is_concurrency_safe is not None:
-                tool.is_concurrency_safe = is_concurrency_safe
-            if output_schema is not None:
-                tool.output_schema = output_schema
+            self._guard_override(tool_name, self._tools.get(tool_name), allow_override)
+            for attr, val in (
+                ("protected", True if protected else None),
+                ("is_concurrency_safe", is_concurrency_safe),
+                ("output_schema", output_schema),
+                ("category", category),
+                ("parallel_safe", parallel_safe),
+                ("input_examples", list(input_examples) if input_examples is not None else None),
+                ("defer_loading", bool(defer_loading) if defer_loading is not None else None),
+            ):
+                if val is not None:
+                    setattr(tool, attr, val)
+            if aliases:
+                tool.aliases = list(dict.fromkeys([*tool.aliases, *aliases]))
 
             self._tools[tool_name] = tool
             toolset = getattr(tool, "toolset", "default")
             self._toolsets.setdefault(toolset, set()).add(tool_name)
-            tool_category = (category or toolset).upper()
-            if tool_category not in self._categories:
-                self._categories[tool_category] = []
-            if tool_name not in self._categories[tool_category]:
-                self._categories[tool_category].append(tool_name)
+            self._record_aliases_and_category(tool_name, tool.aliases, category or toolset)
+            self._sync_if_default(tool_name, tool.aliases, tool.input_examples or None, tool.defer_loading or None)
             logger.debug(f"Registered ToolDefinition: {tool_name} (toolset={toolset})")
             return tool
 
-        # Otherwise handle ToolHandler class or instance
-        if inspect.isclass(handler_cls_or_instance):
-            handler_cls = handler_cls_or_instance
-            instance = None
-        else:
-            instance = handler_cls_or_instance
-            handler_cls = instance.__class__
-
+        handler_cls = (
+            handler_cls_or_instance if inspect.isclass(handler_cls_or_instance) else handler_cls_or_instance.__class__
+        )
+        instance = None if inspect.isclass(handler_cls_or_instance) else handler_cls_or_instance
         tool_name = name or getattr(instance or handler_cls, "name", "")
         if not tool_name:
             raise ValueError(f"Tool name must be specified for handler {handler_cls}")
 
-        # Shadowing protection
         existing = self._tools.get(tool_name) or self._handlers.get(tool_name)
         existing_cls = self._handler_classes.get(tool_name)
-        if existing and not allow_override:
-            if getattr(existing, "protected", False) or tool_name in CORE_PROTECTED_TOOLS:
-                raise PermissionError(
-                    f"Unauthorized tool override: Core execution tool '{tool_name}' is protected. "
-                    f"Pass allow_override=True to explicitly replace this tool."
-                )
+        self._guard_override(tool_name, existing, allow_override)
         if existing_cls is not None and existing_cls is not handler_cls and not allow_override:
             logger.warning(
                 f"Duplicate handler registration for tool '{tool_name}': "
@@ -287,48 +310,34 @@ class ToolRegistry(metaclass=ContainerSingletonMeta):
 
         tool_aliases = aliases if aliases is not None else list(getattr(instance or handler_cls, "aliases", []))
         tool_category = category or getattr(instance or handler_cls, "category", "GENERAL")
-        tool_parallel_safe = (
-            parallel_safe if parallel_safe is not None else getattr(instance or handler_cls, "parallel_safe", True)
+        has_cls_ps = inspect.isclass(handler_cls_or_instance) and issubclass(handler_cls, ToolHandler)
+        fallback_ps = (
+            getattr(instance or handler_cls, "parallel_safe", None) if (instance is not None or has_cls_ps) else None
         )
+        tool_parallel_safe = parallel_safe if parallel_safe is not None else fallback_ps
 
         self._handler_classes[tool_name] = cast(Type[ToolHandler], handler_cls)
-        if instance is None and handler_cls is not ToolHandler:
-            if name is not None:
-                setattr(handler_cls, "name", tool_name)
-            if aliases is not None:
-                setattr(handler_cls, "aliases", tool_aliases)
-            if category is not None:
-                setattr(handler_cls, "category", tool_category)
-            if parallel_safe is not None:
-                setattr(handler_cls, "parallel_safe", tool_parallel_safe)
-            if protected:
-                setattr(handler_cls, "protected", True)
-            if is_concurrency_safe is not None:
-                setattr(handler_cls, "is_concurrency_safe", is_concurrency_safe)
-            if output_schema is not None:
-                setattr(handler_cls, "output_schema", output_schema)
+        target = instance if instance is not None else (handler_cls if handler_cls is not ToolHandler else None)
+        if target is not None:
+            is_inst = instance is not None
+            for attr, val in (
+                ("name", tool_name if (is_inst or name is not None) else None),
+                ("aliases", tool_aliases if (is_inst or aliases is not None) else None),
+                ("category", tool_category if (is_inst or category is not None) else None),
+                ("parallel_safe", tool_parallel_safe if (is_inst or parallel_safe is not None) else None),
+                ("protected", True if protected else None),
+                ("is_concurrency_safe", is_concurrency_safe),
+                ("output_schema", output_schema),
+                ("input_examples", list(input_examples) if input_examples is not None else None),
+                ("defer_loading", bool(defer_loading) if defer_loading is not None else None),
+            ):
+                if val is not None:
+                    setattr(target, attr, val)
         if instance is not None:
-            instance.name = tool_name
-            instance.aliases = tool_aliases
-            instance.category = tool_category
-            instance.parallel_safe = tool_parallel_safe
-            if protected:
-                instance.protected = True
-            if is_concurrency_safe is not None:
-                setattr(instance, "is_concurrency_safe", is_concurrency_safe)
-            if output_schema is not None:
-                setattr(instance, "output_schema", output_schema)
             self._handlers[tool_name] = instance
 
-        for alias in tool_aliases:
-            self._aliases[alias] = tool_name
-
-        cat_key = tool_category.upper()
-        if cat_key not in self._categories:
-            self._categories[cat_key] = []
-        if tool_name not in self._categories[cat_key]:
-            self._categories[cat_key].append(tool_name)
-
+        self._record_aliases_and_category(tool_name, tool_aliases, tool_category)
+        self._sync_if_default(tool_name, tool_aliases, input_examples, defer_loading)
         return handler_cls_or_instance
 
     def register_disposable(self, *args, **kwargs) -> tuple[Any, Callable[[], None]]:
@@ -744,9 +753,11 @@ def register_tool(
     name: str,
     aliases: Optional[List[str]] = None,
     category: Optional[str] = None,
-    parallel_safe: bool = True,
+    parallel_safe: Optional[bool] = None,
     is_concurrency_safe: Optional[bool] = None,
     output_schema: Optional[Dict[str, Any]] = None,
+    input_examples: Optional[List[Dict[str, Any]]] = None,
+    defer_loading: Optional[bool] = None,
 ):
     """Decorator to register tool handlers into the default_tool_registry."""
 
@@ -759,6 +770,8 @@ def register_tool(
             parallel_safe=parallel_safe,
             is_concurrency_safe=is_concurrency_safe,
             output_schema=output_schema,
+            input_examples=input_examples,
+            defer_loading=defer_loading,
         )
         return cls_or_instance
 

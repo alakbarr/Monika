@@ -7345,6 +7345,17 @@
   - `get_context_compressor(settings: Optional[Dict[str, Any]], aux_client: Optional[Any], domain_profile: Optional[str]) -> ContextCompressor`: Return process singleton or configured ContextCompressor instance.
   - `async compress_context(messages: List[Dict[str, Any]], max_context_chars: int, tail_turns: int, ...) -> List[Dict[str, Any]]`: Convenience function to compress messages list using canonical ContextCompressor.
 
+#### `dag_swarm_driver.py` - *Automated DAG Swarm Dispatcher built over SharedTaskBoard (Kahn DAG + write-scope mutex + lease TTL).*
+- **Path**: [`src/monika/application/agent/harness/dag_swarm_driver.py`](src/monika/application/agent/harness/dag_swarm_driver.py)
+- **Classes**:
+  - `class DagNodeSpec`: Typed task node definition queued onto SharedTaskBoard by DagSwarmDriver.
+  - `class DagTaskResult`: Execution outcome recorded for a single DAG node.
+  - `class DagSwarmOutcome`: Consolidated DAG swarm run verdict.
+  - `class DagSwarmDriver`: Coordinate parallel DAG subagents respecting Kahn dependencies, write-scope locks, and lease TTLs.
+    - `__init__() -> None`
+    - `enqueue_nodes(nodes: Sequence[DagNodeSpec]) -> list[TaskRecord]` - *Register DAG nodes on SharedTaskBoard, enforcing cycle-free invariants via Kahn check.*
+    - `async run(nodes: Sequence[DagNodeSpec]) -> DagSwarmOutcome` - *Execute enqueued DAG nodes respecting dependencies, write-scope locks, and bounded concurrency.*
+
 #### `dynamic_tool_loader.py` - *Dynamic Tool Schema Registry Filter, Capacity Cap, & LRU Promotion Manager.*
 - **Path**: [`src/monika/application/agent/harness/dynamic_tool_loader.py`](src/monika/application/agent/harness/dynamic_tool_loader.py)
 - **Classes**:
@@ -10162,8 +10173,9 @@
   - `register_tool_entry(registry: UnifiedToolRegistry, name: str, category: str, ...) -> ToolEntry`: Imperative method to register a tool handler function or MCP bridge.
   - `make_fail_closed_or_executor_handler(tool_name: str, reason: str) -> Callable[..., Any]`: Bind real ToolExecutor fallback where supported; otherwise fail closed instead of returning None.
   - `get_unbound_schema_tools_impl(registry: UnifiedToolRegistry) -> List[str]`: Return registered tool names backed only by fail-closed unbound schema handlers.
+  - `sync_default_tool_to_unified(default_reg: Any, tool_name: str) -> None`: Propagate newly registered @register_tool/ToolDefinition entries into UnifiedToolRegistry SSoT.
   - `get_registry_tool(registry: UnifiedToolRegistry, name: str) -> Optional[ToolEntry]`: Retrieve registered tool entry by canonical name or alias.
-  - `list_registry_tools(registry: UnifiedToolRegistry, category: Optional[str], only_available: bool) -> List[ToolEntry]`: List all registered tools, optionally filtered by category and availability.
+  - `list_registry_tools(registry: UnifiedToolRegistry, category: Optional[str], only_available: bool, ...) -> List[ToolEntry]`: List all registered tools, optionally filtered by category, availability, and deferral.
   - `list_toolset_names_impl(registry: UnifiedToolRegistry, toolset: str) -> List[str]`: Return canonical list of tool names belonging to the given toolset.
   - `get_toolset_impl(registry: UnifiedToolRegistry, toolset: str, format: str) -> List[Dict[str, Any]]`: Return serialized tool schemas for specified toolset in specified provider format.
   - `async execute_registry_tool(registry: UnifiedToolRegistry, name: str, arguments: Dict[str, Any], ...) -> Any`: Execute tool natively, passing validated arguments and context as appropriate.
@@ -10419,7 +10431,8 @@
     - `register_tool(name: str, category: str, handler: Callable, ...) -> ToolEntry`
     - `get_unbound_schema_tools() -> List[str]`
     - `get_tool(name: str) -> Optional[ToolEntry]`
-    - `list_tools(category: Optional[str], only_available: bool) -> List[ToolEntry]`
+    - `list_tools(category: Optional[str], only_available: bool, include_deferred: bool) -> List[ToolEntry]`
+    - `get_deferred_tool_names() -> List[str]` - *Return sorted canonical names of tools marked with defer_loading=True.*
     - `list_entries(category: Optional[str], only_available: bool) -> List[ToolEntry]`
     - `list_tool_names(category: Optional[str], only_available: bool) -> List[str]`
     - `get_tools(category: Optional[str], only_available: bool) -> List[ToolEntry]`

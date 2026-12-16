@@ -369,6 +369,7 @@ _READ_TOOL_PREFIXES: Tuple[str, ...] = (
     "search_",
     "inspect_",
     "check_",
+    "read_",
     "monika_get_",
     "monika_list_",
     "monika_search_",

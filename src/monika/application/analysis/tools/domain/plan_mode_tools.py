@@ -73,6 +73,18 @@ async def handle_enter_plan_mode(params: EnterPlanModeInput, context: Optional[A
     name="propose_plan",
     category="SYSTEM",
     input_model=ProposePlanInput,
+    input_examples=[
+        {
+            "title": "Harden position sizing step rounding",
+            "steps": ["Inspect position_sizing.py", "Add Decimal step floor", "Run pytest unit tests"],
+            "risks": ["Volume rounded below broker minimum"],
+        },
+        {
+            "title": "Add browser console error capture",
+            "steps": ["Subscribe to pageerror events", "Expose failed_requests in snapshot"],
+            "risks": ["Unbounded log growth across long sessions"],
+        },
+    ],
 )
 async def handle_propose_plan(params: ProposePlanInput, context: Optional[Any] = None) -> Dict[str, Any]:
     """Submit and persist a structured Markdown execution plan for review before exiting Plan Mode."""

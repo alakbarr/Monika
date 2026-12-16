@@ -499,7 +499,22 @@ class CreateOrUpdateCustomStrategyHandler(ToolHandler):
         return await handle_create_or_update_custom_strategy(args, session=session, **kwargs)
 
 
-@register_tool("run_custom_strategy_backtest", category="STRATEGY_LAB", parallel_safe=False)
+@register_tool(
+    "run_custom_strategy_backtest",
+    category="STRATEGY_LAB",
+    parallel_safe=False,
+    defer_loading=True,
+    input_examples=[
+        {
+            "strategy_id": "london_orb_v2",
+            "days": 90,
+            "initial_equity": 10000.0,
+            "symbol_override": "EURUSD",
+            "timeframe_override": "H1",
+        },
+        {"strategy_id": "gold_atr_pullback", "days": 180, "initial_equity": 25000.0},
+    ],
+)
 class RunCustomStrategyBacktestHandler(ToolHandler):
     name, category, parallel_safe = "run_custom_strategy_backtest", "STRATEGY_LAB", False
 

@@ -73,6 +73,20 @@ class LspQueryInput(BaseModel):
     name="lsp_query",
     category="DEVELOPMENT",
     input_model=LspQueryInput,
+    defer_loading=True,
+    input_examples=[
+        {
+            "operation": "goToDefinition",
+            "file_path": "src/monika/domain/risk/risk_gate.py",
+            "line": 42,
+            "character": 15,
+        },
+        {
+            "operation": "workspaceSymbol",
+            "file_path": "src/monika/application/bootstrap.py",
+            "query_symbol": "resolve_port",
+        },
+    ],
 )
 async def handle_lsp_query(
     params: LspQueryInput,

@@ -50,16 +50,28 @@ def _sync_from_registry(engine: ToolSearchEngine) -> None:
     """Synchronize registered tools from canonical `unified_tool_registry` into the search index."""
     entries = unified_tool_registry.list_tools(only_available=False)
     for entry in entries:
-        if entry.name not in engine._tools:
-            schema = entry.get_parameters_schema()
+        is_pinned = (not getattr(entry, "defer_loading", False)) and entry.category in ("FILESYSTEM", "SYSTEM")
+        schema = entry.get_parameters_schema()
+        tags = list(getattr(entry, "aliases", []) or [])
+        existing = engine._tools.get(entry.name)
+        if existing is None:
             engine.register_tool(
                 name=entry.name,
                 description=entry.description or f"Tool {entry.name}",
                 parameters=schema,
                 category=entry.category or "GENERAL",
-                is_pinned=entry.category in ("FILESYSTEM", "SYSTEM"),
-                tags=list(getattr(entry, "aliases", []) or []),
+                is_pinned=is_pinned,
+                tags=tags,
             )
+        else:
+            existing.description = entry.description or existing.description
+            existing.parameters = schema
+            existing.category = (entry.category or existing.category).upper()
+            existing.tags = tags
+            existing.is_pinned = is_pinned
+            if is_pinned:
+                existing.is_active = True
+                engine._active_tools.add(entry.name)
 
 
 class ToolSearchInput(BaseModel):
@@ -216,6 +228,8 @@ async def handle_describe_tool(
             "tool_name": resolved_name,
             "description": str(schema.get("description") or ""),
             "parameters": schema.get("input_schema") or schema.get("parameters") or {},
+            "input_examples": list(schema.get("input_examples") or []),
+            "defer_loading": bool(schema.get("defer_loading", False)),
             "tool": schema,
             "schemas": [schema],
             "category": canon_cat,

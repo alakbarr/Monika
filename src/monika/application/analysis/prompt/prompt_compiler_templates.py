@@ -33,6 +33,8 @@ _DEFAULT_GENERAL_DISCIPLINE = (
     "<general_execution_discipline>\n"
     "- Never fabricate file paths, symbol names, command outputs, URLs, or test results.\n"
     "- Always read target files or search the workspace before editing or citing implementation details.\n"
+    "- When running >5 similar read-only or multi-target queries, prefer batching via `execute_code` "
+    "(`monika_tools.call_tool`) or concurrent parallel tool calls rather than sequential single-tool roundtrips.\n"
     "- Run deterministic verification (tests/lint/build) after code changes and report exact observed outcomes.\n"
     "- Respect workspace sandboxes, secret redaction, and approval boundaries.\n"
     "</general_execution_discipline>"

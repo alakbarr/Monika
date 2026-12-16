@@ -8,7 +8,28 @@ from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
 
 
-@register_tool("web_search", aliases=["search_web", "google_search"], category="SENTIMENT", parallel_safe=True)
+@register_tool(
+    "web_search",
+    aliases=["search_web", "google_search"],
+    category="SENTIMENT",
+    parallel_safe=True,
+    input_examples=[
+        {
+            "query": "FOMC rate decision dot plot projections",
+            "topic": "finance",
+            "time_range": "week",
+            "search_depth": "advanced",
+            "max_results": 5,
+        },
+        {
+            "query": "FastAPI lifespan async test pytest",
+            "topic": "general",
+            "time_range": "any",
+            "search_depth": "basic",
+            "max_results": 3,
+        },
+    ],
+)
 class WebSearchHandler(ToolHandler):
     name = "web_search"
     category = "SENTIMENT"

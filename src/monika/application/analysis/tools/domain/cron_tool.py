@@ -222,11 +222,23 @@ def _convert_cron_to_utc(cron_expr: str, tz_name: str) -> str:
     name="schedule_cron_job",
     category="TASK_MANAGEMENT",
     input_model=CronActionInput,
+    defer_loading=True,
 )
 @unified_tool_registry.register(
     name="manage_cron",
     category="TASK_MANAGEMENT",
     input_model=CronActionInput,
+    defer_loading=True,
+    input_examples=[
+        {
+            "action": "add",
+            "name": "daily_cot_report",
+            "cron_expression": "0 8 * * 1-5",
+            "instruction": "Run morning macro brief",
+            "timezone": "Asia/Jakarta",
+        },
+        {"action": "list"},
+    ],
 )
 async def handle_manage_cron(
     params: CronActionInput,
@@ -335,7 +347,23 @@ async def handle_manage_cron(
 from monika.application.analysis.tools.registry import ToolHandler, register_tool
 
 
-@register_tool("manage_cron", aliases=["schedule_cron_job"], category="SYSTEM", parallel_safe=False)
+@register_tool(
+    "manage_cron",
+    aliases=["schedule_cron_job"],
+    category="SYSTEM",
+    parallel_safe=False,
+    defer_loading=True,
+    input_examples=[
+        {
+            "action": "add",
+            "name": "daily_cot_report",
+            "cron_expression": "0 8 * * 1-5",
+            "instruction": "Run morning macro brief",
+            "timezone": "Asia/Jakarta",
+        },
+        {"action": "list"},
+    ],
+)
 class ManageCronHandler(ToolHandler):
     name = "manage_cron"
     category = "SYSTEM"

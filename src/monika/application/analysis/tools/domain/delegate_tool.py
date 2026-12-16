@@ -324,6 +324,21 @@ def _resolve_delegate_parent_context(
     category="MULTI_AGENT",
     input_model=DelegateTaskInput,
     timeout_seconds=660.0,
+    input_examples=[
+        {
+            "action": "spawn",
+            "role": "code_auditor",
+            "task": "Audit RiskGate decimal guards and report findings",
+            "isolated_worktree": True,
+            "background": True,
+        },
+        {
+            "action": "send_message",
+            "subagent_id": "sub_1234",
+            "steer_message": "Focus only on src/monika/domain/risk/risk_gate.py",
+        },
+        {"action": "status", "subagent_id": "sub_1234"},
+    ],
 )
 async def handle_delegate_task(
     params: DelegateTaskInput,

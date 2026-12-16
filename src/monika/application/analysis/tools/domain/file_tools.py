@@ -169,6 +169,19 @@ class ApplyFilePatchInput(BaseModel):
     name="apply_file_patch",
     category="FILESYSTEM",
     input_model=ApplyFilePatchInput,
+    input_examples=[
+        {
+            "patch_text": (
+                "*** Begin Patch\n*** Update File: src/app.py\n@@ -1,3 +1,3 @@\n"
+                "-return False\n+return True\n*** End Patch"
+            ),
+            "dry_run": True,
+        },
+        {
+            "patch_text": "*** Begin Patch\n*** Add File: tests/test_ok.py\n+def test_ok():\n+    assert True\n*** End Patch",
+            "dry_run": False,
+        },
+    ],
 )
 async def handle_apply_file_patch(
     params: ApplyFilePatchInput,

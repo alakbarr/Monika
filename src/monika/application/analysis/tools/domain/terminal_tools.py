@@ -96,6 +96,10 @@ class ProcessManageInput(BaseModel):
     name="terminal",
     category="SYSTEM",
     input_model=TerminalInput,
+    input_examples=[
+        {"command": "pytest tests/unit/test_risk.py -q", "timeout": 60.0, "background": False},
+        {"command": "git status --short", "workdir": ".", "timeout": 30.0},
+    ],
 )
 async def handle_terminal(
     params: TerminalInput,

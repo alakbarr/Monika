@@ -81,6 +81,27 @@ async def handle_get_fundamental_brief(
     aliases=["submit_asset", "submit_trade_analysis", "submit_asset_analysis_schema"],
     category="EXECUTION",
     parallel_safe=False,
+    input_examples=[
+        {
+            "symbol": "EURUSD",
+            "decision": "buy",
+            "adopted_bracket": "LONG_OPTION_A",
+            "entry_condition": {"type": "market", "price": 1.085, "detail": "H4 discount OB"},
+            "stop_loss": 1.081,
+            "take_profit": 1.092,
+            "confluence_score": 14,
+            "priced_in_score": 4,
+            "invalidation_price": 1.0805,
+            "invalidation_direction": "below",
+            "confluence_factors": ["fundamental_bias", "d1_trend", "near_order_block"],
+            "rationale": "Macro USD softness aligns with D1/H4 discount OB at 1.0850.",
+        },
+        {
+            "symbol": "GBPUSD",
+            "decision": "avoid",
+            "rationale": "Spread expansion ahead of BOE decision degrades R:R below 1.50.",
+        },
+    ],
 )
 class SubmitAssetAnalysisHandler(ToolHandler):
     name = "submit_asset_analysis"

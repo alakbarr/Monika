@@ -38,6 +38,7 @@ Monika/
 │       │   │   │   ├── anti_slop_gate.py
 │       │   │   │   ├── context_budget_manager.py
 │       │   │   │   ├── context_compressor.py
+│       │   │   │   ├── dag_swarm_driver.py
 │       │   │   │   ├── dynamic_tool_loader.py
 │       │   │   │   ├── error_classifier.py
 │       │   │   │   ├── fs_observation_policy.py
@@ -3137,6 +3138,7 @@ Monika/
 │   │   │   │   │   ├── test_error_classifier.py
 │   │   │   │   │   ├── test_fase0a_safety_patch_ptc_regressions.py
 │   │   │   │   │   ├── test_fase0c_compaction_loop_routing_telemetry.py
+│   │   │   │   │   ├── test_fase2_async_subagents_and_dag_swarm.py
 │   │   │   │   │   ├── test_foundations_and_budgets.py
 │   │   │   │   │   ├── test_grounding_hijack_and_outbound_awareness.py
 │   │   │   │   │   ├── test_harness_and_registry_consolidation.py
@@ -4668,4 +4670,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4168
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4170

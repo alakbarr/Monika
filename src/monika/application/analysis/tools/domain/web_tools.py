@@ -121,6 +121,22 @@ class WebFetchInput(BaseModel):
     name="web_search",
     category="RESEARCH",
     input_model=WebSearchInput,
+    input_examples=[
+        {
+            "query": "FOMC rate decision dot plot projections",
+            "topic": "finance",
+            "time_range": "week",
+            "search_depth": "advanced",
+            "max_results": 5,
+        },
+        {
+            "query": "FastAPI lifespan async test pytest",
+            "topic": "general",
+            "time_range": "any",
+            "search_depth": "basic",
+            "max_results": 3,
+        },
+    ],
 )
 async def handle_web_search(
     params: WebSearchInput,

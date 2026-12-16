@@ -389,6 +389,22 @@ async def _search_with_ripgrep(
     name="search_files",
     category="FILESYSTEM",
     input_model=CodeSearchInput,
+    input_examples=[
+        {
+            "pattern": "class RiskGate",
+            "path": "src/monika/domain",
+            "file_pattern": "*.py",
+            "max_results": 20,
+            "context_lines": 2,
+            "is_regex": False,
+        },
+        {
+            "pattern": "def calculate_.*size",
+            "path": "src/monika",
+            "file_pattern": "*.py",
+            "is_regex": True,
+        },
+    ],
 )
 async def handle_search_files(
     params: CodeSearchInput,

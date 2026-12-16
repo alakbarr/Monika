@@ -152,9 +152,16 @@ class DynamicToolLoader:
         tools: List[Dict[str, Any]],
         llm_client: Any,
         settings: Optional[Dict[str, Any]] = None,
+        *,
+        exclude_deferred: bool = False,
     ) -> List[Dict[str, Any]]:
         """Equip ``invoke_deferred_tool`` at Turn-0 when KV-caching freezes the active tool prefix."""
-        base = list(tools or ())
+        raw_tools = list(tools or ())
+        if exclude_deferred:
+            raw_names = {cls.schema_tool_name(t) for t in raw_tools if isinstance(t, dict)}
+            if raw_names & {"search_tools", "tool_search", "describe_tool", "load_tool_category"}:
+                raw_tools = [t for t in raw_tools if not (isinstance(t, dict) and t.get("defer_loading") is True)]
+        base = raw_tools
         if not base or not cls.is_kv_cache_tool_freeze_enabled(llm_client, settings):
             return base
         names = {cls.schema_tool_name(t) for t in base if isinstance(t, dict)}
