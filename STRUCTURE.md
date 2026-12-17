@@ -1691,6 +1691,7 @@ Monika/
 │       │   │   ├── risk_ports.py
 │       │   │   ├── runtime_introspection_port.py
 │       │   │   ├── runtime_ports.py
+│       │   │   ├── runtime_stores_port.py
 │       │   │   ├── sandbox_port.py
 │       │   │   ├── sandbox_storage_port.py
 │       │   │   ├── scheduler_cycle_store_port.py
@@ -1953,6 +1954,7 @@ Monika/
 │       │   │   │   ├── news.py
 │       │   │   │   ├── numeric_sync.py
 │       │   │   │   ├── remote_nodes.py
+│       │   │   │   ├── runtime_stores.py
 │       │   │   │   ├── system.py
 │       │   │   │   ├── trading.py
 │       │   │   │   └── workspace.py
@@ -1968,6 +1970,7 @@ Monika/
 │       │   │   │   │   ├── 0008_custom_indicators.py
 │       │   │   │   │   ├── 0009_widen_model_provider_columns.py
 │       │   │   │   │   ├── 0010_paired_devices_and_node_leases.py
+│       │   │   │   │   ├── 0011_unify_runtime_stores.py
 │       │   │   │   │   └── __init__.py
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── env.py
@@ -2001,6 +2004,7 @@ Monika/
 │       │   │   │   ├── benchmark_repository.py
 │       │   │   │   ├── brief_data_hub_repository.py
 │       │   │   │   ├── calibration_validation_repository.py
+│       │   │   │   ├── cron_repository.py
 │       │   │   │   ├── custom_indicator_store_repository.py
 │       │   │   │   ├── delivery_ledger_repo.py
 │       │   │   │   ├── device_pairing_repository.py
@@ -2036,6 +2040,7 @@ Monika/
 │       │   │   │   ├── service_telegram_query_repository.py
 │       │   │   │   ├── service_trading_store_repository.py
 │       │   │   │   ├── system_config_repository.py
+│       │   │   │   ├── task_board_repository.py
 │       │   │   │   ├── technical_indicator_repository.py
 │       │   │   │   ├── terminal_store_repository.py
 │       │   │   │   ├── token_audit_repository.py
@@ -2045,6 +2050,7 @@ Monika/
 │       │   │   │   ├── tool_trade_intel_repository_ops.py
 │       │   │   │   ├── tool_trade_intel_repository_query.py
 │       │   │   │   ├── trade_proposal_repository.py
+│       │   │   │   ├── turn_journal_repository.py
 │       │   │   │   ├── unit_of_work.py
 │       │   │   │   └── user_preference_repository.py
 │       │   │   ├── __init__.py
@@ -2057,12 +2063,15 @@ Monika/
 │       │   │   ├── db.py
 │       │   │   ├── event_store.py
 │       │   │   ├── fts5_cjk.py
+│       │   │   ├── legacy_runtime_importer.py
 │       │   │   ├── models.py
 │       │   │   ├── repair_ledger.py
 │       │   │   ├── safe_ops.py
 │       │   │   ├── session_db_wal.py
 │       │   │   ├── session_lifecycle.py
+│       │   │   ├── sql_identifiers.py
 │       │   │   ├── sqlite_wal.py
+│       │   │   ├── sync_engine.py
 │       │   │   ├── telemetry_sinks.py
 │       │   │   ├── tier_migration_engine.py
 │       │   │   └── webhook_nonce_store.py
@@ -4177,7 +4186,8 @@ Monika/
 │   │   │   │   ├── test_tool_executor.py
 │   │   │   │   ├── test_unified_state_and_compression.py
 │   │   │   │   ├── test_user_market_intel.py
-│   │   │   │   └── test_utility_upgrades.py
+│   │   │   │   ├── test_utility_upgrades.py
+│   │   │   │   └── test_wave4_runtime_ssot_and_migration.py
 │   │   │   ├── discovery/
 │   │   │   │   └── test_discovery_probes_and_adapter.py
 │   │   │   ├── graph/
@@ -4684,4 +4694,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4184
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4194
