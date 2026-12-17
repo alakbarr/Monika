@@ -84,7 +84,7 @@ def test_openrouter_provider_generate_content_accepts_kwargs():
 
 @pytest.mark.asyncio
 async def test_mt5_live_adapter_close_position_contract():
-    from monika.infrastructure.brokers.broker_adapter import MT5LiveAdapter
+    from monika.infrastructure.brokers.mt5_live_adapter import MT5LiveAdapter
 
     mock_mt5 = MagicMock()
     mock_mt5.close_position = AsyncMock(return_value={"success": True, "profit": 25.5, "price": 1.0850})

@@ -1744,21 +1744,8 @@
   - `assert_safe_read_path(target_path: str, safe_root: str | None) -> str`: Ensure the target read path is inside designated roots and does not read
   - `validate_command(cmd_line: str) -> None`: Validate command line string against hardline blocklist. Raises if blocked.
 
-#### `tool_classification.py` - *Canonical ToolCapability classification contract across core, domain, application, and infrastructure.*
+#### `tool_classification.py` - *Canonical ToolCapability classification facade across core, domain, application, and infrastructure.*
 - **Path**: [`src/monika/core/security/tool_classification.py`](src/monika/core/security/tool_classification.py)
-- **Classes**:
-  - `class ToolCategory(str, Enum)`: Canonical single-source-of-truth tool categories across RoleCapabilityProfile and registries.
-  - `class ToolCapability(str, Enum)`: Single authoritative capability classification for every tool in Monika.
-- **Top-Level Functions**:
-  - `normalize_tool_category(raw_category: str) -> str`: Normalize any tool category or legacy synonym into its canonical ToolCategory string.
-  - `expand_category_aliases(raw_category: str) -> Tuple[str, ...]`: Return a category along with its canonical target and any legacy synonyms sharing that target.
-  - `is_tool_category_allowed(tool_category: str, allowed_categories: Iterable[str]) -> bool`: Symmetrically check whether a tool category (or synonym) is permitted for a role.
-  - `unwrap_deferred_tool_call(tool_name: str, arguments: Any) -> Tuple[str, Dict[str, Any]]`: Unwrap `invoke_deferred_tool` payloads to canonical `(target_name, target_args)` once.
-  - `classify_extended_hitl_tool(tool_name: str, arguments: Optional[Dict[str, Any]]) -> Tuple[Optional[str], Optional[str]]`: Classify extended stateful/mutating tools requiring HITL operator confirmation.
-  - `is_in_plan_mode(context: Optional[Any]) -> Optional[bool]`: Resolve canonical Plan Mode flag from context dict/object ('is_plan_mode' or legacy 'plan_mode').
-  - `is_broker_write_tool(name: str, capability: ToolCapability | None) -> bool`: Return True if tool must be protected by asyncio.shield & TurnJournal crash barrier.
-  - `is_parallel_safe_capability(capability: ToolCapability | None) -> bool`: Only READ and PURE_COMPUTE capabilities may ever opt in to parallel execution.
-  - `format_scoped_tool_call(tool_name: str, tool_args: Optional[Dict[str, Any]]) -> str`: Attach canonical symbol/table + timeframe scope to a tool call key when present.
 
 ### Folder: `src/monika/core/serialization` <a id="folder-srcmonikacoreserialization"></a>
 
@@ -2445,18 +2432,6 @@
 
 #### `classic.py` - *Pure Mathematical and Statistical Indicator Functions (Domain SSOT Facade).*
 - **Path**: [`src/monika/domain/indicators/classic.py`](src/monika/domain/indicators/classic.py)
-- **Top-Level Functions**:
-  - `compute_yang_zhang_volatility(df: pd.DataFrame, window: int) -> pd.Series`: Yang-Zhang (2000) historical volatility estimator.
-  - `compute_lag1_autocorrelation(close: pd.Series, window: int) -> pd.Series`: Lag-1 return autocorrelation rolling window.
-  - `compute_moving_averages(close: pd.Series, sma_periods: tuple[int, ...], ema_periods: tuple[int, ...]) -> dict[str, pd.Series]`: Computes SMAs and canonical SMA-seeded EMAs via Rust C-ABI with Polars fallback.
-  - `compute_rsi(close: pd.Series, period: int) -> pd.Series`: Computes canonical Wilder SMA-seeded RSI via Rust C-ABI with Polars fallback.
-  - `compute_stochastic(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> tuple[pd.Series, pd.Series]`: Computes Stochastic %K and %D with Rust acceleration and Polars fallback.
-  - `compute_macd(close: pd.Series, fast: int, slow: int, ...) -> tuple[pd.Series, pd.Series, pd.Series]`: Computes MACD line, signal line, and histogram with Rust acceleration and Polars fallback.
-  - `compute_bollinger_bands(close: pd.Series, period: int, std_dev: float) -> tuple[pd.Series, pd.Series, pd.Series, pd.Series, pd.Series]`: Computes Bollinger Bands: upper, middle, lower, pct_b, bandwidth.
-  - `compute_atr(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> pd.Series`: Computes canonical Wilder ATR with Rust acceleration and Polars fallback.
-  - `compute_adx(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> tuple[pd.Series, pd.Series, pd.Series]`: Computes ADX, +DI, and -DI using compiled Rust kernel or vectorized Polars engine.
-  - `compute_pivot_points(high: float, low: float, close: float, ...) -> dict[str, Any]`: Computes Classical / Camarilla / Fibonacci / Woodie Pivot Points from one bar.
-  - `compute_ichimoku(df: pd.DataFrame, tenkan_period: int, kijun_period: int, ...) -> dict[str, Any]`: Computes causal Ichimoku Kinko Hyo components (zero negative-shift look-ahead):
 
 #### `cointegration.py` - *Cointegration & Mean-Reversion Analysis for Commodity, Equity, and FX Pairs.*
 - **Path**: [`src/monika/domain/indicators/cointegration.py`](src/monika/domain/indicators/cointegration.py)
@@ -16155,15 +16130,6 @@
   - `should_defer_sse_banner_prefix(pending_prefix_chunks: list[tuple[str, str]], kind: str, txt: str) -> bool`: Hold opening SSE chunks while text could still resolve into an upstream error banner.
   - `handle_buffered_tool_chunk() -> tuple[bool, bool, bool, float]`: Emit reasoning chunks or 2s keepalive heartbeats after content clears banner-prefix gating.
 
-#### `_antigravity_bridge_launcher.py` - *Isolated sandbox preparation, ACP auth probing, and daemon launcher for Antigravity bridge.*
-- **Path**: [`src/monika/infrastructure/auth/_antigravity_bridge_launcher.py`](src/monika/infrastructure/auth/_antigravity_bridge_launcher.py)
-- **Top-Level Functions**:
-  - `cleanup_ephemeral_session_artifacts(gemini_dir: Path, session_id: str | None) -> None`: Prune ephemeral ACP conversation DBs and brain directories under isolated `--gemini-dir`.
-  - `ensure_isolated_gemini_dir(base_dir: Path | None) -> Path`: Create isolated `--gemini-dir` overriding user settings with strict permission-deny defaults.
-  - `ensure_isolated_sandbox_dir(base_dir: Path | None) -> Path`: Create isolated sandbox working directory with no workspace rule files.
-  - `probe_agy_cli_auth_status(timeout: float, profile: Any, profile_id: str) -> dict[str, Any]`: Verify official Antigravity CLI login status via a zero-inference
-  - `ensure_antigravity_bridge_running(proxy_url: str | None, wait_seconds: float) -> bool`: Ensure the local ACP `antigravity_bridge_server.py` daemon is running and version-compatible.
-
 #### `acp_pool.py` - *Lazy multi-profile worker pool for the multiplexed Antigravity ACP bridge.*
 - **Path**: [`src/monika/infrastructure/auth/acp_pool.py`](src/monika/infrastructure/auth/acp_pool.py)
 - **Classes**:
@@ -16234,6 +16200,15 @@
   - `check_antigravity_bridge_health(proxy_url: str | None, timeout: float) -> dict[str, Any]`: Probe the local Antigravity ACP bridge `/v1/health` endpoint without triggering LLM generation.
   - `terminate_pid_tree(pid: int | None) -> bool`: Terminate a spawned process tree safely by PID.
   - `safe_unlink_private_file(path: Path) -> None`: Remove a private runtime file, self-healing legacy Windows read/write-only ACLs.
+
+#### `antigravity_bridge_launcher.py` - *Isolated sandbox preparation, ACP auth probing, and daemon launcher for Antigravity bridge.*
+- **Path**: [`src/monika/infrastructure/auth/antigravity_bridge_launcher.py`](src/monika/infrastructure/auth/antigravity_bridge_launcher.py)
+- **Top-Level Functions**:
+  - `cleanup_ephemeral_session_artifacts(gemini_dir: Path, session_id: str | None) -> None`: Prune ephemeral ACP conversation DBs and brain directories under isolated `--gemini-dir`.
+  - `ensure_isolated_gemini_dir(base_dir: Path | None) -> Path`: Create isolated `--gemini-dir` overriding user settings with strict permission-deny defaults.
+  - `ensure_isolated_sandbox_dir(base_dir: Path | None) -> Path`: Create isolated sandbox working directory with no workspace rule files.
+  - `probe_agy_cli_auth_status(timeout: float, profile: Any, profile_id: str) -> dict[str, Any]`: Verify official Antigravity CLI login status via a zero-inference
+  - `ensure_antigravity_bridge_running(proxy_url: str | None, wait_seconds: float) -> bool`: Ensure the local ACP `antigravity_bridge_server.py` daemon is running and version-compatible.
 
 #### `antigravity_profiles.py` - *Isolated multi-profile storage, environment preparation, hygiene checks, and read-only SQLite outcome inspection.*
 - **Path**: [`src/monika/infrastructure/auth/antigravity_profiles.py`](src/monika/infrastructure/auth/antigravity_profiles.py)
@@ -16333,8 +16308,6 @@
     - `async is_connected() -> bool` - *Universal check whether broker connection is active.*
     - `async get_deal_history(ticket: Optional[int], symbol: Optional[str], date_from: Any, ...) -> List[dict]` - *Return executed broker deals filtered by ticket, symbol, and/or time range.*
     - `async get_order_history(ticket: Optional[int], symbol: Optional[str], date_from: Any, ...) -> List[dict]` - *Return historical broker orders filtered by ticket, symbol, and/or time range.*
-- **Top-Level Functions**:
-  - `create_broker_adapter_from_settings(settings: Optional[dict[str, Any]]) -> Optional[BrokerAdapter]`: Canonical factory for instantiating BrokerAdapter based on execution configuration.
 
 #### `ibkr_adapter.py` - *Interactive Brokers Execution Adapter (Async, Fail-Closed).*
 - **Path**: [`src/monika/infrastructure/brokers/ibkr_adapter.py`](src/monika/infrastructure/brokers/ibkr_adapter.py)

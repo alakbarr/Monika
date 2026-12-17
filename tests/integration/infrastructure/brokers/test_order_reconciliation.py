@@ -38,7 +38,8 @@ from monika.infrastructure.database.models import (
     TradeOutcome,
     AssetAnalysis,
 )
-from monika.infrastructure.brokers.broker_adapter import SimulatedBrokerAdapter, MT5LiveAdapter
+from monika.infrastructure.brokers.mt5_live_adapter import MT5LiveAdapter
+from monika.infrastructure.brokers.simulated_broker_adapter import SimulatedBrokerAdapter
 from monika.application.execution.execution_service import ExecutionService, ExecutionResult
 from monika.application.scheduler.order_reconciler import OrderReconciler
 from monika.core.primitives.event_bus import get_event_bus, reset_event_bus, OrderStateChangedEvent
@@ -701,7 +702,7 @@ class TestReconcilerHardenedEdgeCases:
 
     def test_mt5_remote_gateway_adapter_instantiation_and_get_orders(self):
         """Verify MT5RemoteGatewayAdapter can be instantiated without TypeError."""
-        from monika.infrastructure.brokers.broker_adapter import MT5RemoteGatewayAdapter
+        from monika.infrastructure.brokers.mt5_remote_gateway_adapter import MT5RemoteGatewayAdapter
 
         adapter = MT5RemoteGatewayAdapter(gateway_url="http://localhost:8080")
         assert hasattr(adapter, "get_orders")

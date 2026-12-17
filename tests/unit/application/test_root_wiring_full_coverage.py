@@ -787,7 +787,7 @@ def test_sync_broker_registry_and_build_risk_gate_branches(monkeypatch: pytest.M
     try:
         # Empty registry triggers _register_builtins()
         monkeypatch.setattr(
-            "monika.infrastructure.brokers.broker_adapter.create_broker_adapter_from_settings",
+            "monika.infrastructure.brokers.broker_factory.create_broker_adapter_from_settings",
             lambda _cfg: None,
         )
         res1 = bootstrap_mod._sync_broker_registry({"execution": {"adapter_type": "simulated"}})

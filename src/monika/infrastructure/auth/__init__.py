@@ -6,11 +6,14 @@
 OAuth and Subscription Credential Management for Monika Trading Agent.
 """
 
+from monika.infrastructure.auth.antigravity_bridge_launcher import (
+    ensure_antigravity_bridge_running,
+    probe_agy_cli_auth_status,
+)
 from monika.infrastructure.auth.antigravity_bridge import (
     BRIDGE_PROTOCOL_VERSION,
     DEFAULT_ANTIGRAVITY_PROXY_URL,
     check_antigravity_bridge_health,
-    ensure_antigravity_bridge_running,
     find_agy_binary,
     get_antigravity_bridge_token,
     get_antigravity_gemini_dir,
@@ -19,7 +22,6 @@ from monika.infrastructure.auth.antigravity_bridge import (
     get_antigravity_sandbox_dir,
     is_antigravity_installed,
     is_antigravity_needed_in_settings,
-    probe_agy_cli_auth_status,
 )
 from monika.infrastructure.auth.antigravity_profiles import (
     APP_DATA_DIR_NAME,

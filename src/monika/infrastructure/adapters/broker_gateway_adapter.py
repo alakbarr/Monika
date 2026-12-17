@@ -24,10 +24,8 @@ from monika.domain.ports.broker_gateway_port import (
 )
 from monika.domain.ports.execution import BrokerPort
 from monika.infrastructure.brokers import mt5_compat
-from monika.infrastructure.brokers.broker_adapter import (
-    SimulatedBrokerAdapter,
-    create_broker_adapter_from_settings,
-)
+from monika.infrastructure.brokers.broker_factory import create_broker_adapter_from_settings
+from monika.infrastructure.brokers.simulated_broker_adapter import SimulatedBrokerAdapter
 from monika.infrastructure.brokers.ea_bridge.heartbeat_writer import HeartbeatManager
 from monika.infrastructure.brokers.idempotency_guard import IdempotencyGuard, get_idempotency_guard
 from monika.infrastructure.brokers.mt5.broker_time import BrokerTimeResolver
@@ -245,13 +243,13 @@ class InfrastructureBrokerGatewayAdapter(BrokerGatewayPort):
         key = str(name or "").strip().lower()
         kw: dict[str, Any] = dict(kwargs)
         if key in ("live", "mt5", "mt5_live"):
-            from monika.infrastructure.brokers.broker_adapter import MT5LiveAdapter
+            from monika.infrastructure.brokers.mt5_live_adapter import MT5LiveAdapter
 
             return MT5LiveAdapter(**kw)
         if key in ("simulated", "paper"):
             return SimulatedBrokerAdapter(**kw)
         if key == "remote_gateway":
-            from monika.infrastructure.brokers.broker_adapter import MT5RemoteGatewayAdapter
+            from monika.infrastructure.brokers.mt5_remote_gateway_adapter import MT5RemoteGatewayAdapter
 
             return MT5RemoteGatewayAdapter(**kw)
         if key in ("ibkr", "interactive_brokers"):
@@ -285,7 +283,7 @@ class InfrastructureBrokerGatewayAdapter(BrokerGatewayPort):
         dry_run: bool = True,
         service: Optional[object] = None,
     ) -> BrokerPort:
-        from monika.infrastructure.brokers.broker_adapter import MT5LiveAdapter
+        from monika.infrastructure.brokers.mt5_live_adapter import MT5LiveAdapter
 
         client_obj: Any = client
         return MT5LiveAdapter(client_obj, settings=dict(settings), dry_run=dry_run, service=service)
@@ -294,7 +292,7 @@ class InfrastructureBrokerGatewayAdapter(BrokerGatewayPort):
         return InfrastructureOrderRateThrottlerAdapter(RateThrottler(settings=dict(settings)))
 
     def is_live_terminal_broker(self, adapter: object) -> bool:
-        from monika.infrastructure.brokers.broker_adapter import MT5LiveAdapter
+        from monika.infrastructure.brokers.mt5_live_adapter import MT5LiveAdapter
 
         return isinstance(adapter, MT5LiveAdapter)
 

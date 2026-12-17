@@ -51,7 +51,7 @@ from monika.core.container import ServiceContainer
 from monika.core.primitives.event_bus import CircuitBreakerEvent, EventBus
 from monika.core.security.supply_chain_quarantine import SupplyChainQuarantine
 from monika.infrastructure.brokers.broker_adapter import Order as AdapterOrder
-from monika.infrastructure.brokers.broker_adapter import SimulatedBrokerAdapter
+from monika.infrastructure.brokers.simulated_broker_adapter import SimulatedBrokerAdapter
 from monika.infrastructure.brokers.idempotency_guard import IdempotencyGuard
 from monika.infrastructure.database.models import (
     Base,

@@ -61,7 +61,8 @@ from monika.domain.ports import UnitOfWorkPort, register_evidence_store_factory
 from monika.domain.risk.position_sizing import SizingResult
 from monika.domain.risk.risk_gate import RiskGate, RiskVerdict
 from monika.domain.risk.trade_proposal import TradeProposal
-from monika.infrastructure.brokers.broker_adapter import MT5LiveAdapter, SimulatedBrokerAdapter
+from monika.infrastructure.brokers.mt5_live_adapter import MT5LiveAdapter
+from monika.infrastructure.brokers.simulated_broker_adapter import SimulatedBrokerAdapter
 from monika.infrastructure.brokers.idempotency_guard import IdempotencyGuard
 from monika.infrastructure.database import db as database_db
 from monika.infrastructure.database.models import (
@@ -3123,7 +3124,7 @@ async def test_execution_remaining_11_microgaps_100pct(bound_db: Any, weekday_cl
     from monika.domain.risk.position_sizing import SizingResult
     from monika.domain.risk.risk_gate import RiskVerdict
     from monika.domain.risk.trade_proposal import TradeProposal
-    from monika.infrastructure.brokers.broker_adapter import SimulatedBrokerAdapter
+    from monika.infrastructure.brokers.simulated_broker_adapter import SimulatedBrokerAdapter
     from monika.infrastructure.database.models import (
         DXYData,
         EconomicCalendar,

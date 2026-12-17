@@ -204,8 +204,10 @@ class SqlAlchemyServiceOperatorStoreRepository:
     async def ensure_runtime_sidecars(self, settings: Mapping[str, object]) -> None:
         settings_dict = dict(settings)
         try:
-            from monika.infrastructure.auth.antigravity_bridge import (
+            from monika.infrastructure.auth.antigravity_bridge_launcher import (
                 ensure_antigravity_bridge_running,
+            )
+            from monika.infrastructure.auth.antigravity_bridge import (
                 is_antigravity_needed_in_settings,
             )
 

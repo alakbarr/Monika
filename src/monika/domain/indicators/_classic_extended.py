@@ -527,7 +527,7 @@ def compute_cvd_series(
     return pd.Series(delta, index=close.index).cumsum()
 
 
-from monika.domain.indicators.classic import (
+from monika.domain.indicators._classic_core import (
     compute_atr,
     compute_macd,
     compute_moving_averages,

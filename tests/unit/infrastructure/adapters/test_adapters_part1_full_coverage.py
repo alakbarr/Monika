@@ -136,7 +136,10 @@ def test_agent_runtime_ops_adapter_full_coverage() -> None:
         patch(
             "monika.infrastructure.providers.nine_router_provider.NineRouterProvider.ensure_running", return_value=True
         ),
-        patch("monika.infrastructure.auth.antigravity_bridge.ensure_antigravity_bridge_running", return_value="agy"),
+        patch(
+            "monika.infrastructure.auth.antigravity_bridge_launcher.ensure_antigravity_bridge_running",
+            return_value="agy",
+        ),
         patch(
             "monika.infrastructure.auth.antigravity_bridge.check_antigravity_bridge_health",
             return_value={"healthy": True},
@@ -417,10 +420,10 @@ async def test_broker_gateway_adapter_full_coverage() -> None:
         assert gw.resolve_broker({}) == "sim"
     assert gw.create_simulated_broker() is not None
     assert gw.create_named_broker("simulated", initial_balance=5000.0) is not None
-    with patch("monika.infrastructure.brokers.broker_adapter.MT5LiveAdapter", return_value="live"):
+    with patch("monika.infrastructure.brokers.mt5_live_adapter.MT5LiveAdapter", return_value="live"):
         assert gw.create_named_broker("live") == "live"
         assert gw.create_live_broker(MagicMock(), settings={}) == "live"
-    with patch("monika.infrastructure.brokers.broker_adapter.MT5RemoteGatewayAdapter", return_value="rgw"):
+    with patch("monika.infrastructure.brokers.mt5_remote_gateway_adapter.MT5RemoteGatewayAdapter", return_value="rgw"):
         assert gw.create_named_broker("remote_gateway") == "rgw"
     with patch("monika.infrastructure.brokers.ibkr_adapter.IBKRBrokerAdapter", return_value="ibkr"):
         assert gw.create_named_broker("ibkr") == "ibkr"

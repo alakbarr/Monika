@@ -118,7 +118,7 @@ def test_provider_registry_antigravity_acp_provider_creation():
             return_value="local-boot-token-123",
         ),
         patch("monika.infrastructure.auth.antigravity_bridge.check_antigravity_bridge_health") as mock_health,
-        patch("monika.infrastructure.auth.antigravity_bridge.ensure_antigravity_bridge_running") as mock_spawn,
+        patch("monika.infrastructure.auth.antigravity_bridge_launcher.ensure_antigravity_bridge_running") as mock_spawn,
     ):
         client = ProviderRegistry.create_client(
             provider_name="antigravity",
@@ -342,7 +342,10 @@ def test_antigravity_profile_routing_headers_and_pricing() -> None:
     ) > Decimal("0")
 
     # Persistent profile header across init & set_api_key
-    with patch("monika.infrastructure.auth.antigravity_bridge.ensure_antigravity_bridge_running", return_value=8765):
+    with patch(
+        "monika.infrastructure.auth.antigravity_bridge_launcher.ensure_antigravity_bridge_running",
+        return_value=8765,
+    ):
         prov = AntigravityProvider(
             model="gemini-3.8-flash",
             profile_id="acct_b",

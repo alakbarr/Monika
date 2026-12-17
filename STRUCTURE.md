@@ -1783,12 +1783,12 @@ Monika/
 │       │   ├── auth/
 │       │   │   ├── __init__.py
 │       │   │   ├── _acp_http_helpers.py
-│       │   │   ├── _antigravity_bridge_launcher.py
 │       │   │   ├── acp_pool.py
 │       │   │   ├── acp_protocol.py
 │       │   │   ├── acp_server.py
 │       │   │   ├── acp_worker.py
 │       │   │   ├── antigravity_bridge.py
+│       │   │   ├── antigravity_bridge_launcher.py
 │       │   │   ├── antigravity_profiles.py
 │       │   │   ├── codex_device_flow.py
 │       │   │   └── oauth_store.py

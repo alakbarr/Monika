@@ -205,7 +205,7 @@ class MT5ConnectionComponent(MT5ClientBase):
             )
             self._connected = success
             if success:
-                from . import primitives as _primitives_mod
+                import monika.infrastructure.brokers.mt5.primitives as _primitives_mod
 
                 pw = getattr(self, "_process_worker", None)
                 proc_mode = pw.last_trade_mode if pw is not None else None

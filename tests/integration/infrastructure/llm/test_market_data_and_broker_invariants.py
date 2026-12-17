@@ -19,7 +19,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from monika.core.analytics.pricing import is_paid_model
 from monika.core.primitives import clock
 from monika.infrastructure.auth.oauth_store import is_token_expiring
-from monika.infrastructure.brokers.broker_adapter import Order, SimulatedBrokerAdapter
+from monika.infrastructure.brokers.broker_adapter import Order
+from monika.infrastructure.brokers.simulated_broker_adapter import SimulatedBrokerAdapter
 from monika.infrastructure.brokers.idempotency_guard import IdempotencyGuard
 from monika.infrastructure.brokers.mt5.market_data import MT5MarketDataMixin
 from monika.infrastructure.credentials.credential_pool import CredentialPool

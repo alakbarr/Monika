@@ -26,8 +26,8 @@ from monika.infrastructure.brokers.broker_adapter import (
     BrokerAdapter,
     _get_contract_size,
     _get_pip_size,
-    create_broker_adapter_from_settings,
 )
+from monika.infrastructure.brokers.broker_factory import create_broker_adapter_from_settings
 from monika.infrastructure.brokers.ea_bridge.heartbeat_writer import HeartbeatManager
 from monika.infrastructure.brokers.ibkr_adapter import IBKRBrokerAdapter
 from monika.infrastructure.brokers.idempotency_guard import (

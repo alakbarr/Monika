@@ -34,7 +34,8 @@ from monika.core.config.settings import is_placeholder_secret, load_settings
 from monika.core.exceptions import BrokerConnectionError
 from monika.core.paths import atomic_write_text
 from monika.domain.execution.broker_plugin import OrderRequest
-from monika.infrastructure.brokers.broker_adapter import BrokerAdapter, MT5LiveAdapter
+from monika.infrastructure.brokers.broker_adapter import BrokerAdapter
+from monika.infrastructure.brokers.mt5_live_adapter import MT5LiveAdapter
 from monika.infrastructure.brokers.ea_bridge.heartbeat_writer import EA_STALE_THRESHOLD_SECONDS, HeartbeatManager
 from monika.infrastructure.network.remote_tunnel_manager import probe_tailscale
 

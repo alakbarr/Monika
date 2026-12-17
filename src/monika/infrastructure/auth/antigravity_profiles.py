@@ -156,7 +156,7 @@ def ensure_isolated_profile_dir(
     prune_existing: bool = False,
 ) -> Path:
     """Create isolated `--gemini-dir` & sandbox directories with fail-closed `settings.json`."""
-    from monika.infrastructure.auth._antigravity_bridge_launcher import cleanup_ephemeral_session_artifacts
+    from monika.infrastructure.auth.antigravity_bridge_launcher import cleanup_ephemeral_session_artifacts
 
     for d in (paths.profile_root, paths.app_data_dir, paths.sandbox_dir, paths.runtime_temp_root):
         d.mkdir(parents=True, exist_ok=True)

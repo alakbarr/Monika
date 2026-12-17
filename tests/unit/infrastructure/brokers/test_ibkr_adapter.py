@@ -14,7 +14,7 @@ import pytest
 from monika.application.execution.broker_registry import BrokerAdapterRegistry
 from monika.core.config import IBKRConfig, TradingAgentConfig, migrate_config
 from monika.domain.execution.broker_plugin import OrderRequest
-from monika.infrastructure.brokers.broker_adapter import create_broker_adapter_from_settings
+from monika.infrastructure.brokers.broker_factory import create_broker_adapter_from_settings
 from monika.infrastructure.brokers.ibkr_adapter import (
     IBKR_LIVE_PORTS,
     IBKRBrokerAdapter,

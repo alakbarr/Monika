@@ -90,7 +90,7 @@ def _sync_broker_registry(
     """Connect BrokerAdapterRegistry to application container settings and active adapter."""
     from monika.application.execution.broker_registry import BrokerAdapterRegistry, _register_builtins
     from monika.core.config.settings import resolve_execution_adapter_type
-    from monika.infrastructure.brokers.broker_adapter import create_broker_adapter_from_settings
+    from monika.infrastructure.brokers.broker_factory import create_broker_adapter_from_settings
 
     if not BrokerAdapterRegistry.list_registered():
         _register_builtins()

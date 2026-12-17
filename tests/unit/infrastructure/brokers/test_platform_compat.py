@@ -14,7 +14,7 @@ from monika.core.platform import (
     normalize_path,
     patch_proactor_connection_lost,
 )
-from monika.infrastructure.brokers.broker_adapter import MT5RemoteGatewayAdapter
+from monika.infrastructure.brokers.mt5_remote_gateway_adapter import MT5RemoteGatewayAdapter
 
 
 def test_platform_detection_and_event_loop_factory():
@@ -265,7 +265,7 @@ async def test_trading_agent_start_connects_remote_gateway():
     with patch("monika.infrastructure.brokers.mt5.client.MT5Client"):
         agent._init_components()
 
-    from monika.infrastructure.brokers.broker_adapter import MT5LiveAdapter
+    from monika.infrastructure.brokers.mt5_live_adapter import MT5LiveAdapter
 
     custom_adapter = getattr(agent.execution_service, "broker_adapter", None)
     assert custom_adapter is not None

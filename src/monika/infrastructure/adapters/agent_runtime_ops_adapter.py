@@ -227,9 +227,9 @@ class InfrastructureAgentRuntimeOpsAdapter(AgentRuntimeOpsPort):
         return bool(nr_mod.NineRouterProvider.ensure_running())
 
     def ensure_antigravity_bridge_running(self) -> object:
-        from monika.infrastructure.auth import antigravity_bridge as agy_mod
+        from monika.infrastructure.auth import antigravity_bridge_launcher as agy_launcher
 
-        return agy_mod.ensure_antigravity_bridge_running()
+        return agy_launcher.ensure_antigravity_bridge_running()
 
     def check_antigravity_bridge_health(self) -> dict[str, object]:
         from monika.infrastructure.auth import antigravity_bridge as agy_mod

@@ -317,7 +317,8 @@ def register_canonical_infrastructure_ports(container: Any) -> None:
 
 def get_infra_runtime_bindings() -> dict[str, Any]:
     """Return concrete infrastructure callbacks, adapters, and factories for runtime port wiring."""
-    from monika.infrastructure.brokers.broker_adapter import OrderRequest, SimulatedBrokerAdapter, _get_pip_size
+    from monika.infrastructure.brokers.broker_adapter import OrderRequest, _get_pip_size
+    from monika.infrastructure.brokers.simulated_broker_adapter import SimulatedBrokerAdapter
     from monika.infrastructure.brokers.mt5.client import MT5Client
     from monika.infrastructure.data_ingestion.sources.brent_yfinance import get_brent_price
     from monika.infrastructure.data_ingestion.sources.circuit_breaker import get_data_feed_circuit_breaker

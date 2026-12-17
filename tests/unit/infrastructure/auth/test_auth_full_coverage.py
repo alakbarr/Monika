@@ -22,7 +22,7 @@ from typing import Any
 import pytest
 
 import monika.infrastructure.auth as auth_pkg
-import monika.infrastructure.auth._antigravity_bridge_launcher as launcher
+import monika.infrastructure.auth.antigravity_bridge_launcher as launcher
 import monika.infrastructure.auth.acp_protocol as acp_proto
 import monika.infrastructure.auth.acp_server as acp_srv
 import monika.infrastructure.auth.acp_worker as acp_wkr
@@ -665,7 +665,7 @@ async def test_codex_device_flow_async_flows(monkeypatch: pytest.MonkeyPatch) ->
 
 
 # ---------------------------------------------------------------------------
-# antigravity_bridge.py & _antigravity_bridge_launcher.py
+# antigravity_bridge.py & antigravity_bridge_launcher.py
 # ---------------------------------------------------------------------------
 
 

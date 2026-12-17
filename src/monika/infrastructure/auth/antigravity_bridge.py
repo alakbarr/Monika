@@ -517,13 +517,3 @@ def _build_bridge_process_env(port: int, agy_path: Path | None) -> dict[str, str
         if val is not None and val != "":
             clean_env[key] = val
     return clean_env
-
-
-from monika.infrastructure.auth._antigravity_bridge_launcher import (
-    _wait_rpc_response as _wait_rpc_response,
-    cleanup_ephemeral_session_artifacts as cleanup_ephemeral_session_artifacts,
-    ensure_antigravity_bridge_running as ensure_antigravity_bridge_running,
-    ensure_isolated_gemini_dir as ensure_isolated_gemini_dir,
-    ensure_isolated_sandbox_dir as ensure_isolated_sandbox_dir,
-    probe_agy_cli_auth_status as probe_agy_cli_auth_status,
-)

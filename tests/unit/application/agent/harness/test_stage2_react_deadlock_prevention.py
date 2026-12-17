@@ -9,7 +9,8 @@ from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
 from monika.application.analysis.tools.executor import ToolExecutor
 from monika.application.analysis.tools.tool_guardrails import ReadBeforeActGuard
 from monika.domain.risk.risk_gate import RiskGate
-from monika.infrastructure.brokers.broker_adapter import BrokerAdapter, MT5LiveAdapter
+from monika.infrastructure.brokers.broker_adapter import BrokerAdapter
+from monika.infrastructure.brokers.mt5_live_adapter import MT5LiveAdapter
 from monika.infrastructure.database.models import AssetAnalysis
 from monika.infrastructure.providers.base_provider import BaseLLMClient, MockBlock, MockResponse
 from tests.conftest import create_mock_async_session

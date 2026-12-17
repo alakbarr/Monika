@@ -83,7 +83,7 @@ def test_shared_resolvers_and_broker_registry_wiring():
         resolve_shared_risk_gate,
     )
     from monika.application.execution.broker_registry import BrokerAdapterRegistry, _register_builtins
-    from monika.infrastructure.brokers.broker_adapter import SimulatedBrokerAdapter
+    from monika.infrastructure.brokers.simulated_broker_adapter import SimulatedBrokerAdapter
 
     BrokerAdapterRegistry.reset()
     _register_builtins()

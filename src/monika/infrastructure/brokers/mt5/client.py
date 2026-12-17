@@ -60,14 +60,12 @@ from .primitives import (
     _market_book_release,
     format_mt5_error,
 )
-from . import (
-    connection as _conn_mod,
-    constants as _const_mod,
-    execution as _exec_mod,
-    market_data as _md_mod,
-    order_ops as _order_ops_mod,
-    primitives as _prim_mod,
-)
+import monika.infrastructure.brokers.mt5.connection as _conn_mod
+import monika.infrastructure.brokers.mt5.constants as _const_mod
+import monika.infrastructure.brokers.mt5.execution as _exec_mod
+import monika.infrastructure.brokers.mt5.market_data as _md_mod
+import monika.infrastructure.brokers.mt5.order_ops as _order_ops_mod
+import monika.infrastructure.brokers.mt5.primitives as _prim_mod
 
 
 class MT5Client(

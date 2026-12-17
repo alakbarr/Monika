@@ -29,12 +29,14 @@ from monika.core.llm.upstream_banner_guard import (
     parse_reset_seconds as _parse_reset_seconds,
 )
 from monika.core.security.env_sanitizer import SAFE_SYSTEM_KEYS as _SHARED_SAFE_KEYS
-from monika.infrastructure.auth.antigravity_bridge import (
-    BRIDGE_PROTOCOL_VERSION,
-    _build_agy_clean_env,
+from monika.infrastructure.auth.antigravity_bridge_launcher import (
     cleanup_ephemeral_session_artifacts,
     ensure_isolated_gemini_dir as _shared_ensure_isolated_gemini_dir,
     ensure_isolated_sandbox_dir as _shared_ensure_isolated_sandbox_dir,
+)
+from monika.infrastructure.auth.antigravity_bridge import (
+    BRIDGE_PROTOCOL_VERSION,
+    _build_agy_clean_env,
     find_agy_binary,
     get_antigravity_gemini_dir,
     get_antigravity_sandbox_dir,

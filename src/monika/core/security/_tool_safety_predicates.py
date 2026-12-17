@@ -554,7 +554,7 @@ def is_external_mcp_safe(
     return cap in PTC_ALLOWED_CAPABILITIES
 
 
-from monika.core.security.tool_classification import (
+from monika.core.security._tool_classification_constants import (
     AUDITED_PARALLEL_SAFE_READ_TOOLS,
     FILE_WRITE_TOOLS,
     MUTATING_ACTIONS_MAP,

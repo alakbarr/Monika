@@ -23,7 +23,7 @@ from monika.application.execution.service import (
 )
 from monika.core.primitives import clock
 from monika.domain.entities.order_status import OrderStatus
-from monika.infrastructure.brokers.broker_adapter import SimulatedBrokerAdapter
+from monika.infrastructure.brokers.simulated_broker_adapter import SimulatedBrokerAdapter
 from monika.infrastructure.database import db as database_db
 from monika.infrastructure.database.models import (
     AssetAnalysis,
@@ -347,8 +347,11 @@ async def test_broker_registry_effect_gate_exec_service_health_check_full_covera
             get_active_broker()
 
         with (
-            patch("monika.infrastructure.brokers.broker_adapter.MT5LiveAdapter", return_value="mt5_live_inst"),
-            patch("monika.infrastructure.brokers.broker_adapter.MT5RemoteGatewayAdapter", return_value="remote_inst"),
+            patch("monika.infrastructure.brokers.mt5_live_adapter.MT5LiveAdapter", return_value="mt5_live_inst"),
+            patch(
+                "monika.infrastructure.brokers.mt5_remote_gateway_adapter.MT5RemoteGatewayAdapter",
+                return_value="remote_inst",
+            ),
             patch("monika.infrastructure.brokers.ibkr_adapter.IBKRBrokerAdapter", return_value="ibkr_inst"),
         ):
             BrokerAdapterRegistry._adapters.clear()
@@ -1533,7 +1536,7 @@ async def test_analysis_executor_preflight_submission_full_coverage(bound_db: An
     from monika.core.container import get_container
     from monika.domain.risk.position_sizing import SizingResult
     from monika.domain.risk.risk_gate import RiskVerdict
-    from monika.infrastructure.brokers.broker_adapter import MT5LiveAdapter
+    from monika.infrastructure.brokers.mt5_live_adapter import MT5LiveAdapter
     from monika.infrastructure.database.repositories.execution_order_store_repository import (
         SqlAlchemyExecutionOrderStoreRepository,
     )
@@ -2829,7 +2832,7 @@ async def test_application_execution_remaining_143_lines_coverage(
     from monika.domain.risk.position_sizing import SizingResult
     from monika.domain.risk.risk_gate import RiskVerdict
     from monika.domain.risk.trade_proposal import TradeProposal
-    from monika.infrastructure.brokers.broker_adapter import MT5LiveAdapter
+    from monika.infrastructure.brokers.mt5_live_adapter import MT5LiveAdapter
     from monika.infrastructure.database.repositories.execution_order_store_repository import (
         SqlAlchemyExecutionOrderStoreRepository,
     )

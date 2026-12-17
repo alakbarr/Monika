@@ -250,8 +250,8 @@ def test_infrastructure_layer_identity_and_parity():
     assert shim_dm.PriceOHLCV is canon_dm.PriceOHLCV
 
     # 2. Broker adapters identity
-    import monika.infrastructure.brokers.broker_adapter as shim_ba
-    import monika.infrastructure.brokers.broker_adapter as canon_ba
+    import monika.infrastructure.brokers as shim_ba
+    import monika.infrastructure.brokers.simulated_broker_adapter as canon_ba
 
     assert shim_ba.SimulatedBrokerAdapter is canon_ba.SimulatedBrokerAdapter
 

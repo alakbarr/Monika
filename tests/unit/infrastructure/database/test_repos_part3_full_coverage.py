@@ -3135,13 +3135,14 @@ async def test_service_operator_and_token_audit_repositories(
     assert isinstance(op_repo.detect_subscription_provider_flags({}), dict)
     op_repo.configure_llm_rate_limiters({})
 
+    import monika.infrastructure.auth.antigravity_bridge_launcher as agy_launcher_mod
     import monika.infrastructure.auth.antigravity_bridge as agy_bridge_mod
     import monika.infrastructure.brokers.ea_bridge.ea_installer as ea_inst_mod
     import monika.infrastructure.ml.timesfm_engine as tfm_mod
     from monika.domain.ports.onboarding_infra_port import EaSyncResultDTO
 
     monkeypatch.setattr(agy_bridge_mod, "is_antigravity_needed_in_settings", lambda s: True)
-    monkeypatch.setattr(agy_bridge_mod, "ensure_antigravity_bridge_running", lambda: True)
+    monkeypatch.setattr(agy_launcher_mod, "ensure_antigravity_bridge_running", lambda: True)
     monkeypatch.setattr(tfm_mod, "ensure_timesfm_sidecar_running", lambda **kw: True)
     monkeypatch.setattr(
         ea_inst_mod.EaInstallerAdapter,

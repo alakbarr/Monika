@@ -25,6 +25,7 @@ import urllib.request
 
 import pytest
 
+import monika.infrastructure.auth.antigravity_bridge_launcher as ag_launcher
 import monika.infrastructure.auth.acp_server as bridge_srv
 import monika.infrastructure.auth.antigravity_bridge as ag_auth
 
@@ -238,7 +239,7 @@ def test_ensure_antigravity_bridge_running_stale_pid_and_spawn(tmp_path: Path):
         patch("monika.infrastructure.auth.antigravity_bridge.subprocess.Popen") as mock_popen,
         patch("monika.infrastructure.auth.antigravity_bridge.time.sleep"),
     ):
-        assert ag_auth.ensure_antigravity_bridge_running("http://127.0.0.1:8899/v1", wait_seconds=2.0) is True
+        assert ag_launcher.ensure_antigravity_bridge_running("http://127.0.0.1:8899/v1", wait_seconds=2.0) is True
         mock_kill.assert_called_once_with(424242, kill_process_group=False)
         assert mock_popen.called
         spawn_env = mock_popen.call_args.kwargs["env"]
@@ -319,7 +320,7 @@ def test_probe_agy_cli_auth_status_acp_handshake(tmp_path: Path):
         patch("monika.infrastructure.auth.antigravity_bridge.subprocess.Popen", side_effect=_fake_popen),
         patch("monika.infrastructure.auth.antigravity_bridge.terminate_pid_tree", return_value=True),
     ):
-        res = ag_auth.probe_agy_cli_auth_status(timeout=5.0)
+        res = ag_launcher.probe_agy_cli_auth_status(timeout=5.0)
     fake_proc.close_pipes()
     assert res["installed"] is True
     assert res["authenticated"] is True

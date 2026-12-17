@@ -13,7 +13,7 @@ from sqlalchemy import select
 from monika.application.execution.execution_service import ExecutionService
 from monika.core.primitives import clock
 from monika.domain.risk.trade_proposal import TradeProposal
-from monika.infrastructure.brokers.broker_adapter import SimulatedBrokerAdapter
+from monika.infrastructure.brokers.simulated_broker_adapter import SimulatedBrokerAdapter
 from monika.infrastructure.brokers.idempotency_guard import (
     IdempotencyGuard,
     IdempotencyState,

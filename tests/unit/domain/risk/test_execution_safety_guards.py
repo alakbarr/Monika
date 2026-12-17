@@ -102,7 +102,7 @@ def test_sc5_trigger_checker_properties():
 
 @pytest.mark.asyncio
 async def test_ex7_ex8_simulated_broker_adapter_parity_and_pending_sltp():
-    from monika.infrastructure.brokers.broker_adapter import SimulatedBrokerAdapter
+    from monika.infrastructure.brokers.simulated_broker_adapter import SimulatedBrokerAdapter
     from monika.infrastructure.database.models import Order
 
     adapter = SimulatedBrokerAdapter(initial_balance=10000.0)
