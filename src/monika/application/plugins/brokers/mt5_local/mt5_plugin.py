@@ -14,10 +14,10 @@ from typing import Any, Dict, List, Optional
 from monika.application.plugins.engine.contract import PluginCategory, PluginMetadata, PluginOrigin
 from monika.domain.execution.broker_plugin import (
     AccountInfo,
+    BrokerInstrumentSpec,
     BrokerPlugin,
     DealData,
     ExitReason,
-    InstrumentSpec,
     PositionData,
     TickData,
 )
@@ -96,7 +96,7 @@ class MT5LocalBrokerPlugin(BrokerPlugin):
             logger.debug(f"[MT5LocalBrokerPlugin] get_tick error: {e}")
         return None
 
-    async def get_symbol_spec(self, symbol: str) -> InstrumentSpec:
+    async def get_symbol_spec(self, symbol: str) -> BrokerInstrumentSpec:
         sym = symbol.upper()
         if self.mt5_client:
             try:
@@ -106,7 +106,7 @@ class MT5LocalBrokerPlugin(BrokerPlugin):
                     pt = float(info.get("point") or 0.0001)
                     digits = int(info.get("digits", 5) or 5)
                     pip_sz = pt * (10 if digits in (5, 3) else 1)
-                    return InstrumentSpec(
+                    return BrokerInstrumentSpec(
                         symbol=sym,
                         contract_size=cs,
                         pip_size=pip_sz,
@@ -122,7 +122,7 @@ class MT5LocalBrokerPlugin(BrokerPlugin):
         ds = get_instrument_spec(sym)
         if ds is None:
             raise ValueError(f"Unknown instrument specification: {sym}")
-        return InstrumentSpec(
+        return BrokerInstrumentSpec(
             symbol=sym,
             contract_size=ds.contract_size,
             pip_size=ds.pip_size,

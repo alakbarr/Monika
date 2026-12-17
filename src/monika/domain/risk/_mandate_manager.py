@@ -15,6 +15,13 @@ from typing import Any
 
 from monika.domain.risk._approval_models import BoundedMandate
 from monika.domain.risk.approval_transport import canonical_json
+from monika.domain.risk.defaults import (
+    DEFAULT_MANDATE_MAX_DAILY_DRAWDOWN_PCT,
+    DEFAULT_MANDATE_MAX_LEVERAGE,
+    DEFAULT_MANDATE_MAX_OPEN_POSITIONS,
+    DEFAULT_MANDATE_MAX_RISK_PER_TRADE_PCT,
+    DEFAULT_MANDATE_TTL_DAYS,
+)
 
 logger = logging.getLogger("monika.domain.risk.approval_hub")
 
@@ -28,11 +35,11 @@ def issue_mandate(
     hub: Any,
     operator: str,
     authorized_symbols: list[str] | None = None,
-    max_risk_pct: float = 2.0,
-    max_daily_dd_pct: float = 5.0,
-    max_open_positions: int = 5,
-    max_leverage: float = 30.0,
-    ttl_days: float = 30.0,
+    max_risk_pct: float = DEFAULT_MANDATE_MAX_RISK_PER_TRADE_PCT,
+    max_daily_dd_pct: float = DEFAULT_MANDATE_MAX_DAILY_DRAWDOWN_PCT,
+    max_open_positions: int = DEFAULT_MANDATE_MAX_OPEN_POSITIONS,
+    max_leverage: float = DEFAULT_MANDATE_MAX_LEVERAGE,
+    ttl_days: float = DEFAULT_MANDATE_TTL_DAYS,
     metadata: dict[str, Any] | None = None,
     secret: str | bytes | None = None,
 ) -> BoundedMandate:

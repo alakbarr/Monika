@@ -37,7 +37,7 @@ class TickData:
 
 
 @dataclass(frozen=True)
-class InstrumentSpec:
+class BrokerInstrumentSpec:
     symbol: str
     contract_size: float = 100000.0
     pip_size: float = 0.0001
@@ -236,7 +236,7 @@ class BrokerPlugin(TradingPlugin, ABC):
         pass
 
     @abstractmethod
-    async def get_symbol_spec(self, symbol: str) -> InstrumentSpec:
+    async def get_symbol_spec(self, symbol: str) -> BrokerInstrumentSpec:
         """Fetch broker contract specifications."""
         pass
 

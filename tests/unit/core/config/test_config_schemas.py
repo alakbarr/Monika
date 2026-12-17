@@ -310,3 +310,50 @@ def test_scanner_and_partial_trailing_stop_and_cluster_risk_schemas():
 
     validated = validate_config({"trading": {"scanner": {"profile": "dual_tf_core"}}})
     assert validated.trading is not None and validated.trading.scanner is not None
+
+
+def test_risk_config_canonical_aliases_and_fail_closed_coalescing() -> None:
+    """Verify RiskConfig resolves risk/drawdown aliases and coalesces conflicting limits fail-closed."""
+    # Single alias maps to canonical value and exposes legacy attribute/subscript lookups
+    alias_only = RiskConfig.model_validate({"max_risk_per_trade_percent": 0.75, "daily_drawdown_limit": 2.5})
+    assert alias_only.risk_percent_per_trade == 0.75
+    assert alias_only.max_risk_per_trade_percent == 0.75
+    assert alias_only.risk_per_trade_pct == 0.75
+    assert alias_only["max_risk_per_trade_percent"] == 0.75
+    assert alias_only["risk_per_trade_pct"] == 0.75
+    assert alias_only.max_risk_per_trade_pct == 0.75
+    assert alias_only.max_daily_drawdown_percent == 2.5
+    assert alias_only.daily_drawdown_limit == 2.5
+    assert alias_only["daily_drawdown_limit"] == 2.5
+
+    # Conflicting canonical vs alias limits must keep the stricter (min) bound
+    stricter = RiskConfig.model_validate(
+        {
+            "risk_percent_per_trade": 2.0,
+            "risk_per_trade_pct": 0.4,
+            "max_daily_drawdown_percent": 4.0,
+            "daily_drawdown_limit": 2.0,
+        }
+    )
+    assert stricter.risk_percent_per_trade == 0.4
+    assert stricter.max_daily_drawdown_percent == 2.0
+
+    # Canonical None overridden when valid alias provided; alias None preserved cleanly
+    none_canonical = RiskConfig.model_validate({"risk_percent_per_trade": None, "max_risk_per_trade_pct": 0.8})
+    assert none_canonical.risk_percent_per_trade == 0.8
+    none_alias = RiskConfig.model_validate({"max_risk_per_trade_percent": None})
+    assert none_alias.risk_percent_per_trade is None
+    canonical_with_none_alias = RiskConfig.model_validate({"risk_percent_per_trade": 1.25, "risk_per_trade_pct": None})
+    assert canonical_with_none_alias.risk_percent_per_trade == 1.25
+
+    # Unknown attribute still raises AttributeError (exercises super().__getattr__ path)
+    with pytest.raises(AttributeError):
+        _ = alias_only.nonexistent_risk_attribute
+
+    # Non-dict input and unparseable canonical/alias inputs fail Pydantic validation cleanly
+    with pytest.raises(ValidationError):
+        RiskConfig.model_validate("not_a_dict")
+    with pytest.raises(ValidationError):
+        RiskConfig.model_validate({"risk_percent_per_trade": "invalid_num", "risk_per_trade_pct": 1.0})
+    with pytest.raises(ValidationError):
+        RiskConfig.model_validate({"risk_per_trade_pct": "invalid_num"})

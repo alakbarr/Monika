@@ -54,7 +54,7 @@ class RateLimitVerdict:
 
 
 @dataclass(frozen=True)
-class OrderFlowSnapshot:
+class BrokerOrderFlowSnapshot:
     """Typed order-book / DOM snapshot for an instrument."""
 
     symbol: str
@@ -168,7 +168,7 @@ class OrderRateThrottlerPort(Protocol):
 class OrderFlowPort(Protocol):
     """Pure domain port reading broker depth-of-market / order-flow snapshots."""
 
-    async def fetch_snapshot(self, symbol: str) -> OrderFlowSnapshot:
+    async def fetch_snapshot(self, symbol: str) -> BrokerOrderFlowSnapshot:
         """Fetch aggregated DOM / order-flow snapshot for `symbol`."""
         ...
 
@@ -296,7 +296,7 @@ __all__ = [
     "BrokerHealthPort",
     "BrokerHealthSnapshot",
     "OrderFlowPort",
-    "OrderFlowSnapshot",
+    "BrokerOrderFlowSnapshot",
     "OrderIdempotencyPort",
     "OrderRateThrottlerPort",
     "RateLimitVerdict",

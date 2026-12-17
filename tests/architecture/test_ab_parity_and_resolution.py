@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from monika.domain.macro.regime_classifier import MacroRegime, RegimeClassifier
+from monika.domain.macro.regime_classifier import RegimeClassifier, SystemicMacroRegime
 
 
 # ==============================================================================
@@ -274,7 +274,7 @@ def test_ab_safety_preservation_liquidity_contraction():
     """
     env = RegimeClassifier.classify(dxy=102.35, us10y_yield=2.66)
 
-    assert env.regime == MacroRegime.LIQUIDITY_CONTRACTION
+    assert env.regime == SystemicMacroRegime.LIQUIDITY_CONTRACTION
     assert env.allowed_crypto_longs is False, "Crypto BUY must remain strictly prohibited"
     assert env.allowed_commodity_longs is False, "Commodity BUY must remain strictly prohibited"
     assert "strictly prohibited" in env.reasoning.lower()

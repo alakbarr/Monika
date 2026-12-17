@@ -382,7 +382,7 @@ async def test_upgrade_subcommand_all_branches(monkeypatch: pytest.MonkeyPatch, 
         def render_report(self) -> int:
             return 0
 
-    monkeypatch.setattr(doc_mod, "SystemDoctor", FakeDoc)
+    monkeypatch.setattr(doc_mod, "CliSystemDoctor", FakeDoc)
     monkeypatch.setattr(sw_mod, "SetupWizard", lambda: SimpleNamespace(_test_db_connection=lambda u: True))
     monkeypatch.setattr(sub_upgrade.Confirm, "ask", lambda *a, **kw: True)
     monkeypatch.setattr(sub_upgrade.Prompt, "ask", lambda *a, **kw: "postgresql+asyncpg://u:p@localhost:5432/db")
@@ -461,7 +461,7 @@ async def test_upgrade_subcommand_all_branches(monkeypatch: pytest.MonkeyPatch, 
         def render_report(self) -> int:
             return 0
 
-    monkeypatch.setattr(doc_mod, "SystemDoctor", FakeDoc)
+    monkeypatch.setattr(doc_mod, "CliSystemDoctor", FakeDoc)
     assert await up.execute(SimpleNamespace(yes=True, skip_npm=False, skip_weights=True)) == 0
 
     # 2) docker non-zero, alembic non-zero, npm non-zero, 9router absent, weights yes & ok, AtomicConfigWriter fails

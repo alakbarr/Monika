@@ -16,7 +16,7 @@ import uuid
 
 import yaml
 
-from monika.core.config._schemas_trading import UiPreferencesConfig
+from monika.core.config._schemas_platform import UiPreferencesConfig
 from monika.core.config.atomic_writer import AtomicConfigWriter
 from monika.core.config.file_lock import config_file_lock
 from monika.domain.ports.ui_bridge_port import UiBridgeCommandResult, UiBridgePort

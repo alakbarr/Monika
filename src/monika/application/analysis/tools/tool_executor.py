@@ -12,17 +12,9 @@ from monika.application.analysis.tools.executor import (
     FACTOR_CONSISTENCY_TOLERANCE,
     FACTOR_POINT_MAP,
     FACTORS_WITH_VARIABLE_WEIGHT,
+    ToolExecutor,
     get_default_registry,
 )
-from monika.application.analysis.tools.executor import (
-    ToolExecutor as _PrimaryToolExecutor,
-)
-
-
-class ToolExecutor(_PrimaryToolExecutor):
-    """Facade ToolExecutor maintaining full backward compatibility."""
-
-    pass
 
 
 __all__ = [

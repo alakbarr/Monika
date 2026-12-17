@@ -20,7 +20,7 @@ from monika.core.primitives.event_bus import EventBus, TickPriceEvent
 from monika.domain.entities.order import OrderEntity
 from monika.domain.entities.order_status import InvalidOrderStateTransitionError, OrderStatus
 from monika.domain.execution.bracket_optimizer import BracketOptimizer, get_symbol_decimals
-from monika.domain.execution.broker_plugin import BrokerPlugin, InstrumentSpec, normalize_order_request
+from monika.domain.execution.broker_plugin import BrokerInstrumentSpec, BrokerPlugin, normalize_order_request
 from monika.domain.execution.market_friction import (
     CryptoFriction,
     CryptoMarketRules,
@@ -277,13 +277,13 @@ def test_order_creator_and_broker_plugin_branches() -> None:
         OrderCreator.set_order_class(prev_order_cls)
     assert OrderCreator.validate_order_parameters("EURUSD", "BUY", 1.10, None, None) == (True, None)
 
-    # BrokerPlugin InstrumentSpec branches + concrete BrokerPlugin init
-    spec_empty = InstrumentSpec(symbol="")
+    # BrokerPlugin BrokerInstrumentSpec branches + concrete BrokerPlugin init
+    spec_empty = BrokerInstrumentSpec(symbol="")
     assert spec_empty.symbol == ""
-    spec_unknown = InstrumentSpec(symbol="COMPLETELY_UNKNOWN_ASSET")
+    spec_unknown = BrokerInstrumentSpec(symbol="COMPLETELY_UNKNOWN_ASSET")
     assert spec_unknown.pip_size == 0.0001
     with patch("monika.domain.risk.instruments.instruments.get_instrument_spec", side_effect=RuntimeError("boom")):
-        spec_err = InstrumentSpec(symbol="EURUSD")
+        spec_err = BrokerInstrumentSpec(symbol="EURUSD")
         assert spec_err.pip_size == 0.0001
 
     class _DummyBroker(BrokerPlugin):
@@ -313,7 +313,7 @@ def test_order_creator_and_broker_plugin_branches() -> None:
             return None
 
         async def get_symbol_spec(self, symbol):
-            return InstrumentSpec(symbol=symbol)
+            return BrokerInstrumentSpec(symbol=symbol)
 
         async def get_open_positions(self, symbol=None):
             return []
@@ -363,7 +363,7 @@ def test_order_creator_and_broker_plugin_branches() -> None:
             return None
 
         async def get_symbol_spec(self, symbol):
-            return InstrumentSpec(symbol=symbol)
+            return BrokerInstrumentSpec(symbol=symbol)
 
         async def get_open_positions(self, symbol=None):
             return []

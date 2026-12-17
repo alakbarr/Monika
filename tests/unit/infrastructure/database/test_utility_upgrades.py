@@ -1,10 +1,10 @@
 import pytest
-from monika.infrastructure.database.models import CycleEvent
+from monika.infrastructure.database.models import CycleEventRecord
 from monika.application.analysis.tools.base_handler import DisaggregatedToolResult
 
 
 def test_cycle_event_model():
-    event = CycleEvent(
+    event = CycleEventRecord(
         cycle_id="cycle_20260921_1900",
         sequence=1,
         event_type="macro_bias_assessed",

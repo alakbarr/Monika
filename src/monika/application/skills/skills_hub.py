@@ -41,7 +41,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from monika.application.skills.skills_guard import AuditReport, SkillsGuard
+from monika.application.skills.skills_guard import SkillAuditReport, SkillsGuard
 from monika.core.paths import get_runtime_skills_dir, get_skills_dir
 from monika.core.security.supply_chain_quarantine import SupplyChainQuarantine
 
@@ -387,7 +387,7 @@ class SkillsHub:
             return pattern.sub("`[blocked_inline_shell_command]`", text)
         return text
 
-    def audit_skill(self, name: str) -> Optional[AuditReport]:
+    def audit_skill(self, name: str) -> Optional[SkillAuditReport]:
         """Runs static AST security audit on a registered skill."""
         meta = self._skills.get(name)
         if not meta:
@@ -401,7 +401,7 @@ class SkillsHub:
         source_dir: str,
         category: str = "general",
         enforce_security: bool = True,
-    ) -> Tuple[bool, str, Optional[AuditReport]]:
+    ) -> Tuple[bool, str, Optional[SkillAuditReport]]:
         """
         Installs a new skill package from local directory into the appropriate category folder,
         subject to strict static AST security audit.

@@ -50,7 +50,7 @@ CRON_JOB_SELECT_COLS = ", ".join(CRON_JOB_COLUMNS)
 ALLOWED_CRON_CAPABILITY_SCOPES = frozenset({"read_only", "analysis_only", "coding_readonly"})
 
 
-class DeliveryStatus:
+class CronDeliveryStatus:
     PENDING = "PENDING"
     SENDING = "SENDING"
     SENT = "SENT"

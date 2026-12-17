@@ -229,14 +229,14 @@ async def _cmd_logs(args: Any) -> None:
 
 async def _cmd_doctor(args: Any) -> int:
     from monika.interfaces.cli.context import silence_cli_console_logs
-    from monika.interfaces.cli.doctor import SystemDoctor
+    from monika.interfaces.cli.doctor import CliSystemDoctor
 
     silence_cli_console_logs()
     logging.getLogger("monika.infrastructure.database.db").setLevel(logging.WARNING)
 
     live_flag = getattr(args, "live", False)
     offline_flag = getattr(args, "offline", False)
-    doc = SystemDoctor(
+    doc = CliSystemDoctor(
         fix=getattr(args, "fix", False),
         live_probes=True if live_flag else (not offline_flag),
         verbose=getattr(args, "verbose", False),

@@ -13,7 +13,7 @@ from monika.infrastructure.database.models import (
     ActivityLog,
     AssetAnalysis,
     ConfluenceFactorOutcome,
-    CycleEvent,
+    CycleEventRecord,
     CyclePerformance,
     DebateTranscript,
     EconomicCalendar,
@@ -188,7 +188,7 @@ async def cleanup_old_data(
             (DebateTranscript, "created_at", debate_days, "DebateTranscript"),
             (MacroLiquidityCreditMetric, "record_date", macro_liq_days, "MacroLiquidityCreditMetric"),
             (PatternScreeningCache, "screened_at", pattern_days, "PatternScreeningCache"),
-            (CycleEvent, "timestamp", cycle_event_days, "CycleEvent"),
+            (CycleEventRecord, "timestamp", cycle_event_days, "CycleEvent"),
             (OrderEvent, "timestamp", order_event_days, "OrderEvent"),
             (TradingStateLog, "recorded_at", state_log_days, "TradingStateLog"),
         ]

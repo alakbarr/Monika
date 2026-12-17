@@ -862,7 +862,7 @@ async def test_inspect_ctrl_all_branches(
         def render_report(self, json_output: bool = False) -> int:
             return 0
 
-    monkeypatch.setattr(doc_mod, "SystemDoctor", FakeDoc)
+    monkeypatch.setattr(doc_mod, "CliSystemDoctor", FakeDoc)
     assert await inspect_ctrl_mod._cmd_doctor(SimpleNamespace(offline=True)) == 0
 
     # _cmd_setup

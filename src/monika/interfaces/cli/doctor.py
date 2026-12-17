@@ -34,7 +34,7 @@ from monika.interfaces.cli.theme import (
 logger = logging.getLogger("Monika.Interfaces.CLI.Doctor")
 
 
-class SystemDoctor(CoreSystemDoctor):
+class CliSystemDoctor(CoreSystemDoctor):
     """CLI specialization of SystemDoctor that renders rich terminal reports."""
 
     def render_report(self, *, json_output: bool = False) -> int:
@@ -116,4 +116,4 @@ class SystemDoctor(CoreSystemDoctor):
             return 0
 
 
-__all__ = ["DiagnosticItem", "SystemDoctor"]
+__all__ = ["DiagnosticItem", "CliSystemDoctor"]

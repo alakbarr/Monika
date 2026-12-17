@@ -62,7 +62,7 @@ from monika.infrastructure.database.domain_models.market import (
 from monika.infrastructure.database.domain_models.memory import (
     CandidateLesson,
     ContextSpillBlob,
-    CycleEvent,
+    CycleEventRecord,
     DecisionMemory,
     DecisionReflection,
     HarnessExperienceRecord,
@@ -216,7 +216,7 @@ __all__ = [
     "CandidateLesson",
     "ContextSpillBlob",
     "UserMarketIntel",
-    "CycleEvent",
+    "CycleEventRecord",
     "HarnessExperienceRecord",
     # System
     "RiskState",

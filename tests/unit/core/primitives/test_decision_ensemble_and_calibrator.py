@@ -25,7 +25,7 @@ from monika.application.calibration.decision_calibrator import (
     reset_decision_calibrator,
 )
 from monika.core.primitives.decision_ensemble import (
-    DecisionEnsembleConfig,
+    DecisionEnsembleRuntimeConfig,
     RollingBrierTracker,
     compute_dynamic_brier_weights,
     fuse_binary_probabilities,
@@ -231,7 +231,7 @@ def test_decision_ensemble_math_and_tracker() -> None:
 @pytest.mark.asyncio
 async def test_run_decision_ensemble_parallel_timeout_and_fallback() -> None:
     """Verify TaskGroup parallel execution, 1.2s secondary timeout cap, exception fallback, and calibration."""
-    cfg = DecisionEnsembleConfig(enabled=True, secondary_timeout_seconds=0.2)
+    cfg = DecisionEnsembleRuntimeConfig(enabled=True, secondary_timeout_seconds=0.2)
 
     async def _fast_primary() -> dict[str, Any]:
         return {"prob": 0.90}
@@ -300,7 +300,7 @@ async def test_run_decision_ensemble_parallel_timeout_and_fallback() -> None:
         primary_call=_fast_primary,
         secondary_call=_never_sec,
         extract_prob=lambda d: float(d["prob"]),
-        config=DecisionEnsembleConfig(enabled=False),
+        config=DecisionEnsembleRuntimeConfig(enabled=False),
         task_role="disabled_test",
     )
     assert sec_called is False and verdict_disabled.primary_available is True

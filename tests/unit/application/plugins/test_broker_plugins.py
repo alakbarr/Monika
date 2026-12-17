@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 from monika.domain.execution.broker_plugin import (
     BrokerPlugin,
     TickData,
-    InstrumentSpec,
+    BrokerInstrumentSpec,
     PositionData,
     AccountInfo,
 )

@@ -16,7 +16,7 @@ from typing import Optional, Tuple
 logger = logging.getLogger(__name__)
 
 
-class MacroRegime(str, Enum):
+class SystemicMacroRegime(str, Enum):
     """Systemic macro regimes affecting asset cross-correlations."""
 
     STRONG_DOLLAR_EXPANSION = "STRONG_DOLLAR_EXPANSION"
@@ -32,7 +32,7 @@ class MacroEnvironment:
 
     dxy_value: float
     us10y_yield: Optional[float]
-    regime: MacroRegime
+    regime: SystemicMacroRegime
     allowed_commodity_longs: bool
     allowed_crypto_longs: bool
     reasoning: str
@@ -67,7 +67,7 @@ class RegimeClassifier:
             return MacroEnvironment(
                 dxy_value=0.0,
                 us10y_yield=None,
-                regime=MacroRegime.UNKNOWN,
+                regime=SystemicMacroRegime.UNKNOWN,
                 allowed_commodity_longs=False,
                 allowed_crypto_longs=False,
                 reasoning="Fail-Closed: DXY is missing, non-finite, or <= 0; unknown macro regime.",
@@ -87,7 +87,7 @@ class RegimeClassifier:
                     return MacroEnvironment(
                         dxy_value=dxy_val,
                         us10y_yield=None,
-                        regime=MacroRegime.UNKNOWN,
+                        regime=SystemicMacroRegime.UNKNOWN,
                         allowed_commodity_longs=False,
                         allowed_crypto_longs=False,
                         reasoning=f"Fail-Closed: {y_label} is non-finite ({y_arg!r}); unknown macro regime.",
@@ -117,7 +117,7 @@ class RegimeClassifier:
                 return MacroEnvironment(
                     dxy_value=dxy_val,
                     us10y_yield=y_display,
-                    regime=MacroRegime.LIQUIDITY_CONTRACTION,
+                    regime=SystemicMacroRegime.LIQUIDITY_CONTRACTION,
                     allowed_commodity_longs=False,
                     allowed_crypto_longs=False,
                     reasoning=(
@@ -128,7 +128,7 @@ class RegimeClassifier:
             return MacroEnvironment(
                 dxy_value=dxy_val,
                 us10y_yield=y_display,
-                regime=MacroRegime.STRONG_DOLLAR_EXPANSION,
+                regime=SystemicMacroRegime.STRONG_DOLLAR_EXPANSION,
                 allowed_commodity_longs=False,
                 allowed_crypto_longs=False,
                 reasoning=(
@@ -141,7 +141,7 @@ class RegimeClassifier:
             return MacroEnvironment(
                 dxy_value=dxy_val,
                 us10y_yield=y_display,
-                regime=MacroRegime.RISK_ON_EXPANSION,
+                regime=SystemicMacroRegime.RISK_ON_EXPANSION,
                 allowed_commodity_longs=True,
                 allowed_crypto_longs=True,
                 reasoning=(
@@ -153,7 +153,7 @@ class RegimeClassifier:
         return MacroEnvironment(
             dxy_value=dxy_val,
             us10y_yield=y_display,
-            regime=MacroRegime.NEUTRAL,
+            regime=SystemicMacroRegime.NEUTRAL,
             allowed_commodity_longs=True,
             allowed_crypto_longs=True,
             reasoning=f"Neutral macro regime (DXY={dxy_val:.2f}). Standard technical/macro confluence applies.",
@@ -185,7 +185,7 @@ class RegimeClassifier:
             return False, f"Fail-Closed: Unrecognized trade direction {direction!r}"
 
         env = cls.classify(dxy=dxy, us10y_yield=us10y_yield, real_yield=real_yield, nominal_yield=nominal_yield)
-        if env.regime == MacroRegime.UNKNOWN:
+        if env.regime == SystemicMacroRegime.UNKNOWN:
             return False, env.reasoning
 
         if dir_clean != "buy":

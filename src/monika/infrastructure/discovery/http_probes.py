@@ -22,7 +22,7 @@ from typing import Optional
 from monika.core.models.resolver import resolve_effective_base_url
 from monika.core.models.schema import ProviderSpec, normalize_rate_per_1m
 from monika.core.security.log_redactor import redact_sensitive_text
-from monika.domain.ports.model_discovery_port import DiscoveredModelEntry, ProviderDiscoveryResult
+from monika.domain.ports.model_discovery_port import DiscoveredModelRecord, ProviderDiscoveryResult
 from monika.infrastructure.discovery.base import (
     HttpFetcher,
     now_utc_iso,
@@ -109,7 +109,7 @@ async def probe_openrouter_models(
             provider_id=provider.id, status="error", fetched_at=now_utc_iso(), error="missing_data_list"
         )
 
-    entries: list[DiscoveredModelEntry] = []
+    entries: list[DiscoveredModelRecord] = []
     for row in raw_list:
         if not isinstance(row, dict):
             continue
@@ -155,7 +155,7 @@ async def probe_openrouter_models(
         )
         supports_reasoning = bool({"reasoning", "include_reasoning"} & params)
         entries.append(
-            DiscoveredModelEntry(
+            DiscoveredModelRecord(
                 id=mid,
                 provider=provider.id,
                 wire_model=mid,
@@ -214,7 +214,7 @@ async def probe_google_gemini_models(
             provider_id=provider.id, status="error", fetched_at=now_utc_iso(), error="missing_models_list"
         )
 
-    entries: list[DiscoveredModelEntry] = []
+    entries: list[DiscoveredModelRecord] = []
     for row in raw_models:
         if not isinstance(row, dict):
             continue
@@ -231,7 +231,7 @@ async def probe_google_gemini_models(
         max_out = _clamp_int(row.get("outputTokenLimit"), 8192 if not is_embed else 64, minimum=64, maximum=2_000_000)
         thinking = bool(row.get("thinking")) or wire.lower().startswith(("gemini-2.5-", "gemini-3", "gemini-4"))
         entries.append(
-            DiscoveredModelEntry(
+            DiscoveredModelRecord(
                 id=wire,
                 provider=provider.id,
                 wire_model=wire,
@@ -290,7 +290,7 @@ async def probe_anthropic_models(
             provider_id=provider.id, status="error", fetched_at=now_utc_iso(), error="missing_data_list"
         )
 
-    entries: list[DiscoveredModelEntry] = []
+    entries: list[DiscoveredModelRecord] = []
     for row in raw_data:
         if not isinstance(row, dict):
             continue
@@ -300,7 +300,7 @@ async def probe_anthropic_models(
         low = mid.lower()
         thinking = "3-7" in low or "-4" in low or "4." in low
         entries.append(
-            DiscoveredModelEntry(
+            DiscoveredModelRecord(
                 id=mid,
                 provider=provider.id,
                 wire_model=mid,
@@ -368,7 +368,7 @@ async def probe_openai_compat_models(
         )
 
     is_local = provider.kind == "local"
-    entries: list[DiscoveredModelEntry] = []
+    entries: list[DiscoveredModelRecord] = []
     for row in raw_rows:
         if not isinstance(row, dict):
             continue
@@ -394,7 +394,7 @@ async def probe_openai_compat_models(
             maximum=2_000_000,
         )
         entries.append(
-            DiscoveredModelEntry(
+            DiscoveredModelRecord(
                 id=canonical_id,
                 provider=provider.id,
                 wire_model=mid,
@@ -447,7 +447,7 @@ async def probe_ollama_models(
             provider_id=provider.id, status="error", fetched_at=now_utc_iso(), error="missing_models_list"
         )
 
-    entries: list[DiscoveredModelEntry] = []
+    entries: list[DiscoveredModelRecord] = []
     for row in raw_models:
         if not isinstance(row, dict):
             continue
@@ -460,7 +460,7 @@ async def probe_ollama_models(
         families = {str(f).lower() for f in (raw_fams if isinstance(raw_fams, list) else []) if isinstance(f, str)}
         low = name.lower()
         entries.append(
-            DiscoveredModelEntry(
+            DiscoveredModelRecord(
                 id=name,
                 provider=provider.id,
                 wire_model=name,

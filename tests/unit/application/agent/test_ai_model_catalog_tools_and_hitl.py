@@ -156,7 +156,7 @@ def isolated_ai_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path
         *, provider_ids: Any = None, include_cli: bool = True, timeout: float = 15.0
     ) -> dict[str, Any]:
         from monika.domain.ports.model_discovery_port import (
-            DiscoveredModelEntry as PortDiscEntry,
+            DiscoveredModelRecord as PortDiscEntry,
             ProviderDiscoveryResult,
         )
 

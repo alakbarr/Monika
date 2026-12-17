@@ -277,7 +277,7 @@ class UserMarketIntel(Base):
             return {}
 
 
-class CycleEvent(Base):
+class CycleEventRecord(Base):
     """Event-sourced analytical and execution decision ledger for quantitative audit trails."""
 
     __tablename__ = "cycle_events"
@@ -325,6 +325,6 @@ __all__ = [
     "CandidateLesson",
     "ContextSpillBlob",
     "UserMarketIntel",
-    "CycleEvent",
+    "CycleEventRecord",
     "HarnessExperienceRecord",
 ]

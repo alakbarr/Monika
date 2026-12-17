@@ -476,6 +476,8 @@
   - `class McpServerConfig(SubscriptableConfig)`
   - `class McpClientConfig(SubscriptableConfig)`
   - `class McpConfig(SubscriptableConfig)`
+  - `class UIConfig(SubscriptableConfig)`
+  - `class UiPreferencesConfig(SubscriptableConfig)`: Typed persistent dashboard UI preferences (isolated from CLI TUI theme config).
 
 #### `_schemas_trading.py` - *Pydantic Schemas for strongly-typed configuration validation (H6, M-3, M-4, Wave 5 strict extra='forbid').*
 - **Path**: [`src/monika/core/config/_schemas_trading.py`](src/monika/core/config/_schemas_trading.py)
@@ -491,6 +493,10 @@
   - `class FlashCrashConfig(SubscriptableConfig)`
   - `class VolatilityParityConfig(SubscriptableConfig)`
   - `class RiskConfig(SubscriptableConfig)`
+    - `max_risk_per_trade_percent() -> float | None`
+    - `risk_per_trade_pct() -> float | None`
+    - `max_risk_per_trade_pct() -> float | None`
+    - `daily_drawdown_limit() -> float | None`
     - `validate_council_risk_overrides() -> RiskConfig`
   - `class PaperTradingConfig(SubscriptableConfig)`
   - `class TaskRoleConfig(SubscriptableConfig)`
@@ -530,8 +536,6 @@
   - `class TimesFMConfig(SubscriptableConfig)`
   - `class MT5Config(SubscriptableConfig)`
   - `class TradingConfig(SubscriptableConfig)`
-  - `class UIConfig(SubscriptableConfig)`
-  - `class UiPreferencesConfig(SubscriptableConfig)`: Typed persistent dashboard UI preferences (isolated from CLI TUI theme config).
 
 #### `_section_resolvers.py` - *Normalized config section resolution helpers re-exported by `monika.core.config.settings`.*
 - **Path**: [`src/monika/core/config/_section_resolvers.py`](src/monika/core/config/_section_resolvers.py)
@@ -706,6 +710,7 @@
 #### `risk_defaults.py` - *Canonical risk-contract defaults shared by code and ``settings.example.yaml``.*
 - **Path**: [`src/monika/core/config/risk_defaults.py`](src/monika/core/config/risk_defaults.py)
 - **Top-Level Functions**:
+  - `coalesce_risk_alias_mapping(data: Any) -> Any`: Resolve legacy risk/drawdown alias keys fail-closed before Pydantic extra='forbid' validation.
   - `get_timesfm_config(settings: dict[str, Any] | None) -> dict[str, Any]`: Return normalized TimesFM configuration supporting both `timesfm` and `trading.timesfm`.
 
 #### `role_profiles.py` - *Role Capability Profiles covering all Monika canonical task roles across 6 domain profiles:*
@@ -1300,7 +1305,7 @@
 #### `decision_ensemble.py` - *Asymmetric Brier-Weighted Decision Ensemble with Temperature Smoothing & JSD Escalation.*
 - **Path**: [`src/monika/core/primitives/decision_ensemble.py`](src/monika/core/primitives/decision_ensemble.py)
 - **Classes**:
-  - `class DecisionEnsembleConfig`: Configuration governing Asymmetric Brier-Weighted Decision Model fusion.
+  - `class DecisionEnsembleRuntimeConfig`: Configuration governing Asymmetric Brier-Weighted Decision Model fusion.
   - `class BinaryEnsembleVerdict`: Calibrated outcome of Asymmetric Brier-Weighted binary decision fusion.
   - `class RollingBrierTracker`: Thread-safe bounded rolling Brier tracker keyed by (model_name, task_role).
     - `__init__(max_samples: int) -> None`
@@ -1308,7 +1313,7 @@
     - `get_brier(model_name: str, task_role: str) -> float | None` - *Return rolling Brier score if at least `min_samples` observations exist.*
     - `clear() -> None` - *Clear all recorded rolling observations.*
 - **Top-Level Functions**:
-  - `resolve_ensemble_config(settings: Mapping[str, Any] | None) -> DecisionEnsembleConfig`: Resolve `DecisionEnsembleConfig` safely from settings mapping.
+  - `resolve_ensemble_config(settings: Mapping[str, Any] | None) -> DecisionEnsembleRuntimeConfig`: Resolve `DecisionEnsembleRuntimeConfig` safely from settings mapping.
   - `temperature_smooth_probs(probs: Mapping[str, float], alpha: float) -> dict[str, float]`: Smooth quantized 0/1 probabilities (e.g., Jev Choice/Noul) toward uniform by alpha.
   - `js_divergence(p_dist: Mapping[str, float], q_dist: Mapping[str, float], eps: float) -> float`: Epsilon-smoothed base-2 Jensen-Shannon divergence bounded in [0.0, 1.0].
   - `compute_dynamic_brier_weights(primary_brier: float | None, secondary_brier: float | None) -> tuple[float, float]`: Compute bounded asymmetric inverse-Brier fusion weights when rolling telemetry exists.
@@ -2328,7 +2333,7 @@
 - **Classes**:
   - `class ExitReason(str, Enum)`
   - `class TickData`
-  - `class InstrumentSpec`
+  - `class BrokerInstrumentSpec`
   - `class PositionData`
   - `class DealData`
   - `class AccountInfo`
@@ -2342,7 +2347,7 @@
     - `async is_connected() -> bool` - *Check active connectivity status.*
     - `async ensure_connected() -> bool` - *Auto-reconnect if connection dropped.*
     - `async get_tick(symbol: str) -> Optional[TickData]` - *Fetch latest live quote for symbol.*
-    - `async get_symbol_spec(symbol: str) -> InstrumentSpec` - *Fetch broker contract specifications.*
+    - `async get_symbol_spec(symbol: str) -> BrokerInstrumentSpec` - *Fetch broker contract specifications.*
     - `async get_open_positions(symbol: Optional[str]) -> List[PositionData]` - *Fetch current open positions.*
     - `async get_account_info() -> AccountInfo` - *Fetch account balance, equity, and margin levels.*
     - `async submit_order(order: Any) -> Dict[str, Any]` - *Submit a new market or pending order.*
@@ -4253,7 +4258,7 @@
 #### `regime_classifier.py` - *Macro Regime Classification and Sovereign Flow Adjudication Engine.*
 - **Path**: [`src/monika/domain/macro/regime_classifier.py`](src/monika/domain/macro/regime_classifier.py)
 - **Classes**:
-  - `class MacroRegime(str, Enum)`: Systemic macro regimes affecting asset cross-correlations.
+  - `class SystemicMacroRegime(str, Enum)`: Systemic macro regimes affecting asset cross-correlations.
   - `class MacroEnvironment`: Immutable representation of classified macro environment.
   - `class RegimeClassifier`: Deterministic Macro Regime Classifier.
     - `classify(dxy: float, us10y_yield: Optional[float]) -> MacroEnvironment` - *Classify macro environment from point-in-time DXY and US 10Y real / nominal yield.*
@@ -4792,7 +4797,7 @@
   - `class BrokerClockSnapshot`: Typed broker clock offset relative to UTC.
   - `class RateLimitVerdict`: Typed verdict from the broker order rate throttler.
     - `retry_after() -> float` - *Backward-compatible alias for retry_after_seconds.*
-  - `class OrderFlowSnapshot`: Typed order-book / DOM snapshot for an instrument.
+  - `class BrokerOrderFlowSnapshot`: Typed order-book / DOM snapshot for an instrument.
   - `class BrokerClockPort(Protocol)`: Pure domain port resolving broker server UTC offset and canonical bar timestamps.
     - `resolve_offset_seconds(settings: Optional[Mapping[str, object]]) -> int` - *Resolve broker server UTC offset in seconds.*
     - `get_clock_snapshot(settings: Optional[Mapping[str, object]]) -> BrokerClockSnapshot` - *Return current UTC time alongside active broker offset.*
@@ -4810,7 +4815,7 @@
     - `async acquire() -> RateLimitVerdict` - *Attempt to acquire a rate-limit token immediately.*
     - `async wait_and_acquire() -> RateLimitVerdict` - *Wait up to `timeout` seconds for a rate-limit token.*
   - `class OrderFlowPort(Protocol)`: Pure domain port reading broker depth-of-market / order-flow snapshots.
-    - `async fetch_snapshot(symbol: str) -> OrderFlowSnapshot` - *Fetch aggregated DOM / order-flow snapshot for `symbol`.*
+    - `async fetch_snapshot(symbol: str) -> BrokerOrderFlowSnapshot` - *Fetch aggregated DOM / order-flow snapshot for `symbol`.*
   - `class BrokerGatewayPort(Protocol)`: Canonical gateway resolving typed broker adapters, clock, health, idempotency, throttling, and order flow.
     - `resolve_broker(settings: Mapping[str, object]) -> Optional[BrokerPort]` - *Resolve configured BrokerPort (Simulated, Live Terminal, Remote Gateway, or IBKR).*
     - `create_simulated_broker() -> BrokerPort` - *Create an isolated simulated BrokerPort for paper trading or backtesting.*
@@ -5309,7 +5314,7 @@
 #### `model_discovery_port.py` - *Canonical Domain Port: Live Model & Provider Discovery Port.*
 - **Path**: [`src/monika/domain/ports/model_discovery_port.py`](src/monika/domain/ports/model_discovery_port.py)
 - **Classes**:
-  - `class DiscoveredModelEntry`: Immutable snapshot of a single model discovered from an upstream API or harness.
+  - `class DiscoveredModelRecord`: Immutable snapshot of a single model discovered from an upstream API or harness.
   - `class ProviderDiscoveryResult`: Outcome of probing a single provider/router/harness endpoint.
   - `class ModelProbeResult`: Outcome of a minimal single-model live connectivity & readiness smoke test.
   - `class ModelDiscoveryPort(Protocol)`: Canonical domain port for live multi-protocol model discovery and smoke probing.
@@ -10479,8 +10484,6 @@
 
 #### `tool_executor.py` - *Tool Executor Facade: Backward-compatibility entry point for AI Agent tool execution.*
 - **Path**: [`src/monika/application/analysis/tools/tool_executor.py`](src/monika/application/analysis/tools/tool_executor.py)
-- **Classes**:
-  - `class ToolExecutor(_PrimaryToolExecutor)`: Facade ToolExecutor maintaining full backward compatibility.
 
 #### `tool_guardrails.py` - *Unified Tool Guardrail Controller.*
 - **Path**: [`src/monika/application/analysis/tools/tool_guardrails.py`](src/monika/application/analysis/tools/tool_guardrails.py)
@@ -11445,8 +11448,6 @@
   - `class EvaluatePropFirmReadinessHandler(ToolHandler)`
     - `async execute(args: dict[str, object], session: object, executor: object) -> object`
   - `class ScanWatchlistSetupsHandler(ToolHandler)`
-    - `async execute(args: dict[str, object], session: object, executor: object) -> object`
-  - `class SchedulePreNewsShieldHandler(ToolHandler)`
     - `async execute(args: dict[str, object], session: object, executor: object) -> object`
 - **Top-Level Functions**:
   - `async handle_audit_mt5_execution_quality(args: dict[str, object], session: object) -> dict[str, object]`: Audit slippage by symbol/session, commission+swap %, Wednesday triple-swap, and ECN vs Standard.
@@ -13928,7 +13929,7 @@
     - `async is_connected() -> bool`
     - `async ensure_connected() -> bool`
     - `async get_tick(symbol: str) -> Optional[TickData]`
-    - `async get_symbol_spec(symbol: str) -> InstrumentSpec`
+    - `async get_symbol_spec(symbol: str) -> BrokerInstrumentSpec`
     - `async get_open_positions(symbol: Optional[str]) -> List[PositionData]`
     - `async get_account_info() -> AccountInfo`
     - `async submit_order(order: Any) -> Dict[str, Any]`
@@ -13989,9 +13990,6 @@
     - `on_context_ready(ctx: Any) -> None`
     - `async on_register(container: Any, event_bus: Any) -> None`
     - `async on_stop() -> None`
-  - `class PluginDependencyError(Exception)`: Base error for plugin dependency failures.
-  - `class MissingDependencyError(PluginDependencyError)`: Raised when a required plugin dependency is missing.
-  - `class CircularDependencyError(PluginDependencyError)`: Raised when circular dependencies exist between plugins.
   - `class PluginEngine`: Central orchestrator for discovering, loading, and managing plugin lifecycles.
     - `__init__(container: Optional[ServiceContainer], event_bus: Optional[EventBus], task_registry: Optional[TaskRegistry])`
     - `registry() -> Dict[str, TradingPlugin]` - *Alias for self.plugins for backward compatibility.*
@@ -14393,7 +14391,7 @@
 #### `cron_storage.py` - *Persistent storage schema models, schedule parsing, and DTO mapping for UnifiedCronEngine.*
 - **Path**: [`src/monika/application/scheduler/cron_storage.py`](src/monika/application/scheduler/cron_storage.py)
 - **Classes**:
-  - `class DeliveryStatus`
+  - `class CronDeliveryStatus`
   - `class ScheduleParseResult(Tuple[float, str])`: Dual-compatibility return type acting as (timestamp, description) and numeric equality.
     - `timestamp() -> float`
     - `description() -> str`
@@ -15694,7 +15692,7 @@
 - **Path**: [`src/monika/application/skills/skills_guard.py`](src/monika/application/skills/skills_guard.py)
 - **Classes**:
   - `class AuditFinding`
-  - `class AuditReport`
+  - `class SkillAuditReport`
   - `class SkillASTVisitor(ast.NodeVisitor)`: Traverses Python AST to flag high-risk security constructs.
     - `__init__(file_path: str)`
     - `generic_visit(node: ast.AST)`
@@ -15711,7 +15709,7 @@
     - `visit_Constant(node: ast.Constant)`
     - `visit_Attribute(node: ast.Attribute)`
   - `class SkillsGuard`: Performs comprehensive static security audits on skill packages before installation or execution.
-    - `audit_skill_directory(skill_dir: str, skill_name: str) -> AuditReport`
+    - `audit_skill_directory(skill_dir: str, skill_name: str) -> SkillAuditReport`
 
 #### `skills_hub.py` - *Universal Skills Hub & Progressive Skill Runtime.*
 - **Path**: [`src/monika/application/skills/skills_hub.py`](src/monika/application/skills/skills_hub.py)
@@ -15725,8 +15723,8 @@
     - `list_playbooks(symbol: Optional[str], regime: Optional[str], limit: int) -> List[Dict[str, Any]]` - *List active indexed micro-playbooks filtered by symbol and/or regime (zero prompt bloat).*
     - `list_skills(category: Optional[str]) -> List[Dict[str, Any]]` - *Tier 1 Progressive Disclosure: returns compact metadata list.*
     - `view_skill(name: str, file_path: Optional[str], session_id: str) -> Tuple[bool, str]` - *Tier 2 Progressive Disclosure: reads full content, executes inline preprocessing,*
-    - `audit_skill(name: str) -> Optional[AuditReport]` - *Runs static AST security audit on a registered skill.*
-    - `install_skill(source_dir: str, category: str, enforce_security: bool) -> Tuple[bool, str, Optional[AuditReport]]` - *Installs a new skill package from local directory into the appropriate category folder,*
+    - `audit_skill(name: str) -> Optional[SkillAuditReport]` - *Runs static AST security audit on a registered skill.*
+    - `install_skill(source_dir: str, category: str, enforce_security: bool) -> Tuple[bool, str, Optional[SkillAuditReport]]` - *Installs a new skill package from local directory into the appropriate category folder,*
 - **Top-Level Functions**:
   - `get_skills_hub() -> SkillsHub`: Return the active SkillsHub singleton backed by UnifiedSkillsRuntime.
 
@@ -15899,7 +15897,7 @@
     - `async wait_and_acquire() -> RateLimitVerdict`
   - `class InfrastructureOrderFlowAdapter(OrderFlowPort)`: Concrete OrderFlowPort wrapping broker depth-of-market reads.
     - `__init__(dom_adapter: Optional[Mt5OrderFlowAdapter]) -> None`
-    - `async fetch_snapshot(symbol: str) -> OrderFlowSnapshot`
+    - `async fetch_snapshot(symbol: str) -> BrokerOrderFlowSnapshot`
   - `class InfrastructureBrokerGatewayAdapter(BrokerGatewayPort)`: Concrete BrokerGatewayPort encapsulating all broker adapters and supporting infrastructure.
     - `__init__() -> None`
     - `resolve_broker(settings: Mapping[str, object]) -> Optional[BrokerPort]`
@@ -17950,7 +17948,7 @@
     - `__init__()`
     - `affected_symbols_list() -> list[str]`
     - `metadata_dict() -> dict`
-  - `class CycleEvent(Base)`: Event-sourced analytical and execution decision ledger for quantitative audit trails.
+  - `class CycleEventRecord(Base)`: Event-sourced analytical and execution decision ledger for quantitative audit trails.
   - `class HarnessExperienceRecord(Base)`: Persistent store for Harnessing-Level Recursion experiences and adopted tree snapshots.
 
 #### `news.py` - *News and economic calendar models.*
@@ -21123,18 +21121,18 @@
 - **Path**: [`src/monika/infrastructure/storage/pending_action.py`](src/monika/infrastructure/storage/pending_action.py)
 - **Classes**:
   - `class PendingActionStatus(str, Enum)`
-  - `class PendingAction`
+  - `class BrokerPendingAction`
     - `to_dict() -> dict[str, Any]`
-    - `from_dict(data: dict[str, Any]) -> PendingAction`
+    - `from_dict(data: dict[str, Any]) -> BrokerPendingAction`
   - `class PendingActionManager`: Manages file-backed 2-phase order commit lifecycle with atomic disk sync.
     - `__init__(base_dir: Path | str | None) -> None`
-    - `begin_action(symbol: str, action: str, volume: float, ...) -> PendingAction` - *Phase 1: Writes pre-dispatch action to persistent disk before sending order over network socket.*
-    - `commit_action(client_order_id: str, broker_ticket: int | None) -> PendingAction | None` - *Phase 2: Confirms broker filled / placed / executed the action successfully.*
-    - `fail_action(client_order_id: str, error_message: str) -> PendingAction | None` - *Phase 2: Marks order as rejected by broker.*
-    - `mark_unconfirmed(client_order_id: str, error_message: str) -> PendingAction | None` - *Phase 2: Marks order as in-flight / unconfirmed due to socket timeout or connection drop.*
-    - `mark_ambiguous(client_order_id: str, reason: str) -> PendingAction | None` - *Marks an action as AMBIGUOUS_RECONCILE_REQUIRED (fails EffectGate closed until reconciled).*
-    - `get_action(client_order_id: str) -> PendingAction | None`
-    - `get_unconfirmed_actions() -> list[PendingAction]` - *Scans disk for DISPATCHING, UNCONFIRMED_DISPATCH, or AMBIGUOUS_RECONCILE_REQUIRED orders.*
+    - `begin_action(symbol: str, action: str, volume: float, ...) -> BrokerPendingAction` - *Phase 1: Writes pre-dispatch action to persistent disk before sending order over network socket.*
+    - `commit_action(client_order_id: str, broker_ticket: int | None) -> BrokerPendingAction | None` - *Phase 2: Confirms broker filled / placed / executed the action successfully.*
+    - `fail_action(client_order_id: str, error_message: str) -> BrokerPendingAction | None` - *Phase 2: Marks order as rejected by broker.*
+    - `mark_unconfirmed(client_order_id: str, error_message: str) -> BrokerPendingAction | None` - *Phase 2: Marks order as in-flight / unconfirmed due to socket timeout or connection drop.*
+    - `mark_ambiguous(client_order_id: str, reason: str) -> BrokerPendingAction | None` - *Marks an action as AMBIGUOUS_RECONCILE_REQUIRED (fails EffectGate closed until reconciled).*
+    - `get_action(client_order_id: str) -> BrokerPendingAction | None`
+    - `get_unconfirmed_actions() -> list[BrokerPendingAction]` - *Scans disk for DISPATCHING, UNCONFIRMED_DISPATCH, or AMBIGUOUS_RECONCILE_REQUIRED orders.*
     - `has_ambiguous_actions() -> bool` - *True if any pending action on disk requires reconciliation before admitting new orders.*
     - `cleanup_old_actions(max_age_seconds: float) -> int` - *Cleans up committed or failed action files older than max_age_seconds.*
     - `async reconcile_at_boot(mt5_client: Any) -> list[dict[str, Any]]` - *Inspects broker open positions, active orders, and deal history to resolve unconfirmed actions.*
@@ -21253,7 +21251,7 @@
 #### `doctor.py` - *CLI presentation layer for Monika System Doctor.*
 - **Path**: [`src/monika/interfaces/cli/doctor.py`](src/monika/interfaces/cli/doctor.py)
 - **Classes**:
-  - `class SystemDoctor(CoreSystemDoctor)`: CLI specialization of SystemDoctor that renders rich terminal reports.
+  - `class CliSystemDoctor(CoreSystemDoctor)`: CLI specialization of SystemDoctor that renders rich terminal reports.
     - `render_report() -> int` - *Render rich console report (or pure JSON). Returns exit code (0 if OK/WARN, 1 if any FAIL).*
 
 #### `formatters.py` - *Canonical formatting utilities for Monika TUI & CLI.*

@@ -33,7 +33,7 @@ from monika.application.skills.instruction_loader import (
     load_workspace_instructions,
 )
 from monika.application.skills.skill_manager import SkillManager
-from monika.application.skills.skills_guard import AuditReport, SkillASTVisitor, SkillsGuard
+from monika.application.skills.skills_guard import SkillASTVisitor, SkillAuditReport, SkillsGuard
 from monika.application.skills.skills_hub import SkillMetadata, SkillsHub
 from monika.application.skills.trading_skill_linter import LintIssue, TradingSkillLinter
 from monika.application.skills.usage_tracker import SkillUsageTracker, _usage_file_lock

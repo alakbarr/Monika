@@ -17,6 +17,7 @@ from typing import Any
 
 from monika.domain.market.currency_utils import SYMBOL_CURRENCIES, get_symbol_currencies
 from monika.domain.market.session_info import get_daily_risk_cutoff, get_trading_day_start
+from monika.domain.risk import defaults as _rd
 from monika.domain.risk.entry_evaluator import (
     evaluate_exit_verdict,
     evaluate_slave_limits,
@@ -76,27 +77,33 @@ class RiskGate:
                 mt5_client = collaborators.broker_client
         trading_cfg = (settings.get("trading") or {}) if isinstance(settings, dict) else {}
         risk_cfg = (trading_cfg.get("risk") or settings.get("risk") or {}) if isinstance(settings, dict) else {}
+
         self.settings = settings
-        self.max_daily_drawdown_pct: float = float(risk_cfg.get("max_daily_drawdown_percent", 4.0))
+        self.max_daily_drawdown_pct: float = float(
+            risk_cfg.get("max_daily_drawdown_percent", _rd.DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT)
+        )
         raw_weekly = risk_cfg.get("max_weekly_drawdown_percent")
         if raw_weekly is None:
-            raw_weekly = risk_cfg.get("max_weekly_drawdown_pct", 15.0)
-        self.max_weekly_drawdown_pct: float = float(raw_weekly if raw_weekly is not None else 15.0)
-        self.max_portfolio_heat_pct: float = float(risk_cfg.get("max_portfolio_heat_pct", 4.0))
-        self.max_concurrent: int = int(risk_cfg.get("max_concurrent_positions", 5))
-        self.max_daily_trades: int = int(risk_cfg.get("max_daily_trades", 3))
-        self.us_equity_max_concurrent: int = int(risk_cfg.get("us_equity_max_concurrent", 10))
-        self.metals_max_concurrent: int = int(risk_cfg.get("metals_max_concurrent", 2))
-        self.metals_risk_multiplier: float = float(risk_cfg.get("metals_risk_multiplier", 0.85))
-        self.slot_decay_weights: list[float] = list(risk_cfg.get("slot_decay_weights", []) or [])
-        self.correlation_limit: int = int(risk_cfg.get("correlation_limit", 3))
-        self.news_window_minutes: int = int(risk_cfg.get("news_window_minutes", 15))
-        self.max_risk_pct: float = float(
-            risk_cfg.get("risk_percent_per_trade")
-            or risk_cfg.get("max_risk_per_trade_percent")
-            or risk_cfg.get("risk_per_trade_pct")
-            or 1.0
+            raw_weekly = risk_cfg.get("max_weekly_drawdown_pct", _rd.DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT)
+        self.max_weekly_drawdown_pct: float = float(
+            raw_weekly if raw_weekly is not None else _rd.DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT
         )
+        self.max_portfolio_heat_pct: float = float(
+            risk_cfg.get("max_portfolio_heat_pct", _rd.DEFAULT_MAX_PORTFOLIO_HEAT_PCT)
+        )
+        self.max_concurrent: int = int(risk_cfg.get("max_concurrent_positions", _rd.DEFAULT_MAX_CONCURRENT_POSITIONS))
+        self.max_daily_trades: int = int(risk_cfg.get("max_daily_trades", _rd.DEFAULT_MAX_DAILY_TRADES))
+        self.us_equity_max_concurrent: int = int(
+            risk_cfg.get("us_equity_max_concurrent", _rd.DEFAULT_US_EQUITY_MAX_CONCURRENT)
+        )
+        self.metals_max_concurrent: int = int(risk_cfg.get("metals_max_concurrent", _rd.DEFAULT_METALS_MAX_CONCURRENT))
+        self.metals_risk_multiplier: float = float(
+            risk_cfg.get("metals_risk_multiplier", _rd.DEFAULT_METALS_RISK_MULTIPLIER)
+        )
+        self.slot_decay_weights: list[float] = list(risk_cfg.get("slot_decay_weights", []) or [])
+        self.correlation_limit: int = int(risk_cfg.get("correlation_limit", _rd.DEFAULT_CORRELATION_LIMIT))
+        self.news_window_minutes: int = int(risk_cfg.get("news_window_minutes", _rd.DEFAULT_NEWS_WINDOW_MINUTES))
+        self.max_risk_pct: float = _rd.resolve_risk_pct_per_trade(risk_cfg)
         self._risk_override_baseline: dict[str, Any] = {}
         self._risk_override_expires_at: float | None = None
         self._pending_auto_unpause: dict[str, Any] | None = None
@@ -112,8 +119,8 @@ class RiskGate:
         from monika.domain.risk.risk_rule_plugin import ModularRiskRegistry
 
         self.dynamic_correlation_matrix = DynamicCorrelationMatrix(
-            rolling_days=int(risk_cfg.get("correlation_rolling_days", 30)),
-            correlation_threshold=float(risk_cfg.get("correlation_threshold", 0.65)),
+            rolling_days=int(risk_cfg.get("correlation_rolling_days", _rd.DEFAULT_CORRELATION_ROLLING_DAYS)),
+            correlation_threshold=float(risk_cfg.get("correlation_threshold", _rd.DEFAULT_CORRELATION_THRESHOLD)),
         )
         self.correlation_matrix = self.dynamic_correlation_matrix
         self.modular_risk_registry = (

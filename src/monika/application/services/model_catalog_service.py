@@ -61,7 +61,7 @@ from monika.core.models.schema import (
 from monika.core.models.store import ModelCatalogStore
 from monika.core.streaming.live_event_hub import broadcast_live_event
 from monika.domain.ports.model_discovery_port import (
-    DiscoveredModelEntry as PortDiscoveredModelEntry,
+    DiscoveredModelRecord as PortDiscoveredModelEntry,
     ModelDiscoveryPort,
     ModelProbeResult,
     ProviderDiscoveryResult,

@@ -199,5 +199,7 @@ class SchedulePreNewsShieldHandler(ToolHandler):
     category = "EXECUTION"
     parallel_safe = False
 
-    async def execute(self, args: Dict[str, Any], session: Any, executor: Optional[Any] = None, **kwargs: Any) -> Any:
+    async def execute(
+        self, args: Dict[str, Any], session: Any = None, executor: Optional[Any] = None, **kwargs: Any
+    ) -> Any:
         return await handle_schedule_pre_news_shield(args, session=session, executor=executor, **kwargs)

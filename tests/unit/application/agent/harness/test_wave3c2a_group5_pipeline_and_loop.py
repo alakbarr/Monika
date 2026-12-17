@@ -3450,6 +3450,8 @@ async def test_stream_relay_turn_runner_and_unified_loop_all_branches(
         )
         assert list(aer) and len(aer) == len(aer.to_dict()) and aer.proposed_action == {"symbol": "EURUSD"}
         assert aer["final_text"] == "ok" and "final_text" in aer.to_dict()
+        assert aer.to_dict()["proposed_actions"] == [{"symbol": "EURUSD"}]
+        assert aer["proposed_actions"] == [{"symbol": "EURUSD"}]
 
         # enqueue_steering immediate (with active cancellable task) + follow_up
         t_cancel = asyncio.create_task(asyncio.sleep(10))

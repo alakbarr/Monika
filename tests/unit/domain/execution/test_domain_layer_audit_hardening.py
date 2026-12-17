@@ -7,22 +7,22 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import numpy as np
 import pytest
 
-from monika.domain.execution.broker_plugin import InstrumentSpec
+from monika.domain.execution.broker_plugin import BrokerInstrumentSpec
 from monika.application.services.pattern_similarity.context_verifier import PatternContextVerifier
 from monika.infrastructure.storage.crypto_audit_ledger import CryptoAuditLedger, LedgerCorruptionError
 from monika.domain.risk.portfolio_optimizer import PortfolioOptimizer
 
 
 def test_instrument_spec_broker_plugin_defaults():
-    """Verify InstrumentSpec dynamically resolves accurate contract and pip sizes (F-27)."""
-    gold = InstrumentSpec(symbol="XAUUSD")
+    """Verify BrokerInstrumentSpec dynamically resolves accurate contract and pip sizes (F-27)."""
+    gold = BrokerInstrumentSpec(symbol="XAUUSD")
     assert gold.pip_size == 0.01
     assert gold.contract_size == 100.0
 
-    btc = InstrumentSpec(symbol="BTCUSD")
+    btc = BrokerInstrumentSpec(symbol="BTCUSD")
     assert btc.contract_size == 1.0
 
-    fx = InstrumentSpec(symbol="EURUSD")
+    fx = BrokerInstrumentSpec(symbol="EURUSD")
     assert fx.pip_size == 0.0001
     assert fx.contract_size == 100000.0
 

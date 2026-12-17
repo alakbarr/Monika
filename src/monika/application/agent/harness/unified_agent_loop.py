@@ -101,6 +101,7 @@ class AgentExecutionResult(Mapping[str, Any]):
             "length_truncated": self.length_truncated,
             "phase_latencies": self.phase_latencies,
             "interrupted_tools": self.interrupted_tools,
+            "proposed_actions": self.proposed_actions,
             "tool_evidence": self.tool_evidence,
             "termination_reason": self.termination_reason,
         }

@@ -15,11 +15,18 @@ import time
 from typing import Any, Union
 
 from monika.domain.risk.approval_transport import ApprovalTransport, canonical_json
+from monika.domain.risk.defaults import (
+    DEFAULT_MANDATE_MAX_DAILY_DRAWDOWN_PCT,
+    DEFAULT_MANDATE_MAX_LEVERAGE,
+    DEFAULT_MANDATE_MAX_OPEN_POSITIONS,
+    DEFAULT_MANDATE_MAX_RISK_PER_TRADE_PCT,
+    DEFAULT_MANDATE_TTL_DAYS,
+)
 
 DEFAULT_APPROVAL_TTL = 300.0  # 5 minutes
 DEFAULT_MAX_REQUESTS = 500
 DEFAULT_MAX_STEER_HISTORY = 200
-DEFAULT_MANDATE_TTL = 30.0 * 86400.0  # 30 days in seconds
+DEFAULT_MANDATE_TTL = DEFAULT_MANDATE_TTL_DAYS * 86400.0  # 30 days in seconds
 
 _SECRET_LOCK = threading.RLock()
 _EPHEMERAL_FALLBACK_SECRET: bytes = secrets.token_bytes(32)
@@ -148,10 +155,10 @@ class BoundedMandate:
     mandate_id: str
     operator: str
     authorized_symbols: list[str] = field(default_factory=lambda: ["ALL"])
-    max_risk_per_trade_pct: float = 2.0
-    max_daily_drawdown_pct: float = 5.0
-    max_open_positions: int = 5
-    max_leverage: float = 30.0
+    max_risk_per_trade_pct: float = DEFAULT_MANDATE_MAX_RISK_PER_TRADE_PCT
+    max_daily_drawdown_pct: float = DEFAULT_MANDATE_MAX_DAILY_DRAWDOWN_PCT
+    max_open_positions: int = DEFAULT_MANDATE_MAX_OPEN_POSITIONS
+    max_leverage: float = DEFAULT_MANDATE_MAX_LEVERAGE
     issued_at: float = field(default_factory=time.time)
     expires_at: float = 0.0
     status: str = "active"
@@ -214,10 +221,10 @@ class BoundedMandate:
             mandate_id=str(data["mandate_id"]),
             operator=str(data["operator"]),
             authorized_symbols=list(data.get("authorized_symbols", ["ALL"])),
-            max_risk_per_trade_pct=float(data.get("max_risk_per_trade_pct", 2.0)),
-            max_daily_drawdown_pct=float(data.get("max_daily_drawdown_pct", 5.0)),
-            max_open_positions=int(data.get("max_open_positions", 5)),
-            max_leverage=float(data.get("max_leverage", 30.0)),
+            max_risk_per_trade_pct=float(data.get("max_risk_per_trade_pct", DEFAULT_MANDATE_MAX_RISK_PER_TRADE_PCT)),
+            max_daily_drawdown_pct=float(data.get("max_daily_drawdown_pct", DEFAULT_MANDATE_MAX_DAILY_DRAWDOWN_PCT)),
+            max_open_positions=int(data.get("max_open_positions", DEFAULT_MANDATE_MAX_OPEN_POSITIONS)),
+            max_leverage=float(data.get("max_leverage", DEFAULT_MANDATE_MAX_LEVERAGE)),
             issued_at=float(data["issued_at"]),
             expires_at=float(data["expires_at"]),
             status=str(data.get("status", "active")),

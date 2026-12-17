@@ -19,7 +19,7 @@ DiscoveryStatus = Literal["ok", "offline", "error", "skipped"]
 
 
 @dataclass(frozen=True)
-class DiscoveredModelEntry:
+class DiscoveredModelRecord:
     """Immutable snapshot of a single model discovered from an upstream API or harness."""
 
     id: str
@@ -58,7 +58,7 @@ class ProviderDiscoveryResult:
 
     provider_id: str
     status: DiscoveryStatus = "ok"
-    models: tuple[DiscoveredModelEntry, ...] = ()
+    models: tuple[DiscoveredModelRecord, ...] = ()
     fetched_at: str = ""
     error: Optional[str] = None
     sources_used: tuple[str, ...] = ()
@@ -115,7 +115,7 @@ class ModelDiscoveryPort(Protocol):
 
 
 __all__ = [
-    "DiscoveredModelEntry",
+    "DiscoveredModelRecord",
     "DiscoveryStatus",
     "ModelDiscoveryPort",
     "ModelProbeResult",

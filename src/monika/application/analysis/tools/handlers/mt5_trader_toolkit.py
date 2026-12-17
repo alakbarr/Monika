@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 
 from monika.application.analysis.tools.base_handler import ToolHandler
+from monika.application.analysis.tools.handlers.trade_intel._user_alert_helpers import SchedulePreNewsShieldHandler
 from monika.application.analysis.tools.registry import register_tool
 from monika.core.container import resolve_port
 from monika.domain.ports.backtest_port import get_backtest_data_port
@@ -634,12 +635,3 @@ class ScanWatchlistSetupsHandler(ToolHandler):
         self, args: dict[str, object], session: object = None, executor: object = None, **kwargs: object
     ) -> object:
         return await handle_scan_watchlist_setups(args, session=session, **kwargs)
-
-
-class SchedulePreNewsShieldHandler(ToolHandler):
-    name, category, parallel_safe = "schedule_pre_news_shield", "MT5_TOOLKIT", False
-
-    async def execute(
-        self, args: dict[str, object], session: object = None, executor: object = None, **kwargs: object
-    ) -> object:
-        return await handle_schedule_pre_news_shield(args, session=session, **kwargs)

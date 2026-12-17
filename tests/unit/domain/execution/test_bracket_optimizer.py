@@ -246,8 +246,8 @@ async def test_domain_execution_base_broker_plugin_sizing_creator_and_state_mach
     from monika.application.execution.service.base import _ExecutionServiceMixinBase
     from monika.domain.execution.broker_plugin import (
         AccountInfo,
+        BrokerInstrumentSpec,
         BrokerPlugin,
-        InstrumentSpec,
         PositionData,
         TickData,
         normalize_order_request,
@@ -259,18 +259,18 @@ async def test_domain_execution_base_broker_plugin_sizing_creator_and_state_mach
     base_mixin = _ExecutionServiceMixinBase()
     assert not hasattr(base_mixin, "nonexistent_attr")
 
-    # InstrumentSpec branches for XAU, XAG, OIL/WTI, CRYPTO, INDEX, and exception fallback
-    assert InstrumentSpec("XAUUSD").contract_size == 100.0
-    assert InstrumentSpec("XAGUSD").contract_size == 5000.0
-    assert InstrumentSpec("XTIUSD").contract_size == 1000.0
-    assert InstrumentSpec("BTCUSD").contract_size == 1.0
-    assert InstrumentSpec("US30").contract_size == 1.0
+    # BrokerInstrumentSpec branches for XAU, XAG, OIL/WTI, CRYPTO, INDEX, and exception fallback
+    assert BrokerInstrumentSpec("XAUUSD").contract_size == 100.0
+    assert BrokerInstrumentSpec("XAGUSD").contract_size == 5000.0
+    assert BrokerInstrumentSpec("XTIUSD").contract_size == 1000.0
+    assert BrokerInstrumentSpec("BTCUSD").contract_size == 1.0
+    assert BrokerInstrumentSpec("US30").contract_size == 1.0
 
     def _boom_ident(_sym: str):
         raise RuntimeError("identity fail")
 
     monkeypatch.setattr(ii_mod, "resolve_instrument_identity", _boom_ident)
-    assert InstrumentSpec("EURUSD").contract_size == 100000.0
+    assert BrokerInstrumentSpec("EURUSD").contract_size == 100000.0
     monkeypatch.undo()
 
     class _VolOrderObj:
@@ -301,9 +301,9 @@ async def test_domain_execution_base_broker_plugin_sizing_creator_and_state_mach
             await super().get_tick(symbol)
             return None
 
-        async def get_symbol_spec(self, symbol: str) -> InstrumentSpec:
+        async def get_symbol_spec(self, symbol: str) -> BrokerInstrumentSpec:
             await super().get_symbol_spec(symbol)
-            return InstrumentSpec(symbol=symbol)
+            return BrokerInstrumentSpec(symbol=symbol)
 
         async def get_open_positions(self, symbol: str | None = None) -> list[PositionData]:
             await super().get_open_positions(symbol)

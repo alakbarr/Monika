@@ -15,9 +15,9 @@ import pytest
 
 from monika.domain.macro import (
     MacroEnvironment,
-    MacroRegime,
     MacroRegimeClassifier,
     RegimeClassifier,
+    SystemicMacroRegime,
 )
 from monika.domain.market import (
     MarketDataBus,
@@ -42,7 +42,7 @@ def test_macro_regime_classifier_all_branches() -> None:
     # Invalid / non-finite / non-positive DXY -> UNKNOWN
     for bad_dxy in ("bad", None, float("nan"), float("inf"), 0.0, -5.0):
         env = RegimeClassifier.classify(dxy=bad_dxy)
-        assert env.regime == MacroRegime.UNKNOWN
+        assert env.regime == SystemicMacroRegime.UNKNOWN
         assert env.allowed_commodity_longs is False
         assert env.allowed_crypto_longs is False
 
@@ -53,47 +53,47 @@ def test_macro_regime_classifier_all_branches() -> None:
         {"us10y_yield": float("inf")},
     ):
         env = RegimeClassifier.classify(dxy=101.5, **kw)
-        assert env.regime == MacroRegime.UNKNOWN
+        assert env.regime == SystemicMacroRegime.UNKNOWN
 
     # DXY >= 101.0 with real_yield >= 1.50 and < 1.50
     env_liq = RegimeClassifier.classify(dxy=102.0, real_yield=1.60)
-    assert env_liq.regime == MacroRegime.LIQUIDITY_CONTRACTION
+    assert env_liq.regime == SystemicMacroRegime.LIQUIDITY_CONTRACTION
     assert env_liq.us10y_yield == 1.60
 
     env_strong = RegimeClassifier.classify(dxy=102.0, real_yield=1.00)
-    assert env_strong.regime == MacroRegime.STRONG_DOLLAR_EXPANSION
+    assert env_strong.regime == SystemicMacroRegime.STRONG_DOLLAR_EXPANSION
 
     # Nominal yield >= 4.50 and < 4.50 and <= 0.0
     env_nom_high = RegimeClassifier.classify(dxy=102.0, nominal_yield=4.60)
-    assert env_nom_high.regime == MacroRegime.LIQUIDITY_CONTRACTION
+    assert env_nom_high.regime == SystemicMacroRegime.LIQUIDITY_CONTRACTION
     assert env_nom_high.us10y_yield == 4.60
 
     env_nom_low = RegimeClassifier.classify(dxy=102.0, nominal_yield=4.00)
-    assert env_nom_low.regime == MacroRegime.STRONG_DOLLAR_EXPANSION
+    assert env_nom_low.regime == SystemicMacroRegime.STRONG_DOLLAR_EXPANSION
 
     env_nom_zero = RegimeClassifier.classify(dxy=102.0, nominal_yield=0.0)
-    assert env_nom_zero.regime == MacroRegime.STRONG_DOLLAR_EXPANSION
+    assert env_nom_zero.regime == SystemicMacroRegime.STRONG_DOLLAR_EXPANSION
     assert env_nom_zero.us10y_yield is None
 
     # Positional us10y_yield fallback: >= 3.0 -> nominal, < 3.0 -> real, <= 0 -> None
     env_pos_nom = RegimeClassifier.classify(102.0, 4.6)
-    assert env_pos_nom.regime == MacroRegime.LIQUIDITY_CONTRACTION
+    assert env_pos_nom.regime == SystemicMacroRegime.LIQUIDITY_CONTRACTION
     env_pos_real = RegimeClassifier.classify(102.0, 1.8)
-    assert env_pos_real.regime == MacroRegime.LIQUIDITY_CONTRACTION
+    assert env_pos_real.regime == SystemicMacroRegime.LIQUIDITY_CONTRACTION
     env_pos_zero = RegimeClassifier.classify(102.0, 0.0)
-    assert env_pos_zero.regime == MacroRegime.STRONG_DOLLAR_EXPANSION
+    assert env_pos_zero.regime == SystemicMacroRegime.STRONG_DOLLAR_EXPANSION
     assert env_pos_zero.us10y_yield is None
     env_none = RegimeClassifier.classify(102.0, None)
-    assert env_none.regime == MacroRegime.STRONG_DOLLAR_EXPANSION
+    assert env_none.regime == SystemicMacroRegime.STRONG_DOLLAR_EXPANSION
 
     # Risk-on & Neutral
     env_risk_on = RegimeClassifier.classify(98.0, 1.2)
     assert isinstance(env_risk_on, MacroEnvironment)
-    assert env_risk_on.regime == MacroRegime.RISK_ON_EXPANSION
+    assert env_risk_on.regime == SystemicMacroRegime.RISK_ON_EXPANSION
     assert env_risk_on.allowed_commodity_longs is True
 
     env_neutral = RegimeClassifier.classify(100.0, 1.2)
-    assert env_neutral.regime == MacroRegime.NEUTRAL
+    assert env_neutral.regime == SystemicMacroRegime.NEUTRAL
     assert env_neutral.allowed_commodity_longs is True
 
     # is_trade_allowed branches

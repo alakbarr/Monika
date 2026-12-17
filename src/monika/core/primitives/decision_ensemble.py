@@ -21,7 +21,7 @@ logger = logging.getLogger("TradingAgent.DecisionEnsemble")
 
 
 @dataclass(frozen=True, slots=True)
-class DecisionEnsembleConfig:
+class DecisionEnsembleRuntimeConfig:
     """Configuration governing Asymmetric Brier-Weighted Decision Model fusion."""
 
     enabled: bool = True
@@ -58,17 +58,17 @@ class BinaryEnsembleVerdict:
     secondary_result: dict[str, Any] | None = None
 
 
-def resolve_ensemble_config(settings: Mapping[str, Any] | None) -> DecisionEnsembleConfig:
-    """Resolve `DecisionEnsembleConfig` safely from settings mapping."""
+def resolve_ensemble_config(settings: Mapping[str, Any] | None) -> DecisionEnsembleRuntimeConfig:
+    """Resolve `DecisionEnsembleRuntimeConfig` safely from settings mapping."""
     if not isinstance(settings, Mapping):
-        return DecisionEnsembleConfig()
+        return DecisionEnsembleRuntimeConfig()
     llm_cfg = settings.get("llm")
     if not isinstance(llm_cfg, Mapping):
-        return DecisionEnsembleConfig()
+        return DecisionEnsembleRuntimeConfig()
     raw = llm_cfg.get("decision_ensemble")
     if not isinstance(raw, Mapping):
-        return DecisionEnsembleConfig()
-    return DecisionEnsembleConfig(
+        return DecisionEnsembleRuntimeConfig()
+    return DecisionEnsembleRuntimeConfig(
         enabled=bool(raw.get("enabled", True)),
         primary_weight=float(raw.get("primary_weight", 0.72)),
         secondary_weight=float(raw.get("secondary_weight", 0.28)),
@@ -198,14 +198,14 @@ def fuse_binary_probabilities(
     p_primary: float | None,
     p_secondary: float | None,
     *,
-    config: DecisionEnsembleConfig | None = None,
+    config: DecisionEnsembleRuntimeConfig | None = None,
     primary_brier: float | None = None,
     secondary_brier: float | None = None,
     primary_result: dict[str, Any] | None = None,
     secondary_result: dict[str, Any] | None = None,
 ) -> BinaryEnsembleVerdict:
     """Fuse primary and secondary binary probabilities with smoothing and JSD disagreement escalation."""
-    cfg = config or DecisionEnsembleConfig()
+    cfg = config or DecisionEnsembleRuntimeConfig()
     w_p, w_s = compute_dynamic_brier_weights(
         primary_brier,
         secondary_brier,
@@ -307,7 +307,7 @@ async def run_decision_ensemble(
     primary_call: Callable[[], Awaitable[dict[str, Any] | None]],
     secondary_call: Callable[[], Awaitable[dict[str, Any] | None]] | None,
     extract_prob: Callable[[dict[str, Any]], float | None],
-    config: DecisionEnsembleConfig | None = None,
+    config: DecisionEnsembleRuntimeConfig | None = None,
     primary_calibrator: Callable[[float], float] | None = None,
     secondary_calibrator: Callable[[float], float] | None = None,
     primary_model: str = "gemini-decision-1",
@@ -316,7 +316,7 @@ async def run_decision_ensemble(
     tracker: RollingBrierTracker | None = None,
 ) -> BinaryEnsembleVerdict:
     """Execute primary and secondary Decision calls via TaskGroup with tail cap & Brier weighting."""
-    cfg = config or DecisionEnsembleConfig()
+    cfg = config or DecisionEnsembleRuntimeConfig()
     primary_res: dict[str, Any] | None = None
     secondary_res: dict[str, Any] | None = None
 
@@ -370,7 +370,7 @@ async def run_decision_ensemble(
 
 __all__ = [
     "BinaryEnsembleVerdict",
-    "DecisionEnsembleConfig",
+    "DecisionEnsembleRuntimeConfig",
     "RollingBrierTracker",
     "compute_dynamic_brier_weights",
     "fuse_binary_probabilities",

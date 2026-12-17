@@ -96,7 +96,7 @@ def test_completion_scripts_and_emit(capsys: pytest.CaptureFixture[str]) -> None
 def test_doctor_render_report_json_and_tables(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    doc = doctor_mod.SystemDoctor(verbose=True)
+    doc = doctor_mod.CliSystemDoctor(verbose=True)
     doc.diagnostics = [
         DiagnosticItem("Core", "DB", "OK", "Connected", details="sqlite ok"),
         DiagnosticItem("Core", "Env", "FIXED", "Created"),
@@ -113,7 +113,7 @@ def test_doctor_render_report_json_and_tables(
     assert "SYSTEM HEALTHY" in wide_console.export_text()
     capsys.readouterr()
 
-    doc_fail = doctor_mod.SystemDoctor(verbose=False)
+    doc_fail = doctor_mod.CliSystemDoctor(verbose=False)
     doc_fail.diagnostics = [
         DiagnosticItem("Core", "DB", "OK", "Connected", details="hidden detail"),
         DiagnosticItem("Broker", "MT5", "FAIL", "Disconnected", details="check terminal"),

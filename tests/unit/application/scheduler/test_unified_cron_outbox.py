@@ -7,7 +7,7 @@ import time
 import pytest
 from monika.application.scheduler.unified_cron_engine import (
     UnifiedCronEngine,
-    DeliveryStatus,
+    CronDeliveryStatus,
     UnifiedCronJob,
 )
 
@@ -31,7 +31,7 @@ def test_enqueue_and_acquire_outbox_lease(engine):
     leased = engine.acquire_outbox_lease(batch_size=5, lease_seconds=60.0)
     assert len(leased) == 1
     assert leased[0]["delivery_id"] == del_id
-    assert leased[0]["status"] == DeliveryStatus.SENDING
+    assert leased[0]["status"] == CronDeliveryStatus.SENDING
     assert leased[0]["channel"] == "telegram"
     assert leased[0]["payload"] == "Premarket Briefing Ready"
 
@@ -113,4 +113,4 @@ def test_dispatch_job_uses_outbox(engine):
     rows = cur.fetchall()
     c.close()
     assert len(rows) == 1
-    assert rows[0][0] == DeliveryStatus.SENT
+    assert rows[0][0] == CronDeliveryStatus.SENT

@@ -370,9 +370,9 @@ class UpgradeSubcommand(Subcommand):
 
         # ── 6. Run Doctor Check ──
         console.print(f"\n{stamp_info('DOCTOR')} Running system diagnostics verification...")
-        from monika.interfaces.cli.doctor import SystemDoctor
+        from monika.interfaces.cli.doctor import CliSystemDoctor
 
-        doc = SystemDoctor(fix=True, live_probes=True, verbose=False)
+        doc = CliSystemDoctor(fix=True, live_probes=True, verbose=False)
         await doc.run_diagnostics()
         doc_exit = doc.render_report()
 

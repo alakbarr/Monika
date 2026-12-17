@@ -19,7 +19,7 @@ Auditing Capabilities:
      Inspects *.sh and *.bat scripts for destructive commands (e.g. rm -rf, del /f /q, format, fdisk).
 
   3. Audit Verdicts:
-     Returns AuditReport with is_safe (bool), score (0-100), and list of findings.
+     Returns SkillAuditReport with is_safe (bool), score (0-100), and list of findings.
 """
 
 from __future__ import annotations
@@ -122,7 +122,7 @@ class AuditFinding:
 
 
 @dataclass
-class AuditReport:
+class SkillAuditReport:
     skill_name: str
     is_safe: bool
     score: int  # 0 to 100
@@ -329,13 +329,13 @@ class SkillsGuard:
     """
 
     @classmethod
-    def audit_skill_directory(cls, skill_dir: str, skill_name: str = "") -> AuditReport:
+    def audit_skill_directory(cls, skill_dir: str, skill_name: str = "") -> SkillAuditReport:
         p = Path(skill_dir)
         name = skill_name or p.name
         findings: List[AuditFinding] = []
 
         if not p.exists():
-            return AuditReport(
+            return SkillAuditReport(
                 skill_name=name,
                 is_safe=False,
                 score=0,
@@ -500,7 +500,7 @@ class SkillsGuard:
         is_safe = high_count == 0
 
         logger.info(f"[SkillsGuard] Audited skill '{name}': score={score}, safe={is_safe}, findings={len(findings)}")
-        return AuditReport(
+        return SkillAuditReport(
             skill_name=name,
             is_safe=is_safe,
             score=score,

@@ -5,10 +5,9 @@ Pydantic Schemas for strongly-typed configuration validation (H6, M-3, M-4, Wave
 from __future__ import annotations
 
 import math
-import re
 from typing import Any, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 from monika.core.config._strategy_profile_catalog import DEFAULT_AI_ENGINE
 from monika.core.config.risk_defaults import (
@@ -20,6 +19,7 @@ from monika.core.config.risk_defaults import (
     DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT,
     DEFAULT_MIN_RR_RATIO,
     DEFAULT_VIX_THRESHOLDS,
+    coalesce_risk_alias_mapping,
 )
 
 
@@ -94,16 +94,49 @@ class VolatilityParityConfig(SubscriptableConfig):
 
 
 class RiskConfig(SubscriptableConfig):
-    risk_percent_per_trade: float | None = Field(default=1.0, ge=0.1, le=5.0)
-    max_risk_per_trade_percent: float | None = Field(default=None, ge=0.1, le=5.0)
-    risk_per_trade_pct: float | None = Field(default=None, ge=0.1, le=5.0)
-    max_risk_per_trade_pct: float | None = Field(default=None, ge=0.1, le=5.0)
+    @property
+    def max_risk_per_trade_percent(self) -> float | None:
+        return self.risk_percent_per_trade
+
+    @property
+    def risk_per_trade_pct(self) -> float | None:
+        return self.risk_percent_per_trade
+
+    @property
+    def max_risk_per_trade_pct(self) -> float | None:
+        return self.risk_percent_per_trade
+
+    @property
+    def daily_drawdown_limit(self) -> float | None:
+        return self.max_daily_drawdown_percent
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coalesce_risk_aliases(cls, data: Any) -> Any:
+        return coalesce_risk_alias_mapping(data)
+
+    risk_percent_per_trade: float | None = Field(
+        default=1.0,
+        ge=0.1,
+        le=5.0,
+        validation_alias=AliasChoices(
+            "risk_percent_per_trade",
+            "max_risk_per_trade_percent",
+            "risk_per_trade_pct",
+            "max_risk_per_trade_pct",
+        ),
+    )
     max_risk_amount_usd: float | None = Field(default=1000.0, ge=0.0)
     dynamic_risk_scaling: bool | None = True
     dynamic_risk_min_pct: float | None = Field(default=0.25, ge=0.05, le=5.0)
     dynamic_risk_max_pct: float | None = Field(default=1.0, ge=0.1, le=5.0)
     dynamic_risk_lookback_trades: int | None = Field(default=20, ge=1, le=500)
-    max_daily_drawdown_percent: float | None = Field(default=DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT, ge=0.5, le=15.0)
+    max_daily_drawdown_percent: float | None = Field(
+        default=DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT,
+        ge=0.5,
+        le=15.0,
+        validation_alias=AliasChoices("max_daily_drawdown_percent", "daily_drawdown_limit"),
+    )
     max_weekly_drawdown_percent: float | None = Field(default=DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT, ge=1.0, le=25.0)
     daily_rollover_utc_hour: int | None = Field(default=21, ge=0, le=23)
     strategy_min_sample_size: int | None = Field(default=50, ge=1)
@@ -139,7 +172,6 @@ class RiskConfig(SubscriptableConfig):
     max_consecutive_losses_per_symbol: int | None = Field(default=3, ge=1, le=20)
     suspension_hours_after_consecutive_losses: int | None = Field(default=12, ge=1, le=168)
     min_rr_ratio: float | None = Field(default=DEFAULT_MIN_RR_RATIO, ge=0.5, le=10.0)
-    daily_drawdown_limit: float | None = Field(default=None, ge=0.5, le=15.0)
     vix_risk_adjustment: bool | None = True
     vix_thresholds: VixThresholdsConfig | None = None
     confluence_verifier_enabled: bool | None = True
@@ -721,51 +753,3 @@ class TradingConfig(SubscriptableConfig):
     timesfm: TimesFMConfig | None = None
     mt5: MT5Config | None = None
     indicators: IndicatorsConfig | None = None
-
-
-class UIConfig(SubscriptableConfig):
-    theme: str | None = Field(default="retro_vintage")
-
-
-_SAFE_UI_TOKEN_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
-
-
-class UiPreferencesConfig(SubscriptableConfig):
-    """Typed persistent dashboard UI preferences (isolated from CLI TUI theme config)."""
-
-    theme: Literal["light", "dark"] = Field(default="light")
-    active_tab: str = Field(default="chat", min_length=1, max_length=64)
-    selected_symbol: str | None = Field(default=None, max_length=32)
-    chart_timeframe: Literal["M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN1"] = Field(default="H4")
-    indicators: list[str] = Field(default_factory=lambda: ["ema", "smc_bos"])
-    updated_at: str | None = Field(default=None, max_length=64)
-
-    @field_validator("active_tab")
-    @classmethod
-    def _validate_active_tab(cls, value: str) -> str:
-        clean = value.strip()
-        if not _SAFE_UI_TOKEN_RE.fullmatch(clean):
-            raise ValueError(f"Unsafe active_tab identifier: {value!r}")
-        return clean
-
-    @field_validator("selected_symbol")
-    @classmethod
-    def _validate_symbol(cls, value: str | None) -> str | None:
-        if value is None or not value.strip():
-            return None
-        clean = value.strip().upper()
-        if not re.fullmatch(r"^[A-Z0-9._-]{1,32}$", clean):
-            raise ValueError(f"Invalid symbol token for ui_preferences: {value!r}")
-        return clean
-
-    @field_validator("indicators")
-    @classmethod
-    def _validate_indicators(cls, value: list[str]) -> list[str]:
-        cleaned: list[str] = []
-        for item in value:
-            tok = str(item).strip().lower()
-            if not _SAFE_UI_TOKEN_RE.fullmatch(tok):
-                raise ValueError(f"Invalid indicator token: {item!r}")
-            if tok not in cleaned:
-                cleaned.append(tok)
-        return cleaned

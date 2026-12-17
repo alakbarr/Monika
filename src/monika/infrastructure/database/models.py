@@ -51,7 +51,7 @@ from monika.infrastructure.database.domain_models import (
     OnboardingState,
     PairedDevice,
     PairingChallenge,
-    CycleEvent,
+    CycleEventRecord,
     CyclePerformance,
     DebateTranscript,
     DecisionMemory,
@@ -215,7 +215,7 @@ __all__ = [
     "CandidateLesson",
     "ContextSpillBlob",
     "UserMarketIntel",
-    "CycleEvent",
+    "CycleEventRecord",
     "HarnessExperienceRecord",
     # System
     "RiskState",

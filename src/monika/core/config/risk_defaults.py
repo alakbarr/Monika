@@ -6,6 +6,51 @@ layers from silently drifting apart when a setting is missing.
 
 from typing import Any
 
+_RISK_ALIAS_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("risk_percent_per_trade", ("max_risk_per_trade_percent", "risk_per_trade_pct", "max_risk_per_trade_pct")),
+    ("max_daily_drawdown_percent", ("daily_drawdown_limit",)),
+)
+
+
+def _parse_optional_risk_float(val: Any) -> float | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        return float(val)
+    except TypeError, ValueError:
+        return None
+
+
+def coalesce_risk_alias_mapping(data: Any) -> Any:
+    """Resolve legacy risk/drawdown alias keys fail-closed before Pydantic extra='forbid' validation."""
+    if not isinstance(data, dict):
+        return data
+    out = dict(data)
+    for canonical, aliases in _RISK_ALIAS_GROUPS:
+        present_vals: list[float] = []
+        if canonical in out:
+            parsed_canonical = _parse_optional_risk_float(out.get(canonical))
+            if parsed_canonical is not None:
+                present_vals.append(parsed_canonical)
+        has_alias = False
+        for alias in aliases:
+            if alias not in out:
+                continue
+            has_alias = True
+            raw_alias = out.pop(alias)
+            parsed_alias = _parse_optional_risk_float(raw_alias)
+            if parsed_alias is not None:
+                present_vals.append(parsed_alias)
+            elif canonical not in out:
+                out[canonical] = raw_alias
+        if has_alias and len(present_vals) >= 2:
+            # Fail-closed: if multiple aliases specify conflicting limits, enforce the stricter bound.
+            out[canonical] = min(present_vals)
+        elif has_alias and present_vals and (canonical not in out or out[canonical] is None):
+            out[canonical] = present_vals[0]
+    return out
+
+
 DEFAULT_MIN_RR_RATIO: float = 1.5
 DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT: float = 4.0
 DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT: float = 15.0
@@ -76,5 +121,6 @@ __all__ = [
     "DEFAULT_MAX_SCORE_DISCREPANCY_ALLOWED",
     "DEFAULT_DEALING_RANGE_PREMIUM",
     "DEFAULT_DEALING_RANGE_DISCOUNT",
+    "coalesce_risk_alias_mapping",
     "get_timesfm_config",
 ]

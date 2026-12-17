@@ -8,7 +8,7 @@ from monika.core.config.settings import get_installation_tier
 from monika.core.config.schemas import TradingAgentConfig
 from monika.interfaces.cli.subcommands.upgrade import UpgradeSubcommand
 from monika.interfaces.cli.wizard.runner import SetupWizard
-from monika.interfaces.cli.doctor import SystemDoctor
+from monika.interfaces.cli.doctor import CliSystemDoctor
 
 
 def test_schema_installation_tier():
@@ -72,7 +72,7 @@ def test_setup_wizard_detection_helpers():
 
 def test_doctor_tier_aware_dependencies():
     """Verify SystemDoctor runs check_dependencies with tier awareness without failing."""
-    doc = SystemDoctor(fix=False, live_probes=False, verbose=False)
+    doc = CliSystemDoctor(fix=False, live_probes=False, verbose=False)
     doc.check_dependencies({"installation_tier": "trial"})
     # Ensure items were recorded
     assert len(doc.diagnostics) >= 2

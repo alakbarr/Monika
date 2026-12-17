@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 from monika.application.analysis.tools.handlers import ui_control_tools as ui_tool_mod
-from monika.core.config._schemas_trading import UiPreferencesConfig
+from monika.core.config._schemas_platform import UiPreferencesConfig
 from monika.core.config.schemas import TradingAgentConfig
 from monika.core.container import get_container
 from monika.core.security.http_auth import LocalAdminTokenManager

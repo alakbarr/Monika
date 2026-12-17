@@ -251,7 +251,7 @@ async def test_telegram_cmd_model_and_cmd_provider_full_flows(
     # /model sync & test
     async def _disc_all(*, provider_ids: Any = None, include_cli: bool = True, timeout: float = 15.0) -> dict[str, Any]:
         from monika.domain.ports.model_discovery_port import (
-            DiscoveredModelEntry as PortDiscEntry,
+            DiscoveredModelRecord as PortDiscEntry,
             ProviderDiscoveryResult,
         )
 

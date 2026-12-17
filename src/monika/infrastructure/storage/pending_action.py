@@ -51,7 +51,7 @@ class PendingActionStatus(str, Enum):
 
 
 @dataclass
-class PendingAction:
+class BrokerPendingAction:
     client_order_id: str
     symbol: str
     action: str  # buy, sell, modify, close
@@ -74,7 +74,7 @@ class PendingAction:
         return d
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> PendingAction:
+    def from_dict(cls, data: dict[str, Any]) -> BrokerPendingAction:
         raw_status = data.get("status", PendingActionStatus.DISPATCHING.value)
         try:
             status = PendingActionStatus(raw_status)
@@ -119,7 +119,7 @@ def _extract_ticket(record: Any) -> int | None:
         return None
 
 
-def _exact_nonce_match(action: PendingAction, comment: str) -> bool:
+def _exact_nonce_match(action: BrokerPendingAction, comment: str) -> bool:
     """Strictly match correlation token (`m:<16-hex>` or explicit non-empty nonce >= 8 chars)."""
     nonce = (action.nonce or "").strip()
     if len(nonce) < 8 or not comment:
@@ -160,7 +160,7 @@ class PendingActionManager:
         safe_id = "".join(c for c in client_order_id if c.isalnum() or c in ("-", "_"))
         return self.base_dir / f"pending_action_{safe_id}.json"
 
-    def _atomic_write_action(self, action: PendingAction) -> None:
+    def _atomic_write_action(self, action: BrokerPendingAction) -> None:
         """Writes action data atomically to disk using canonical atomic_write_text."""
         target_path = self._file_path(action.client_order_id)
         self._ensure_dir()
@@ -177,7 +177,7 @@ class PendingActionManager:
         order_type: str = "market",
         comment: str = "",
         client_order_id: str | None = None,
-    ) -> PendingAction:
+    ) -> BrokerPendingAction:
         """
         Phase 1: Writes pre-dispatch action to persistent disk before sending order over network socket.
         """
@@ -186,7 +186,7 @@ class PendingActionManager:
         if not client_order_id:
             client_order_id = f"act_{int(now * 1000)}_{symbol}_{nonce[:8]}"
 
-        pending = PendingAction(
+        pending = BrokerPendingAction(
             client_order_id=client_order_id,
             symbol=symbol,
             action=action.lower(),
@@ -212,7 +212,7 @@ class PendingActionManager:
         )
         return pending
 
-    def commit_action(self, client_order_id: str, broker_ticket: int | None = None) -> PendingAction | None:
+    def commit_action(self, client_order_id: str, broker_ticket: int | None = None) -> BrokerPendingAction | None:
         """Phase 2: Confirms broker filled / placed / executed the action successfully."""
         action = self.get_action(client_order_id)
         if not action:
@@ -226,7 +226,7 @@ class PendingActionManager:
         logger.info("Phase 2 Order Commit Confirmed: [%s] Ticket=%s", client_order_id, broker_ticket)
         return action
 
-    def fail_action(self, client_order_id: str, error_message: str) -> PendingAction | None:
+    def fail_action(self, client_order_id: str, error_message: str) -> BrokerPendingAction | None:
         """Phase 2: Marks order as rejected by broker."""
         action = self.get_action(client_order_id)
         if not action:
@@ -239,7 +239,7 @@ class PendingActionManager:
         logger.warning("Phase 2 Order Rejected: [%s] Reason=%s", client_order_id, error_message)
         return action
 
-    def mark_unconfirmed(self, client_order_id: str, error_message: str) -> PendingAction | None:
+    def mark_unconfirmed(self, client_order_id: str, error_message: str) -> BrokerPendingAction | None:
         """Phase 2: Marks order as in-flight / unconfirmed due to socket timeout or connection drop."""
         action = self.get_action(client_order_id)
         if not action:
@@ -252,7 +252,7 @@ class PendingActionManager:
         logger.critical("Phase 2 Order UNCONFIRMED: [%s] Disconnect/Timeout: %s", client_order_id, error_message)
         return action
 
-    def mark_ambiguous(self, client_order_id: str, reason: str) -> PendingAction | None:
+    def mark_ambiguous(self, client_order_id: str, reason: str) -> BrokerPendingAction | None:
         """Marks an action as AMBIGUOUS_RECONCILE_REQUIRED (fails EffectGate closed until reconciled)."""
         action = self.get_action(client_order_id)
         if not action:
@@ -265,22 +265,22 @@ class PendingActionManager:
         logger.critical("Pending action [%s] latched AMBIGUOUS_RECONCILE_REQUIRED: %s", client_order_id, reason)
         return action
 
-    def get_action(self, client_order_id: str) -> PendingAction | None:
+    def get_action(self, client_order_id: str) -> BrokerPendingAction | None:
         path = self._file_path(client_order_id)
         if not path.is_file():
             return None
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            return PendingAction.from_dict(data)
+            return BrokerPendingAction.from_dict(data)
         except Exception as exc:
             logger.error("Failed to read pending action %s: %s", path, exc)
             return None
 
-    def get_unconfirmed_actions(self) -> list[PendingAction]:
+    def get_unconfirmed_actions(self) -> list[BrokerPendingAction]:
         """Scans disk for DISPATCHING, UNCONFIRMED_DISPATCH, or AMBIGUOUS_RECONCILE_REQUIRED orders."""
         if not self.base_dir.is_dir():
             return []
-        unconfirmed: list[PendingAction] = []
+        unconfirmed: list[BrokerPendingAction] = []
         active_statuses = (
             PendingActionStatus.DISPATCHING,
             PendingActionStatus.UNCONFIRMED_DISPATCH,
@@ -289,14 +289,14 @@ class PendingActionManager:
         for p in self.base_dir.glob("pending_action_*.json"):
             try:
                 data = json.loads(p.read_text(encoding="utf-8"))
-                action = PendingAction.from_dict(data)
+                action = BrokerPendingAction.from_dict(data)
                 if action.status in active_statuses:
                     unconfirmed.append(action)
             except Exception as exc:
                 logger.critical("Corrupt pending action file %s (failing closed as ambiguous): %s", p, exc)
                 corrupt_id = p.stem.replace("pending_action_", "", 1) or p.name
                 unconfirmed.append(
-                    PendingAction(
+                    BrokerPendingAction(
                         client_order_id=corrupt_id,
                         symbol="UNKNOWN",
                         action="unknown",
@@ -322,7 +322,7 @@ class PendingActionManager:
         for p in self.base_dir.glob("pending_action_*.json"):
             try:
                 data = json.loads(p.read_text(encoding="utf-8"))
-                action = PendingAction.from_dict(data)
+                action = BrokerPendingAction.from_dict(data)
                 if action.status in (PendingActionStatus.COMMITTED, PendingActionStatus.FAILED):
                     if (now - action.updated_at) > max_age_seconds:
                         p.unlink(missing_ok=True)
@@ -497,7 +497,7 @@ class PendingActionManager:
 
 __all__ = [
     "LEGACY_PENDING_DIR",
-    "PendingAction",
+    "BrokerPendingAction",
     "PendingActionManager",
     "PendingActionStatus",
     "default_pending_dir",

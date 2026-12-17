@@ -2,14 +2,14 @@ import pytest
 import os
 import tempfile
 import shutil
-from monika.interfaces.cli.doctor import SystemDoctor
+from monika.interfaces.cli.doctor import CliSystemDoctor
 from monika.interfaces.cli.profile_manager import ProfileManager
 from monika.core.config.settings import load_settings
 
 
 @pytest.mark.asyncio
 async def test_system_doctor_checks():
-    doctor = SystemDoctor(fix=False, live_probes=False)
+    doctor = CliSystemDoctor(fix=False, live_probes=False)
     results = await doctor.run_diagnostics()
     assert len(results) > 0
 
@@ -111,7 +111,7 @@ def test_settings_disk_lkg_recovery():
 
 
 def test_system_doctor_port_collision_detection():
-    doctor = SystemDoctor(fix=False, live_probes=False)
+    doctor = CliSystemDoctor(fix=False, live_probes=False)
 
     # Collision scenario: guardian and timesfm on same port 8001
     colliding_settings = {

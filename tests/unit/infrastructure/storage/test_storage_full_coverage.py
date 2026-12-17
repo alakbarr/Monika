@@ -19,7 +19,7 @@ from monika.infrastructure.storage.crypto_audit_ledger import (
 )
 import monika.infrastructure.storage.journal_helper as jh_mod
 from monika.infrastructure.storage.pending_action import (
-    PendingAction,
+    BrokerPendingAction,
     PendingActionManager,
     PendingActionStatus,
     _exact_nonce_match,
@@ -296,7 +296,7 @@ async def test_pending_action_full_coverage(tmp_path: Path, monkeypatch: pytest.
         mgr_default._migrate_legacy_pending_dir()
 
     # Helpers: from_dict invalid status, _extract_comment, _extract_ticket, _exact_nonce_match
-    pa_bad_status = PendingAction.from_dict({"status": "WEIRD"})
+    pa_bad_status = BrokerPendingAction.from_dict({"status": "WEIRD"})
     assert pa_bad_status.status == PendingActionStatus.AMBIGUOUS_RECONCILE_REQUIRED
     assert _extract_comment(type("O", (), {"comment": "c"})()) == "c"
     assert _extract_ticket({"order": 11}) == 11
@@ -305,7 +305,7 @@ async def test_pending_action_full_coverage(tmp_path: Path, monkeypatch: pytest.
     assert _extract_ticket({"ticket": "bad"}) is None
     assert (
         _exact_nonce_match(
-            PendingAction(client_order_id="1", symbol="X", action="buy", volume=1.0, nonce="short"), "short"
+            BrokerPendingAction(client_order_id="1", symbol="X", action="buy", volume=1.0, nonce="short"), "short"
         )
         is False
     )

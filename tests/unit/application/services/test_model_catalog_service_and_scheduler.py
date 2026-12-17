@@ -40,7 +40,7 @@ from monika.core.models.schema import (
 from monika.core.models.store import ModelCatalogStore
 from monika.core.streaming.live_event_hub import StreamSequenceManager, get_buffered_events_since
 from monika.domain.ports.model_discovery_port import (
-    DiscoveredModelEntry as PortDiscoveredEntry,
+    DiscoveredModelRecord as PortDiscoveredEntry,
     ModelDiscoveryPort,
     ModelProbeResult,
     ProviderDiscoveryResult,

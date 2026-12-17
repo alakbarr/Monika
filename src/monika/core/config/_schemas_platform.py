@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 
 from monika.core.config._schemas_trading import SubscriptableConfig
 
@@ -542,3 +543,51 @@ class McpClientConfig(SubscriptableConfig):
 class McpConfig(SubscriptableConfig):
     enabled: bool = False
     client: McpClientConfig | None = None
+
+
+class UIConfig(SubscriptableConfig):
+    theme: str | None = Field(default="retro_vintage")
+
+
+_SAFE_UI_TOKEN_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+
+
+class UiPreferencesConfig(SubscriptableConfig):
+    """Typed persistent dashboard UI preferences (isolated from CLI TUI theme config)."""
+
+    theme: Literal["light", "dark"] = Field(default="light")
+    active_tab: str = Field(default="chat", min_length=1, max_length=64)
+    selected_symbol: str | None = Field(default=None, max_length=32)
+    chart_timeframe: Literal["M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN1"] = Field(default="H4")
+    indicators: list[str] = Field(default_factory=lambda: ["ema", "smc_bos"])
+    updated_at: str | None = Field(default=None, max_length=64)
+
+    @field_validator("active_tab")
+    @classmethod
+    def _validate_active_tab(cls, value: str) -> str:
+        clean = value.strip()
+        if not _SAFE_UI_TOKEN_RE.fullmatch(clean):
+            raise ValueError(f"Unsafe active_tab identifier: {value!r}")
+        return clean
+
+    @field_validator("selected_symbol")
+    @classmethod
+    def _validate_symbol(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        clean = value.strip().upper()
+        if not re.fullmatch(r"^[A-Z0-9._-]{1,32}$", clean):
+            raise ValueError(f"Invalid symbol token for ui_preferences: {value!r}")
+        return clean
+
+    @field_validator("indicators")
+    @classmethod
+    def _validate_indicators(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for item in value:
+            tok = str(item).strip().lower()
+            if not _SAFE_UI_TOKEN_RE.fullmatch(tok):
+                raise ValueError(f"Invalid indicator token: {item!r}")
+            if tok not in cleaned:
+                cleaned.append(tok)
+        return cleaned

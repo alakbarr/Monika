@@ -2,14 +2,14 @@
 
 from monika.domain.macro.regime_classifier import (
     MacroEnvironment,
-    MacroRegime,
+    SystemicMacroRegime,
     MacroRegimeClassifier,
     RegimeClassifier,
 )
 
 __all__ = [
     "MacroEnvironment",
-    "MacroRegime",
+    "SystemicMacroRegime",
     "MacroRegimeClassifier",
     "RegimeClassifier",
 ]

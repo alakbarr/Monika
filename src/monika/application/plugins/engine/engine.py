@@ -37,6 +37,11 @@ from monika.application.plugins.engine.hooks import (
     get_hook_dispatcher,
     get_plugin_manager,
 )
+from monika.application.plugins.manifest import (
+    CircularDependencyError,
+    MissingDependencyError,
+    PluginDependencyError,
+)
 from monika.core.container import (
     ContainerSingletonMeta,
     ServiceContainer,
@@ -151,24 +156,6 @@ LIFECYCLE_TIMEOUT_RECOVERY = 15.0
 LIFECYCLE_TIMEOUT_START = 15.0
 LIFECYCLE_TIMEOUT_STOP = 10.0
 LIFECYCLE_TIMEOUT_CONFIG_RELOAD = 5.0
-
-
-class PluginDependencyError(Exception):
-    """Base error for plugin dependency failures."""
-
-    pass
-
-
-class MissingDependencyError(PluginDependencyError):
-    """Raised when a required plugin dependency is missing."""
-
-    pass
-
-
-class CircularDependencyError(PluginDependencyError):
-    """Raised when circular dependencies exist between plugins."""
-
-    pass
 
 
 def topological_sort_plugins(plugins: List[TradingPlugin]) -> List[TradingPlugin]:

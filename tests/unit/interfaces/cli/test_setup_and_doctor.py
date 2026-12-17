@@ -4,7 +4,7 @@ Unit tests for SetupWizard and SystemDoctor enhancements.
 
 import pytest
 from unittest.mock import MagicMock, patch
-from monika.interfaces.cli.doctor import SystemDoctor
+from monika.interfaces.cli.doctor import CliSystemDoctor
 from monika.interfaces.cli.main import MonikaArgumentParser
 
 
@@ -24,7 +24,7 @@ def test_monika_argument_parser_fuzzy_suggestions(capsys):
 
 @pytest.mark.asyncio
 async def test_system_doctor_offline_probes():
-    doctor = SystemDoctor(fix=False, live_probes=False, verbose=False)
+    doctor = CliSystemDoctor(fix=False, live_probes=False, verbose=False)
     diagnostics = await doctor.run_diagnostics()
 
     categories = {d.category for d in diagnostics}

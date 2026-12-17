@@ -21,7 +21,7 @@ from monika.core.models.schema import (
 )
 from monika.core.models.store import ModelCatalogStore
 from monika.core.security import ssrf_guard
-from monika.domain.ports.model_discovery_port import DiscoveredModelEntry, ModelDiscoveryPort
+from monika.domain.ports.model_discovery_port import DiscoveredModelRecord, ModelDiscoveryPort
 from monika.infrastructure.adapters.model_discovery_adapter import InfrastructureModelDiscoveryAdapter
 from monika.infrastructure.discovery import (
     ProbeHttpResponse,

@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 import pytest
 
-from monika.interfaces.cli.doctor import SystemDoctor
+from monika.interfaces.cli.doctor import CliSystemDoctor
 from monika.infrastructure.database.repair_ledger import RepairLedger
 from monika.infrastructure.database.session_db_wal import FileLockGuard, SessionDbWal
 from monika.application.evals.oracles.tool_safety_oracle import ToolSafetyOracle
@@ -107,7 +107,7 @@ def test_tool_safety_oracle_catches_all_traps():
 
 
 def test_system_doctor_wal_integrity(temp_db_dir):
-    doc = SystemDoctor(fix=False, live_probes=False)
+    doc = CliSystemDoctor(fix=False, live_probes=False)
     doc.check_wal_integrity_and_repair()
     # Should run without error
     categories = [d.category for d in doc.diagnostics]

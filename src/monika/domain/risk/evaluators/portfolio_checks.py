@@ -16,6 +16,7 @@ from typing import Any, Protocol, runtime_checkable
 
 import monika.core.primitives.clock as clock
 from monika.core.risk.quant_scorecard import resolve_effective_strategy_slot
+from monika.domain.risk.defaults import DEFAULT_CORRELATION_LIMIT, DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT
 from monika.domain.risk.evaluators.base import (
     RiskEvaluatorBase,
     get_trading_day_start,
@@ -198,7 +199,7 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
     ) -> tuple[bool, str]:
         """Periksa apakah drawdown hari ini (realized + unrealized loss) belum melampaui batas."""
         host = self._host()
-        max_daily_dd = float(getattr(host, "max_daily_drawdown_pct", 4.0))
+        max_daily_dd = float(getattr(host, "max_daily_drawdown_pct", DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT))
         if is_backtest:
             if simulated_daily_pnl is not None and equity and equity > 0:
                 drawdown_pct = (abs(simulated_daily_pnl) / equity * 100) if simulated_daily_pnl < 0 else 0.0
@@ -381,7 +382,9 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
                 symbol=symbol,
                 direction=direction,
                 open_positions=[],
-                max_usd_exposure=int(getattr(host, "correlation_limit", 3) or 3),
+                max_usd_exposure=int(
+                    getattr(host, "correlation_limit", DEFAULT_CORRELATION_LIMIT) or DEFAULT_CORRELATION_LIMIT
+                ),
                 settings=settings or None,
                 source_strategy_id=source_strategy_id,
                 decision_source=decision_source,

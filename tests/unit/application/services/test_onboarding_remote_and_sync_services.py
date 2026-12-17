@@ -1178,7 +1178,7 @@ async def test_upgrade_subcommand_delegates_to_tier_migration_engine(
     monkeypatch.setattr(sw_mod, "SetupWizard", lambda: SimpleNamespace(_test_db_connection=lambda _u: True))
     monkeypatch.setattr(
         doc_mod,
-        "SystemDoctor",
+        "CliSystemDoctor",
         lambda **_kw: SimpleNamespace(run_diagnostics=AsyncMock(return_value=None), render_report=lambda: 0),
     )
 

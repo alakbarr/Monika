@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from monika.domain.macro.regime_classifier import MacroRegime, RegimeClassifier
+from monika.domain.macro.regime_classifier import RegimeClassifier, SystemicMacroRegime
 
 
 # ==============================================================================
@@ -337,7 +337,7 @@ def test_range_telemetry_identifies_premium_distribution_zone():
 def test_regime_classifier_allows_commodity_long_on_deep_discount():
     """RegimeClassifier must allow commodity longs under strong DXY when deep discount + bullish technicals exist."""
     env = RegimeClassifier.classify(dxy=101.5, us10y_yield=2.67)
-    assert env.regime in (MacroRegime.STRONG_DOLLAR_EXPANSION, MacroRegime.LIQUIDITY_CONTRACTION)
+    assert env.regime in (SystemicMacroRegime.STRONG_DOLLAR_EXPANSION, SystemicMacroRegime.LIQUIDITY_CONTRACTION)
 
     ok_plain, _ = RegimeClassifier.is_trade_allowed(
         symbol="XAUUSD",

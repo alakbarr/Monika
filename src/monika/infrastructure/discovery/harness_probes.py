@@ -20,7 +20,7 @@ from typing import Optional
 from monika.core.models.resolver import infer_opencode_dialect, resolve_effective_base_url
 from monika.core.models.schema import ProviderSpec
 from monika.core.security.log_redactor import redact_sensitive_text
-from monika.domain.ports.model_discovery_port import DiscoveredModelEntry, ProviderDiscoveryResult
+from monika.domain.ports.model_discovery_port import DiscoveredModelRecord, ProviderDiscoveryResult
 from monika.infrastructure.auth import antigravity_bridge as _antigravity_bridge
 from monika.infrastructure.discovery.base import (
     HttpFetcher,
@@ -84,7 +84,7 @@ def _build_opencode_entry(
     vision: Optional[bool] = None,
     is_free_override: Optional[bool] = None,
     zdr: Optional[bool] = None,
-) -> DiscoveredModelEntry:
+) -> DiscoveredModelRecord:
     clean_wire = wire_model.removeprefix("opencode/").removeprefix("opencode_go/").strip()
     low = clean_wire.lower()
     dialect = infer_opencode_dialect(clean_wire)
@@ -99,7 +99,7 @@ def _build_opencode_entry(
         if reasoning_supported is not None
         else any(tok in low for tok in ("thinking", "reason", "opus", "sonnet", "gemini", "gpt-5", "r1", "kimi"))
     )
-    return DiscoveredModelEntry(
+    return DiscoveredModelRecord(
         id=f"{provider.id}/{clean_wire}",
         provider=provider.id,
         wire_model=clean_wire,
@@ -121,7 +121,7 @@ def _build_opencode_entry(
     )
 
 
-def _extract_opencode_http_entries(provider: ProviderSpec, payload: object) -> list[DiscoveredModelEntry]:
+def _extract_opencode_http_entries(provider: ProviderSpec, payload: object) -> list[DiscoveredModelRecord]:
     rows: list[dict[str, object]] = []
     if isinstance(payload, dict):
         if isinstance(payload.get("data"), list):
@@ -135,7 +135,7 @@ def _extract_opencode_http_entries(provider: ProviderSpec, payload: object) -> l
     elif isinstance(payload, list):
         rows = [r for r in payload if isinstance(r, dict)]
 
-    out: list[DiscoveredModelEntry] = []
+    out: list[DiscoveredModelRecord] = []
     for row in rows:
         raw_id = str(row.get("id") or row.get("name") or "").strip()
         if not raw_id:
@@ -176,7 +176,7 @@ def _extract_opencode_http_entries(provider: ProviderSpec, payload: object) -> l
     return out
 
 
-def _parse_opencode_cli_output(provider: ProviderSpec, stdout_text: str) -> list[DiscoveredModelEntry]:
+def _parse_opencode_cli_output(provider: ProviderSpec, stdout_text: str) -> list[DiscoveredModelRecord]:
     stripped = stdout_text.strip()
     if not stripped:
         return []
@@ -184,7 +184,7 @@ def _parse_opencode_cli_output(provider: ProviderSpec, stdout_text: str) -> list
         try:
             decoded = json.loads(stripped)
             return [
-                DiscoveredModelEntry(
+                DiscoveredModelRecord(
                     id=e.id,
                     provider=e.provider,
                     wire_model=e.wire_model,
@@ -207,7 +207,7 @@ def _parse_opencode_cli_output(provider: ProviderSpec, stdout_text: str) -> list
         except json.JSONDecodeError:
             logger.debug("OpenCode CLI output was not valid JSON; using structured line parser")
 
-    entries: list[DiscoveredModelEntry] = []
+    entries: list[DiscoveredModelRecord] = []
     current_wire: Optional[str] = None
     current_ctx: Optional[int] = None
     current_out: Optional[int] = None
@@ -257,7 +257,7 @@ async def probe_opencode_models(
     timeout: float = 15.0,
 ) -> ProviderDiscoveryResult:
     """Merge OpenCode models from Cloud HTTP -> Local CLI `--verbose` -> ACP `configOptions`."""
-    merged: dict[str, DiscoveredModelEntry] = {}
+    merged: dict[str, DiscoveredModelRecord] = {}
     sources_used: list[str] = []
     errors: list[str] = []
     api_key = resolve_credential(provider.api_key_env, provider.fallback_api_key_envs)
@@ -371,7 +371,7 @@ async def probe_antigravity_models(
     else:
         profile_targets.append(("default", True))
 
-    merged: dict[str, DiscoveredModelEntry] = {}
+    merged: dict[str, DiscoveredModelRecord] = {}
     sources_used: list[str] = []
     errors: list[str] = []
 
@@ -402,7 +402,7 @@ async def probe_antigravity_models(
             )
             merged.setdefault(
                 mid.lower(),
-                DiscoveredModelEntry(
+                DiscoveredModelRecord(
                     id=mid,
                     provider=provider.id,
                     wire_model=mid,

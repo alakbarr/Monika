@@ -10,7 +10,7 @@ from monika.application.scheduler.position_guardian import PositionGuardian
 from monika.infrastructure.database.cleanup import cleanup_old_data
 from monika.infrastructure.database.db import _ExecutionLocksDict
 from monika.infrastructure.database.models import (
-    CycleEvent,
+    CycleEventRecord,
     CyclePerformance,
     DebateTranscript,
     MacroLiquidityCreditMetric,

@@ -27,7 +27,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple, Union
 
-from monika.application.skills.skills_guard import AuditReport, SkillsGuard
+from monika.application.skills.skills_guard import SkillAuditReport, SkillsGuard
 from monika.application.skills.skills_hub import SkillMetadata, SkillsHub
 from monika.core.paths import get_runtime_skills_dir, get_skills_dir
 

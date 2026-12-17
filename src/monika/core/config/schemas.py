@@ -63,6 +63,8 @@ from monika.core.config._schemas_platform import (
     McpServerConfig as McpServerConfig,
     McpClientConfig as McpClientConfig,
     McpConfig as McpConfig,
+    UIConfig as UIConfig,
+    UiPreferencesConfig as UiPreferencesConfig,
 )
 from monika.core.config._schemas_trading import (
     SubscriptableConfig as SubscriptableConfig,
@@ -109,8 +111,6 @@ from monika.core.config._schemas_trading import (
     TimesFMConfig as TimesFMConfig,
     MT5Config as MT5Config,
     TradingConfig as TradingConfig,
-    UIConfig as UIConfig,
-    UiPreferencesConfig as UiPreferencesConfig,
 )
 from monika.core.config.risk_defaults import (
     DEFAULT_AI_RISK_MULTIPLIER as DEFAULT_AI_RISK_MULTIPLIER,

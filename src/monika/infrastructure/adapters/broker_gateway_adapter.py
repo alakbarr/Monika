@@ -16,8 +16,8 @@ from monika.domain.ports.broker_gateway_port import (
     BrokerGatewayPort,
     BrokerHealthPort,
     BrokerHealthSnapshot,
+    BrokerOrderFlowSnapshot,
     OrderFlowPort,
-    OrderFlowSnapshot,
     OrderIdempotencyPort,
     OrderRateThrottlerPort,
     RateLimitVerdict,
@@ -173,13 +173,13 @@ class InfrastructureOrderFlowAdapter(OrderFlowPort):
     def __init__(self, dom_adapter: Optional[Mt5OrderFlowAdapter] = None) -> None:
         self._dom = dom_adapter or Mt5OrderFlowAdapter()
 
-    async def fetch_snapshot(self, symbol: str) -> OrderFlowSnapshot:
+    async def fetch_snapshot(self, symbol: str) -> BrokerOrderFlowSnapshot:
         supported = await self._dom.check_dom_support(symbol)
         if not supported:
-            return OrderFlowSnapshot(symbol=symbol, dom_supported=False)
+            return BrokerOrderFlowSnapshot(symbol=symbol, dom_supported=False)
         books = await self._dom.fetch_dom_books(symbol)
         if not books:
-            return OrderFlowSnapshot(symbol=symbol, dom_supported=True, levels_count=0)
+            return BrokerOrderFlowSnapshot(symbol=symbol, dom_supported=True, levels_count=0)
         bid_vol = 0.0
         ask_vol = 0.0
         for item in books:
@@ -191,7 +191,7 @@ class InfrastructureOrderFlowAdapter(OrderFlowPort):
                 ask_vol += vol
         total = bid_vol + ask_vol
         imbalance = (bid_vol - ask_vol) / total if total > 0.0 else 0.0
-        return OrderFlowSnapshot(
+        return BrokerOrderFlowSnapshot(
             symbol=symbol,
             dom_supported=True,
             bid_volume=bid_vol,

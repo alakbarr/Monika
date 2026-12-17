@@ -29,7 +29,7 @@ from monika.core.security.api_route_policy import (
     classify_api_route,
 )
 from monika.domain.ports.model_discovery_port import (
-    DiscoveredModelEntry as PortDiscoveredEntry,
+    DiscoveredModelRecord as PortDiscoveredEntry,
     ModelDiscoveryPort,
     ProviderDiscoveryResult,
 )
