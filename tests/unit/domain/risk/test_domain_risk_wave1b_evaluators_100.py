@@ -1003,6 +1003,7 @@ async def test_position_sizing_and_core_remaining_100() -> None:
         == 1.0
     )
     assert sc.apply_vix_multiplier(1.0, {}, "bad", default_defensive=False) == pytest.approx(0.25)
+    assert sc.apply_vix_multiplier(1.0, {"vix_thresholds": None}, 12.0, default_defensive=False) == pytest.approx(1.0)
 
     with patch("monika.domain.ports.get_default_regime_classifier", return_value=lambda *_a, **_k: "not_dict"):
         assert await sc.get_regime_size_multiplier(None, "EURUSD", {}) == 1.0

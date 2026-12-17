@@ -7,12 +7,11 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
 from datetime import datetime
 import logging
 import os
 from pathlib import Path
-from typing import Any, AsyncContextManager, AsyncGenerator, AsyncIterator, Mapping, Optional
+from typing import Any, AsyncContextManager, AsyncGenerator, Mapping, Optional
 
 from sqlalchemy import delete, desc, func, select, text
 from sqlalchemy.exc import IntegrityError
@@ -29,6 +28,7 @@ from monika.infrastructure.database.models import (
     UserMarketIntel,
 )
 from monika.infrastructure.database.repositories import ActivityLogRepository, SystemConfigRepository
+from monika.infrastructure.database.repositories._common import open_repository_tx
 from monika.infrastructure.database.repositories._session_history_queries import (
     delete_conversation_session_in_tx,
     list_conversation_sessions_in_tx,
@@ -40,22 +40,12 @@ from monika.infrastructure.database.webhook_nonce_store import SqliteWebhookNonc
 logger = logging.getLogger("Monika.Infrastructure.ServiceOperatorStoreRepository")
 
 
-@asynccontextmanager
-async def _open_tx(
+def _open_tx(
     *,
     tx: Optional[object] = None,
     tx_opener: Optional[object] = None,
-) -> AsyncIterator[Any]:
-    if tx is not None:
-        yield tx
-        return
-    if callable(tx_opener):
-        opener: Any = tx_opener
-        async with opener() as session:
-            yield session
-        return
-    async with db_mod.AsyncSessionLocal() as session:
-        yield session
+) -> AsyncContextManager[Any]:
+    return open_repository_tx(tx=tx, tx_opener=tx_opener, default_opener=lambda: db_mod.AsyncSessionLocal())
 
 
 class SqlAlchemyServiceOperatorStoreRepository:

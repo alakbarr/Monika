@@ -13,6 +13,7 @@ import asyncio
 import inspect
 import logging
 import re
+import sys
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Type
 
 from pydantic import BaseModel
@@ -578,37 +579,39 @@ def get_registry_tool(registry: UnifiedToolRegistry, name: str) -> Optional[Tool
             exc_info=True,
         )
 
-    try:
-        from monika.application.analysis.tools.tools_definitions import ALL_TOOLS
+    td_mod = sys.modules.get("monika.application.analysis.tools.tools_definitions")
+    if td_mod is None or hasattr(td_mod, "ALL_TOOLS"):
+        try:
+            from monika.application.analysis.tools.tools_definitions import ALL_TOOLS
 
-        target_names = {n for n in (name, canonical_req) if n}
-        for schema in ALL_TOOLS:
-            if isinstance(schema, dict) and schema.get("name") in target_names:
-                sname = str(schema["name"])
-                fallback_cat = "MULTI_AGENT" if sname == "delegate_specialist_analysis" else "TRADING"
-                entry = _ur.ToolEntry(
-                    name=sname,
-                    category=fallback_cat,
-                    description=str(schema.get("description") or ""),
-                    handler=registry._make_fail_closed_or_executor_handler(
-                        sname,
-                        reason="schema-only ALL_TOOLS entry with no registered handler",
-                    ),
-                    parameters_schema=schema.get("input_schema") or {"type": "object", "properties": {}},
-                    is_async=True,
-                )
-                if not getattr(entry.handler, "_is_unbound_schema_handler", False):
-                    with registry._lock:
-                        registry._tools[sname] = entry
-                        if sname != name:
-                            registry._aliases.setdefault(name, sname)
-                        registry._invalidate_schema_cache()
-                return entry
-    except Exception as exc:
-        logger.warning(
-            f"[UnifiedToolRegistry] Failed bridging '{name}' from default_tool_registry: {exc}",
-            exc_info=True,
-        )
+            target_names = {n for n in (name, canonical_req) if n}
+            for schema in ALL_TOOLS:
+                if isinstance(schema, dict) and schema.get("name") in target_names:
+                    sname = str(schema["name"])
+                    fallback_cat = "MULTI_AGENT" if sname == "delegate_specialist_analysis" else "TRADING"
+                    entry = _ur.ToolEntry(
+                        name=sname,
+                        category=fallback_cat,
+                        description=str(schema.get("description") or ""),
+                        handler=registry._make_fail_closed_or_executor_handler(
+                            sname,
+                            reason="schema-only ALL_TOOLS entry with no registered handler",
+                        ),
+                        parameters_schema=schema.get("input_schema") or {"type": "object", "properties": {}},
+                        is_async=True,
+                    )
+                    if not getattr(entry.handler, "_is_unbound_schema_handler", False):
+                        with registry._lock:
+                            registry._tools[sname] = entry
+                            if sname != name:
+                                registry._aliases.setdefault(name, sname)
+                            registry._invalidate_schema_cache()
+                    return entry
+        except Exception as exc:
+            logger.warning(
+                f"[UnifiedToolRegistry] Failed bridging '{name}' from default_tool_registry: {exc}",
+                exc_info=True,
+            )
     return None
 
 

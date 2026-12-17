@@ -29,47 +29,9 @@ class StrategySubcommand(Subcommand):
     description: str = "List, select strategy profiles (penta_multi_asset), and enable or disable strategies."
 
     def register_subparser(self, subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
-        parser = subparsers.add_parser(self.name, help=self.description)
-        act_sub = parser.add_subparsers(dest="strategy_action")
+        from monika.interfaces.cli.subcommands._parsers import build_strategy_subparser
 
-        list_p = act_sub.add_parser("list", help="Show active profile, available profiles, and strategy statuses.")
-        list_p.add_argument("--config", type=str, default=None, help="Optional custom settings.yaml path")
-
-        prof_p = act_sub.add_parser(
-            "profile",
-            help="Switch active strategy profile (penta_multi_asset or certified custom profile).",
-        )
-        prof_p.add_argument("profile_id", help="Profile ID or alias (e.g. penta_multi_asset, default, penta, core)")
-        prof_p.add_argument(
-            "--decision-mode",
-            choices=["quant_profile", "hybrid", "ai_only"],
-            default=None,
-            help="Optional decision_mode override (defaults to profile specification)",
-        )
-        prof_p.add_argument(
-            "--max-risk-usd",
-            type=str,
-            default=None,
-            help="Optional max_risk_amount_usd override (number >= 10 or 'null' to uncap)",
-        )
-        prof_p.add_argument("--config", type=str, default=None, help="Optional custom settings.yaml path")
-
-        en_p = act_sub.add_parser("enable", help="Enable a specific strategy inside trading.edge_strategy.strategies.")
-        en_p.add_argument(
-            "strategy_id", help="Strategy ID (e.g. connors_rsi2_equity, asia_brk_metals, metals_donchian_trend)"
-        )
-        en_p.add_argument("--config", type=str, default=None, help="Optional custom settings.yaml path")
-
-        dis_p = act_sub.add_parser(
-            "disable", help="Disable a specific strategy inside trading.edge_strategy.strategies."
-        )
-        dis_p.add_argument("strategy_id", help="Strategy ID")
-        dis_p.add_argument("--config", type=str, default=None, help="Optional custom settings.yaml path")
-
-        rb_p = act_sub.add_parser("rollback", help="Roll back to previous_strategy_profile with hot-reload.")
-        rb_p.add_argument("--config", type=str, default=None, help="Optional custom settings.yaml path")
-
-        return parser
+        return build_strategy_subparser(subparsers)
 
     async def execute(self, args: argparse.Namespace) -> int:
         from monika.core.config.strategy_profiles import StrategyProfileService

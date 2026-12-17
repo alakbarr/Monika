@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import importlib
 import sys
 import types
 from types import SimpleNamespace
@@ -602,6 +601,8 @@ async def test_unified_registry_and_schema_views_full(monkeypatch):
         assert u_clean.get_tool("get_market_quote") is not None  # ALL_TOOLS fallback
         with patch("monika.application.analysis.tools.tools_definitions.ALL_TOOLS", new=123):
             assert u_clean.get_tool("nonexistent_abc") is None
+        with patch.dict("sys.modules", {"monika.application.analysis.tools.tools_definitions": SimpleNamespace()}):
+            assert u_clean.get_tool("nonexistent_partial_init") is None
 
     # list_registry_tools category & availability filtering + exception in bridging
     u_clean.register_tool("unavail_reg", "MACRO", lambda a: a, check_fn=lambda: False)

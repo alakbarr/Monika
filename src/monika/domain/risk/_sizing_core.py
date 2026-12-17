@@ -2,10 +2,8 @@
 Core Position Sizing Math, Regime Multipliers, and Instrument Spec Resolution.
 """
 
-import asyncio
-import dataclasses
 from datetime import datetime
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal
 import inspect
 import logging
 import math
@@ -51,12 +49,8 @@ from monika.core.risk.quant_scorecard import is_ai_discretionary_source
 from monika.domain.market.direction import try_normalize_direction
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol, strip_broker_affixes
 from monika.domain.risk.instruments.instruments import (
-    DEFAULT_INSTRUMENTS,
     G10_USD_RATES,
     InstrumentSpec,
-    get_instrument_spec,
-    make_equity_cfd_spec,
-    parse_broker_symbol_info,
 )
 
 logger = logging.getLogger("monika.domain.risk.position_sizing")
@@ -194,7 +188,8 @@ def apply_vix_multiplier(
     """Apply VIX regime scaling to risk_pct when enabled."""
     if not risk_cfg.get("vix_risk_adjustment", True):
         return risk_pct
-    vix_thresholds = risk_cfg.get("vix_thresholds", {}) if isinstance(risk_cfg, dict) else {}
+    raw_vix_thresholds = risk_cfg.get("vix_thresholds")
+    vix_thresholds = raw_vix_thresholds if isinstance(raw_vix_thresholds, dict) else {}
     normal = vix_thresholds.get("normal", 15)
     caution = vix_thresholds.get("caution", 20)
     defensive = vix_thresholds.get("defensive", 25)

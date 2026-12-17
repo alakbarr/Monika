@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
 from datetime import datetime
-import json
-from typing import Any, AsyncIterator, Optional
+from typing import Any, AsyncContextManager, Optional
 
 from sqlalchemy import func, or_, select
 
+from monika.core.serialization import safe_json_loads
 from monika.infrastructure.database import db as _db
 from monika.infrastructure.database.models import AssetAnalysis, MT5Signal, NewsItem, TradeTrigger
+from monika.infrastructure.database.repositories._common import open_repository_tx
 
 _NEWS_FEED_ORDER = (
     func.coalesce(NewsItem.published_at, NewsItem.fetched_at).desc(),
@@ -19,25 +19,12 @@ _NEWS_FEED_ORDER = (
 )
 
 
-@asynccontextmanager
-async def _open_tx(*, tx_opener: Optional[object] = None) -> AsyncIterator[Any]:
-    if callable(tx_opener):
-        opener: Any = tx_opener
-        async with opener() as session:
-            yield session
-        return
-    async with _db.AsyncSessionLocal() as session:
-        yield session
+def _open_tx(*, tx_opener: Optional[object] = None) -> AsyncContextManager[Any]:
+    return open_repository_tx(tx_opener=tx_opener, default_opener=lambda: _db.AsyncSessionLocal())
 
 
 def _safe_json_obj(raw: Optional[str]) -> Optional[dict[str, Any]]:
-    if not raw:
-        return None
-    try:
-        parsed = json.loads(raw)
-        return parsed if isinstance(parsed, dict) else None
-    except Exception:
-        return None
+    return safe_json_loads(raw, None, expected_type=dict) if raw else None
 
 
 def _news_row_to_dict(item: NewsItem) -> dict[str, object]:

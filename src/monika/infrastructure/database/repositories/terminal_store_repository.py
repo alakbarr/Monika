@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import json
-from typing import Any, AsyncIterator, Mapping, Optional, Sequence
+from typing import Any, Mapping, Optional, Sequence
 
 from sqlalchemy import select
 
+from monika.core.primitives.clock import ensure_utc as _utc_dt
 from monika.core.risk.quant_scorecard import is_quantitative_source
+from monika.core.serialization import safe_json_loads
 from monika.domain.entities.order_status import OrderStatus
 from monika.domain.execution.order_emulator import evaluate_pending_order
 from monika.infrastructure.database import db as _db
@@ -23,6 +24,7 @@ from monika.infrastructure.database.models import (
     Position,
     TradeOutcome,
 )
+from monika.infrastructure.database.repositories._common import open_owned_repository_tx, utc_iso as _utc_iso
 
 _PENDING_ORDER_TYPES = frozenset({"BUY_LIMIT", "SELL_LIMIT", "BUY_STOP", "SELL_STOP", "LIMIT", "STOP"})
 _ACTIVE_PENDING_STATUSES = (
@@ -33,56 +35,24 @@ _ACTIVE_PENDING_STATUSES = (
 )
 
 
-def _utc_iso(dt: Optional[datetime]) -> Optional[str]:
-    if dt is None:
-        return None
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc).isoformat()
-    return dt.astimezone(timezone.utc).isoformat()
-
-
-def _utc_dt(dt: Optional[datetime]) -> Optional[datetime]:
-    if dt is None:
-        return None
-    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
-
-
 def _norm_symbol(symbol: str) -> str:
     return symbol.strip().upper().replace("/", "")
 
 
-@asynccontextmanager
-async def _open_tx(
-    *, tx: Optional[object] = None, tx_opener: Optional[object] = None
-) -> AsyncIterator[tuple[Any, bool]]:
-    if tx is not None:
-        yield tx, False
-        return
-    if callable(tx_opener):
-        opener: Any = tx_opener
-        async with opener() as session:
-            yield session, True
-        return
-    async with _db.AsyncSessionLocal() as session:
-        yield session, True
+def _open_tx(*, tx: Optional[object] = None, tx_opener: Optional[object] = None):
+    return open_owned_repository_tx(tx=tx, tx_opener=tx_opener, default_opener=lambda: _db.AsyncSessionLocal())
 
 
 def _drawing_to_dict(row: ChartDrawing) -> dict[str, object]:
-    try:
-        points = json.loads(row.points_json) if row.points_json else []
-    except Exception:
-        points = []
-    try:
-        style = json.loads(row.style_json) if row.style_json else {}
-    except Exception:
-        style = {}
+    points = safe_json_loads(row.points_json, [], expected_type=list) if row.points_json else []
+    style = safe_json_loads(row.style_json, {}, expected_type=dict) if row.style_json else {}
     return {
         "id": row.id,
         "symbol": row.symbol,
         "timeframe": row.timeframe,
         "drawing_type": row.drawing_type,
-        "points": points if isinstance(points, list) else [],
-        "style": style if isinstance(style, dict) else {},
+        "points": points,
+        "style": style,
         "label": row.label,
         "created_at": _utc_iso(row.created_at),
         "updated_at": _utc_iso(row.updated_at),

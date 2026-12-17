@@ -9,12 +9,12 @@ and SkillBindingStorePort (Fase 2).
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, Optional, Sequence
+from typing import Any, AsyncContextManager, Optional, Sequence
 
 from sqlalchemy import delete, desc, select
 
 from monika.infrastructure.database import db as db_mod
+from monika.infrastructure.database.repositories._common import open_repository_tx
 from monika.infrastructure.database.domain_models.base import _utcnow
 from monika.infrastructure.database.models import (
     AgentGroupMessage,
@@ -25,15 +25,8 @@ from monika.infrastructure.database.models import (
 )
 
 
-@asynccontextmanager
-async def _open_tx(tx_opener: Optional[object] = None) -> AsyncIterator[Any]:
-    if callable(tx_opener):
-        opener: Any = tx_opener
-        async with opener() as session:
-            yield session
-        return
-    async with db_mod.AsyncSessionLocal() as session:
-        yield session
+def _open_tx(tx_opener: Optional[object] = None) -> AsyncContextManager[Any]:
+    return open_repository_tx(tx_opener=tx_opener, default_opener=lambda: db_mod.AsyncSessionLocal())
 
 
 def _serialize_group_message(row: AgentGroupMessage) -> dict[str, object]:

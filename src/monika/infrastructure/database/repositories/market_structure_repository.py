@@ -34,18 +34,13 @@ from monika.infrastructure.database.models import (
     StructureBreak,
     SwingPoint,
 )
+from monika.infrastructure.database.repositories._common import to_float as _to_float
 from monika.infrastructure.database.safe_ops import (
     isolated_savepoint as _safe_isolated_savepoint,
     safe_commit_or_flush,
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _to_float(val: object) -> float:
-    if isinstance(val, (int, float)) and not isinstance(val, bool):
-        return float(val)
-    return float(str(val))
 
 
 class SqlAlchemyMarketStructureRepository(MarketStructureStorePort):

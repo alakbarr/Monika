@@ -10,7 +10,7 @@ import numpy as np
 
 from monika.application.analysis.calculators.macro_regime_grounding import evaluate_macro_intermarket_gate
 from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal, EdgeStrategy
-from monika.application.analysis.strategies.connors_rsi2_equity import _bar_et_date, _wilder_rsi
+from monika.application.analysis.strategies.connors_rsi2_equity import _bar_et_date
 from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.application.validation.data_validator import _is_nyse_holiday
 import monika.core.primitives.clock as clock
@@ -126,7 +126,7 @@ class IndexIbsPullbackStrategy(EdgeStrategy):
             return self._invalid(symbol, f"IBS={ibs:.3f} > threshold {ibs_max:.2f}")
         rsi2_max = self.cfg.get("rsi2_max", 20.0)
         if rsi2_max is not None:
-            rsi2 = _wilder_rsi(closes[-60:], period=2)
+            rsi2 = self.compute_rsi(closes[-60:], period=2, method="wilder", min_bars=4)
             if rsi2 > float(rsi2_max):
                 return self._invalid(symbol, f"Index RSI(2)={rsi2:.1f} > threshold {float(rsi2_max):.0f}")
 

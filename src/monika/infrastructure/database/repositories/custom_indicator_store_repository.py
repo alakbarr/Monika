@@ -6,10 +6,9 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import json
-from typing import Any, AsyncIterator, Mapping, Optional
+from typing import Any, AsyncContextManager, Mapping, Optional
 import uuid
 
 from sqlalchemy import desc, select
@@ -18,14 +17,7 @@ from monika.core.serialization import finite_float_or_none, safe_json_loads
 from monika.domain.ports.custom_indicator_store_port import CustomIndicatorStorePort
 from monika.infrastructure.database import db as db_mod
 from monika.infrastructure.database.domain_models.custom_indicators import CustomIndicator
-
-
-def _safe_json(raw: Optional[str], default: Any = None) -> Any:
-    return safe_json_loads(raw, default, fallback_raw_on_error=(default is None))
-
-
-def _opt_float(val: object) -> Optional[float]:
-    return finite_float_or_none(val)
+from monika.infrastructure.database.repositories._common import open_repository_tx
 
 
 def _serialize_custom_indicator(row: CustomIndicator) -> dict[str, object]:
@@ -35,14 +27,14 @@ def _serialize_custom_indicator(row: CustomIndicator) -> dict[str, object]:
         "name": row.name,
         "description": row.description,
         "render_mode": row.render_mode,
-        "default_params": _safe_json(row.default_params_json, {}),
+        "default_params": safe_json_loads(row.default_params_json, {}),
         "python_code": row.python_code,
         "mql5_code": row.mql5_code,
         "validation_status": row.validation_status,
-        "validation_report": _safe_json(row.validation_report_json, None),
-        "wilson_lcb": _opt_float(row.wilson_lcb),
-        "brier_score": _opt_float(row.brier_score),
-        "ece": _opt_float(row.ece),
+        "validation_report": safe_json_loads(row.validation_report_json, None, fallback_raw_on_error=True),
+        "wilson_lcb": finite_float_or_none(row.wilson_lcb),
+        "brier_score": finite_float_or_none(row.brier_score),
+        "ece": finite_float_or_none(row.ece),
         "honest_feasibility_stop": bool(row.honest_feasibility_stop),
         "is_active": bool(row.is_active),
         "created_by": row.created_by,
@@ -51,11 +43,8 @@ def _serialize_custom_indicator(row: CustomIndicator) -> dict[str, object]:
     }
 
 
-@asynccontextmanager
-async def _open_tx(tx_opener: Optional[object] = None) -> AsyncIterator[Any]:
-    opener: Any = tx_opener if callable(tx_opener) else db_mod.get_session
-    async with opener() as owned:
-        yield owned
+def _open_tx(tx_opener: Optional[object] = None) -> AsyncContextManager[Any]:
+    return open_repository_tx(tx_opener=tx_opener, default_opener=lambda: db_mod.get_session())
 
 
 class SqlAlchemyCustomIndicatorRepository(CustomIndicatorStorePort):
@@ -120,9 +109,9 @@ class SqlAlchemyCustomIndicatorRepository(CustomIndicatorStorePort):
                 mql5_code=str(payload["mql5_code"]) if payload.get("mql5_code") is not None else None,
                 validation_status=str(payload.get("validation_status") or "unvalidated"),
                 validation_report_json=json.dumps(val_report) if val_report is not None else None,
-                wilson_lcb=_opt_float(payload.get("wilson_lcb")),
-                brier_score=_opt_float(payload.get("brier_score")),
-                ece=_opt_float(payload.get("ece")),
+                wilson_lcb=finite_float_or_none(payload.get("wilson_lcb")),
+                brier_score=finite_float_or_none(payload.get("brier_score")),
+                ece=finite_float_or_none(payload.get("ece")),
                 honest_feasibility_stop=bool(payload.get("honest_feasibility_stop", False)),
                 is_active=bool(payload.get("is_active", True)),
                 created_by=str(payload.get("created_by") or "user"),
@@ -166,11 +155,11 @@ class SqlAlchemyCustomIndicatorRepository(CustomIndicatorStorePort):
                 vr = payload["validation_report"]
                 row.validation_report_json = json.dumps(vr) if vr is not None else None
             if "wilson_lcb" in payload:
-                row.wilson_lcb = _opt_float(payload.get("wilson_lcb"))
+                row.wilson_lcb = finite_float_or_none(payload.get("wilson_lcb"))
             if "brier_score" in payload:
-                row.brier_score = _opt_float(payload.get("brier_score"))
+                row.brier_score = finite_float_or_none(payload.get("brier_score"))
             if "ece" in payload:
-                row.ece = _opt_float(payload.get("ece"))
+                row.ece = finite_float_or_none(payload.get("ece"))
             if "honest_feasibility_stop" in payload and payload["honest_feasibility_stop"] is not None:
                 row.honest_feasibility_stop = bool(payload["honest_feasibility_stop"])
             if "is_active" in payload and payload["is_active"] is not None:

@@ -14,6 +14,7 @@ from typing import Any, AsyncIterator, Callable, Optional
 
 from sqlalchemy import select, update
 
+from monika.core.primitives.clock import ensure_utc as _ensure_utc
 from monika.core.security.device_tokens import (
     is_device_token,
     verify_device_token_hash,
@@ -36,12 +37,6 @@ from monika.infrastructure.database.models import (
 logger = logging.getLogger("Monika.Infrastructure.DevicePairingRepository")
 
 _TOUCH_SEEN_MIN_INTERVAL_SECONDS = 60.0
-
-
-def _ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
-    if dt is None:
-        return None
-    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
 
 def _to_device_dto(row: PairedDevice) -> PairedDeviceDTO:

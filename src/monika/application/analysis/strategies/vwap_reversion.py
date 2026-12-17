@@ -18,33 +18,6 @@ from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.domain.market.instrument_identity import resolve_instrument_identity
 
 
-def _calc_atr(candles, period: int = 14) -> float:
-    if len(candles) < period + 1:
-        return 0.0
-    trs = []
-    for i in range(1, len(candles)):
-        h = float(candles[i].high)
-        l = float(candles[i].low)
-        prev_c = float(candles[i - 1].close)
-        trs.append(max(h - l, abs(h - prev_c), abs(l - prev_c)))
-    return float(np.mean(trs[-period:])) if trs else 0.0
-
-
-def _calc_rsi(closes: list[float], period: int = 14) -> float:
-    n = len(closes)
-    if n < period + 1:
-        return 50.0
-    deltas = np.diff(closes)
-    gains = np.where(deltas > 0, deltas, 0.0)
-    losses = np.where(deltas < 0, -deltas, 0.0)
-    avg_gain = float(np.mean(gains[-period:]))
-    avg_loss = float(np.mean(losses[-period:]))
-    if avg_loss == 0.0:
-        return 100.0
-    rs = avg_gain / avg_loss
-    return 100.0 - (100.0 / (1.0 + rs))
-
-
 @StrategyRegistry.register
 class VWAPMeanReversionStrategy(EdgeStrategy):
     strategy_id = "vwap_mean_reversion"
@@ -69,7 +42,7 @@ class VWAPMeanReversionStrategy(EdgeStrategy):
                 rationale="Insufficient H1 candle history for VWAP calculation",
             )
 
-        atr = _calc_atr(candles, period=14)
+        atr = self.compute_atr(candles, period=14)
         if atr <= 0.0:
             return EdgeSignal(
                 strategy_id=self.strategy_id,
@@ -90,7 +63,7 @@ class VWAPMeanReversionStrategy(EdgeStrategy):
         curr_close = float(curr.close)
 
         closes = [float(c.close) for c in candles]
-        curr_rsi = _calc_rsi(closes, period=14)
+        curr_rsi = self.compute_rsi(closes, period=14, method="sma")
 
         # Normalized stretch in ATR units
         stretch = (curr_close - vwap) / atr

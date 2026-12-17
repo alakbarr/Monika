@@ -4,52 +4,32 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 import numpy as np
+import pandas as pd
 import pytest
 
 import monika.application.analysis.calculators.intraday_level_optimizer as level_opt_mod
 import monika.application.analysis.strategies.bb_volume_profile as bb_vp_mod
 import monika.application.analysis.strategies.liquidity_sweep_edge as liq_mod
-from monika.application.analysis.strategies.asian_range_fade import (
-    AsianRangeFadeStrategy,
-    _calc_atr as arf_atr,
-)
-from monika.application.analysis.strategies.base_strategy import CandleDict
+from monika.application.analysis.strategies.asian_range_fade import AsianRangeFadeStrategy
+from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeStrategy
 from monika.application.analysis.strategies.bb_volume_profile import BBVolumeProfileMeanReversion
-from monika.application.analysis.strategies.bollinger_reversion import (
-    BollingerReversionStrategy,
-    _calc_atr as br_atr,
-    _calc_rsi as br_rsi,
-)
+from monika.application.analysis.strategies.bollinger_reversion import BollingerReversionStrategy
 from monika.application.analysis.strategies.btc_donchian_breakout import BTCDonchianBreakout
-from monika.application.analysis.strategies.btc_us_momentum import (
-    BTCUSMomentumStrategy,
-    _calc_atr as btc_us_atr,
-)
-from monika.application.analysis.strategies.crude_london_breakout import (
-    CrudeLondonBreakoutStrategy,
-    _calc_atr as clb_atr,
-)
-from monika.application.analysis.strategies.gap_fade import DailyReopenGapFade, _calc_atr as gf_atr
+from monika.application.analysis.strategies.btc_us_momentum import BTCUSMomentumStrategy
+from monika.application.analysis.strategies.crude_london_breakout import CrudeLondonBreakoutStrategy
+from monika.application.analysis.strategies.gap_fade import DailyReopenGapFade
 from monika.application.analysis.strategies.gbpusd_trend_breakout import GBPUSDTrendBreakoutStrategy
 from monika.application.analysis.strategies.liquidity_sweep_edge import LiquiditySweepStructuralShift
-from monika.application.analysis.strategies.london_gold_breakout import (
-    LondonGoldBreakoutStrategy,
-    _calc_atr as lgb_atr,
-)
-from monika.application.analysis.strategies.london_trend_breakout import (
-    LondonTrendBreakoutStrategy,
-    _calc_atr as ltb_atr,
-)
-from monika.application.analysis.strategies.tokyo_sweep import TokyoSweepStrategy, _calc_atr as ts_atr
-from monika.application.analysis.strategies.vwap_reversion import (
-    VWAPMeanReversionStrategy,
-    _calc_atr as vwap_atr,
-    _calc_rsi as vwap_rsi,
-)
+from monika.application.analysis.strategies.london_gold_breakout import LondonGoldBreakoutStrategy
+from monika.application.analysis.strategies.london_trend_breakout import LondonTrendBreakoutStrategy
+from monika.application.analysis.strategies.tokyo_sweep import TokyoSweepStrategy
+from monika.application.analysis.strategies.vwap_reversion import VWAPMeanReversionStrategy
 from monika.application.analysis.strategies.xau_trend_engine import XAUTrendEngine
+from monika.domain.indicators.classic import compute_atr, compute_rsi
 
 
 def _candles(
@@ -88,8 +68,35 @@ def _flat(n: int, px: float = 1.10, vol: float = 100.0) -> list[CandleDict]:
 async def test_gap_fade_gbpusd_liq_sweep_bb_vp_btc_donchian_and_xau_trend(db_session, monkeypatch) -> None:
     now = datetime(2026, 5, 10, 10, 0, tzinfo=timezone.utc)
 
-    # 1. gap_fade missing branches (13, 64)
-    assert gf_atr(_flat(5), period=14) == 0.0
+    # 1. gap_fade missing branches (13, 64) + domain/strategy ATR & RSI SSOT
+    assert EdgeStrategy.compute_atr(_flat(5), period=14) == 0.0
+    assert EdgeStrategy.compute_atr(_flat(20), period=0) == 0.0
+    plain_bars = [{"high": float(b.high), "low": float(b.low), "close": float(b.close)} for b in _candles(20)]
+    assert EdgeStrategy.compute_atr(plain_bars, period=14) > 0.0
+    assert EdgeStrategy.compute_atr([{"high": float("nan"), "low": 1.0, "close": 1.0}] * 20, period=14) == 0.0
+    assert EdgeStrategy.compute_rsi([1.0, 2.0], period=14, method="sma") == 50.0
+    assert EdgeStrategy.compute_rsi([1.0, float("nan")] * 10, period=14, method="sma") == 50.0
+    assert EdgeStrategy.compute_rsi([1.0 + i * 0.1 for i in range(20)], period=14, method="sma") == 100.0
+    assert (
+        EdgeStrategy.compute_rsi(
+            [10.0 - i * 0.1 + (0.02 if i % 3 == 0 else 0.0) for i in range(20)], period=14, method="sma"
+        )
+        < 100.0
+    )
+    assert EdgeStrategy.compute_rsi_series([1.0, 2.0], period=14) == [50.0, 50.0]
+    s_close = pd.Series([1.0 + i * 0.1 for i in range(20)])
+    assert compute_rsi(s_close, period=14, method="sma").iloc[-1] == 100.0
+    assert pd.isna(compute_rsi(s_close[:5], period=14, method="sma").iloc[-1])
+    s_h = pd.Series([1.1 + i * 0.01 for i in range(20)])
+    s_l = pd.Series([1.0 + i * 0.01 for i in range(20)])
+    s_c = pd.Series([1.05 + i * 0.01 for i in range(20)])
+    assert compute_atr(s_h, s_l, s_c, period=14, method="sma").iloc[-1] > 0.0
+    assert pd.isna(compute_atr(s_h[:5], s_l[:5], s_c[:5], period=14, method="sma").iloc[-1])
+    bad_method: Any = "bogus"
+    with pytest.raises(ValueError, match="Unsupported RSI method"):
+        compute_rsi(s_close, method=bad_method)
+    with pytest.raises(ValueError, match="Unsupported ATR method"):
+        compute_atr(s_h, s_l, s_c, method=bad_method)
     gf = DailyReopenGapFade({})
     monkeypatch.setattr(gf, "get_historical_candles", AsyncMock(return_value=_flat(20)))
     assert (await gf.evaluate(db_session, "EURUSD", {}, as_of=now)).valid is False
@@ -339,7 +346,7 @@ async def test_gap_fade_gbpusd_liq_sweep_bb_vp_btc_donchian_and_xau_trend(db_ses
 @pytest.mark.asyncio
 async def test_session_breakout_fade_and_reversion_classic_strategies(db_session, monkeypatch) -> None:
     # 7. asian_range_fade (23, 67, 78, 117-119, 122, 136-138)
-    assert arf_atr(_flat(5), period=14) == 0.0
+    assert EdgeStrategy.compute_atr(_flat(5), period=14) == 0.0
     arf = AsianRangeFadeStrategy({})
     asia_hr = datetime(2026, 5, 10, 3, 0, tzinfo=timezone.utc)
     monkeypatch.setattr(arf, "get_historical_candles", AsyncMock(return_value=_flat(10)))
@@ -358,7 +365,6 @@ async def test_session_breakout_fade_and_reversion_classic_strategies(db_session
     assert (await arf.evaluate(db_session, "EURUSD", {}, as_of=asia_hr)).valid is False
 
     # 8. btc_us_momentum (17, 66, 93, 105, 137-139, 144, 162-163)
-    assert btc_us_atr(_flat(5), period=14) == 0.0
     bum = BTCUSMomentumStrategy({})
     us_hr = datetime(2026, 5, 10, 14, 0, tzinfo=timezone.utc)
     assert (await bum.evaluate(db_session, "EURUSD", {}, as_of=us_hr)).valid is False
@@ -377,9 +383,6 @@ async def test_session_breakout_fade_and_reversion_classic_strategies(db_session
     assert (await bum.evaluate(db_session, "BTCUSD", {}, as_of=us_hr)).valid is False
 
     # 9-11. crude_london_breakout, london_gold_breakout, london_trend_breakout
-    assert clb_atr(_flat(5)) == 0.0
-    assert lgb_atr(_flat(5)) == 0.0
-    assert ltb_atr(_flat(5)) == 0.0
     lon_hr = datetime(2026, 5, 10, 7, 0, tzinfo=timezone.utc)
     off_hr = datetime(2026, 5, 10, 20, 0, tzinfo=timezone.utc)
     for cls, sym, n_bars in (
@@ -405,7 +408,6 @@ async def test_session_breakout_fade_and_reversion_classic_strategies(db_session
         assert (await st.evaluate(db_session, sym, {}, as_of=lon_hr)).valid is False
 
     # 12. tokyo_sweep (22, 66, 77, 113-114, 121-122, 138-151)
-    assert ts_atr(_flat(5)) == 0.0
     ts = TokyoSweepStrategy({})
     tok_hr = datetime(2026, 5, 10, 1, 0, tzinfo=timezone.utc)
     monkeypatch.setattr(ts, "get_historical_candles", AsyncMock(return_value=_flat(10)))
@@ -424,9 +426,12 @@ async def test_session_breakout_fade_and_reversion_classic_strategies(db_session
     assert (await ts.evaluate(db_session, "USDJPY", {}, as_of=tok_hr)).direction == "buy"
 
     # 13. vwap_reversion (23, 36, 44-45, 63, 74, 103-104, 111-112, 128-141)
-    assert vwap_atr(_flat(5)) == 0.0
-    assert vwap_rsi([1.0, 2.0], period=14) == 50.0
-    assert vwap_rsi([10.0 - i * 0.2 if i % 2 == 0 else 10.0 - i * 0.1 for i in range(20)], period=14) < 100.0
+    assert (
+        EdgeStrategy.compute_rsi(
+            [10.0 - i * 0.2 if i % 2 == 0 else 10.0 - i * 0.1 for i in range(20)], period=14, method="sma"
+        )
+        < 100.0
+    )
     vwap_s = VWAPMeanReversionStrategy({})
     monkeypatch.setattr(vwap_s, "get_historical_candles", AsyncMock(return_value=_flat(10)))
     assert (await vwap_s.evaluate(db_session, "EURUSD", {}, as_of=tok_hr)).valid is False
@@ -464,10 +469,6 @@ async def test_session_breakout_fade_and_reversion_classic_strategies(db_session
     assert (await vwap_s.evaluate(db_session, "EURUSD", {}, as_of=tok_hr)).direction == "sell"
 
     # 14. bollinger_reversion (all missing lines)
-    assert br_atr(_flat(5)) == 0.0
-    assert br_rsi([1.0, 2.0]) == 50.0
-    assert br_rsi([1.0 + i * 0.1 for i in range(20)]) == 100.0
-    assert br_rsi([10.0 - i * 0.1 + (0.02 if i % 3 == 0 else 0.0) for i in range(20)]) < 100.0
     br = BollingerReversionStrategy({})
     monkeypatch.setattr(br, "get_historical_candles", AsyncMock(return_value=_flat(10)))
     assert (await br.evaluate(db_session, "USDJPY", {}, as_of=tok_hr)).valid is False

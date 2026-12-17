@@ -15,7 +15,7 @@ import secrets
 import shutil
 import subprocess
 import sys
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from rich.prompt import Confirm, Prompt
 from rich.table import Table
@@ -45,24 +45,9 @@ class UpgradeSubcommand(Subcommand):
     description: str = "Upgrade installation from Trial Package to Full Package"
 
     def register_subparser(self, subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
-        parser = subparsers.add_parser(
-            self.name,
-            help=self.description,
-            description="Upgrade from Trial to Full package with automated DB migration and dependency setup.",
-        )
-        parser.add_argument(
-            "--yes", "-y", action="store_true", default=False, help="Automatic non-interactive confirmation"
-        )
-        parser.add_argument(
-            "--skip-npm", action="store_true", default=False, help="Skip dashboard npm dependencies installation"
-        )
-        parser.add_argument(
-            "--skip-weights",
-            action="store_true",
-            default=False,
-            help="Skip TimesFM neural forecasting weights download",
-        )
-        return parser
+        from monika.interfaces.cli.subcommands._parsers import build_upgrade_subparser
+
+        return build_upgrade_subparser(subparsers)
 
     async def execute(self, args: argparse.Namespace) -> int:
         from urllib.parse import urlparse

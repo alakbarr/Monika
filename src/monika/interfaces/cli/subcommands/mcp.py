@@ -9,6 +9,7 @@ Exposes Monika trading capabilities to external MCP clients (Cursor, Claude Desk
 
 import argparse
 
+from monika.interfaces.cli.subcommands._parsers import build_mcp_subparser
 from monika.interfaces.cli.subcommands.base import Subcommand
 
 
@@ -17,11 +18,7 @@ class McpSubcommand(Subcommand):
     description = "Expose Monika as a Model Context Protocol (MCP) server."
 
     def register_subparser(self, subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
-        if "mcp" in subparsers.choices:
-            return subparsers.choices["mcp"]
-        parser = subparsers.add_parser("mcp", help="Start Monika MCP stdio server.")
-        parser.add_argument("--config", default=None, help="Custom settings YAML path.")
-        return parser
+        return build_mcp_subparser(subparsers)
 
     async def execute(self, args: argparse.Namespace) -> int:
         import logging

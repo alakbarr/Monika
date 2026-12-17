@@ -47,32 +47,6 @@ def _load_equity_universe_symbols() -> set[str]:
         return set()
 
 
-def _wilder_rsi(closes: np.ndarray, period: int = 2) -> float:
-    """Compute causal Connors / Wilder RSI on closed daily closes."""
-    if len(closes) < period + 2:
-        return 50.0
-    from monika.core.native.rust_bridge import rsi_f64
-
-    rsi_arr = rsi_f64(np.asarray(closes, dtype=np.float64), period)
-    if rsi_arr is not None:
-        return float(rsi_arr[-1])
-    deltas = np.diff(closes)
-    gains = np.maximum(deltas, 0.0)
-    losses = np.maximum(-deltas, 0.0)
-
-    avg_gain = float(np.mean(gains[:period]))
-    avg_loss = float(np.mean(losses[:period]))
-    alpha = 1.0 / period
-    for idx in range(period, len(deltas)):
-        avg_gain = (avg_gain * (period - 1) + float(gains[idx])) * alpha
-        avg_loss = (avg_loss * (period - 1) + float(losses[idx])) * alpha
-
-    if avg_loss <= 1e-12:
-        return 100.0 if avg_gain > 0 else 50.0
-    rs = avg_gain / avg_loss
-    return 100.0 - (100.0 / (1.0 + rs))
-
-
 def _bar_et_date(bar: CandleDict):
     """Map an equity D1 candle timestamp (MT5 midnight/broker-shifted UTC or NY intraday UTC) to its NYSE session date."""
     dt = EdgeStrategy.parse_candle_utc(bar.get("timestamp"))
@@ -255,7 +229,7 @@ class ConnorsRsi2EquityStrategy(EdgeStrategy):
             return self._invalid(symbol, f"US500 {spx_close_last:.2f} <= SMA50 {spx_sma50:.2f}")
         spx_rsi2_max = self.cfg.get("spx_rsi2_max", 35.0)
         if spx_rsi2_max is not None:
-            spx_rsi2 = _wilder_rsi(spx_closes[-60:], period=2)
+            spx_rsi2 = EdgeStrategy.compute_rsi(spx_closes[-60:], period=2, method="wilder", min_bars=4)
             if not math.isfinite(spx_rsi2) or spx_rsi2 > float(spx_rsi2_max):
                 return self._invalid(
                     symbol, f"US500 RSI(2)={spx_rsi2:.1f} > {float(spx_rsi2_max):.0f} (no index stress)"
@@ -295,7 +269,7 @@ class ConnorsRsi2EquityStrategy(EdgeStrategy):
             return self._invalid(symbol, f"Stock close {prev_close:.2f} <= SMA150 {sma150:.2f}")
 
         rsi_entry_max = float(self.cfg.get("rsi_entry_max", self.rsi_entry_max))
-        rsi2 = _wilder_rsi(eq_closes[-60:], period=2)
+        rsi2 = EdgeStrategy.compute_rsi(eq_closes[-60:], period=2, method="wilder", min_bars=4)
         if not math.isfinite(rsi2) or rsi2 > rsi_entry_max:
             return self._invalid(symbol, f"Connors RSI(2)={rsi2:.2f} > threshold {rsi_entry_max:.1f}")
 

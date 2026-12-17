@@ -8,6 +8,7 @@ Simulation & Backtesting Subcommands (backtest, scenario-stress, benchmark).
 
 import argparse
 
+from monika.interfaces.cli.subcommands._parsers import build_simulation_subparser
 from monika.interfaces.cli.subcommands.base import Subcommand
 from monika.interfaces.cli.theme import get_console, stamp_info, stamp_ok
 
@@ -17,18 +18,7 @@ class SimulationSubcommand(Subcommand):
     description = "Run backtests and parallel market scenario stress-tests."
 
     def register_subparser(self, subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
-        parser = subparsers.add_parser("simulation", help="Backtesting & scenario stress simulations.")
-        sub = parser.add_subparsers(dest="sim_action")
-
-        bt_p = sub.add_parser("backtest", help="Run historical backtest engine.")
-        bt_p.add_argument("--symbol", default="XAUUSD", help="Symbol to backtest.")
-        bt_p.add_argument("--days", type=int, default=30, help="Days of history.")
-
-        sc_p = sub.add_parser("scenario", help="Run parallel multi-scenario stress-tests.")
-        sc_p.add_argument("--workers", type=int, default=4, help="Worker processes count.")
-        sc_p.add_argument("--output", default="batch_results.jsonl", help="Output JSONL filename.")
-
-        return parser
+        return build_simulation_subparser(subparsers)
 
     async def execute(self, args: argparse.Namespace) -> int:
         raw_action = getattr(args, "sim_action", None)

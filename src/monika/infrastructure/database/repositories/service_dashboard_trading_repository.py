@@ -6,13 +6,13 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Any, AsyncIterator, Optional
+from typing import Any, AsyncContextManager, Optional
 
 from sqlalchemy import select
 
 from monika.infrastructure.database import db as _db
+from monika.infrastructure.database.repositories._common import open_repository_tx
 from monika.infrastructure.database.models import (
     ActivityLog,
     AssetAnalysis,
@@ -24,15 +24,8 @@ from monika.infrastructure.database.models import (
 from monika.infrastructure.database.repositories import PositionRepository
 
 
-@asynccontextmanager
-async def _open_tx(*, tx_opener: Optional[object] = None) -> AsyncIterator[Any]:
-    if callable(tx_opener):
-        opener: Any = tx_opener
-        async with opener() as session:
-            yield session
-        return
-    async with _db.AsyncSessionLocal() as session:
-        yield session
+def _open_tx(*, tx_opener: Optional[object] = None) -> AsyncContextManager[Any]:
+    return open_repository_tx(tx_opener=tx_opener, default_opener=lambda: _db.AsyncSessionLocal())
 
 
 class SqlAlchemyServiceDashboardTradingRepository:

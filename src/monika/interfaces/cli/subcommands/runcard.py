@@ -9,9 +9,9 @@ Generates and verifies tamper-evident execution run cards.
 
 import argparse
 import asyncio
-import json
 from pathlib import Path
 
+from monika.interfaces.cli.subcommands._parsers import build_runcard_subparser
 from monika.interfaces.cli.subcommands.base import Subcommand
 from monika.interfaces.cli.theme import get_console, stamp_err, stamp_info, stamp_ok, stamp_warn
 
@@ -21,16 +21,7 @@ class RunCardSubcommand(Subcommand):
     description = "Generate and verify cryptographic execution run cards."
 
     def register_subparser(self, subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
-        parser = subparsers.add_parser("runcard", help="Cryptographic Run Card management.")
-        sub = parser.add_subparsers(dest="runcard_action")
-
-        gen_p = sub.add_parser("generate", help="Generate signed cryptographic run card.")
-        gen_p.add_argument("--output", default="run_card.json", help="Destination path for run_card.json.")
-
-        ver_p = sub.add_parser("verify", help="Verify integrity and signature of a run card.")
-        ver_p.add_argument("--input", default="run_card.json", help="Path to run_card.json.")
-
-        return parser
+        return build_runcard_subparser(subparsers)
 
     async def execute(self, args: argparse.Namespace) -> int:
         from rich.markup import escape

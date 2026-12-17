@@ -89,20 +89,9 @@ class MissionsSubcommand(Subcommand):
     description: str = "Inspect, steer, extend, and cancel autonomous missions."
 
     def register_subparser(self, subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
-        parser = subparsers.add_parser(self.name, help=self.description)
-        act_sub = parser.add_subparsers(dest="missions_action")
-        act_sub.add_parser("list", help="List autonomous missions.")
-        st_p = act_sub.add_parser("status", help="Show mission status and Pareto frontier.")
-        st_p.add_argument("mission_id", help="Mission ID")
-        steer_p = act_sub.add_parser("steer", help="Send a steering directive to a running mission.")
-        steer_p.add_argument("mission_id", help="Mission ID")
-        steer_p.add_argument("instruction", help="Steering instruction text")
-        ext_p = act_sub.add_parser("extend", help="Extend mission wave/time/cost budget.")
-        ext_p.add_argument("mission_id", help="Mission ID")
-        ext_p.add_argument("--waves", type=int, default=12, help="Additional waves")
-        can_p = act_sub.add_parser("cancel", help="Cancel an autonomous mission.")
-        can_p.add_argument("mission_id", help="Mission ID")
-        return parser
+        from monika.interfaces.cli.subcommands._parsers import build_missions_subparser
+
+        return build_missions_subparser(subparsers)
 
     async def execute(self, args: argparse.Namespace) -> int:
         console = get_console()

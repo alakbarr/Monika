@@ -6,11 +6,10 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
 from datetime import datetime
 import json
 import logging
-from typing import Any, AsyncIterator, Mapping, Optional, Sequence
+from typing import Any, AsyncContextManager, Mapping, Optional, Sequence
 
 from sqlalchemy import desc, select, text
 
@@ -33,6 +32,7 @@ from monika.infrastructure.database.models import (
     TechnicalIndicator,
 )
 from monika.infrastructure.database.repositories import PositionRepository, SystemConfigRepository
+from monika.infrastructure.database.repositories._common import open_repository_tx
 from monika.infrastructure.database.repositories.user_preference_repository import (
     CHART_WORKSPACE_CATEGORY,
     SqlAlchemyUserPreferenceRepository,
@@ -41,14 +41,8 @@ from monika.infrastructure.database.repositories.user_preference_repository impo
 logger = logging.getLogger("TradingAgent.Infrastructure.ServiceMarketStore")
 
 
-@asynccontextmanager
-async def _open_tx(tx: Optional[object] = None, tx_opener: Optional[object] = None) -> AsyncIterator[Any]:
-    if tx is not None:
-        yield tx
-        return
-    opener: Any = tx_opener if callable(tx_opener) else db_mod.AsyncSessionLocal
-    async with opener() as owned:
-        yield owned
+def _open_tx(tx: Optional[object] = None, tx_opener: Optional[object] = None) -> AsyncContextManager[Any]:
+    return open_repository_tx(tx=tx, tx_opener=tx_opener, default_opener=lambda: db_mod.AsyncSessionLocal())
 
 
 async def _fetch_timesfm_cone(session: Any, symbol: str, timeframe: str) -> Optional[dict[str, object]]:

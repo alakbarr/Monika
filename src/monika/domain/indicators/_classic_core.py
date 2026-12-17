@@ -7,13 +7,10 @@ Extracted as a pure leaf under ``monika.domain.indicators.classic`` so
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, Optional
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
-
-if TYPE_CHECKING:
-    import polars as pl
 
 from monika.core.native.rust_bridge import (
     adx_f64,
@@ -130,10 +127,31 @@ def compute_moving_averages(
     return result
 
 
-def compute_rsi(close: pd.Series, period: int = 14) -> pd.Series:
-    """Computes canonical Wilder SMA-seeded RSI via Rust C-ABI with Polars fallback."""
+def compute_rsi(close: pd.Series | Any, period: int = 14, *, method: Literal["wilder", "sma"] = "wilder") -> pd.Series:
+    """Computes canonical Wilder SMA-seeded RSI (or causal trailing SMA RSI when `method='sma'`)."""
+    if method not in ("wilder", "sma"):
+        raise ValueError(f"Unsupported RSI method: {method!r}")
     close_vals = close.to_numpy(dtype=float) if isinstance(close, pd.Series) else np.asarray(close, dtype=float)
     idx = close.index if isinstance(close, pd.Series) else None
+
+    if method == "sma":
+        n = len(close_vals)
+        out = np.full(n, np.nan, dtype=float)
+        if period >= 1 and n >= period + 1:
+            deltas = np.diff(close_vals)
+            gains = np.where(~np.isfinite(deltas), np.nan, np.where(deltas > 0.0, deltas, 0.0))
+            losses = np.where(~np.isfinite(deltas), np.nan, np.where(deltas < 0.0, -deltas, 0.0))
+            for i in range(period, n):
+                avg_gain = float(np.mean(gains[i - period : i]))
+                avg_loss = float(np.mean(losses[i - period : i]))
+                if not np.isfinite(avg_gain) or not np.isfinite(avg_loss):
+                    out[i] = np.nan
+                elif avg_loss == 0.0:
+                    out[i] = 100.0
+                else:
+                    rs = avg_gain / avg_loss
+                    out[i] = 100.0 - (100.0 / (1.0 + rs))
+        return pd.Series(out, index=idx)
 
     r_arr = rsi_f64(close_vals, period)
     if r_arr is not None:
@@ -236,16 +254,34 @@ def compute_bollinger_bands(
 
 
 def compute_atr(
-    high: pd.Series,
-    low: pd.Series,
-    close: pd.Series,
+    high: pd.Series | Any,
+    low: pd.Series | Any,
+    close: pd.Series | Any,
     period: int = 14,
+    *,
+    method: Literal["wilder", "sma"] = "wilder",
 ) -> pd.Series:
-    """Computes canonical Wilder ATR with Rust acceleration and Polars fallback."""
+    """Computes canonical Wilder ATR (or causal trailing SMA ATR when `method='sma'`)."""
+    if method not in ("wilder", "sma"):
+        raise ValueError(f"Unsupported ATR method: {method!r}")
     h_arr = high.to_numpy(dtype=float) if isinstance(high, pd.Series) else np.asarray(high, dtype=float)
     l_arr = low.to_numpy(dtype=float) if isinstance(low, pd.Series) else np.asarray(low, dtype=float)
     c_arr = close.to_numpy(dtype=float) if isinstance(close, pd.Series) else np.asarray(close, dtype=float)
     idx = close.index if isinstance(close, pd.Series) else None
+
+    if method == "sma":
+        n = min(len(h_arr), len(l_arr), len(c_arr))
+        out = np.full(len(c_arr), np.nan, dtype=float)
+        if period >= 1 and n >= period + 1:
+            prev_c = c_arr[: n - 1]
+            trs = np.maximum(
+                h_arr[1:n] - l_arr[1:n],
+                np.maximum(np.abs(h_arr[1:n] - prev_c), np.abs(l_arr[1:n] - prev_c)),
+            )
+            for i in range(period, n):
+                val = float(np.mean(trs[i - period : i]))
+                out[i] = val if np.isfinite(val) else np.nan
+        return pd.Series(out, index=idx)
 
     a_arr = atr_f64(h_arr, l_arr, c_arr, period)
     if a_arr is not None:

@@ -1743,6 +1743,7 @@ Monika/
 │       │   │   ├── approval_hub.py
 │       │   │   ├── approval_transport.py
 │       │   │   ├── correlation_matrix.py
+│       │   │   ├── defaults.py
 │       │   │   ├── entry_evaluator.py
 │       │   │   ├── execution_simulator.py
 │       │   │   ├── mode_resolver.py
@@ -4672,4 +4673,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4173
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4174

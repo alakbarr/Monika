@@ -2,26 +2,11 @@ import logging
 from datetime import datetime
 from typing import Any, Dict, Optional
 
-import numpy as np
-
 from monika.application.analysis.strategies.base_strategy import EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.registry import StrategyRegistry
 import monika.core.primitives.clock as clock
 
 logger = logging.getLogger("TradingAgent.BTCUSMomentum")
-
-
-def _calc_atr(candles: list, period: int = 14) -> float:
-    """Calculate Average True Range over historical candles."""
-    if len(candles) < period + 1:
-        return 0.0
-    trs = []
-    for i in range(1, len(candles)):
-        h = float(candles[i].high if hasattr(candles[i], "high") else candles[i]["high"])
-        l = float(candles[i].low if hasattr(candles[i], "low") else candles[i]["low"])
-        prev_c = float(candles[i - 1].close if hasattr(candles[i - 1], "close") else candles[i - 1]["close"])
-        trs.append(max(h - l, abs(h - prev_c), abs(l - prev_c)))
-    return float(np.mean(trs[-period:])) if trs else 0.0
 
 
 @StrategyRegistry.register
@@ -100,7 +85,7 @@ class BTCUSMomentumStrategy(EdgeStrategy):
                 tags=["insufficient_data"],
             )
 
-        atr = _calc_atr(candles, period=14)
+        atr = self.compute_atr(candles, period=14)
         if atr <= 0.0:
             return EdgeSignal(
                 strategy_id=self.strategy_id,

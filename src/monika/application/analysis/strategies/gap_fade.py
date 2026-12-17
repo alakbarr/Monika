@@ -1,4 +1,3 @@
-import numpy as np
 from datetime import datetime
 from typing import Optional
 
@@ -6,18 +5,6 @@ import monika.core.primitives.clock as clock
 from monika.application.analysis.strategies.base_strategy import EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.domain.market.instrument_identity import resolve_instrument_identity
-
-
-def _calc_atr(candles, period: int = 14) -> float:
-    if len(candles) < period + 1:
-        return 0.0
-    trs = []
-    for i in range(1, len(candles)):
-        h = float(candles[i].high)
-        l = float(candles[i].low)
-        prev_c = float(candles[i - 1].close)
-        trs.append(max(h - l, abs(h - prev_c), abs(l - prev_c)))
-    return float(np.mean(trs[-period:])) if trs else 0.0
 
 
 @StrategyRegistry.register
@@ -59,7 +46,7 @@ class DailyReopenGapFade(EdgeStrategy):
                 rationale="insufficient candle history",
             )
 
-        atr = _calc_atr(candles, period=14)
+        atr = self.compute_atr(candles, period=14)
         if atr <= 0.0:
             return EdgeSignal(
                 strategy_id=self.strategy_id,

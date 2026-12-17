@@ -3,14 +3,16 @@ import math
 from abc import ABC, abstractmethod
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
+from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from enum import Enum
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 logger = logging.getLogger(__name__)
 
 
 import monika.core.primitives.clock as clock
+from monika.domain.indicators.classic import compute_atr as _domain_compute_atr, compute_rsi as _domain_compute_rsi
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol
 
 _TIMEFRAME_DELTAS: dict[str, timedelta] = {
@@ -174,17 +176,46 @@ class EdgeStrategy(ABC):
         return val
 
     @staticmethod
-    def compute_atr(candles: list[CandleDict], period: int = 14) -> float:
-        """Compute simple ATR over the trailing `period` true ranges of closed candles."""
-        if len(candles) < period + 1:
+    def compute_atr(candles: Sequence[Any], period: int = 14) -> float:
+        """Compute simple ATR over the trailing `period` true ranges via domain indicator SSOT."""
+        if period < 1 or len(candles) < period + 1:
             return 0.0
-        trs: list[float] = []
-        for i in range(1, len(candles)):
-            h = float(candles[i].high)
-            lo = float(candles[i].low)
-            prev_c = float(candles[i - 1].close)
-            trs.append(max(h - lo, abs(h - prev_c), abs(lo - prev_c)))
-        return (sum(trs[-period:]) / period) if len(trs) >= period else 0.0
+        highs = [float(c.high if hasattr(c, "high") else c["high"]) for c in candles]
+        lows = [float(c.low if hasattr(c, "low") else c["low"]) for c in candles]
+        closes = [float(c.close if hasattr(c, "close") else c["close"]) for c in candles]
+        atr_series = _domain_compute_atr(highs, lows, closes, period=period, method="sma")
+        val = float(atr_series.iloc[-1])
+        return val if math.isfinite(val) else 0.0
+
+    @staticmethod
+    def compute_rsi(
+        closes: Any,
+        period: int = 14,
+        *,
+        method: Literal["wilder", "sma"] = "sma",
+        min_bars: Optional[int] = None,
+    ) -> float:
+        """Compute causal scalar RSI (`sma` or `wilder`) via domain indicator SSOT."""
+        required = (period + 1) if min_bars is None else min_bars
+        if period < 1 or len(closes) < required:
+            return 50.0
+        rsi_series = _domain_compute_rsi(closes, period=period, method=method)
+        val = float(rsi_series.iloc[-1])
+        return val if math.isfinite(val) else 50.0
+
+    @staticmethod
+    def compute_rsi_series(
+        closes: Any,
+        period: int = 14,
+        *,
+        method: Literal["wilder", "sma"] = "wilder",
+    ) -> list[float]:
+        """Compute causal RSI series via domain indicator SSOT with neutral 50.0 warmup."""
+        n = len(closes)
+        if period < 1 or n < period + 1:
+            return [50.0] * n
+        rsi_series = _domain_compute_rsi(closes, period=period, method=method)
+        return [50.0 if not math.isfinite(float(v)) else float(v) for v in rsi_series]
 
     def is_enabled(self, symbol: str) -> bool:
         if "enabled" in self.cfg:

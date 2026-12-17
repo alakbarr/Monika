@@ -6,10 +6,13 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+from monika.infrastructure.database.repositories._common import (
+    open_repository_tx,
+    parse_iso_datetime as _parse_iso_datetime,
+)
 from datetime import datetime, timezone
 import logging
-from typing import Any, AsyncIterator, Optional
+from typing import Any, AsyncContextManager, Optional
 
 from sqlalchemy import desc, func, or_, select, text
 
@@ -21,7 +24,6 @@ from monika.infrastructure.database.models import (
     AssetAnalysis,
     CandidateLesson,
     DecisionReflection,
-    FundamentalBrief,
     PaperTradeRecord,
     PlaybookRuleAttribution,
     RiskState,
@@ -43,29 +45,8 @@ from monika.infrastructure.database.repositories._dashboard_brief_queries import
 logger = logging.getLogger("Monika.Infrastructure.ServiceDashboardQueryRepository")
 
 
-@asynccontextmanager
-async def _open_tx(*, tx_opener: Optional[object] = None) -> AsyncIterator[Any]:
-    if callable(tx_opener):
-        opener: Any = tx_opener
-        async with opener() as session:
-            yield session
-        return
-    async with _db.AsyncSessionLocal() as session:
-        yield session
-
-
-def _parse_iso_datetime(val: Any) -> Optional[datetime]:
-    if val is None:
-        return None
-    if isinstance(val, datetime):
-        return val if val.tzinfo is not None else val.replace(tzinfo=timezone.utc)
-    if isinstance(val, str):
-        try:
-            dt = datetime.fromisoformat(val.replace("Z", "+00:00"))
-            return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
-        except Exception:
-            return None
-    return None
+def _open_tx(*, tx_opener: Optional[object] = None) -> AsyncContextManager[Any]:
+    return open_repository_tx(tx_opener=tx_opener, default_opener=lambda: _db.AsyncSessionLocal())
 
 
 class SqlAlchemyServiceDashboardQueryRepository:

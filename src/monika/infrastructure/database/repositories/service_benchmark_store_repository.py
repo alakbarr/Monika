@@ -7,9 +7,8 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from contextlib import asynccontextmanager
 import json
-from typing import Any, AsyncIterator, Mapping, Optional, Sequence
+from typing import Any, AsyncContextManager, Mapping, Optional, Sequence
 import uuid
 
 from sqlalchemy import desc, select
@@ -19,6 +18,7 @@ from monika.infrastructure.database import db as db_mod
 from monika.infrastructure.database.domain_models.benchmark import BenchmarkResult, BenchmarkRun
 from monika.infrastructure.database.domain_models.custom_strategies import CustomStrategy
 from monika.infrastructure.database.models import BacktestRun, BacktestTrade
+from monika.infrastructure.database.repositories._common import open_repository_tx, to_float as _to_float
 from monika.core.models.candidates import (
     get_candidate_models,
     get_router_matrix,
@@ -29,10 +29,6 @@ from monika.core.serialization import safe_json_loads
 
 def _safe_json(raw: Optional[str], default: Any = None) -> Any:
     return safe_json_loads(raw, default, fallback_raw_on_error=(default is None))
-
-
-def _to_float(val: object) -> float:
-    return float(str(val))
 
 
 def _serialize_custom_strategy(row: CustomStrategy) -> dict[str, object]:
@@ -71,11 +67,8 @@ def _snapshot_meta(snapshot: Optional[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-@asynccontextmanager
-async def _open_tx(tx_opener: Optional[object] = None) -> AsyncIterator[Any]:
-    opener: Any = tx_opener if callable(tx_opener) else db_mod.get_session
-    async with opener() as owned:
-        yield owned
+def _open_tx(tx_opener: Optional[object] = None) -> AsyncContextManager[Any]:
+    return open_repository_tx(tx_opener=tx_opener, default_opener=lambda: db_mod.get_session())
 
 
 class SqlAlchemyServiceBenchmarkStoreRepository(ServiceBenchmarkStorePort):

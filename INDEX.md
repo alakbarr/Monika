@@ -2469,11 +2469,11 @@
   - `compute_yang_zhang_volatility(df: pd.DataFrame, window: int) -> pd.Series`: Yang-Zhang (2000) historical volatility estimator.
   - `compute_lag1_autocorrelation(close: pd.Series, window: int) -> pd.Series`: Lag-1 return autocorrelation rolling window.
   - `compute_moving_averages(close: pd.Series, sma_periods: tuple[int, ...], ema_periods: tuple[int, ...]) -> dict[str, pd.Series]`: Computes SMAs and canonical SMA-seeded EMAs via Rust C-ABI with Polars fallback.
-  - `compute_rsi(close: pd.Series, period: int) -> pd.Series`: Computes canonical Wilder SMA-seeded RSI via Rust C-ABI with Polars fallback.
+  - `compute_rsi(close: pd.Series | Any, period: int) -> pd.Series`: Computes canonical Wilder SMA-seeded RSI (or causal trailing SMA RSI when `method='sma'`).
   - `compute_stochastic(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> tuple[pd.Series, pd.Series]`: Computes Stochastic %K and %D with Rust acceleration and Polars fallback.
   - `compute_macd(close: pd.Series, fast: int, slow: int, ...) -> tuple[pd.Series, pd.Series, pd.Series]`: Computes MACD line, signal line, and histogram with Rust acceleration and Polars fallback.
   - `compute_bollinger_bands(close: pd.Series, period: int, std_dev: float) -> tuple[pd.Series, pd.Series, pd.Series, pd.Series, pd.Series]`: Computes Bollinger Bands: upper, middle, lower, pct_b, bandwidth.
-  - `compute_atr(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> pd.Series`: Computes canonical Wilder ATR with Rust acceleration and Polars fallback.
+  - `compute_atr(high: pd.Series | Any, low: pd.Series | Any, close: pd.Series | Any, ...) -> pd.Series`: Computes canonical Wilder ATR (or causal trailing SMA ATR when `method='sma'`).
   - `compute_adx(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> tuple[pd.Series, pd.Series, pd.Series]`: Computes ADX, +DI, and -DI using compiled Rust kernel or vectorized Polars engine.
   - `compute_pivot_points(high: float, low: float, close: float, ...) -> dict[str, Any]`: Computes Classical / Camarilla / Fibonacci / Woodie Pivot Points from one bar.
   - `compute_ichimoku(df: pd.DataFrame, tenkan_period: int, kijun_period: int, ...) -> dict[str, Any]`: Computes causal Ichimoku Kinko Hyo components (zero negative-shift look-ahead):
@@ -6615,6 +6615,11 @@
     - `async get_matrix(session: Any, symbols: list[str], as_of: datetime | None) -> dict[str, dict[str, float]]` - *Compute full N x N correlation matrix for the given active instruments.*
     - `calculate_portfolio_heat(positions: list[dict[str, Any]], correlation_matrix: dict[str, dict[str, float]]) -> dict[str, Any]` - *Compute aggregate correlated exposure and concentration score for open positions.*
 
+#### `defaults.py` - *Domain risk-parameter defaults (SSOT for RiskGate, ApprovalHub mandates, and evaluators).*
+- **Path**: [`src/monika/domain/risk/defaults.py`](src/monika/domain/risk/defaults.py)
+- **Top-Level Functions**:
+  - `resolve_risk_pct_per_trade(risk_cfg: dict[str, object]) -> float`: Resolve canonical or legacy risk-per-trade percentage with fail-closed default fallback.
+
 #### `entry_evaluator.py` - *Entry gate evaluation orchestration, check assembly, bounded exit validation, and slave limits for RiskGate.*
 - **Path**: [`src/monika/domain/risk/entry_evaluator.py`](src/monika/domain/risk/entry_evaluator.py)
 - **Top-Level Functions**:
@@ -9896,7 +9901,9 @@
     - `resolve_strategy_cfg(settings: Optional[dict], strategy_id: str) -> dict[str, Any]` - *Resolve per-strategy config supporting both edge_strategy.strategies.<id> and legacy edge_strategy.<id>.*
     - `parse_candle_utc(ts_raw: Any) -> Optional[datetime]` - *Parse a candle timestamp (datetime or ISO string) into timezone-aware UTC.*
     - `compute_ema(closes: list[float], period: int) -> float` - *Compute causal Exponential Moving Average on a close sequence.*
-    - `compute_atr(candles: list[CandleDict], period: int) -> float` - *Compute simple ATR over the trailing `period` true ranges of closed candles.*
+    - `compute_atr(candles: Sequence[Any], period: int) -> float` - *Compute simple ATR over the trailing `period` true ranges via domain indicator SSOT.*
+    - `compute_rsi(closes: Any, period: int) -> float` - *Compute causal scalar RSI (`sma` or `wilder`) via domain indicator SSOT.*
+    - `compute_rsi_series(closes: Any, period: int) -> list[float]` - *Compute causal RSI series via domain indicator SSOT with neutral 50.0 warmup.*
     - `is_enabled(symbol: str) -> bool`
     - `is_regime_compatible(regime: str) -> bool` - *Evaluates whether this strategy is designed to operate under the given market regime.*
     - `async get_historical_candles(session: Any, symbol: str, timeframe: str, ...) -> list[CandleDict]` - *Built-in helper for quantitative strategies to retrieve historical OHLCV candles.*

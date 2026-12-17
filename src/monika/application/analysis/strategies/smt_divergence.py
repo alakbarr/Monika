@@ -9,53 +9,9 @@ institutional accumulation or distribution prior to a sharp reversal.
 from datetime import datetime
 from typing import Optional
 
-import numpy as np
-
 import monika.core.primitives.clock as clock
 from monika.application.analysis.strategies.base_strategy import EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.registry import StrategyRegistry
-
-
-def _calc_atr(candles, period: int = 14) -> float:
-    if len(candles) < period + 1:
-        return 0.0
-    trs = []
-    for i in range(1, len(candles)):
-        h = float(candles[i].high)
-        l = float(candles[i].low)
-        prev_c = float(candles[i - 1].close)
-        trs.append(max(h - l, abs(h - prev_c), abs(l - prev_c)))
-    return float(np.mean(trs[-period:])) if trs else 0.0
-
-
-def _calc_rsi(closes: list[float], period: int = 14) -> list[float]:
-    n = len(closes)
-    if n < period + 1:
-        return [50.0] * n
-    rsi = [50.0] * n
-    deltas = np.diff(closes)
-    gains = np.where(deltas > 0, deltas, 0.0)
-    losses = np.where(deltas < 0, -deltas, 0.0)
-
-    avg_gain = float(np.mean(gains[:period]))
-    avg_loss = float(np.mean(losses[:period]))
-    if avg_loss == 0.0:
-        rsi[period] = 100.0
-    else:
-        rs = avg_gain / avg_loss
-        rsi[period] = 100.0 - (100.0 / (1.0 + rs))
-
-    for i in range(period + 1, n):
-        g = float(gains[i - 1])
-        l = float(losses[i - 1])
-        avg_gain = (avg_gain * (period - 1) + g) / period
-        avg_loss = (avg_loss * (period - 1) + l) / period
-        if avg_loss == 0.0:
-            rsi[i] = 100.0
-        else:
-            rs = avg_gain / avg_loss
-            rsi[i] = 100.0 - (100.0 / (1.0 + rs))
-    return rsi
 
 
 @StrategyRegistry.register
@@ -82,7 +38,7 @@ class SMTDivergenceStrategy(EdgeStrategy):
                 rationale="Insufficient H1 candle history for SMT divergence",
             )
 
-        atr = _calc_atr(candles, period=14)
+        atr = self.compute_atr(candles, period=14)
         if atr <= 0.0:
             return EdgeSignal(
                 strategy_id=self.strategy_id,
@@ -94,7 +50,7 @@ class SMTDivergenceStrategy(EdgeStrategy):
             )
 
         closes = [float(c.close) for c in candles]
-        rsi_series = _calc_rsi(closes, period=14)
+        rsi_series = self.compute_rsi_series(closes, period=14, method="wilder")
 
         curr = candles[-1]
         curr_open = float(curr.open)

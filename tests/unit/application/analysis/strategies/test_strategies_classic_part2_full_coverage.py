@@ -4,38 +4,27 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import numpy as np
 import pytest
 
-import monika.application.analysis.calculators.technical_regime_calculator as trc_mod
 import monika.application.analysis.strategies.connors_rsi2_equity as connors_mod
 import monika.application.analysis.strategies.tri_convergent_alpha as tca_mod
 import monika.application.analysis.strategies.tsm_momentum as tsm_mod
 import monika.core.primitives.clock as clock_mod
 from monika.application.analysis.strategies.asia_brk_metals import AsiaBrkMetalsStrategy
-from monika.application.analysis.strategies.base_strategy import CandleDict
+from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeStrategy
 from monika.application.analysis.strategies.btcusd_dynamic_donchian import BTCUSDDynamicDonchianStrategy
 from monika.application.analysis.strategies.connors_rsi2_equity import (
     ConnorsRsi2EquityStrategy,
     _bar_et_date,
-    _wilder_rsi,
 )
 from monika.application.analysis.strategies.metals_donchian_trend import MetalsDonchianTrendStrategy
 from monika.application.analysis.strategies.smc_fvg import SMCFairValueGapStrategy
-from monika.application.analysis.strategies.smt_divergence import (
-    SMTDivergenceStrategy,
-    _calc_atr as smt_atr,
-    _calc_rsi as smt_rsi,
-)
-from monika.application.analysis.strategies.tokyo_range_fade import (
-    TokyoRangeFadeStrategy,
-    _calc_atr as trf_atr,
-    _calc_rsi as trf_rsi,
-)
+from monika.application.analysis.strategies.smt_divergence import SMTDivergenceStrategy
+from monika.application.analysis.strategies.tokyo_range_fade import TokyoRangeFadeStrategy
 from monika.application.analysis.strategies.tri_convergent_alpha import TriConvergentAlphaStrategy
 from monika.application.analysis.strategies.tsm_momentum import (
     TimeSeriesMomentum,
@@ -115,10 +104,13 @@ async def test_donchian_tokyo_fade_tsm_and_exhaustion(db_session, monkeypatch) -
     assert (await dyn_wide.evaluate(db_session, "BTCUSD", {}, as_of=now)).valid is False
 
     # 2. tokyo_range_fade
-    assert trf_atr(_bars(5)) == 0.0
-    assert trf_rsi([1.0, 2.0]) == 50.0
-    assert trf_rsi([1.0 + i * 0.1 for i in range(20)]) == 100.0
-    assert trf_rsi([10.0 - i * 0.1 + (0.02 if i % 3 == 0 else 0.0) for i in range(20)]) < 100.0
+    assert EdgeStrategy.compute_atr(_bars(5)) == 0.0
+    assert EdgeStrategy.compute_rsi([1.0, 2.0], method="sma") == 50.0
+    assert EdgeStrategy.compute_rsi([1.0 + i * 0.1 for i in range(20)], method="sma") == 100.0
+    assert (
+        EdgeStrategy.compute_rsi([10.0 - i * 0.1 + (0.02 if i % 3 == 0 else 0.0) for i in range(20)], method="sma")
+        < 100.0
+    )
     trf = TokyoRangeFadeStrategy({})
     assert (await trf.evaluate(db_session, "EURUSD", {}, as_of=now)).valid is False
     assert (await trf.evaluate(db_session, "GBPUSD", {}, as_of=now.replace(hour=10))).valid is False
@@ -406,9 +398,9 @@ async def test_smc_smt_metals_connors_tri_and_xti_pairs(db_session, tmp_path, mo
         assert (await fvg.evaluate(db_session, "EURUSD", {}, as_of=now)).valid is False
 
     # 8. smt_divergence
-    assert smt_atr(_bars(5)) == 0.0
-    assert smt_rsi([1.0, 2.0]) == [50.0, 50.0]
-    assert smt_rsi([10.0, 9.0, 10.0, 9.0] * 5, period=14)[-1] < 100.0
+    assert EdgeStrategy.compute_atr(_bars(5)) == 0.0
+    assert EdgeStrategy.compute_rsi_series([1.0, 2.0]) == [50.0, 50.0]
+    assert EdgeStrategy.compute_rsi_series([10.0, 9.0, 10.0, 9.0] * 5, period=14)[-1] < 100.0
     smt = SMTDivergenceStrategy({})
     monkeypatch.setattr(smt, "get_historical_candles", AsyncMock(return_value=_bars(10)))
     assert (await smt.evaluate(db_session, "EURUSD", {}, as_of=now)).valid is False
@@ -702,11 +694,18 @@ async def test_smc_smt_metals_connors_tri_and_xti_pairs(db_session, tmp_path, mo
     assert "AAPL" in connors_mod._load_equity_universe_symbols()
     connors_mod._load_equity_universe_symbols.cache_clear()
 
-    assert _wilder_rsi(np.array([1.0, 2.0]), period=2) == 50.0
+    assert EdgeStrategy.compute_rsi(np.array([1.0, 2.0]), period=2, method="wilder", min_bars=4) == 50.0
     with monkeypatch.context() as mp:
         mp.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
-        assert 0.0 < _wilder_rsi(np.array([10.0, 11.0, 10.5, 11.5, 12.0]), period=2) <= 100.0
-        assert _wilder_rsi(np.array([10.0, 10.0, 10.0, 10.0, 10.0]), period=2) == 50.0
+        assert (
+            0.0
+            < EdgeStrategy.compute_rsi(np.array([10.0, 11.0, 10.5, 11.5, 12.0]), period=2, method="wilder", min_bars=4)
+            <= 100.0
+        )
+        assert (
+            EdgeStrategy.compute_rsi(np.array([10.0, 10.0, 10.0, 10.0, 10.0]), period=2, method="wilder", min_bars=4)
+            == 50.0
+        )
     assert _bar_et_date(CandleDict({"timestamp": "bad-ts"})) is None
 
     c_dis = ConnorsRsi2EquityStrategy({"trading": {"edge_strategy": {"connors_rsi2_equity": {"enabled": False}}}})

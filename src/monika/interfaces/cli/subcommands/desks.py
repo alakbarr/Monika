@@ -10,15 +10,16 @@ CLI Subcommand for inspecting and managing specialized multi-agent trading desk 
 from __future__ import annotations
 
 import argparse
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from rich.table import Table
 
+from monika.interfaces.cli.subcommands._parsers import build_desks_subparser
 from monika.interfaces.cli.subcommands.base import Subcommand
 from monika.interfaces.cli.theme import get_console, get_ledger_box
 
 if TYPE_CHECKING:
-    from monika.application.graph.team_compiler import TeamCompiler
+    pass
 
 
 class DesksSubcommand(Subcommand):
@@ -28,17 +29,7 @@ class DesksSubcommand(Subcommand):
     description: str = "Inspect and manage declarative institutional trading desk swarms."
 
     def register_subparser(self, subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
-        parser = subparsers.add_parser(self.name, help=self.description)
-        desk_sub = parser.add_subparsers(dest="desk_action")
-
-        # 'list' action
-        desk_sub.add_parser("list", help="List all available specialized trading desk swarms.")
-
-        # 'inspect' action
-        inspect_p = desk_sub.add_parser("inspect", help="Inspect roles, prompts, and tools of a specific desk.")
-        inspect_p.add_argument("desk_id", help="The desk ID to inspect (e.g. crypto_trading_desk).")
-
-        return parser
+        return build_desks_subparser(subparsers)
 
     async def execute(self, args: argparse.Namespace) -> int:
         from monika.application.graph.team_compiler import TeamCompiler
