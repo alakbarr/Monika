@@ -247,7 +247,8 @@ async def test_config_manager_watcher_lifecycle_and_stop(monkeypatch: pytest.Mon
     while calls < 2:
         await asyncio.sleep(0.002)
     task.cancel()
-    await task
+    with pytest.raises(asyncio.CancelledError):
+        await task
     assert cm.is_running is False
     assert cm._running is False
 

@@ -1462,7 +1462,8 @@ async def test_digest_slice_and_playbook_curator_full_coverage(ops_ports, monkey
         raise asyncio.CancelledError()
 
     monkeypatch.setattr(asyncio, "wait_for", _wf_pc)
-    await pc.start(interval_hours=1)
+    with pytest.raises(asyncio.CancelledError):
+        await pc.start(interval_hours=1)
     pc.stop()  # _task is None branch
     wfp2 = 0
 

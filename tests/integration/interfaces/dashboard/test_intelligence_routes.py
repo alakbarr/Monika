@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -157,9 +157,10 @@ async def test_get_market_yields_tenor_ordering(client: AsyncClient, db_session:
 
 async def test_get_market_fedwatch_reference_rate_fallback(client: AsyncClient, db_session: AsyncSession):
     """Verify FedWatch current_rate_ref fallback to CentralBankRateExpectation."""
+    upcoming_meeting = (datetime.now(timezone.utc) + timedelta(days=30)).strftime("%Y-%m-%d")
     db_session.add(
         FedWatchProbability(
-            meeting_date="2026-12-16",
+            meeting_date=upcoming_meeting,
             probabilities_json=json.dumps({"cut": 0.25, "hold": 0.75, "current_rate_ref": 0.0}),
             fetched_at=datetime.now(timezone.utc),
         )
@@ -167,7 +168,7 @@ async def test_get_market_fedwatch_reference_rate_fallback(client: AsyncClient, 
     db_session.add(
         CentralBankRateExpectation(
             bank="FED",
-            meeting_date="2026-12-16",
+            meeting_date=upcoming_meeting,
             current_rate=4.25,
             fetched_at=datetime.now(timezone.utc),
         )

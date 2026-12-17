@@ -1077,7 +1077,8 @@ async def test_mcp_client_http_sse_and_manager(tmp_path: Path, monkeypatch: pyte
         def close(self) -> None:
             return None
 
-    await proc_sse5._read_sse_stream(_CancelResp())  # type: ignore[arg-type]
+    with pytest.raises(asyncio.CancelledError):
+        await proc_sse5._read_sse_stream(_CancelResp())  # type: ignore[arg-type]
 
     class _ExplodingResp:
         @property

@@ -377,24 +377,30 @@ async def test_brief_data_hub_repo_service_and_routes_full_flow(
         probabilities_json=json.dumps({"current_rate_ref": 4.5, "most_likely": "HOLD"}),
         fetched_at=now - timedelta(days=5),
     )
+    future_d1 = (now + timedelta(days=30)).date()
+    future_d1_iso = future_d1.isoformat()
+    future_d1_label = f"{future_d1.strftime('%b')} {future_d1.day}, {future_d1.year}"
+    future_d2 = (now + timedelta(days=75)).date()
+    future_d2_label = f"{future_d2.strftime('%b')} {future_d2.day}, {future_d2.year}"
+
     fw_dup_old = FedWatchProbability(
-        meeting_date="Dec 16, 2026",
+        meeting_date=future_d1_label,
         probabilities_json=json.dumps({"current_rate_ref": 4.5, "most_likely": "HOLD (60%)"}),
         fetched_at=now - timedelta(hours=4),
     )
     fw_dup_new = FedWatchProbability(
-        meeting_date="2026-12-16",
+        meeting_date=future_d1_iso,
         probabilities_json=json.dumps({"current_rate_ref": 4.5, "most_likely": "HOLD (85%)"}),
         fetched_at=now,
     )
     fw_jan = FedWatchProbability(
-        meeting_date="Jan 27, 2027",
+        meeting_date=future_d2_label,
         probabilities_json=json.dumps({"current_rate_ref": 4.25, "most_likely": "CUT 25 bps (55%)"}),
         fetched_at=now,
     )
     cb_fed = CentralBankRateExpectation(
         bank="FED",
-        meeting_date="2026-12-16",
+        meeting_date=future_d1_iso,
         current_rate=4.5,
         fetched_at=now,
     )
@@ -475,7 +481,7 @@ async def test_brief_data_hub_repo_service_and_routes_full_flow(
     # Repo + Service Multi-Meeting FedWatch
     intel_repo = SqlAlchemyServiceDashboardIntelRepository()
     fw_rows, _cb_rows = await intel_repo.fetch_fedwatch_and_cb_rows(tx_opener=tx_opener)
-    assert [r["meeting_date"] for r in fw_rows] == ["2026-12-16", "Jan 27, 2027"]
+    assert [r["meeting_date"] for r in fw_rows] == [future_d1_iso, future_d2_label]
 
     # Repo direct News, Twitter, Unified Signals
     hub_repo = SqlAlchemyBriefDataHubRepository()

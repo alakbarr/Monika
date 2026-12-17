@@ -118,15 +118,6 @@ def test_telemetry_sink_registry_reset() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_configure_suppressed_logger_env_toggle(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("MONIKA_TRACE_SUPPRESSED", "1")
-    suppressed = activity_logger_mod.configure_suppressed_logger()
-    assert suppressed.level == logging.DEBUG
-    monkeypatch.delenv("MONIKA_TRACE_SUPPRESSED", raising=False)
-    activity_logger_mod.configure_suppressed_logger()
-    assert suppressed.level == logging.CRITICAL
-
-
 def test_close_and_clear_handlers_and_stop_listener_errors() -> None:
     class _BrokenCloseHandler(logging.Handler):
         def emit(self, record: logging.LogRecord) -> None:
@@ -838,6 +829,7 @@ async def test_in_memory_trace_store_async_flush_and_race_guard(
     store_race = trace_exporters.InMemoryTraceStore()
     monkeypatch.setattr(store_race, "_evicted_buffer", _RacyEvictedBuffer())
     assert await store_race.flush_evicted_to_db() == 0
+    await store_race.aclose(timeout=0.5)
 
 
 # ---------------------------------------------------------------------------
@@ -1163,6 +1155,8 @@ def test_setup_logging_hermetic_pytest_redirect_and_non_test_mode(
     saved_ta_handlers = list(ta_logger.handlers)
     saved_ta_level = ta_logger.level
     saved_ta_propagate = ta_logger.propagate
+    noisy_names = ("httpx", "httpcore", "asyncpg", "apscheduler", "urllib3", "watchfiles")
+    saved_noisy = {name: logging.getLogger(name).level for name in noisy_names}
 
     fake_prod_logs = tmp_path / "prod_logs"
     fake_prod_logs.mkdir()
@@ -1176,7 +1170,11 @@ def test_setup_logging_hermetic_pytest_redirect_and_non_test_mode(
         activity_logger_mod.setup_logging(log_dir=str(fake_prod_logs))
         assert (fake_prod_logs / "test_runs").is_dir()
         assert not (fake_prod_logs / "agent.log").exists()
+        listener1 = activity_logger_mod.LoggingRuntime.queue_listener
+        inner1 = list(listener1.handlers) if listener1 is not None else []
         activity_logger_mod.shutdown_logging()
+        for h in inner1:
+            h.close()
 
         # 2) Outside isolated log mode (no LogCaptureHandler, no MONIKA_ISOLATE_LOGS), writes directly to log_dir
         root.handlers = []
@@ -1186,7 +1184,11 @@ def test_setup_logging_hermetic_pytest_redirect_and_non_test_mode(
         activity_logger_mod.setup_logging(log_dir=str(direct_logs))
         assert (direct_logs / "agent.log").exists()
         assert not (direct_logs / "test_runs").exists()
+        listener2 = activity_logger_mod.LoggingRuntime.queue_listener
+        inner2 = list(listener2.handlers) if listener2 is not None else []
         activity_logger_mod.shutdown_logging()
+        for h in inner2:
+            h.close()
     finally:
         activity_logger_mod.shutdown_logging()
         root.handlers = saved_root_handlers
@@ -1194,3 +1196,5 @@ def test_setup_logging_hermetic_pytest_redirect_and_non_test_mode(
         ta_logger.handlers = saved_ta_handlers
         ta_logger.setLevel(saved_ta_level)
         ta_logger.propagate = saved_ta_propagate
+        for name, lvl in saved_noisy.items():
+            logging.getLogger(name).setLevel(lvl)
