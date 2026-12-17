@@ -20,7 +20,21 @@
     "notification:default",
     "store:default",
     "updater:default",
-    "websocket:default",
-    "http:default"
+    {
+      "identifier": "fs:scope",
+      "allow": [
+        "$APPDATA/**",
+        "$APPLOCALDATA/**",
+        "$DOCUMENT/**",
+        "$DOWNLOAD/**"
+      ],
+      "deny": [
+        "**/.env*",
+        "**/.ssh/**",
+        "**/*.key",
+        "**/*.pem",
+        "**/.aws/**"
+      ]
+    }
   ]
 }

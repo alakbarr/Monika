@@ -81,10 +81,22 @@ fn format_tray_status_label(snap: &supervisors::SupervisorStatusSnapshot) -> Str
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let monika_paths = MonikaHomePaths::resolve(None)
-        .expect("Failed to resolve MONIKA_HOME directory");
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    diagnostics::install_panic_hook(monika_paths.logs_dir());
+    let monika_paths = {
+        let fallback_logs = std::env::temp_dir().join("Monika").join("logs");
+        match MonikaHomePaths::resolve(None) {
+            Ok(paths) => {
+                diagnostics::install_panic_hook(paths.logs_dir());
+                paths
+            }
+            Err(err) => {
+                diagnostics::install_panic_hook(fallback_logs.clone());
+                let msg = format!("Failed to resolve MONIKA_HOME directory: {err}");
+                diagnostics::append_launcher_log(&fallback_logs, "FATAL", &msg);
+                diagnostics::show_fatal_startup_dialog("Monika — Startup Error", &msg);
+                std::process::exit(1);
+            }
+        }
+    };
 
     ensure_crypto_provider_installed();
 
@@ -309,5 +321,22 @@ mod tests {
             serde_json::from_value(root["plugins"]["updater"].clone())
                 .expect("plugins.updater must deserialize cleanly for tauri-plugin-updater");
         assert!(updater_cfg.endpoints.is_empty());
+
+        let csp = root["app"]["security"]["csp"].as_str().unwrap_or_default();
+        assert!(
+            !csp.split_ascii_whitespace().any(|tok| tok.trim_end_matches(';') == "https:"),
+            "CSP must not allow wildcard https:"
+        );
+        assert!(
+            !csp.split_ascii_whitespace().any(|tok| tok.trim_end_matches(';') == "wss:"),
+            "CSP must not allow wildcard wss:"
+        );
+
+        let cap_raw = include_str!("../capabilities/desktop.json");
+        let cap: serde_json::Value =
+            serde_json::from_str(cap_raw).expect("capabilities/desktop.json must be valid JSON");
+        let perms = cap["permissions"].as_array().expect("desktop permissions must be array");
+        assert!(!perms.iter().any(|p| p == "http:default" || p == "websocket:default"));
+        assert!(perms.iter().any(|p| p["identifier"] == "fs:scope" && p["deny"].is_array()));
     }
 }

@@ -312,19 +312,13 @@ pub struct BiometricRelockGuard {
 
 impl Default for BiometricRelockGuard {
     fn default() -> Self {
-        Self::new(DEFAULT_BIOMETRIC_RELOCK_TIMEOUT_MS)
-            .expect("default relock timeout is strictly positive")
+        Self::build_with_timeout(DEFAULT_BIOMETRIC_RELOCK_TIMEOUT_MS)
     }
 }
 
 impl BiometricRelockGuard {
-    pub fn new(relock_timeout_ms: u64) -> Result<Self, MobileBridgeError> {
-        if relock_timeout_ms == 0 {
-            return Err(MobileBridgeError::InvalidBiometricPolicy(
-                "Biometric re-lock timeout must be > 0 ms".to_string(),
-            ));
-        }
-        Ok(Self {
+    fn build_with_timeout(relock_timeout_ms: u64) -> Self {
+        Self {
             state: Mutex::new(RelockState {
                 locked: false,
                 paused_at_ms: None,
@@ -332,7 +326,16 @@ impl BiometricRelockGuard {
                 last_reason: None,
                 relock_timeout_ms,
             }),
-        })
+        }
+    }
+
+    pub fn new(relock_timeout_ms: u64) -> Result<Self, MobileBridgeError> {
+        if relock_timeout_ms == 0 {
+            return Err(MobileBridgeError::InvalidBiometricPolicy(
+                "Biometric re-lock timeout must be > 0 ms".to_string(),
+            ));
+        }
+        Ok(Self::build_with_timeout(relock_timeout_ms))
     }
 
     pub fn snapshot(&self) -> Result<SessionLockSnapshot, MobileBridgeError> {
