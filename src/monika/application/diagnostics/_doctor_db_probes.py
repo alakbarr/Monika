@@ -96,43 +96,20 @@ async def check_startup_checker_suite(doctor: Any, settings: dict) -> None:
 
 
 def check_wal_integrity_and_repair(doctor: Any) -> None:
-    """Verify SQLite WAL database files integrity and clear stale locks."""
-    import sqlite3
+    """Verify runtime WAL stores integrity via DiagnosticsRuntimePort."""
+    from monika.application.bootstrap import resolve_port
+    from monika.domain.ports.diagnostics_runtime_port import DiagnosticsRuntimePort
 
-    from monika.core.paths import (
-        get_checkpoints_db_path,
-        get_data_dir,
-        get_harness_state_db_path,
-        get_session_db_path,
-    )
-
-    wal_dbs = [
-        get_session_db_path(),
-        get_checkpoints_db_path(),
-        get_harness_state_db_path(),
-        get_data_dir() / "universal_cron.db",
-    ]
-    for db_file in wal_dbs:
-        if not db_file.exists():
-            continue
-        try:
-            conn = sqlite3.connect(str(db_file), timeout=5.0)
-            cursor = conn.cursor()
-            cursor.execute("PRAGMA integrity_check;")
-            res = cursor.fetchone()
-            conn.close()
-            if res and res[0] == "ok":
-                doctor._record("DatabaseWAL", f"wal:{db_file.name}", "OK", f"Integrity check passed ({db_file.name}).")
-            else:
-                doctor._record("DatabaseWAL", f"wal:{db_file.name}", "WARN", f"Integrity check returned: {res}")
-        except Exception as e:
-            doctor._record("DatabaseWAL", f"wal:{db_file.name}", "WARN", f"WAL check error: {e}")
+    try:
+        items = resolve_port("diagnostics_runtime_port", DiagnosticsRuntimePort).probe_wal_stores_health()
+        for item in items:
+            doctor._record("DatabaseWAL", item.name, item.status, item.detail)
+    except Exception as e:
+        doctor._record("DatabaseWAL", "wal:probe", "WARN", f"WAL probe error: {e}")
 
 
 def check_database_url_and_offline_integrity(doctor: Any, settings: Optional[dict] = None) -> None:
     """Validate DATABASE_URL formatting and perform offline file/integrity checks."""
-    import sqlite3
-
     db_url = os.getenv("DATABASE_URL")
     if not db_url and isinstance(settings, dict):
         db_cfg = settings.get("database", {})
@@ -168,40 +145,12 @@ def check_database_url_and_offline_integrity(doctor: Any, settings: Optional[dic
         else:
             file_path = Path(db_path)
 
-        if file_path.exists():
-            try:
-                conn = sqlite3.connect(str(file_path), timeout=5.0)
-                cursor = conn.cursor()
-                cursor.execute("PRAGMA integrity_check;")
-                res = cursor.fetchone()
-                conn.close()
-                if res and res[0] == "ok":
-                    doctor._record(
-                        "DatabaseConfig",
-                        "SQLite-Integrity",
-                        "OK",
-                        f"Offline SQLite integrity verified ({file_path.name}).",
-                    )
-                else:
-                    doctor._record("DatabaseConfig", "SQLite-Integrity", "WARN", f"Integrity check returned: {res}")
-            except Exception as e:
-                doctor._record("DatabaseConfig", "SQLite-Integrity", "WARN", f"Offline SQLite check failed: {e}")
-        else:
-            parent_dir = file_path.parent
-            if parent_dir.exists() and os.access(parent_dir, os.W_OK):
-                doctor._record(
-                    "DatabaseConfig",
-                    "SQLite-Path",
-                    "OK",
-                    f"SQLite target file will be initialized in {parent_dir}.",
-                )
-            else:
-                doctor._record(
-                    "DatabaseConfig",
-                    "SQLite-Path",
-                    "WARN",
-                    f"SQLite directory not writable or missing: {parent_dir}",
-                )
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.diagnostics_runtime_port import DiagnosticsRuntimePort
+
+        chk = resolve_port("diagnostics_runtime_port", DiagnosticsRuntimePort).probe_offline_sqlite_file(file_path)
+        tag = "SQLite-Integrity" if file_path.exists() else "SQLite-Path"
+        doctor._record("DatabaseConfig", tag, chk.status, chk.detail)
     else:
         if not parsed.hostname:
             doctor._record("DatabaseConfig", "PostgreSQL-Config", "WARN", "PostgreSQL URI lacks a valid hostname.")

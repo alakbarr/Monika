@@ -32,6 +32,7 @@ forbidden_modules =
     monika.interfaces
     monika.infrastructure
     sqlalchemy
+    sqlite3
     aiosqlite
     asyncpg
     MetaTrader5

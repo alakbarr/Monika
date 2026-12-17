@@ -33,6 +33,7 @@ from monika.infrastructure.database.domain_models import (
     BenchmarkRun,
     BondYieldData,
     ChartDrawing,
+    CronDelivery,
     NUMERIC_MIRROR_REGISTRY,
     enrich_numeric_mirror_dict,
     mirrored_update_columns,
@@ -69,6 +70,8 @@ from monika.infrastructure.database.domain_models import (
     LiquidityZone,
     MacroLiquidityCreditMetric,
     MarketChronicle,
+    Mission,
+    MissionEvent,
     MT5Signal,
     NewsClassificationOutcome,
     NewsDigest,
@@ -91,13 +94,18 @@ from monika.infrastructure.database.domain_models import (
     ScheduledJob,
     SessionStreamIndex,
     SessionToolRecord,
+    SessionWalBlob,
+    SessionWalEntry,
+    SharedTask,
     SkillConsumerBinding,
     SRZone,
     StructureBreak,
+    SubagentRun,
     SwingPoint,
     SystemConfig,
     IdempotencyInFlight,
     SystemPrompt,
+    TaskHistory,
     TechnicalIndicator,
     TelegramConversation,
     TelegramTopicBinding,
@@ -113,10 +121,12 @@ from monika.infrastructure.database.domain_models import (
     TreasuryYield,
     TSVECTOR,
     TSVECTOR_TYPE,
+    TurnJournalEntry,
     UserJournalEntry,
     UserMarketIntel,
     UserPreference,
     VIXData,
+    WebhookNonce,
     _utcnow,
 )
 import monika.infrastructure.database.domain_models as _dm_pkg
@@ -133,6 +143,7 @@ import monika.infrastructure.database.domain_models.trading as _trading_mod
 import monika.infrastructure.database.domain_models.custom_indicators as _custom_indicators_mod
 import monika.infrastructure.database.domain_models.custom_strategies as _custom_strategies_mod
 import monika.infrastructure.database.domain_models.remote_nodes as _remote_nodes_mod
+import monika.infrastructure.database.domain_models.runtime_stores as _runtime_stores_mod
 import monika.infrastructure.database.domain_models.workspace as _workspace_mod
 
 __all__ = [
@@ -250,4 +261,15 @@ __all__ = [
     "OnboardingState",
     "PairedDevice",
     "PairingChallenge",
+    # Wave 4 Unified Runtime Stores
+    "CronDelivery",
+    "Mission",
+    "MissionEvent",
+    "SessionWalBlob",
+    "SessionWalEntry",
+    "SharedTask",
+    "SubagentRun",
+    "TaskHistory",
+    "TurnJournalEntry",
+    "WebhookNonce",
 ]

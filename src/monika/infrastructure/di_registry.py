@@ -207,7 +207,19 @@ _PORT_FACTORY_SPECS: dict[str, tuple[str, str]] = {
     ),
     "mission_store_port": (
         "monika.infrastructure.database.repositories.mission_store_repo",
-        "SQLiteMissionStoreRepo",
+        "SqlAlchemyMissionStoreRepository",
+    ),
+    "cron_store": (
+        "monika.infrastructure.database.repositories.cron_repository",
+        "SqlAlchemyCronRepository",
+    ),
+    "turn_journal_store": (
+        "monika.infrastructure.database.repositories.turn_journal_repository",
+        "SqlAlchemyTurnJournalRepository",
+    ),
+    "task_board_store": (
+        "monika.infrastructure.database.repositories.task_board_repository",
+        "SqlAlchemyTaskBoardRepository",
     ),
     "tool_runtime_port": (
         "monika.infrastructure.adapters.tool_runtime_adapter",

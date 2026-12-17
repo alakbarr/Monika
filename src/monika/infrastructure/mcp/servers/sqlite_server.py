@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional
 
 from monika.core.paths import get_data_dir, get_repo_root, get_state_dir
 from monika.core.security.nt_guard import is_dangerous_nt_namespace
+from monika.infrastructure.database.sql_identifiers import quote_sql_identifier
 from monika.infrastructure.mcp.protocol import (
     LATEST_PROTOCOL_VERSION,
     METHOD_NOT_FOUND,
@@ -198,12 +199,12 @@ class SqliteMcpServer:
             try:
                 cursor = conn.cursor()
                 cursor.execute("SELECT name FROM sqlite_master WHERE type='table';")
-                tables = [r[0] for r in cursor.fetchall()]
+                tables = [str(r[0]) for r in cursor.fetchall()]
                 results: Dict[str, int] = {}
                 for t in tables:
-                    clean_t = str(t).replace('"', '""')
-                    cursor.execute(f'SELECT count(*) FROM "{clean_t}"')
-                    results[str(t)] = int(cursor.fetchone()[0])
+                    quoted_t = quote_sql_identifier(t)
+                    cursor.execute(f"SELECT count(*) FROM {quoted_t}")
+                    results[t] = int(cursor.fetchone()[0])
                 return {"database": db_path.name, "tables": results}
             finally:
                 conn.close()

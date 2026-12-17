@@ -9,6 +9,8 @@ from typing import Any, Optional
 from sqlalchemy import delete, or_, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from monika.infrastructure.database.sql_identifiers import quote_sql_identifier
+
 logger = logging.getLogger("TradingAgent.DBCleanup")
 
 
@@ -48,8 +50,9 @@ async def drop_expired_partitions(session: AsyncSession, older_than_days: int = 
                     p_year = int(parts[-2][1:])
                     p_month = int(parts[-1][1:])
                     if (p_year < cutoff_year) or (p_year == cutoff_year and p_month < cutoff_month):
+                        quoted_part = quote_sql_identifier(str(part_name))
                         logger.warning(f"[PartitionPruning] Dropping expired partition: {part_name}")
-                        await session.execute(text(f"DROP TABLE IF EXISTS {part_name} CASCADE;"))
+                        await session.execute(text(f"DROP TABLE IF EXISTS {quoted_part} CASCADE;"))
                         dropped_count += 1
                 except Exception as parse_err:
                     logger.debug(f"Partition parse skip: {parse_err}")

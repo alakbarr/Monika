@@ -351,6 +351,8 @@ class PhysicalDeliverableGate:
                     not norm_m.startswith(("http://", "https://", "venv", "site-packages"))
                     and "tool_results/" not in norm_m
                     and "tool_spill/" not in norm_m
+                    and "/spill/" not in norm_m
+                    and not norm_m.startswith("spill/")
                     and not norm_m.endswith(".tmp")
                     and "." in m
                 ):

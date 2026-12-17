@@ -20,10 +20,10 @@ from typing import TYPE_CHECKING, Any, Coroutine, Dict, List, Optional, Tuple, T
 import uuid
 
 from monika.application.scheduler.cron_storage import (
-    CRON_JOB_SELECT_COLS,
     DELIVERY_LEASE_SECONDS,
-    DeliveryStatus,
     UnifiedCronJob,
+    cron_job_to_dto,
+    dto_to_cron_job,
 )
 
 if TYPE_CHECKING:
@@ -62,45 +62,23 @@ class CronOutboxManager:
     def evaluate_due_jobs(self, async_dispatch: bool = False) -> None:
         """Advance due jobs under at-most-once pending_slot lock and dispatch them."""
         now = time.time()
-        due_jobs: List[UnifiedCronJob] = []
+
+        def _next_run(expr: str, from_ts: float, tzid: str) -> float:
+            next_ts, _ = self._engine.parse_schedule_expression(expr, from_timestamp=from_ts, tzid=tzid)
+            return next_ts
 
         with self._engine._lock:
-            conn = self._engine._get_connection()
-            try:
-                cursor = conn.cursor()
-                cursor.execute(
-                    f"SELECT {CRON_JOB_SELECT_COLS} FROM cron_jobs WHERE is_active = 1 AND pending_slot = 0 AND next_run_at <= ?",
-                    (now,),
-                )
-                for row in cursor.fetchall():
-                    job = self._engine._row_to_job(row)
-                    try:
-                        job_tzid = job.metadata.get("tzid", "UTC") if isinstance(job.metadata, dict) else "UTC"
-                        next_timestamp, _ = self._engine.parse_schedule_expression(
-                            job.schedule_expression, from_timestamp=now, tzid=job_tzid
-                        )
-                    except ValueError as parse_err:
-                        logger.error(
-                            f"[UnifiedCronEngine] Deactivating job '{job.job_id}': schedule expression '{job.schedule_expression}' cannot be parsed ({parse_err})."
-                        )
-                        cursor.execute(
-                            "UPDATE cron_jobs SET is_active = 0, last_output = ? WHERE job_id = ?",
-                            (
-                                f"Deactivated due to invalid schedule expression: '{job.schedule_expression}'",
-                                job.job_id,
-                            ),
-                        )
-                        continue
+            due_dtos, deactivated = self._engine._get_store().claim_due_jobs(
+                now_ts=now,
+                compute_next_run=_next_run,
+                db_path=self._engine.db_path,
+            )
+        for job_id, err_msg in deactivated:
+            logger.error(
+                f"[UnifiedCronEngine] Deactivating job '{job_id}': schedule expression cannot be parsed ({err_msg})."
+            )
 
-                    cursor.execute(
-                        "UPDATE cron_jobs SET next_run_at = ?, last_run_at = ?, pending_slot = 1 WHERE job_id = ?",
-                        (next_timestamp, now, job.job_id),
-                    )
-                    due_jobs.append(job)
-                conn.commit()
-            finally:
-                conn.close()
-
+        due_jobs = [dto_to_cron_job(dto) for dto in due_dtos]
         for job in due_jobs:
             if async_dispatch:
                 if self._engine._dispatch_executor is not None:
@@ -142,14 +120,8 @@ class CronOutboxManager:
                 self._engine._release_pending_slot(job.job_id, exit_code=0, output="Skipped: Monitor hash unchanged.")
                 return True, None
             with self._engine._lock:
-                conn = self._engine._get_connection()
-                try:
-                    conn.execute(
-                        "UPDATE cron_jobs SET last_monitor_hash = ? WHERE job_id = ?", (current_hash, job.job_id)
-                    )
-                    conn.commit()
-                finally:
-                    conn.close()
+                job.last_monitor_hash = current_hash
+                self._engine._get_store().upsert_job(cron_job_to_dto(job), db_path=self._engine.db_path)
         except Exception as exc:
             logger.warning(f"[UnifiedCronEngine] Monitor script check failed for '{job.job_id}': {exc}")
         return False, None
@@ -220,17 +192,15 @@ class CronOutboxManager:
 
     def release_pending_slot(self, job_id: str, exit_code: int = 0, output: Optional[str] = None) -> None:
         with self._engine._lock:
-            conn = self._engine._get_connection()
             try:
-                conn.execute(
-                    "UPDATE cron_jobs SET pending_slot = 0, last_exit_code = ?, last_output = ? WHERE job_id = ?",
-                    (exit_code, output, job_id),
+                self._engine._get_store().release_pending_slot(
+                    job_id=job_id,
+                    exit_code=exit_code,
+                    output=output,
+                    db_path=self._engine.db_path,
                 )
-                conn.commit()
             except Exception as exc:
                 logger.error(f"[UnifiedCronEngine] Failed releasing pending slot for '{job_id}': {exc}")
-            finally:
-                conn.close()
 
     def check_hung_jobs(self, max_runtime_sec: float = 600.0) -> List[str]:
         now = time.time()
@@ -256,14 +226,7 @@ class CronOutboxManager:
 
             if hung_jobs:
                 try:
-                    conn = self._engine._get_connection()
-                    for jid in hung_jobs:
-                        conn.execute(
-                            "UPDATE cron_jobs SET pending_slot = 0, last_exit_code = -1, last_output = 'Job timed out by watchdog' WHERE job_id = ?",
-                            (jid,),
-                        )
-                    conn.commit()
-                    conn.close()
+                    self._engine._get_store().mark_hung_jobs(job_ids=hung_jobs, db_path=self._engine.db_path)
                 except Exception as exc:
                     logger.error(f"[UnifiedCronWatchdog] Failed updating hung jobs status: {exc}")
 
@@ -272,21 +235,11 @@ class CronOutboxManager:
     def prune_outbox(self, max_age_seconds: float = 7 * 86400.0) -> int:
         cutoff = time.time() - max_age_seconds
         with self._engine._lock:
-            conn = self._engine._get_connection()
             try:
-                cursor = conn.cursor()
-                cursor.execute(
-                    "DELETE FROM outbox_deliveries WHERE status IN ('sent', 'failed') AND created_at < ?",
-                    (cutoff,),
-                )
-                deleted = cursor.rowcount
-                conn.commit()
-                return deleted
+                return self._engine._get_store().prune_outbox(cutoff_ts=cutoff, db_path=self._engine.db_path)
             except Exception as e:
                 logger.debug(f"[UnifiedCronEngine] Prune outbox notice: {e}")
                 return 0
-            finally:
-                conn.close()
 
     def enqueue_session_cron_delivery(
         self,
@@ -358,31 +311,15 @@ class CronOutboxManager:
         delivery_id = f"del_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}"
         now = time.time()
         with self._engine._lock:
-            conn = self._engine._get_connection()
-            try:
-                conn.execute(
-                    """
-                    INSERT INTO outbox_deliveries (
-                        delivery_id, job_id, channel, destination, payload,
-                        status, lease_expires_at, created_at, updated_at, retry_count
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        delivery_id,
-                        job_id,
-                        channel,
-                        destination,
-                        payload,
-                        DeliveryStatus.PENDING,
-                        0.0,
-                        now,
-                        now,
-                        0,
-                    ),
-                )
-                conn.commit()
-            finally:
-                conn.close()
+            self._engine._get_store().enqueue_outbox_delivery(
+                delivery_id=delivery_id,
+                job_id=job_id,
+                channel=channel,
+                destination=destination,
+                payload=payload,
+                now_ts=now,
+                db_path=self._engine.db_path,
+            )
         return delivery_id
 
     def acquire_outbox_lease(
@@ -391,91 +328,33 @@ class CronOutboxManager:
         lease_seconds: float = DELIVERY_LEASE_SECONDS,
     ) -> List[Dict[str, Any]]:
         now = time.time()
-        new_expiry = now + lease_seconds
-        deliveries: List[Dict[str, Any]] = []
-
         with self._engine._lock:
-            conn = self._engine._get_connection()
-            try:
-                cursor = conn.cursor()
-                cursor.execute(
-                    """
-                    SELECT delivery_id, job_id, channel, destination, payload, status, retry_count
-                    FROM outbox_deliveries
-                    WHERE (status = ? OR (status = ? AND lease_expires_at < ?) OR (status = ? AND retry_count < 3))
-                    ORDER BY created_at ASC
-                    LIMIT ?
-                    """,
-                    (
-                        DeliveryStatus.PENDING,
-                        DeliveryStatus.SENDING,
-                        now,
-                        DeliveryStatus.FAILED,
-                        batch_size,
-                    ),
-                )
-                rows = cursor.fetchall()
-                for row in rows:
-                    del_id = row[0]
-                    cursor.execute(
-                        """
-                        UPDATE outbox_deliveries
-                        SET status = ?, lease_expires_at = ?, updated_at = ?
-                        WHERE delivery_id = ?
-                        """,
-                        (DeliveryStatus.SENDING, new_expiry, now, del_id),
-                    )
-                    deliveries.append(
-                        {
-                            "delivery_id": del_id,
-                            "job_id": row[1],
-                            "channel": row[2],
-                            "destination": row[3],
-                            "payload": row[4],
-                            "status": DeliveryStatus.SENDING,
-                            "retry_count": row[6],
-                        }
-                    )
-                conn.commit()
-            finally:
-                conn.close()
-
-        return deliveries
+            rows = self._engine._get_store().acquire_outbox_lease(
+                now_ts=now,
+                batch_size=batch_size,
+                lease_seconds=lease_seconds,
+                db_path=self._engine.db_path,
+            )
+            return [dict(r) for r in rows]
 
     def mark_outbox_sent(self, delivery_id: str) -> None:
         now = time.time()
         with self._engine._lock:
-            conn = self._engine._get_connection()
-            try:
-                conn.execute(
-                    """
-                    UPDATE outbox_deliveries
-                    SET status = ?, updated_at = ?, lease_expires_at = 0
-                    WHERE delivery_id = ?
-                    """,
-                    (DeliveryStatus.SENT, now, delivery_id),
-                )
-                conn.commit()
-            finally:
-                conn.close()
+            self._engine._get_store().mark_outbox_sent(
+                delivery_id=delivery_id,
+                now_ts=now,
+                db_path=self._engine.db_path,
+            )
 
     def mark_outbox_failed(self, delivery_id: str, error_message: str) -> None:
         now = time.time()
         with self._engine._lock:
-            conn = self._engine._get_connection()
-            try:
-                conn.execute(
-                    """
-                    UPDATE outbox_deliveries
-                    SET status = ?, error_message = ?, retry_count = retry_count + 1,
-                        updated_at = ?, lease_expires_at = 0
-                    WHERE delivery_id = ?
-                    """,
-                    (DeliveryStatus.FAILED, error_message, now, delivery_id),
-                )
-                conn.commit()
-            finally:
-                conn.close()
+            self._engine._get_store().mark_outbox_failed(
+                delivery_id=delivery_id,
+                error_message=error_message,
+                now_ts=now,
+                db_path=self._engine.db_path,
+            )
 
     def run_flusher_loop(self) -> None:
         logger.info("[UnifiedCronEngine] Outbox delivery flusher loop started.")
@@ -497,11 +376,13 @@ class CronOutboxManager:
 
         flushed = 0
         for item in deliveries:
-            del_id = item["delivery_id"]
-            channel = item["channel"]
-            payload = item["payload"]
-            dest = item.get("destination")
-            retry_count = item.get("retry_count", 0)
+            del_id = str(item["delivery_id"])
+            channel = str(item["channel"])
+            payload = str(item["payload"])
+            raw_dest = item.get("destination")
+            dest = str(raw_dest) if raw_dest is not None else None
+            raw_retry = item.get("retry_count", 0)
+            retry_count = int(raw_retry) if isinstance(raw_retry, (int, float, str)) else 0
 
             if retry_count >= 3:
                 self._engine.mark_outbox_failed(
@@ -511,8 +392,8 @@ class CronOutboxManager:
 
             try:
                 if self._engine._channel_dispatcher:
-                    job = self._engine.get_job(item["job_id"]) or UnifiedCronJob(
-                        job_id=item["job_id"],
+                    job = self._engine.get_job(str(item["job_id"])) or UnifiedCronJob(
+                        job_id=str(item["job_id"]),
                         schedule_expression="",
                         prompt="",
                         name=f"job_{item['job_id']}",

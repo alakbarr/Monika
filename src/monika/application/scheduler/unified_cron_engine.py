@@ -15,18 +15,17 @@ import asyncio
 import concurrent.futures
 import datetime
 import hashlib
-import json
 import logging
 import os
 from pathlib import Path
 import re
-import sqlite3
 import subprocess
 import sys
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
+from monika.application.bootstrap import resolve_port
 from monika.application.scheduler.cron_outbox import CronOutboxManager, run_coro_sync
 from monika.application.scheduler.cron_storage import (
     ALLOWED_CRON_CAPABILITY_SCOPES,
@@ -38,8 +37,8 @@ from monika.application.scheduler.cron_storage import (
     ScheduleParseResult,
     UnifiedCronJob,
     compute_next_cron_timestamp,
-    get_cron_connection,
-    init_cron_db,
+    cron_job_to_dto,
+    dto_to_cron_job,
     parse_cron_schedule_expression,
     row_to_cron_job,
 )
@@ -49,6 +48,7 @@ from monika.core.container import (
     clear_container_singleton,
     resolve_container_singleton,
 )
+from monika.domain.ports.runtime_stores_port import CronStorePort
 
 logger = logging.getLogger("TradingAgent.Scheduler.UnifiedCronEngine")
 _EXPORTED_SEAMS = (hashlib, sys)
@@ -69,12 +69,14 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
 
     def __init__(
         self,
-        db_path: str = DEFAULT_CRON_DB,
+        db_path: Optional[Union[str, Path]] = DEFAULT_CRON_DB,
         tick_interval_seconds: float = 15.0,
         loop: Optional[asyncio.AbstractEventLoop] = None,
         settings: Optional[Dict[str, Any]] = None,
+        cron_store: Optional[CronStorePort] = None,
     ):
-        self.db_path = db_path
+        self.db_path: Optional[str] = str(db_path) if db_path is not None else None
+        self._explicit_store: Optional[CronStorePort] = cron_store
         self.tick_interval_seconds = tick_interval_seconds
         self.settings: Dict[str, Any] = settings if isinstance(settings, dict) else {}
         self._allow_shell_execution: bool = bool((self.settings.get("cron") or {}).get("allow_shell_execution", False))
@@ -92,11 +94,11 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
         self._outbox = CronOutboxManager(self)
         self._init_db()
 
-    def _get_connection(self) -> sqlite3.Connection:
-        return get_cron_connection(self.db_path)
+    def _get_store(self) -> CronStorePort:
+        return resolve_port("cron_store", CronStorePort, explicit=self._explicit_store)
 
     def _init_db(self) -> None:
-        init_cron_db(self.db_path)
+        self._get_store().ensure_store(self.db_path)
 
     def parse_schedule_expression(
         self,
@@ -199,41 +201,7 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
         )
 
         with self._lock:
-            conn = self._get_connection()
-            try:
-                conn.execute(
-                    """
-                    INSERT OR REPLACE INTO cron_jobs (
-                        job_id, name, schedule_expression, prompt, target_delivery,
-                        target_destination, workdir, monitor_script, last_monitor_hash,
-                        next_run_at, last_run_at, last_exit_code, last_output, is_active,
-                        no_agent, pending_slot, timeout_seconds, metadata_json
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        job.job_id,
-                        job.name,
-                        job.schedule_expression,
-                        job.prompt,
-                        job.target_delivery,
-                        job.target_destination,
-                        job.workdir,
-                        job.monitor_script,
-                        job.last_monitor_hash,
-                        job.next_run_at,
-                        job.last_run_at,
-                        job.last_exit_code,
-                        job.last_output,
-                        1 if job.is_active else 0,
-                        1 if job.no_agent else 0,
-                        0,
-                        job.timeout_seconds,
-                        json.dumps(job.metadata),
-                    ),
-                )
-                conn.commit()
-            finally:
-                conn.close()
+            self._get_store().upsert_job(cron_job_to_dto(job), db_path=self.db_path)
 
         logger.info(
             f"[UnifiedCronEngine] Registered job '{job_id}' ({desc}) -> Next run at "
@@ -244,40 +212,17 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
 
     def unregister_job(self, job_id: str) -> bool:
         with self._lock:
-            conn = self._get_connection()
-            try:
-                cursor = conn.cursor()
-                cursor.execute("DELETE FROM cron_jobs WHERE job_id = ?", (job_id,))
-                deleted = cursor.rowcount > 0
-                conn.commit()
-                return deleted
-            finally:
-                conn.close()
+            return self._get_store().delete_job(job_id, db_path=self.db_path)
 
     def get_job(self, job_id: str) -> Optional[UnifiedCronJob]:
         with self._lock:
-            conn = self._get_connection()
-            try:
-                cursor = conn.cursor()
-                cursor.execute(f"SELECT {CRON_JOB_SELECT_COLS} FROM cron_jobs WHERE job_id = ?", (job_id,))
-                row = cursor.fetchone()
-                return self._row_to_job(row) if row else None
-            finally:
-                conn.close()
+            dto = self._get_store().get_job(job_id, db_path=self.db_path)
+            return dto_to_cron_job(dto) if dto is not None else None
 
     def list_jobs(self, active_only: bool = False) -> List[UnifiedCronJob]:
         with self._lock:
-            conn = self._get_connection()
-            try:
-                cursor = conn.cursor()
-                query = f"SELECT {CRON_JOB_SELECT_COLS} FROM cron_jobs"
-                if active_only:
-                    query += " WHERE is_active = 1"
-                query += " ORDER BY next_run_at ASC"
-                cursor.execute(query)
-                return [self._row_to_job(r) for r in cursor.fetchall()]
-            finally:
-                conn.close()
+            dtos = self._get_store().list_jobs(active_only=active_only, db_path=self.db_path)
+            return [dto_to_cron_job(d) for d in dtos]
 
     def register_execution_callback(self, cb: Callable[[UnifiedCronJob], None]) -> None:
         self._execution_callbacks.append(cb)
@@ -324,24 +269,14 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
 
     def close(self) -> None:
         self.stop()
-        if self.db_path != ":memory:" and os.path.exists(self.db_path):
-            try:
-                conn = sqlite3.connect(self.db_path, timeout=30.0)
-                conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-                conn.close()
-            except Exception as exc:
-                logger.debug("UnifiedCronEngine SQLite WAL checkpoint skipped: %s", exc)
+        try:
+            self._get_store().checkpoint_and_close(db_path=self.db_path)
+        except Exception as exc:
+            logger.debug("UnifiedCronEngine store checkpoint/close skipped: %s", exc)
 
     def get_nearest_due_time(self) -> Optional[float]:
         with self._lock:
-            conn = self._get_connection()
-            try:
-                cursor = conn.cursor()
-                cursor.execute("SELECT MIN(next_run_at) FROM cron_jobs WHERE is_active = 1 AND pending_slot = 0")
-                row = cursor.fetchone()
-                return float(row[0]) if row and row[0] is not None else None
-            finally:
-                conn.close()
+            return self._get_store().get_nearest_due_time(db_path=self.db_path)
 
     def _tick_loop(self) -> None:
         last_prune_time = time.time()
@@ -685,7 +620,7 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
         return row_to_cron_job(row)
 
     @classmethod
-    def get_instance(cls, db_path: str = DEFAULT_CRON_DB) -> "UnifiedCronEngine":
+    def get_instance(cls, db_path: Optional[Union[str, Path]] = DEFAULT_CRON_DB) -> "UnifiedCronEngine":
         return resolve_container_singleton(cls._singleton_key, lambda: cls(db_path=db_path))
 
     @classmethod
@@ -693,7 +628,7 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
         clear_container_singleton(cls._singleton_key)
 
 
-def get_unified_cron_engine(db_path: str = DEFAULT_CRON_DB) -> UnifiedCronEngine:
+def get_unified_cron_engine(db_path: Optional[Union[str, Path]] = DEFAULT_CRON_DB) -> UnifiedCronEngine:
     """Returns global singleton UnifiedCronEngine instance."""
     return UnifiedCronEngine.get_instance(db_path=db_path)
 

@@ -70,10 +70,10 @@ def truncate_and_spill_output(
                 True,
             )
         except Exception as e:
-            logger.debug(f"SpillStore fallback to local cache dir: {e}")
+            logger.debug(f"SpillStore fallback to local spill dir: {e}")
             from monika.core.paths import get_data_dir
 
-            spill_dir = get_data_dir() / "cache" / "spillover"
+            spill_dir = get_data_dir() / "spill"
     else:
         spill_dir = Path(cache_dir)
 

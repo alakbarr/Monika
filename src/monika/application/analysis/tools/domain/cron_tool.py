@@ -10,18 +10,20 @@ hourly orderbook scans, news watchers) via conversational or programmatic calls.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 import json
 import logging
-import os
+from pathlib import Path
 import time
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Union
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, Field
 
+from monika.application.bootstrap import resolve_port
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
+from monika.domain.ports.runtime_stores_port import CronJobDTO, CronStorePort
 
 logger = logging.getLogger("TradingAgent.Tools.Cron")
 
@@ -68,38 +70,49 @@ class CronJobRecord:
 
 
 class CronRegistry:
-    """Manages persistent recurring schedules on disk."""
+    """Manages persistent recurring schedules via canonical CronStorePort (`cron_jobs`)."""
 
-    def __init__(self, file_path: str = DEFAULT_CRON_FILE):
-        if file_path == _INITIAL_CRON_FILE:
-            if DEFAULT_CRON_FILE != _INITIAL_CRON_FILE:
-                file_path = DEFAULT_CRON_FILE
-            else:
-                from monika.core.paths import get_data_dir
+    def __init__(self, file_path: Optional[str] = None) -> None:
+        effective = file_path
+        if effective is None and DEFAULT_CRON_FILE != _INITIAL_CRON_FILE:
+            effective = DEFAULT_CRON_FILE
+        if effective is None or effective == _INITIAL_CRON_FILE:
+            from monika.core.paths import get_data_dir
 
-                file_path = str(get_data_dir() / "cron_schedules.json")
-        self.file_path = file_path
-        self._jobs: Dict[str, CronJobRecord] = {}
-        self._load()
+            self.db_path: Optional[str] = None
+            self.file_path = str((get_data_dir() / "monika.db").resolve())
+        else:
+            p = Path(effective)
+            if p.suffix.lower() == ".json":
+                p = p.with_suffix(".db")
+            self.db_path = str(p)
+            self.file_path = self.db_path
 
-    def _load(self) -> None:
-        if os.path.exists(self.file_path):
-            try:
-                with open(self.file_path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                    for item in data:
-                        job = CronJobRecord(**item)
-                        self._jobs[job.name] = job
-            except Exception as e:
-                logger.debug(f"[CronRegistry] Could not load schedules: {e}")
+    def _store(self) -> CronStorePort:
+        store = resolve_port("cron_store", CronStorePort)
+        store.ensure_store(self.db_path)
+        return store
 
-    def _save(self) -> None:
+    @staticmethod
+    def _dto_to_record(dto: CronJobDTO) -> CronJobRecord:
         try:
-            os.makedirs(os.path.dirname(os.path.abspath(self.file_path)), exist_ok=True)
-            with open(self.file_path, "w", encoding="utf-8") as f:
-                json.dump([asdict(j) for j in self._jobs.values()], f, indent=2)
-        except Exception as e:
-            logger.debug(f"[CronRegistry] Could not save schedules: {e}")
+            meta = json.loads(dto.metadata_json or "{}") if dto.metadata_json else {}
+        except json.JSONDecodeError:
+            meta = {}
+        if not isinstance(meta, dict):
+            meta = {}
+        return CronJobRecord(
+            name=dto.name or dto.job_id,
+            cron_expression=str(meta.get("original_cron_expression") or dto.schedule_expression),
+            instruction=dto.prompt,
+            description=str(meta.get("description") or ""),
+            enabled=bool(dto.is_active),
+            created_at=float(meta.get("created_at") or dto.next_run_at or 0.0),
+            last_run_at=dto.last_run_at,
+            timezone=str(meta.get("timezone") or meta.get("tzid") or "Asia/Jakarta"),
+            target_delivery=dto.target_destination or dto.target_delivery,
+            launch_mission=bool(meta.get("launch_mission", False)),
+        )
 
     def add_job(
         self,
@@ -113,42 +126,79 @@ class CronRegistry:
     ) -> CronJobRecord:
         if isinstance(name, CronJobRecord):
             job = name
-            self._jobs[job.name] = job
-            self._save()
-            return job
-        job = CronJobRecord(
-            name=str(name).strip(),
-            cron_expression=str(cron_expr).strip(),
-            instruction=str(instruction).strip(),
-            description=str(description).strip(),
-            enabled=True,
-            created_at=time.time(),
-            timezone=timezone,
-            target_delivery=target_delivery,
-            launch_mission=launch_mission,
+        else:
+            job = CronJobRecord(
+                name=str(name).strip(),
+                cron_expression=str(cron_expr).strip(),
+                instruction=str(instruction).strip(),
+                description=str(description).strip(),
+                enabled=True,
+                created_at=time.time(),
+                timezone=timezone,
+                target_delivery=target_delivery,
+                launch_mission=launch_mission,
+            )
+        store = self._store()
+        existing = store.get_job(job.name, db_path=self.db_path)
+        meta: Dict[str, Any] = {}
+        if existing and existing.metadata_json:
+            try:
+                parsed = json.loads(existing.metadata_json)
+                if isinstance(parsed, dict):
+                    meta.update(parsed)
+            except json.JSONDecodeError as exc:
+                logger.debug("[CronRegistry] Ignoring invalid existing metadata_json: %s", exc)
+        meta.update(
+            {
+                "description": job.description,
+                "created_at": job.created_at,
+                "timezone": job.timezone,
+                "original_cron_expression": job.cron_expression,
+                "launch_mission": job.launch_mission,
+            }
         )
-        self._jobs[job.name] = job
-        self._save()
+        dto = CronJobDTO(
+            job_id=job.name,
+            name=job.name,
+            schedule_expression=existing.schedule_expression if existing else job.cron_expression,
+            prompt=job.instruction,
+            target_delivery=existing.target_delivery if existing else (job.target_delivery or "telegram"),
+            target_destination=job.target_delivery,
+            next_run_at=existing.next_run_at if existing else job.created_at,
+            last_run_at=job.last_run_at,
+            is_active=job.enabled,
+            metadata_json=json.dumps(meta),
+        )
+        store.upsert_job(dto, db_path=self.db_path)
         return job
 
     def list_jobs(self) -> List[CronJobRecord]:
-        return sorted(list(self._jobs.values()), key=lambda x: x.name)
+        dtos = self._store().list_jobs(db_path=self.db_path)
+        records = [self._dto_to_record(d) for d in dtos]
+        records.sort(key=lambda x: x.name)
+        return records
 
     def remove_job(self, name: str) -> bool:
-        if name in self._jobs:
-            del self._jobs[name]
-            self._save()
-            return True
-        return False
+        return self._store().delete_job(name, db_path=self.db_path)
 
     def clear(self) -> int:
-        count = len(self._jobs)
-        self._jobs.clear()
-        self._save()
+        store = self._store()
+        dtos = store.list_jobs(db_path=self.db_path)
+        count = 0
+        for d in dtos:
+            if store.delete_job(d.job_id, db_path=self.db_path):
+                count += 1
         return count
 
 
-_cron_registry = CronRegistry()
+_cron_registry: Optional[CronRegistry] = None
+
+
+def _get_cron_registry() -> CronRegistry:
+    global _cron_registry
+    if _cron_registry is None:
+        _cron_registry = CronRegistry(file_path=None)
+    return _cron_registry
 
 
 MAX_CRON_JOBS = 20
@@ -270,7 +320,8 @@ async def handle_manage_cron(
             utc_cron_expr = _convert_cron_to_utc(params.cron_expression, tz_name)
         except (ZoneInfoNotFoundError, ValueError, KeyError) as tz_err:
             return {"success": False, "error": f"Invalid timezone '{tz_name}': {tz_err}"}
-        existing_names = {j.name for j in _cron_registry.list_jobs()}
+        reg = _get_cron_registry()
+        existing_names = {j.name for j in reg.list_jobs()}
         if params.name not in existing_names and len(existing_names) >= MAX_CRON_JOBS:
             return {"success": False, "error": f"Cron job limit reached ({MAX_CRON_JOBS} max scheduled jobs)."}
 
@@ -280,7 +331,7 @@ async def handle_manage_cron(
             or getattr(context, "channel", None)
             or "telegram"
         )
-        job = _cron_registry.add_job(
+        job = reg.add_job(
             name=params.name,
             cron_expr=params.cron_expression,
             instruction=params.instruction,
@@ -300,10 +351,16 @@ async def handle_manage_cron(
                 name=params.name,
                 target_delivery=effective_delivery,
                 target_destination=effective_delivery,
-                metadata={"launch_mission": bool(params.launch_mission), "timezone": tz_name},
+                metadata={
+                    "launch_mission": bool(params.launch_mission),
+                    "timezone": tz_name,
+                    "description": params.description or "",
+                    "original_cron_expression": params.cron_expression,
+                    "created_at": job.created_at,
+                },
             )
         except Exception as e:
-            _cron_registry.remove_job(job.name)
+            reg.remove_job(job.name)
             logger.error(f"[CronTool] UnifiedCronEngine register_job failed: {e}")
             return {"success": False, "error": f"Failed to register cron schedule: {e}"}
 
@@ -314,7 +371,7 @@ async def handle_manage_cron(
         }
 
     elif act == "list":
-        jobs = _cron_registry.list_jobs()
+        jobs = _get_cron_registry().list_jobs()
         return {
             "success": True,
             "total": len(jobs),
@@ -324,7 +381,7 @@ async def handle_manage_cron(
     elif act == "remove":
         if not params.name:
             return {"success": False, "error": "Name is required to remove a cron job."}
-        ok = _cron_registry.remove_job(params.name)
+        ok = _get_cron_registry().remove_job(params.name)
         engine_ok = False
         try:
             from monika.application.scheduler.unified_cron_engine import get_unified_cron_engine
@@ -338,7 +395,7 @@ async def handle_manage_cron(
         return {"success": True, "message": f"Removed cron job '{params.name}'."}
 
     elif act == "clear":
-        cleared = _cron_registry.clear()
+        cleared = _get_cron_registry().clear()
         try:
             from monika.application.scheduler.unified_cron_engine import get_unified_cron_engine
 

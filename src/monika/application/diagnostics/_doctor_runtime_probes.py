@@ -6,10 +6,8 @@
 
 from __future__ import annotations
 
-from contextlib import closing
 import logging
 from pathlib import Path
-import sqlite3
 from typing import Any, Dict, Optional
 
 from monika.core.config.model_role_compatibility import validate_model_role_compatibility
@@ -129,22 +127,27 @@ def _probe_plugin_and_mcp_health(doctor: Any, settings: Dict[str, Any]) -> None:
 
 
 def _probe_mission_and_cron_health(doctor: Any) -> None:
-    data_dir = get_data_dir()
-    missions_db = data_dir / "missions" / "missions.db"
-    cron_db = data_dir / "universal_cron.db"
-    if not missions_db.exists() and not cron_db.exists():
-        doctor._record("Autonomy", "Missions-Cron", "INFO", "No local mission/cron stores initialized yet.")
-        return
-    running_cnt = 0
-    if missions_db.exists():
-        try:
-            with closing(sqlite3.connect(str(missions_db), timeout=1.0)) as conn:
-                row = conn.execute("SELECT COUNT(*) FROM missions WHERE status = 'running'").fetchone()
-                running_cnt = int(row[0]) if row else 0
-        except sqlite3.Error as exc:
-            doctor._record("Autonomy", "Missions-Cron", "WARN", f"Missions store probe error: {exc}")
+    try:
+        from monika.application.bootstrap import resolve_port
+        from monika.domain.ports.diagnostics_runtime_port import DiagnosticsRuntimePort
+
+        diag = resolve_port("diagnostics_runtime_port", DiagnosticsRuntimePort).probe_mission_and_cron_health(
+            data_dir=get_data_dir()
+        )
+        if diag.error:
+            doctor._record("Autonomy", "Missions-Cron", "WARN", f"Missions store probe error: {diag.error}")
             return
-    doctor._record("Autonomy", "Missions-Cron", "OK", f"Missions/Cron stores healthy (active running={running_cnt}).")
+        if not diag.initialized:
+            doctor._record("Autonomy", "Missions-Cron", "INFO", "No local mission/cron stores initialized yet.")
+            return
+        doctor._record(
+            "Autonomy",
+            "Missions-Cron",
+            "OK",
+            f"Missions/Cron stores healthy (active running={diag.running_missions}, cron={diag.active_cron_jobs}).",
+        )
+    except Exception as exc:
+        doctor._record("Autonomy", "Missions-Cron", "WARN", f"Missions store probe error: {exc}")
 
 
 def _resolve_ea_heartbeat_path(settings: Dict[str, Any]) -> Optional[Path]:

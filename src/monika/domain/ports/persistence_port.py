@@ -194,8 +194,8 @@ class PersistencePort(Protocol):
         """LLM spend and budget pause tracking port."""
         ...
 
-    def open_webhook_nonce_store(self, db_path: Path) -> WebhookNonceStorePort:
-        """Open a durable webhook replay nonce store bound to `db_path`."""
+    def open_webhook_nonce_store(self, db_path: Optional[Path] = None) -> WebhookNonceStorePort:
+        """Open a durable webhook replay nonce store bound to canonical DB or `db_path`."""
         ...
 
 

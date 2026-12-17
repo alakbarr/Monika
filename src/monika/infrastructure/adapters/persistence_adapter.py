@@ -225,7 +225,7 @@ class SqlAlchemyPersistenceAdapter(PersistencePort):
     def costs(self) -> CostTrackingPort:
         return self._costs
 
-    def open_webhook_nonce_store(self, db_path: Path) -> WebhookNonceStorePort:
+    def open_webhook_nonce_store(self, db_path: Optional[Path] = None) -> WebhookNonceStorePort:
         return SqliteWebhookNonceStore(db_path)
 
 

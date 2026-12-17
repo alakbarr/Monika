@@ -65,10 +65,7 @@ class StateRewindManager:
         expected_active_ids: Optional[List[int]] = None,
         warm_history: Optional[List[Dict[str, Any]]] = None,
     ) -> RewindOutcome:
-        """
-        Rewind conversation state to just before the target user turn with concurrency checks.
-        """
-        conn: Any = self.db.get_connection()
+        """Rewind conversation state to just before the target user turn via SessionWalStorePort."""
         messages: List[Dict[str, Any]] = [dict(m) for m in self.db.get_messages(session_id)]
 
         # 1. Concurrency Verification
@@ -80,7 +77,6 @@ class StateRewindManager:
                 )
 
         user_turn_indices = [i for i, m in enumerate(messages) if m.get("role") == "user"]
-
         if not user_turn_indices:
             raise RewindTargetUnavailableError("No user turns found in session history to rewind.")
 
@@ -91,19 +87,10 @@ class StateRewindManager:
 
         msg_split_idx = user_turn_indices[target_idx]
         target_message = messages[msg_split_idx]
-        target_turn_ordinal = target_message.get("turn_ordinal", 0)
+        target_turn_ordinal = int(target_message.get("turn_ordinal", 0) or 0)
 
-        # 2. Check for financial side-effects
-        cursor = conn.execute(
-            """
-            SELECT COUNT(*) as count FROM tool_records
-            WHERE session_id = ? AND turn_ordinal >= ? AND has_side_effects = 1;
-        """,
-            (session_id, target_turn_ordinal),
-        )
-        row = cursor.fetchone()
-        count_val = (row[0] if isinstance(row, (tuple, list)) else row["count"]) if row else 0
-        has_financial_side_effects = bool(count_val > 0)
+        # 2. Check for financial side-effects via SessionWalStorePort (zero raw SQL)
+        has_financial_side_effects = bool(self.db.has_financial_side_effects(session_id, target_turn_ordinal))
 
         # 3. Composite Carrier Splitting: check if target message carries summary handoff
         content = target_message.get("content", "")
@@ -113,47 +100,23 @@ class StateRewindManager:
         active_prefix = messages[:msg_split_idx]
         undone_count = len(messages) - msg_split_idx
 
-        with conn:
-            if has_financial_side_effects:
-                # Retain with persistent carrier marker
-                conn.execute(
-                    """
-                    UPDATE session_messages
-                    SET carrier_marker = ?
-                    WHERE session_id = ? AND turn_ordinal >= ?;
-                """,
-                    (CARRIER_SIDE_EFFECT_PERSISTED, session_id, target_turn_ordinal),
-                )
-                logger.warning(
-                    f"[StateRewind] Session '{session_id}' turn {target_turn_ordinal} rewound with persistent carrier."
-                )
-                status_msg = (
-                    f"Turn #{target_turn_ordinal} successfully rewound. "
-                    "Note: Financial transactions executed during this turn remain permanently recorded."
-                )
-            else:
-                # Safe to prune conversation rows
-                conn.execute(
-                    """
-                    DELETE FROM session_messages
-                    WHERE session_id = ? AND row_id >= ?;
-                """,
-                    (session_id, target_message["row_id"]),
-                )
-
-                # If the target message had an embedded summary scaffold, re-insert it as a pure summary
-                if carrier_summary:
-                    conn.execute(
-                        """
-                        INSERT INTO session_messages (session_id, role, content, turn_ordinal, created_at)
-                        VALUES (?, 'system', ?, ?, CURRENT_TIMESTAMP);
-                    """,
-                        (session_id, carrier_summary, target_turn_ordinal),
-                    )
-                    active_prefix.append({"role": "system", "content": carrier_summary})
-                    logger.info(f"[StateRewind] Preserved composite compaction summary during rewind for {session_id}")
-
-                status_msg = f"Turn #{target_turn_ordinal} ({undone_count} messages) successfully undone."
+        if has_financial_side_effects:
+            self.db.mark_messages_carrier(session_id, target_turn_ordinal, CARRIER_SIDE_EFFECT_PERSISTED)
+            logger.warning(
+                f"[StateRewind] Session '{session_id}' turn {target_turn_ordinal} rewound with persistent carrier."
+            )
+            status_msg = (
+                f"Turn #{target_turn_ordinal} successfully rewound. "
+                "Note: Financial transactions executed during this turn remain permanently recorded."
+            )
+        else:
+            target_row_id = int(target_message["row_id"])
+            self.db.delete_messages_from_row(session_id, target_row_id)
+            if carrier_summary:
+                self.db.insert_system_message(session_id, carrier_summary, target_turn_ordinal)
+                active_prefix.append({"role": "system", "content": carrier_summary})
+                logger.info(f"[StateRewind] Preserved composite compaction summary during rewind for {session_id}")
+            status_msg = f"Turn #{target_turn_ordinal} ({undone_count} messages) successfully undone."
 
         return RewindOutcome(
             active_prefix=active_prefix,

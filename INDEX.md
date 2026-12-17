@@ -230,6 +230,11 @@
   - `resolve_container_singleton(key: str, factory: Callable[[], T]) -> T`: Resolve or lazily initialize a container-managed singleton instance.
   - `clear_container_singleton(key: str) -> None`: Clear a container-managed singleton instance (primarily for test isolation).
 
+#### `endpoints.py` - *Canonical internal endpoint resolution for Monika CLI, TUI, and desktop helpers.*
+- **Path**: [`src/monika/core/endpoints.py`](src/monika/core/endpoints.py)
+- **Top-Level Functions**:
+  - `resolve_dashboard_api_url() -> str`: Resolve dashboard HTTP base URL from env vars with DASHBOARD_PORT fallback.
+
 #### `exceptions.py` - *Core exception taxonomy for Monika quantitative trading platform.*
 - **Path**: [`src/monika/core/exceptions.py`](src/monika/core/exceptions.py)
 - **Classes**:
@@ -4496,6 +4501,10 @@
   - `class SessionWalStorePort(Protocol)`: Typed structural contract for local WAL session history stores consumed by StateRewindManager.
     - `get_connection() -> object` - *Return the underlying transactional connection handle.*
     - `get_messages(session_id: str) -> Sequence[Mapping[str, object]]` - *Return ordered historical conversation messages for `session_id`.*
+    - `has_financial_side_effects(session_id: str, min_turn_ordinal: int) -> bool` - *Return True if any recorded tool execution at or after `min_turn_ordinal` had financial side effects.*
+    - `mark_messages_carrier(session_id: str, min_turn_ordinal: int, carrier_marker: str) -> int` - *Attach persistent carrier markers to messages at or after `min_turn_ordinal`.*
+    - `delete_messages_from_row(session_id: str, min_row_id: int) -> int` - *Delete messages at or above `min_row_id` for `session_id` and return deleted count.*
+    - `insert_system_message(session_id: str, content: str, turn_ordinal: int, ...) -> int` - *Insert a preserved synthetic system message and return its assigned row ID.*
   - `class AgentRuntimeStorePort(Protocol)`: Typed persistence port for agent runtime loops, monitors, harness state, and startup checks.
     - `open_tx() -> AsyncContextManager[object]` - *Open a managed async transaction context.*
     - `open_direct_tx() -> AsyncContextManager[object]` - *Open a direct async transaction context from the configured transaction factory.*
@@ -4857,6 +4866,9 @@
   - `class AuthCliDiagnosticsSnapshot`: Aggregated local CLI and OAuth subscription credential readiness.
   - `class DatabaseDiagnosticsResult`: Result of live database connectivity, lock, and migration revision probe.
   - `class PriceIntegrityDiagnosticsResult`: Result of checking canonical OHLCV bar grid uniqueness and schema.
+  - `class WalIntegrityItemDTO`: Result of probing one local or canonical WAL store.
+  - `class MissionCronHealthDTO`: Summary health of autonomous mission and cron schedules.
+  - `class OfflineSqliteCheckDTO`: Result of offline SQLite integrity check.
   - `class DiagnosticsRuntimePort(Protocol)`: Strictly typed runtime port for system diagnostics and plugin infrastructure hooks.
     - `probe_broker_terminal_sdk() -> TerminalSdkProbeResult` - *Check whether native broker terminal SDK or RPC bridge is available.*
     - `inspect_cli_auth_providers() -> AuthCliDiagnosticsSnapshot` - *Inspect Antigravity CLI, OpenCode, and Codex OAuth/CLI credential availability.*
@@ -4866,6 +4878,9 @@
     - `async count_delivery_dead_letters() -> int` - *Return count of permanently failed notification delivery records.*
     - `async call_mcp_tool(server: str, tool: str, arguments: Mapping[str, object]) -> dict[str, object]` - *Invoke an external MCP server tool with timeout boundary.*
     - `register_llm_provider_plugin(plugin_id: str, plugin: object) -> None` - *Register an LLM provider plugin instance in the infrastructure provider registry.*
+    - `probe_mission_and_cron_health(data_dir: Optional[Path]) -> MissionCronHealthDTO` - *Inspect active missions and scheduled cron jobs from canonical/local storage.*
+    - `probe_wal_stores_health() -> list[WalIntegrityItemDTO]` - *Inspect runtime WAL stores integrity and report per-store diagnostics.*
+    - `probe_offline_sqlite_file(file_path: Path) -> OfflineSqliteCheckDTO` - *Verify integrity of an offline SQLite database file.*
 
 #### `execution.py` - *Domain Broker & Execution Port.*
 - **Path**: [`src/monika/domain/ports/execution.py`](src/monika/domain/ports/execution.py)
@@ -5385,7 +5400,7 @@
     - `maintenance() -> DatabaseMaintenancePort` - *Database lifecycle, health probe, backup, cleanup, and memory compaction port.*
     - `events() -> EventStorePort` - *Append-only trading event store port.*
     - `costs() -> CostTrackingPort` - *LLM spend and budget pause tracking port.*
-    - `open_webhook_nonce_store(db_path: Path) -> WebhookNonceStorePort` - *Open a durable webhook replay nonce store bound to `db_path`.*
+    - `open_webhook_nonce_store(db_path: Optional[Path]) -> WebhookNonceStorePort` - *Open a durable webhook replay nonce store bound to canonical DB or `db_path`.*
 
 #### `protocol_store_port.py` - *Typed Domain Persistence Port for `application/protocol/` (SSVP, EnhancedCDS,*
 - **Path**: [`src/monika/domain/ports/protocol_store_port.py`](src/monika/domain/ports/protocol_store_port.py)
@@ -7038,7 +7053,7 @@
   - `class RewindOutcome`
   - `class StateRewindManager`: Manages transactional turn rollback with concurrency fences and financial protection.
     - `__init__(db: SessionWalStorePort)`
-    - `rewind_session(session_id: str, user_ordinal: int, expected_active_ids: Optional[List[int]], ...) -> RewindOutcome` - *Rewind conversation state to just before the target user turn with concurrency checks.*
+    - `rewind_session(session_id: str, user_ordinal: int, expected_active_ids: Optional[List[int]], ...) -> RewindOutcome` - *Rewind conversation state to just before the target user turn via SessionWalStorePort.*
 
 #### `task_registry.py` - *File: src/monika/application/agent/task_registry.py*
 - **Path**: [`src/monika/application/agent/task_registry.py`](src/monika/application/agent/task_registry.py)
@@ -7638,26 +7653,20 @@
 #### `shared_task_board.py` - *Multi-Agent Shared Task Board with CAS Concurrency & Dependency DAG.*
 - **Path**: [`src/monika/application/agent/harness/shared_task_board.py`](src/monika/application/agent/harness/shared_task_board.py)
 - **Classes**:
-  - `class BoardError(Exception)`: Base error for shared task board operations.
-  - `class CASConflictError(BoardError)`: Raised when an update fails due to an unexpected revision number.
-  - `class CycleDependencyError(BoardError)`: Raised when adding a dependency introduces a circular graph cycle.
-  - `class WriteScopeConflictError(BoardError)`: Raised when claiming a task whose write paths overlap with another active leased task.
-  - `class TaskNotFoundError(BoardError)`: Raised when the specified task_id does not exist.
-  - `class TaskDependencyUnsatisfiedError(BoardError)`: Raised when claiming a task whose prerequisite dependencies are not yet completed.
   - `class TaskRecord`
     - `to_dict() -> Dict[str, Any]`
-  - `class SharedTaskBoard`: Append-only SQLite WAL-backed task board with CAS locking and DAG dependency validation.
-    - `__init__(db_path: Optional[str | Path], session_id: str, team_id: str)`
-    - `create_task(task_id: str, title: str, description: str, ...) -> TaskRecord` - *Create a new task in the board, verifying DAG cycle-free invariants.*
-    - `update_dependencies(task_id: str, dependencies: List[str]) -> TaskRecord` - *Update dependencies of a task, verifying cycle-free invariants.*
-    - `claim_task(task_id: str, agent_id: str, expected_revision: int, ...) -> TaskRecord` - *Claim a task atomically using Compare-And-Swap (CAS) revision matching.*
-    - `update_task_status(task_id: str, agent_id: str, new_status: str, ...) -> TaskRecord` - *Update task status (e.g. 'completed', 'failed', 'blocked') with CAS revision validation.*
+  - `class SharedTaskBoard`: DAG-validated task board delegating CAS persistence to `TaskBoardStorePort`.
+    - `__init__(db_path: Optional[str | Path], session_id: str, team_id: str, ...) -> None`
+    - `create_task(task_id: str, title: str, description: str, ...) -> TaskRecord`
+    - `update_dependencies(task_id: str, dependencies: List[str]) -> TaskRecord`
+    - `claim_task(task_id: str, agent_id: str, expected_revision: int, ...) -> TaskRecord`
+    - `update_task_status(task_id: str, agent_id: str, new_status: str, ...) -> TaskRecord`
     - `get_task(task_id: str) -> Optional[TaskRecord]`
     - `list_tasks(status: Optional[str], owner_agent_id: Optional[str]) -> List[TaskRecord]`
-    - `async aclaim_task(task_id: str, agent_id: str, expected_revision: int, ...) -> TaskRecord` - *Asynchronously claim a task without blocking the event loop.*
-    - `async aupdate_task_status(task_id: str, agent_id: str, new_status: str, ...) -> TaskRecord` - *Asynchronously update task status without blocking the event loop.*
-    - `async aget_task(task_id: str) -> Optional[TaskRecord]` - *Asynchronously fetch a task record.*
-    - `async alist_tasks(status: Optional[str], owner_agent_id: Optional[str]) -> List[TaskRecord]` - *Asynchronously list task records.*
+    - `async aclaim_task(task_id: str, agent_id: str, expected_revision: int, ...) -> TaskRecord`
+    - `async aupdate_task_status(task_id: str, agent_id: str, new_status: str, ...) -> TaskRecord`
+    - `async aget_task(task_id: str) -> Optional[TaskRecord]`
+    - `async alist_tasks(status: Optional[str], owner_agent_id: Optional[str]) -> List[TaskRecord]`
     - `close() -> None`
 - **Top-Level Functions**:
   - `get_shared_task_board(db_path: Optional[str | Path], session_id: str, team_id: str) -> SharedTaskBoard`: Get or initialize SharedTaskBoard (scoped when session_id/team_id are non-default).
@@ -7937,22 +7946,32 @@
 #### `turn_journal.py` - *Event-Sourced Turn Journal & Anti-Orphan Crash Recovery.*
 - **Path**: [`src/monika/application/agent/harness/turn_journal.py`](src/monika/application/agent/harness/turn_journal.py)
 - **Classes**:
-  - `class TurnJournal`: Append-only SQLite WAL event journal for agent turns and tool dispatches.
-    - `__init__(db_path: Optional[str | Path])`
-    - `record_event(turn_id: str, session_id: str, event_type: str, ...) -> int` - *Append an event to the journal with monotonic sequence number.*
+  - `class TurnJournal`: Append-only event journal for agent turns and tool dispatches backed by TurnJournalStorePort.
+    - `__init__(db_path: Optional[str | Path], store: Optional[TurnJournalStorePort]) -> None`
+    - `record_event(turn_id: str, session_id: str, event_type: str, ...) -> int`
     - `record_turn_started(turn_id: str, session_id: str, iteration: int, ...) -> int`
     - `record_tool_dispatched(turn_id: str, session_id: str, call_id: str, ...) -> int`
     - `record_tool_completed(turn_id: str, session_id: str, call_id: str, ...) -> int`
     - `record_turn_completed(turn_id: str, session_id: str, iteration: int, ...) -> int`
     - `record_turn_interrupted(turn_id: str, session_id: str, reason: str) -> int`
-    - `is_broker_reconciliation_required(session_id: str) -> bool` - *Check if an active reconciliation lock is present for the given session.*
-    - `mark_broker_reconciliation_required(session_id: str, reason: str) -> None` - *Persist an active fail-closed broker reconciliation lock for `session_id`.*
-    - `clear_broker_reconciliation(session_id: str, reconciliation_evidence: str) -> None` - *Clear active reconciliation lock upon verified state reconciliation.*
-    - `recover_pending_journals(session_id: Optional[str]) -> Dict[str, Any]` - *Scan journal for uncompleted turns and orphaned tool calls.*
-    - `close() -> None` - *Close any cached database connection cleanly.*
+    - `is_broker_reconciliation_required(session_id: str) -> bool`
+    - `mark_broker_reconciliation_required(session_id: str, reason: str) -> None`
+    - `clear_broker_reconciliation(session_id: str, reconciliation_evidence: str) -> None`
+    - `get_turn_entries(turn_id: str, session_id: Optional[str]) -> List[Dict[str, Any]]` - *Return ordered recorded events for `turn_id`.*
+    - `recover_pending_journals(session_id: Optional[str]) -> Dict[str, Any]` - *Scan journal for uncompleted turns and enforce fail-closed broker reconciliation locks.*
+    - `async arecord_event(turn_id: str, session_id: str, event_type: str, ...) -> int`
+    - `async arecord_turn_started(turn_id: str, session_id: str, iteration: int, ...) -> int`
+    - `async arecord_tool_dispatched(turn_id: str, session_id: str, call_id: str, ...) -> int`
+    - `async arecord_tool_completed(turn_id: str, session_id: str, call_id: str, ...) -> int`
+    - `async arecord_turn_completed(turn_id: str, session_id: str, iteration: int, ...) -> int`
+    - `async ais_broker_reconciliation_required(session_id: str) -> bool`
+    - `async amark_broker_reconciliation_required(session_id: str, reason: str) -> None`
+    - `async aclear_broker_reconciliation(session_id: str, reconciliation_evidence: str) -> None`
+    - `async arecover_pending_journals(session_id: Optional[str]) -> Dict[str, Any]`
+    - `close() -> None`
 - **Top-Level Functions**:
-  - `get_turn_journal(db_path: Optional[str | Path]) -> TurnJournal`: Get or initialize process singleton TurnJournal.
-  - `close_turn_journal() -> None`: Close and clear the process singleton TurnJournal.
+  - `get_turn_journal(db_path: Optional[str | Path]) -> TurnJournal`
+  - `close_turn_journal() -> None`
 
 #### `turn_liveness.py` - *Turn Liveness Sentinel & Activity Deadlock Watchdog.*
 - **Path**: [`src/monika/application/agent/harness/turn_liveness.py`](src/monika/application/agent/harness/turn_liveness.py)
@@ -10658,8 +10677,8 @@
 - **Classes**:
   - `class CronActionInput(BaseModel)`: Schema for scheduling dynamic recurring cron jobs.
   - `class CronJobRecord`
-  - `class CronRegistry`: Manages persistent recurring schedules on disk.
-    - `__init__(file_path: str)`
+  - `class CronRegistry`: Manages persistent recurring schedules via canonical CronStorePort (`cron_jobs`).
+    - `__init__(file_path: Optional[str]) -> None`
     - `add_job(name: Union[str, CronJobRecord], cron_expr: str, instruction: str, ...) -> CronJobRecord`
     - `list_jobs() -> List[CronJobRecord]`
     - `remove_job(name: str) -> bool`
@@ -10945,7 +10964,7 @@
 - **Path**: [`src/monika/application/analysis/tools/domain/todo_tool.py`](src/monika/application/analysis/tools/domain/todo_tool.py)
 - **Classes**:
   - `class TodoActionInput(BaseModel)`: Schema for managing task checklist items.
-  - `class TodoTracker`: Manages persistent checklist items on disk.
+  - `class TodoTracker`: Manages persistent checklist items synchronized through `TodoListState`.
     - `__init__(file_path: Optional[str])`
     - `add(title: str, priority: str) -> TodoItem`
     - `list_items(status: Optional[str]) -> List[TodoItem]`
@@ -12950,7 +12969,7 @@
 - **Top-Level Functions**:
   - `async check_database_migrations(doctor: Any) -> None`: Verify database connectivity, active DBA transaction locks, and schema migrations.
   - `async check_startup_checker_suite(doctor: Any, settings: dict) -> None`: Execute unified 11-step StartupChecker from agent/startup_checks.py.
-  - `check_wal_integrity_and_repair(doctor: Any) -> None`: Verify SQLite WAL database files integrity and clear stale locks.
+  - `check_wal_integrity_and_repair(doctor: Any) -> None`: Verify runtime WAL stores integrity via DiagnosticsRuntimePort.
   - `check_database_url_and_offline_integrity(doctor: Any, settings: Optional[dict]) -> None`: Validate DATABASE_URL formatting and perform offline file/integrity checks.
   - `async check_price_data_integrity(doctor: Any) -> None`: Verify that price_ohlcv has 0 duplicate bars and canonical timestamps.
   - `async check_delivery_dead_letters(doctor: Any) -> None`: Non-blocking diagnostic check for notification delivery dead-letter queue.
@@ -14316,7 +14335,7 @@
 - **Top-Level Functions**:
   - `run_coro_sync(coro: Coroutine[Any, Any, _T], target_loop: Optional[asyncio.AbstractEventLoop]) -> _T`: Execute coroutine on `target_loop` or current event loop synchronously.
 
-#### `cron_storage.py` - *Persistent SQLite storage schema, schedule parsing, and job record models for UnifiedCronEngine.*
+#### `cron_storage.py` - *Persistent storage schema models, schedule parsing, and DTO mapping for UnifiedCronEngine.*
 - **Path**: [`src/monika/application/scheduler/cron_storage.py`](src/monika/application/scheduler/cron_storage.py)
 - **Classes**:
   - `class DeliveryStatus`
@@ -14325,11 +14344,11 @@
     - `description() -> str`
   - `class UnifiedCronJob`: Unified schema for scheduled background recurring tasks and one-shots.
 - **Top-Level Functions**:
-  - `compute_next_cron_timestamp(cron_expr: str, from_ts: Optional[float], tzid: str) -> float`: Computes next execution epoch timestamp for a 5-part cron expression in `tzid`.
+  - `compute_next_cron_timestamp(cron_expr: str, from_ts: Optional[float], tzid: str) -> float`: Compute next execution epoch timestamp for a 5-part cron expression in `tzid`.
   - `parse_cron_schedule_expression(expr: str, from_timestamp: Optional[float], tzid: str, ...) -> Tuple[float, str]`: Parse relative duration, natural language, preset, or 5-part cron expression.
-  - `get_cron_connection(db_path: str) -> sqlite3.Connection`: Return SQLite connection configured with WAL and 30s busy timeout.
-  - `init_cron_db(db_path: str) -> None`: Initialize cron_jobs and outbox_deliveries tables with backward-compatible column migration.
-  - `row_to_cron_job(row: Any) -> UnifiedCronJob`: Convert a SQLite Row, dict, or tuple into a UnifiedCronJob instance.
+  - `cron_job_to_dto(job: UnifiedCronJob) -> CronJobDTO`: Convert domain `UnifiedCronJob` into persistence `CronJobDTO`.
+  - `dto_to_cron_job(dto: CronJobDTO) -> UnifiedCronJob`: Convert persistence `CronJobDTO` into `UnifiedCronJob`.
+  - `row_to_cron_job(row: Any) -> UnifiedCronJob`: Convert a `CronJobDTO`, mapping, or tuple into a `UnifiedCronJob` instance.
 
 #### `cycle_scheduler.py`
 - **Path**: [`src/monika/application/scheduler/cycle_scheduler.py`](src/monika/application/scheduler/cycle_scheduler.py)
@@ -14666,7 +14685,7 @@
 - **Path**: [`src/monika/application/scheduler/unified_cron_engine.py`](src/monika/application/scheduler/unified_cron_engine.py)
 - **Classes**:
   - `class UnifiedCronEngine`: Centralized Cron Engine coordinating scheduling, execution, watchdog, and outbox dispatch.
-    - `__init__(db_path: str, tick_interval_seconds: float, loop: Optional[asyncio.AbstractEventLoop], ...)`
+    - `__init__(db_path: Optional[Union[str, Path]], tick_interval_seconds: float, loop: Optional[asyncio.AbstractEventLoop], ...)`
     - `parse_schedule_expression(expr: str, from_timestamp: Optional[float], tzid: str, ...) -> Tuple[float, str]` - *Parse schedule expression into (next_run_epoch, resolved_description).*
     - `register_job(job_id: str, schedule_expression: str, prompt: str, ...) -> UnifiedCronJob` - *Registers a new background job with safety checks and at-most-once semantics.*
     - `unregister_job(job_id: str) -> bool`
@@ -14686,10 +14705,10 @@
     - `mark_outbox_sent(delivery_id: str) -> None`
     - `mark_outbox_failed(delivery_id: str, error_message: str) -> None`
     - `check_hung_jobs(max_runtime_sec: float) -> List[str]`
-    - `get_instance(db_path: str) -> 'UnifiedCronEngine'`
+    - `get_instance(db_path: Optional[Union[str, Path]]) -> 'UnifiedCronEngine'`
     - `reset() -> None`
 - **Top-Level Functions**:
-  - `get_unified_cron_engine(db_path: str) -> UnifiedCronEngine`: Returns global singleton UnifiedCronEngine instance.
+  - `get_unified_cron_engine(db_path: Optional[Union[str, Path]]) -> UnifiedCronEngine`: Returns global singleton UnifiedCronEngine instance.
 
 #### `user_strategy_sandbox.py` - *Confined subprocess executor for user-authored Python Lab strategies (Fase 5).*
 - **Path**: [`src/monika/application/scheduler/user_strategy_sandbox.py`](src/monika/application/scheduler/user_strategy_sandbox.py)
@@ -15853,6 +15872,9 @@
     - `async count_delivery_dead_letters() -> int`
     - `async call_mcp_tool(server: str, tool: str, arguments: Mapping[str, object]) -> dict[str, object]`
     - `register_llm_provider_plugin(plugin_id: str, plugin: object) -> None`
+    - `probe_mission_and_cron_health(data_dir: Optional[Path]) -> MissionCronHealthDTO`
+    - `probe_offline_sqlite_file(file_path: Path) -> OfflineSqliteCheckDTO`
+    - `probe_wal_stores_health() -> list[WalIntegrityItemDTO]`
 
 #### `graph_runtime_adapter.py` - *Concrete Infrastructure Adapter for GraphRuntimePort (PR R3.5 Slice D2).*
 - **Path**: [`src/monika/infrastructure/adapters/graph_runtime_adapter.py`](src/monika/infrastructure/adapters/graph_runtime_adapter.py)
@@ -15963,7 +15985,7 @@
     - `maintenance() -> DatabaseMaintenancePort`
     - `events() -> EventStorePort`
     - `costs() -> CostTrackingPort`
-    - `open_webhook_nonce_store(db_path: Path) -> WebhookNonceStorePort`
+    - `open_webhook_nonce_store(db_path: Optional[Path]) -> WebhookNonceStorePort`
 
 #### `runtime_introspection_adapter.py` - *Concrete Infrastructure Adapter for RuntimeIntrospectionPort.*
 - **Path**: [`src/monika/infrastructure/adapters/runtime_introspection_adapter.py`](src/monika/infrastructure/adapters/runtime_introspection_adapter.py)
@@ -17636,29 +17658,29 @@
 #### `fts5_cjk.py` - *FTS5 Full-Text Search with CJK/Multilingual Bigram Tokenizer and Fail-Open Fallback.*
 - **Path**: [`src/monika/infrastructure/database/fts5_cjk.py`](src/monika/infrastructure/database/fts5_cjk.py)
 - **Classes**:
-  - `class Fts5SessionSearch`: Manages FTS5 virtual table for session messages and search queries.
-    - `__init__(conn: sqlite3.Connection)`
-    - `index_message(row_id: int, session_id: str, role: str, ...) -> None` - *Index a message into FTS5 table without duplicates and with 8192 char boundary guard.*
-    - `reindex_all_messages() -> int` - *Reindex all active messages from session_messages into session_messages_fts with 8192 limit.*
-    - `search(query: str, session_id: Optional[str], limit: int) -> List[Dict[str, Any]]` - *Execute full-text search query.*
+  - `class Fts5SessionSearch`: Manages FTS5 virtual table for session messages with SQL LIKE fail-open fallback.
+    - `__init__(conn: Any) -> None`
+    - `index_message(row_id: int, session_id: str, role: str, ...) -> None`
+    - `reindex_all_messages() -> int`
+    - `search(query: str, session_id: Optional[str], limit: int) -> List[Dict[str, Any]]`
 - **Top-Level Functions**:
   - `sanitize_fts5_term(term: str) -> str`: Strip special FTS5 query characters to prevent syntax errors.
-  - `tokenize_cjk_bigram(text: str) -> str`: Transforms text by extracting 2-character bi-grams from CJK sequences
+  - `tokenize_cjk_bigram(text: str) -> str`: Extract 2-char CJK bigrams while preserving whitespace-delimited Latin/alphanumeric tokens.
 
 #### `models.py` - *Model Database untuk AI Trading Agent.*
 - **Path**: [`src/monika/infrastructure/database/models.py`](src/monika/infrastructure/database/models.py)
 
-#### `repair_ledger.py` - *Bounded Crash Repair Ledger & Session Integrity Engine.*
+#### `repair_ledger.py` - *Bounded Crash Repair Ledger & Session Integrity Engine backed by ORM `repair_ledger`.*
 - **Path**: [`src/monika/infrastructure/database/repair_ledger.py`](src/monika/infrastructure/database/repair_ledger.py)
 - **Classes**:
   - `class RepairLedger`: Manages crash repair diagnostics, automatic state recovery, and persistence audits.
-    - `__init__(db: SessionDbWal)`
-    - `record_repair(session_id: Optional[str], issue_type: str, action_taken: str, ...) -> int` - *Records an audit trail entry in the repair ledger.*
+    - `__init__(db: SessionDbWal) -> None`
+    - `record_repair(session_id: Optional[str], issue_type: str, action_taken: str, ...) -> int`
     - `cleanup_stale_lockfiles(max_age_seconds: float) -> int` - *Inspect static database lockfile without unlinking it.*
-    - `detect_and_repair_orphaned_tool_calls(session_id: Optional[str]) -> int` - *Repairs unclosed assistant tool calls missing corresponding tool output messages.*
-    - `repair_scratchpad_artifacts(session_id: Optional[str]) -> int` - *Detects and repairs corrupted scratchpad payload artifacts or unclosed code fences*
-    - `run_all_repairs() -> Dict[str, Any]` - *Executes full repair diagnostics suite and returns summary.*
-    - `get_repair_history(limit: int) -> List[Dict[str, Any]]` - *Returns recent repair ledger entries.*
+    - `detect_and_repair_orphaned_tool_calls(session_id: Optional[str]) -> int` - *Repair unclosed assistant tool calls missing corresponding tool output messages.*
+    - `repair_scratchpad_artifacts(session_id: Optional[str]) -> int` - *Detect and repair unclosed markdown code fences in persisted messages.*
+    - `run_all_repairs() -> Dict[str, Any]`
+    - `get_repair_history(limit: int) -> List[Dict[str, Any]]`
 
 #### `safe_ops.py` - *Safe database operation helpers that prevent PendingRollbackError cascades.*
 - **Path**: [`src/monika/infrastructure/database/safe_ops.py`](src/monika/infrastructure/database/safe_ops.py)
@@ -17676,48 +17698,58 @@
   - `async atomic_upsert_system_config(session: AsyncSession, key: str, value: str, ...) -> None`: Atomically upsert a key-value pair in SystemConfig table.
   - `async safe_bulk_upsert(session: AsyncSession, model: type, rows: List[Dict[str, Any]], ...) -> int`: Execute high-throughput Core bulk upsert without ORM identity_map overhead.
 
-#### `session_db_wal.py` - *High-Performance SQLite WAL Session Database with Bounded Read Pool & Lock Guards.*
+#### `session_db_wal.py` - *Unified Session Storage & WAL Manager (`session_wal_entries` ORM Table).*
 - **Path**: [`src/monika/infrastructure/database/session_db_wal.py`](src/monika/infrastructure/database/session_db_wal.py)
 - **Classes**:
-  - `class SessionDbReadPool`: Bounded thread-safe read pool for SQLite WAL database.
-    - `__init__(db_path: Path, max_connections: int)`
-    - `acquire_reader(timeout: float) -> Generator[sqlite3.Connection, None, None]` - *Acquire a read-only connection from the bounded pool.*
-    - `close() -> None` - *Close all connections in the read pool.*
-  - `class SessionDbWal`: Thread-safe SQLite database manager running in WAL mode with read pooling.
-    - `__init__(db_path: Optional[Path], enable_read_pool: bool)`
-    - `get_connection() -> sqlite3.Connection` - *Get thread-local SQLite read-write connection with optimized WAL pragmas.*
-    - `acquire_reader() -> ContextManager[sqlite3.Connection]` - *Context manager for obtaining a read-only pooled connection.*
-    - `touch_session(session_id: str) -> None` - *Update session updated_at timestamp without altering existing title or metadata_json.*
+  - `class SessionDbReadPool`: Compatibility wrapper over SQLAlchemy engine connection pool for read callers.
+    - `__init__(db_path: Path, max_connections: int) -> None`
+    - `acquire_reader(timeout: float) -> Generator[Any, None, None]` - *Acquire a DBAPI reader connection managed by SQLAlchemy.*
+    - `close() -> None`
+  - `class SessionDbWal`: Unified session history, message, and tool execution store backed by `session_wal_entries`.
+    - `__init__(db_path: Optional[Path], enable_read_pool: bool) -> None`
+    - `engine() -> Engine`
+    - `session_factory() -> sessionmaker[Session]`
+    - `get_connection() -> Any` - *Return a raw DBAPI connection for FTS5 or SQLite maintenance helpers.*
+    - `acquire_reader() -> ContextManager[Any]`
+    - `touch_session(session_id: str) -> None`
     - `create_or_touch_session(session_id: str, title: Optional[str], metadata: Optional[Dict[str, Any]], ...) -> None`
     - `append_message(session_id: str, role: str, content: str, ...) -> int`
-    - `insert_message_after(session_id: str, after_row_id: int, role: str, ...) -> int` - *Insert a message immediately after `after_row_id` in canonical (turn_ordinal, row_id) order.*
+    - `insert_message_after(session_id: str, after_row_id: int, role: str, ...) -> int` - *Insert a message immediately after `after_row_id` in canonical turn/sequence order.*
     - `record_tool_execution(session_id: str, turn_ordinal: int, tool_name: str, ...) -> int`
-    - `get_messages(session_id: str, active_only: bool) -> List[Dict[str, Any]]` - *Fetch messages for session, optionally filtering for active turns only.*
-    - `deactivate_turns_above(session_id: str, turn_ordinal: int) -> int` - *Soft-deactivates all messages in turns above turn_ordinal (active=0).*
-    - `get_tool_records(session_id: str, turn_ordinal: Optional[int]) -> List[Dict[str, Any]]` - *Fetch tool execution records for session.*
-    - `get_session(session_id: str) -> Optional[Dict[str, Any]]` - *Fetch session metadata.*
-    - `wal_checkpoint(mode: str) -> Tuple[int, int, int]` - *Execute WAL checkpoint (PASSIVE, FULL, RESTART, TRUNCATE) with file lock protection.*
-    - `vacuum_into(destination: Path) -> None` - *Atomic hot backup to a standalone SQLite database file via staging file and os.replace.*
-    - `close() -> None` - *Close connection and connection pool.*
+    - `get_messages(session_id: str, active_only: bool) -> List[Dict[str, Any]]`
+    - `deactivate_turns_above(session_id: str, turn_ordinal: int) -> int`
+    - `get_tool_records(session_id: str, turn_ordinal: Optional[int]) -> List[Dict[str, Any]]`
+    - `get_session(session_id: str) -> Optional[Dict[str, Any]]`
+    - `list_recent_session_ids(limit: int) -> List[str]`
+    - `find_fence_messages(session_id: Optional[str]) -> List[Tuple[int, str, str]]`
+    - `update_message_content(row_id: int, content: str) -> None`
+    - `has_financial_side_effects(session_id: str, min_turn_ordinal: int) -> bool`
+    - `mark_messages_carrier(session_id: str, min_turn_ordinal: int, carrier_marker: str) -> int`
+    - `delete_messages_from_row(session_id: str, min_row_id: int) -> int`
+    - `insert_system_message(session_id: str, content: str, turn_ordinal: int, ...) -> int`
+    - `update_session_metadata(session_id: str) -> None`
+    - `wal_checkpoint(mode: str) -> Tuple[int, int, int]`
+    - `vacuum_into(destination: Path) -> None`
+    - `close() -> None`
 - **Top-Level Functions**:
-  - `check_fd_headroom(reserve: int) -> bool`: Check if the host operating system has enough file descriptor headroom.
-  - `get_session_db_wal(db_path: Optional[Path]) -> SessionDbWal`: Retrieve or initialize the global shared SessionDbWal instance.
-  - `close_session_db_wal() -> None`: Close and reset the global shared SessionDbWal instance.
+  - `check_fd_headroom(reserve: int) -> bool`: Return True if process file-descriptor headroom is healthy or unconstrained.
+  - `get_session_db_wal(db_path: Optional[Path]) -> SessionDbWal`
+  - `close_session_db_wal() -> None`
 
 #### `session_lifecycle.py` - *Session Lifecycle, Lineage Tracking & Portable State Portability Engine.*
 - **Path**: [`src/monika/infrastructure/database/session_lifecycle.py`](src/monika/infrastructure/database/session_lifecycle.py)
 - **Classes**:
   - `class SessionExportBundle`
-  - `class SessionLifecycleManager`: Manages session lifecycle states, lineage trees, branching,
-    - `__init__(db: SessionDbWal)`
-    - `fork_session(source_session_id: str, up_to_turn: Optional[int], new_session_id: Optional[str], ...) -> str` - *Forks a session into a child branch up to a specific turn ordinal.*
-    - `get_session_lineage(session_id: str) -> List[Dict[str, Any]]` - *Traces the ancestor path from current session back to root.*
-    - `mark_session_closed(session_id: str, reason: str) -> None` - *Mark a session as completed or compressed.*
-    - `rewind_session(session_id: str, target_turn: int, preserve_carrier: bool) -> int` - *In-place soft-rewind: deactivates turns above target_turn (active=0).*
-    - `export_session_json(session_id: str) -> Dict[str, Any]` - *Exports full session state, transcript, and tool execution logs*
-    - `import_session_json(data: Dict[str, Any], override_session_id: Optional[str]) -> str` - *Imports a standardized session bundle into the WAL database.*
+  - `class SessionLifecycleManager`: Manages session branching, lineage, soft-rewind, and JSON portability.
+    - `__init__(db: SessionDbWal) -> None`
+    - `fork_session(source_session_id: str, up_to_turn: Optional[int], new_session_id: Optional[str], ...) -> str`
+    - `get_session_lineage(session_id: str) -> List[Dict[str, Any]]`
+    - `mark_session_closed(session_id: str, reason: str) -> None`
+    - `rewind_session(session_id: str, target_turn: int, preserve_carrier: bool) -> int`
+    - `export_session_json(session_id: str) -> Dict[str, Any]`
+    - `import_session_json(data: Dict[str, Any], override_session_id: Optional[str]) -> str`
 - **Top-Level Functions**:
-  - `derive_session_title(messages: List[Dict[str, Any]]) -> str`: Derives an informative session title from the first meaningful user message.
+  - `derive_session_title(messages: List[Dict[str, Any]]) -> str`: Derive a concise session title from the first meaningful user message.
 
 #### `sqlite_wal.py`
 - **Path**: [`src/monika/infrastructure/database/sqlite_wal.py`](src/monika/infrastructure/database/sqlite_wal.py)
@@ -17755,12 +17787,13 @@
     - `__init__() -> None`
     - `async upgrade_trial_to_full() -> TierUpgradeResultDTO` - *Execute 7-step deterministic upgrade from SQLite to PostgreSQL 16 (fail-closed rollback).*
 
-#### `webhook_nonce_store.py` - *Durable SQLite WAL store for webhook replay-protection nonces.*
+#### `webhook_nonce_store.py` - *Durable SQLAlchemy store for webhook replay-protection nonces.*
 - **Path**: [`src/monika/infrastructure/database/webhook_nonce_store.py`](src/monika/infrastructure/database/webhook_nonce_store.py)
 - **Classes**:
-  - `class SqliteWebhookNonceStore`: Thread-safe SQLite WAL nonce store with cutoff pruning.
-    - `__init__(db_path: Union[str, Path]) -> None`
+  - `class SqliteWebhookNonceStore`: Thread-safe SQLAlchemy webhook nonce store supporting canonical DB or isolated path.
+    - `__init__(db_path: Optional[Union[str, Path]]) -> None`
     - `check_and_record(nonce: str, now: float, cutoff: float) -> bool` - *Return True if nonce is fresh and newly recorded; False if duplicate.*
+    - `close() -> None`
 
 ### Folder: `src/monika/infrastructure/database/domain_models` <a id="folder-srcmonikainfrastructuredatabasedomainmodels"></a>
 
@@ -18669,11 +18702,12 @@
     - `async get_activity_logs_by_category(category: str, limit: int) -> List[Dict[str, Any]]`
     - `async list_settled_council_precedents(asset_class: str, archetype: str, closed_before_utc: datetime, ...) -> List[Dict[str, Any]]`
 
-#### `mission_store_repo.py` - *SQLite WAL-backed durable repository implementing MissionStorePort.*
+#### `mission_store_repo.py` - *SQLAlchemy repository implementing MissionStorePort on canonical `missions` and `mission_events`.*
 - **Path**: [`src/monika/infrastructure/database/repositories/mission_store_repo.py`](src/monika/infrastructure/database/repositories/mission_store_repo.py)
 - **Classes**:
-  - `class SQLiteMissionStoreRepo`: Thread-safe SQLite WAL persistence repository implementing MissionStorePort.
+  - `class SqlAlchemyMissionStoreRepository`: Thread-safe SQLAlchemy repository implementing `MissionStorePort` on canonical DB or isolated SQLite.
     - `__init__(db_path: Path | str | None) -> None`
+    - `close() -> None`
     - `async create_mission(record: MissionRecord) -> MissionRecord`
     - `async get_mission(mission_id: str) -> MissionRecord | None`
     - `async find_active_by_goal_hash(goal_hash: str) -> MissionRecord | None`
@@ -19373,19 +19407,20 @@
 #### `__init__.py` - *Graph checkpointer persistence package.*
 - **Path**: [`src/monika/infrastructure/graph/checkpointers/__init__.py`](src/monika/infrastructure/graph/checkpointers/__init__.py)
 
-#### `sqlite_checkpointer.py`
+#### `sqlite_checkpointer.py` - *Durable SQLAlchemy checkpoint saver backed by `session_wal_blobs` (SQLite + PostgreSQL 16).*
 - **Path**: [`src/monika/infrastructure/graph/checkpointers/sqlite_checkpointer.py`](src/monika/infrastructure/graph/checkpointers/sqlite_checkpointer.py)
 - **Classes**:
-  - `class SqliteCheckpointSaver(InMemorySaver)`: Local SQLite checkpointer providing crash-safe state persistence across restarts.
-    - `__init__(db_path: Optional[str], load_limit: int)`
-    - `prune_disk_checkpoints(max_threads: int, retention_days: Optional[int]) -> int` - *Prune checkpoints and writes older than retention_days or exceeding max_threads from SQLite database.*
-    - `async aprune_disk_checkpoints(max_threads: int, retention_days: Optional[int]) -> int` - *Asynchronously prune checkpoints and writes from SQLite disk database.*
+  - `class SqliteCheckpointSaver(InMemorySaver)`: Durable SQLAlchemy checkpointer backed by canonical DB (`session_wal_blobs`) or explicit `db_path`.
+    - `__init__(db_path: Optional[str | Path], load_limit: int) -> None`
+    - `prune_disk_checkpoints(max_threads: int, retention_days: Optional[int]) -> int`
+    - `async aprune_disk_checkpoints(max_threads: int, retention_days: Optional[int]) -> int`
     - `put(config: RunnableConfig, checkpoint: Checkpoint, metadata: CheckpointMetadata, ...) -> RunnableConfig`
     - `async aput(config: RunnableConfig, checkpoint: Checkpoint, metadata: CheckpointMetadata, ...) -> RunnableConfig`
     - `put_writes(config: RunnableConfig, writes: Sequence[tuple[str, Any]], task_id: str, ...) -> None`
     - `async aput_writes(config: RunnableConfig, writes: Sequence[tuple[str, Any]], task_id: str, ...) -> None`
     - `get_tuple(config: RunnableConfig) -> Optional[Any]`
     - `async aget_tuple(config: RunnableConfig) -> Optional[Any]`
+    - `close() -> None`
 
 ### Folder: `src/monika/infrastructure/llm` <a id="folder-srcmonikainfrastructurellm"></a>
 
@@ -21038,7 +21073,7 @@
     - `clean_session(session_id: str) -> bool` - *Clean all spilled files for a specific session upon archival.*
     - `save_text(session_id: str, tool_name: str, content: str) -> SpillRef`
 - **Top-Level Functions**:
-  - `get_default_spill_dir() -> Path`: Resolve OS-appropriate default spill directory respecting MONIKA_DATA_DIR/MONIKA_HOME.
+  - `get_default_spill_dir() -> Path`: Resolve canonical OS-appropriate default spill directory (`get_data_dir() / 'spill'`).
   - `encode_safe_segment(name: str) -> str`: Encode string for safe filesystem usage.
   - `get_spill_store() -> SpillStore`: Get or instantiate default SpillStore singleton.
 

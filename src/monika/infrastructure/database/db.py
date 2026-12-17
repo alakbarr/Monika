@@ -419,6 +419,12 @@ async def init_db() -> None:
             alembic_cfg = build_programmatic_alembic_config(sqlalchemy_url=db_url)
             await asyncio.to_thread(command.upgrade, alembic_cfg, "head")
             logger.info("Database schema synchronized to Alembic head successfully.")
+            try:
+                from monika.infrastructure.database.legacy_runtime_importer import run_one_time_legacy_runtime_import
+
+                await asyncio.to_thread(run_one_time_legacy_runtime_import)
+            except Exception as imp_exc:
+                logger.warning("One-time legacy runtime store import skipped: %s", imp_exc)
         except Exception as e:
             logger.critical(f"Alembic migration failed in operational environment: {e}")
             raise RuntimeError(f"Database schema migration failed in operational environment: {e}") from e
@@ -706,9 +712,12 @@ async def transactional_advisory_lock(
 async def close_db() -> None:
     """Tutup koneksi database dengan aman."""
     global engine, _engine_loop, _async_session_factory, _FALLBACK_SQLITE_WRITE_LOCK
+    from monika.infrastructure.database.sync_engine import dispose_sync_engines
+
     _SQLITE_WRITE_LOCKS.clear()
     _FALLBACK_SQLITE_WRITE_LOCK = None
     _IN_MEMORY_EXECUTION_LOCKS.clear()
+    dispose_sync_engines()
     with _engine_lock:
         eng = engine
         engine = None

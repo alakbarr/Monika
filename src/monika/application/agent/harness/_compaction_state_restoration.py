@@ -33,7 +33,7 @@ def save_spill_safety_net(session_id: str, tool_name: str, content: str) -> str:
     try:
         from monika.core.paths import get_data_dir
 
-        spill_dir = get_data_dir() / "tool_spill"
+        spill_dir = get_data_dir() / "spill"
         spill_dir.mkdir(parents=True, exist_ok=True)
         redacted = redact_sensitive_text(content)
         digest = hashlib.sha256(redacted.encode("utf-8")).hexdigest()[:12]

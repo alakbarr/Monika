@@ -2,28 +2,27 @@
 # File: scheduler/cron_storage.py
 # ==============================================================================
 
-"""Persistent SQLite storage schema, schedule parsing, and job record models for UnifiedCronEngine."""
+"""Persistent storage schema models, schedule parsing, and DTO mapping for UnifiedCronEngine."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 import datetime
 import json
 import logging
-import os
 import re
-import sqlite3
 import time
-from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, Tuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from monika.application.scheduler.cron_nlp_parser import parse_natural_schedule
 from monika.core.config.role_profiles import resolve_canonical_task_role
-from monika.core.paths import get_data_dir
+from monika.domain.ports.runtime_stores_port import CronJobDTO
 
 logger = logging.getLogger("TradingAgent.Scheduler.UnifiedCronEngine")
 
-DEFAULT_CRON_DB = str(get_data_dir() / "universal_cron.db")
+DEFAULT_CRON_DB: Optional[str] = None
 DELIVERY_LEASE_SECONDS = 300.0
 
 CRON_JOB_COLUMNS = (
@@ -112,7 +111,7 @@ def compute_next_cron_timestamp(
     from_ts: Optional[float] = None,
     tzid: str = "UTC",
 ) -> float:
-    """Computes next execution epoch timestamp for a 5-part cron expression in `tzid`."""
+    """Compute next execution epoch timestamp for a 5-part cron expression in `tzid`."""
     try:
         tz = ZoneInfo(tzid or "UTC")
     except (ZoneInfoNotFoundError, Exception) as exc:
@@ -204,99 +203,73 @@ def parse_cron_schedule_expression(
     raise ValueError(f"Unrecognized or invalid schedule expression: '{expr}'")
 
 
-def get_cron_connection(db_path: str) -> sqlite3.Connection:
-    """Return SQLite connection configured with WAL and 30s busy timeout."""
-    conn = sqlite3.connect(db_path, timeout=30.0)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode = WAL;")
-    conn.execute("PRAGMA busy_timeout = 30000;")
-    return conn
+def cron_job_to_dto(job: UnifiedCronJob) -> CronJobDTO:
+    """Convert domain `UnifiedCronJob` into persistence `CronJobDTO`."""
+    return CronJobDTO(
+        job_id=job.job_id,
+        name=job.name,
+        schedule_expression=job.schedule_expression,
+        prompt=job.prompt,
+        target_delivery=job.target_delivery,
+        target_destination=job.target_destination,
+        workdir=job.workdir,
+        monitor_script=job.monitor_script,
+        last_monitor_hash=job.last_monitor_hash,
+        next_run_at=float(job.next_run_at),
+        last_run_at=job.last_run_at,
+        last_exit_code=job.last_exit_code,
+        last_output=job.last_output,
+        is_active=bool(job.is_active),
+        no_agent=bool(job.no_agent),
+        pending_slot=bool(job.pending_slot),
+        timeout_seconds=float(job.timeout_seconds),
+        metadata_json=json.dumps(job.metadata or {}),
+    )
 
 
-def init_cron_db(db_path: str) -> None:
-    """Initialize cron_jobs and outbox_deliveries tables with backward-compatible column migration."""
-    db_dir = os.path.dirname(os.path.abspath(db_path))
-    os.makedirs(db_dir, exist_ok=True)
-    conn = sqlite3.connect(db_path, timeout=30.0)
+def dto_to_cron_job(dto: CronJobDTO) -> UnifiedCronJob:
+    """Convert persistence `CronJobDTO` into `UnifiedCronJob`."""
     try:
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute("PRAGMA busy_timeout=30000;")
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS cron_jobs (
-                job_id TEXT PRIMARY KEY,
-                name TEXT,
-                schedule_expression TEXT NOT NULL,
-                prompt TEXT NOT NULL,
-                target_delivery TEXT NOT NULL,
-                target_destination TEXT,
-                workdir TEXT,
-                monitor_script TEXT,
-                last_monitor_hash TEXT,
-                next_run_at REAL NOT NULL,
-                last_run_at REAL,
-                last_exit_code INTEGER,
-                last_output TEXT,
-                is_active INTEGER DEFAULT 1,
-                no_agent INTEGER DEFAULT 0,
-                pending_slot INTEGER DEFAULT 0,
-                timeout_seconds REAL DEFAULT 300.0,
-                metadata_json TEXT
-            )
-        """)
-
-        existing_cols = {row[1] for row in conn.execute("PRAGMA table_info(cron_jobs)").fetchall()}
-        expected_cols = {
-            "name": "TEXT DEFAULT ''",
-            "target_destination": "TEXT",
-            "last_output": "TEXT",
-            "pending_slot": "INTEGER DEFAULT 0",
-            "timeout_seconds": "REAL DEFAULT 300.0",
-            "no_agent": "INTEGER DEFAULT 0",
-            "metadata_json": "TEXT",
-            "workdir": "TEXT",
-            "monitor_script": "TEXT",
-            "last_monitor_hash": "TEXT",
-            "last_run_at": "REAL",
-            "last_exit_code": "INTEGER",
-            "is_active": "INTEGER DEFAULT 1",
-        }
-        for col_name, col_def in expected_cols.items():
-            if col_name not in existing_cols:
-                logger.info(f"[UnifiedCronEngine] Migrating schema: adding missing column '{col_name}' to cron_jobs")
-                conn.execute(f"ALTER TABLE cron_jobs ADD COLUMN {col_name} {col_def};")
-
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS outbox_deliveries (
-                delivery_id TEXT PRIMARY KEY,
-                job_id TEXT NOT NULL,
-                channel TEXT NOT NULL,
-                destination TEXT,
-                payload TEXT NOT NULL,
-                status TEXT NOT NULL,
-                lease_expires_at REAL DEFAULT 0,
-                created_at REAL NOT NULL,
-                updated_at REAL NOT NULL,
-                retry_count INTEGER DEFAULT 0,
-                error_message TEXT
-            )
-        """)
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_outbox_status_lease ON outbox_deliveries(status, lease_expires_at);"
-        )
-        conn.commit()
-    finally:
-        conn.close()
+        meta = json.loads(dto.metadata_json or "{}") if dto.metadata_json else {}
+    except json.JSONDecodeError:
+        meta = {}
+    if not isinstance(meta, dict):
+        meta = {}
+    return UnifiedCronJob(
+        job_id=dto.job_id,
+        name=dto.name or dto.job_id,
+        schedule_expression=dto.schedule_expression,
+        prompt=dto.prompt,
+        target_delivery=dto.target_delivery,
+        target_destination=dto.target_destination,
+        workdir=dto.workdir,
+        monitor_script=dto.monitor_script,
+        last_monitor_hash=dto.last_monitor_hash,
+        next_run_at=float(dto.next_run_at),
+        last_run_at=dto.last_run_at,
+        last_exit_code=dto.last_exit_code,
+        last_output=dto.last_output,
+        is_active=bool(dto.is_active),
+        no_agent=bool(dto.no_agent),
+        pending_slot=bool(dto.pending_slot),
+        timeout_seconds=float(dto.timeout_seconds or 300.0),
+        task_role=resolve_canonical_task_role(str(meta.get("task_role") or "chat_medium"), warn=False),
+        capability_scope=str(meta.get("capability_scope") or "read_only"),
+        metadata=meta,
+    )
 
 
 def row_to_cron_job(row: Any) -> UnifiedCronJob:
-    """Convert a SQLite Row, dict, or tuple into a UnifiedCronJob instance."""
-    if isinstance(row, (sqlite3.Row, dict)):
+    """Convert a `CronJobDTO`, mapping, or tuple into a `UnifiedCronJob` instance."""
+    if isinstance(row, CronJobDTO):
+        return dto_to_cron_job(row)
+    if isinstance(row, Mapping):
         d = dict(row)
-        meta = (
-            json.loads(d.get("metadata_json") or "{}")
-            if isinstance(d.get("metadata_json"), str)
-            else (d.get("metadata") or {})
-        )
+        raw_meta = d.get("metadata_json")
+        if isinstance(raw_meta, str):
+            meta = json.loads(raw_meta or "{}")
+        else:
+            meta = dict(d.get("metadata") or {})
         return UnifiedCronJob(
             job_id=str(d.get("job_id", "")),
             name=str(d.get("name") or d.get("job_id", "")),

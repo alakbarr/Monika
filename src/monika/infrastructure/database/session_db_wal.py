@@ -1,60 +1,53 @@
 # ==============================================================================
-# File: database/session_db_wal.py
+# File: infrastructure/database/session_db_wal.py
 # ==============================================================================
 
 """
-High-Performance SQLite WAL Session Database with Bounded Read Pool & Lock Guards.
-Institutional-grade state and turn persistence architecture.
-
-Provides low-latency, zero-contention session storage for chat interactions,
-turns, and tool call logs with WAL (Write-Ahead Logging) mode, bounded connection
-read pooling, file descriptor headroom protection, and cross-platform file locking.
+Unified Session Storage & WAL Manager (`session_wal_entries` ORM Table).
+Supports canonical SQLite/PostgreSQL 16 persistence via SQLAlchemy while
+preserving synchronous/isolated-path compatibility for harness & repair tests.
 """
 
 from __future__ import annotations
 
-import contextlib
+from contextlib import contextmanager
 import json
 import logging
-import os
-import queue
+from pathlib import Path
 import sqlite3
-import sys
 import threading
 import time
-from pathlib import Path
 from typing import Any, ContextManager, Dict, Generator, List, Optional, Tuple
 
-logger = logging.getLogger("TradingAgent.Database.SessionDbWal")
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session, sessionmaker
 
 from monika.core.paths import get_data_dir, get_session_db_path
 from monika.core.primitives.file_lock import FileLockGuard
-from monika.infrastructure.database.sqlite_wal import apply_sqlite_pragmas_sync, migrate_legacy_sqlite_file
+from monika.infrastructure.database.models import SessionWalEntry
+from monika.infrastructure.database.sync_engine import (
+    create_sync_session_factory,
+    ensure_tables_sync,
+    get_sync_engine,
+)
+
+logger = logging.getLogger("TradingAgent.Database.SessionDbWal")
 
 DEFAULT_SESSION_DB_PATH = get_session_db_path()
-
-# Pool limits
-_READ_POOL_MAX_PER_INSTANCE = 8
-_READ_POOL_PROCESS_MAX = 24
-_FD_RESERVE_HEADROOM = 64
-
-# Global process-wide connection counter
-_PROCESS_ACTIVE_READERS_LOCK = threading.Lock()
-_PROCESS_ACTIVE_READERS = 0
+_SESSION_WAL_TABLES = ("session_wal_entries", "repair_ledger")
 
 
-def check_fd_headroom(reserve: int = _FD_RESERVE_HEADROOM) -> bool:
-    """
-    Check if the host operating system has enough file descriptor headroom.
-    Returns True if headroom is sufficient or cannot be determined.
-    """
+def check_fd_headroom(reserve: int = 64) -> bool:
+    """Return True if process file-descriptor headroom is healthy or unconstrained."""
+    import sys
+
     if sys.platform != "win32":
         try:
             import resource
 
             soft_limit, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
             if soft_limit != resource.RLIM_INFINITY:
-                # Approximate open FDs by listing /proc/self/fd if available
                 fd_dir = Path("/proc/self/fd")
                 if fd_dir.exists():
                     open_count = len(list(fd_dir.iterdir()))
@@ -64,256 +57,164 @@ def check_fd_headroom(reserve: int = _FD_RESERVE_HEADROOM) -> bool:
     return True
 
 
-# FileLockGuard moved to monika.core.primitives.file_lock (re-exported here for callers).
-
-
 class SessionDbReadPool:
-    """
-    Bounded thread-safe read pool for SQLite WAL database.
-    Prevents thread exhaustion and file descriptor leaks under high read concurrency.
-    """
+    """Compatibility wrapper over SQLAlchemy engine connection pool for read callers."""
 
-    def __init__(self, db_path: Path, max_connections: int = _READ_POOL_MAX_PER_INSTANCE):
-        self.db_path = db_path
-        self.max_connections = max_connections
-        self._pool: queue.Queue[sqlite3.Connection] = queue.Queue(maxsize=max_connections)
-        self._allocated = 0
-        self._lock = threading.RLock()
+    def __init__(self, db_path: Path, max_connections: int = 8) -> None:
+        self.db_path = Path(db_path)
+        self.max_connections = max(1, int(max_connections))
         self._closed = False
-        self._all_conns: set[sqlite3.Connection] = set()
+        self._engine = get_sync_engine(self.db_path, isolated=True)
+        self._conns_lock = threading.RLock()
+        self._active_conns: set[Any] = set()
+        self._semaphore = threading.BoundedSemaphore(self.max_connections)
 
-    def _create_connection(self) -> sqlite3.Connection:
-        global _PROCESS_ACTIVE_READERS
-        with _PROCESS_ACTIVE_READERS_LOCK:
-            if _PROCESS_ACTIVE_READERS >= _READ_POOL_PROCESS_MAX:
-                raise RuntimeError(
-                    f"[SessionDbReadPool] Process-wide reader ceiling ({_READ_POOL_PROCESS_MAX}) reached."
-                )
-            if not check_fd_headroom():
-                logger.warning("[SessionDbReadPool] FD headroom critical; reader connection might fail.")
-            _PROCESS_ACTIVE_READERS += 1
-
-        try:
-            conn = sqlite3.connect(
-                str(self.db_path),
-                timeout=30.0,
-                check_same_thread=False,
-            )
-            conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA query_only = ON;")
-            conn.execute("PRAGMA busy_timeout = 30000;")
-            conn.execute("PRAGMA synchronous = NORMAL;")
-            with self._lock:
-                self._all_conns.add(conn)
-            return conn
-        except Exception:
-            with _PROCESS_ACTIVE_READERS_LOCK:
-                _PROCESS_ACTIVE_READERS = max(0, _PROCESS_ACTIVE_READERS - 1)
-            raise
-
-    @contextlib.contextmanager
-    def acquire_reader(self, timeout: float = 5.0) -> Generator[sqlite3.Connection, None, None]:
-        """Acquire a read-only connection from the bounded pool."""
+    @contextmanager
+    def acquire_reader(self, timeout: float = 5.0) -> Generator[Any, None, None]:
+        """Acquire a DBAPI reader connection managed by SQLAlchemy."""
         if self._closed:
             raise RuntimeError("SessionDbReadPool is closed.")
-
-        conn: Optional[sqlite3.Connection] = None
+        if not self._semaphore.acquire(timeout=max(0.0, float(timeout))):
+            raise TimeoutError(f"Timed out waiting for SQLite reader connection ({timeout}s).")
+        raw: Any = None
         try:
-            conn = self._pool.get_nowait()
-        except queue.Empty:
-            can_allocate = False
-            with self._lock:
-                if self._allocated < self.max_connections:
-                    can_allocate = True
-            if can_allocate:
-                try:
-                    conn = self._create_connection()
-                    with self._lock:
-                        self._allocated += 1
-                except RuntimeError as limit_err:
-                    logger.debug(f"[SessionDbReadPool] {limit_err}; waiting for pooled reader release.")
-
-        if conn is None:
-            try:
-                conn = self._pool.get(timeout=timeout)
-            except queue.Empty as exc:
-                raise TimeoutError(f"Timed out waiting for reader connection after {timeout}s") from exc
-
-        try:
-            yield conn
+            raw = self._engine.raw_connection()
+            drv = getattr(raw, "driver_connection", raw)
+            if isinstance(drv, sqlite3.Connection):
+                drv.row_factory = sqlite3.Row
+            with self._conns_lock:
+                self._active_conns.add(raw)
+            yield drv
         finally:
-            if not self._closed:
+            if raw is not None:
+                with self._conns_lock:
+                    self._active_conns.discard(raw)
                 try:
-                    self._pool.put_nowait(conn)
-                except queue.Full:
-                    self._close_conn(conn)
-            else:
-                self._close_conn(conn)
-
-    def _close_conn(self, conn: sqlite3.Connection) -> None:
-        global _PROCESS_ACTIVE_READERS
-        with self._lock:
-            already_tracked = conn in self._all_conns
-            if not already_tracked:
-                return
-            self._all_conns.discard(conn)
-            self._allocated = max(0, self._allocated - 1)
-        try:
-            conn.close()
-        except Exception as exc:
-            logger.debug("[SessionDbReadPool] Reader connection close skipped: %s", exc)
-        with _PROCESS_ACTIVE_READERS_LOCK:
-            _PROCESS_ACTIVE_READERS = max(0, _PROCESS_ACTIVE_READERS - 1)
+                    raw.close()
+                except Exception as exc:
+                    logger.debug("[SessionDbReadPool] Reader close skipped: %s", exc)
+            self._semaphore.release()
 
     def close(self) -> None:
-        """Close all connections in the read pool."""
         self._closed = True
-        with self._lock:
-            while True:
-                try:
-                    conn = self._pool.get_nowait()
-                    self._close_conn(conn)
-                except queue.Empty:
-                    break
-            for conn in list(self._all_conns):
-                self._close_conn(conn)
-            self._all_conns.clear()
-            self._allocated = 0
+        with self._conns_lock:
+            conns = list(self._active_conns)
+            self._active_conns.clear()
+        for c in conns:
+            try:
+                c.close()
+            except Exception as exc:
+                logger.debug("[SessionDbReadPool] Active close skipped: %s", exc)
+        try:
+            self._engine.dispose()
+        except Exception as exc:
+            logger.debug("[SessionDbReadPool] Engine dispose skipped: %s", exc)
 
 
 class SessionDbWal:
-    """Thread-safe SQLite database manager running in WAL mode with read pooling."""
+    """Unified session history, message, and tool execution store backed by `session_wal_entries`."""
 
-    def __init__(self, db_path: Optional[Path] = None, enable_read_pool: bool = True):
-        if db_path is not None:
-            self.db_path = Path(db_path)
+    def __init__(self, db_path: Optional[Path] = None, enable_read_pool: bool = True) -> None:
+        self._explicit_db_path = Path(db_path) if db_path is not None else None
+        if self._explicit_db_path is not None:
+            self.db_path = self._explicit_db_path
         else:
-            canonical = get_session_db_path()
-            self.db_path = migrate_legacy_sqlite_file(canonical, [get_data_dir() / "session_db.sqlite"])
+            from monika.infrastructure.database.db import get_canonical_db_path
+
+            self.db_path = get_canonical_db_path()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.lock_path = self.db_path.with_suffix(".lock")
-        self._local = threading.local()
-        self._all_conns: set[sqlite3.Connection] = set()
-        self._conns_lock = threading.RLock()
+        self._lock = threading.RLock()
+        self._raw_conns_lock = threading.RLock()
+        self._raw_conns: list[Any] = []
         self._enable_read_pool = enable_read_pool
-        self._read_pool: Optional[SessionDbReadPool] = None
-        if self._enable_read_pool:
-            self._read_pool = SessionDbReadPool(self.db_path)
-        self._init_db()
+        self._read_pool: Optional[SessionDbReadPool] = (
+            SessionDbReadPool(self.db_path) if (enable_read_pool and self._explicit_db_path is not None) else None
+        )
+        self._engine: Engine = get_sync_engine(self._explicit_db_path, isolated=self._explicit_db_path is not None)
+        ensure_tables_sync(self._engine, _SESSION_WAL_TABLES)
+        self._factory: sessionmaker[Session] = create_sync_session_factory(self._engine)
 
-    def get_connection(self) -> sqlite3.Connection:
-        """Get thread-local SQLite read-write connection with optimized WAL pragmas."""
-        conn = getattr(self._local, "conn", None)
-        if conn is not None:
-            try:
-                _ = conn.total_changes
-            except sqlite3.ProgrammingError:
-                conn = None
-                self._local.conn = None
+    @property
+    def engine(self) -> Engine:
+        return self._engine
 
-        if conn is None:
-            conn = sqlite3.connect(
-                str(self.db_path),
-                timeout=30.0,
-                check_same_thread=False,
-            )
-            conn.row_factory = sqlite3.Row
-            # Configure high-performance WAL pragmas via canonical helper
-            apply_sqlite_pragmas_sync(conn, busy_timeout_ms=30000)
-            conn.execute("PRAGMA cache_size = -4000;")  # 4MB page cache
-            if sys.platform == "darwin":
-                try:
-                    conn.execute("PRAGMA fullfsync = ON;")
-                except sqlite3.OperationalError as exc:
-                    logger.debug("[SessionDbWal] PRAGMA fullfsync unsupported on darwin: %s", exc)
-            try:
-                conn.execute("PRAGMA mmap_size = 0;")  # Disable 256MB mmap bloat
-            except sqlite3.OperationalError as exc:
-                logger.debug("[SessionDbWal] PRAGMA mmap_size=0 skipped: %s", exc)
-            self._local.conn = conn
-            with self._conns_lock:
-                self._all_conns.add(conn)
-        return conn
+    @property
+    def session_factory(self) -> sessionmaker[Session]:
+        return self._factory
 
-    def acquire_reader(self) -> ContextManager[sqlite3.Connection]:
-        """Context manager for obtaining a read-only pooled connection."""
+    def get_connection(self) -> Any:
+        """Return a raw DBAPI connection for FTS5 or SQLite maintenance helpers."""
+        raw = self._engine.raw_connection()
+        drv = getattr(raw, "driver_connection", raw)
+        if isinstance(drv, sqlite3.Connection):
+            drv.row_factory = sqlite3.Row
+        with self._raw_conns_lock:
+            self._raw_conns.append(raw)
+        return raw
+
+    def acquire_reader(self) -> ContextManager[Any]:
         if self._read_pool is not None:
             return self._read_pool.acquire_reader()
-        else:
 
-            @contextlib.contextmanager
-            def _fallback():
-                yield self.get_connection()
-
-            return _fallback()
-
-    def _init_db(self) -> None:
-        """Initialize schema tables and lineage metadata."""
-        conn = self.get_connection()
-        with conn:
-            conn.executescript("""
-                CREATE TABLE IF NOT EXISTS sessions (
-                    session_id TEXT PRIMARY KEY,
-                    title TEXT,
-                    created_at REAL,
-                    updated_at REAL,
-                    parent_session_id TEXT,
-                    root_session_id TEXT,
-                    end_reason TEXT,
-                    total_tokens INTEGER DEFAULT 0,
-                    metadata_json TEXT
-                );
-
-                CREATE TABLE IF NOT EXISTS session_messages (
-                    row_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    session_id TEXT NOT NULL,
-                    role TEXT NOT NULL,
-                    content TEXT NOT NULL,
-                    carrier_marker TEXT,
-                    created_at REAL NOT NULL,
-                    turn_ordinal INTEGER NOT NULL,
-                    active INTEGER DEFAULT 1,
-                    FOREIGN KEY (session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
-                );
-
-                CREATE INDEX IF NOT EXISTS idx_session_msg_lookup
-                ON session_messages(session_id, turn_ordinal);
-
-                CREATE TABLE IF NOT EXISTS tool_records (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    session_id TEXT NOT NULL,
-                    turn_ordinal INTEGER NOT NULL,
-                    tool_name TEXT NOT NULL,
-                    arguments_json TEXT,
-                    output_text TEXT,
-                    is_error INTEGER DEFAULT 0,
-                    has_side_effects INTEGER DEFAULT 0,
-                    created_at REAL NOT NULL
-                );
-
-                CREATE INDEX IF NOT EXISTS idx_tool_lookup
-                ON tool_records(session_id, turn_ordinal);
-            """)
-
-            # Schema evolution: ensure active column exists in legacy databases
+        @contextmanager
+        def _fallback() -> Generator[Any, None, None]:
+            conn = self.get_connection()
             try:
-                conn.execute("ALTER TABLE session_messages ADD COLUMN active INTEGER DEFAULT 1;")
-            except sqlite3.OperationalError as exc:
-                logger.debug("[SessionDbWal] Legacy active column check: %s", exc)
+                yield getattr(conn, "driver_connection", conn)
+            finally:
+                try:
+                    conn.close()
+                except Exception as exc:
+                    logger.debug("[SessionDbWal] Reader close skipped: %s", exc)
+
+        return _fallback()
+
+    @contextmanager
+    def _session_scope(self) -> Generator[Session, None, None]:
+        with self._lock, self._factory() as sess:
+            try:
+                yield sess
+                sess.commit()
+            except Exception:
+                sess.rollback()
+                raise
+
+    @staticmethod
+    def _parse_session_meta(row: SessionWalEntry) -> Dict[str, Any]:
+        raw = json.loads(row.payload_json or "{}") if row.payload_json else {}
+        return dict(raw) if isinstance(raw, dict) else {}
 
     def touch_session(self, session_id: str) -> None:
-        """Update session updated_at timestamp without altering existing title or metadata_json."""
-        conn = self.get_connection()
         now = time.time()
-        with conn:
-            conn.execute(
-                """
-                INSERT INTO sessions (session_id, title, created_at, updated_at, root_session_id, metadata_json)
-                VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(session_id) DO UPDATE SET
-                    updated_at = excluded.updated_at;
-                """,
-                (session_id, "Session", now, now, session_id, "{}"),
+        with self._session_scope() as sess:
+            existing = sess.execute(
+                select(SessionWalEntry).where(
+                    SessionWalEntry.entry_kind == "session",
+                    SessionWalEntry.session_id == session_id,
+                )
+            ).scalar_one_or_none()
+            if existing is not None:
+                existing.updated_at = now
+                return
+            meta = {
+                "title": "Session",
+                "parent_session_id": None,
+                "root_session_id": session_id,
+                "end_reason": None,
+                "total_tokens": 0,
+                "metadata_json": "{}",
+            }
+            sess.add(
+                SessionWalEntry(
+                    entry_kind="session",
+                    session_id=session_id,
+                    turn_ordinal=0,
+                    sequence_order=0.0,
+                    payload_json=json.dumps(meta),
+                    created_at=now,
+                    updated_at=now,
+                )
             )
 
     def create_or_touch_session(
@@ -325,38 +226,49 @@ class SessionDbWal:
         root_session_id: Optional[str] = None,
         end_reason: Optional[str] = None,
     ) -> None:
-        conn = self.get_connection()
         now = time.time()
         serialized_meta = json.dumps(metadata) if metadata is not None else None
-        with conn:
-            conn.execute(
-                """
-                INSERT INTO sessions (
-                    session_id, title, created_at, updated_at,
-                    parent_session_id, root_session_id, end_reason, metadata_json
+        with self._session_scope() as sess:
+            existing = sess.execute(
+                select(SessionWalEntry).where(
+                    SessionWalEntry.entry_kind == "session",
+                    SessionWalEntry.session_id == session_id,
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(session_id) DO UPDATE SET
-                    updated_at = excluded.updated_at,
-                    title = CASE WHEN ? IS NOT NULL THEN excluded.title ELSE sessions.title END,
-                    parent_session_id = COALESCE(excluded.parent_session_id, sessions.parent_session_id),
-                    root_session_id = COALESCE(excluded.root_session_id, sessions.root_session_id),
-                    end_reason = COALESCE(excluded.end_reason, sessions.end_reason),
-                    metadata_json = CASE WHEN ? IS NOT NULL THEN excluded.metadata_json ELSE sessions.metadata_json END;
-            """,
-                (
-                    session_id,
-                    title or "Session",
-                    now,
-                    now,
-                    parent_session_id,
-                    root_session_id or session_id,
-                    end_reason,
-                    serialized_meta if serialized_meta is not None else "{}",
-                    title,
-                    serialized_meta,
-                ),
-            )
+            ).scalar_one_or_none()
+            if existing is None:
+                payload = {
+                    "title": title or "Session",
+                    "parent_session_id": parent_session_id,
+                    "root_session_id": root_session_id or session_id,
+                    "end_reason": end_reason,
+                    "total_tokens": 0,
+                    "metadata_json": serialized_meta if serialized_meta is not None else "{}",
+                }
+                sess.add(
+                    SessionWalEntry(
+                        entry_kind="session",
+                        session_id=session_id,
+                        turn_ordinal=0,
+                        sequence_order=0.0,
+                        payload_json=json.dumps(payload),
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
+                return
+            cur = self._parse_session_meta(existing)
+            if title is not None:
+                cur["title"] = title
+            if parent_session_id is not None:
+                cur["parent_session_id"] = parent_session_id
+            if root_session_id is not None:
+                cur["root_session_id"] = root_session_id
+            if end_reason is not None:
+                cur["end_reason"] = end_reason
+            if serialized_meta is not None:
+                cur["metadata_json"] = serialized_meta
+            existing.payload_json = json.dumps(cur)
+            existing.updated_at = now
 
     def append_message(
         self,
@@ -366,19 +278,35 @@ class SessionDbWal:
         turn_ordinal: int,
         carrier_marker: Optional[str] = None,
         active: int = 1,
+        created_at: Optional[float] = None,
     ) -> int:
         self.touch_session(session_id)
-        conn = self.get_connection()
-        now = time.time()
-        with conn:
-            cursor = conn.execute(
-                """
-                INSERT INTO session_messages (session_id, role, content, carrier_marker, created_at, turn_ordinal, active)
-                VALUES (?, ?, ?, ?, ?, ?, ?);
-            """,
-                (session_id, role, content, carrier_marker, now, turn_ordinal, active),
+        now = float(created_at) if created_at is not None else time.time()
+        with self._session_scope() as sess:
+            max_seq = sess.execute(
+                select(func.coalesce(func.max(SessionWalEntry.sequence_order), 0.0)).where(
+                    SessionWalEntry.entry_kind == "message",
+                    SessionWalEntry.session_id == session_id,
+                )
+            ).scalar_one_or_none()
+            next_seq = float(max_seq or 0.0) + 1.0
+            row = SessionWalEntry(
+                entry_kind="message",
+                session_id=session_id,
+                turn_ordinal=int(turn_ordinal),
+                sequence_order=next_seq,
+                role=role,
+                content=content,
+                carrier_marker=carrier_marker,
+                active=int(active),
+                is_error=0,
+                has_side_effects=0,
+                created_at=now,
+                updated_at=now,
             )
-            return cursor.lastrowid or 0
+            sess.add(row)
+            sess.flush()
+            return int(row.id)
 
     def insert_message_after(
         self,
@@ -390,168 +318,308 @@ class SessionDbWal:
         carrier_marker: Optional[str] = None,
         active: int = 1,
     ) -> int:
-        """Insert a message immediately after `after_row_id` in canonical (turn_ordinal, row_id) order."""
+        """Insert a message immediately after `after_row_id` in canonical turn/sequence order."""
         self.touch_session(session_id)
-        conn = self.get_connection()
         now = time.time()
-        with conn:
-            rows = conn.execute(
-                "SELECT row_id FROM session_messages WHERE row_id > ? ORDER BY row_id DESC;",
-                (after_row_id,),
-            ).fetchall()
-            for row in rows:
-                old_id = int(row[0])
-                conn.execute(
-                    "UPDATE session_messages SET row_id = ? WHERE row_id = ?;",
-                    (old_id + 1, old_id),
+        with self._session_scope() as sess:
+            anchor = sess.get(SessionWalEntry, after_row_id)
+            anchor_seq = float(anchor.sequence_order) if anchor is not None else float(after_row_id)
+            following = sess.execute(
+                select(SessionWalEntry.sequence_order)
+                .where(
+                    SessionWalEntry.entry_kind == "message",
+                    SessionWalEntry.session_id == session_id,
+                    SessionWalEntry.sequence_order > anchor_seq,
                 )
-            target_row_id = after_row_id + 1
-            conn.execute(
-                """
-                INSERT INTO session_messages (
-                    row_id, session_id, role, content, carrier_marker, created_at, turn_ordinal, active
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?);
-            """,
-                (target_row_id, session_id, role, content, carrier_marker, now, turn_ordinal, active),
+                .order_by(SessionWalEntry.sequence_order.asc())
+                .limit(1)
+            ).scalar_one_or_none()
+            new_seq = (anchor_seq + float(following)) / 2.0 if following is not None else (anchor_seq + 0.5)
+            row = SessionWalEntry(
+                entry_kind="message",
+                session_id=session_id,
+                turn_ordinal=int(turn_ordinal),
+                sequence_order=new_seq,
+                role=role,
+                content=content,
+                carrier_marker=carrier_marker,
+                active=int(active),
+                is_error=0,
+                has_side_effects=0,
+                created_at=now,
+                updated_at=now,
             )
-            return target_row_id
+            sess.add(row)
+            sess.flush()
+            return int(row.id)
 
     def record_tool_execution(
         self,
         session_id: str,
         turn_ordinal: int,
         tool_name: str,
-        arguments: Dict[str, Any],
+        arguments: Dict[str, Any] | str,
         output: str,
         is_error: bool = False,
         has_side_effects: bool = False,
+        created_at: Optional[float] = None,
     ) -> int:
-        conn = self.get_connection()
-        now = time.time()
-        with conn:
-            cursor = conn.execute(
-                """
-                INSERT INTO tool_records (session_id, turn_ordinal, tool_name, arguments_json, output_text, is_error, has_side_effects, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?);
-            """,
-                (
-                    session_id,
-                    turn_ordinal,
-                    tool_name,
-                    json.dumps(arguments),
-                    output,
-                    1 if is_error else 0,
-                    1 if has_side_effects else 0,
-                    now,
-                ),
+        now = float(created_at) if created_at is not None else time.time()
+        args_str = arguments if isinstance(arguments, str) else json.dumps(arguments)
+        with self._session_scope() as sess:
+            row = SessionWalEntry(
+                entry_kind="tool_record",
+                session_id=session_id,
+                turn_ordinal=int(turn_ordinal),
+                sequence_order=0.0,
+                tool_name=tool_name,
+                payload_json=args_str,
+                content=output,
+                is_error=1 if is_error else 0,
+                has_side_effects=1 if has_side_effects else 0,
+                created_at=now,
+                updated_at=now,
             )
-            return cursor.lastrowid or 0
+            sess.add(row)
+            sess.flush()
+            return int(row.id)
 
     def get_messages(self, session_id: str, active_only: bool = True) -> List[Dict[str, Any]]:
-        """Fetch messages for session, optionally filtering for active turns only."""
-        where_clause = (
-            "WHERE session_id = ? AND (active IS NULL OR active = 1)" if active_only else "WHERE session_id = ?"
-        )
-        sql = f"""
-            SELECT row_id, session_id, role, content, carrier_marker, created_at, turn_ordinal, active
-            FROM session_messages
-            {where_clause}
-            ORDER BY turn_ordinal ASC, row_id ASC;
-        """
-        if self._read_pool:
-            with self._read_pool.acquire_reader() as conn:
-                cursor = conn.execute(sql, (session_id,))
-                return [dict(row) for row in cursor.fetchall()]
-        else:
-            conn = self.get_connection()
-            cursor = conn.execute(sql, (session_id,))
-            return [dict(row) for row in cursor.fetchall()]
+        with self._session_scope() as sess:
+            stmt = select(SessionWalEntry).where(
+                SessionWalEntry.entry_kind == "message",
+                SessionWalEntry.session_id == session_id,
+            )
+            if active_only:
+                stmt = stmt.where(SessionWalEntry.active == 1)
+            stmt = stmt.order_by(
+                SessionWalEntry.turn_ordinal.asc(),
+                SessionWalEntry.sequence_order.asc(),
+                SessionWalEntry.id.asc(),
+            )
+            rows = sess.execute(stmt).scalars().all()
+            return [
+                {
+                    "row_id": int(r.id),
+                    "session_id": str(r.session_id),
+                    "role": str(r.role or ""),
+                    "content": str(r.content or ""),
+                    "carrier_marker": r.carrier_marker,
+                    "created_at": float(r.created_at),
+                    "turn_ordinal": int(r.turn_ordinal),
+                    "active": int(r.active),
+                }
+                for r in rows
+            ]
 
     def deactivate_turns_above(self, session_id: str, turn_ordinal: int) -> int:
-        """Soft-deactivates all messages in turns above turn_ordinal (active=0)."""
-        conn = self.get_connection()
         now = time.time()
-        with conn:
-            cursor = conn.execute(
-                """
-                UPDATE session_messages
-                SET active = 0
-                WHERE session_id = ? AND turn_ordinal > ? AND (active IS NULL OR active = 1);
-            """,
-                (session_id, turn_ordinal),
+        with self._session_scope() as sess:
+            res = sess.execute(
+                update(SessionWalEntry)
+                .where(
+                    SessionWalEntry.entry_kind == "message",
+                    SessionWalEntry.session_id == session_id,
+                    SessionWalEntry.turn_ordinal > int(turn_ordinal),
+                    SessionWalEntry.active == 1,
+                )
+                .values(active=0, updated_at=now)
             )
-            affected = cursor.rowcount
-            conn.execute("UPDATE sessions SET updated_at = ? WHERE session_id = ?;", (now, session_id))
+            affected = int(getattr(res, "rowcount", 0) or 0)
+            sess.execute(
+                update(SessionWalEntry)
+                .where(SessionWalEntry.entry_kind == "session", SessionWalEntry.session_id == session_id)
+                .values(updated_at=now)
+            )
             logger.info(
                 f"[SessionDbWal] Deactivated {affected} messages in session '{session_id}' above turn {turn_ordinal}."
             )
             return affected
 
     def get_tool_records(self, session_id: str, turn_ordinal: Optional[int] = None) -> List[Dict[str, Any]]:
-        """Fetch tool execution records for session."""
-        sql = """
-            SELECT id, session_id, turn_ordinal, tool_name, arguments_json, output_text, is_error, has_side_effects, created_at
-            FROM tool_records
-            WHERE session_id = ?
-        """
-        params: List[Any] = [session_id]
-        if turn_ordinal is not None:
-            sql += " AND turn_ordinal = ?"
-            params.append(turn_ordinal)
-        sql += " ORDER BY id ASC;"
-
-        if self._read_pool:
-            with self._read_pool.acquire_reader() as conn:
-                cursor = conn.execute(sql, params)
-                return [dict(row) for row in cursor.fetchall()]
-        else:
-            conn = self.get_connection()
-            cursor = conn.execute(sql, params)
-            return [dict(row) for row in cursor.fetchall()]
+        with self._session_scope() as sess:
+            stmt = select(SessionWalEntry).where(
+                SessionWalEntry.entry_kind == "tool_record",
+                SessionWalEntry.session_id == session_id,
+            )
+            if turn_ordinal is not None:
+                stmt = stmt.where(SessionWalEntry.turn_ordinal == int(turn_ordinal))
+            stmt = stmt.order_by(SessionWalEntry.id.asc())
+            rows = sess.execute(stmt).scalars().all()
+            return [
+                {
+                    "id": int(r.id),
+                    "session_id": str(r.session_id),
+                    "turn_ordinal": int(r.turn_ordinal),
+                    "tool_name": str(r.tool_name or ""),
+                    "arguments_json": r.payload_json,
+                    "output_text": r.content,
+                    "is_error": int(r.is_error),
+                    "has_side_effects": int(r.has_side_effects),
+                    "created_at": float(r.created_at),
+                }
+                for r in rows
+            ]
 
     def get_session(self, session_id: str) -> Optional[Dict[str, Any]]:
-        """Fetch session metadata."""
-        sql = "SELECT * FROM sessions WHERE session_id = ?;"
-        if self._read_pool:
-            with self._read_pool.acquire_reader() as conn:
-                cursor = conn.execute(sql, (session_id,))
-                row = cursor.fetchone()
-                return dict(row) if row else None
-        else:
-            conn = self.get_connection()
-            cursor = conn.execute(sql, (session_id,))
-            row = cursor.fetchone()
-            return dict(row) if row else None
+        with self._session_scope() as sess:
+            row = sess.execute(
+                select(SessionWalEntry).where(
+                    SessionWalEntry.entry_kind == "session",
+                    SessionWalEntry.session_id == session_id,
+                )
+            ).scalar_one_or_none()
+            if row is None:
+                return None
+            meta = self._parse_session_meta(row)
+            return {
+                "session_id": str(row.session_id),
+                "title": meta.get("title", "Session"),
+                "created_at": float(row.created_at),
+                "updated_at": float(row.updated_at or row.created_at),
+                "parent_session_id": meta.get("parent_session_id"),
+                "root_session_id": meta.get("root_session_id", row.session_id),
+                "end_reason": meta.get("end_reason"),
+                "total_tokens": int(meta.get("total_tokens", 0)),
+                "metadata_json": meta.get("metadata_json", "{}"),
+            }
+
+    def list_recent_session_ids(self, limit: int = 50) -> List[str]:
+        with self._session_scope() as sess:
+            rows = (
+                sess.execute(
+                    select(SessionWalEntry.session_id)
+                    .where(SessionWalEntry.entry_kind == "session")
+                    .order_by(SessionWalEntry.updated_at.desc())
+                    .limit(limit)
+                )
+                .scalars()
+                .all()
+            )
+            return [str(s) for s in rows]
+
+    def find_fence_messages(self, session_id: Optional[str] = None) -> List[Tuple[int, str, str]]:
+        with self._session_scope() as sess:
+            stmt = select(SessionWalEntry.id, SessionWalEntry.session_id, SessionWalEntry.content).where(
+                SessionWalEntry.entry_kind == "message",
+                SessionWalEntry.content.like("%```%"),
+            )
+            if session_id:
+                stmt = stmt.where(SessionWalEntry.session_id == session_id)
+            rows = sess.execute(stmt).all()
+            return [(int(r[0]), str(r[1]), str(r[2] or "")) for r in rows]
+
+    def update_message_content(self, row_id: int, content: str) -> None:
+        now = time.time()
+        with self._session_scope() as sess:
+            sess.execute(
+                update(SessionWalEntry)
+                .where(SessionWalEntry.id == int(row_id), SessionWalEntry.entry_kind == "message")
+                .values(content=content, updated_at=now)
+            )
+
+    def has_financial_side_effects(self, session_id: str, min_turn_ordinal: int) -> bool:
+        with self._session_scope() as sess:
+            cnt = sess.execute(
+                select(func.count(SessionWalEntry.id)).where(
+                    SessionWalEntry.entry_kind == "tool_record",
+                    SessionWalEntry.session_id == session_id,
+                    SessionWalEntry.turn_ordinal >= int(min_turn_ordinal),
+                    SessionWalEntry.has_side_effects == 1,
+                )
+            ).scalar_one_or_none()
+            return int(cnt or 0) > 0
+
+    def mark_messages_carrier(self, session_id: str, min_turn_ordinal: int, carrier_marker: str) -> int:
+        now = time.time()
+        with self._session_scope() as sess:
+            res = sess.execute(
+                update(SessionWalEntry)
+                .where(
+                    SessionWalEntry.entry_kind == "message",
+                    SessionWalEntry.session_id == session_id,
+                    SessionWalEntry.turn_ordinal >= int(min_turn_ordinal),
+                )
+                .values(carrier_marker=carrier_marker, updated_at=now)
+            )
+            return int(getattr(res, "rowcount", 0) or 0)
+
+    def delete_messages_from_row(self, session_id: str, min_row_id: int) -> int:
+        with self._session_scope() as sess:
+            res = sess.execute(
+                delete(SessionWalEntry).where(
+                    SessionWalEntry.entry_kind == "message",
+                    SessionWalEntry.session_id == session_id,
+                    SessionWalEntry.id >= int(min_row_id),
+                )
+            )
+            return int(getattr(res, "rowcount", 0) or 0)
+
+    def insert_system_message(
+        self,
+        session_id: str,
+        content: str,
+        turn_ordinal: int,
+        created_at: Optional[float] = None,
+    ) -> int:
+        return self.append_message(
+            session_id=session_id,
+            role="system",
+            content=content,
+            turn_ordinal=turn_ordinal,
+            created_at=created_at,
+        )
+
+    def update_session_metadata(
+        self,
+        session_id: str,
+        *,
+        metadata_json: Optional[str] = None,
+        end_reason: Optional[str] = None,
+    ) -> None:
+        now = time.time()
+        with self._session_scope() as sess:
+            row = sess.execute(
+                select(SessionWalEntry).where(
+                    SessionWalEntry.entry_kind == "session",
+                    SessionWalEntry.session_id == session_id,
+                )
+            ).scalar_one_or_none()
+            if row is None:
+                return
+            cur = self._parse_session_meta(row)
+            if metadata_json is not None:
+                cur["metadata_json"] = metadata_json
+            if end_reason is not None:
+                cur["end_reason"] = end_reason
+            row.payload_json = json.dumps(cur)
+            row.updated_at = now
 
     def wal_checkpoint(self, mode: str = "PASSIVE") -> Tuple[int, int, int]:
-        """
-        Execute WAL checkpoint (PASSIVE, FULL, RESTART, TRUNCATE) with file lock protection.
-        Returns (busy, log, checkpointed) page counts.
-        """
         valid_modes = {"PASSIVE", "FULL", "RESTART", "TRUNCATE"}
         target_mode = mode.upper()
         if target_mode not in valid_modes:
             raise ValueError(f"Invalid WAL checkpoint mode: {mode}")
-
-        with FileLockGuard(self.lock_path):
-            conn = self.get_connection()
-            cursor = conn.execute(f"PRAGMA wal_checkpoint({target_mode});")
-            res = cursor.fetchone()
+        if self._engine.dialect.name != "sqlite":
+            return (0, 0, 0)
+        with FileLockGuard(self.lock_path), self._engine.begin() as conn:
+            res = conn.exec_driver_sql(f"PRAGMA wal_checkpoint({target_mode});").fetchone()
             return (int(res[0]), int(res[1]), int(res[2])) if res else (0, 0, 0)
 
     def vacuum_into(self, destination: Path) -> None:
-        """Atomic hot backup to a standalone SQLite database file via staging file and os.replace."""
+        import os
         import uuid
 
+        if self._engine.dialect.name != "sqlite":
+            raise RuntimeError("vacuum_into is supported only on SQLite backends.")
         dest = Path(destination).resolve()
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp_dest = dest.parent / f".vacuum_{uuid.uuid4().hex}_{dest.name}"
         with FileLockGuard(self.lock_path):
             try:
-                conn = self.get_connection()
                 tmp_str = str(tmp_dest).replace("'", "''")
-                conn.execute(f"VACUUM INTO '{tmp_str}';")
+                with self._engine.connect() as conn:
+                    conn.exec_driver_sql(f"VACUUM INTO '{tmp_str}';")
                 os.replace(tmp_dest, dest)
             finally:
                 if tmp_dest.exists():
@@ -561,21 +629,21 @@ class SessionDbWal:
                         logger.debug("[SessionDbWal] Temp export file unlink failed: %s", exc)
 
     def close(self) -> None:
-        """Close connection and connection pool."""
         if self._read_pool is not None:
             self._read_pool.close()
             self._read_pool = None
-
-        with self._conns_lock:
-            for conn in list(self._all_conns):
+        with self._raw_conns_lock:
+            for c in list(self._raw_conns):
                 try:
-                    conn.close()
+                    c.close()
                 except Exception as exc:
-                    logger.debug("[SessionDbWal] Shutdown connection close skipped: %s", exc)
-            self._all_conns.clear()
-
-        if hasattr(self._local, "conn"):
-            self._local.conn = None
+                    logger.debug("[SessionDbWal] Raw conn close skipped: %s", exc)
+            self._raw_conns.clear()
+        if self._explicit_db_path is not None:
+            try:
+                self._engine.dispose()
+            except Exception as exc:
+                logger.debug("[SessionDbWal] Engine dispose skipped: %s", exc)
 
 
 _GLOBAL_SESSION_DB_WAL: Optional[SessionDbWal] = None
@@ -583,7 +651,6 @@ _GLOBAL_SESSION_DB_WAL_LOCK = threading.RLock()
 
 
 def get_session_db_wal(db_path: Optional[Path] = None) -> SessionDbWal:
-    """Retrieve or initialize the global shared SessionDbWal instance."""
     global _GLOBAL_SESSION_DB_WAL
     with _GLOBAL_SESSION_DB_WAL_LOCK:
         if _GLOBAL_SESSION_DB_WAL is None:
@@ -592,9 +659,18 @@ def get_session_db_wal(db_path: Optional[Path] = None) -> SessionDbWal:
 
 
 def close_session_db_wal() -> None:
-    """Close and reset the global shared SessionDbWal instance."""
     global _GLOBAL_SESSION_DB_WAL
     with _GLOBAL_SESSION_DB_WAL_LOCK:
         if _GLOBAL_SESSION_DB_WAL is not None:
             _GLOBAL_SESSION_DB_WAL.close()
             _GLOBAL_SESSION_DB_WAL = None
+
+
+__all__ = [
+    "DEFAULT_SESSION_DB_PATH",
+    "SessionDbReadPool",
+    "SessionDbWal",
+    "check_fd_headroom",
+    "close_session_db_wal",
+    "get_session_db_wal",
+]

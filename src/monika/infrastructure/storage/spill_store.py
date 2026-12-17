@@ -43,12 +43,12 @@ _DEFAULT_SPILL_TTL_SECONDS = 48 * 3600.0  # 48 hours
 
 
 def get_default_spill_dir() -> Path:
-    """Resolve OS-appropriate default spill directory respecting MONIKA_DATA_DIR/MONIKA_HOME."""
+    """Resolve canonical OS-appropriate default spill directory (`get_data_dir() / 'spill'`)."""
     if os.environ.get("MONIKA_DATA_DIR") or os.environ.get("MONIKA_HOME"):
-        return get_data_dir() / "tool_spill"
+        return get_data_dir() / "spill"
     if sys.platform == "win32" and "LOCALAPPDATA" in os.environ:
-        return Path(os.environ["LOCALAPPDATA"]) / "monika" / "tool_spill"
-    return get_data_dir() / "tool_spill"
+        return Path(os.environ["LOCALAPPDATA"]) / "monika" / "spill"
+    return get_data_dir() / "spill"
 
 
 def encode_safe_segment(name: str) -> str:
@@ -108,8 +108,9 @@ class SpillStore(metaclass=ContainerSingletonMeta):
         root_dir: Optional[Union[str, Path]] = None,
     ) -> None:
         resolved = root_dir if root_dir is not None else base_dir
-        self.base_dir = Path(resolved) if resolved is not None else (get_data_dir() / "spill_store")
-        self.root_dir = Path(resolved) if resolved is not None else get_default_spill_dir()
+        default_dir = get_default_spill_dir()
+        self.base_dir = Path(resolved) if resolved is not None else default_dir
+        self.root_dir = Path(resolved) if resolved is not None else default_dir
         self.max_preview_chars = max_preview_chars
         if base_dir is not None and root_dir is None:
             self.base_dir.mkdir(parents=True, exist_ok=True)

@@ -20,7 +20,7 @@ from monika.core.container import (
 logger = logging.getLogger("TradingAgent.ToolResultStorage")
 
 
-_FALLBACK_STORAGE_DIR = Path("data/tool_results")
+_FALLBACK_STORAGE_DIR = Path("data/spill")
 
 
 class ToolResultStorage(metaclass=ContainerSingletonMeta):
@@ -38,7 +38,7 @@ class ToolResultStorage(metaclass=ContainerSingletonMeta):
         else:
             from monika.core.paths import get_data_dir
 
-            resolved_dir = get_data_dir() / "tool_results"
+            resolved_dir = get_data_dir() / "spill"
         self._use_canonical_port = storage_dir is None and self.DEFAULT_STORAGE_DIR == _FALLBACK_STORAGE_DIR
         self.storage_dir = resolved_dir
         self.threshold_bytes = threshold_bytes

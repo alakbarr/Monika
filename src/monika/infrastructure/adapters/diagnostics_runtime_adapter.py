@@ -18,8 +18,11 @@ from monika.domain.ports.diagnostics_runtime_port import (
     AuthCliDiagnosticsSnapshot,
     DatabaseDiagnosticsResult,
     DiagnosticsRuntimePort,
+    MissionCronHealthDTO,
+    OfflineSqliteCheckDTO,
     PriceIntegrityDiagnosticsResult,
     TerminalSdkProbeResult,
+    WalIntegrityItemDTO,
 )
 
 logger = logging.getLogger("TradingAgent.DiagnosticsRuntimeAdapter")
@@ -239,6 +242,162 @@ class InfrastructureDiagnosticsRuntimeAdapter(DiagnosticsRuntimePort):
         from monika.infrastructure.providers.provider_registry import ProviderRegistry
 
         ProviderRegistry.register(plugin_id, plugin)
+
+    def probe_mission_and_cron_health(self, data_dir: Optional[Path] = None) -> MissionCronHealthDTO:
+        import sqlite3
+        from contextlib import closing
+        from sqlalchemy import func, inspect, select
+        from monika.core.paths import get_data_dir
+        from monika.infrastructure.database.models import CronJob, Mission
+        from monika.infrastructure.database.sync_engine import (
+            create_sync_session_factory,
+            get_sync_engine,
+            resolve_sync_database_url,
+        )
+
+        base_dir = data_dir if data_dir is not None else get_data_dir()
+        missions_db = base_dir / "missions" / "missions.db"
+        cron_db = base_dir / "universal_cron.db"
+        canonical_db = base_dir / "monika.db"
+        running_cnt = 0
+        active_cron = 0
+        canonical_has_tables = False
+        try:
+            eng = None
+            sync_url = resolve_sync_database_url()
+            if data_dir is not None and (data_dir != get_data_dir() or sync_url.startswith("sqlite")):
+                if canonical_db.exists():
+                    eng = get_sync_engine(canonical_db, isolated=True)
+            elif not sync_url.startswith("sqlite") or canonical_db.exists():
+                eng = get_sync_engine()
+
+            if eng is not None:
+                insp = inspect(eng)
+                tbls = set(insp.get_table_names())
+                if "missions" in tbls or "cron_jobs" in tbls:
+                    canonical_has_tables = True
+                    with create_sync_session_factory(eng)() as sess:
+                        if "missions" in tbls:
+                            running_cnt = int(
+                                sess.execute(
+                                    select(func.count(Mission.mission_id)).where(
+                                        Mission.status.in_(("RUNNING", "running", "QUEUED"))
+                                    )
+                                ).scalar_one_or_none()
+                                or 0
+                            )
+                        if "cron_jobs" in tbls:
+                            active_cron = int(
+                                sess.execute(
+                                    select(func.count(CronJob.job_id)).where(CronJob.is_active == 1)
+                                ).scalar_one_or_none()
+                                or 0
+                            )
+        except Exception as exc:
+            logger.debug("Canonical mission/cron probe fallback: %s", exc)
+
+        if not canonical_has_tables and not missions_db.exists() and not cron_db.exists():
+            return MissionCronHealthDTO(initialized=False)
+
+        if not canonical_has_tables and missions_db.exists():
+            try:
+                with closing(sqlite3.connect(str(missions_db), timeout=1.0)) as conn:
+                    row = conn.execute("SELECT COUNT(*) FROM missions WHERE LOWER(status) = 'running'").fetchone()
+                    running_cnt = int(row[0]) if row else 0
+            except sqlite3.Error as exc:
+                return MissionCronHealthDTO(initialized=True, error=str(exc))
+
+        return MissionCronHealthDTO(
+            initialized=True,
+            running_missions=running_cnt,
+            active_cron_jobs=active_cron,
+        )
+
+    def probe_offline_sqlite_file(self, file_path: Path) -> OfflineSqliteCheckDTO:
+        import sqlite3
+
+        if file_path.exists():
+            try:
+                conn = sqlite3.connect(str(file_path), timeout=5.0)
+                cursor = conn.cursor()
+                cursor.execute("PRAGMA integrity_check;")
+                res = cursor.fetchone()
+                conn.close()
+                if res and res[0] == "ok":
+                    return OfflineSqliteCheckDTO(
+                        status="OK",
+                        detail=f"Offline SQLite integrity verified ({file_path.name}).",
+                    )
+                return OfflineSqliteCheckDTO(status="WARN", detail=f"Integrity check returned: {res}")
+            except Exception as e:
+                return OfflineSqliteCheckDTO(status="WARN", detail=f"Offline SQLite check failed: {e}")
+
+        parent_dir = file_path.parent
+        if parent_dir.exists() and os.access(parent_dir, os.W_OK):
+            return OfflineSqliteCheckDTO(
+                status="OK",
+                detail=f"SQLite target file will be initialized in {parent_dir}.",
+            )
+        return OfflineSqliteCheckDTO(
+            status="WARN",
+            detail=f"SQLite directory not writable or missing: {parent_dir}",
+        )
+
+    def probe_wal_stores_health(self) -> list[WalIntegrityItemDTO]:
+        import sqlite3
+        from monika.core.paths import (
+            get_checkpoints_db_path,
+            get_data_dir,
+            get_harness_state_db_path,
+            get_session_db_path,
+        )
+        from monika.infrastructure.database.db import get_canonical_db_path
+
+        candidates = [
+            get_canonical_db_path(),
+            get_session_db_path(),
+            get_checkpoints_db_path(),
+            get_harness_state_db_path(),
+            get_data_dir() / "universal_cron.db",
+        ]
+        seen: set[Path] = set()
+        items: list[WalIntegrityItemDTO] = []
+        for db_file in candidates:
+            resolved = db_file.resolve()
+            if resolved in seen or not resolved.exists():
+                continue
+            seen.add(resolved)
+            try:
+                conn = sqlite3.connect(str(resolved), timeout=5.0)
+                cursor = conn.cursor()
+                cursor.execute("PRAGMA integrity_check;")
+                res = cursor.fetchone()
+                conn.close()
+                if res and res[0] == "ok":
+                    items.append(
+                        WalIntegrityItemDTO(
+                            name=f"wal:{resolved.name}",
+                            status="OK",
+                            detail=f"Integrity check passed ({resolved.name}).",
+                        )
+                    )
+                else:
+                    items.append(
+                        WalIntegrityItemDTO(
+                            name=f"wal:{resolved.name}",
+                            status="WARN",
+                            detail=f"Integrity check returned: {res}",
+                        )
+                    )
+            except Exception as e:
+                items.append(
+                    WalIntegrityItemDTO(
+                        name=f"wal:{resolved.name}",
+                        status="WARN",
+                        detail=f"WAL check error: {e}",
+                    )
+                )
+        return items
 
 
 __all__ = ["InfrastructureDiagnosticsRuntimeAdapter"]

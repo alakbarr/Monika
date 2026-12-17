@@ -13,6 +13,7 @@ plugin registration.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Mapping, Optional, Protocol, runtime_checkable
 
 
@@ -66,6 +67,33 @@ class PriceIntegrityDiagnosticsResult:
     error: Optional[str] = None
 
 
+@dataclass(frozen=True)
+class WalIntegrityItemDTO:
+    """Result of probing one local or canonical WAL store."""
+
+    name: str
+    status: str
+    detail: str
+
+
+@dataclass(frozen=True)
+class MissionCronHealthDTO:
+    """Summary health of autonomous mission and cron schedules."""
+
+    initialized: bool
+    running_missions: int = 0
+    active_cron_jobs: int = 0
+    error: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class OfflineSqliteCheckDTO:
+    """Result of offline SQLite integrity check."""
+
+    status: str
+    detail: str
+
+
 @runtime_checkable
 class DiagnosticsRuntimePort(Protocol):
     """Strictly typed runtime port for system diagnostics and plugin infrastructure hooks."""
@@ -109,11 +137,26 @@ class DiagnosticsRuntimePort(Protocol):
         """Register an LLM provider plugin instance in the infrastructure provider registry."""
         ...
 
+    def probe_mission_and_cron_health(self, data_dir: Optional[Path] = None) -> MissionCronHealthDTO:
+        """Inspect active missions and scheduled cron jobs from canonical/local storage."""
+        ...
+
+    def probe_wal_stores_health(self) -> list[WalIntegrityItemDTO]:
+        """Inspect runtime WAL stores integrity and report per-store diagnostics."""
+        ...
+
+    def probe_offline_sqlite_file(self, file_path: Path) -> OfflineSqliteCheckDTO:
+        """Verify integrity of an offline SQLite database file."""
+        ...
+
 
 __all__ = [
     "AuthCliDiagnosticsSnapshot",
     "DatabaseDiagnosticsResult",
     "DiagnosticsRuntimePort",
+    "MissionCronHealthDTO",
+    "OfflineSqliteCheckDTO",
     "PriceIntegrityDiagnosticsResult",
     "TerminalSdkProbeResult",
+    "WalIntegrityItemDTO",
 ]

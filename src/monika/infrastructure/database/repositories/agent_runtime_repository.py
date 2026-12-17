@@ -23,8 +23,19 @@ from monika.infrastructure.database import cost_tracker as cost_tracker_mod
 from monika.infrastructure.database import db as db_mod
 from monika.infrastructure.database import event_store as event_store_mod
 from monika.infrastructure.database import safe_ops as safe_ops_mod
-from monika.infrastructure.database import sqlite_wal as sqlite_wal_mod
-from monika.infrastructure.database.models import Base, NewsItem, PriceOHLCV, SessionStreamIndex, SystemConfig
+from monika.infrastructure.database.models import (
+    Base,
+    NewsItem,
+    PriceOHLCV,
+    SessionStreamIndex,
+    SubagentRun,
+    SystemConfig,
+)
+from monika.infrastructure.database.sync_engine import (
+    create_sync_session_factory,
+    ensure_tables_sync,
+    get_sync_engine,
+)
 
 logger = logging.getLogger("Monika.Infrastructure.AgentRuntimeRepository")
 
@@ -364,19 +375,39 @@ class SqlAlchemyAgentRuntimeRepository:
         depth: int,
         now_iso: str,
     ) -> None:
-        conn = sqlite_wal_mod.open_wal_connection(db_path)
+        eng = get_sync_engine(db_path, isolated=db_path is not None)
+        ensure_tables_sync(eng, ("subagent_runs",))
+        factory = create_sync_session_factory(eng)
         try:
-            conn.execute(
-                """
-                INSERT OR REPLACE INTO subagent_runs
-                (run_id, parent_session_id, role_name, depth, status, created_at, updated_at, result_summary, error)
-                VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)
-                """,
-                (run_id, parent_session_id, role_name, int(depth), "running", now_iso, now_iso),
-            )
-            conn.commit()
+            with factory() as sess:
+                existing = sess.get(SubagentRun, run_id)
+                if existing is None:
+                    sess.add(
+                        SubagentRun(
+                            run_id=run_id,
+                            parent_session_id=parent_session_id,
+                            role_name=role_name,
+                            depth=int(depth),
+                            status="running",
+                            created_at=now_iso,
+                            updated_at=now_iso,
+                            result_summary=None,
+                            error=None,
+                        )
+                    )
+                else:
+                    existing.parent_session_id = parent_session_id
+                    existing.role_name = role_name
+                    existing.depth = int(depth)
+                    existing.status = "running"
+                    existing.created_at = now_iso
+                    existing.updated_at = now_iso
+                    existing.result_summary = None
+                    existing.error = None
+                sess.commit()
         finally:
-            conn.close()
+            if db_path is not None:
+                eng.dispose()
 
     def record_subagent_run_finish(
         self,
@@ -388,19 +419,21 @@ class SqlAlchemyAgentRuntimeRepository:
         result_summary: Optional[str] = None,
         error: Optional[str] = None,
     ) -> None:
-        conn = sqlite_wal_mod.open_wal_connection(db_path)
+        eng = get_sync_engine(db_path, isolated=db_path is not None)
+        ensure_tables_sync(eng, ("subagent_runs",))
+        factory = create_sync_session_factory(eng)
         try:
-            conn.execute(
-                """
-                UPDATE subagent_runs
-                SET status = ?, updated_at = ?, result_summary = ?, error = ?
-                WHERE run_id = ?
-                """,
-                (status, now_iso, result_summary, error, run_id),
-            )
-            conn.commit()
+            with factory() as sess:
+                row = sess.get(SubagentRun, run_id)
+                if row is not None:
+                    row.status = status
+                    row.updated_at = now_iso
+                    row.result_summary = result_summary
+                    row.error = error
+                sess.commit()
         finally:
-            conn.close()
+            if db_path is not None:
+                eng.dispose()
 
     def get_subagent_run(
         self,
@@ -408,12 +441,28 @@ class SqlAlchemyAgentRuntimeRepository:
         db_path: Optional[Path],
         run_id: str,
     ) -> Optional[dict[str, object]]:
-        conn = sqlite_wal_mod.open_wal_connection(db_path)
+        eng = get_sync_engine(db_path, isolated=db_path is not None)
+        ensure_tables_sync(eng, ("subagent_runs",))
+        factory = create_sync_session_factory(eng)
         try:
-            row = conn.execute("SELECT * FROM subagent_runs WHERE run_id = ?", (run_id,)).fetchone()
-            return dict(row) if row is not None else None
+            with factory() as sess:
+                row = sess.get(SubagentRun, run_id)
+                if row is None:
+                    return None
+                return {
+                    "run_id": row.run_id,
+                    "parent_session_id": row.parent_session_id,
+                    "role_name": row.role_name,
+                    "depth": int(row.depth),
+                    "status": row.status,
+                    "created_at": row.created_at,
+                    "updated_at": row.updated_at,
+                    "result_summary": row.result_summary,
+                    "error": row.error,
+                }
         finally:
-            conn.close()
+            if db_path is not None:
+                eng.dispose()
 
     async def get_latest_close_price(
         self,

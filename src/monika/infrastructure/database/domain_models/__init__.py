@@ -133,6 +133,18 @@ from monika.infrastructure.database.domain_models.remote_nodes import (
     PairedDevice,
     PairingChallenge,
 )
+from monika.infrastructure.database.domain_models.runtime_stores import (
+    CronDelivery,
+    Mission,
+    MissionEvent,
+    SessionWalBlob,
+    SessionWalEntry,
+    SharedTask,
+    SubagentRun,
+    TaskHistory,
+    TurnJournalEntry,
+    WebhookNonce,
+)
 from monika.infrastructure.database.domain_models.workspace import ChartDrawing
 
 __all__ = [
@@ -250,4 +262,15 @@ __all__ = [
     "OnboardingState",
     "PairedDevice",
     "PairingChallenge",
+    # Wave 4 Unified Runtime Stores
+    "CronDelivery",
+    "Mission",
+    "MissionEvent",
+    "SessionWalBlob",
+    "SessionWalEntry",
+    "SharedTask",
+    "SubagentRun",
+    "TaskHistory",
+    "TurnJournalEntry",
+    "WebhookNonce",
 ]

@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
-from monika.application.agent.harness.interactive_todo import TodoItem
+from monika.application.agent.harness.interactive_todo import VALID_STATUSES, TodoItem, TodoListState
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
 logger = logging.getLogger("TradingAgent.Tools.Todo")
@@ -43,7 +43,7 @@ class TodoActionInput(BaseModel):
 
 
 class TodoTracker:
-    """Manages persistent checklist items on disk."""
+    """Manages persistent checklist items synchronized through `TodoListState`."""
 
     def __init__(self, file_path: Optional[str] = None):
         if file_path is None:
@@ -51,9 +51,13 @@ class TodoTracker:
 
             file_path = str(get_data_dir() / "todos.json")
         self.file_path = file_path
+        self._state = TodoListState()
         self._todos: Dict[int, TodoItem] = {}
         self._next_id = 1
         self._load()
+
+    def _sync_state(self) -> None:
+        self._state.todos = sorted(self._todos.values(), key=lambda x: x.id)
 
     def _load(self) -> None:
         if os.path.exists(self.file_path):
@@ -65,10 +69,12 @@ class TodoTracker:
                         self._todos[t.id] = t
                         if t.id >= self._next_id:
                             self._next_id = t.id + 1
+                self._sync_state()
             except Exception as e:
                 logger.debug(f"[TodoTracker] Could not load todos: {e}")
 
     def _save(self) -> None:
+        self._sync_state()
         try:
             os.makedirs(os.path.dirname(os.path.abspath(self.file_path)), exist_ok=True)
             with open(self.file_path, "w", encoding="utf-8") as f:
@@ -91,7 +97,7 @@ class TodoTracker:
         return item
 
     def list_items(self, status: Optional[str] = None) -> List[TodoItem]:
-        items = list(self._todos.values())
+        items = list(self._state.todos or self._todos.values())
         if status:
             s_clean = status.lower().strip()
             items = [i for i in items if i.status == s_clean]
@@ -102,7 +108,10 @@ class TodoTracker:
         item = self._todos.get(task_id)
         if not item:
             return None
-        item.status = status.lower().strip()
+        s_clean = status.lower().strip()
+        if s_clean not in VALID_STATUSES:
+            raise ValueError(f"Invalid todo status '{status}'. Must be one of: {', '.join(sorted(VALID_STATUSES))}.")
+        item.status = s_clean
         item.updated_at = time.time()
         self._save()
         return item

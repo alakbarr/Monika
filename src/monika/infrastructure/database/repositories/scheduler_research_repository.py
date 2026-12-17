@@ -25,13 +25,18 @@ from monika.domain.ports.scheduler_research_store_port import (
 from monika.infrastructure.database import db as db_mod
 from monika.infrastructure.database.models import (
     ActivityLog,
+    CronDelivery,
     DecisionReflection,
     NewsDigestSlice,
     PaperTradeRecord,
     PriceOHLCV,
     SystemConfig,
 )
-from monika.infrastructure.database.sqlite_wal import open_wal_connection
+from monika.infrastructure.database.sync_engine import (
+    create_sync_session_factory,
+    ensure_tables_sync,
+    get_sync_engine,
+)
 
 
 class SqlAlchemySchedulerResearchRepository(SchedulerResearchStorePort):
@@ -197,19 +202,26 @@ class SqlAlchemySchedulerResearchRepository(SchedulerResearchStorePort):
         created_at: str,
         db_path: Optional[Path] = None,
     ) -> None:
-        conn = open_wal_connection(db_path)
+        eng = get_sync_engine(db_path, isolated=db_path is not None)
+        ensure_tables_sync(eng, ("cron_deliveries",))
+        factory = create_sync_session_factory(eng)
         try:
-            conn.execute(
-                """
-                INSERT INTO cron_deliveries
-                (delivery_id, job_id, target_session_id, payload_json, status, created_at, delivered_at)
-                VALUES (?, ?, ?, ?, 'pending', ?, NULL)
-                """,
-                (delivery_id, job_id, target_session_id or "default", json.dumps({"text": payload_text}), created_at),
-            )
-            conn.commit()
+            with factory() as sess:
+                sess.add(
+                    CronDelivery(
+                        delivery_id=delivery_id,
+                        job_id=job_id,
+                        target_session_id=target_session_id or "default",
+                        payload_json=json.dumps({"text": payload_text}),
+                        status="pending",
+                        created_at=created_at,
+                        delivered_at=None,
+                    )
+                )
+                sess.commit()
         finally:
-            conn.close()
+            if db_path is not None:
+                eng.dispose()
 
     def drain_pending_cron_deliveries(
         self,
@@ -218,36 +230,40 @@ class SqlAlchemySchedulerResearchRepository(SchedulerResearchStorePort):
         delivered_at: str,
         db_path: Optional[Path] = None,
     ) -> list[CronDeliveryRecord]:
-        conn = open_wal_connection(db_path)
+        eng = get_sync_engine(db_path, isolated=db_path is not None)
+        ensure_tables_sync(eng, ("cron_deliveries",))
+        factory = create_sync_session_factory(eng)
         drained: list[CronDeliveryRecord] = []
         try:
-            rows = conn.execute(
-                """
-                SELECT delivery_id, job_id, payload_json, created_at
-                FROM cron_deliveries
-                WHERE target_session_id = ? AND status = 'pending'
-                ORDER BY created_at ASC
-                """,
-                (target_session_id or "default",),
-            ).fetchall()
-            for r in rows:
-                payload = json.loads(r["payload_json"])
-                text = str(payload.get("text", ""))
-                drained.append(
-                    CronDeliveryRecord(
-                        delivery_id=str(r["delivery_id"]),
-                        job_id=str(r["job_id"]),
-                        text=text,
-                        created_at=str(r["created_at"]),
+            with factory() as sess:
+                rows = (
+                    sess.execute(
+                        select(CronDelivery)
+                        .where(
+                            CronDelivery.target_session_id == (target_session_id or "default"),
+                            CronDelivery.status == "pending",
+                        )
+                        .order_by(CronDelivery.created_at.asc())
                     )
+                    .scalars()
+                    .all()
                 )
-                conn.execute(
-                    "UPDATE cron_deliveries SET status = 'delivered', delivered_at = ? WHERE delivery_id = ?",
-                    (delivered_at, r["delivery_id"]),
-                )
-            conn.commit()
+                for row in rows:
+                    payload = json.loads(row.payload_json)
+                    drained.append(
+                        CronDeliveryRecord(
+                            delivery_id=str(row.delivery_id),
+                            job_id=str(row.job_id),
+                            text=str(payload.get("text", "")),
+                            created_at=str(row.created_at),
+                        )
+                    )
+                    row.status = "delivered"
+                    row.delivered_at = delivered_at
+                sess.commit()
         finally:
-            conn.close()
+            if db_path is not None:
+                eng.dispose()
         return drained
 
 

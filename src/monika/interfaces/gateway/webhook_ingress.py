@@ -29,7 +29,6 @@ from monika.core.container import (
     clear_container_singleton,
     resolve_container_singleton,
 )
-from monika.core.paths import resolve_data_path
 from monika.interfaces.gateway.webhook_normalizer import normalize_tradingview_payload
 
 logger = logging.getLogger("TradingAgent.Gateway.WebhookIngress")
@@ -171,7 +170,7 @@ class WebhookIngressRouter(metaclass=ContainerSingletonMeta):
         self.enforce_timestamp = enforce_timestamp
         self._handlers: Dict[str, List[WebhookHandler]] = collections.defaultdict(list)
         self._seen_nonces: collections.OrderedDict[str, float] = collections.OrderedDict()
-        self._nonce_db_path = Path(nonce_db_path) if nonce_db_path else resolve_data_path("webhook_nonces.db")
+        self._nonce_db_path = Path(nonce_db_path) if nonce_db_path else None
         self._nonce_store = create_webhook_nonce_store(self._nonce_db_path)
         self._lock = asyncio.Lock()
 

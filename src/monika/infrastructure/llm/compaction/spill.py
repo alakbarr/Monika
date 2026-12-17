@@ -54,7 +54,7 @@ def spill_tool_output(
     if '"_spill_status": "truncated"' in head_probe or '"status": "spilled_to_disk"' in head_probe:
         return tool_output
 
-    resolved_spill_dir = spill_dir or str(get_data_dir() / "tool_spill")
+    resolved_spill_dir = spill_dir or str(get_data_dir() / "spill")
     try:
         os.makedirs(resolved_spill_dir, exist_ok=True)
         content_hash = hashlib.sha256(tool_output.encode("utf-8")).hexdigest()[:12]

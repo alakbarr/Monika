@@ -153,7 +153,7 @@ class SystemDoctor:
             os.path.join(base_dir, "data"),
             os.path.join(base_dir, "config"),
             os.path.join(base_dir, "logs"),
-            os.path.join(base_dir, "data", "cache", "spillover"),
+            os.path.join(base_dir, "data", "spill"),
         ]
         for d in req_dirs:
             if await asyncio.to_thread(os.path.exists, d):

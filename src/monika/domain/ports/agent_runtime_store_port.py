@@ -45,6 +45,28 @@ class SessionWalStorePort(Protocol):
         """Return ordered historical conversation messages for `session_id`."""
         ...
 
+    def has_financial_side_effects(self, session_id: str, min_turn_ordinal: int) -> bool:
+        """Return True if any recorded tool execution at or after `min_turn_ordinal` had financial side effects."""
+        ...
+
+    def mark_messages_carrier(self, session_id: str, min_turn_ordinal: int, carrier_marker: str) -> int:
+        """Attach persistent carrier markers to messages at or after `min_turn_ordinal`."""
+        ...
+
+    def delete_messages_from_row(self, session_id: str, min_row_id: int) -> int:
+        """Delete messages at or above `min_row_id` for `session_id` and return deleted count."""
+        ...
+
+    def insert_system_message(
+        self,
+        session_id: str,
+        content: str,
+        turn_ordinal: int,
+        created_at: Optional[float] = None,
+    ) -> int:
+        """Insert a preserved synthetic system message and return its assigned row ID."""
+        ...
+
 
 @runtime_checkable
 class AgentRuntimeStorePort(Protocol):

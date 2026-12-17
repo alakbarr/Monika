@@ -2,38 +2,78 @@
 # File: infrastructure/database/webhook_nonce_store.py
 # ==============================================================================
 
-"""Durable SQLite WAL store for webhook replay-protection nonces."""
+"""Durable SQLAlchemy store for webhook replay-protection nonces."""
 
 from __future__ import annotations
 
-import contextlib
+import logging
 from pathlib import Path
-import sqlite3
-from typing import Union
+import threading
+from typing import Optional, Union
+
+from sqlalchemy import delete
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, sessionmaker
+
+from monika.infrastructure.database.models import WebhookNonce
+from monika.infrastructure.database.sync_engine import (
+    create_sync_session_factory,
+    ensure_tables_sync,
+    get_sync_engine,
+)
+
+logger = logging.getLogger("TradingAgent.Database.WebhookNonceStore")
+
+_NONCE_TABLES = ("webhook_nonces",)
 
 
 class SqliteWebhookNonceStore:
-    """Thread-safe SQLite WAL nonce store with cutoff pruning."""
+    """Thread-safe SQLAlchemy webhook nonce store supporting canonical DB or isolated path."""
 
-    def __init__(self, db_path: Union[str, Path]) -> None:
-        self._db_path = Path(db_path)
-        self._initialized = False
+    def __init__(self, db_path: Optional[Union[str, Path]] = None) -> None:
+        self._db_path = db_path
+        self._lock = threading.RLock()
+        self._engine: Optional[Engine] = None
+        self._factory: Optional[sessionmaker[Session]] = None
+
+    def _get_factory(self) -> sessionmaker[Session]:
+        with self._lock:
+            if self._factory is None:
+                is_isolated = self._db_path is not None
+                eng = get_sync_engine(self._db_path, isolated=is_isolated)
+                ensure_tables_sync(eng, _NONCE_TABLES)
+                self._engine = eng
+                self._factory = create_sync_session_factory(eng)
+            return self._factory
 
     def check_and_record(self, nonce: str, now: float, cutoff: float) -> bool:
         """Return True if nonce is fresh and newly recorded; False if duplicate."""
-        self._db_path.parent.mkdir(parents=True, exist_ok=True)
-        with contextlib.closing(sqlite3.connect(str(self._db_path), timeout=5.0)) as conn:
-            if not self._initialized:
-                conn.execute("PRAGMA journal_mode=WAL")
-                conn.execute("PRAGMA synchronous=NORMAL")
-                conn.execute(
-                    "CREATE TABLE IF NOT EXISTS webhook_nonces (nonce TEXT PRIMARY KEY, seen_at REAL NOT NULL)"
-                )
-                self._initialized = True
-            conn.execute("DELETE FROM webhook_nonces WHERE seen_at < ?", (cutoff,))
-            cur = conn.execute("SELECT 1 FROM webhook_nonces WHERE nonce = ?", (nonce,))
-            if cur.fetchone() is not None:
-                return False
-            conn.execute("INSERT INTO webhook_nonces (nonce, seen_at) VALUES (?, ?)", (nonce, now))
-            conn.commit()
-        return True
+        with self._lock:
+            factory = self._get_factory()
+            with factory() as sess:
+                sess.execute(delete(WebhookNonce).where(WebhookNonce.seen_at < float(cutoff)))
+                existing = sess.get(WebhookNonce, nonce)
+                if existing is not None:
+                    sess.commit()
+                    return False
+                try:
+                    sess.add(WebhookNonce(nonce=nonce, seen_at=float(now)))
+                    sess.commit()
+                    return True
+                except IntegrityError:
+                    sess.rollback()
+                    return False
+
+    def close(self) -> None:
+        with self._lock:
+            if self._engine is not None and self._db_path is not None:
+                try:
+                    self._engine.dispose()
+                except Exception as exc:
+                    logger.debug("WebhookNonceStore dispose skipped: %s", exc)
+            self._engine = None
+            self._factory = None
+
+
+__all__ = ["SqliteWebhookNonceStore"]
