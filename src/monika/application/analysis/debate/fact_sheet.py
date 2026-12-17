@@ -1,4 +1,5 @@
 from collections.abc import Iterable
+from datetime import datetime, timezone
 import inspect
 import json
 import logging
@@ -12,24 +13,16 @@ from monika.domain.ports.macro_data_port import get_macro_data_port
 logger = logging.getLogger("TradingAgent.FactSheet")
 
 
-async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
-    """
-    Build a deterministically verified fact sheet for the debate node.
-    This prevents AI hallucination during debates by providing an exact ground-truth reference.
-    """
-    port = get_analysis_data_port(session)
+async def _resolve_analysis_record(port: Any, analysis_id: Any) -> Any:
     if not isinstance(analysis_id, (int, str)):
-        analysis = analysis_id
-    else:
-        ana_dict = await port.get_analysis_by_id(int(analysis_id)) if port is not None else None
-        analysis = SimpleNamespace(**ana_dict) if ana_dict is not None else None
+        return analysis_id
+    ana_dict = await port.get_analysis_by_id(int(analysis_id)) if port is not None else None
+    return SimpleNamespace(**ana_dict) if ana_dict is not None else None
 
-    if not analysis:
-        raise ValueError(f"Analysis {analysis_id} not found for fact sheet")
 
-    as_of_fact = getattr(analysis, "generated_at", None) or clock.get_simulated_now() or clock.now()
-    eod_cutoff = clock.get_eod_cutoff(as_of_fact)
-
+async def _parse_entry_pricing_and_atr(
+    port: Any, analysis: Any, as_of_fact: Any
+) -> tuple[float, float, float, float, float, float, float]:
     entry_zone = {}
     if entry_zone_str := analysis.entry_zone:
         try:
@@ -44,12 +37,10 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
     tp_dist = abs(entry_price - tp) if tp != 0 else 0
     rr_calculated = tp_dist / sl_dist if sl_dist > 0 else 0
 
-    # Fetch ATR
     atr_row = (
         await port.get_latest_indicator(analysis.symbol, "H4", "ATR_14", as_of=as_of_fact) if port is not None else None
     )
-
-    atr = 0
+    atr = 0.0
     if atr_row:
         try:
             raw_val = atr_row.get("value_json")
@@ -57,88 +48,98 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
             atr = float((raw.get("atr", 0) if isinstance(raw, dict) else raw) or 0)
         except Exception as exc:
             logger.debug("FactSheet ATR value_json parse skipped: %s", exc)
+    return entry_price, sl, tp, sl_dist, tp_dist, rr_calculated, atr
 
-    # Check FVG & OB proximity
+
+def _find_nearest_zone(
+    items: list[dict[str, Any]],
+    entry_price: float,
+    *,
+    low_key: str,
+    high_key: str,
+    label_prefix: str,
+) -> tuple[str, float]:
+    nearest = "NONE"
+    best_dist = float("inf")
+    for item in items:
+        low_v = float(item[low_key])
+        high_v = float(item[high_key])
+        dist = abs(entry_price - (high_v + low_v) / 2)
+        if dist < best_dist:
+            best_dist = dist
+            nearest = f"{label_prefix} {item['direction']}: {low_v:.5f}-{high_v:.5f}"
+    return nearest, best_dist
+
+
+async def _compute_smc_proximity(
+    port: Any, symbol: str, as_of_fact: Any, entry_price: float
+) -> tuple[str, float, str, float]:
     smc_zones = (
-        await port.get_active_smc_zones(analysis.symbol, ["H4", "H1"], as_of=as_of_fact, limit=5)
+        await port.get_active_smc_zones(symbol, ["H4", "H1"], as_of=as_of_fact, limit=5)
         if (entry_price and entry_price > 0 and port is not None)
         else {"fvg_zones": [], "order_blocks": []}
     )
-    nearest_fvg = "NONE"
-    fvg_distance = float("inf")
-    fvg_list = smc_zones.get("fvg_zones") or smc_zones.get("fvgs") or []
-    for fvg in fvg_list:
-        mid = (float(fvg["gap_high"]) + float(fvg["gap_low"])) / 2
-        dist = abs(entry_price - mid)
-        if dist < fvg_distance:
-            fvg_distance = dist
-            nearest_fvg = f"FVG {fvg['direction']}: {float(fvg['gap_low']):.5f}-{float(fvg['gap_high']):.5f}"
+    nearest_fvg, fvg_dist = _find_nearest_zone(
+        smc_zones.get("fvg_zones") or smc_zones.get("fvgs") or [],
+        entry_price,
+        low_key="gap_low",
+        high_key="gap_high",
+        label_prefix="FVG",
+    )
+    nearest_ob, ob_dist = _find_nearest_zone(
+        smc_zones.get("order_blocks") or smc_zones.get("obs") or [],
+        entry_price,
+        low_key="price_low",
+        high_key="price_high",
+        label_prefix="OB",
+    )
+    return nearest_fvg, fvg_dist, nearest_ob, ob_dist
 
-    nearest_ob = "NONE"
-    ob_distance = float("inf")
-    ob_list = smc_zones.get("order_blocks") or smc_zones.get("obs") or []
-    for ob in ob_list:
-        mid = (float(ob["price_high"]) + float(ob["price_low"])) / 2
-        dist = abs(entry_price - mid)
-        if dist < ob_distance:
-            ob_distance = dist
-            nearest_ob = f"OB {ob['direction']}: {float(ob['price_low']):.5f}-{float(ob['price_high']):.5f}"
 
-    # Fetch currency bias and DXY
-    brief = await port.get_latest_fundamental_brief(as_of=as_of_fact) if port is not None else None
+async def _compute_symbol_win_rate(port: Any, symbol: str, as_of_fact: Any) -> tuple[float, int]:
+    historical_positions = await port.get_closed_positions(symbol=symbol, as_of=as_of_fact) if port is not None else []
+    total_trades = len(historical_positions)
+    if total_trades > 0:
+        winning = sum(1 for p in historical_positions if p.get("pnl") and p["pnl"] > 0)
+        return winning / total_trades, total_trades
 
+    try:
+        paper_trades = (
+            await port.get_paper_trades(symbol=symbol, status="closed", as_of=as_of_fact) if port is not None else []
+        )
+        total_trades = len(paper_trades)
+        if total_trades > 0:
+            winning = sum(
+                1
+                for p in paper_trades
+                if (p.get("pnl_pct") or 0) > 0 or (p.get("pnl") or 0) > 0 or (p.get("realized_pnl") or 0) > 0
+            )
+            return winning / total_trades, total_trades
+    except Exception as exc:
+        logger.debug("FactSheet trade history stats skipped: %s", exc)
+    return 0.0, total_trades
+
+
+async def _fetch_macro_brief_and_memory(
+    session: Any, macro: Any, brief: Any, symbol: str, eod_cutoff: Any
+) -> tuple[str, str, Optional[str], Optional[str], Dict[str, Any], Optional[float]]:
     currency_bias_str = "N/A"
     if brief and brief.get("structured_json"):
         try:
-            b_data = json.loads(brief["structured_json"])
-            currency_bias_str = b_data.get("currency_bias") or "N/A"
+            currency_bias_str = json.loads(brief["structured_json"]).get("currency_bias") or "N/A"
         except Exception as exc:
             logger.debug("FactSheet currency_bias parse skipped: %s", exc)
 
-    macro = get_macro_data_port(session)
     dxy_rows = await macro.get_latest_dxy(limit=5, as_of=eod_cutoff) if macro is not None else []
     dxy_trend = "unknown"
     if len(dxy_rows) >= 3:
         dxy_trend = "strengthening" if float(dxy_rows[0]["close"]) > float(dxy_rows[-1]["close"]) else "weakening"
 
-    from monika.core.risk.quant_scorecard import extract_confluence_factors
-
-    confluence_factors = extract_confluence_factors(analysis.confluence_factors_json)
-
-    # Fetch historical win rate for this symbol
-    historical_positions = (
-        await port.get_closed_positions(symbol=analysis.symbol, as_of=as_of_fact) if port is not None else []
-    )
-
-    win_rate = 0.0
-    total_trades = len(historical_positions)
-    if total_trades > 0:
-        winning_trades = sum(1 for p in historical_positions if p.get("pnl") and p["pnl"] > 0)
-        win_rate = winning_trades / total_trades
-    else:
-        try:
-            paper_trades = (
-                await port.get_paper_trades(symbol=analysis.symbol, status="closed", as_of=as_of_fact)
-                if port is not None
-                else []
-            )
-            total_trades = len(paper_trades)
-            if total_trades > 0:
-                winning_trades = sum(
-                    1
-                    for p in paper_trades
-                    if (p.get("pnl_pct") or 0) > 0 or (p.get("pnl") or 0) > 0 or (p.get("realized_pnl") or 0) > 0
-                )
-                win_rate = winning_trades / total_trades
-        except Exception as exc:
-            logger.debug("FactSheet trade history stats skipped: %s", exc)
-
     core_mem_str = None
     try:
         from monika.application.analysis.memory.layered_memory import LayeredMemoryManager
 
-        mem_mgr = LayeredMemoryManager({})
-        core_mem_str = await mem_mgr.get_core_memory(session)
+        core_mem_str = await LayeredMemoryManager({}).get_core_memory(session)
     except Exception as exc:
         logger.debug("FactSheet core memory load skipped: %s", exc)
 
@@ -158,14 +159,17 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
 
         sys_cfg = load_all_config()
         c_writer = ChronicleWriter(sys_cfg)
-        chronicle_str = await c_writer.get_condensed_chronicle_bullets(session, analysis.symbol, days_back=30, limit=4)
+        chronicle_str = await c_writer.get_condensed_chronicle_bullets(session, symbol, days_back=30, limit=4)
         if not chronicle_str:
-            chronicle_str = await c_writer.get_chronicle_for_symbol(session, analysis.symbol, days_back=30, limit=3)
+            chronicle_str = await c_writer.get_chronicle_for_symbol(session, symbol, days_back=30, limit=3)
     except Exception as c_err:
         logger.debug(f"FactSheet chronicle fetch failed: {c_err}")
 
-    # Order Flow & Liquidity Delta
-    order_flow_data = {
+    return currency_bias_str, dxy_trend, core_mem_str, chronicle_str, sys_cfg, vix_val
+
+
+async def _fetch_order_flow_snapshot(session: Any, symbol: str) -> Dict[str, Any]:
+    order_flow_data: Dict[str, Any] = {
         "mode": "SYNTHETIC_TICK_RULE",
         "book_imbalance": 0.0,
         "cvd_session": 0.0,
@@ -174,7 +178,7 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
     try:
         from monika.application.services.order_flow_service import fetch_latest_order_flow
 
-        of_snap = await fetch_latest_order_flow(session, analysis.symbol)
+        of_snap = await fetch_latest_order_flow(session, symbol)
         if of_snap:
             order_flow_data = {
                 "mode": of_snap.mode,
@@ -185,19 +189,18 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
             }
     except Exception as of_err:
         logger.debug(f"FactSheet order flow fetch note: {of_err}")
+    return order_flow_data
 
-    curr_px = float(entry_price or getattr(analysis, "price_at_analysis", 0) or 0.0)
-    atr_val = float(atr or 0.0)
+
+async def _compute_dr_and_h4_impulse(
+    port: Any, symbol: str, as_of_fact: Any, curr_px: float, atr_val: float
+) -> tuple[float, float, float, list[Any]]:
     dealing_range_pos = 0.5
     h4_impulse_atr = 0.0
     h4_rows: list[Any] = []
     try:
-        d1_rows = (
-            await port.get_ohlcv_bars(analysis.symbol, "D1", limit=20, as_of=as_of_fact) if port is not None else []
-        )
-        h4_rows = (
-            await port.get_ohlcv_bars(analysis.symbol, "H4", limit=20, as_of=as_of_fact) if port is not None else []
-        )
+        d1_rows = await port.get_ohlcv_bars(symbol, "D1", limit=20, as_of=as_of_fact) if port is not None else []
+        h4_rows = await port.get_ohlcv_bars(symbol, "H4", limit=20, as_of=as_of_fact) if port is not None else []
         dr_rows = d1_rows or h4_rows
         if dr_rows:
             if all(r.get("timestamp") is not None for r in dr_rows):
@@ -207,8 +210,9 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
             dr_closes = [float(r["close"]) for r in dr_rows if r.get("close") is not None]
             ref_px_dr = curr_px if curr_px > 0 else (dr_closes[-1] if dr_closes else 0.0)
             if dr_highs and dr_lows and max(dr_highs) > min(dr_lows) and ref_px_dr > 0:
-                raw_pos = (ref_px_dr - min(dr_lows)) / (max(dr_highs) - min(dr_lows))
-                dealing_range_pos = round(max(0.0, min(1.0, raw_pos)), 4)
+                dealing_range_pos = round(
+                    max(0.0, min(1.0, (ref_px_dr - min(dr_lows)) / (max(dr_highs) - min(dr_lows)))), 4
+                )
         if h4_rows:
             if all(r.get("timestamp") is not None for r in h4_rows):
                 h4_rows = sorted(h4_rows, key=lambda r: r["timestamp"])
@@ -224,7 +228,12 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
                 h4_impulse_atr = round((ref_px - closes[0]) / atr_val, 4)
     except Exception as h4_err:
         logger.debug(f"FactSheet H4 dealing range/impulse calculation note: {h4_err}")
+    return dealing_range_pos, h4_impulse_atr, atr_val, h4_rows
 
+
+def _classify_specialist_and_regime(
+    analysis: Any, dealing_range_pos: float, h4_impulse_atr: float
+) -> tuple[Dict[str, Any], str]:
     biases_dict: Dict[str, str] = {}
     raw_spec = getattr(analysis, "specialist_biases_json", None)
     if raw_spec:
@@ -243,43 +252,49 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
         except Exception as exc:
             logger.debug("FactSheet specialist output parse skipped: %s", exc)
 
-    from monika.application.analysis.stages.per_asset.specialist_council import (
-        compute_specialist_consensus_summary,
-    )
+    from monika.application.analysis.stages.per_asset.specialist_council import compute_specialist_consensus_summary
+    from monika.core.config.risk_defaults import DEFAULT_DEALING_RANGE_DISCOUNT, DEFAULT_DEALING_RANGE_PREMIUM
 
     spec_summary = compute_specialist_consensus_summary(biases_dict, dealing_range_pos=dealing_range_pos)
     synergy_state = spec_summary["synergy_state"]
-    dominant_bias = spec_summary["dominant_bias"]
-
     specialist_consensus = {
         "biases": biases_dict,
         "synergy_state": synergy_state,
-        "dominant_bias": dominant_bias,
+        "dominant_bias": spec_summary["dominant_bias"],
     }
 
-    from monika.core.config.risk_defaults import DEFAULT_DEALING_RANGE_DISCOUNT, DEFAULT_DEALING_RANGE_PREMIUM
-
     if 0.40 <= dealing_range_pos <= 0.60 and abs(h4_impulse_atr) < 0.25:
-        regime_classification = "EQUILIBRIUM_DEAD_ZONE_CHOP"
+        regime = "EQUILIBRIUM_DEAD_ZONE_CHOP"
     elif synergy_state == "crowded_tech_sent_trap_vs_macro":
-        regime_classification = "CROWDED_TECH_SENT_TRAP_VS_MACRO"
+        regime = "CROWDED_TECH_SENT_TRAP_VS_MACRO"
     elif h4_impulse_atr >= 1.25:
-        regime_classification = "BULLISH_IMPULSE_BREAKOUT"
+        regime = "BULLISH_IMPULSE_BREAKOUT"
     elif h4_impulse_atr <= -1.25:
-        regime_classification = "BEARISH_IMPULSE_BREAKOUT"
+        regime = "BEARISH_IMPULSE_BREAKOUT"
     elif dealing_range_pos >= DEFAULT_DEALING_RANGE_PREMIUM and h4_impulse_atr < 1.25:
-        regime_classification = "PREMIUM_DISTRIBUTION_ZONE"
+        regime = "PREMIUM_DISTRIBUTION_ZONE"
     elif dealing_range_pos <= DEFAULT_DEALING_RANGE_DISCOUNT:
-        regime_classification = "DISCOUNT_ACCUMULATION_ZONE"
+        regime = "DISCOUNT_ACCUMULATION_ZONE"
     else:
-        regime_classification = "MID_RANGE_DIRECTIONAL_FLOW"
+        regime = "MID_RANGE_DIRECTIONAL_FLOW"
+    return specialist_consensus, regime
 
+
+async def _build_adr_and_brackets(
+    session: Any,
+    symbol: str,
+    sys_cfg: Dict[str, Any],
+    curr_px: float,
+    atr_val: float,
+    regime_classification: str,
+    h4_impulse_atr: float,
+) -> tuple[Dict[str, Any], Dict[str, Any]]:
     daily_range_context: Dict[str, Any] = {}
     try:
         from monika.application.analysis.calculators.daily_range_calculator import compute_daily_range_context
 
         adr_res = await compute_daily_range_context(
-            session, analysis.symbol, sys_cfg or {}, atr_h4=atr_val if atr_val > 0 else None
+            session, symbol, sys_cfg or {}, atr_h4=atr_val if atr_val > 0 else None
         )
         if isinstance(adr_res, dict):
             daily_range_context = adr_res
@@ -296,7 +311,7 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
             eff_adr = 2.2 * eff_atr
         if curr_px > 0 and eff_atr > 0:
             bracket_options = generate_concrete_bracket_options(
-                symbol=analysis.symbol,
+                symbol=symbol,
                 current_price=curr_px,
                 atr=eff_atr,
                 adr_5d=eff_adr,
@@ -305,33 +320,15 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
             )
     except Exception as bo_err:
         logger.debug(f"FactSheet bracket_options note: {bo_err}")
+    return daily_range_context, bracket_options
 
-    active_market_session = "Standard Trading"
-    try:
-        from monika.domain.market.session_info import get_current_market_session
 
-        s_info = get_current_market_session(as_of_fact)
-        if isinstance(s_info, dict) and s_info.get("active_sessions"):
-            active_market_session = "+".join(s_info["active_sessions"])
-    except Exception as s_err:
-        logger.debug(f"FactSheet session fetch note: {s_err}")
-
-    from monika.domain.execution.market_friction import default_friction_for_symbol
-    from monika.domain.risk.instruments.instruments import get_instrument_spec
-
-    friction_profile = default_friction_for_symbol(analysis.symbol)
-    spread_pips = round(float(friction_profile["spread_pips"]), 3)
-    inst_spec = get_instrument_spec(analysis.symbol)
-    spread_price = float(friction_profile["spread_pips"]) * float(inst_spec.pip_size) if inst_spec is not None else 0.0
-    spread_to_sl_pct = round((spread_price / sl_dist) * 100.0, 2) if (spread_price > 0.0 and sl_dist > 0.0) else None
-
-    # Populate all 7 DebateEvidenceAuditor precheck telemetry fields cleanly without blocking fallbacks
+async def _check_news_blackout_4h(macro: Any, as_of_fact: Any) -> tuple[Optional[float], bool]:
     minutes_to_event: Optional[float] = None
-    news_blackout_4h = False
     try:
         cal_fn = getattr(macro, "get_economic_calendar", None) if macro is not None else None
         if callable(cal_fn):
-            from datetime import datetime, timedelta, timezone
+            from datetime import timedelta
 
             ref_t = (
                 as_of_fact.replace(tzinfo=timezone.utc)
@@ -339,12 +336,7 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
                 else as_of_fact
             )
             if isinstance(ref_t, datetime):
-                raw_ev = cal_fn(
-                    start_time=ref_t,
-                    end_time=ref_t + timedelta(hours=4),
-                    impacts=["HIGH"],
-                    limit=5,
-                )
+                raw_ev = cal_fn(start_time=ref_t, end_time=ref_t + timedelta(hours=4), impacts=["HIGH"], limit=5)
                 ev_rows_obj = await raw_ev if inspect.isawaitable(raw_ev) else raw_ev
                 ev_rows = list(ev_rows_obj) if isinstance(ev_rows_obj, Iterable) else []
                 for ev in ev_rows:
@@ -359,10 +351,14 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
                         diff_m = (ev_utc - ref_t).total_seconds() / 60.0
                         if 0.0 <= diff_m <= 240.0 and (minutes_to_event is None or diff_m < minutes_to_event):
                             minutes_to_event = round(diff_m, 1)
-                news_blackout_4h = minutes_to_event is not None and minutes_to_event <= 240.0
     except Exception as cal_err:
         logger.debug(f"FactSheet calendar precheck note: {cal_err}")
+    return minutes_to_event, minutes_to_event is not None and minutes_to_event <= 240.0
 
+
+async def _collect_precheck_microstructure(
+    port: Any, analysis: Any, brief: Any, h4_rows: list[Any]
+) -> tuple[Optional[int], Optional[float], Dict[str, Any], Optional[float]]:
     priced_in_val: Optional[int] = getattr(analysis, "priced_in_score", None)
     if priced_in_val is None and brief and brief.get("structured_json"):
         try:
@@ -401,11 +397,118 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
                         retail_same_side_pct = float(raw_pct)
     except Exception as sent_err:
         logger.debug(f"FactSheet retail crowding note: {sent_err}")
+    return priced_in_val, distance_ema20_atr, causal_ssr, retail_same_side_pct
 
-    vpin_val: Optional[float] = None
-    if isinstance(order_flow_data.get("vpin"), (int, float)):
-        vpin_val = float(order_flow_data["vpin"])
 
+async def _enrich_fact_sheet_context(
+    session: Any, port: Any, fact_sheet: Dict[str, Any], symbol: str, as_of_fact: Any
+) -> Dict[str, Any]:
+    try:
+        from monika.application.graph.nodes.debate.helpers import inject_telemetry_reliability_into_fact_sheet
+
+        fact_sheet = await inject_telemetry_reliability_into_fact_sheet(session, fact_sheet)
+    except Exception as t_err:
+        logger.debug(f"FactSheet telemetry injection error: {t_err}")
+
+    try:
+        from monika.application.analysis.grounding.market_grounding import MarketGroundingEngine
+
+        fact_sheet["empirical_market_grounding"] = await MarketGroundingEngine.build_grounding_table(
+            symbol=symbol, session=session, days_back=30, as_of=as_of_fact
+        )
+    except Exception as g_err:
+        logger.debug(f"FactSheet grounding injection note: {g_err}")
+        fact_sheet["empirical_market_grounding"] = ""
+
+    try:
+        from monika.application.services.technical_indicator_service import TechnicalIndicatorService
+        from monika.application.services.workspace_chart.presets import normalize_chart_workspace_config
+
+        workspace_config = normalize_chart_workspace_config(
+            await port.resolve_chart_workspace_config(symbol) if port is not None else {}
+        )
+        ws_summary = await TechnicalIndicatorService(session).compute_multi_tf_workspace_summary(
+            symbol, workspace_config
+        )
+        if ws_summary and ws_summary.get("overall_bias") and ws_summary.get("formatted_report"):
+            fact_sheet["user_chart_workspace_telemetry"] = (
+                f"[USER CHART WORKSPACE TELEMETRY]\n{str(ws_summary['formatted_report']).strip()}"
+            )
+            fact_sheet["user_chart_workspace_bias"] = ws_summary["overall_bias"]
+            fact_sheet["user_chart_workspace_confluence_adj"] = ws_summary.get("confluence_adjustment", 0)
+    except Exception as ws_err:
+        logger.debug(f"FactSheet user chart workspace fetch note: {ws_err}")
+
+    return fact_sheet
+
+
+async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
+    """
+    Build a deterministically verified fact sheet for the debate node.
+    This prevents AI hallucination during debates by providing an exact ground-truth reference.
+    """
+    port = get_analysis_data_port(session)
+    analysis = await _resolve_analysis_record(port, analysis_id)
+    if not analysis:
+        raise ValueError(f"Analysis {analysis_id} not found for fact sheet")
+
+    as_of_fact = getattr(analysis, "generated_at", None) or clock.get_simulated_now() or clock.now()
+    eod_cutoff = clock.get_eod_cutoff(as_of_fact)
+
+    entry_price, sl, tp, sl_dist, tp_dist, rr_calculated, atr = await _parse_entry_pricing_and_atr(
+        port, analysis, as_of_fact
+    )
+    nearest_fvg, fvg_distance, nearest_ob, ob_distance = await _compute_smc_proximity(
+        port, analysis.symbol, as_of_fact, entry_price
+    )
+
+    brief = await port.get_latest_fundamental_brief(as_of=as_of_fact) if port is not None else None
+    macro = get_macro_data_port(session)
+    from monika.core.risk.quant_scorecard import extract_confluence_factors
+
+    confluence_factors = extract_confluence_factors(analysis.confluence_factors_json)
+    win_rate, total_trades = await _compute_symbol_win_rate(port, analysis.symbol, as_of_fact)
+    currency_bias_str, dxy_trend, core_mem_str, chronicle_str, sys_cfg, vix_val = await _fetch_macro_brief_and_memory(
+        session, macro, brief, analysis.symbol, eod_cutoff
+    )
+    order_flow_data = await _fetch_order_flow_snapshot(session, analysis.symbol)
+
+    curr_px = float(entry_price or getattr(analysis, "price_at_analysis", 0) or 0.0)
+    dealing_range_pos, h4_impulse_atr, atr_val, h4_rows = await _compute_dr_and_h4_impulse(
+        port, analysis.symbol, as_of_fact, curr_px, float(atr or 0.0)
+    )
+    specialist_consensus, regime_classification = _classify_specialist_and_regime(
+        analysis, dealing_range_pos, h4_impulse_atr
+    )
+    daily_range_context, bracket_options = await _build_adr_and_brackets(
+        session, analysis.symbol, sys_cfg, curr_px, atr_val, regime_classification, h4_impulse_atr
+    )
+
+    active_market_session = "Standard Trading"
+    try:
+        from monika.domain.market.session_info import get_current_market_session
+
+        s_info = get_current_market_session(as_of_fact)
+        if isinstance(s_info, dict) and s_info.get("active_sessions"):
+            active_market_session = "+".join(s_info["active_sessions"])
+    except Exception as s_err:
+        logger.debug(f"FactSheet session fetch note: {s_err}")
+
+    from monika.domain.execution.market_friction import default_friction_for_symbol
+    from monika.domain.risk.instruments.instruments import get_instrument_spec
+
+    friction_profile = default_friction_for_symbol(analysis.symbol)
+    spread_pips = round(float(friction_profile["spread_pips"]), 3)
+    inst_spec = get_instrument_spec(analysis.symbol)
+    spread_price = float(friction_profile["spread_pips"]) * float(inst_spec.pip_size) if inst_spec is not None else 0.0
+    spread_to_sl_pct = round((spread_price / sl_dist) * 100.0, 2) if (spread_price > 0.0 and sl_dist > 0.0) else None
+
+    minutes_to_event, news_blackout_4h = await _check_news_blackout_4h(macro, as_of_fact)
+    priced_in_val, distance_ema20_atr, causal_ssr, retail_same_side_pct = await _collect_precheck_microstructure(
+        port, analysis, brief, h4_rows
+    )
+    raw_vpin = order_flow_data.get("vpin")
+    vpin_val = float(raw_vpin) if isinstance(raw_vpin, (int, float)) else None
     live_spread = getattr(analysis, "spread_pips", None)
     spread_ratio = (
         round(float(live_spread) / max(0.01, float(spread_pips)), 3)
@@ -462,42 +565,4 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
         "retail_same_side_crowding_pct": retail_same_side_pct,
         "causal_ssr_h4": causal_ssr if causal_ssr.get("valid") else None,
     }
-
-    try:
-        from monika.application.graph.nodes.debate.helpers import inject_telemetry_reliability_into_fact_sheet
-
-        fact_sheet = await inject_telemetry_reliability_into_fact_sheet(session, fact_sheet)
-    except Exception as t_err:
-        logger.debug(f"FactSheet telemetry injection error: {t_err}")
-
-    # Inject empirical OHLCV market grounding table to strictly anchor debate agents
-    try:
-        from monika.application.analysis.grounding.market_grounding import MarketGroundingEngine
-
-        fact_sheet["empirical_market_grounding"] = await MarketGroundingEngine.build_grounding_table(
-            symbol=analysis.symbol, session=session, days_back=30, as_of=as_of_fact
-        )
-    except Exception as g_err:
-        logger.debug(f"FactSheet grounding injection note: {g_err}")
-        fact_sheet["empirical_market_grounding"] = ""
-
-    # Inject user chart workspace summary and telemetry for debate agents (Wave 2)
-    try:
-        from monika.application.services.technical_indicator_service import TechnicalIndicatorService
-        from monika.application.services.workspace_chart.presets import normalize_chart_workspace_config
-
-        workspace_config = normalize_chart_workspace_config(
-            await port.resolve_chart_workspace_config(analysis.symbol) if port is not None else {}
-        )
-        tech_svc = TechnicalIndicatorService(session)
-        ws_summary = await tech_svc.compute_multi_tf_workspace_summary(analysis.symbol, workspace_config)
-        if ws_summary and ws_summary.get("overall_bias") and ws_summary.get("formatted_report"):
-            fact_sheet["user_chart_workspace_telemetry"] = (
-                f"[USER CHART WORKSPACE TELEMETRY]\n{str(ws_summary['formatted_report']).strip()}"
-            )
-            fact_sheet["user_chart_workspace_bias"] = ws_summary["overall_bias"]
-            fact_sheet["user_chart_workspace_confluence_adj"] = ws_summary.get("confluence_adjustment", 0)
-    except Exception as ws_err:
-        logger.debug(f"FactSheet user chart workspace fetch note: {ws_err}")
-
-    return fact_sheet
+    return await _enrich_fact_sheet_context(session, port, fact_sheet, analysis.symbol, as_of_fact)

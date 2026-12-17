@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -696,3 +698,187 @@ async def test_chat_action_execution_all_branches(monkeypatch: pytest.MonkeyPatc
 
     # Unknown action type
     assert "Unknown action type" in await agent._execute_action(PendingAction("1", "unknown_xyz", {}, "d"))
+
+
+@pytest.mark.asyncio
+async def test_action_execution_hitl_and_profile_edge_branches(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    exec_svc = SimpleNamespace(
+        _get_current_price=AsyncMock(return_value=(1.1000, False, None)),
+        execute_analysis=AsyncMock(
+            return_value=SimpleNamespace(
+                executed=True,
+                symbol="EURUSD",
+                decision="buy",
+                executed_lots=0.1,
+                executed_price=1.1000,
+                mt5_ticket=102,
+                risk_rejection_reasons=[],
+                mt5_error=None,
+            )
+        ),
+    )
+    agent_non = _make_agent(monkeypatch, is_admin=False, exec_svc=exec_svc)
+    agent = _make_agent(monkeypatch, is_admin=True, exec_svc=exec_svc)
+
+    store_mock = SimpleNamespace(
+        open_tx=lambda: _TxCtx(),
+        create_manual_order_analysis=AsyncMock(return_value=SimpleNamespace(id=2)),
+        close_open_paper_trade=AsyncMock(
+            return_value=SimpleNamespace(
+                trade_id=9,
+                symbol="EURUSD",
+                direction="buy",
+                lots=0.1,
+                entry_price=1.1,
+                exit_price=1.12,
+                pnl_pct=1.2,
+                record=SimpleNamespace(id=9),
+            )
+        ),
+        commit_tx=AsyncMock(),
+    )
+    runtime_mock = SimpleNamespace(
+        record_trade_to_workspace=AsyncMock(return_value=SimpleNamespace(obsidian_path=None, excel_path=None))
+    )
+    monkeypatch.setattr(action_execution, "_get_chat_store", lambda: store_mock)
+    monkeypatch.setattr(action_execution, "_get_chat_runtime", lambda: runtime_mock)
+
+    class _MinExec:
+        def __init__(self, _s: Any, settings: Any = None) -> None:
+            pass
+
+        async def _validate_manual_order_structural(self, **_kw: Any) -> list[str]:
+            return []
+
+        async def execute(self, name: str, _args: dict[str, Any]) -> dict[str, Any]:
+            return {"status": "ok", "tool": name}
+
+    monkeypatch.setattr("monika.application.analysis.tools.tool_executor.ToolExecutor", _MinExec)
+    monkeypatch.setattr("monika.application.analytics.paper_tracker.PaperTracker._close_linked_position", AsyncMock())
+
+    # close_paper_trade journal success path (append_links=False) & unknown order_type (skips market/pending check)
+    assert "[OK]" in await agent._execute_action(PendingAction("1", "close_paper_trade", {"symbol": "EURUSD"}, "d"))
+    assert "[OK] Order placed!" in await agent._execute_action(
+        PendingAction("1", "place_order", {"symbol": "EURUSD", "direction": "buy", "order_type": "twap"}, "d")
+    )
+
+    # HITL edge branches: disallow tool, non-dict args, direct hardline block, non-dict _pty_stdin_buffers, close empty/dict/non-dict, save_script empty/safe/blocked
+    assert "allowlist HITL" in await agent._execute_action(
+        PendingAction("1", "hitl_tool_execution", {"tool_name": "not_allowed", "args": {}}, "d")
+    )
+    assert "args must be an object" in await agent._execute_action(
+        PendingAction("1", "hitl_tool_execution", {"tool_name": "save_script", "args": "bad"}, "d")
+    )
+    assert "Diblokir oleh TerminalGuard:" in await agent._execute_action(
+        PendingAction(
+            "1",
+            "hitl_tool_execution",
+            {"tool_name": "terminal_interactive_send", "args": {"input_text": "rm -rf /"}},
+            "d",
+        )
+    )
+    setattr(agent, "_pty_stdin_buffers", "corrupt")
+    assert "[HITL TOOL OUTPUT]" in await agent._execute_action(
+        PendingAction(
+            "1",
+            "hitl_tool_execution",
+            {"tool_name": "terminal_interactive_send", "args": {"session_id": "s2", "input_text": "echo hi"}},
+            "d",
+        )
+    )
+    assert "[HITL TOOL OUTPUT]" in await agent._execute_action(
+        PendingAction("1", "hitl_tool_execution", {"tool_name": "terminal_interactive_close", "args": {}}, "d")
+    )
+    setattr(agent, "_pty_stdin_buffers", "corrupt")
+    assert "[HITL TOOL OUTPUT]" in await agent._execute_action(
+        PendingAction(
+            "1",
+            "hitl_tool_execution",
+            {"tool_name": "terminal_interactive_close", "args": {"session_id": "s2"}},
+            "d",
+        )
+    )
+    agent._pty_stdin_buffers = {"s2": "partial"}
+    assert "[HITL TOOL OUTPUT]" in await agent._execute_action(
+        PendingAction(
+            "1",
+            "hitl_tool_execution",
+            {"tool_name": "terminal_interactive_close", "args": {"session_id": "s2"}},
+            "d",
+        )
+    )
+    assert "SafetyFortress" in await agent._execute_action(
+        PendingAction(
+            "1",
+            "hitl_tool_execution",
+            {"tool_name": "save_script", "args": {"filename": "../escape.py"}},
+            "d",
+        )
+    )
+    assert "[HITL TOOL OUTPUT]" in await agent._execute_action(
+        PendingAction("1", "hitl_tool_execution", {"tool_name": "save_script", "args": {}}, "d")
+    )
+    assert "[HITL TOOL OUTPUT]" in await agent._execute_action(
+        PendingAction(
+            "1",
+            "hitl_tool_execution",
+            {"tool_name": "save_script", "args": {"filename": "safe_probe_tmp.py"}},
+            "d",
+        )
+    )
+
+    # activate_strategy_profile & rollback_strategy_profile edge branches
+    assert "Akses Ditolak" in await agent_non._execute_action(
+        PendingAction("1", "activate_strategy_profile", {"profile_id": "x"}, "d")
+    )
+    assert "Akses Ditolak" in await agent_non._execute_action(PendingAction("1", "rollback_strategy_profile", {}, "d"))
+    assert "wajib diisi" in await agent._execute_action(
+        PendingAction("1", "activate_strategy_profile", {"profile_id": "  "}, "d")
+    )
+
+    import monika.core.config.strategy_profiles as sp_mod
+
+    monkeypatch.setattr(
+        sp_mod.StrategyProfileService,
+        "get_profile",
+        classmethod(lambda cls, _pid: (_ for _ in ()).throw(ValueError("missing"))),
+    )
+    assert "tidak ditemukan" in await agent._execute_action(
+        PendingAction("1", "activate_strategy_profile", {"profile_id": "bad"}, "d")
+    )
+
+    custom_spec = SimpleNamespace(profile_id="c1", is_custom=True, asset_universe=[], custom_strategy_ids=["s_custom"])
+    monkeypatch.setattr(sp_mod.StrategyProfileService, "get_profile", classmethod(lambda cls, _pid: custom_spec))
+    monkeypatch.setattr("monika.core.config.custom_strategy_profiles.load_custom_profiles", lambda: {})
+    assert "Spesifikasi profil kustom" in await agent._execute_action(
+        PendingAction("1", "activate_strategy_profile", {"profile_id": "c1"}, "d")
+    )
+
+    cfg_yaml = tmp_path / "settings.yaml"
+    cfg_yaml.write_text("trading:\n  paper_trading:\n    enabled: true\n", encoding="utf-8")
+    monkeypatch.setattr("monika.core.config.custom_strategy_profiles.load_custom_profiles", lambda: {"c1": object()})
+    monkeypatch.setattr(
+        "monika.core.config.custom_strategy_profiles.verify_profile_certification_signature",
+        lambda *_a, **_kw: (True, "ok"),
+    )
+    monkeypatch.setattr(sp_mod.StrategyProfileService, "apply_profile", classmethod(lambda cls, *_a, **_kw: cfg_yaml))
+    monkeypatch.setattr("monika.core.config.settings.load_settings", lambda _p: {"reloaded": True})
+    monkeypatch.setattr(
+        "monika.application.services.config_management_service.ConfigManagementService.reload_runtime_components",
+        lambda _s: True,
+    )
+    monkeypatch.setattr("monika.domain.ports.risk_ports.get_default_evidence_store", lambda: None)
+    agent.settings = {"paper_trading": {"enabled": True}}
+    assert "aktif (PAPER" in await agent._execute_action(
+        PendingAction("1", "activate_strategy_profile", {"profile_id": "c1"}, "d")
+    )
+
+    builtin_spec = SimpleNamespace(profile_id="b1", is_custom=False, asset_universe=["EURUSD"], custom_strategy_ids=[])
+    monkeypatch.setattr(sp_mod.StrategyProfileService, "get_profile", classmethod(lambda cls, _pid: builtin_spec))
+    assert "aktif (PAPER" in await agent._execute_action(
+        PendingAction("1", "activate_strategy_profile", {"profile_id": "b1"}, "d")
+    )
+
+    setattr(agent, "settings", None)
+    cfg_svc = SimpleNamespace(reload_runtime_components=lambda _s: False)
+    assert agent._apply_reloaded_settings({"x": 1}, cfg_svc) is False

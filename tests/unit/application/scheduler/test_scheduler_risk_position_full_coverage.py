@@ -6,7 +6,6 @@ import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 import json
-import sys
 from types import SimpleNamespace
 from typing import Any, Optional
 
@@ -2953,7 +2952,115 @@ async def test_trailing_stop_manager_and_evaluators_full_coverage(risk_ports, mo
         current_sl=2060.0,
         atr=5.0,
     )
+    # Missing execution_service + non-buy/sell direction + FIXED_HORIZON_MODE (opened_at=None, under & over max_hold with naive clock/opened_at)
+    tsm.execution_service = None
+    risk_ports.trade.close_price = None
+    assert (
+        await tse_mod.check_position(
+            tsm,
+            risk_ports.trade.tx,
+            SimpleNamespace(symbol="EURUSD", direction="flat", entry_price=1.1, sl=1.05, mt5_ticket=537),
+        )
+        == {}
+    )
+    risk_ports.trade.close_price = 1.11
+    risk_ports.trade.atr_indicator = 0.01
+    assert (
+        await tse_mod.check_position(
+            tsm,
+            risk_ports.trade.tx,
+            SimpleNamespace(symbol="EURUSD", direction="flat", entry_price=1.1, sl=1.05, mt5_ticket=538),
+            current_price_override=1.11,
+        )
+        == {}
+    )
+    monkeypatch.setattr(tsm_mod.clock, "now", lambda: datetime(2026, 8, 19, 19, 56, 0))
+    assert (
+        await tse_mod.check_position(
+            tsm,
+            risk_ports.trade.tx,
+            SimpleNamespace(
+                symbol="EURUSD",
+                direction="buy",
+                entry_price=1.1,
+                sl=1.05,
+                mt5_ticket=539,
+                trailing_override_json=json.dumps({"mode": "macro_council_fixed_horizon", "max_hold_hours": 10.0}),
+            ),
+            current_price_override=1.11,
+        )
+        == {}
+    )
+    assert (
+        await tse_mod.check_position(
+            tsm,
+            risk_ports.trade.tx,
+            SimpleNamespace(
+                symbol="EURUSD",
+                direction="buy",
+                entry_price=1.1,
+                sl=1.05,
+                mt5_ticket=540,
+                opened_at=datetime(2026, 8, 19, 14, 0, 0),
+                trailing_override_json=json.dumps({"mode": "macro_council_fixed_horizon", "max_hold_hours": 10.0}),
+            ),
+            current_price_override=1.11,
+        )
+        == {}
+    )
+    fh_closed = await tse_mod.check_position(
+        tsm,
+        risk_ports.trade.tx,
+        SimpleNamespace(
+            symbol="EURUSD",
+            direction="buy",
+            entry_price=1.1,
+            sl=1.05,
+            mt5_ticket=541,
+            opened_at=datetime(2026, 8, 18, 0, 0, 0),
+            trailing_override_json=json.dumps({"mode": "macro_council_fixed_horizon", "max_hold_hours": 10.0}),
+        ),
+        current_price_override=1.12,
+    )
+    assert fh_closed["action"] == "closed"
+    monkeypatch.setattr(tsm_mod.clock, "now", lambda: now)
+
     tsm.execution_service = exec_svc
+    fh_aware = await tse_mod.check_position(
+        tsm,
+        risk_ports.trade.tx,
+        SimpleNamespace(
+            symbol="EURUSD",
+            direction="buy",
+            entry_price=1.1,
+            sl=1.05,
+            mt5_ticket=542,
+            opened_at=now - timedelta(hours=12),
+            trailing_override_json=json.dumps({"mode": "macro_council_fixed_horizon", "max_hold_hours": 10.0}),
+        ),
+        current_price_override=None,
+    )
+    assert fh_aware["action"] == "closed"
+
+    orig_emul = tsm.order_emulator
+    tsm.order_emulator = SimpleNamespace()
+    await tse_mod.check_position(
+        tsm,
+        risk_ports.trade.tx,
+        SimpleNamespace(
+            symbol="EURUSD",
+            direction="buy",
+            entry_price=1.1,
+            sl=1.05,
+            tp=None,
+            mt5_ticket=543,
+            analysis_id=None,
+            volume=1.0,
+            is_paper=False,
+        ),
+        current_price_override=1.14,
+    )
+    tsm.order_emulator = orig_emul
 
     # TrailingStopManager.on_tick + start/stop branches
     tsm.enabled = False
