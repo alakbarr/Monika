@@ -19,11 +19,12 @@ from typing import Any, AsyncContextManager, Optional
 from monika.application.scheduler._guardian_threat_friday import (
     check_friday_close_protection as _check_friday_close_protection_helper,
     evaluate_position_threat_with_decision_model as _evaluate_position_threat_with_decision_model_helper,
+    evaluate_positions_threat_batch as _evaluate_positions_threat_batch_helper,
     handle_threat_policy as _handle_threat_policy_helper,
     on_tick as _on_tick_helper,
 )
 import monika.core.primitives.clock as clock
-from monika.core.primitives.decision_primitives import parse_noul_bool
+from monika.core.primitives.decision_primitives import extract_binary_prob, parse_noul_bool
 from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
 from monika.domain.ports.notification_port import NotificationPort
 from monika.domain.ports.scheduler_trade_store_port import SchedulerTradeStorePort
@@ -206,7 +207,8 @@ class PositionGuardian:
 
             actions_taken = []
 
-            # Fast-path Decision Model Threat Assessment for active positions (sub-100ms)
+            # Fast-path Decision Model Threat Assessment for active positions (batched when >= 2 positions)
+            eligible_pairs: list[tuple[Any, Optional[float]]] = []
             for pos in open_positions:
                 raw_ov = getattr(pos, "trailing_override_json", None)
                 if isinstance(raw_ov, str) and raw_ov:
@@ -225,63 +227,78 @@ class PositionGuardian:
                             continue
                     except Exception as exc:
                         logger.debug("PositionGuardian macro-horizon override check skipped: %s", exc)
-                try:
-                    cur_px = None
-                    if prefetched_positions:
-                        for p_snap in prefetched_positions:
-                            p_ticket = (
-                                p_snap.get("ticket") if isinstance(p_snap, dict) else getattr(p_snap, "ticket", None)
+                cur_px = None
+                if prefetched_positions:
+                    for p_snap in prefetched_positions:
+                        p_ticket = p_snap.get("ticket") if isinstance(p_snap, dict) else getattr(p_snap, "ticket", None)
+                        if p_ticket == pos.mt5_ticket:
+                            cur_px = (
+                                p_snap.get("price_current")
+                                if isinstance(p_snap, dict)
+                                else getattr(p_snap, "price_current", None)
                             )
-                            if p_ticket == pos.mt5_ticket:
-                                cur_px = (
-                                    p_snap.get("price_current")
-                                    if isinstance(p_snap, dict)
-                                    else getattr(p_snap, "price_current", None)
-                                )
-                                break
-                    if cur_px is None and self.execution_service is not None:
-                        if hasattr(self.execution_service, "get_current_price"):
-                            try:
-                                tick = await self.execution_service.get_current_price(pos.symbol)
-                                if tick and isinstance(tick, dict):
-                                    cur_px = tick.get("bid") if pos.direction == "buy" else tick.get("ask")
-                            except Exception as exc:
-                                logger.debug("PositionGuardian live quote lookup skipped for %s: %s", pos.symbol, exc)
-                        elif hasattr(self.execution_service, "mt5") and hasattr(
-                            self.execution_service.mt5, "get_current_price"
-                        ):
-                            try:
-                                tick = await self.execution_service.mt5.get_current_price(pos.symbol)
-                                if tick and isinstance(tick, dict):
-                                    cur_px = tick.get("bid") if pos.direction == "buy" else tick.get("ask")
-                            except Exception as exc:
-                                logger.debug("PositionGuardian MT5 quote lookup skipped for %s: %s", pos.symbol, exc)
-                    if cur_px is None:
+                            break
+                if cur_px is None and self.execution_service is not None:
+                    if hasattr(self.execution_service, "get_current_price"):
                         try:
-                            from monika.application.services.market_snapshot_service import MarketSnapshotService
-
-                            snap = MarketSnapshotService.get_instance().get_snapshot(pos.symbol)
-                            if snap is not None:
-                                cur_px = snap.close
+                            tick = await self.execution_service.get_current_price(pos.symbol)
+                            if tick and isinstance(tick, dict):
+                                cur_px = tick.get("bid") if pos.direction == "buy" else tick.get("ask")
                         except Exception as exc:
-                            logger.debug("PositionGuardian snapshot price lookup skipped for %s: %s", pos.symbol, exc)
-
-                    threat = await self.evaluate_position_threat_with_decision_model(pos, current_price=cur_px)
-                    if threat and (
-                        (threat.get("sl_threat_level") or 0) >= 3
-                        or parse_noul_bool(threat.get("adverse_momentum"), default=False)
+                            logger.debug("PositionGuardian live quote lookup skipped for %s: %s", pos.symbol, exc)
+                    elif hasattr(self.execution_service, "mt5") and hasattr(
+                        self.execution_service.mt5, "get_current_price"
                     ):
-                        logger.warning(
-                            f"[PositionGuardian] Decision Model flagged elevated adverse threat on {pos.symbol} "
-                            f"(ticket={pos.mt5_ticket}, threat_level={threat.get('sl_threat_level')})"
+                        try:
+                            tick = await self.execution_service.mt5.get_current_price(pos.symbol)
+                            if tick and isinstance(tick, dict):
+                                cur_px = tick.get("bid") if pos.direction == "buy" else tick.get("ask")
+                        except Exception as exc:
+                            logger.debug("PositionGuardian MT5 quote lookup skipped for %s: %s", pos.symbol, exc)
+                if cur_px is None:
+                    try:
+                        from monika.application.services.market_snapshot_service import MarketSnapshotService
+
+                        snap = MarketSnapshotService.get_instance().get_snapshot(pos.symbol)
+                        if snap is not None:
+                            cur_px = snap.close
+                    except Exception as exc:
+                        logger.debug("PositionGuardian snapshot price lookup skipped for %s: %s", pos.symbol, exc)
+                eligible_pairs.append((pos, cur_px))
+
+            if eligible_pairs:
+                try:
+                    has_pos_override = "evaluate_position_threat_with_decision_model" in getattr(self, "__dict__", {})
+                    if len(eligible_pairs) > 1 and not has_pos_override:
+                        threats = await _evaluate_positions_threat_batch_helper(self, eligible_pairs)
+                    else:
+                        threats = [
+                            await self.evaluate_position_threat_with_decision_model(pos, current_price=cur_px)
+                            for pos, cur_px in eligible_pairs
+                        ]
+                    threat_policy = (
+                        (getattr(self, "settings", None) or {})
+                        .get("scheduler", {})
+                        .get("position_guardian_threat_policy", "approval_then_tighten")
+                    )
+                    for (pos, cur_px), threat in zip(eligible_pairs, threats):
+                        if not threat:
+                            continue
+                        p_adv = extract_binary_prob(threat, "adverse_momentum")
+                        lvl = float(threat.get("sl_threat_level") or 0)
+                        flagged = (
+                            lvl >= 3.0
+                            or (lvl >= 2.2 and p_adv is not None and p_adv >= 0.55)
+                            or (p_adv is not None and p_adv >= 0.65)
+                            or parse_noul_bool(threat.get("adverse_momentum"), default=False)
                         )
-                        threat_policy = (
-                            (getattr(self, "settings", None) or {})
-                            .get("scheduler", {})
-                            .get("position_guardian_threat_policy", "approval_then_tighten")
-                        )
-                        if threat_policy in ("approval_then_tighten", "auto_tighten_sl") and cur_px is not None:
-                            await self._handle_threat_policy(pos, float(cur_px), str(threat_policy), actions_taken)
+                        if flagged:
+                            logger.warning(
+                                f"[PositionGuardian] Decision Model flagged elevated adverse threat on {pos.symbol} "
+                                f"(ticket={pos.mt5_ticket}, threat_level={threat.get('sl_threat_level')})"
+                            )
+                            if threat_policy in ("approval_then_tighten", "auto_tighten_sl") and cur_px is not None:
+                                await self._handle_threat_policy(pos, float(cur_px), str(threat_policy), actions_taken)
                 except Exception as decision_threat_err:
                     logger.debug(
                         f"[PositionGuardian] Decision Model position threat check skipped: {decision_threat_err}"

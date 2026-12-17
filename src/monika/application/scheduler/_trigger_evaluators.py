@@ -1,5 +1,6 @@
 """Pure trigger condition evaluators and Decision Model trigger validation helpers."""
 
+import asyncio
 import json
 import logging
 import math
@@ -463,7 +464,20 @@ async def validate_trigger_with_decision_model(
             ),
         }
 
-        res = await client.classify_json(prompt="", state=state, decision_questions=questions)
+        from monika.core.primitives.decision_primitives import is_score_uncertain
+
+        async with asyncio.timeout(10.0):
+            res = await client.classify_json(
+                prompt="",
+                state=state,
+                decision_questions=questions,
+                task_role="decision_trigger_validator",
+            )
+        if isinstance(res, dict) and res:
+            out = dict(res)
+            if is_score_uncertain(out, "invalidation_risk", min_spread_confidence=0.40):
+                out["invalidation_risk_uncertain"] = True
+            return out
         return res or {}
     except Exception as e:
         logger.debug(f"Trigger Decision Model validation bypassed: {e}")

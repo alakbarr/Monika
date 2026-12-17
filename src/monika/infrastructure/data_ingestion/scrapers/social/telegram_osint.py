@@ -146,7 +146,10 @@ class TelegramOsintScraper:
         *,
         channels: Optional[list[str] | tuple[str, ...]] = None,
         max_age_minutes: int = 360,
+        decision_client: Any = None,
     ) -> None:
+        self.settings = settings
+        self.decision_client = decision_client
         cfg_channels = (settings or {}).get("scraping", {}).get("sources", {}).get("telegram_osint", {}).get("channels")
         resolved = channels if channels is not None else cfg_channels
         self.channels = _normalize_channels(resolved) or DEFAULT_TELEGRAM_OSINT_CHANNELS
@@ -227,6 +230,49 @@ class TelegramOsintScraper:
             collected = [it for it in collected if it.url not in seen]
 
         trimmed = collected[:limit]
+        if (
+            trimmed
+            and (self.decision_client is not None or (isinstance(self.settings, dict) and self.settings.get("llm")))
+            and PromptInjectionScanner.semantic_tier2_enabled(self.settings)
+        ):
+            from monika.domain.ports.runtime_ports import resolve_native_decision_client
+
+            dec_client = resolve_native_decision_client(
+                settings=self.settings,
+                primary_client=self.decision_client,
+                gateway_role="decision_news_realtime",
+                task_role="decision_news_realtime",
+            )
+            if dec_client is not None:
+                verdicts = await PromptInjectionScanner.ascan_semantic_batch(
+                    [{"title": it.title, "summary": it.summary} for it in trimmed],
+                    client=dec_client,
+                    settings=self.settings,
+                    source="social:telegram_osint",
+                    include_catalyst_triage=True,
+                    chunk_size=12,
+                )
+                filtered: list[ScrapedNews] = []
+                for it, v in zip(trimmed, verdicts):
+                    if not v["is_safe"]:
+                        pats = ", ".join(v["detected_patterns"])
+                        blocked = (
+                            f"[BLOCKED: Data from 'social:telegram_osint' contained potential injection/manipulation "
+                            f"patterns ({pats}). Content not loaded to protect execution safety.]"
+                        )
+                        filtered.append(
+                            ScrapedNews(
+                                title=blocked,
+                                url=it.url,
+                                source=it.source,
+                                timestamp=it.timestamp,
+                                summary=blocked,
+                                full_content=blocked,
+                            )
+                        )
+                    elif v["is_catalyst"] or float(v.get("urgency", 0.0)) >= 0.75:
+                        filtered.append(it)
+                trimmed = filtered
         logger.info(
             f"Telegram OSINT fetched {len(trimmed)} posts from {len(self.channels) - failed_channels}/{len(self.channels)} channels."
         )

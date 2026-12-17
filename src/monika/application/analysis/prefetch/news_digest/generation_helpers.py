@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from datetime import timedelta
 from typing import Any, Dict, Optional, Sequence
@@ -298,26 +299,24 @@ class _NewsDigestGenerationHelpersComponent(_NewsDigestBase):
                     )
                     decision_client = None
                     if digest_gate_enabled:
-                        if (
-                            getattr(self._verifier, "supports_native_decisions", False) is True
-                            or getattr(self._verifier, "provider_name", None) == "typesafe"
-                        ):
+                        if getattr(self._verifier, "supports_native_decisions", False) is True:
                             decision_client = self._verifier
                         elif isinstance(self.settings, dict) and (
                             self.settings.get("typesafe", {}).get("enabled") or self.settings.get("llm")
                         ):
                             cand = get_client_for_task("news_classification_verifier", self.settings)
-                            if (
-                                getattr(cand, "supports_native_decisions", False) is True
-                                or getattr(cand, "provider_name", None) == "typesafe"
-                            ):
+                            if getattr(cand, "supports_native_decisions", False) is True:
                                 decision_client = cand
 
                     if decision_client and hasattr(decision_client, "classify_json"):
                         gating_q = build_digest_consistency_questions()
-                        gate_res = await decision_client.classify_json(
-                            prompt="", state=compact_state, decision_questions=gating_q
-                        )
+                        async with asyncio.timeout(12.0):
+                            gate_res = await decision_client.classify_json(
+                                prompt="",
+                                state=compact_state,
+                                decision_questions=gating_q,
+                                task_role="news_classification_verifier",
+                            )
                         if isinstance(gate_res, dict) and gate_res:
                             noul_probs = gate_res.get("_noul_probs")
                             if isinstance(noul_probs, dict) and "has_contradictions" in noul_probs:

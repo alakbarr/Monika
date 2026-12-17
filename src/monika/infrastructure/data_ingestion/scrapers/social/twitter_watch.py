@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import hashlib
 import logging
@@ -216,8 +217,12 @@ class TwitterWatchScraper:
         headless: bool = True,
         list_url: Optional[str] = None,
         quarantine_ttl_hours: Optional[int] = None,
+        settings: Optional[dict[str, Any]] = None,
+        decision_client: Any = None,
     ):
         self.headless = headless
+        self.settings = settings
+        self.decision_client = decision_client
         self.session_dir = get_data_dir() / "sessions"
         self.session_dir.mkdir(parents=True, exist_ok=True)
         self.rotation_state_file = self.session_dir / "twitter_pool_state.json"
@@ -540,6 +545,40 @@ class TwitterWatchScraper:
             logger.warning(f"TwitterWatchScraper failed cleanly: {err}")
             return []
 
+        if (
+            collected_tweets
+            and (self.decision_client is not None or (isinstance(self.settings, dict) and self.settings.get("llm")))
+            and PromptInjectionScanner.semantic_tier2_enabled(self.settings)
+        ):
+            from monika.domain.ports.runtime_ports import resolve_native_decision_client
+
+            dec_client = resolve_native_decision_client(
+                settings=self.settings,
+                primary_client=self.decision_client,
+                gateway_role="decision_news_realtime",
+                task_role="decision_news_realtime",
+            )
+            if dec_client is not None:
+                verdicts = await PromptInjectionScanner.ascan_semantic_batch(
+                    [{"text": f"@{tw.username}: {tw.content}"} for tw in collected_tweets],
+                    client=dec_client,
+                    settings=self.settings,
+                    source="social:twitter_watch",
+                    include_catalyst_triage=True,
+                    chunk_size=12,
+                )
+                screened: List[ScrapedTweet] = []
+                for tw, v in zip(collected_tweets, verdicts):
+                    if not v["is_safe"]:
+                        pats = ", ".join(v["detected_patterns"])
+                        blocked = (
+                            f"[BLOCKED: Data from 'social:twitter_watch' contained potential injection/manipulation "
+                            f"patterns ({pats}). Content not loaded to protect execution safety.]"
+                        )
+                        screened.append(replace(tw, content=blocked))
+                    elif v["is_catalyst"] or float(v.get("urgency", 0.0)) >= 0.75:
+                        screened.append(tw)
+                return screened
         return collected_tweets
 
     def fetch_latest_tweets(self, max_age_minutes: int = 1440) -> List[ScrapedTweet]:

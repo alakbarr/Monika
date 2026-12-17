@@ -1182,8 +1182,11 @@
 
 #### `_decision_batch.py` - *Batch News Classification with Decision Models.*
 - **Path**: [`src/monika/core/primitives/_decision_batch.py`](src/monika/core/primitives/_decision_batch.py)
+- **Classes**:
+  - `class BatchedDecisionResult`: Result container emitted by `run_batched_decision_items`.
 - **Top-Level Functions**:
   - `async classify_news_batch_with_decision_model(client: Any, batch: list, now_utc: Any, ...) -> list[dict[str, Any]] | None`: Classifies a batch of NewsItem instances using a Decision Model in parallel.
+  - `async run_batched_decision_items() -> BatchedDecisionResult`: SSOT batched multi-item Decision Model runner using `classify_json` with chunking and slicing.
 
 #### `_decision_builders_core.py` - *Core Decision Model Question Builders for News, Macro, Adjudication, and Position Protection.*
 - **Path**: [`src/monika/core/primitives/_decision_builders_core.py`](src/monika/core/primitives/_decision_builders_core.py)
@@ -1755,6 +1758,7 @@
     - `semantic_tier2_enabled(settings: Mapping[str, Any] | None) -> bool` - *Resolve `security.semantic_injection_tier2_enabled` (default True).*
     - `async ascan_semantic(text: str) -> InjectionScanResult` - *Tier-1 deterministic scan followed by optional Tier-2 semantic Decision Model audit (EN+ID).*
     - `async asanitize_or_block(text: str, source: str) -> str` - *Async Tier-1 + Tier-2 counterpart of `sanitize_or_block` returning a block notice on rejection.*
+    - `async ascan_semantic_batch(items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]` - *Batch Tier-1 + optional Tier-2 semantic injection (and catalyst) triage in one prefill pass per chunk.*
 
 #### `provenance_taint.py` - *CaMeL-Lite Provenance Tagging & Monotone Taint Tracking.*
 - **Path**: [`src/monika/core/security/provenance_taint.py`](src/monika/core/security/provenance_taint.py)
@@ -14269,6 +14273,7 @@
   - `async check_friday_close_protection(guardian: Any) -> dict`: Executed between 20:00-21:30 UTC every Friday.
   - `async on_tick(guardian: Any, event: Any) -> None`: EventBus subscriber handler for TickPriceEvent.
   - `async evaluate_position_threat_with_decision_model(guardian: Any, position: Any, current_price: Optional[float]) -> dict`: Sub-100ms real-time position threat assessment via Decision Model.
+  - `async evaluate_positions_threat_batch(guardian: Any, pos_price_pairs: list[tuple[Any, Optional[float]]]) -> list[dict]`: Evaluate all open positions in a single batched Decision Model forward pass.
   - `async handle_threat_policy(guardian: Any, position: Any, current_price: float, ...) -> None`: Apply defensive SL tightening per scheduler.position_guardian_threat_policy.
 
 #### `_news_responder.py` - *Breaking-news reanalysis, Decision Model shock evaluation, and SL-tightening responder helpers.*
@@ -14278,6 +14283,7 @@
   - `async run_targeted_reanalysis_and_route(watcher: Any, symbols: list[str], context: str) -> None`: Run targeted per-asset reanalysis and route actionable trades to execution.
   - `async tighten_sl_on_breaking_news(watcher: Any, affected_symbols: list[str]) -> None`: Tighten SL to breakeven (+ spread buffer) for open positions on affected symbols.
   - `async evaluate_realtime_news_shock(watcher: Any, news_item: Any, open_positions: Optional[list]) -> dict`: Instant sub-100ms news impact & position threat assessment via Decision Model.
+  - `async evaluate_realtime_news_shocks_batch(watcher: Any, news_items: list[Any], open_positions: Optional[list]) -> list[dict]`: Evaluate all breaking news items in one prefill batch via `run_batched_decision_items`.
 
 #### `_news_state_filter.py` - *Persistent state management, news fetching, and rule-based impact filtering helpers.*
 - **Path**: [`src/monika/application/scheduler/_news_state_filter.py`](src/monika/application/scheduler/_news_state_filter.py)
@@ -17417,7 +17423,7 @@
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/social/twitter_watch.py`](src/monika/infrastructure/data_ingestion/scrapers/social/twitter_watch.py)
 - **Classes**:
   - `class TwitterWatchScraper`: X/Twitter list timeline scraper powered by stealth Playwright, clear_cookies, and 6h TTL quarantine.
-    - `__init__(headless: bool, list_url: Optional[str], quarantine_ttl_hours: Optional[int])`
+    - `__init__(headless: bool, list_url: Optional[str], quarantine_ttl_hours: Optional[int], ...)`
     - `close() -> None`
     - `async aclose(timeout: float) -> None`
     - `async afetch_latest_tweets(max_age_minutes: int) -> List[ScrapedTweet]` - *Fetch latest English timeline tweets via stealth Playwright with isolated cookies.*

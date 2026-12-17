@@ -328,9 +328,9 @@ Respond JSON array of objects:
                 is_patched_wrapper = not hasattr(
                     self._classification_verifier, "_mock_children"
                 ) and "classify_json" in getattr(self._classification_verifier, "__dict__", {})
-                is_native_decision = not is_patched_wrapper and (
-                    getattr(self._classification_verifier, "provider_name", None) == "typesafe"
-                    or getattr(self._classification_verifier, "supports_native_decisions", False) is True
+                is_native_decision = (
+                    not is_patched_wrapper
+                    and getattr(self._classification_verifier, "supports_native_decisions", False) is True
                 )
                 call_timeout = self._resolve_news_call_timeout()
                 if call_timeout is None:

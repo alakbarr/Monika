@@ -4,6 +4,7 @@
 
 """Friday weekend gap protection, sub-second tick surveillance, and Jev threat policy helpers for PositionGuardian."""
 
+import asyncio
 import json
 import logging
 from typing import Any, Optional
@@ -277,6 +278,19 @@ async def on_tick(guardian: Any, event: Any) -> None:
         _pg.logger.debug(f"[PositionGuardian] on_tick error for {sym_clean}: {e}")
 
 
+def _normalize_threat_dict(res: Any) -> dict:
+    from monika.core.primitives.decision_primitives import parse_noul_bool
+
+    if not isinstance(res, dict) or not res:
+        return {}
+    normalized = dict(res)
+    if "adverse_momentum" in normalized:
+        normalized["adverse_momentum"] = parse_noul_bool(normalized["adverse_momentum"], default=True)
+    if "should_tighten_stop" in normalized:
+        normalized["should_tighten_stop"] = parse_noul_bool(normalized["should_tighten_stop"], default=False)
+    return normalized
+
+
 async def evaluate_position_threat_with_decision_model(
     guardian: Any,
     position: Any,
@@ -288,7 +302,7 @@ async def evaluate_position_threat_with_decision_model(
     try:
         from monika.core.container import resolve_port
         from monika.application.scheduler._decision_context_builders import build_position_derived_metrics
-        from monika.core.primitives.decision_primitives import build_position_guard_questions, parse_noul_bool
+        from monika.core.primitives.decision_primitives import build_position_guard_questions
 
         client: Any = resolve_port("model_provider_port", _pg.ModelProviderGatewayPort).resolve_client_for_role(
             "decision_position_guard", guardian.settings
@@ -301,18 +315,69 @@ async def evaluate_position_threat_with_decision_model(
         state = build_position_derived_metrics(position, current_price=current_price)
         state["volume"] = getattr(position, "volume", None)
         questions = build_position_guard_questions(symbol, direction)
-        res = await client.classify_json(prompt="", state=state, decision_questions=questions)
-        if not isinstance(res, dict) or not res:
-            return {}
-        normalized = dict(res)
-        if "adverse_momentum" in normalized:
-            normalized["adverse_momentum"] = parse_noul_bool(normalized["adverse_momentum"], default=True)
-        if "should_tighten_stop" in normalized:
-            normalized["should_tighten_stop"] = parse_noul_bool(normalized["should_tighten_stop"], default=False)
-        return normalized
+        async with asyncio.timeout(10.0):
+            res = await client.classify_json(
+                prompt="",
+                state=state,
+                decision_questions=questions,
+                task_role="decision_position_guard",
+            )
+        return _normalize_threat_dict(res)
     except Exception as e:
         _pg.logger.debug(f"[PositionGuardian] Decision Model position threat assessment bypassed: {e}")
         return {}
+
+
+async def evaluate_positions_threat_batch(
+    guardian: Any,
+    pos_price_pairs: list[tuple[Any, Optional[float]]],
+) -> list[dict]:
+    """Evaluate all open positions in a single batched Decision Model forward pass."""
+    if not pos_price_pairs:
+        return []
+    from monika.application.scheduler import position_guardian as _pg
+
+    try:
+        from monika.core.container import resolve_port
+        from monika.application.scheduler._decision_context_builders import build_position_derived_metrics
+        from monika.core.primitives._decision_batch import run_batched_decision_items
+        from monika.core.primitives.decision_primitives import build_position_guard_questions
+
+        client: Any = resolve_port("model_provider_port", _pg.ModelProviderGatewayPort).resolve_client_for_role(
+            "decision_position_guard", guardian.settings
+        )
+        if not callable(getattr(client, "classify_json", None)):
+            return [{} for _ in pos_price_pairs]
+
+        def _build_q(_idx: int, pair: tuple[Any, Optional[float]]) -> dict[str, Any]:
+            pos_obj, _ = pair
+            return build_position_guard_questions(
+                getattr(pos_obj, "symbol", "UNKNOWN"),
+                (getattr(pos_obj, "direction", "") or "").lower(),
+            )
+
+        def _build_state(chunk_pairs: Any) -> dict[str, Any]:
+            rows = []
+            for idx, (pos_obj, px) in enumerate(chunk_pairs, start=1):
+                st = build_position_derived_metrics(pos_obj, current_price=px)
+                st["item_index"] = idx
+                st["volume"] = getattr(pos_obj, "volume", None)
+                rows.append(st)
+            return {"open_positions": rows}
+
+        batch_res = await run_batched_decision_items(
+            items=pos_price_pairs,
+            client=client,
+            build_item_questions=_build_q,
+            build_batch_state=_build_state,
+            task_role="decision_position_guard",
+            chunk_size=12,
+            timeout_seconds=12.0,
+        )
+        return [_normalize_threat_dict(raw) for raw in batch_res.items]
+    except Exception as e:
+        _pg.logger.debug(f"[PositionGuardian] Batched position threat assessment bypassed: {e}")
+        return [{} for _ in pos_price_pairs]
 
 
 async def handle_threat_policy(

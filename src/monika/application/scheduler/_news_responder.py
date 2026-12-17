@@ -21,6 +21,19 @@ def _is_noul_yes(val: Any) -> bool:
     return False
 
 
+def _shock_requires_protection(shock: Any) -> tuple[bool, bool, bool]:
+    """Return `(threatens, breaker, tighten_sl)` booleans from a shock classification dict."""
+    if not isinstance(shock, dict) or not shock:
+        return False, False, False
+    from monika.core.primitives.decision_primitives import extract_binary_prob
+
+    threatens = _is_noul_yes(shock.get("threatens_positions"))
+    breaker = _is_noul_yes(shock.get("requires_circuit_breaker"))
+    p_tight = extract_binary_prob(shock, "should_tighten_stop")
+    tighten = _is_noul_yes(shock.get("should_tighten_stop")) or (p_tight is not None and p_tight >= 0.65)
+    return threatens, breaker, tighten
+
+
 def _build_catalyst_summary_and_ccys(high_items: list[Any], affected_symbols: list[str]) -> tuple[str, list[str]]:
     catalyst_summary = f"{high_items[0].title}: {high_items[0].summary}" if high_items else "Major breaking news"
     affected_ccys = list(
@@ -61,15 +74,23 @@ async def trigger_reanalysis(
             if open_pos_count > 0:
                 try:
                     active_syms = await store.list_open_position_symbols(tx=session_inner)
-                    for h_item in high_items:
-                        shock = await watcher.evaluate_realtime_news_shock(h_item, open_positions=active_syms)
-                        threatens = _is_noul_yes(shock.get("threatens_positions")) if shock else False
-                        breaker = _is_noul_yes(shock.get("requires_circuit_breaker")) if shock else False
-                        if threatens or breaker:
+                    has_shock_override = "evaluate_realtime_news_shock" in getattr(watcher, "__dict__", {})
+                    if len(high_items) > 1 and not has_shock_override:
+                        shocks = await evaluate_realtime_news_shocks_batch(
+                            watcher, high_items, open_positions=active_syms
+                        )
+                    else:
+                        shocks = [
+                            await watcher.evaluate_realtime_news_shock(h_item, open_positions=active_syms)
+                            for h_item in high_items
+                        ]
+                    for shock in shocks:
+                        threatens, breaker, tighten = _shock_requires_protection(shock)
+                        if threatens or breaker or tighten:
                             logger.warning(
                                 f"[NewsWatcher DecisionShock] Critical headline threat to positions {active_syms} "
-                                f"(threatens={shock.get('threatens_positions')}, breaker={shock.get('requires_circuit_breaker')}). "
-                                f"Activating emergency protection."
+                                f"(threatens={threatens}, breaker={breaker}, tighten={tighten}). "
+                                "Activating emergency protection."
                             )
                             if breaker and watcher._position_guardian:
                                 await watcher._position_guardian.check_and_protect(emergency=True)
@@ -518,8 +539,58 @@ async def evaluate_realtime_news_shock(watcher: Any, news_item: Any, open_positi
             "summary": str(getattr(news_item, "summary", "") or "")[:1000],
             "open_positions": open_positions or [],
         }
-        res = await client.classify_json(prompt="", state=state, decision_questions=questions)
+        async with asyncio.timeout(10.0):
+            res = await client.classify_json(
+                prompt="",
+                state=state,
+                decision_questions=questions,
+                task_role="decision_news_realtime",
+            )
         return res or {}
     except Exception as e:
         logger.debug(f"Realtime news shock evaluation bypassed: {e}")
         return {}
+
+
+async def evaluate_realtime_news_shocks_batch(
+    watcher: Any,
+    news_items: list[Any],
+    open_positions: Optional[list] = None,
+) -> list[dict]:
+    """Evaluate all breaking news items in one prefill batch via `run_batched_decision_items`."""
+    if not news_items:
+        return []
+    try:
+        from monika.core.container import resolve_port
+        from monika.core.primitives._decision_batch import run_batched_decision_items
+        from monika.core.primitives.decision_primitives import build_realtime_news_questions
+
+        client: Any = resolve_port("model_provider_port", ModelProviderGatewayPort).resolve_client_for_role(
+            "decision_news_realtime", watcher.settings
+        )
+        if not callable(getattr(client, "classify_json", None)):
+            return [{} for _ in news_items]
+        base_qs = build_realtime_news_questions(open_positions=open_positions)
+        batch_res = await run_batched_decision_items(
+            items=news_items,
+            client=client,
+            build_item_questions=lambda _k, _it: dict(base_qs),
+            build_batch_state=lambda chunk: {
+                "open_positions": open_positions or [],
+                "breaking_news_items": [
+                    {
+                        "index": idx,
+                        "title": str(getattr(it, "title", "") or "")[:300],
+                        "summary": str(getattr(it, "summary", "") or "")[:800],
+                    }
+                    for idx, it in enumerate(chunk, start=1)
+                ],
+            },
+            task_role="decision_news_realtime",
+            chunk_size=12,
+            timeout_seconds=12.0,
+        )
+        return batch_res.items
+    except Exception as e:
+        logger.debug(f"Batched realtime news shock evaluation bypassed: {e}")
+        return [{} for _ in news_items]

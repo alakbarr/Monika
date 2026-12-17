@@ -208,14 +208,17 @@ class RssBaseScraper:
         if dec_client is None:
             return items
         source_tag = f"rss:{self.source_name}"
+        verdicts = await PromptInjectionScanner.ascan_semantic_batch(
+            [{"title": item.title, "summary": item.summary} for item in items],
+            client=dec_client,
+            settings=self.settings,
+            source=source_tag,
+            chunk_size=12,
+        )
         scanned: List[ScrapedNews] = []
-        for item in items:
-            combined = f"{item.title}\n{item.summary}".strip()
-            res = await PromptInjectionScanner.ascan_semantic(
-                combined, client=dec_client, settings=self.settings, source=source_tag
-            )
-            if not res.is_safe:
-                names = ", ".join(res.detected_patterns)
+        for item, verdict in zip(items, verdicts):
+            if not verdict["is_safe"]:
+                names = ", ".join(verdict["detected_patterns"])
                 blocked = (
                     f"[BLOCKED: Data from '{source_tag}' contained potential injection/manipulation "
                     f"patterns ({names}). Content not loaded to protect execution safety.]"

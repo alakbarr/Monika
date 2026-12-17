@@ -5,6 +5,8 @@ Batch News Classification with Decision Models.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 import logging
 import re
 import time
@@ -647,3 +649,117 @@ async def classify_news_batch_with_decision_model(
         )
 
     return classified_items
+
+
+@dataclass(frozen=True)
+class BatchedDecisionResult:
+    """Result container emitted by `run_batched_decision_items`."""
+
+    items: list[dict[str, Any]]
+    errors: list[str]
+
+
+_BATCH_META_DICT_KEYS: tuple[str, ...] = (
+    "_noul_probs",
+    "_confidences",
+    "_probabilities",
+    "_score_spread_confidences",
+    "_score_stds",
+    "_entropies",
+)
+_BATCH_META_LIST_KEYS: tuple[str, ...] = ("_bimodal_questions", "_indeterminate_questions")
+
+
+def _slice_item_decision_dict(raw_dict: Mapping[str, Any], wire_to_local: Mapping[str, str]) -> dict[str, Any]:
+    """Extract per-item answer keys and probability/confidence metadata from a batched response dict."""
+    out: dict[str, Any] = {}
+    for wire_k, local_k in wire_to_local.items():
+        if wire_k in raw_dict:
+            out[local_k] = raw_dict[wire_k]
+    for m_key in _BATCH_META_DICT_KEYS:
+        sub = raw_dict.get(m_key)
+        if isinstance(sub, Mapping):
+            sliced = {wire_to_local[k]: v for k, v in sub.items() if k in wire_to_local}
+            if sliced:
+                out[m_key] = sliced
+    for l_key in _BATCH_META_LIST_KEYS:
+        raw_list = raw_dict.get(l_key)
+        if isinstance(raw_list, (list, tuple, set)):
+            remapped = [wire_to_local[k] for k in raw_list if k in wire_to_local]
+            if remapped:
+                out[l_key] = remapped
+    return out
+
+
+async def run_batched_decision_items(
+    *,
+    items: Sequence[Any],
+    client: Any,
+    build_item_questions: Callable[[int, Any], Mapping[str, Any]],
+    build_batch_state: Callable[[Sequence[Any]], Any],
+    task_role: str,
+    chunk_size: int = 12,
+    timeout_seconds: float = 20.0,
+    max_concurrency: int = 2,
+) -> BatchedDecisionResult:
+    """SSOT batched multi-item Decision Model runner using `classify_json` with chunking and slicing."""
+    total = len(items)
+    if total == 0:
+        return BatchedDecisionResult(items=[], errors=[])
+    if client is None or not callable(getattr(client, "classify_json", None)):
+        return BatchedDecisionResult(items=[{} for _ in range(total)], errors=["no_classify_json_client"])
+
+    eff_chunk = _effective_news_chunk_size(client, chunk_size)
+    chunks: list[tuple[int, Sequence[Any]]] = [
+        (start, items[start : start + eff_chunk]) for start in range(0, total, eff_chunk)
+    ]
+    per_item: list[dict[str, Any]] = [{} for _ in range(total)]
+    errors: list[str] = []
+    sem = asyncio.Semaphore(max(1, int(max_concurrency)))
+    eff_timeout = max(0.5, float(timeout_seconds))
+
+    async def _run_chunk(start_idx: int, chunk_items: Sequence[Any]) -> None:
+        questions: dict[str, Any] = {}
+        item_key_maps: list[dict[str, str]] = []
+        for local_offset, item in enumerate(chunk_items):
+            local_num = local_offset + 1
+            raw_qs = build_item_questions(local_num, item)
+            w_to_l: dict[str, str] = {}
+            prefixes = (f"i{local_num}_", f"c{local_num}_")
+            for local_k, q_obj in raw_qs.items():
+                lk = str(local_k)
+                wire_k = lk if lk.startswith(prefixes) else f"i{local_num}__{lk}"
+                questions[wire_k] = q_obj
+                w_to_l[wire_k] = lk
+            item_key_maps.append(w_to_l)
+
+        state = build_batch_state(chunk_items)
+        try:
+            async with sem:
+                async with asyncio.timeout(eff_timeout):
+                    raw_res = await client.classify_json(
+                        prompt="",
+                        state=state,
+                        decision_questions=questions,
+                        task_role=task_role,
+                    )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            errors.append(f"chunk_{start_idx}:{type(exc).__name__}: {exc}")
+            return
+
+        if not isinstance(raw_res, Mapping) or not raw_res:
+            errors.append(f"chunk_{start_idx}:empty_decision_response")
+            return
+        for local_offset, w_to_l in enumerate(item_key_maps):
+            per_item[start_idx + local_offset] = _slice_item_decision_dict(raw_res, w_to_l)
+
+    if len(chunks) == 1:
+        await _run_chunk(chunks[0][0], chunks[0][1])
+    else:
+        async with asyncio.TaskGroup() as tg:
+            for start_idx, chunk_items in chunks:
+                tg.create_task(_run_chunk(start_idx, chunk_items))
+
+    return BatchedDecisionResult(items=per_item, errors=errors)
