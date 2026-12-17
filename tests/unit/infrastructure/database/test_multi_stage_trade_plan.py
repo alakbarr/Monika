@@ -1,6 +1,6 @@
 from tests.conftest import create_mock_async_session
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 from monika.infrastructure.database.models import Position, TradePlan, TradePlanLeg
 from monika.application.scheduler.trailing_stop_manager import TrailingStopManager
 

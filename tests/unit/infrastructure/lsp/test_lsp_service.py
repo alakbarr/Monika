@@ -2,11 +2,10 @@
 # File: tests/unit/infrastructure/lsp/test_lsp_service.py
 # ==============================================================================
 
-import asyncio
 from pathlib import Path
 import pytest
 
-from monika.infrastructure.lsp.models import LspPosition, LspQueryResult, LspRange, path_to_uri, uri_to_path
+from monika.infrastructure.lsp.models import LspQueryResult, path_to_uri, uri_to_path
 from monika.infrastructure.lsp.coordinator import LspService
 
 

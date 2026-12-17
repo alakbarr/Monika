@@ -26,7 +26,6 @@ from monika.application.services.workspace_chart import (
     evaluate_workspace_indicators,
     normalize_chart_workspace_config,
 )
-from monika.core.container import get_container
 from monika.core.primitives import clock
 from monika.core.serialization import fast_json
 from monika.domain.indicators.technical import (

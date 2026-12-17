@@ -13,24 +13,20 @@ from functools import lru_cache
 import logging
 import re as _re
 import string as _string
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Optional, Sequence
 
 logger = logging.getLogger("TradingAgent.NewsDigest")
 
 from monika.core.native.rust_bridge import jaccard_matrix_u64
 from monika.domain.market.news_impact_keywords import (
-    DEESCALATION_KEYWORDS,
     HIGH_IMPACT_KEYWORDS,
-    REHASH_KEYWORDS,
     SHOCK_KEYWORDS,
 )
 from monika.application.analysis.prefetch.news_digest.constants import (
     _FINANCIAL_SHORT_TOKENS,
     _NUMERIC_TOKEN_PATTERN,
     _POLARITY_GROUPS,
-    _SENTIMENT_SET,
     _STRUCTURAL_NUMBERS,
-    SENTIMENT_TAXONOMY,
 )
 
 

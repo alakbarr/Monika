@@ -412,6 +412,7 @@ __all__ = [
     "NeuralForecastSummary",
     "NotificationDeliveryResult",
     "NotificationPort",
+    "OutboundRecord",
     "OrderFlowPort",
     "BrokerOrderFlowSnapshot",
     "OrderIdempotencyPort",

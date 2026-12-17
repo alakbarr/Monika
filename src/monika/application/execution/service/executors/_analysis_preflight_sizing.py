@@ -21,14 +21,11 @@ import monika.core.primitives.clock as clock
 from monika.core.config.risk_defaults import (
     DEFAULT_AUTO_EXECUTE_MIN_CONFIDENCE,
     DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
-    DEFAULT_MIN_RR_RATIO,
 )
 from monika.core.config.strategy_profiles import DETERMINISTIC_QUANT_PROFILE_STRATEGIES
 from monika.core.risk.ev_rr_policy import resolve_effective_min_rr_float
 from monika.core.risk.quant_scorecard import (
-    evaluate_analysis_scorecard,
     extract_macro_council_scorecard,
-    extract_quant_scorecard,
     is_concordant_source,
     is_macro_council_source,
     is_quantitative_source,

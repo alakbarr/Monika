@@ -10,8 +10,6 @@ from __future__ import annotations
 
 from monika.application.analysis.tools.definitions._strategy_lab import ALL_MISSION_LAB_AND_MT5_TOOLS
 from monika.application.analysis.tools.definitions._triggers import (
-    CREATE_INDICATOR_ALERT,
-    SCHEDULE_EVENT_RULE,
     TRIGGER_EXTENSION_TOOLS,
 )
 from monika.application.analysis.tools.definitions.base import *

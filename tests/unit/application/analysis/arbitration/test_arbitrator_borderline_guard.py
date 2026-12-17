@@ -1,6 +1,5 @@
 import pytest
-from unittest.mock import MagicMock
-from monika.application.analysis.arbitration.signal_arbitrator import SignalArbitrator, ArbitrationResult
+from monika.application.analysis.arbitration.signal_arbitrator import SignalArbitrator
 
 
 @pytest.mark.asyncio

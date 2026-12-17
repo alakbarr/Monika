@@ -39,7 +39,6 @@ from monika.domain.agents.hierarchy import (
     AGENT_GROUPS,
     CHAT_TIER_ROLES,
     ENGINEERING_HARNESS_ROLES,
-    FAST_REFLEX_ROLES,
     MONIKA_AGENT_ID,
     ORCHESTRATION_GROUP_ID,
     SYSTEM_UTILITY_ROLES,

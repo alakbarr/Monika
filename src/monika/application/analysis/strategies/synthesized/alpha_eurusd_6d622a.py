@@ -1,7 +1,6 @@
-from datetime import datetime
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
-from typing import Optional, Dict, Any, List
-import math, numpy as np, pandas as pd, datetime, logging, decimal
+from typing import Optional, Dict, Any
+import numpy as np, pandas as pd, logging
 
 
 class SynthesizedStrategy_alpha_eurusd_6d622a(EdgeStrategy):

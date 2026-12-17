@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-import math
 import runpy
 import sys
 import threading
@@ -30,7 +29,7 @@ from monika.infrastructure.data_ingestion.sources import (
     web_search,
 )
 from monika.infrastructure.database.domain_models.market import FedWatchProbability
-from monika.infrastructure.database.models import DXYData, SystemConfig, VIXData
+from monika.infrastructure.database.models import SystemConfig, VIXData
 
 
 async def _ret(val: object) -> object:

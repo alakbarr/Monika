@@ -2,7 +2,6 @@
 Unit Tests for Telegram Message Formatter (telegram_bot/message_formatter.py).
 """
 
-import pytest
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
 from monika.interfaces.telegram.message_formatter import (

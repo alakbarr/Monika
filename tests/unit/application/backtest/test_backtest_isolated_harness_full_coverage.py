@@ -4,7 +4,6 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any, Collection, Dict, List, Optional, Sequence
 
-import numpy as np
 import pytest
 
 from monika.application.analysis.calculators.quant_plateau_optimizer import ParameterSpec

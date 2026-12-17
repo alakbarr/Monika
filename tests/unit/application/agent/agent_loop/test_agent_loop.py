@@ -3,7 +3,6 @@ from tests.conftest import create_mock_async_session
 # File: tests/agent/test_agent_loop.py
 # ==============================================================================
 
-import asyncio
 import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
 from monika.application.agent.agent_loop import SystemAgentLoop

@@ -3,7 +3,6 @@
 # Description: Programmatic Oracle for Trade Discipline & Anti-Hallucination
 # ==============================================================================
 
-import re
 from typing import Any, Dict, List
 
 

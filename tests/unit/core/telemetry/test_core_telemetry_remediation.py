@@ -31,7 +31,7 @@ from monika.application.analytics.strategy_edge_tracker import compute_strategy_
 from monika.core.telemetry.metrics_exporter import MetricsCollector
 from monika.core.telemetry.reporting.docx_report_generator import DocxReportGenerator, _safe_fmt as docx_safe_fmt
 from monika.core.telemetry.reporting.pptx_deck_generator import PptxDeckGenerator, _safe_fmt as pptx_safe_fmt
-from monika.core.telemetry.reporting.tearsheet_generator import QuantTearsheetGenerator, TearsheetResult
+from monika.core.telemetry.reporting.tearsheet_generator import QuantTearsheetGenerator
 from monika.core.telemetry.token_budgeter import TokenBudgetManager
 from monika.core.telemetry.trading_cycle_event_log import TradingCycleEventLog
 

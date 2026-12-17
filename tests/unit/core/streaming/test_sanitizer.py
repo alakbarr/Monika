@@ -3,7 +3,6 @@
 # Description: Test suite for zero-emoticon sanitization and markdown/HTML formatting
 # ==============================================================================
 
-import pytest
 from monika.core.streaming.markup_sanitizer import sanitize_telegram_html, strip_emojis_and_emoticons
 
 

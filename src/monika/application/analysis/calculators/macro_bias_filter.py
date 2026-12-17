@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any, Optional
 
 import monika.core.primitives.clock as clock
@@ -168,7 +168,6 @@ async def evaluate_macro_alignment(
     is_crypto = any(k in sym_upper for k in ("BTC", "ETH", "SOL"))
 
     eff_as_of = as_of or clock.now()
-    eod_cutoff = clock.get_eod_cutoff(eff_as_of)
 
     if is_commodity or is_crypto:
         macro = get_macro_data_port(session)

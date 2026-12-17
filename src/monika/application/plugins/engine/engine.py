@@ -11,36 +11,28 @@ lifecycle orchestration, and clean teardown via disposer stacks.
 from __future__ import annotations
 
 import asyncio
-import importlib
-import importlib.util
 import inspect
 import logging
-import os
-import sys
 from collections import defaultdict, deque
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tuple, Type
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
 
-import yaml
 
 from monika.application.plugins.engine.context import PluginContext
 from monika.application.plugins.engine.contract import (
     PluginCategory,
     PluginMetadata,
     PluginOrigin,
-    PluginState,
     TradingPlugin,
 )
 from monika.application.plugins.engine.hooks import (
     HookDispatcher,
-    PluginHook,
     PluginManager,
-    get_hook_dispatcher,
     get_plugin_manager,
 )
 from monika.application.plugins.manifest import (
     CircularDependencyError,
     MissingDependencyError,
-    PluginDependencyError,
+    PluginDependencyError as PluginDependencyError,
 )
 from monika.core.container import (
     ContainerSingletonMeta,
@@ -55,12 +47,7 @@ from monika.core.container import (
 if TYPE_CHECKING:
     from monika.application.agent.task_registry import TaskRegistry
 from monika.core.primitives.event_bus import (
-    BarClosedEvent,
-    CircuitBreakerEvent,
     EventBus,
-    OrderStateChangedEvent,
-    RiskBreachEvent,
-    TickPriceEvent,
     get_event_bus,
 )
 from monika.core.container import ServiceContainer, get_container

@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import json
 import re
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Sequence
+from datetime import timedelta
+from typing import Any, Dict, Optional, Sequence
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.prefetch.news_digest.base import (

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
 from datetime import datetime, timezone
 import sys
 import threading
@@ -21,7 +22,6 @@ import monika.infrastructure.brokers.mt5.broker_time as bt_mod
 from monika.infrastructure.brokers.mt5.broker_time import BrokerTimeResolver
 import monika.infrastructure.brokers.mt5.client as client_mod
 from monika.infrastructure.brokers.mt5.client import MT5Client, get_mt5_client
-import monika.infrastructure.brokers.mt5.connection as conn_mod
 import monika.infrastructure.brokers.mt5.constants as const_mod
 from monika.infrastructure.brokers.mt5.constants import (
     PRIORITY_BACKGROUND,
@@ -1014,10 +1014,8 @@ async def test_mt5_connection_component_full_coverage(monkeypatch: pytest.Monkey
         assert c_canc._worker_task is not None
         c_canc._worker_task.cancel()
         release.set()
-        try:
+        with contextlib.suppress(BaseException):
             await run_task
-        except BaseException:
-            pass
         await c_canc.disconnect()
 
         # QueueFull & 3 consecutive timeouts (lines 494-495, 502-524)

@@ -5,7 +5,7 @@ Verifies registration, initialization, regime compatibility, and signal evaluati
 
 from datetime import datetime, timezone
 import pytest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal
 from monika.application.analysis.strategies.registry import StrategyRegistry

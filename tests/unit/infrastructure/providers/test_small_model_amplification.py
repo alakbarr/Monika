@@ -35,7 +35,6 @@ from monika.infrastructure.llm.prompt_tiers import (
 from monika.infrastructure.providers.anthropic import AnthropicProvider
 from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
 from monika.infrastructure.providers.ollama_provider import OllamaProvider
-from monika.infrastructure.providers.openai_provider import OpenAIProvider
 from monika.infrastructure.providers.structured_fallback import invoke_validated_json_with_repair
 from tests.conftest import create_mock_async_session
 

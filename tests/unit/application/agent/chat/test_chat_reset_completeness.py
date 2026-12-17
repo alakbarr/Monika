@@ -16,10 +16,8 @@ from monika.application.planning.session_plan import SessionPlan
 from monika.infrastructure.database import db as db_mod
 from monika.infrastructure.database.models import (
     AgentSession,
-    AgentSessionMessage,
     Base,
     SessionToolRecord,
-    SystemConfig,
     TelegramConversation,
 )
 from monika.infrastructure.database.repositories.agent_chat_repository import SqlAlchemyAgentChatRepository

@@ -3,7 +3,6 @@
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 from datetime import datetime, timezone
-import pandas as pd
 from tests.conftest import create_mock_async_session
 
 from monika.application.analysis.tools.domain.pretrade_math_handlers import ExecutionToolHandlers
@@ -12,8 +11,6 @@ from monika.application.analysis.tools.domain.macro_handlers import MacroToolHan
 from monika.application.analysis.tools.domain.sentiment_handlers import SentimentToolHandlers
 from monika.application.analysis.tools.domain.technical_handlers import TechnicalToolHandlers
 from monika.domain.market.session_info import get_current_market_session
-from monika.domain.risk.position_sizing import calculate_lot_size
-from monika.domain.risk.risk_gate import get_current_risk_state
 
 
 @pytest.mark.asyncio

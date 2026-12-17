@@ -7,14 +7,14 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast, overload
+from typing import TYPE_CHECKING, Any, overload
 
 import numpy as np
 import pandas as pd
 from numpy.lib.stride_tricks import sliding_window_view
 
 if TYPE_CHECKING:
-    import polars as pl
+    pass
 
 from monika.domain.indicators.primitives.math_ops import _as_float
 

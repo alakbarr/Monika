@@ -4,11 +4,9 @@
 
 import os
 import tempfile
-import pytest
 from monika.application.analysis.tools.file_patch_engine import (
     FilePatchEngine,
     FuzzyMatcher,
-    StaleOverwriteGuard,
     SyntaxLinter,
 )
 from monika.application.analysis.tools.terminal_process_engine import TerminalProcessEngine

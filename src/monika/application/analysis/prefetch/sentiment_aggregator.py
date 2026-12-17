@@ -1,6 +1,6 @@
 import logging
 import math
-from typing import Any, Dict, Optional
+from typing import Optional
 
 from monika.application.analysis.schemas import ConfidenceLevel, SentimentAnalysisSchema, SentimentBand
 from monika.domain.market.instrument_identity import get_cot_code_for_symbol
@@ -45,7 +45,6 @@ class SentimentAggregator:
         - Non-crypto: Institutional COT (40%), Retail (30%), Risk appetite (30%)
         - Crypto: Institutional COT (35%), Retail (25%), Risk appetite (20%), Perpetual Funding (20%)
         """
-        score = 5.0  # Neutral base
         confidence = ConfidenceLevel.LOW
         narrative_parts = []
 

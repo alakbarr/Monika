@@ -12,7 +12,6 @@ z-scored, suitable for ranking long-short portfolios.
 
 from __future__ import annotations
 
-import numpy as np
 import pandas as pd
 
 from monika.domain.indicators.factor_primitives import cross_sectional_zscore, delta, safe_div

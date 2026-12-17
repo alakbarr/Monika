@@ -1,5 +1,5 @@
 import pytest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 from monika.application.graph.nodes.reflection_node import reflection_node
 from monika.infrastructure.providers.openai_provider import OpenAIProvider
 from monika.application.scheduler.edge_strategy_runner import EdgeStrategyRunner

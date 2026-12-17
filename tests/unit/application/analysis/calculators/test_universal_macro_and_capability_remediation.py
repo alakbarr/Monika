@@ -7,14 +7,12 @@ Comprehensive Integration & Verification Tests for Universal Macro Architecture,
 Central Bank Redline Diffing, and Capability Remediation (Master Plan v3.2.0).
 """
 
-import asyncio
-import io
 import os
 import pytest
 import pandas as pd
-from datetime import datetime, timezone
+from datetime import datetime
 
-from monika.infrastructure.database.db import get_engine, get_session
+from monika.infrastructure.database.db import get_session
 from monika.infrastructure.database.models import (
     Base,
     EconomicReportDecomposition,
@@ -29,8 +27,6 @@ from monika.application.analysis.tools.handlers.behavioral_alert_tool import han
 from monika.application.analysis.tools.handlers.broker_profile_tool import handle_compare_broker_spread_profiles
 from monika.application.analysis.tools.handlers.trade_intel import (
     handle_export_trades_to_excel,
-    handle_generate_docx_report,
-    handle_generate_pptx_deck,
 )
 from monika.application.analytics.chart_generator import generate_smc_candlestick_chart
 import json

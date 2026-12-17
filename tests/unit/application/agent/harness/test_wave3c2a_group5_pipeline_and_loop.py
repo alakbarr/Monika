@@ -4,14 +4,11 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from dataclasses import dataclass
 from decimal import Decimal
 import json
 from pathlib import Path
-import sqlite3
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
-import uuid
 
 import pytest
 
@@ -20,11 +17,9 @@ from monika.application.agent.harness import (
     physical_deliverable_gate,
     session_surface,
     shared_task_board,
-    stream_relay,
     tool_dispatch_coordinator,
     turn_journal,
     turn_response_guards,
-    turn_runner,
     turn_stop_auditor,
     turn_tool_guards,
     unified_agent_loop,
@@ -2681,7 +2676,6 @@ async def test_response_guards_stop_auditor_and_coordinator(tmp_path: Path, monk
 async def test_stream_relay_turn_runner_and_unified_loop_all_branches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import inspect
     import sys
     from unittest.mock import AsyncMock, MagicMock, Mock
     from monika.application.agent.harness import (

@@ -3,7 +3,6 @@ Tests for PR-20: Progressive Playbook Disclosure.
 Verifies list-then-load pattern, token budget savings, setup-specific expansion, and Ledger demotion pruning.
 """
 
-import pytest
 from unittest.mock import MagicMock, patch
 
 from monika.application.skills.loader import (

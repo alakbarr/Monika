@@ -3,7 +3,7 @@ Unit tests for SetupWizard and SystemDoctor enhancements.
 """
 
 import pytest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 from monika.interfaces.cli.doctor import CliSystemDoctor
 from monika.interfaces.cli.main import MonikaArgumentParser
 

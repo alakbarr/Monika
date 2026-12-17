@@ -10,7 +10,7 @@ from typing import Any, Dict, Optional
 
 from monika.core.config.security import (
     NON_SENSITIVE_KEYS as _CORE_NON_SENSITIVE_KEYS,
-    SENSITIVE_KEY_PATTERN,
+    SENSITIVE_KEY_PATTERN as SENSITIVE_KEY_PATTERN,
     is_sensitive_config_key,
 )
 

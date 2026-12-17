@@ -24,10 +24,8 @@ import pytest
 import asyncio
 import os
 import re
-import json
 from unittest.mock import MagicMock, AsyncMock, patch
-from datetime import datetime, timezone, timedelta
-from monika.core.primitives import clock
+from datetime import datetime, timezone
 
 
 # =========================================================================
@@ -35,7 +33,6 @@ from monika.core.primitives import clock
 # =========================================================================
 @pytest.mark.asyncio
 async def test_cost_tracker_daily_spend_circuit_breaker_key_compatibility():
-    from monika.infrastructure.database.cost_tracker import CostTracker
 
     current_day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
@@ -220,7 +217,6 @@ def test_news_digest_punctuation_aware_token_sanitization():
 # =========================================================================
 @pytest.mark.asyncio
 async def test_risk_gate_consecutive_losses_evaluates_pnl():
-    from monika.domain.risk.risk_gate import RiskGate
     from monika.infrastructure.database.models import PaperTradeRecord
 
     # Mock 3 closed trades: 2 losses (pnl_pct < 0) and 1 profit exit via trailing stop
@@ -305,7 +301,6 @@ def test_outcome_evaluator_xauusd_spread_calibration():
 @pytest.mark.asyncio
 async def test_lookahead_subcalculators_as_of_gating():
     from monika.application.analysis.calculators.macro_bias_filter import evaluate_macro_alignment
-    from monika.infrastructure.database.models import TreasuryYield, InterestRate, VIXData
 
     session = create_mock_async_session()
     # Mock DXY/yield rows so evaluate_macro_alignment proceeds to compute_currency_macro_score

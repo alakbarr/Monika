@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from typing import Any, Callable, Dict, Optional
 
 from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from monika.application.backtest import custom_strategy_backtester, indicator_catalog, visual_strategy_compiler
 from monika.application.services.custom_strategy_service import CustomStrategyService
 from monika.application.bootstrap import ensure_infra_ports_registered
-from monika.infrastructure.database.models import BacktestRun, BacktestTrade, Base, PriceOHLCV
+from monika.infrastructure.database.models import BacktestRun, Base, PriceOHLCV
 
 
 def _make_ohlcv_df(n: int = 120) -> pd.DataFrame:

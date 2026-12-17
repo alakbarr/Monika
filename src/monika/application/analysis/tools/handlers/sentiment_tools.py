@@ -4,9 +4,8 @@ Handles retail sentiment, funding rates, Fear & Greed Index, FXSSI sentiment, an
 Direct execution without circular trampolines.
 """
 
-import json
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Optional
 
 from monika.application.analysis.tools.domain.sentiment_handlers import SentimentToolHandlers
 from monika.application.analysis.tools.registry import ToolDefinition, ToolRegistry

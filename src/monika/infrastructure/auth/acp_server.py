@@ -67,7 +67,6 @@ from monika.infrastructure.auth.acp_protocol import (
     find_agy_binary,
     get_antigravity_gemini_dir,
     get_antigravity_sandbox_dir,
-    is_potential_banner_prefix,
     resolve_model_with_effort,
     write_bridge_token,
 )

@@ -5,17 +5,16 @@ Unit tests for Phase 4 Polish (L-1 through L-14).
 import os
 import sys
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from monika.application.graph.state import merge_lists
 from monika.infrastructure.credentials.credential_pool import (
     APICredentialPool,
-    CredentialPool as APICredentialPoolAlias,
-    CredentialPool as LLMCredentialPoolAlias,
     LLMCredentialPool,
 )
-from monika.core.analytics.pricing import cost_usd, cost_usd as calculate_cost, get_price as get_model_pricing
+from monika.infrastructure.credentials.credential_pool import CredentialPool as APICredentialPoolAlias
+from monika.core.analytics.pricing import get_price as get_model_pricing
 from monika.application.agent.harness.unified_agent_loop import calculate_turn_cost_usd
 from monika.infrastructure.data_ingestion.sources.academic_search import ARXIV_API_URL, AcademicSearchClient
 from monika.application.skills.loader import load_skill, _sanitize_skill_name
@@ -23,7 +22,6 @@ from monika.application.skills.loader import load_skill, _sanitize_skill_name
 
 def test_l1_drawdown_monitor_safe_fallback():
     """L-1: Drawdown monitor falls back safely to initial_balance on missing/zero balance."""
-    from monika.application.agent.monitors.drawdown_monitor import run_floating_drawdown_monitor
 
     # Verify logic directly: check agent with missing balance
     mock_agent = MagicMock()

@@ -13,7 +13,7 @@ from monika.domain.risk.risk_rule_plugin import (
     RiskRuleVerdict,
 )
 from monika.application.plugins.engine.contract import PluginMetadata, PluginCategory, PluginOrigin
-from monika.domain.risk.risk_gate import RiskGate, RiskVerdict
+from monika.domain.risk.risk_gate import RiskGate
 
 
 class AllowedSymbolsRule(IRiskRulePlugin):

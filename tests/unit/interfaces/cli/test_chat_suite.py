@@ -3,25 +3,19 @@
 # Description: Unit and Integration Test Suite for Monika CLI Chat Subsystem
 # ==============================================================================
 
-import asyncio
 import os
 import tempfile
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from rich.console import Console
 
-from monika.interfaces.cli.chat.commands import ChatCommandRouter, CommandResult, MODEL_ALIASES
+from monika.interfaces.cli.chat.commands import ChatCommandRouter, MODEL_ALIASES
 from monika.interfaces.cli.chat.completer import ChatCommandCompleter
 from monika.interfaces.cli.chat.prompt import ChatPromptManager
 from monika.interfaces.cli.chat.renderer import ChatRenderer, ThinkingScrubber
 from monika.interfaces.cli.chat.session import ChatReplSession
 from monika.interfaces.cli.chat.theme import (
-    GLYPH_AGENT,
-    GLYPH_THINK,
-    GLYPH_TOOL,
-    GLYPH_USER,
-    ChatPalette,
     get_chat_palette,
 )
 from prompt_toolkit.document import Document

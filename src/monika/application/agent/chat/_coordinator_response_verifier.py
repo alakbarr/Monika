@@ -7,7 +7,6 @@ Extracted from coordinator.py to keep each module below 680 physical lines.
 from __future__ import annotations
 
 import asyncio
-import logging
 import re
 from typing import Any, Callable, Optional
 

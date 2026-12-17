@@ -18,7 +18,6 @@ import monika.application.analysis.memory.reflector as reflector_mod
 import monika.application.analysis.memory.skill_evolution as skill_evo_mod
 import monika.core.primitives.clock as clock
 from monika.application.analysis.memory.outcome_linker import OutcomeLinker
-from monika.application.analysis.memory.playbook_ledger import PlaybookLedger
 from monika.application.analysis.memory.playbook_lifecycle import PlaybookLifecycleManager
 from monika.application.analysis.memory.reflector import TradeReflector
 from monika.application.analysis.memory.session_search import SessionSearchEngine
@@ -33,7 +32,6 @@ from monika.domain.ports.runtime_ports import (
     register_db_session_scope_factory,
     register_embedding_fn,
     register_execution_runtime_ports,
-    register_llm_client_factory,
     register_safe_commit_fn,
 )
 

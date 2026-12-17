@@ -3,9 +3,8 @@ Trading execution and submission tool handlers and self-registration.
 Direct execution without circular trampolines.
 """
 
-import json
 import logging
-from typing import Any, Dict, Optional
+from typing import Any
 
 from monika.application.analysis.tools.registry import ToolDefinition, ToolRegistry
 

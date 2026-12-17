@@ -2,7 +2,6 @@
 Unit tests for SandboxedKernel and secure code execution.
 """
 
-import pytest
 from monika.application.analysis.tools.kernel.sandbox_runner import (
     SandboxedKernel,
     validate_code_ast,

@@ -59,65 +59,6 @@ from monika.interfaces.dashboard.routes import (
 from monika.interfaces.dashboard.routes import (
     _get_settings_path as _default_get_settings_path,
 )
-from monika.interfaces.dashboard.routes.config import (
-    get_config_schema,
-    get_config_settings,
-    update_config_settings,
-)
-from monika.interfaces.dashboard.routes.observability import (
-    get_cycle_trace_summary,
-    get_graph_state,
-    get_playbook_tree,
-    get_prompt_cache_metrics,
-    get_tool_latencies,
-    get_trace_tree,
-    get_traces,
-)
-from monika.interfaces.dashboard.routes.system import (
-    get_auth_status,
-    get_brief,
-    get_health,
-    get_health_diagnostics,
-    get_llm_quota,
-    get_metrics,
-    get_vix,
-    ping,
-)
-from monika.interfaces.dashboard.routes.tokens import (
-    get_tokens_by_role,
-    get_tokens_by_subsystem,
-    get_tokens_by_symbol,
-    get_tokens_recent,
-    get_tokens_summary,
-)
-from monika.interfaces.dashboard.routes.trading import (
-    action_approve_trade,
-    action_close_position,
-    action_emergency_kill,
-    action_override_risk,
-    action_trigger_cycle,
-    get_activity,
-    get_analysis,
-    get_analysis_quality_realtime,
-    get_debate_outcomes,
-    get_decision_distribution,
-    get_edge_metrics,
-    get_factor_analysis,
-    get_mt5_signals,
-    get_orders,
-    get_overview,
-    get_paper_trading_stats,
-    get_positions,
-    get_risk,
-    get_ssvp_health,
-    get_trade_triggers,
-)
-from monika.interfaces.dashboard.routes.ws import (
-    get_session_messages,
-    list_sessions,
-    websocket_agent_chat,
-    websocket_live_feed,
-)
 from monika.interfaces.dashboard.schemas import SetupSubmitResponse
 
 logger = logging.getLogger("TradingAgent.DashboardAPI")
@@ -409,6 +350,43 @@ async def run_dashboard_async(
         raise OSError(f"Failed to run dashboard server on port {_port}: {e}") from None
     finally:
         _close_sockets_quietly(owned_sockets)
+
+
+__all__ = [
+    "ClosePositionRequest",
+    "OverrideRiskRequest",
+    "SafeORJSONResponse",
+    "SetupSubmitResponse",
+    "TriggerCycleRequest",
+    "_active_websockets",
+    "_build_graph_state_for_cycle",
+    "_dependencies",
+    "_get_settings_path",
+    "_safe_json",
+    "_start_time",
+    "add_security_headers",
+    "all_routers",
+    "app",
+    "broadcast_live_event",
+    "config_router",
+    "get_container",
+    "get_dashboard_dependency",
+    "global_exception_handler",
+    "http_exception_handler",
+    "observability_router",
+    "resolve_container_dependency",
+    "resolve_dashboard_container",
+    "run_dashboard",
+    "run_dashboard_async",
+    "serve_setup_page",
+    "set_dashboard_dependencies",
+    "submit_setup_configuration",
+    "system_router",
+    "tokens_router",
+    "trading_router",
+    "verify_api_key",
+    "websocket_router",
+]
 
 
 if __name__ == "__main__":

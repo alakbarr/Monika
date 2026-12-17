@@ -3,12 +3,10 @@ Unit tests for Monika Unified Error Taxonomy (provider/error_taxonomy.py).
 Tests provider failover reasons, trading domain exceptions, and actionable properties.
 """
 
-import pytest
 from monika.core.errors.taxonomy import (
     FailoverReason,
     ErrorCategory,
     RecoveryAction,
-    ClassifiedError,
     ErrorClassifier,
 )
 

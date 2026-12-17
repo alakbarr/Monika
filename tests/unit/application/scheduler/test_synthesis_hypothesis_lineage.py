@@ -1,9 +1,7 @@
 import pytest
-from unittest.mock import AsyncMock, patch, MagicMock
-from pathlib import Path
+from unittest.mock import MagicMock
 from monika.application.scheduler.strategy_synthesis_scheduler import (
     StrategySynthesisScheduler,
-    SynthesizedStrategyCandidate,
 )
 from monika.application.analysis.strategies.hypothesis_registry import HypothesisRegistry, HypothesisStatus
 

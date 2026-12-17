@@ -7,7 +7,7 @@ import logging
 import math
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Literal, Optional, Tuple, cast
+from typing import Any, Dict, List, Optional, Tuple, cast
 
 from monika.application.backtest.alpha_validation import AlphaValidation, validate_alpha
 from monika.application.backtest.point_in_time_engine import BacktestMode, PointInTimeBacktestEngine

@@ -8,7 +8,6 @@ Base typing and shared dependency resolution helpers for modular RiskGate evalua
 
 from __future__ import annotations
 
-import logging
 from typing import TYPE_CHECKING, Any, Dict, Optional, Protocol
 
 from monika.core.config.risk_defaults import DEFAULT_ALLOW_HEDGING

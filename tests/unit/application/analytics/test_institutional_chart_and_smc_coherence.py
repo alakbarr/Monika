@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections import deque
 from datetime import datetime, timedelta, timezone
 import io
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
-import numpy as np
 import pandas as pd
 import pytest
 

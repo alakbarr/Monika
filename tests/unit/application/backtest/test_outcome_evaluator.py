@@ -1,9 +1,9 @@
 from tests.conftest import create_mock_async_session
 import pytest
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from monika.application.backtest.outcome_evaluator import OutcomeEvaluator
 from monika.infrastructure.database.models import BacktestTrade, PriceOHLCV
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import patch, MagicMock
 
 
 @pytest.mark.asyncio

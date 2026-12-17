@@ -3,7 +3,6 @@
 # Description: Unit Tests for Textual ApprovalModalScreen (HITL Trade Approval)
 # ==============================================================================
 
-import pytest
 from monika.interfaces.cli.overlays.approval_modal import ApprovalModalScreen
 
 

@@ -6,7 +6,6 @@
 Constants, taxonomy, regular expressions, and JSON schemas for news digest processing.
 """
 
-import re
 import re as _re
 
 NON_BREAKING_TITLE_PATTERN = _re.compile(

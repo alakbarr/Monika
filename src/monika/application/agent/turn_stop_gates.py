@@ -90,7 +90,6 @@ class TradingRiskStopGate:
                 if isinstance(act, dict) and act.get("action") in ("buy", "sell"):
                     entry = act.get("entry_price") or act.get("price")
                     sl = act.get("sl") or act.get("stop_loss")
-                    tp = act.get("tp") or act.get("take_profit")
                     if entry is None or sl is None:
                         return False, (
                             f"Financial Safety Invariant: Action on {act.get('symbol')} "

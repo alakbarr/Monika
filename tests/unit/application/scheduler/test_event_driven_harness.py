@@ -23,7 +23,6 @@ from monika.core.primitives.event_bus import (
     RiskBreachEvent,
     CircuitBreakerEvent,
     EventBus,
-    get_event_bus,
     reset_event_bus,
 )
 from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
@@ -33,7 +32,6 @@ from monika.application.scheduler.trailing_stop_manager import TrailingStopManag
 from monika.application.scheduler.position_guardian import PositionGuardian
 from monika.application.scheduler.market_data_scheduler import MarketDataScheduler
 from monika.application.main import TradingAgent
-from monika.infrastructure.database.models import Position, SystemConfig
 
 
 # ==============================================================================

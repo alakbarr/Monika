@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 import json
-import logging
 from typing import Any
 
 from monika.application.analysis.tools.mixins import _system_tools_delegates as _delegates

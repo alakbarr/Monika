@@ -1,7 +1,5 @@
 import pytest
 from unittest.mock import MagicMock, AsyncMock, patch
-import aiohttp
-import asyncio
 from monika.infrastructure.llm.rate_limiting.http_retry import fetch_with_retry
 
 

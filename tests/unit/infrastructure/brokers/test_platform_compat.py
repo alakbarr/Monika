@@ -8,7 +8,6 @@ import pytest
 from pathlib import Path
 from monika.core.platform import (
     IS_WINDOWS,
-    IS_LINUX,
     configure_event_loop,
     safe_subprocess_run,
     normalize_path,
@@ -249,7 +248,7 @@ async def test_mt5_remote_gateway_rpc_methods():
 @pytest.mark.asyncio
 async def test_trading_agent_start_connects_remote_gateway():
     """Verify TradingAgent.start() verifies remote gateway connectivity via adapter.ensure_connected()."""
-    from unittest.mock import MagicMock, AsyncMock, patch
+    from unittest.mock import AsyncMock, patch
     from monika.application.main import TradingAgent
 
     custom_settings = {

@@ -9,11 +9,11 @@ all safety invariants and size limits.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
 from monika.domain.harness.models import HarnessDiff, HarnessViolationError, SurfaceSpec
-from monika.application.analysis.recursive_harness.surface import MONIKA_SURFACE, validate_tree_invariants
+from monika.application.analysis.recursive_harness.surface import MONIKA_SURFACE
 from monika.application.analysis.recursive_harness.tree import HarnessTree
 
 logger = logging.getLogger("TradingAgent.HarnessProposer")

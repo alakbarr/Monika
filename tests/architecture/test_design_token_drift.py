@@ -31,7 +31,6 @@ from monika.interfaces.cli.generated_tokens import (
 )
 from monika.interfaces.cli.sparklines import bar_gauge, braille_sparkline
 from monika.interfaces.cli.theme import (
-    THEMES,
     build_tui_css,
     get_theme,
     resolve_terminal_color_system,

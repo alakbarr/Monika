@@ -11,8 +11,8 @@ Fitur:
 import asyncio
 import logging
 import os
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from datetime import datetime, timezone
+from typing import Any, Dict, Optional
 
 import aiohttp
 from sqlalchemy import and_, func, or_, select

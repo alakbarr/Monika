@@ -3,22 +3,16 @@
 # Monika SOTA & Frontier Architectural Upgrade — Comprehensive Verification Test
 # ==============================================================================
 
-import asyncio
 import math
-import os
-import shutil
 from datetime import datetime, timezone, timedelta
-from pathlib import Path
 import pytest
 import numpy as np
 import pandas as pd
 
 # 1. Alpha Zoo & Quant Library
-import monika.domain.indicators.alpha_zoo
 from monika.domain.indicators.alpha_zoo.registry import FactorRegistry
 from monika.domain.indicators.factor_primitives import CrossSectionRequiredError
 from monika.application.backtest.statistical_tests import (
-    calculate_spearman_rank_ic,
     evaluate_factor_predictive_power,
 )
 from monika.application.analysis.calculators.evt_tail_calculator import fit_evt_peaks_over_threshold
@@ -35,21 +29,15 @@ from monika.domain.indicators.microstructure import (
 # 2. Portfolio Optimization & Tamper-Evident Ledger
 from monika.domain.risk.portfolio_optimizer import (
     PortfolioOptimizer,
-    DEFAULT_GROUP_MAP,
     DEFAULT_GROUP_CAPS,
 )
-from monika.infrastructure.storage.crypto_audit_ledger import CryptoAuditLedger, LedgerTamperedError
-from monika.domain.risk.position_sizing import PositionSizer, DEFAULT_INSTRUMENTS
-from monika.domain.risk.portfolio_correlation_gate import _get_usd_directional_delta, GROUP_POSITION_LIMITS
+from monika.infrastructure.storage.crypto_audit_ledger import CryptoAuditLedger
+from monika.domain.risk.position_sizing import PositionSizer
+from monika.domain.risk.portfolio_correlation_gate import _get_usd_directional_delta
 
 # 3. Execution & Reconciliation
-from monika.infrastructure.brokers.mt5.client import _resolve_broker_symbol
-from monika.application.scheduler.order_reconciler import ReconciliationDeltaType
 
 # 4. Grounding & Security
-from monika.application.analysis.grounding.provenance_tagger import ProvenanceLedger
-from monika.core.security.prompt_injection_scanner import PromptInjectionScanner, PromptInjectionThreatDetected
-from monika.core.security.ssrf_guard import is_url_safe, validate_request_url, SSRFViolationError
 
 # 5. Cognitive & Harness
 from monika.application.agent.harness.message_repair import (

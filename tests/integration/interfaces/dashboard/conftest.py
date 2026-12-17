@@ -36,7 +36,9 @@ def _isolate_dashboard_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     """Isolate dashboard integration tests from local .env keys and workspace files."""
     for var in _ISOLATED_ENV_VARS:
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("SETTINGS_PATH", str(tmp_path / "settings.yaml"))
+    isolated_settings = tmp_path / "settings.yaml"
+    isolated_settings.write_text("paper_trading:\n  enabled: true\n", encoding="utf-8")
+    monkeypatch.setenv("SETTINGS_PATH", str(isolated_settings))
     _dependencies.clear()
     LocalAdminTokenManager.reset_for_tests()
     disarm_estop()

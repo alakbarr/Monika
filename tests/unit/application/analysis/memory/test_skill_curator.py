@@ -4,11 +4,10 @@ from tests.conftest import create_mock_async_session
 # ==============================================================================
 
 import os
-import shutil
 import tempfile
 from datetime import datetime, timezone, timedelta
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock
 
 from monika.application.analysis.memory.skill_curator import SkillCurator
 

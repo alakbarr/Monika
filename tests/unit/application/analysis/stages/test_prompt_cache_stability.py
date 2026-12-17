@@ -1,5 +1,3 @@
-import pytest
-from unittest.mock import MagicMock
 from monika.application.analysis.stages.per_asset import PerAssetStage
 
 

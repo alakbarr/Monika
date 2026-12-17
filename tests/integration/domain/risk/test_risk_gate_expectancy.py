@@ -1,5 +1,4 @@
 import pytest
-from datetime import datetime, timezone
 from monika.domain.risk.risk_gate import RiskGate
 from monika.domain.risk.position_sizing import SizingResult
 from monika.infrastructure.ml.timesfm_engine import TimesFMEngine

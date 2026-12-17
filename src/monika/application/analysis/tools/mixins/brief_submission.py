@@ -10,7 +10,6 @@ Encapsulates anti-anchoring guards, DXY checks, COT verification, and brief pers
 from __future__ import annotations
 
 import json
-import logging
 from datetime import timedelta
 
 from pydantic import ValidationError

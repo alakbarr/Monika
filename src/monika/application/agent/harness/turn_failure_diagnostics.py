@@ -8,7 +8,6 @@ guardrail block, stop-gate rejection, or anti-slop quality rejection.
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from typing import Dict, List, Literal, Optional
 

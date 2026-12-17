@@ -19,22 +19,14 @@ Validates all 14 remediation items:
 14. P1-7 (AX1-04): Arbitrator Total Accuracy Epsilon Safe in signal_arbitrator.py
 """
 import asyncio
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
-import pandas as pd
 import pytest
 
 from monika.core.primitives import clock
 from monika.infrastructure.database.models import (
     PriceOHLCV,
-    TechnicalIndicator,
     VIXData,
-    TradeOutcome,
-    PaperTradeRecord,
-    FedWatchProbability,
-    COTReport,
-    NewsDigest,
-    SystemConfig,
 )
 from monika.domain.risk.risk_gate import RiskGate
 from monika.domain.risk.position_sizing import PositionSizer

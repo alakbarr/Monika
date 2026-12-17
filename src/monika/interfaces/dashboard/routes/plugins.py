@@ -6,7 +6,7 @@
 import asyncio
 import logging
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -21,7 +21,6 @@ from monika.application.plugins.engine.installer import (
 )
 from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.routes.common import (
-    _get_settings_path,
     broadcast_live_event,
 )
 from monika.interfaces.dashboard.schemas import (

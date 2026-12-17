@@ -11,8 +11,8 @@ from __future__ import annotations
 import asyncio
 import time
 import weakref
-from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from datetime import timedelta
+from typing import Any
 
 import monika.core.primitives.clock as clock
 from monika.core.primitives.clock import ensure_utc

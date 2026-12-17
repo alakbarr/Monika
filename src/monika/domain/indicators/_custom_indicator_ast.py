@@ -401,7 +401,7 @@ def execute_custom_indicator_fresh(
         "statistics": statistics,
     }
     compiled = compile(code_str, "<custom_indicator>", "exec")
-    exec(compiled, ns, ns)  # noqa: S102
+    exec(compiled, ns, ns)
     compute_fn = ns.get("compute")
     if not callable(compute_fn):
         raise ValueError("Custom indicator failed to expose callable `compute(df)`.")

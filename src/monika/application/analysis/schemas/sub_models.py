@@ -11,16 +11,11 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator, model_validator
-import math
-import re
-import json
-import copy
 
 from monika.application.analysis.schemas.common import (
     ConfidenceLevel,
     MacroRegime,
     SentimentBand,
-    TradeDirection,
     coerce_float,
     coerce_int,
     coerce_str,
@@ -437,9 +432,6 @@ class PricedInOverrideJustification(BaseModel):
             data["why_stage1_wrong"] = why_wrong or f"Stage 1 thesis reassessed: {reason}"
             data["post_event_evidence"] = evidence or f"New price action/volume confirmation: {reason}"
         return data
-
-
-import re
 
 
 class UpcomingRiskEvent(BaseModel):

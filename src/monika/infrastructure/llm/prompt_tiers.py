@@ -3,8 +3,7 @@ Three-tier system prompt architecture for prompt cache stability.
 Optimized for provider prompt prefix caching across Anthropic, Gemini, and OpenAI.
 """
 
-from dataclasses import dataclass, field
-from enum import Enum
+from dataclasses import dataclass
 import logging
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
@@ -18,7 +17,6 @@ from monika.infrastructure.llm._prompt_tiers_tables import (
     _ESSENTIAL_TOOL_PREFIXES,
     _FULL_FRONTIER_MODEL_TAGS,
     _GENERAL_ESSENTIAL_PREFIXES,
-    _MUST_KEEP_SECTION_HEADERS,
     _P0_SECTION_RE,
     _P1_SECTION_RE,
     _P3_SECTION_RE,
@@ -26,7 +24,6 @@ from monika.infrastructure.llm._prompt_tiers_tables import (
     _SECTION_HEADER_RE,
     _STANDARD_CHAR_LIMIT,
     _STRICT_EIGHT_TOOL_TAG_RE,
-    _TRADING_ESSENTIAL_PREFIXES,
 )
 
 

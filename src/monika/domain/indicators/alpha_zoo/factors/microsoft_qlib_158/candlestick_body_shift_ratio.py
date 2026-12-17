@@ -24,7 +24,6 @@ __alpha_meta__ = {
 
 def compute(panel: dict | pd.DataFrame) -> pd.DataFrame | pd.Series:
     """Return qlib158 KSFT2 on the supplied OHLCV panel."""
-    o = panel["open"]
     c = panel["close"]
     h = panel["high"]
     lo = panel["low"]

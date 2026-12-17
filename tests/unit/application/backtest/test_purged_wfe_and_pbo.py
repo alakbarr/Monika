@@ -5,7 +5,6 @@
 
 from datetime import datetime, timezone, timedelta
 import numpy as np
-import pytest
 
 from monika.application.backtest.walk_forward_engine import WalkForwardEngine
 from monika.application.backtest.statistical_tests import (

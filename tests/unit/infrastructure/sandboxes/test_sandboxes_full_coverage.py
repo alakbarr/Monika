@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import importlib
 from pathlib import Path
-import subprocess
 import sys
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -20,7 +19,6 @@ from monika.infrastructure.sandboxes import (
     get_pty_bridge_manager,
 )
 import monika.infrastructure.sandboxes.docker_backend as db_mod
-import monika.infrastructure.sandboxes.pty_bridge as pty_mod
 import monika.infrastructure.sandboxes.win32_job as win32_mod
 
 

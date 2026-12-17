@@ -1,8 +1,5 @@
 import pytest
 from unittest.mock import MagicMock, AsyncMock, patch
-from decimal import Decimal
-import pandas as pd
-import numpy as np
 
 from monika.application.analysis.strategies.registry import (
     StrategyRegistry,

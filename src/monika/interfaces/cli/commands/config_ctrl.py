@@ -7,12 +7,11 @@ Configuration and Onboarding Commands for Monika.
 Handles config show, set, get, unset, edit, and onboarding wizard.
 """
 
-import argparse
 import asyncio
 import logging
 import os
 import sys
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, Optional
 
 import aiohttp
 
@@ -20,7 +19,6 @@ from monika.interfaces.cli.theme import (
     BRASS,
     PHOSPHOR_AMBER,
     stamp_err,
-    stamp_info,
     stamp_ok,
     stamp_warn,
 )

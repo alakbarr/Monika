@@ -666,8 +666,8 @@ async def test_omnichannel_web_upload_ws_and_durable_approvals(
             await asyncio.sleep(0.02)
             try:
                 return next(incoming_msgs)
-            except StopIteration:
-                raise WebSocketDisconnect(code=1000)
+            except StopIteration as exc:
+                raise WebSocketDisconnect(code=1000) from exc
 
     import asyncio
 

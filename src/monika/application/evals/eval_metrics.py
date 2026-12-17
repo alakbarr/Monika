@@ -5,9 +5,8 @@ Calculates directional accuracy, R:R capture, grounding pass rates,
 Brier score calibration, and token/cost efficiency deltas.
 """
 
-import math
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import List, Optional
 
 
 @dataclass

@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import json
-import sys
-from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,7 +14,6 @@ import pytest
 import monika.application.analysis.memory.chronicle_writer as cw_mod
 import monika.application.analysis.memory.layered_memory as lm_mod
 import monika.application.analysis.memory.lesson_consolidator as lc_mod
-import monika.application.analysis.memory.reflector as reflector_mod
 import monika.core.primitives.clock as clock
 from monika.application.analysis.memory.chronicle_curator import ChronicleCurator
 from monika.application.analysis.memory.chronicle_writer import ChronicleWriter
@@ -43,8 +40,6 @@ from monika.domain.ports.analysis_repository import register_analysis_data_port_
 from monika.domain.ports.macro_data_port import register_macro_data_port_factory
 from monika.domain.ports.memory_store_port import register_memory_store_port_factory
 from monika.domain.ports.runtime_ports import (
-    register_db_session_scope_factory,
-    register_embedding_fn,
     register_llm_client_factory,
 )
 

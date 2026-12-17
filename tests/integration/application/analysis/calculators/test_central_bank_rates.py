@@ -2,11 +2,10 @@ from tests.conftest import create_mock_async_session
 import pytest
 from datetime import datetime, timezone, timedelta, date
 from monika.core.primitives import clock
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 from monika.application.analysis.calculators.macro_bias_filter import (
     _NEUTRAL_RATE_ESTIMATES,
     _rate_score,
-    compute_currency_macro_score,
 )
 from monika.application.analysis.tools.handlers.macro_tools import (
     handle_get_interest_rates,

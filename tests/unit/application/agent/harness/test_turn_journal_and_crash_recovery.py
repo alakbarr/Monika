@@ -12,7 +12,6 @@ Verifies:
 - Integration with ToolDispatchCoordinator
 """
 
-import json
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -21,7 +20,6 @@ from monika.application.agent.harness.harness_state import init_loop_run_state
 from monika.application.agent.harness.session_surface import SessionSurface
 from monika.application.agent.harness.tool_dispatch_coordinator import ToolDispatchCoordinator
 from monika.application.agent.harness.turn_journal import (
-    FINANCIAL_MUTATION_TOOLS,
     TurnJournal,
 )
 from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop

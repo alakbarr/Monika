@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
-from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 import time
@@ -29,7 +28,6 @@ from monika.application.execution.execution_service import ExecutionService, Rat
 from monika.application.execution.health_check import FlakeTolerantHealthChecker
 import monika.application.execution.service.emergency_manager as em_mod
 from monika.application.execution.service.executors.analysis_preflight import PreflightContext
-import monika.application.execution.service.executors.analysis_submission as as_mod
 import monika.application.execution.service.order_executor as oe_mod
 from monika.application.execution.service.order_executor import (
     _EXECUTED_ANALYSIS_IDS,
@@ -72,7 +70,6 @@ from monika.infrastructure.database.models import (
     FundamentalBrief,
     NewsItem,
     Order,
-    OrderLog,
     PaperTradeRecord,
     Position,
     PriceOHLCV,

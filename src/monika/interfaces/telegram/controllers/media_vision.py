@@ -18,20 +18,16 @@ from telegram.ext import ContextTypes
 from monika.application.analysis.tools.domain.document_parser import (
     MAX_DOCUMENT_BYTES,
     MAX_EXTRACTED_DOC_CHARS,
-    MAX_XLSX_ROWS_PER_SHEET,
-    MAX_XLSX_SHEETS,
-    MAX_ZIP_UNCOMPRESSED_BYTES,
+    MAX_ZIP_UNCOMPRESSED_BYTES as MAX_ZIP_UNCOMPRESSED_BYTES,
     PARSE_TIMEOUT_SECONDS,
     SUPPORTED_DOC_EXTENSIONS as _SUPPORTED_EXTENSIONS,
-    TEXT_DOC_EXTENSIONS as _TEXT_EXTENSIONS,
-    check_zip_bomb as _check_zip_bomb,
-    extract_csv_sync as _extract_csv_sync,
+    check_zip_bomb,
     extract_document_sync as _extract_document_sync,
-    extract_docx_sync as _extract_docx_sync,
-    extract_pdf_pages_sync as _extract_pdf_pages_sync,
-    extract_plain_text_sync as _extract_plain_text_sync,
-    extract_xlsx_sync as _extract_xlsx_sync,
+    extract_pdf_pages_sync,
 )
+
+_check_zip_bomb = check_zip_bomb
+_extract_pdf_pages_sync = extract_pdf_pages_sync
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 from monika.interfaces.telegram.controllers.common import resolve_telegram_chat_scope
 
@@ -45,7 +41,6 @@ async def handle_photo_message(bot: Any, update: Update, ctx: ContextTypes.DEFAU
         return await bot._reject_unauthorized(update)
 
     user_id = update.effective_user.id
-    chat_id = update.effective_chat.id if update.effective_chat else user_id
     caption = (update.message.caption or "").strip() or (
         "Analyze this image accurately based on what it shows, and respond in the user's language."
     )
@@ -110,7 +105,6 @@ async def handle_document_message(bot: Any, update: Update, ctx: ContextTypes.DE
     if not ext and doc.mime_type == "application/pdf":
         ext = ".pdf"
     user_id = update.effective_user.id
-    chat_id = update.effective_chat.id if update.effective_chat else user_id
     caption = (update.message.caption or "").strip()
 
     if ext == ".xls":

@@ -17,7 +17,7 @@ Uses swing pivot detection with standard Fibonacci tolerance ratios.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List
 
 import numpy as np
 
@@ -260,8 +260,6 @@ def detect_harmonic_patterns(pivots: List[Dict[str, Any]], tolerance: float = 0.
 
         xa = abs(A["price"] - X["price"])
         ab = abs(B["price"] - A["price"])
-        bc = abs(C["price"] - B["price"])
-        cd = abs(D["price"] - C["price"])
         ad = abs(D["price"] - A["price"])
 
         if xa < 1e-6:

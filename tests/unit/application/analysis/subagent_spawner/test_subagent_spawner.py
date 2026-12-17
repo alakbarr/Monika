@@ -8,11 +8,10 @@ and dynamic query decomposition.
 
 import asyncio
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 from monika.application.analysis.subagent_spawner import (
     SubagentSpec,
-    SubagentResult,
     SubagentWorker,
     DynamicSubagentPool,
 )

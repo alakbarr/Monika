@@ -2,10 +2,9 @@
 # File: tests/agent/test_phase3_multiagent_and_delegation.py
 # ==============================================================================
 
-import asyncio
 import pytest
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 from monika.core.primitives.worktree import SubagentWorktree
 from monika.core.telemetry.delegation_live_log import LiveTranscriptWriter

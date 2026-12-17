@@ -8,7 +8,6 @@ import asyncio
 import logging
 import os
 import re
-import sys
 import time as _time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -18,7 +17,6 @@ from typing import Any, Callable, Coroutine, Dict, List, Optional, Set
 from monika.core.container import (
     ContainerSingletonMeta,
     clear_container_singleton,
-    get_container_singleton,
     resolve_container_singleton,
     set_container_singleton,
 )

@@ -16,9 +16,6 @@ from monika.application.analysis.tools.tool_catalog import DEFAULT_CATEGORY_MAP,
 from monika.application.analysis.tools.tools_definitions import (
     ALL_TOOLS,
     GET_MARKET_QUOTE,
-    MACRO_ANALYSIS_TOOLS,
-    PER_ASSET_ANALYSIS_TOOLS,
-    OPERATOR_INTERACTIVE_TOOLS,
     _tool,
 )
 

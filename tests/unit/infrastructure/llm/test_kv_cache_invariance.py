@@ -5,13 +5,10 @@
 # ==============================================================================
 
 import copy
-import pytest
-from unittest.mock import MagicMock
 
 from monika.infrastructure.llm.compaction import ContextCompactionEngine
 from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
 from monika.infrastructure.llm.cache_warmer import (
-    CacheWarmer,
     get_cache_warming_delay_ms,
     get_refresh_deadline_at_ms,
     is_replayable,

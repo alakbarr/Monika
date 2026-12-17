@@ -2,8 +2,6 @@
 # File: tests/test_installation_tiers.py
 # ==============================================================================
 
-import pytest
-import os
 from monika.core.config.settings import get_installation_tier
 from monika.core.config.schemas import TradingAgentConfig
 from monika.interfaces.cli.subcommands.upgrade import UpgradeSubcommand

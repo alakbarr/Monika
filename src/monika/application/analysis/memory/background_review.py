@@ -197,7 +197,6 @@ class BackgroundReviewEngine:
             return
 
         # 2. Invoke reflector if available
-        reflection = None
         if self.reflector:
             try:
                 if hasattr(self.reflector, "reflect_on_trade"):
@@ -206,12 +205,12 @@ class BackgroundReviewEngine:
                     sig_params = list(inspect.signature(self.reflector.reflect_on_trade).parameters.values())
                     reflection_id = outcome.get("reflection_id") or outcome.get("ticket")
                     if len(sig_params) == 1:
-                        reflection = await self.reflector.reflect_on_trade(outcome)
+                        await self.reflector.reflect_on_trade(outcome)
                     elif reflection_id:
                         from monika.domain.ports.runtime_ports import get_db_session_scope as get_session
 
                         async with get_session() as session:
-                            reflection = await self.reflector.reflect_on_trade(session, int(reflection_id))
+                            await self.reflector.reflect_on_trade(session, int(reflection_id))
                     else:
                         logger.debug(f"[BackgroundReview] No reflection_id/ticket found for outcome: {outcome}")
             except Exception as ref_err:

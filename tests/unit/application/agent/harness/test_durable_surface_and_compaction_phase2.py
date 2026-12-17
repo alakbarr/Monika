@@ -6,7 +6,7 @@ from collections import deque
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -14,7 +14,7 @@ from monika.application.agent.chat_compaction import ChatMicroCompactor
 from monika.application.agent.harness import _compaction_state_restoration as csr_mod
 from monika.application.agent.harness.context_budget_manager import ContextBudgetManager
 from monika.application.agent.harness.context_compressor import ContextCompressor
-from monika.application.agent.harness.fs_observation_policy import FsVersion, ObservedStateGate
+from monika.application.agent.harness.fs_observation_policy import ObservedStateGate
 from monika.application.agent.harness.general_tool_pruner import GeneralToolPruner
 from monika.application.agent.harness.session_surface import SessionSurface, _resolve_session_jsonl_path
 from monika.application.agent.harness.stream_relay import StreamRelay

@@ -11,25 +11,14 @@ Tujuan: Menghemat token & waktu dengan mengubah belasan panggilan tool menjadi s
 
 import asyncio
 import base64
-import json
 import logging
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Optional
 
 import monika.core.primitives.clock as clock
-from monika.application.analysis.calculators.confluence_calculator import (
-    calculate_confluence,
-    calculate_priced_in_subscores,
-)
-from monika.application.analysis.tools.tool_executor import ToolExecutor
 from monika.domain.ports.analysis_repository import get_analysis_data_port
-from monika.domain.ports.memory_store_port import get_memory_store_port
 from monika.domain.ports.runtime_ports import (
-    get_prompt_compressor_factory,
     get_timesfm_engine,
-    get_write_session_scope,
-    resolve_task_client_or_fallback,
 )
 
 logger = logging.getLogger("TradingAgent.Stage2Prefetcher")
@@ -475,7 +464,6 @@ class Stage2DataBundler(_Stage2FormattersComponent):
         staleness_warnings = self._check_bundle_freshness(data, now)
 
         # Format ke dalam bundel yang mudah dibaca (clean markdown tanpa unicode box-drawing overhead)
-        ts = now.strftime("%Y-%m-%d %H:%M UTC")
         lines = [
             f"### PRE-FETCHED DATA BUNDLE: {symbol}",
             "TEMPORAL CONSISTENCY LOCK: All data below fetched in consistent cycle window. DO NOT re-fetch existing types.",

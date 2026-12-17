@@ -1,4 +1,3 @@
-import pytest
 from monika.core.streaming.stream_scrubber import StatefulStreamScrubber
 
 

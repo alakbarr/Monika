@@ -5,7 +5,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import json
 
 from monika.domain.risk.risk_gate import RiskGate
-from monika.infrastructure.database.models import PaperTradeRecord, AssetAnalysis, SystemConfig
 from monika.application.scheduler.graph_cycle_scheduler import GraphCycleScheduler
 from monika.application.graph.nodes.risk_gate_node import risk_gate_node
 

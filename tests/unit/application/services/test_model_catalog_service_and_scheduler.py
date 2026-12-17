@@ -26,15 +26,12 @@ from monika.application.services._model_catalog_ops import (
 )
 from monika.application.services.model_catalog_service import ModelCatalogService, _port_entry_to_schema
 from monika.application.services.settings_vault_service import SettingsVaultService
-from monika.core.container import get_container
 from monika.core.models.schema import (
     CapabilitiesSpec,
     DiscoveredCatalogDocument,
-    DiscoveredModelEntry as SchemaDiscoveredEntry,
     ModelCatalogDocument,
     ModelSpec,
     PricingSpec,
-    ProviderDiscoveryRecord,
     ProviderSpec,
 )
 from monika.core.models.store import ModelCatalogStore

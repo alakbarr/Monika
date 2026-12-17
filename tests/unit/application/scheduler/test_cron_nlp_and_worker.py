@@ -7,7 +7,6 @@ Unit Test Suite for Phase 6:
 Natural Language Schedule Parser and Detached Background Cron Worker with deliveries.db.
 """
 
-import asyncio
 import tempfile
 from pathlib import Path
 import pytest

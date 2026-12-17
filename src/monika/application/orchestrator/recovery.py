@@ -9,7 +9,6 @@ Post-restart recovery, tick dispatch, and fallback consent mixin for TradingAgen
 from __future__ import annotations
 
 import asyncio
-import datetime as _dt_module
 from datetime import datetime, timedelta, timezone
 import logging
 import sys

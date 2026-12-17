@@ -1,6 +1,6 @@
 import pytest
 from datetime import datetime, timezone, timedelta
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 from tests.conftest import create_mock_async_session
 from monika.infrastructure.database.models import PlaybookRuleAttribution, DecisionReflection
 from monika.application.analysis.memory.lesson_consolidator import record_playbook_rule_outcome

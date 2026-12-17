@@ -1,13 +1,10 @@
 import time
-from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
-import pytest
 
 from monika.domain.market.candle_ring_buffer import (
     CandleRingBuffer,
     RingBufferHub,
-    CANDLE_DTYPE,
 )
 
 

@@ -2,10 +2,9 @@
 # File: tests/cli/test_plugin_cli.py
 # ==============================================================================
 
-import pytest
 from unittest.mock import MagicMock, patch
-from monika.interfaces.cli.plugins import cmd_plugin_list, cmd_plugin_info, handle_plugin_command
-from monika.application.plugins.engine.contract import TradingPlugin, PluginMetadata, PluginCategory
+from monika.interfaces.cli.plugins import handle_plugin_command
+from monika.application.plugins.engine.contract import PluginMetadata, PluginCategory
 
 
 def test_cmd_plugin_list(capsys):

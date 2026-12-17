@@ -1,6 +1,6 @@
 from tests.conftest import create_mock_async_session
 import pytest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 from monika.application.analysis.calculators.economic_surprise import _parse_numeric, compute_surprise_scores
 from monika.infrastructure.database.models import EconomicCalendar
 

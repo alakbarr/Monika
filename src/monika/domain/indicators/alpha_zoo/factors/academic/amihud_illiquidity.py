@@ -13,7 +13,6 @@ names (the long leg of the illiquidity premium).
 
 from __future__ import annotations
 
-import numpy as np
 import pandas as pd
 
 from monika.domain.indicators.factor_primitives import cross_sectional_zscore, safe_div, ts_mean

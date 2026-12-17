@@ -28,7 +28,6 @@ from monika.core.config.schemas import TradingAgentConfig
 from monika.core.config.settings import load_settings
 from monika.core.container import ServiceContainer
 from monika.core.models.schema import RESERVED_MODEL_IDS, VALID_PROVIDER_ID_RE
-from monika.core.models.store import ModelCatalogStore
 from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.routes._config_models_ops import (
     build_discovery_response,

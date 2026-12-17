@@ -2,7 +2,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 import logging
-import re
 from typing import Any, Dict, List, Optional
 
 from monika.core.primitives.decision_primitives import Choice, normalize_decisions_questions, safe_finite_float

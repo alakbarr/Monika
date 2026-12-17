@@ -2,12 +2,10 @@
 # File: analysis/stages/per_asset/verifiers.py
 # ==============================================================================
 
-import asyncio
 import json
 import logging
-import sys
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional
 
 import monika.core.primitives.clock as clock
 from monika.domain.ports.analysis_repository import get_analysis_data_port
@@ -223,7 +221,7 @@ class VerifiersComponent:
 
     async def _verify_data_currency(self, session: Any, symbol: str) -> tuple[bool, str]:
         """Verify data freshness (H4 candle age)."""
-        from datetime import datetime, timezone
+        from datetime import timezone
 
         data_port = get_analysis_data_port(session)
         bars = await data_port.get_ohlcv_bars(symbol, "H4", limit=1) if data_port is not None else []

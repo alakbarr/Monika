@@ -6,18 +6,15 @@ import json
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence
 
-from sqlalchemy import delete, desc, or_, select
+from sqlalchemy import delete, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.infrastructure.database.models import (
     AssetAnalysis,
     FVGZone,
-    LiquidityZone,
     OrderBlock,
     PaperTradeRecord,
-    PatternScreeningCache,
     PriceOHLCV,
-    SRZone,
     StructureBreak,
     SwingPoint,
     SystemConfig,

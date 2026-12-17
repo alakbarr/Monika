@@ -2,7 +2,6 @@
 Unit Tests for OutcomeEvaluator Realistic Friction and Dollar PnL.
 """
 
-import pytest
 from datetime import datetime, timezone, timedelta
 from monika.infrastructure.database.models import BacktestTrade
 from monika.application.backtest.outcome_evaluator import OutcomeEvaluator

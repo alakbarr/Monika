@@ -5,7 +5,6 @@ Floating drawdown monitoring with hysteresis and auto-kill-switch.
 
 import asyncio
 from decimal import Decimal
-import json as _json
 import logging
 import time
 from datetime import datetime, timezone

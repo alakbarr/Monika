@@ -5,19 +5,12 @@ Verifies that all 50 questions' key root causes and tools are correctly wired.
 
 import pytest
 import re
-import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from tests.conftest import create_mock_async_session
 from monika.application.agent.chat_tool_router import ChatToolRouter
 from monika.application.analysis.tools.tools_definitions import (
     OPERATOR_INTERACTIVE_TOOLS,
-    CALCULATE_POSITION_SIZE,
-    GET_LIQUIDITY_SWEEP_CONTEXT,
-    SCAN_PATTERN_SIMILARITY,
-    CALCULATE_MARGIN,
-    CREATE_PRICE_ALERT,
-    GET_MARKET_QUOTE,
 )
 
 

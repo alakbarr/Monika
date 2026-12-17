@@ -9,7 +9,6 @@ Base schema helpers and JSON definition minifiers for LLM tools.
 from __future__ import annotations
 
 import re
-from typing import Any
 
 
 def _tool(name: str, description: str, properties: dict, required: list[str]) -> dict:

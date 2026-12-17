@@ -7,13 +7,12 @@ and registry integration.
 """
 
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 from pathlib import Path
 
 from monika.application.analysis.tools.domain.spill_reader_tool import (
     handle_retrieve_spilled_context,
     RetrieveSpilledContextInput,
-    unified_retrieve_spilled_context,
 )
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 from monika.application.analysis.tools.registry import default_tool_registry

@@ -2,7 +2,6 @@
 # File: graph/nodes/debate/helpers.py
 # ==============================================================================
 
-import asyncio
 import json
 import logging
 import re

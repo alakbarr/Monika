@@ -6,8 +6,8 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from sqlalchemy import and_, delete, or_, text
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy import and_, delete
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.infrastructure.database.models import (
     ActivityLog,

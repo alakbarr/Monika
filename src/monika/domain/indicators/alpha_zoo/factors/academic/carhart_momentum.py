@@ -13,7 +13,6 @@ modulo the cross-sectional z-score wrapper used for long-short ranking.
 
 from __future__ import annotations
 
-import numpy as np
 import pandas as pd
 
 from monika.domain.indicators.factor_primitives import cross_sectional_zscore, delta, safe_div

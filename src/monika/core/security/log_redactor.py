@@ -15,7 +15,7 @@ import re
 import traceback
 from typing import Any, List, Tuple
 
-from monika.core.security._redaction_utils import _SENSITIVE_DICT_KEYS, redact_value_with
+from monika.core.security._redaction_utils import redact_value_with
 from monika.core.security.credential_vault import vault
 
 _logger = logging.getLogger(__name__)

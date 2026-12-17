@@ -12,7 +12,7 @@ from typing import Any
 
 import aiohttp
 import pytest
-from textual.widgets import DataTable, Input, RichLog, TabbedContent
+from textual.widgets import Input
 
 from monika.interfaces.cli.busy_input import BusyInputBuffer
 from monika.interfaces.cli.theme import get_theme
@@ -249,7 +249,6 @@ async def test_plugins_benchmark_controller_all_branches(monkeypatch: pytest.Mon
 @pytest.mark.asyncio
 async def test_actions_controller_all_branches(monkeypatch: pytest.MonkeyPatch) -> None:
     from monika.application.services.cli_runtime_service import CliRuntimeService
-    import monika.core.config.settings as cfg_settings
     import monika.interfaces.cli.context as cli_ctx
 
     # _resolve_api_base_url branches

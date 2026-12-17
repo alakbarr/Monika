@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import sys
 import time
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -30,7 +29,6 @@ from monika.infrastructure.providers.failover import payload_adapter as pa_mod
 from monika.infrastructure.providers.failover import slot_runner as sr_mod
 from monika.infrastructure.providers.failover import slot_selector as ss_mod
 from monika.infrastructure.providers.failover import wrapper as wr_mod
-from monika.infrastructure.providers.openai_provider import OpenAIProvider
 
 
 def test_failover_classifier_registries_and_resolver(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:

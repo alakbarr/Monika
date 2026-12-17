@@ -1155,7 +1155,6 @@ async def test_macro_scheduler_reporting_and_db_branch_closure(
         _context_data_fetch__fetch_precomputed_data,
     )
     from monika.application.analysis.tools.mixins.submission_factor_validator import SubmissionFactorValidator
-    from monika.application.graph.nodes import data_node as data_node_mod
     from monika.application.scheduler.macro_data_scheduler import MacroDataScheduler
     from monika.domain.ports import macro_data_port as md_port_mod
 

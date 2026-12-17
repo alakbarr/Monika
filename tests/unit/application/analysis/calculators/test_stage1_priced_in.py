@@ -1,4 +1,3 @@
-import pytest
 from monika.application.analysis.calculators.stage1_priced_in import calculate_stage1_priced_in_baseline
 
 

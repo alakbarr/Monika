@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from monika.domain.risk.correlation_matrix import DynamicCorrelationMatrix
 from monika.application.scheduler.position_supervisor import PositionSupervisor
-from monika.infrastructure.credentials.credential_pool import CredentialState, LLMCredentialPool
+from monika.infrastructure.credentials.credential_pool import LLMCredentialPool
 
 
 def test_dynamic_correlation_matrix_pearson():

@@ -1,6 +1,6 @@
 import pytest
 from unittest.mock import AsyncMock, MagicMock
-from monika.domain.risk.execution_simulator import ExecutionSimulator, ExecutionSimulationResult, SlippageScenario
+from monika.domain.risk.execution_simulator import ExecutionSimulator, ExecutionSimulationResult
 from monika.infrastructure.database.models import PriceOHLCV
 from datetime import datetime, timezone
 

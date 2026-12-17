@@ -15,7 +15,6 @@ from datetime import datetime, timedelta
 from typing import Any, Optional
 
 import monika.core.primitives.clock as clock
-from monika.core.container import get_container
 from monika.core.primitives.clock import ensure_utc
 from monika.domain.ports.analytics_store_port import AnalyticsQueryStorePort, ClosedTradeSummary
 from monika.domain.ports.notification_port import NotificationPort

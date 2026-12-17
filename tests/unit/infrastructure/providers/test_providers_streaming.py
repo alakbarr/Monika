@@ -5,15 +5,13 @@
 """Integration unit tests for provider streaming implementations."""
 
 import pytest
-import asyncio
 from unittest.mock import AsyncMock, patch, MagicMock
-from types import SimpleNamespace
 
 from monika.infrastructure.providers.gemini_provider import GeminiProvider
 from monika.infrastructure.providers.anthropic import AnthropicProvider
 from monika.infrastructure.providers.openai_provider import OpenAIProvider
 from monika.infrastructure.providers.llm_factory import LLMFactory
-from monika.infrastructure.llm.rate_limiting.streaming import StreamTimeoutError, StreamConfig, StreamResult
+from monika.infrastructure.llm.rate_limiting.streaming import StreamTimeoutError, StreamResult
 
 
 SAMPLE_SETTINGS = {

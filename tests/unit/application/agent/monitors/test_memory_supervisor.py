@@ -1,6 +1,6 @@
 import asyncio
 import pytest
-from monika.application.agent.monitors.memory_supervisor import MemorySupervisor, run_memory_supervisor
+from monika.application.agent.monitors.memory_supervisor import MemorySupervisor
 
 
 def test_memory_supervisor_compact():

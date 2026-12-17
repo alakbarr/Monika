@@ -4,14 +4,12 @@
 
 import json
 import pytest
-from pathlib import Path
 
 from monika.application.skills.skill_manager import SkillManager
 from monika.application.skills.skills_hub import SkillsHub
 from monika.application.analysis.tools.domain.skill_tools import (
     handle_skill_manage,
     SkillManageInput,
-    handle_skills_list,
 )
 
 

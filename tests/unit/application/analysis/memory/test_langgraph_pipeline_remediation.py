@@ -10,7 +10,6 @@ defects identified during the point-in-time replay simulation audit.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -367,7 +366,7 @@ def test_regime_classifier_allows_commodity_long_on_deep_discount():
 # ==============================================================================
 def test_team_compiler_requires_majority_or_hard_risk_for_veto():
     """Single desk role dissent should set caution_flag, not full risk_veto."""
-    from monika.application.graph.team_compiler import DeskRole, TeamCompiler
+    from monika.application.graph.team_compiler import DeskRole
 
     results = [
         {"stance": "bearish", "conviction": 0.8, "risk_veto": True, "veto_reason": "DXY headwind"},

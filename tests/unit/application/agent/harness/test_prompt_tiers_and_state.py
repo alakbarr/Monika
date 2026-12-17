@@ -1,11 +1,8 @@
 """Unit tests for prompt tiers and harness state machine (Phase 4)."""
 
-import pytest
 from monika.infrastructure.llm.prompt_tiers import (
     PromptTier,
     TieredSystemPrompt,
-    TieredPrompt,
-    build_tiered_prompt,
 )
 from monika.application.agent.harness.harness_state import (
     PhaseAction,

@@ -23,7 +23,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from monika.core.paths import get_data_dir, get_session_db_path
+from monika.core.paths import get_session_db_path
 from monika.core.primitives.file_lock import FileLockGuard
 from monika.infrastructure.database.models import SessionWalEntry
 from monika.infrastructure.database.sync_engine import (

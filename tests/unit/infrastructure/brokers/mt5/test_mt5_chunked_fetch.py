@@ -2,7 +2,6 @@
 # File: tests/execution/test_mt5_chunked_fetch.py
 # ==============================================================================
 
-import asyncio
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 import numpy as np

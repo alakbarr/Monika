@@ -6,7 +6,6 @@ import asyncio
 from collections import deque
 from datetime import datetime, timedelta, timezone
 import json
-import math
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch

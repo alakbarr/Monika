@@ -1,5 +1,3 @@
-from pathlib import Path
-
 from monika.core.paths import resolve_config_path
 
 """
@@ -16,13 +14,11 @@ Layer 3 - VOLATILE CONTEXT (per-invocation, never persisted):
 """
 
 import asyncio
-import json
 import logging
 import math
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from datetime import datetime, timezone
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional
+from typing import Any, List, Optional
 
 from monika.application.analysis.memory.progressive_loader import (
     _is_reranker_enabled,
@@ -32,7 +28,7 @@ from monika.application.analysis.memory.session_search import SessionSearchEngin
 from monika.domain.ports.analysis_repository import get_analysis_data_port
 from monika.domain.ports.macro_data_port import get_macro_data_port
 from monika.domain.ports.memory_store_port import get_memory_store_port
-from monika.domain.ports.runtime_ports import estimate_tokens, truncate_to_budget
+from monika.domain.ports.runtime_ports import truncate_to_budget
 
 logger = logging.getLogger("TradingAgent.LayeredMemory")
 

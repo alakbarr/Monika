@@ -11,7 +11,6 @@ import ast
 import json
 import os
 import socket
-import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -24,7 +23,6 @@ from monika.application.analysis.tools.domain.spill_reader_tool import (
     handle_retrieve_spilled_context,
 )
 from monika.application.analysis.tools.file_patch_engine import (
-    FilePatchEngine,
     apply_search_replace,
     check_file_observation,
     record_file_observation,

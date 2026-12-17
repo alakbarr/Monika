@@ -6,7 +6,7 @@ Extracted from startup_checks.py to keep each module below 680 physical lines.
 from __future__ import annotations
 
 import asyncio
-import importlib
+import importlib as importlib
 import logging
 from typing import Any, List, Optional, Tuple
 

@@ -5,15 +5,10 @@ from tests.conftest import create_mock_async_session
 
 import pytest
 from unittest.mock import AsyncMock, MagicMock
-from monika.application.plugins.engine.contract import PluginCategory, PluginMetadata, TradingPlugin
+from monika.application.plugins.engine.contract import PluginCategory, PluginMetadata
 from monika.application.plugins.engine.engine import PluginEngine
-from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
-from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.domain.risk.risk_rule_plugin import IRiskRulePlugin, ModularRiskRegistry, RiskRuleVerdict
-from monika.application.analysis.tools.registry import ToolRegistry
 from monika.application.plugins.analysis_pipelines.macro_to_asset.macro_to_asset_pipeline import MacroToAssetPipeline
-from monika.application.execution.broker_registry import BrokerAdapterRegistry
-from monika.infrastructure.providers.provider_registry import ProviderRegistry
 
 
 @pytest.mark.asyncio

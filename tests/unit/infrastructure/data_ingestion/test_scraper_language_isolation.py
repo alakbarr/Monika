@@ -9,7 +9,6 @@ import socket
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import monika.infrastructure.data_ingestion.scrapers.news.kitco_news as kitco_mod
-import monika.infrastructure.data_ingestion.scrapers.news.tradingview_news as tv_mod
 from monika.infrastructure.browser.stealth_helpers import STEALTH_ARGS, build_stealth_context_kwargs
 from monika.infrastructure.data_ingestion.scrapers.calendar.calendar_investing import InvestingCalendarScraper
 from monika.infrastructure.data_ingestion.scrapers.macro.cme_fedwatch import FedWatchScraper

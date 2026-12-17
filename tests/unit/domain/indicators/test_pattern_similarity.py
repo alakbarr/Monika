@@ -11,7 +11,6 @@ and engine multi-timeframe consensus without external network calls.
 import math
 from datetime import datetime, timezone
 import numpy as np
-import pytest
 
 from monika.domain.indicators.pattern_similarity.models import (
     PatternMatch,
@@ -19,13 +18,11 @@ from monika.domain.indicators.pattern_similarity.models import (
     SingleTimeframeResult,
     MultiTimeframeScreeningResult,
     OutcomeStatistics,
-    PatternOutcome,
 )
 from monika.domain.indicators.pattern_similarity.normalizer import PriceNormalizer
 from monika.domain.indicators.pattern_similarity.scanner import SimilarityScanner
 from monika.domain.indicators.pattern_similarity.outcome_analyzer import OutcomeAnalyzer
 from monika.application.services.pattern_similarity.context_scorer import ContextScorer
-from monika.application.services.pattern_similarity.engine import PatternSimilarityEngine
 
 
 def generate_synthetic_ohlcv(

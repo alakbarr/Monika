@@ -1,4 +1,3 @@
-import pytest
 from monika.infrastructure.llm.constrained_sampling import (
     ConstrainedSamplingConfig,
     make_strict_json_schema,

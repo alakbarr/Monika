@@ -1,8 +1,5 @@
 import os
-import time
 import pytest
-import asyncio
-from datetime import datetime
 from monika.infrastructure.brokers.ea_bridge.heartbeat_writer import HeartbeatManager, HEARTBEAT_INTERVAL_SECONDS
 
 

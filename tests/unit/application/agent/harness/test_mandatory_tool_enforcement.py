@@ -1,4 +1,3 @@
-import json
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 
@@ -7,7 +6,6 @@ from monika.application.agent.harness.pseudo_tool_parser import extract_pseudo_t
 from monika.application.agent.harness.turn_stop_auditor import TurnStopAuditor
 from monika.application.agent.harness.turn_state import TurnPhase, TurnState
 from monika.infrastructure.providers.openai_provider import OpenAIProvider
-from monika.infrastructure.providers.gemini_provider import GeminiProvider
 from monika.infrastructure.providers.anthropic import AnthropicProvider
 
 

@@ -3,22 +3,15 @@
 # ==============================================================================
 
 import asyncio
-import json
 import logging
-import math
-import sys
 import time
-import uuid
-from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from datetime import timezone
+from typing import Any, Optional
 
 import monika.core.primitives.clock as clock
 from monika.core.container import resolve_port
 from monika.application.execution.service.base import _ExecutionServiceBase
 from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
-from monika.domain.risk.position_sizing import PositionSizer, SizingResult
-from monika.domain.risk.risk_gate import RiskGate
 
 logger = logging.getLogger("TradingAgent.ExecutionService.RiskEvaluator")
 

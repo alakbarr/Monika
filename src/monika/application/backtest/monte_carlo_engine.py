@@ -118,7 +118,6 @@ class MonteCarloStressTester:
         simulated_max_dds = np.sort(simulated_max_dds)
         final_equities = np.sort(final_equities)
 
-        p5_dd = np.percentile(simulated_max_dds, 5)
         p50_dd = np.percentile(simulated_max_dds, 50)
         p95_dd = np.percentile(simulated_max_dds, 95)
         p99_dd = np.percentile(simulated_max_dds, 99)

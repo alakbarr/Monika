@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta, timezone
 import contextlib
 import json
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 from sqlalchemy.exc import SQLAlchemyError

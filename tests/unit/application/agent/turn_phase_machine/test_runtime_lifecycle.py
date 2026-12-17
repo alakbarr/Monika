@@ -2,8 +2,6 @@
 # File: tests/agent/test_phase_and_runtime.py
 # ==============================================================================
 
-import socket
-import pytest
 from monika.application.agent.harness.turn_state import (
     TurnPhaseMachine,
     TurnState,

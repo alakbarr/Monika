@@ -1,10 +1,8 @@
 import pytest
 from monika.application.agent.harness.turn_failure_diagnostics import (
-    TurnFailureDiagnostic,
     TurnFailureDiagnosticBuilder,
 )
 from monika.application.agent.harness.anti_slop_gate import (
-    AntiSlopVerdict,
     AntiSlopQualityGate,
     smart_distill_text,
 )

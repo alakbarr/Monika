@@ -3,12 +3,11 @@ Tests for PR-19: Plugin Manifest System & Topological Loader.
 Verifies manifest schema validation, dependency resolution, topological sorting, and error handling.
 """
 
-import os
 import yaml
 import pytest
 from pydantic import ValidationError
 
-from monika.application.plugins.manifest import PluginManifest, SUPPORTED_HOOKS, load_manifest_file
+from monika.application.plugins.manifest import PluginManifest, load_manifest_file
 from monika.application.plugins.engine.engine import PluginEngine
 
 

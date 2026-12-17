@@ -6,8 +6,7 @@ import os
 import yaml
 import tempfile
 import pytest
-from unittest.mock import MagicMock
-from monika.core.config.settings import load_settings, _deep_merge
+from monika.core.config.settings import load_settings
 from monika.core.config.migrations import CURRENT_CONFIG_VERSION, migrate_config, migrate_settings, DEFAULT_SUBSETS
 from monika.application.plugins.engine.contract import PluginCategory, PluginMetadata, TradingPlugin
 from monika.application.plugins.engine.engine import PluginEngine

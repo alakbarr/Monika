@@ -9,15 +9,13 @@ and 'monika plugin info' commands.
 """
 
 import logging
-import subprocess
 import sys
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
-from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from monika.application.plugins.engine.contract import PluginCategory, PluginOrigin
+from monika.application.plugins.engine.contract import PluginOrigin
 from monika.application.plugins.engine.engine import PluginEngine
 from monika.core.config.settings import load_all_config
 from monika.interfaces.cli.theme import (

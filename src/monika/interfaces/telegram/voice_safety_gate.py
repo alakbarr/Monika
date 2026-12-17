@@ -8,7 +8,7 @@ Approval Card requiring explicit operator confirmation before MT5 dispatch.
 import logging
 import re
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import Optional
 
 logger = logging.getLogger("TradingAgent.VoiceSafetyGate")
 

@@ -2,12 +2,7 @@
 # File: tests/harness/test_functional_compatibility.py
 # ==============================================================================
 
-import os
-import sys
-import yaml
 import pytest
-import tempfile
-from pathlib import Path
 from typing import Dict, Any
 
 from monika.application.plugins.engine.contract import PluginCategory

@@ -157,7 +157,7 @@ async def test_context_builder_spatial_anchor_equilibrium_dead_zone():
     """Verify that ContextBuilder labels middle-range chop as EQUILIBRIUM DEAD ZONE."""
     mock_session = create_mock_async_session()
 
-    from monika.infrastructure.database.models import FundamentalBrief, PriceOHLCV
+    from monika.infrastructure.database.models import PriceOHLCV
 
     # Mock 20 daily bars: Low=100.0, High=200.0, Close=150.0 -> pos = (150 - 100) / 100 = 0.50 (EQUILIBRIUM CHOP)
     bars = []

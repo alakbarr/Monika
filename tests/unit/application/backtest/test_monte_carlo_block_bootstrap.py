@@ -2,8 +2,6 @@
 Unit tests for backtest/monte_carlo_engine.py verifying Circular Block Bootstrap and equity compounding.
 """
 
-import pytest
-import numpy as np
 from monika.application.backtest.monte_carlo_engine import MonteCarloStressTester
 
 

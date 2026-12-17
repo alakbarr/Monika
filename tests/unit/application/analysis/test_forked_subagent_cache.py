@@ -9,7 +9,6 @@ Covers:
 - GEPALiteEvolver evaluator_fn scoring
 """
 
-import asyncio
 import pytest
 from unittest.mock import AsyncMock, patch
 from monika.application.analysis.subagent.isolated_harness import (

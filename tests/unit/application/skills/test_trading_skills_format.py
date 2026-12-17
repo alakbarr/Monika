@@ -7,9 +7,7 @@ Unit tests validating that all skills in skills/trading/
 follow the standardized SKILL.md format identical to skills/general/.
 """
 
-import pytest
 from pathlib import Path
-import yaml
 
 from monika.application.skills.loader import load_skill, list_skills, parse_skill_frontmatter
 from monika.application.skills.skills_hub import SkillsHub

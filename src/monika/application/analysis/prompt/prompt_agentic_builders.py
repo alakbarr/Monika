@@ -1,14 +1,12 @@
 """Agentic Stage 1 and Stage 2 prompt builders."""
 
 import logging
-from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
 
 from monika.application.analysis.prompt.prompt_sections import (
     _COMPACT_STAGE1_SKILLS,
     _COMPACT_STAGE2_SKILLS,
     _resolve_stage_skill_config,
-    get_canonical_constitution,
 )
 from monika.application.skills.unified_runtime import get_skills_runtime
 from monika.core.config.risk_defaults import (

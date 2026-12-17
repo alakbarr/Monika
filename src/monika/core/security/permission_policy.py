@@ -46,7 +46,12 @@ logger = logging.getLogger("TradingAgent.Security.PermissionPolicy")
 AutonomyMode = Literal["autonomous_workspace", "supervised", "strict_readonly"]
 PermissionDecisionKind = Literal["allow", "ask_approval", "deny"]
 
-VALID_AUTONOMY_MODES: frozenset[str] = frozenset({"autonomous_workspace", "supervised", "strict_readonly"})
+_AUTONOMY_MODE_MAP: dict[str, AutonomyMode] = {
+    "autonomous_workspace": "autonomous_workspace",
+    "supervised": "supervised",
+    "strict_readonly": "strict_readonly",
+}
+VALID_AUTONOMY_MODES: frozenset[str] = frozenset(_AUTONOMY_MODE_MAP)
 
 _SHELL_TOOL_NAMES: frozenset[str] = frozenset({"terminal", "shell", "execute_command", "run_command", "bash"})
 _READ_TOOL_NAMES: frozenset[str] = frozenset(
@@ -115,8 +120,9 @@ def resolve_autonomy_mode(
     ):
         if isinstance(raw_candidate, str) and raw_candidate.strip():
             norm = raw_candidate.strip().lower()
-            if norm in VALID_AUTONOMY_MODES:
-                return norm  # type: ignore[return-value]
+            resolved_mode = _AUTONOMY_MODE_MAP.get(norm)
+            if resolved_mode is not None:
+                return resolved_mode
             logger.warning(
                 "[PermissionPolicy] Invalid autonomy_mode '%s'; failing closed to strict_readonly.", raw_candidate
             )

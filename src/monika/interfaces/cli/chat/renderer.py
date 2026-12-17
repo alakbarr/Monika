@@ -8,8 +8,6 @@ Rich terminal formatting, Markdown streaming, thinking box scrubber,
 and structured visual cards for Monika Chat CLI.
 """
 
-import json
-import os
 import re
 import shutil
 import sys
@@ -25,20 +23,10 @@ from rich.table import Table
 from rich.text import Text
 
 from monika.interfaces.cli.chat.theme import (
-    BOX_DOUBLE_BOTTOM_LEFT,
-    BOX_DOUBLE_BOTTOM_RIGHT,
-    BOX_DOUBLE_HORIZONTAL,
-    BOX_DOUBLE_TOP_LEFT,
-    BOX_DOUBLE_TOP_RIGHT,
-    BOX_DOUBLE_VERTICAL,
     BOX_HORIZONTAL,
     BOX_ROUND_BOTTOM_LEFT,
-    BOX_ROUND_BOTTOM_RIGHT,
     BOX_ROUND_TOP_LEFT,
-    BOX_ROUND_TOP_RIGHT,
-    BOX_VERTICAL,
     GLYPH_AGENT,
-    GLYPH_CORNER,
     GLYPH_ERROR,
     GLYPH_SUCCESS,
     GLYPH_THINK,
@@ -49,10 +37,8 @@ from monika.interfaces.cli.chat.theme import (
     get_chat_palette,
 )
 from monika.interfaces.cli.theme import (
-    LEDGER_BOX,
     get_console,
     stamp_err,
-    stamp_exec,
     stamp_info,
     stamp_ok,
     stamp_warn,
@@ -386,7 +372,6 @@ class ChatRenderer:
 
     def render_notice(self, message: str, level: str = "info") -> None:
         """Print styled system status notice."""
-        p = self.palette
         if level == "error":
             self.console.print(f"{stamp_err()} {message}")
         elif level == "warn":

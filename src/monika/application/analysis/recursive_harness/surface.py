@@ -19,7 +19,6 @@ broker interfaces, or database migrations.
 from __future__ import annotations
 
 import re
-from pathlib import Path
 from typing import Mapping
 
 from monika.domain.harness.models import (
@@ -136,7 +135,6 @@ def validate_tree_invariants(tree: Mapping[str, str], spec: SurfaceSpec = MONIKA
 
     for path, content in tree.items():
         norm = normalize_rel_path(path)
-        comp_type = classify_component(norm, spec)
 
         if norm in spec.always_on:
             if not content.strip() and norm in ("systemprompt.md", "guardrails.md"):

@@ -5,12 +5,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from monika.application.agent.chat import _tier_deep_research as deep_mod
-from monika.application.analysis.prompt import prompt_compiler as pc_mod
 from monika.application.analysis.prompt.prompt_compiler import PromptCompiler, compile_four_block_prompt
 from monika.application.analysis.subagent_spawner import DynamicSubagentPool
 from monika.application.analysis.tools.definitions.system import BIND_SKILL_TO_AGENTS_TOOL

@@ -4,19 +4,18 @@ Tests Findings 47 through 82 across Orchestration, Schedulers, Execution, Databa
 """
 
 import asyncio
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 from tests.conftest import create_mock_async_session
 
 from monika.core.config.schemas import TradingAgentConfig, PaperTradingConfig
-from monika.application.agent.task_registry import TaskRegistry, TaskDefinition, CORE_TRADING_TASKS
-from monika.core.primitives.event_bus import EventBus, AppEvent, CircuitBreakerEvent
+from monika.application.agent.task_registry import TaskRegistry, CORE_TRADING_TASKS
+from monika.core.primitives.event_bus import EventBus, CircuitBreakerEvent
 from monika.application.scheduler.wall_clock import sleep_until_next
 from monika.application.scheduler.order_reconciler import OrderReconciler
 from monika.application.execution.service.position_synchronizer import PositionSynchronizerMixin
 from monika.domain.execution.order_emulator import ClientOrderEmulator, TrackedPosition
-from monika.infrastructure.database.models import SystemConfig, PriceOHLCV
 from monika.infrastructure.database.safe_ops import safe_db_op, safe_commit
 from monika.infrastructure.llm.rate_limiting.claude_rate_limiter import ClaudeRateLimiter
 from monika.application.agent.harness.unified_agent_loop import calculate_turn_cost_usd

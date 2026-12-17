@@ -8,7 +8,6 @@ from pathlib import Path
 
 from monika.core.security.terminal_guard import (
     assert_safe_read_path,
-    assert_safe_write_path,
     is_secret_credential_file,
     SecurityViolationError,
     CommandSecurityViolationError,

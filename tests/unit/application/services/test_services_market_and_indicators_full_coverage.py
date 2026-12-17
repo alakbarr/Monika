@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -30,7 +29,7 @@ from monika.application.services.market_data_service import (
     _tf_to_yfinance_interval,
     _to_yfinance_symbol,
 )
-from monika.application.services.market_snapshot_service import AssetMarketSnapshot, MarketSnapshotService
+from monika.application.services.market_snapshot_service import MarketSnapshotService
 from monika.application.services.market_structure_service import MarketStructureService
 from monika.application.services.market_workspace_service import MarketWorkspaceService
 from monika.application.services.order_flow_service import OrderFlowService

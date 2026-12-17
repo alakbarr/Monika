@@ -7,9 +7,8 @@ import io
 import json
 from pathlib import Path
 import signal
-import sys
 import types
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 import pytest
 

@@ -3,7 +3,7 @@ Unit test untuk verifikasi pencatatan komprehensif token_usage_log.
 """
 
 import pytest
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import patch
 from tests.conftest import create_mock_async_session
 from monika.infrastructure.providers.base_provider import BaseLLMClient
 

@@ -1,4 +1,3 @@
-import pytest
 import unittest
 from unittest.mock import AsyncMock, patch, MagicMock
 from tests.conftest import create_mock_async_session

@@ -45,7 +45,6 @@ from monika.infrastructure.database.models import AssetAnalysis, FundamentalBrie
 from monika.infrastructure.database.repositories._dashboard_brief_queries import (
     fetch_brief_history,
     fetch_latest_brief,
-    serialize_fundamental_brief,
 )
 from monika.infrastructure.database.repositories.service_dashboard_query_repository import (
     SqlAlchemyServiceDashboardQueryRepository,

@@ -4,13 +4,12 @@
 
 import asyncio
 import pytest
-from typing import Dict, Any, List
+from typing import Dict, Any
 
 from monika.application.plugins.engine.contract import (
     TradingPlugin,
     PluginMetadata,
     PluginCategory,
-    PluginOrigin,
 )
 from monika.application.plugins.engine.context import PluginContext
 from monika.application.plugins.engine.engine import PluginEngine

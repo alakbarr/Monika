@@ -20,4 +20,4 @@ from monika.interfaces.dashboard.routes.trading_endpoints import orders as order
 from monika.interfaces.dashboard.routes.trading_endpoints import overview as overview
 from monika.interfaces.dashboard.routes.trading_endpoints import positions as positions
 from monika.interfaces.dashboard.routes.trading_endpoints import risk as risk
-from monika.interfaces.dashboard.routes.trading_endpoints import trading_router
+from monika.interfaces.dashboard.routes.trading_endpoints import trading_router as trading_router

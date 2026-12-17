@@ -11,14 +11,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 
 import monika.application.analysis.memory.frozen_snapshot as frozen_snapshot_mod
-import monika.application.analysis.memory.memory_compressor as compressor_mod
 import monika.application.analysis.memory.sharegpt_exporter as sharegpt_mod
-import monika.core.primitives.clock as clock
 from monika.application.analysis.memory.alpha_calculator import AlphaCalculator
 from monika.application.analysis.memory.background_review import BackgroundReviewEngine
 from monika.application.analysis.memory.failure_taxonomy import (

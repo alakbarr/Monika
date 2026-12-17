@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import logging
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 
 import pytest
 
@@ -34,7 +32,7 @@ from monika.application.analysis.recursive_harness import (
 )
 from monika.application.analysis.recursive_harness.prober import ScenarioBasedProbeRunner
 from monika.core.container import ServiceContainer
-from monika.domain.harness.models import HarnessViolationError, SurfaceSpec
+from monika.domain.harness.models import HarnessViolationError
 
 
 def test_surface_tree_composer_proposer_selector_full_coverage(tmp_path: Path) -> None:

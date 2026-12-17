@@ -2,9 +2,8 @@
 # File: tests/harness/test_trading_agent_harness_integration.py
 # ==============================================================================
 
-import asyncio
 import pytest
-from unittest.mock import MagicMock, AsyncMock, patch
+from unittest.mock import MagicMock, patch
 
 from monika.application.main import TradingAgent
 from monika.core.config.settings import load_settings

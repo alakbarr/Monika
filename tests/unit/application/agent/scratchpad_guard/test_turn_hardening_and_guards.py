@@ -2,11 +2,9 @@
 # File: tests/agent/test_turn_hardening_and_guards.py
 # ==============================================================================
 
-import asyncio
-import os
 import time
 import pytest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 from monika.application.agent.repetition_guard import (
     is_runaway_repetition,
@@ -16,7 +14,6 @@ from monika.application.agent.repetition_guard import (
 )
 from monika.application.agent.empty_response_guard import (
     EmptyResponseGuard,
-    MAX_CONSECUTIVE_EMPTY_FOR_FAILOVER,
 )
 from monika.application.agent.scratchpad_guard import (
     has_incomplete_scratchpad,
@@ -34,7 +31,6 @@ from monika.application.agent.estop import (
 from monika.infrastructure.credentials.credential_pool import (
     CredentialPool,
     CredentialStatus,
-    KeyHealth,
 )
 from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
 from monika.infrastructure.providers.capabilities import get_model_capabilities

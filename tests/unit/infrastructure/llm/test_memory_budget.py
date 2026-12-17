@@ -4,7 +4,6 @@ Verifies that agent turn loops and context maintenance operate strictly under 25
 """
 
 import tracemalloc
-import pytest
 from monika.infrastructure.llm.compaction import ContextCompactionEngine
 
 

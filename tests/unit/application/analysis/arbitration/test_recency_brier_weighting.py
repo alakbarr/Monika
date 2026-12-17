@@ -1,10 +1,9 @@
 from tests.conftest import create_mock_async_session
 import pytest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 from monika.application.analysis.arbitration.signal_arbitrator import (
     compute_empirical_arbitrator_weights,
-    SignalArbitrator,
 )
 from monika.infrastructure.database.models import PaperTradeRecord, AssetAnalysis
 

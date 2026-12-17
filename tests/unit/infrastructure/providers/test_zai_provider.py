@@ -6,9 +6,8 @@
 Unit tests for Z.AI / GLM Provider.
 """
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
-import pytest
 
 from monika.infrastructure.providers.zai_provider import DEFAULT_ZAI_BASE_URL, ZAIProvider
 

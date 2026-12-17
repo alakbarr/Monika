@@ -2,9 +2,7 @@
 Tests for HarnessTree snapshots, diffs, and serialization.
 """
 
-import pytest
-
-from monika.domain.harness.models import ComponentType, HarnessViolationError
+from monika.domain.harness.models import ComponentType
 from monika.application.analysis.recursive_harness.tree import HarnessTree
 
 

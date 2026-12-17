@@ -8,7 +8,6 @@ This prevents the contamination effect.
 """
 
 import logging
-from typing import Optional
 
 logger = logging.getLogger("TradingAgent.CrossAgentSync")
 

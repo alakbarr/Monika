@@ -12,12 +12,11 @@ from __future__ import annotations
 import ast
 import builtins
 import logging
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import symtable
-from typing import Any, Optional, Set
+from typing import Set
 from monika.application.scheduler._strategy_code_sanitizer import rewrite_safe_aggregator_generators
 
 logger = logging.getLogger("TradingAgent.StrategySynthesis")

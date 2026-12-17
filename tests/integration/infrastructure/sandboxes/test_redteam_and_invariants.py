@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import base64
 from datetime import datetime, timezone
-import inspect
 from pathlib import Path
 
 from hypothesis import given, settings as hyp_settings, strategies as st
@@ -29,12 +28,6 @@ from monika.infrastructure.providers.backend_identity import (
     FailureScope,
 )
 from monika.infrastructure.providers.capabilities import resolve_effective_max_tokens
-from monika.infrastructure.sandboxes.base import BaseTerminalBackend
-from monika.infrastructure.sandboxes.docker_backend import (
-    DockerTerminalBackend,
-    _normalize_container_path,
-    _sanitize_container_env,
-)
 from monika.infrastructure.sandboxes.pty_bridge import PtySession
 
 

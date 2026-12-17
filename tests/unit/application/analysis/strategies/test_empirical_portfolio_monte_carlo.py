@@ -4,7 +4,6 @@ Ensures the curated institutional alpha portfolio maintains Profit Factor > 1.30
 and Probability of Ruin approaching 0.0% under Monte Carlo permutation and slippage shocks.
 """
 
-import pytest
 import numpy as np
 
 from monika.application.analysis.strategies.base_strategy import (

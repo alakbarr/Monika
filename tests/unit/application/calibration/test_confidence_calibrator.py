@@ -1,6 +1,6 @@
 from tests.conftest import create_mock_async_session
 import pytest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 from monika.application.calibration.confidence_calibrator import compute_confidence_calibration
 

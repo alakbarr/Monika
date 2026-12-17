@@ -1,6 +1,5 @@
-import pytest
 import json
-from monika.application.analysis.scenario_tree import ScenarioTreeEngine, ScenarioTree, ScenarioNode
+from monika.application.analysis.scenario_tree import ScenarioTreeEngine
 
 
 def test_scenario_tree_generation_bullish():

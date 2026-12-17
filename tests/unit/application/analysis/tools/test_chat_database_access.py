@@ -10,17 +10,15 @@ guardrail enforcement for immutable tables, and two-phase mutation lifecycle.
 """
 
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
 from monika.application.analysis.tools.handlers.db_tools import (
     handle_inspect_database_schema,
     handle_read_database_records,
-    get_table_model_map,
 )
 from monika.application.analysis.tools.tool_guardrails import (
     ToolGuardrailController,
     DATABASE_IMMUTABLE_TABLES,
 )
-from monika.interfaces.telegram.chat_agent import ChatAgent, PendingAction
+from monika.interfaces.telegram.chat_agent import ChatAgent
 
 
 class DummyExecutor:

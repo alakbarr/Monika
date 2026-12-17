@@ -13,9 +13,8 @@ Menghasilkan FundamentalBrief yang digunakan oleh analisis Tahap 2.
 import asyncio
 import json
 import logging
-import re
-from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, Optional
+from datetime import timedelta
+from typing import Any, Callable, Optional
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.prefetch.stage1_prefetcher import (
@@ -30,10 +29,12 @@ from monika.application.analysis.tools.tools_definitions import (
     WEEKEND_CRYPTO_BUNDLED_TOOLS,
     minify_tool_definitions,
 )
-from monika.application.analysis.validators.fundamental_verifier import verify_fundamental_brief
+from monika.application.analysis.validators.fundamental_verifier import (
+    verify_fundamental_brief as verify_fundamental_brief,
+)
 from monika.application.protocol.brief_contamination_guard import BriefContaminationGuard
 from monika.application.analytics.agent_performance_monitor import (
-    compute_dynamic_escalation_threshold,
+    compute_dynamic_escalation_threshold as compute_dynamic_escalation_threshold,
     get_currency_confidence_ceiling,
 )
 from monika.domain.ports.analysis_repository import get_analysis_data_port
@@ -42,18 +43,17 @@ from monika.domain.ports.memory_store_port import get_memory_store_port
 from monika.application.plugins.engine.hooks import PluginHook
 from monika.application.plugins.project_hooks_loader import emit_lifecycle_hook_safe
 from monika.domain.ports.runtime_ports import (
-    commit_session,
-    create_llm_client as create_client,
-    get_cache_breakpoint_manager_cls,
+    commit_session as commit_session,
+    create_llm_client,
     get_client_for_task,
-    get_cost_tracker_cls,
     get_data_feed_circuit_breaker,
-    get_db_session_scope as get_session,
+    get_db_session_scope,
     get_quantized_thinking_allocator_cls,
-    get_trading_event_store_cls,
-    get_universal_execution_discipline,
     truncate_to_budget,
 )
+
+create_client = create_llm_client
+get_session = get_db_session_scope
 
 logger = logging.getLogger("TradingAgent.FundamentalStage")
 
@@ -64,12 +64,9 @@ from monika.application.analysis.stages.fundamental_stage_finalize import (
     _fundamental_stage_finalize__finalize_stage1_brief,
 )
 from monika.application.analysis.stages.fundamental_stage_helpers import (
-    FALLBACK_SYSTEM_PROMPT,
-    MANDATORY_RULES_PREFIX,
-    USER_MESSAGE,
-    _classify_stage1_with_prompt,
+    USER_MESSAGE as USER_MESSAGE,
+    _classify_stage1_with_prompt as _classify_stage1_with_prompt,
     _compile_stage1_subrole_prompt,
-    _compose,
     build_verified_empirical_anchors,
     logger,
     resolve_stage1_max_turns,

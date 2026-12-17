@@ -9,16 +9,11 @@ Submit Asset Analysis Schema Definition and Multi-layer Validators.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator, model_validator
 import math
-import re
-import json
-import copy
 
 from monika.application.analysis.schemas.common import (
-    ConfidenceLevel,
-    TradeDirection,
     coerce_float,
     coerce_int,
     coerce_str,
@@ -26,11 +21,9 @@ from monika.application.analysis.schemas.common import (
 )
 from monika.application.analysis.schemas.sub_models import (
     EntryCondition,
-    PricedInAssessment,
     PricedInOverrideJustification,
     ReevaluationTrigger,
     SpecialistAdjudication,
-    UpcomingRiskEvent,
 )
 
 logger = logging.getLogger("TradingAgent.Schemas")

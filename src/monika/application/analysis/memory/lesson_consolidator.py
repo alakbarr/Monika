@@ -1,12 +1,10 @@
 import asyncio
 import logging
 import re
-from collections import Counter
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import monika.core.primitives.clock as clock
-from monika.core.paths import atomic_write_text, get_runtime_skills_dir, get_skills_dir, get_static_skills_dir
+from monika.core.paths import atomic_write_text, get_runtime_skills_dir, get_static_skills_dir
 
 logger = logging.getLogger("TradingAgent.LessonConsolidator")
 
@@ -119,8 +117,7 @@ def cluster_lessons_semantically(
 
 
 async def consolidate_lessons_to_playbook(session, settings, auto_propose_only: bool = True) -> str | None:
-    from datetime import datetime, timedelta, timezone
-    from pathlib import Path
+    from datetime import timedelta
     from types import SimpleNamespace
 
     from monika.domain.ports.memory_store_port import get_memory_store_port
@@ -337,7 +334,6 @@ async def generalize_cross_symbol_lessons(session, min_symbols: int = 3) -> List
 async def promote_lesson_to_playbook(content: str) -> None:
     """Selectively appends or updates verified candidate lessons in lessons_learned.md per symbol."""
     import re
-    from pathlib import Path
 
     now = clock.now()
     runtime_trading = get_runtime_skills_dir() / "trading"

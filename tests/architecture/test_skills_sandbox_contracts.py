@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -18,7 +17,6 @@ from monika.application.benchmark.prompt_evolution import GEPAEvolutionRunner
 from monika.application.skills.skill_manager import PROTECTED_SKILLS, SkillManager
 from monika.application.skills.skills_hub import SkillsHub
 from monika.application.skills.unified_runtime import UnifiedSkillsRuntime
-from monika.application.skills.usage_tracker import SkillUsageTracker
 
 
 def test_curator_protects_all_17_general_skills_and_skips_playbooks_and_references(tmp_path: Path):

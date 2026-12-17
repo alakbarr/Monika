@@ -5,7 +5,7 @@
 import asyncio
 import pytest
 import time
-from monika.infrastructure.brokers.rate_throttler import RateThrottler, ThrottleVerdict
+from monika.infrastructure.brokers.rate_throttler import RateThrottler
 
 
 @pytest.mark.asyncio

@@ -9,7 +9,7 @@ for live MT5, simulation, remote gateways, and custom BrokerPlugin implementatio
 """
 
 import logging
-from typing import Any, Dict, List, Optional, Type, Union
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger("TradingAgent.BrokerRegistry")
 

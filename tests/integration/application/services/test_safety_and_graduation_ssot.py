@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import asyncio
-import math
 import os
 from pathlib import Path
 from types import SimpleNamespace

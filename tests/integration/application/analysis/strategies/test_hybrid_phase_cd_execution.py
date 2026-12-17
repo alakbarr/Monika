@@ -6,13 +6,13 @@ import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from hypothesis import given, settings as h_settings, strategies as st
 
 import monika.core.primitives.clock as clock
-from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal
+from monika.application.analysis.strategies.base_strategy import CandleDict
 from monika.application.analysis.strategies.connors_rsi2_equity import ConnorsRsi2EquityStrategy
 from monika.application.analysis.strategies.london_gold_breakout import LondonGoldBreakoutStrategy
 from monika.application.analysis.strategies.pretrade_gate import evaluate_pretrade_gate
@@ -38,7 +38,6 @@ from monika.infrastructure.database.models import (
     PriceOHLCV,
     VIXData,
 )
-from tests.conftest import create_mock_async_session
 
 
 @pytest.fixture(autouse=True)

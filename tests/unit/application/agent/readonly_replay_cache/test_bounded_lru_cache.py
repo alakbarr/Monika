@@ -4,10 +4,8 @@
 # ==============================================================================
 
 import threading
-import time
 from typing import Any
 
-import pytest
 
 from monika.application.agent.readonly_replay_cache import ReadOnlyReplayCache
 from monika.core.primitives.bounded_lru_cache import BoundedLRUCache

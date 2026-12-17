@@ -1,7 +1,6 @@
 """Base SQLAlchemy declarative base and utilities."""
 
 from datetime import datetime
-from typing import Any
 from sqlalchemy import Text
 from sqlalchemy.orm import DeclarativeBase
 

@@ -2,7 +2,6 @@
 # File: tests/unit/application/analysis/test_prompt_section_registry.py
 # ==============================================================================
 
-import pytest
 
 from monika.application.analysis.prompt.prompt_section_registry import (
     DynamicContextOrder,

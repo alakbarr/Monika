@@ -14,7 +14,6 @@ import json
 import socket
 from typing import Any, Dict
 
-import pytest
 
 from monika.application.agent.harness.context_compressor import TOOL_PRUNE_MARKER
 from monika.application.analysis.tools.kernel.code_execution_rpc import (

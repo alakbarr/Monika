@@ -836,10 +836,6 @@ async def test_coverage_completion_branches(tmp_path: Path, monkeypatch: pytest.
 async def test_remaining_branch_coverage_for_gate5(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Cover remaining branches across auth_cooldown, transport, decision, interactions, factory, slot_runner/selector, voice, and rate_limiter."""
     from monika.infrastructure.providers.factory.factory import LLMFactory
-    from monika.infrastructure.providers.gemini.decision_provider import GeminiDecisionProvider
-    from monika.infrastructure.providers.gemini.interactions_provider import GeminiInteractionsProvider
-    from monika.infrastructure.providers.gemini.tool_transport import execute_tool_agent_loop
-    from monika.infrastructure.providers.gemini.transport import execute_generate_loop
 
     # 1. voice_transcribe: gemini_audio_fn returns "" then openrouter whisper succeeds (line 150)
     vt_settings = {"llm": {"task_roles": {"voice_transcription": {"primary": "gemini-3.8-flash"}}}}

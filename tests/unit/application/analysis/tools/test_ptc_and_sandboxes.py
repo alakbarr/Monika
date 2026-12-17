@@ -10,8 +10,6 @@ Allowlisted MCP Dispatcher, OAuth Storage, and Interactive Tools.
 
 import json
 import socket
-import tempfile
-from pathlib import Path
 import pytest
 
 from monika.application.analysis.tools.kernel.code_execution_rpc import (
@@ -27,7 +25,6 @@ from monika.infrastructure.mcp.dispatcher import MonikaMcpDispatcher
 from monika.application.analysis.tools.domain.clarify_tool import ClarifyInput, handle_clarify_with_user
 from monika.application.analysis.tools.domain.kanban_tools import KanbanBoardInput, handle_manage_kanban_board
 from monika.application.analysis.tools.domain.computer_use_tool import ComputerUseInput, handle_computer_use
-from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
 
 # ==============================================================================

@@ -10,14 +10,11 @@ Dual functionality:
 2. DB ActivityLog: Structured persistence for dashboard metrics and Telegram bot history.
 """
 
-import asyncio
 from contextlib import suppress
 import logging
 import logging.handlers
 import os
 import queue
-from datetime import datetime, timezone, UTC
-from typing import Optional
 
 from monika.core.container import (
     ContainerSingletonMeta,

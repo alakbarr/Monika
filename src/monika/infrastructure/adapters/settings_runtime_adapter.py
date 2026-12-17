@@ -11,7 +11,7 @@ import logging
 import os
 from pathlib import Path
 import time
-from typing import Any, Optional
+from typing import Optional
 
 from monika.core.config.settings import reset_lkg_settings_cache
 from monika.core.security.credential_vault import vault

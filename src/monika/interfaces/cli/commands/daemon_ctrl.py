@@ -21,7 +21,6 @@ from monika.interfaces.cli.commands.daemon_runner import _acli_run
 from monika.interfaces.cli.theme import stamp_err, stamp_info, stamp_ok, stamp_warn
 
 if TYPE_CHECKING:
-    from monika.application.services.portfolio_service import PortfolioService
     from monika.application.services.trading_service import TradingService
     from monika.interfaces.cli.context import cli_main
 

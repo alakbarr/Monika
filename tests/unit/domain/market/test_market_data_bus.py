@@ -4,7 +4,6 @@ Unit tests for MarketDataBus (in-memory zero-copy market engine).
 
 from datetime import datetime, timezone
 
-from monika.domain.market.candle_ring_buffer import RingBufferHub
 from monika.domain.market.market_data_bus import MarketDataBus
 
 

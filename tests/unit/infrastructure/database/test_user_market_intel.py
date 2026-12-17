@@ -1,5 +1,4 @@
-import pytest
-from datetime import datetime, timezone, timedelta
+from datetime import timedelta
 from monika.infrastructure.database.models import UserMarketIntel, _utcnow
 
 

@@ -1,4 +1,3 @@
-import pytest
 from monika.application.analysis.prefetch.sentiment_aggregator import SentimentAggregator
 from monika.application.analysis.schemas import SentimentBand, ConfidenceLevel
 

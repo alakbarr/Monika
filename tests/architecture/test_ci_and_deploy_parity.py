@@ -6,7 +6,6 @@ import ast
 import importlib.util
 import re
 import tomllib
-from pathlib import Path
 
 import yaml
 

@@ -1,6 +1,5 @@
 import pytest
 import time
-from unittest.mock import MagicMock
 from monika.infrastructure.providers.llm_factory import LLMFactory, FallbackClientWrapper
 
 

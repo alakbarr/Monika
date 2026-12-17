@@ -12,46 +12,18 @@ Gaya tampilan gelap (dark theme) yang selaras dengan terminal trading.
 
 import io
 import logging
-import sys
-import types
-from datetime import UTC, datetime
-from pathlib import Path
-from typing import Any, Optional
 
-from monika.core.paths import get_data_dir
 
 import matplotlib
 
 matplotlib.use("Agg")  # Headless mode — wajib sebelum import mplfinance
-import matplotlib.patches as patches
 import matplotlib.pyplot as plt
-import mplfinance as mpf
-import numpy as np
 import pandas as pd
 
 from monika.application.analytics._institutional_chart_renderer import (
     AnnotatedChartBuffer,
     TV_DARK_STYLE,
     generate_institutional_smc_chart,
-)
-from monika.application.services.workspace_chart import normalize_chart_workspace_config
-from monika.domain.indicators.technical import (
-    compute_adx,
-    compute_atr,
-    compute_bollinger_bands,
-    compute_cvd_series,
-    compute_donchian_channels,
-    compute_ichimoku_series,
-    compute_keltner_channels,
-    compute_lag1_autocorrelation,
-    compute_macd,
-    compute_pivot_points,
-    compute_rsi,
-    compute_stochastic,
-    compute_supertrend,
-    compute_vwap,
-    compute_wma,
-    compute_yang_zhang_volatility,
 )
 
 logger = logging.getLogger("TradingAgent.ChartGenerator")
@@ -148,7 +120,6 @@ def generate_equity_curve_chart(
     """
     Renders a dark-themed portfolio equity curve with drawdown fill band.
     """
-    from pathlib import Path
 
     if not records:
         fig, ax = plt.subplots(figsize=(10, 5), facecolor="#131722")

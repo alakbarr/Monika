@@ -2,7 +2,7 @@ import pytest
 from unittest import mock
 from datetime import datetime, timezone
 
-from typesafe_sdk import SystemOneResponse as DecisionResponse, ChoiceAnswer, NoulAnswer, ScoreAnswer, Usage
+from typesafe_sdk import SystemOneResponse as DecisionResponse, ChoiceAnswer, NoulAnswer, Usage
 from monika.core.primitives.decision_primitives import (
     parse_decision_response_to_dict,
     build_fundamental_verifier_questions,

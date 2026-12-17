@@ -1,6 +1,5 @@
 from pathlib import Path
 
-from monika.core.paths import get_skills_dir
 
 """
 File: analysis/memory/playbook_ledger.py

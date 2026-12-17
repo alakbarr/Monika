@@ -6,7 +6,6 @@ import os
 import re
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock
 
 import pytest
 import yaml

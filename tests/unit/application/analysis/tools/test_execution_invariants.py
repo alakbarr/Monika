@@ -3,10 +3,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())))
 
-import pytest
 from monika.application.agent.chat_tool_router import ChatToolRouter
 from monika.application.analysis.tools.tools_definitions import ALL_TOOLS
-import monika.application.analysis.tools.handlers
 from monika.application.analysis.tools.registry import default_tool_registry
 
 

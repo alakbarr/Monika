@@ -5,7 +5,6 @@ All 45 Task Specs creation (offline fixture fallback), and Dashboard REST Endpoi
 """
 
 import pytest
-import asyncio
 from unittest.mock import AsyncMock, patch, MagicMock
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
@@ -15,16 +14,12 @@ from monika.application.benchmark.fixture_loader import (
     get_synthetic_market_snapshot,
     get_synthetic_stage1_bundle,
     get_synthetic_stage2_bundle,
-    get_synthetic_fundamental_brief,
     get_synthetic_news_items,
-    get_synthetic_risk_context,
 )
 from monika.application.benchmark.decision_model_scorer import (
     score_decision_model,
-    _score_accuracy,
     _score_latency,
     _score_calibration,
-    _score_schema,
 )
 from monika.core.models.candidates import (
     get_candidate_models,
@@ -32,7 +27,7 @@ from monika.core.models.candidates import (
     get_router_matrix,
     make_role_config,
 )
-from monika.application.benchmark.task_specs import TASKS, TaskSpec, BenchmarkCase
+from monika.application.benchmark.task_specs import TASKS, BenchmarkCase
 from monika.interfaces.dashboard.routes.benchmark import benchmark_router
 
 

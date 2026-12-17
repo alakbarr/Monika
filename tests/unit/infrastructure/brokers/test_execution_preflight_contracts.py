@@ -10,7 +10,6 @@ Verifies:
 7. IBKR position volume lot normalization.
 """
 
-import asyncio
 import time
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -18,8 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from monika.domain.entities.order_status import OrderStatus
-from monika.domain.risk.position_sizing import PositionSizer
-from monika.infrastructure.brokers.idempotency_guard import IdempotencyGuard, IdempotencyState
+from monika.infrastructure.brokers.idempotency_guard import IdempotencyGuard
 from monika.infrastructure.brokers.rate_throttler import RateThrottler
 
 

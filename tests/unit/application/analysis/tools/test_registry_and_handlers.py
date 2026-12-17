@@ -2,7 +2,6 @@
 
 import pytest
 from monika.application.analysis.tools.registry import ToolRegistry, ToolDefinition, default_tool_registry
-import monika.application.analysis.tools.handlers  # triggers self-registration
 
 
 def test_tool_registry_singleton():

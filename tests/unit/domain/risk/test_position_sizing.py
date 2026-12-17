@@ -1,6 +1,6 @@
 import pytest
 from unittest.mock import MagicMock
-from monika.domain.risk.position_sizing import PositionSizer, InstrumentSpec, DEFAULT_INSTRUMENTS
+from monika.domain.risk.position_sizing import PositionSizer
 
 
 class TestPositionSizing:

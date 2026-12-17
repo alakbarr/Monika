@@ -495,7 +495,7 @@ class TradingService:
             if is_paper:
                 # Collision-free atomic simulated ticket
                 sim_ticket = cls._next_sim_ticket()
-                pos = await pos_repo.create_position(
+                await pos_repo.create_position(
                     symbol=sym,
                     direction=act.lower(),
                     volume=volume,

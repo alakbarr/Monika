@@ -7,8 +7,7 @@ import os
 import sys
 import logging
 from io import StringIO
-import pytest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from monika.core.security.credential_vault import (
     CredentialVault,
@@ -17,7 +16,6 @@ from monika.core.security.credential_vault import (
     set_secret,
     delete_secret,
     mask_sensitive,
-    vault,
 )
 
 

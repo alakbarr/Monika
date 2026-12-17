@@ -1,7 +1,6 @@
-import json
 import logging
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.calculators.daily_range_calculator import compute_daily_range_context
@@ -224,7 +223,7 @@ async def compute_optimal_levels(
     adr_ctx["target_sl_max_distance"] = max(float(adr_ctx.get("target_sl_max_distance", 0) or 0), sl_max)
     adr_ctx["target_tp_max_distance"] = max(float(adr_ctx.get("target_tp_max_distance", 0) or 0), tp_max)
 
-    tp_mid, tp_width = (tp_min + tp_max) / 2.0, max(tp_max - tp_min, 1e-9)
+    tp_mid = (tp_min + tp_max) / 2.0
 
     # TimesFM 3.0 Reachability Integration
     tfm_forecast = None

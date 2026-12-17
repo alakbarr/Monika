@@ -3,15 +3,14 @@
 # ==============================================================================
 
 import os
-import shutil
 import tempfile
 import pytest
 
 from monika.application.skills.skills_guard import SkillsGuard
 from monika.application.skills.skills_hub import SkillsHub
 from monika.application.skills.skill_manager import SkillManager
-from monika.application.analysis.tools.domain.todo_tool import handle_manage_todo, TodoActionInput, TodoTracker
-from monika.application.analysis.tools.domain.cron_tool import handle_manage_cron, CronActionInput, CronRegistry
+from monika.application.analysis.tools.domain.todo_tool import TodoTracker
+from monika.application.analysis.tools.domain.cron_tool import CronRegistry
 
 
 def test_skills_guard_ast_audit():

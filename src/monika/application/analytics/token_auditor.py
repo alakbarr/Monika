@@ -8,7 +8,6 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Optional
 
-from monika.core.container import get_container
 from monika.domain.ports.analytics_store_port import TokenAuditStorePort
 
 logger = logging.getLogger("TradingAgent.TokenAuditor")

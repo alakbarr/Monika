@@ -3,17 +3,14 @@
 # Description: Unit and Property-Based Tests for PolarsBridge & Arrow Interop
 # ==============================================================================
 
-from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 import polars as pl
-import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from monika.core.dataframe.polars_bridge import (
     CANONICAL_OHLCV_SCHEMA,
-    PolarsBridge,
     is_polars,
     to_pandas,
     to_polars,

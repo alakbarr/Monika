@@ -3,7 +3,6 @@
 # Description: Unit Tests for AnalysisCycleTree Widget
 # ==============================================================================
 
-import pytest
 from monika.interfaces.cli.analysis_tree import AnalysisCycleTree
 
 

@@ -2,13 +2,10 @@
 # File: tests/agent/test_phase1_core_and_error_taxonomy.py
 # ==============================================================================
 
-import asyncio
 import pytest
 from monika.application.agent.error_classifier import FailoverReason, classify_api_error
 from monika.application.agent.turn_stop_gates import (
     StopGateContext,
-    TradingRiskStopGate,
-    CodeVerifyStopGate,
     apply_stop_gates,
 )
 from monika.application.agent.harness.turn_state import IterationBudget, TurnPhaseMachine, TurnState, TurnVerdict

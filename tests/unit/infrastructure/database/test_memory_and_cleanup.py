@@ -1,5 +1,4 @@
 import asyncio
-import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -9,16 +8,6 @@ import pytest
 from monika.application.scheduler.position_guardian import PositionGuardian
 from monika.infrastructure.database.cleanup import cleanup_old_data
 from monika.infrastructure.database.db import _ExecutionLocksDict
-from monika.infrastructure.database.models import (
-    CycleEventRecord,
-    CyclePerformance,
-    DebateTranscript,
-    MacroLiquidityCreditMetric,
-    OrderEvent,
-    PatternScreeningCache,
-    TimesFMForecast,
-    TradingStateLog,
-)
 from monika.infrastructure.graph.checkpointers.sqlite_checkpointer import SqliteCheckpointSaver
 from monika.interfaces.telegram.bot import _BoundedChatAgentsDict
 from tests.conftest import create_mock_async_session

@@ -9,8 +9,6 @@ extended terminal keybinding normalization, dynamic status toolbar, and persiste
 """
 
 import logging
-import os
-import sys
 from typing import Callable, Optional
 
 from prompt_toolkit import PromptSession
@@ -221,7 +219,6 @@ class ChatPromptManager:
 
     async def prompt_async(self) -> Optional[str]:
         """Prompt user asynchronously for next turn input."""
-        p = self.palette
         prompt_message = [
             ("class:prompt-glyph", f"{GLYPH_USER} "),
             ("class:prompt", "MONIKA "),

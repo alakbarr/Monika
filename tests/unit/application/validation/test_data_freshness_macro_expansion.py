@@ -5,7 +5,7 @@ Unit Tests for Extended Macro Data Freshness in data_validator.py.
 """
 import pytest
 from datetime import datetime, timezone, timedelta
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 from monika.application.validation.data_validator import validate_data_freshness
 
 

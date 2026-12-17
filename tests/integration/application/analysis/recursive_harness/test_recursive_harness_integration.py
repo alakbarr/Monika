@@ -10,27 +10,22 @@ Unit tests for Harness^2 Production Integration in Monika:
 
 import json
 from datetime import datetime, timezone
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from monika.domain.harness.models import HarnessDiff
-from monika.application.analysis.recursive_harness.prober import HarnessProber, ProbeMetrics, ScenarioBasedProbeRunner
+from monika.application.analysis.recursive_harness.prober import ProbeMetrics, ScenarioBasedProbeRunner
 from monika.application.analysis.recursive_harness.tree import HarnessTree
 from monika.application.analysis.memory.memory_lifecycle_gc import (
     DatabaseMemoryGCAdapter,
     MemoryLifecycleGC,
-    MemoryNode,
 )
 from monika.application.analysis.memory.lesson_consolidator import (
-    enforce_declarative_memory_rule,
     generalize_cross_symbol_lessons,
     prune_playbook_rules,
 )
 from monika.application.benchmark.alpha_arena import (
     AlphaArenaTournament,
-    load_arena_leaderboard,
     persist_tournament_leaderboard,
 )
 from monika.application.benchmark.prompt_evolution import GEPAEvolutionRunner, GEPAFullEvolver

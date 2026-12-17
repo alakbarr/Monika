@@ -2,23 +2,11 @@
 # File: analysis/stages/per_asset/context_builder.py
 # ==============================================================================
 
-import asyncio
-import json
 import logging
-import sys
-from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, List, Optional, Union
 
 import monika.core.primitives.clock as clock
-from monika.core.config.risk_defaults import DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE, DEFAULT_MAX_CONFLUENCE_SCORE
-from monika.domain.ports.analysis_repository import get_analysis_data_port
-from monika.domain.ports.macro_data_port import get_macro_data_port
-from monika.domain.ports.memory_store_port import get_memory_store_port
-from monika.domain.ports.notifier import get_notifier
+from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
 from monika.domain.ports.runtime_ports import (
-    build_tiered_prompt,
-    get_cache_breakpoint_manager_cls,
-    get_read_session_scope,
     get_universal_execution_discipline,
 )
 
@@ -64,14 +52,6 @@ def _format_stage2_synergy_and_execution_rules(symbol: str) -> str:
     return _STAGE2_SYNERGY_AND_EXECUTION_RULES.replace("{SYMBOL}", symbol)
 
 
-from monika.application.analysis.tools.tools_definitions import (
-    ASSET_CORE_TOOLS,
-    ASSET_EXPANDED_TOOLS,
-    ASSET_RESTRICTED_TOOLS,
-    ASSET_PRESCREEN_TOOLS,
-    PER_ASSET_ANALYSIS_TOOLS,
-)
-
 try:
     from monika.application.skills.loader import get_dynamic_micro_skills
     from monika.application.skills.loader import compose_system_prompt as _compose_skill
@@ -81,13 +61,16 @@ except ImportError:
 
 logger = logging.getLogger("TradingAgent.PerAsset.ContextBuilder")
 
-from monika.domain.market.instrument_identity import SYMBOL_TO_COT_MAP, get_cot_code_for_symbol
+from monika.domain.market.instrument_identity import (
+    SYMBOL_TO_COT_MAP,
+    get_cot_code_for_symbol as get_cot_code_for_symbol,
+)
 
 # Mapping simbol trading ke kode pasar COT untuk injeksi konteks (canonical from instrument_identity)
 SYMBOL_TO_COT: dict[str, str] = dict(SYMBOL_TO_COT_MAP)
 
 
-from monika.core.primitives import _flatten_system_prompt
+from monika.core.primitives import _flatten_system_prompt as _flatten_system_prompt
 
 SYSTEM_PROMPT_STATIC = """You are a professional multi-asset SMC/ICT technical analyst.
 Produce a structured, high-confidence trading decision following the loaded playbook.

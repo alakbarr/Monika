@@ -1,7 +1,7 @@
 """Tests for market catalyst inquiries, query complexity classification, epistemic humility, and pseudo-tool parsing."""
 
 import pytest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 from monika.application.agent.chat.prompt_builder import PromptBuilderMixin
 from monika.application.agent.chat.coordinator import ChatAgent

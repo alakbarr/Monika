@@ -6,7 +6,7 @@ Coordinates runtime checks, guarantees failure attribution, and enforces non-neg
 import logging
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict, List, Optional, Union
+from typing import Any
 from collections.abc import Callable
 
 from monika.core.container import (
@@ -73,8 +73,10 @@ class InvariantRegistry(metaclass=ContainerSingletonMeta):
     def register_defaults(self) -> None:
         """Register default built-in invariants (fail-closed on registration error)."""
         try:
-            import monika.domain.risk.invariants.risk_gate_invariant  # noqa: F401
-            import monika.domain.risk.invariants.position_count_invariant  # noqa: F401
+            import importlib
+
+            importlib.import_module("monika.domain.risk.invariants.risk_gate_invariant")
+            importlib.import_module("monika.domain.risk.invariants.position_count_invariant")
         except Exception as e:
             logger.error(f"[InvariantRegistry] Critical failure importing default invariants: {e}", exc_info=True)
             raise RuntimeError(f"Critical failure importing default invariants: {e}") from e

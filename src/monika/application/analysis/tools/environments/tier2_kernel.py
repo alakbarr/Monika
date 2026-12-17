@@ -19,7 +19,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 from monika.application.analysis.tools.environments.base_environment import (
     BaseExecutionEnvironment,

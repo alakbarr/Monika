@@ -19,7 +19,6 @@ Tindakan saat terdeteksi:
 import asyncio
 from collections import deque
 import inspect
-import json
 import logging
 import math
 from datetime import datetime, timedelta, timezone

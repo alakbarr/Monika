@@ -1,5 +1,5 @@
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 from tests.conftest import create_mock_async_session
 from monika.application.analysis.validators.precommit_gate import TradePreCommitGate
 

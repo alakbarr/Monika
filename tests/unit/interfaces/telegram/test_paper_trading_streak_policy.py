@@ -302,7 +302,6 @@ async def test_position_synchronizer_bypasses_daily_sl_pause_in_paper():
 async def test_telegram_unsuspend_command():
     """Verify Telegram /unsuspend handler clears symbols and responds."""
     from monika.interfaces.telegram.bot import TelegramBot
-    from monika.interfaces.telegram.command_router import CommandRouter
 
     settings = {
         "trading": {

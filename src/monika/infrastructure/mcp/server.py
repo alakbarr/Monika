@@ -11,7 +11,7 @@ import json
 import logging
 from typing import Any, Dict, List, Optional
 
-from monika.domain.ports.mcp import QuantIntelHandlers, get_mcp_quant_intel_handlers
+from monika.domain.ports.mcp import get_mcp_quant_intel_handlers
 from monika.infrastructure.mcp.protocol import (
     INVALID_PARAMS,
     INVALID_REQUEST,

@@ -11,7 +11,7 @@ quote fetching, and account state inspection (Dependency Inversion Principle).
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Protocol, Sequence, runtime_checkable
+from typing import Any, Dict, Optional, Protocol, Sequence, runtime_checkable
 
 
 @runtime_checkable

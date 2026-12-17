@@ -3,7 +3,6 @@ Unit tests for Critical Harness Protections (C1, C2, C3, M5, I2, I7).
 """
 
 import pytest
-import json
 from unittest.mock import AsyncMock, MagicMock, patch
 from tests.conftest import create_mock_async_session
 from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness

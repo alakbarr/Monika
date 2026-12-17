@@ -18,10 +18,7 @@ from monika.application.analysis.tools.tool_executor import ToolExecutor
 from monika.infrastructure.database.models import (
     TechnicalIndicator,
     SwingPoint,
-    FVGZone,
     OrderBlock,
-    StructureBreak,
-    PriceOHLCV,
 )
 
 

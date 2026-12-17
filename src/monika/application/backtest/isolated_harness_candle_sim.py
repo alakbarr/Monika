@@ -15,56 +15,22 @@ import asyncio
 from collections.abc import Iterator, Sequence
 import itertools
 import logging
-import math
 import time
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Type, Union, overload
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, overload
 
 if TYPE_CHECKING:
     from monika.application.backtest.isolated_strategy_harness import IsolatedStrategyBacktestHarness
 
 
-import re as _re
-from types import SimpleNamespace
 import numpy as np
 
-from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal, EdgeStrategy
-from monika.application.backtest.alpha_validation import AlphaValidation, validate_alpha
-from monika.application.backtest.outcome_evaluator import ASSET_FRICTION_PROFILE
-from monika.application.backtest.performance_metrics import (
-    compute_trade_statistics,
-    window_days_from_trades,
-)
-from monika.application.backtest.statistical_tests import (
-    compute_sample_moments,
-    deflated_sharpe_ratio,
-    probabilistic_sharpe_ratio,
-)
-from monika.domain.market.instrument_identity import is_equity_cfd_symbol, symbol_query_aliases
-from monika.domain.ports.backtest_port import BacktestTradeRecord as BacktestTrade, get_backtest_data_port
+from monika.application.analysis.strategies.base_strategy import CandleDict
 from monika.domain.risk.position_sizing import get_instrument_spec
 
 from monika.application.backtest.isolated_harness_models import (
-    _RE_EMA,
-    _RE_FROM,
-    _RE_GT,
-    _RE_GTE,
-    _RE_LT,
-    _RE_LTE,
-    _RE_RSI,
-    _RE_SMA,
-    _RE_SYM,
-    _RE_SYM_IN,
     HarnessMetrics,
-    MockIndicatorRow,
-    MockStructureBreakRow,
-    MockTimesFMForecastRow,
     StrategyTradeRecord,
-    _PriceRow,
-    _coerce_candle_dt,
-    _get_parsed_from,
-    _get_parsed_indicator,
     resample_candles,
 )
 from monika.application.backtest.isolated_harness_session import ZeroLookaheadSliceSession

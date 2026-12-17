@@ -2,7 +2,6 @@
 # File: tests/execution/test_service_base.py
 # ==============================================================================
 
-import pytest
 from monika.application.execution.service.base import _ExecutionServiceMixinBase
 from monika.application.execution.service.emergency_manager import EmergencyManagerMixin
 from monika.application.execution.service.position_synchronizer import PositionSynchronizerMixin

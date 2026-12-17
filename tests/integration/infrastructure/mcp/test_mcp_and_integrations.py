@@ -5,7 +5,6 @@
 import asyncio
 import atexit
 import base64
-import os
 import signal
 import tempfile
 import pytest

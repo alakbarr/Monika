@@ -4,7 +4,7 @@ Unit tests for Isolated Subagent Harness (H3).
 
 import pytest
 import asyncio
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 from monika.application.analysis.subagent.isolated_harness import (
     MAX_SUBAGENT_DEPTH,
     TreeBudgetTracker,

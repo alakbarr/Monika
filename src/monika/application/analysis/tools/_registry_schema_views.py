@@ -13,7 +13,6 @@ import asyncio
 import inspect
 import logging
 import re
-import sys
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Type
 
 from pydantic import BaseModel
@@ -579,13 +578,13 @@ def get_registry_tool(registry: UnifiedToolRegistry, name: str) -> Optional[Tool
             exc_info=True,
         )
 
-    td_mod = sys.modules.get("monika.application.analysis.tools.tools_definitions")
-    if td_mod is None or hasattr(td_mod, "ALL_TOOLS"):
-        try:
-            from monika.application.analysis.tools.tools_definitions import ALL_TOOLS
+    try:
+        import monika.application.analysis.tools.tools_definitions as td_mod
 
+        all_tools = getattr(td_mod, "ALL_TOOLS", None)
+        if isinstance(all_tools, list):
             target_names = {n for n in (name, canonical_req) if n}
-            for schema in ALL_TOOLS:
+            for schema in all_tools:
                 if isinstance(schema, dict) and schema.get("name") in target_names:
                     sname = str(schema["name"])
                     fallback_cat = "MULTI_AGENT" if sname == "delegate_specialist_analysis" else "TRADING"
@@ -607,11 +606,11 @@ def get_registry_tool(registry: UnifiedToolRegistry, name: str) -> Optional[Tool
                                 registry._aliases.setdefault(name, sname)
                             registry._invalidate_schema_cache()
                     return entry
-        except Exception as exc:
-            logger.warning(
-                f"[UnifiedToolRegistry] Failed bridging '{name}' from default_tool_registry: {exc}",
-                exc_info=True,
-            )
+    except Exception as exc:
+        logger.warning(
+            f"[UnifiedToolRegistry] Failed bridging '{name}' from default_tool_registry: {exc}",
+            exc_info=True,
+        )
     return None
 
 

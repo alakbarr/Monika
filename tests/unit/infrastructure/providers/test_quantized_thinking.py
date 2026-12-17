@@ -1,4 +1,3 @@
-import pytest
 from monika.infrastructure.llm.adaptive_thinking import QuantizedThinkingAllocator, PerSymbolAdaptiveThinkingAllocator
 from monika.infrastructure.providers.anthropic import AnthropicProvider
 from monika.infrastructure.providers.gemini_provider import GeminiProvider

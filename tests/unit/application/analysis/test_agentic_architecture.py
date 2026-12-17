@@ -6,7 +6,6 @@
 
 import pytest
 from monika.application.analysis.prompt.prompt_assembler import (
-    PromptAssembler,
     build_stage1_agentic_prompt,
     build_stage2_agentic_prompt,
 )

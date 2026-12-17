@@ -3,7 +3,6 @@
 # Description: Unit Tests for BusyInputBuffer
 # ==============================================================================
 
-import pytest
 from monika.interfaces.cli.busy_input import BusyInputBuffer, InputDelivery
 
 

@@ -4,13 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json
-import sys
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from monika.application.benchmark import fixture_loader
 from monika.application.benchmark.task_specs import (
     TASKS,
     BenchmarkCase,

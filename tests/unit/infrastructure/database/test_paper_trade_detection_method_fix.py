@@ -5,11 +5,11 @@ Unit tests for PaperTradeRecord detection_method and exit_reason truncation fix.
 Validates model column lengths, Alembic migration chain, and PaperTracker error isolation.
 """
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock
 from datetime import datetime, timezone
 import sqlalchemy as sa
 
-from monika.infrastructure.database.models import PaperTradeRecord, AssetAnalysis, Position, PriceOHLCV
+from monika.infrastructure.database.models import PaperTradeRecord
 from monika.application.analytics.paper_tracker import PaperTracker
 
 

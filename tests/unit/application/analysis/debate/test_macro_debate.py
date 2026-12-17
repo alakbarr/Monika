@@ -1,11 +1,11 @@
 import pytest
 import json
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 from tests.conftest import create_mock_async_session
 
-from monika.application.analysis.debate.macro_bull_analyst import run_bull_analyst, MACRO_BULL_SCHEMA
-from monika.application.analysis.debate.macro_bear_analyst import run_bear_analyst, MACRO_BEAR_SCHEMA
-from monika.application.analysis.debate.macro_judge import run_macro_judge, JUDGE_SCHEMA
+from monika.application.analysis.debate.macro_bull_analyst import run_bull_analyst
+from monika.application.analysis.debate.macro_bear_analyst import run_bear_analyst
+from monika.application.analysis.debate.macro_judge import run_macro_judge
 from monika.application.analysis.debate.macro_debate_validator import (
     validate_macro_judge_output,
     normalize_winner,

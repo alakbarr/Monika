@@ -13,11 +13,10 @@ import logging
 import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from monika.core.container import ContainerSingletonMeta, resolve_container_singleton
-from monika.core.contracts.plugin import PluginCategory, PluginMetadata, PluginOrigin, TradingPlugin
+from monika.core.contracts.plugin import PluginCategory, PluginMetadata as PluginMetadata, TradingPlugin
 from monika.domain.risk.position_sizing import SizingResult
 
 logger = logging.getLogger(__name__)

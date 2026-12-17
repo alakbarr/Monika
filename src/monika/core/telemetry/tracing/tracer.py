@@ -4,15 +4,13 @@
 
 import logging
 import time
-from datetime import datetime, timezone, UTC
-from typing import Any, Dict, Optional
+from datetime import datetime, UTC
+from typing import Any
 
 from monika.core.telemetry.tracing.context import (
-    _current_cycle_id,
     _current_span_id,
     _current_trace_id,
     generate_id,
-    generate_trace_id,
     get_current_cycle_id,
     get_current_span_id,
     get_current_trace_id,

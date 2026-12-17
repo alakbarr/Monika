@@ -8,9 +8,8 @@ import ast
 import asyncio
 import logging
 import os
-import pathlib
 import sys
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger("TradingAgent.StartupChecks")
 
@@ -246,7 +245,7 @@ class StartupChecker:
 
     def _check_preflight_baselines(self) -> Tuple[bool, List[str]]:
         try:
-            from monika.application.analysis.stages.preflight_gate import EMPIRICAL_ACTIVE_MEDIANS, PreFlightTurnGate
+            from monika.application.analysis.stages.preflight_gate import EMPIRICAL_ACTIVE_MEDIANS
 
             if not EMPIRICAL_ACTIVE_MEDIANS:
                 raise ValueError("EMPIRICAL_ACTIVE_MEDIANS is empty")

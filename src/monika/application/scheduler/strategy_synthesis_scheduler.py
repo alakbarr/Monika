@@ -8,7 +8,6 @@ thresholds (Sharpe > 1.5, Max Drawdown < 10%).
 
 import asyncio
 import inspect
-import json
 import logging
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -16,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncContextManager, Dict, List, Optional, Type
 
-from monika.application.analysis.strategies.base_strategy import EdgeSignal, EdgeStrategy
+from monika.application.analysis.strategies.base_strategy import EdgeStrategy
 from monika.application.analysis.strategies.hypothesis_registry import HypothesisRegistry, HypothesisStatus
 from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.application.scheduler import _strategy_code_sanitizer, _strategy_sandbox, synthesis_validator

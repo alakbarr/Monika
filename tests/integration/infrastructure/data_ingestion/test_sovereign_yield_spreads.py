@@ -7,7 +7,6 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from sqlalchemy import select
 
 from monika.infrastructure.data_ingestion.sources.sovereign_yield_spreads import SovereignYieldSpreads
 from monika.infrastructure.database.models import BondYieldData

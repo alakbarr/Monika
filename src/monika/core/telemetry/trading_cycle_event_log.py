@@ -11,9 +11,9 @@ import logging
 import re
 import threading
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone, UTC
+from datetime import datetime, UTC
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any
 
 from monika.core.container import (
     ContainerSingletonMeta,

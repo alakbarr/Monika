@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
 from typing import Any
 
 _ADVERSARIAL_BG_TASKS: set[asyncio.Task[Any]] = set()

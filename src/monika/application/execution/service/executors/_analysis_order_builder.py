@@ -17,7 +17,6 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional, Tuple
 
 from monika.application.analytics.paper_tracker import PaperTracker
-from monika.core.risk.quant_scorecard import extract_quant_scorecard
 from monika.domain.entities.order_status import OrderStatus
 from monika.domain.execution.sizing_calculator import SizingCalculator
 from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
@@ -75,7 +74,6 @@ async def verify_pre_trade_evidence_assertions(
     ctx: PreflightContext,
 ) -> Optional[ExecutionResult]:
     """Run Pilar 4 evidence-first pre-trade assertions if enabled; return failure ExecutionResult or None."""
-    from monika.application.execution.service.order_executor import ExecutionResult
 
     start = ctx.start
     symbol = ctx.symbol
@@ -317,7 +315,7 @@ async def process_broker_submission_outcome(
                 if position_id is None:
                     raise RuntimeError(f"Failed to persist position to DB for ticket {mt5_result.get('ticket')}")
                 await order_store.commit_tx(tx=session)
-            except Exception as db_err:
+            except Exception:
                 logger.critical(f"DB save failed after MT5 order {mt5_result.get('ticket')}. CLOSING orphan position.")
                 orphan_ticket = mt5_result.get("ticket")
                 try:
@@ -326,7 +324,7 @@ async def process_broker_submission_outcome(
                             await self.broker_adapter.close_position(int(orphan_ticket))
                         else:
                             await self.mt5.close_position(int(orphan_ticket))
-                except Exception as close_err:
+                except Exception:
                     await AgentNotifier().send_critical(
                         f"ORPHAN TRADE: ticket={orphan_ticket} {symbol}. DB and close both failed!"
                     )

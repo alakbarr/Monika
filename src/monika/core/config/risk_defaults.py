@@ -4,11 +4,17 @@ Keeping these values in one module prevents the prompt, validation, and executio
 layers from silently drifting apart when a setting is missing.
 """
 
+import math
 from typing import Any
 
-_RISK_ALIAS_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("risk_percent_per_trade", ("max_risk_per_trade_percent", "risk_per_trade_pct", "max_risk_per_trade_pct")),
-    ("max_daily_drawdown_percent", ("daily_drawdown_limit",)),
+_RISK_ALIAS_GROUPS: tuple[tuple[str, tuple[str, ...], float, float], ...] = (
+    (
+        "risk_percent_per_trade",
+        ("max_risk_per_trade_percent", "risk_per_trade_pct", "max_risk_per_trade_pct"),
+        0.1,
+        5.0,
+    ),
+    ("max_daily_drawdown_percent", ("daily_drawdown_limit",), 0.5, 15.0),
 )
 
 
@@ -26,7 +32,7 @@ def coalesce_risk_alias_mapping(data: Any) -> Any:
     if not isinstance(data, dict):
         return data
     out = dict(data)
-    for canonical, aliases in _RISK_ALIAS_GROUPS:
+    for canonical, aliases, min_b, max_b in _RISK_ALIAS_GROUPS:
         present_vals: list[float] = []
         if canonical in out:
             parsed_canonical = _parse_optional_risk_float(out.get(canonical))
@@ -44,8 +50,9 @@ def coalesce_risk_alias_mapping(data: Any) -> Any:
             elif canonical not in out:
                 out[canonical] = raw_alias
         if has_alias and len(present_vals) >= 2:
-            # Fail-closed: if multiple aliases specify conflicting limits, enforce the stricter bound.
-            out[canonical] = min(present_vals)
+            invalid_val = next((v for v in present_vals if not math.isfinite(v) or v < min_b or v > max_b), None)
+            # Enforce the stricter valid bound; never mask an out-of-range/NaN alias behind a valid sibling.
+            out[canonical] = invalid_val if invalid_val is not None else min(present_vals)
         elif has_alias and present_vals and (canonical not in out or out[canonical] is None):
             out[canonical] = present_vals[0]
     return out

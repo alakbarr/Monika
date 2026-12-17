@@ -8,9 +8,9 @@ import math
 import os
 import sys
 import time
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict
 
 import numpy as np
 import pandas as pd
@@ -203,7 +203,7 @@ def verify_module_3_shadow_account() -> Dict[str, Any]:
     print("MODULE 3: COGNITIVE OPERATOR TWIN & SHADOW ATTRIBUTION ENGINE")
     print("=" * 70)
 
-    from monika.application.analysis.journal.journal_parser import JournalParser, BrokerTrade
+    from monika.application.analysis.journal.journal_parser import JournalParser
     from monika.application.analytics.trade_autopsy import diagnose_behavioral_biases
     from monika.application.analysis.journal.shadow_extractor import ShadowRuleExtractor
 

@@ -8,13 +8,10 @@ Unit tests for OpenAI Codex Device Code Authorization and Token Refresh.
 
 import io
 import json
-import urllib.error
 from unittest.mock import MagicMock, patch
 
-import pytest
 
 from monika.infrastructure.auth.codex_device_flow import (
-    CODEX_OAUTH_CLIENT_ID,
     exchange_codex_code,
     poll_codex_authorization,
     read_codex_cli_credentials,

@@ -8,7 +8,7 @@ and active market regimes to prevent recurring decision traps in Stage 2.
 import json
 import logging
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional
+from typing import Any, List, Optional
 
 from monika.application.analysis.memory.failure_taxonomy import (
     PREVENTATIVE_RULES,

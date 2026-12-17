@@ -1,7 +1,7 @@
 import pytest
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import patch, MagicMock
 from tests.conftest import create_mock_async_session
-from monika.application.analysis.arbitration.signal_arbitrator import SignalArbitrator, ArbitrationResult
+from monika.application.analysis.arbitration.signal_arbitrator import SignalArbitrator
 
 
 @pytest.mark.asyncio

@@ -1,4 +1,3 @@
-import pytest
 from monika.application.analysis.schemas.common import coerce_float, coerce_optional_float
 
 
@@ -53,7 +52,6 @@ def test_coerce_optional_float_european_commas():
 
 
 def test_coerce_optional_float_nan_inf_rejection():
-    import math
 
     assert coerce_optional_float(float("nan")) is None
     assert coerce_optional_float(float("inf")) is None

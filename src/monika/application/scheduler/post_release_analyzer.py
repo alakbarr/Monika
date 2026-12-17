@@ -21,7 +21,6 @@ import monika.core.primitives.clock as clock
 from monika.core.config.strategy_profiles import is_classic_stage2_disabled
 from monika.domain.market.currency_utils import (
     CURRENCY_TO_SYMBOLS,
-    SYMBOL_CURRENCIES,
     _build_currency_to_symbols as _build_currency_to_symbols,
 )
 
@@ -493,7 +492,6 @@ class PostReleaseAnalyzer:
                     )
                 else:
                     # Route through LangGraph ReactiveStateGraph (CRITICAL-01 architecture mandate)
-                    routed_via_graph = False
                     try:
                         from monika.application.graph.reactive_graph import get_reactive_graph
 
@@ -515,7 +513,6 @@ class PostReleaseAnalyzer:
                             "[PostReleaseAnalyzer] Routing actionable trades through LangGraph ReactiveStateGraph..."
                         )
                         await asyncio.wait_for(reactive_graph.ainvoke(reactive_state, config=config), timeout=180.0)
-                        routed_via_graph = True
                     except Exception as g_err:
                         g_detail = f"{type(g_err).__name__}: {g_err}" if str(g_err) else type(g_err).__name__
                         logger.error(

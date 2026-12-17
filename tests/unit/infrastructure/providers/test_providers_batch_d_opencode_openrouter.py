@@ -23,10 +23,8 @@ from monika.infrastructure.providers import schema_normalizer as sn
 from monika.infrastructure.providers import structured_fallback as sf
 from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
 from monika.infrastructure.providers.capabilities import headroom_already_resolved
-from monika.infrastructure.providers.opencode import alt_transports as oc_alt
 from monika.infrastructure.providers.opencode import models as oc_models
 from monika.infrastructure.providers.opencode import openai_transports as oc_oai
-from monika.infrastructure.providers.opencode import wire_formatters as oc_wire
 from monika.infrastructure.providers.opencode.client import OpenCodeProvider, _close_task_done_cb
 from monika.infrastructure.providers.openrouter import routing as or_routing
 from monika.infrastructure.providers.openrouter.client import OpenRouterProvider

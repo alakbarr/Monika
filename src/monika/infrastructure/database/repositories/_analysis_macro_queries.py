@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence
 
-from sqlalchemy import delete, desc, or_, select
+from sqlalchemy import desc, or_, select
 
 from monika.infrastructure.database.models import (
     AssetAnalysis,

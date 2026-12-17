@@ -9,19 +9,14 @@ Evaluates:
 
 import asyncio
 import json
-import time
 from datetime import datetime, timezone, timedelta
-from typing import Any, Dict, List, Optional
-from unittest.mock import AsyncMock, MagicMock, patch
-from zoneinfo import ZoneInfo
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from monika.application.analysis.subagent_spawner import (
     DynamicSubagentPool,
-    SubagentResult,
     SubagentSpec,
-    SubagentWorker,
 )
 from monika.application.analysis.tools.handlers.macro_tools import handle_get_fedwatch_probabilities
 from monika.infrastructure.providers.base_provider import MockBlock, MockResponse

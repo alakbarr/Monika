@@ -5,7 +5,6 @@ from monika.infrastructure.providers.structured_fallback import (
     extract_key_values_by_regex,
     parse_structured_output,
     invoke_structured_or_freetext,
-    StructuredOutputResult,
 )
 
 

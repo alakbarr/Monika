@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Optional
 
 from monika.domain.harness.models import HarnessDiff, HarnessViolationError, SurfaceSpec
 from monika.application.analysis.recursive_harness.selector import ContrastiveSelection

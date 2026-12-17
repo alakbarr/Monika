@@ -19,9 +19,9 @@ import copy
 import json
 import logging
 import threading
-from typing import Any, Deque, Dict, List, Optional
+from typing import Any, Deque, Dict
 
-from monika.domain.ports.runtime_ports import estimate_tokens, truncate_to_budget
+from monika.domain.ports.runtime_ports import truncate_to_budget
 
 logger = logging.getLogger("TradingAgent.SubagentBlackboard")
 

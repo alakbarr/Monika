@@ -9,7 +9,6 @@ from monika.infrastructure.database.models import (
     TechnicalIndicator,
     PriceOHLCV,
     FundamentalBrief,
-    SystemConfig,
     AssetAnalysis,
 )
 

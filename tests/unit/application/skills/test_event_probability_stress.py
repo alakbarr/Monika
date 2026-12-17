@@ -17,10 +17,8 @@ import re
 import unittest
 from monika.application.skills.loader import (
     load_skill,
-    list_skills,
     compose_system_prompt,
     invalidate_cache,
-    _sanitize_skill_name,
 )
 
 

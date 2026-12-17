@@ -2,7 +2,6 @@
 Unit tests for modular telegram command descriptors and routing (telegram_bot/handlers/).
 """
 
-import pytest
 from monika.interfaces.telegram.handlers import TRADING_COMMAND_DESCRIPTORS
 from monika.interfaces.telegram.command_router import COMMAND_REGISTRY, DIRECT_COMMANDS
 

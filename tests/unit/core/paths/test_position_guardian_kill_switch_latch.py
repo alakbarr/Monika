@@ -3,7 +3,6 @@ Unit & regression tests for PositionGuardian kill-switch latch synchronization
 and physical disk flag removal across resume and healing workflows.
 """
 
-import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 

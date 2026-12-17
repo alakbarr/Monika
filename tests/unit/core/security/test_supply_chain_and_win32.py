@@ -8,14 +8,10 @@ Tests 14-day quarantine delay, typosquatting prevention, hash integrity, and saf
 """
 
 import hashlib
-import os
-import tempfile
-import pytest
 from datetime import datetime, timezone, timedelta
 
 from monika.core.security.supply_chain_quarantine import (
     SupplyChainQuarantine,
-    QuarantineVerdict,
 )
 
 

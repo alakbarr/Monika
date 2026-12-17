@@ -8,20 +8,12 @@ from monika.domain.indicators.factor_primitives import (
     zscore,
     scale,
     delta,
-    signed_power,
     ts_rank,
     ts_zscore,
     ts_scale,
-    ts_corr,
-    ts_cov,
-    ts_mean,
-    ts_std,
-    ts_max,
-    ts_min,
     ts_argmax,
     ts_argmin,
     decay_linear,
-    observed_over,
 )
 
 

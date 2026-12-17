@@ -13,7 +13,7 @@ and lifecycle management across diverse environments (Local, Docker, Cloud).
 from __future__ import annotations
 
 import abc
-from typing import Any, Dict, Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 
 class BaseTerminalBackend(abc.ABC):

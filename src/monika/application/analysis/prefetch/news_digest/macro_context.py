@@ -9,7 +9,7 @@ Macro context builder, calendar priors, and pre-filtering relevance checks.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 import json
 import re
 from typing import Any, Optional

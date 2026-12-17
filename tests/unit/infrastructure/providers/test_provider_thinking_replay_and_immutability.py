@@ -1,5 +1,4 @@
 import copy
-import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -12,7 +11,6 @@ from monika.infrastructure.llm.compaction import (
 )
 from monika.infrastructure.llm.rate_limiting.streaming import StreamResult
 from monika.infrastructure.providers.anthropic import AnthropicProvider
-from monika.infrastructure.providers.base_provider import MockBlock
 from monika.infrastructure.providers.deepseek_provider import DeepSeekProvider
 from monika.infrastructure.providers.gemini_provider import GeminiProvider, _gemini_stream_parser
 from monika.infrastructure.providers.openai_provider import OpenAIProvider

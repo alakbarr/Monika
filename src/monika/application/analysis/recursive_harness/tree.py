@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Mapping, Optional
 
 from monika.domain.harness.models import (
-    ComponentType,
     HarnessComponent,
     HarnessDiff,
     HarnessViolationError,

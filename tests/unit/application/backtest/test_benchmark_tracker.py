@@ -2,7 +2,6 @@
 Unit tests for BenchmarkTracker and Benjamini-Hochberg FDR correction.
 """
 
-import pytest
 from monika.application.backtest.benchmark_tracker import BenchmarkTracker, BenchmarkMetrics
 from monika.application.backtest.statistical_tests import benjamini_hochberg
 

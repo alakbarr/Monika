@@ -4,7 +4,7 @@
 
 import contextvars
 import uuid
-from typing import Any, Dict, Optional
+from typing import Any
 
 # Context variables for distributed tracing across async tasks
 _current_trace_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("current_trace_id", default=None)

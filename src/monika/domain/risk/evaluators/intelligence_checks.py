@@ -15,7 +15,6 @@ from typing import Any
 from monika.core.config.risk_defaults import (
     DEFAULT_AUTO_EXECUTE_MIN_CONFIDENCE,
     DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
-    DEFAULT_MIN_RR_RATIO,
 )
 from monika.core.risk.ev_rr_policy import resolve_effective_min_rr
 from monika.core.risk.quant_scorecard import (
@@ -238,7 +237,6 @@ class RiskIntelligenceChecks(RiskEvaluatorBase):
         settings = self._host_settings()
         decision_source = str(getattr(analysis, "decision_source", "") or "")
         trading_cfg = settings.get("trading", {}) if isinstance(settings, dict) else {}
-        risk_cfg = trading_cfg.get("risk", {}) if isinstance(trading_cfg, dict) else {}
         min_confidence = float(trading_cfg.get("auto_execute_min_confidence", DEFAULT_AUTO_EXECUTE_MIN_CONFIDENCE))
         source_strategy_id = getattr(analysis, "source_strategy_id", None)
         eff_slot = (

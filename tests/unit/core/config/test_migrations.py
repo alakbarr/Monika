@@ -6,7 +6,6 @@ import pytest
 from pathlib import Path
 from monika.core.config.migrations import (
     CURRENT_CONFIG_VERSION,
-    SUPPORT_FLOOR_VERSION,
     get_config_version,
     migrate_config,
     require_parseable_config,

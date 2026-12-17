@@ -12,11 +12,9 @@ across multiple turns in an analysis cycle without sub-process cold-start overhe
 import io
 import logging
 import sys
-import time
 import traceback
 from typing import Any, Dict, Tuple
 
-from monika.core.security.env_sanitizer import get_sanitized_environment
 from monika.application.analysis.tools.kernel.output_spiller import truncate_and_spill_output
 from monika.application.analysis.tools.kernel.sandbox_runner import SandboxedKernel
 
@@ -60,7 +58,7 @@ class PersistentCodeKernel:
             # Compile and execute within the persistent namespace
             compiled_code = compile(code_str, f"<ptc_session_{self.session_id}>", "exec")
             exec(compiled_code, self.namespace)
-        except Exception as e:
+        except Exception:
             is_success = False
             traceback.print_exc(file=stderr_capture)
         finally:

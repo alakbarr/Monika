@@ -2,9 +2,7 @@
 # File: tests/security/test_security_guards.py
 # ==============================================================================
 
-import os
 import pytest
-from pathlib import Path
 
 from monika.core.security.nt_guard import (
     is_dangerous_nt_namespace,
@@ -20,8 +18,6 @@ from monika.core.security.terminal_guard import (
 from monika.core.security.credential_vault import (
     CredentialVault,
     create_opaque_handle,
-    resolve_opaque_handle,
-    mask_sensitive,
     _EncryptedFileVault,
 )
 

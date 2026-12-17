@@ -11,7 +11,6 @@ and conversation history to prevent XML breakout or instruction hijack.
 
 from __future__ import annotations
 
-import pytest
 
 from monika.application.agent.harness.action_reviewer import (
     build_filtered_review_history,

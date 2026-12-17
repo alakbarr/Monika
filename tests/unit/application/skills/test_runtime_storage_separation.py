@@ -3,8 +3,6 @@ Unit and integration tests for Runtime Storage Separation and Layered Resolution
 Verifies that runtime state writes exclusively to DATA_DIR and never dirties Git-tracked source trees.
 """
 
-import os
-from pathlib import Path
 import pytest
 
 from monika.core.paths import (
@@ -17,7 +15,6 @@ from monika.core.paths import (
 )
 from monika.application.skills.loader import (
     load_skill,
-    list_skills,
     _read_skill_raw,
     invalidate_cache,
 )

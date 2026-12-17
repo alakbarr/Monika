@@ -8,7 +8,6 @@ from monika.domain.risk.invariants.risk_gate_invariant import (
     InvariantViolationError,
 )
 from monika.domain.risk.invariants.state_immutability_invariant import (
-    assert_state_immutability,
     StateFreezeGuard,
 )
 from tests.support.replay_provider import ReplayLLMProvider

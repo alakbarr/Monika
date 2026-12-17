@@ -9,13 +9,11 @@ Otomatis menghasilkan 'lessons learned' (evaluasi) & perbarui file skills/tradin
 
 import json
 import logging
-from datetime import datetime, timedelta, timezone, UTC
-from pathlib import Path
+from datetime import datetime, timedelta, UTC
 from typing import Optional
 
 import monika.core.primitives.clock as clock
 from monika.core.container import get_container
-from monika.core.primitives.constants import MARKET_OUTCOME_EXIT_REASONS
 from monika.domain.ports.analytics_store_port import AnalyticsQueryStorePort, ClosedTradeWithAnalysis
 
 logger = logging.getLogger("TradingAgent.PerformanceReviewer")
@@ -35,7 +33,7 @@ def _resolve_store(store: Optional[AnalyticsQueryStorePort] = None) -> Analytics
     return resolved
 
 
-from monika.core.paths import atomic_write_text, get_runtime_skills_dir, get_skills_dir
+from monika.core.paths import atomic_write_text, get_runtime_skills_dir
 
 PERFORMANCE_NOTES_PATH = get_runtime_skills_dir() / "trading" / "performance-notes" / "SKILL.md"
 FUNDAMENTAL_PERFORMANCE_NOTES_PATH = get_runtime_skills_dir() / "trading" / "fundamental-performance-notes" / "SKILL.md"

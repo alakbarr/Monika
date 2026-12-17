@@ -1,5 +1,3 @@
-from pathlib import Path
-
 from monika.core.paths import resolve_config_path
 
 # ==============================================================================
@@ -21,7 +19,7 @@ import json
 import logging
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 import monika.core.primitives.clock as clock
 from monika.domain.ports.memory_store_port import get_memory_store_port

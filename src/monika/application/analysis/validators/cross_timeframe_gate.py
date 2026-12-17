@@ -6,7 +6,7 @@ Rejects counter-trend entries (e.g. M15 BUY into dual H4+H1 bearish structure).
 """
 
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 logger = logging.getLogger("TradingAgent.Analysis.CrossTimeframeGate")
 

@@ -11,7 +11,7 @@ Verifies:
 
 import pytest
 from datetime import datetime, timezone
-from sqlalchemy import inspect, select, text
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from monika.infrastructure.database import db as db_mod
@@ -19,18 +19,8 @@ from monika.infrastructure.database.models import (
     Base,
     AssetAnalysis,
     TradeTrigger,
-    MT5Signal,
-    Order,
     OrderEvent,
     Position,
-    TradeOutcome,
-    PaperTradeRecord,
-    TradePlan,
-    TradePlanLeg,
-    ConfluenceFactorOutcome,
-    DecisionReflection,
-    BacktestTrade,
-    NewsClassificationOutcome,
 )
 
 

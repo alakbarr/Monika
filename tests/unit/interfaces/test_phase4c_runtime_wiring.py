@@ -7,7 +7,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import warnings
 
 import pytest
-from fastapi import APIRouter
 
 import monika.interfaces.runtime_wiring as rw
 from monika.core.container import ServiceContainer

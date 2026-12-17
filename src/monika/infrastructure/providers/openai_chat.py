@@ -9,7 +9,6 @@ Handles message normalization, tool schema conversion, and multi-turn chat loops
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import re

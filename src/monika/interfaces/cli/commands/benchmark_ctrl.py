@@ -9,9 +9,7 @@ Handles benchmark run, leaderboard, history, tasks, and models.
 
 from __future__ import annotations
 
-import argparse
-import json as _json
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List
 
 from rich.panel import Panel
 from rich.table import Table
@@ -171,7 +169,6 @@ async def _cmd_benchmark_run(args: Any) -> None:
         return
 
     import asyncio
-    from pathlib import Path
 
     from monika.core.paths import get_data_dir
     from monika.interfaces.cli.context import validate_cli_export_path

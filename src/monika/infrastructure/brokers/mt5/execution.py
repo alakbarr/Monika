@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
-import time
 from typing import Any, Optional
 
 from sqlalchemy import select

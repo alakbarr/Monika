@@ -20,7 +20,7 @@ from monika.interfaces.cli.generated_tokens import (
     TOKEN_PALETTES,
     XTERM256_FALLBACKS,
 )
-from monika.interfaces.cli.theme_css import build_chat_css, build_tui_css
+from monika.interfaces.cli.theme_css import build_chat_css as build_chat_css, build_tui_css
 
 _OBSIDIAN = TOKEN_PALETTES["obsidian"]
 _ALABASTER = TOKEN_PALETTES["alabaster"]

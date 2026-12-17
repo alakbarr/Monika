@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from typing import Any, AsyncContextManager, Optional
 
 from monika.application.agent.chat.base import _ChatAgentBase, _get_chat_store, logger

@@ -1,4 +1,3 @@
-import json
 import logging
 from typing import Any, AsyncContextManager, Dict, List, Optional
 
@@ -26,10 +25,6 @@ async def reflection_node(state: TradingState, config: Optional[RunnableConfig] 
     Cross-asset reflection: reviews all decisions collectively before execution.
     Detects: correlation conflicts, score inflation patterns, systematic bias.
     """
-    configurable = (
-        config.get("configurable") if isinstance(config, dict) else getattr(config, "configurable", None)
-    ) or {}
-    scheduler = configurable.get("scheduler") if isinstance(configurable, dict) else None
     summary = state.get("summary", {})
     actionable = state.get("actionable_trades", [])
 

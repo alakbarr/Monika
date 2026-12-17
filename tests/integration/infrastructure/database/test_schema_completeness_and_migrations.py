@@ -17,20 +17,13 @@ from alembic.config import Config
 from alembic.operations import Operations
 from alembic.runtime.migration import MigrationContext
 import sqlalchemy as sa
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy import select
 
 from monika.infrastructure.database.models import (
     Base,
-    Order,
     TradeOutcome,
-    AssetAnalysis,
     Position,
-    PaperTradeRecord,
-    DecisionReflection,
-    PrescreenLog,
-    CandidateLesson,
 )
 
 

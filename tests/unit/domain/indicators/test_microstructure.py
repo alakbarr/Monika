@@ -4,7 +4,6 @@ Unit tests for indicators/microstructure.py (VPIN, Kyle's Lambda, Amihud, asset 
 
 import numpy as np
 import pandas as pd
-import pytest
 from monika.domain.indicators.microstructure import (
     compute_vpin,
     compute_amihud_illiquidity,

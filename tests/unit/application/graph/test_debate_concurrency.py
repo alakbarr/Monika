@@ -4,9 +4,8 @@
 
 import asyncio
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 from monika.application.graph.nodes.debate_node import debate_node
-from monika.infrastructure.database.models import AssetAnalysis
 
 
 @pytest.mark.asyncio

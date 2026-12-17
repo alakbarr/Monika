@@ -4,12 +4,8 @@ SignalArbitrator: Arbitrase Sinyal Terpusat antara Quant Strategies dan LLM Deba
 
 import logging
 import math
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
-import monika.core.primitives.clock as clock
-from monika.core.risk.quant_scorecard import is_ai_discretionary_source
 
 _PANIC_DIP_CHOP_EXEMPT: frozenset[str] = frozenset(
     {"connors_rsi2_equity", "index_ibs_pullback", "equity_intraday_gap_fade"}
@@ -23,7 +19,7 @@ from monika.application.analysis.arbitration.arbitration_conflicts import (
 )
 from monika.application.analysis.arbitration.arbitration_weights import (
     ArbitrationResult,
-    compute_empirical_arbitrator_weights,
+    compute_empirical_arbitrator_weights as compute_empirical_arbitrator_weights,
 )
 
 from monika.application.analysis.arbitration.arbitration_concordant import (
@@ -84,7 +80,6 @@ class SignalArbitrator:
         """
         from monika.application.analysis.strategies.registry import StrategyRegistry
 
-        now = clock.now()
         market_regime = "ranging"
         if isinstance(regime_info, dict):
             market_regime = (regime_info.get("regime", "ranging") or "ranging").lower()

@@ -1,7 +1,6 @@
 import pytest
 import os
 import tempfile
-import shutil
 from monika.interfaces.cli.doctor import CliSystemDoctor
 from monika.interfaces.cli.profile_manager import ProfileManager
 from monika.core.config.settings import load_settings

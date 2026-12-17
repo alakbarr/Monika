@@ -5,7 +5,6 @@
 # ==============================================================================
 
 import asyncio
-import json
 from datetime import datetime, timezone
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -18,7 +17,7 @@ from monika.infrastructure.data_ingestion.scrapers.macro.central_bank_doc_scrape
 from monika.infrastructure.data_ingestion.scrapers.macro.bank_indonesia import (
     BankIndonesiaFetcher,
 )
-from monika.infrastructure.database.models import CentralBankDocument, Base
+from monika.infrastructure.database.models import Base
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 
 

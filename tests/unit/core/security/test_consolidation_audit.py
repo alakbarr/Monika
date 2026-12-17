@@ -4,11 +4,9 @@
 # ==============================================================================
 
 import pytest
-from typing import Any, Dict
 
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner, PromptInjectionThreatDetected
-from monika.infrastructure.llm.prompt_compressor import PromptBundleCompressor, ContextCompressor as BundleCompressor
-from monika.application.graph.team_compiler import TeamCompiler, DeskConfig, DeskRole
+from monika.application.graph.team_compiler import TeamCompiler
 import monika.application.analysis.tools as tools_pkg
 
 

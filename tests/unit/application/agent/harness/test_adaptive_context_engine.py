@@ -8,8 +8,6 @@ Adaptive Pluggable Context Engine, Mechanical Anchor Index,
 and Lossless State Archiving Pruner.
 """
 
-import pytest
-
 from monika.application.agent.harness.context_compressor import FinancialAnchorExtractor
 from monika.application.graph.nodes.state_pruner import prune_after_fundamental, prune_after_debate
 

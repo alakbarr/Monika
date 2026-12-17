@@ -13,7 +13,7 @@ from pathlib import Path
 import threading
 from typing import Iterator, Optional, Sequence, Union
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 

@@ -2,7 +2,6 @@ import logging
 import os
 from typing import Optional
 
-from monika.core.security.credential_vault import vault
 from monika.infrastructure.providers.base_provider import resolve_catalog_api_key, resolve_provider_runtime_config
 from monika.infrastructure.providers.openai_provider import OpenAIProvider, validate_provider_base_url
 

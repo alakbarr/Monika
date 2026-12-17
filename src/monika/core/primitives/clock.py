@@ -4,8 +4,7 @@ Clock Abstraction Module for Deterministic Time and Point-in-Time Simulation.
 
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
-from datetime import UTC, datetime, timedelta, timezone
-from typing import Optional
+from datetime import UTC, datetime, timedelta
 
 _simulated_now: ContextVar[datetime | None] = ContextVar("_simulated_now", default=None)
 _global_simulated_now: datetime | None = None

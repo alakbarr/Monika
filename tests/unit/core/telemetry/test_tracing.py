@@ -2,14 +2,12 @@
 # File: tests/logging_observability/test_tracing.py
 # ==============================================================================
 
-import pytest
 from monika.core.telemetry.tracing import (
     cycle_span,
     node_span,
     llm_span,
     tool_span,
     global_trace_store,
-    get_current_trace_id,
     get_current_cycle_id,
 )
 

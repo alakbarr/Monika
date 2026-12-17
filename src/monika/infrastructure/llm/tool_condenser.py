@@ -13,7 +13,7 @@ Intercepts raw tool outputs before they enter the LLM context window:
 
 import json
 import logging
-from typing import Any, Dict, Optional, Union
+from typing import Any, Optional, Union
 
 from sqlalchemy.ext.asyncio import AsyncSession
 

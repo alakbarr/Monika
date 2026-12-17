@@ -1,7 +1,5 @@
-import pytest
 import tempfile
 import os
-import json
 from monika.application.benchmark.trade_trajectory_logger import TradeTrajectoryLogger
 
 

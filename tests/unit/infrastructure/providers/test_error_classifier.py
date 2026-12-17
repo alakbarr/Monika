@@ -2,7 +2,6 @@
 Unit tests for structured error classification (C4).
 """
 
-import pytest
 from monika.infrastructure.providers.provider_failover_classifier import FailoverReason, classify_error
 
 

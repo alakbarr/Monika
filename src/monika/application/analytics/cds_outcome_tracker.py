@@ -10,7 +10,6 @@ from datetime import datetime, timedelta
 from typing import Any, Optional
 
 import monika.core.primitives.clock as clock
-from monika.core.container import get_container
 from monika.core.primitives.constants import MARKET_OUTCOME_EXIT_REASONS
 from monika.domain.ports.analytics_store_port import AnalyticsQueryStorePort
 

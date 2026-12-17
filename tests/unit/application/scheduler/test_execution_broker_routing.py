@@ -6,7 +6,6 @@
 
 import asyncio
 import os
-import zlib
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 from tests.conftest import create_mock_async_session
@@ -425,7 +424,6 @@ async def test_db14_risk_gate_daily_trade_count_paper_vs_live():
 @pytest.mark.asyncio
 async def test_db15_risk_gate_no_duplicate_pair_group():
     from monika.domain.risk.risk_gate import RiskGate
-    from monika.infrastructure.database.models import Position
 
     settings = {"trading": {"risk": {"max_concurrent_positions": 5}}}
     gate = RiskGate(settings)

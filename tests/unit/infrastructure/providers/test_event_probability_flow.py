@@ -10,9 +10,7 @@ Verifies the end-to-end pipeline:
 7. End-to-end multi-turn pipeline verification
 """
 
-import os
 import re
-import uuid
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
@@ -20,7 +18,6 @@ import pytest
 from monika.interfaces.telegram.chat_agent import ChatAgent, PendingAction
 from monika.application.analysis.subagent_spawner import DynamicSubagentPool
 from monika.application.analysis.tools.tools_definitions import PROPOSE_ACTION, SAVE_MARKET_INTELLIGENCE
-from monika.application.skills.loader import load_skill
 
 
 DEFAULT_BENCHMARK_PROMPT = (

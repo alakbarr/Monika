@@ -10,7 +10,6 @@ using the shared ``responses_protocol`` + ``streaming_request`` infrastructure.
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import time

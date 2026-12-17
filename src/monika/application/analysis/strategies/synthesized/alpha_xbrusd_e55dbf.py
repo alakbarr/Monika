@@ -1,7 +1,6 @@
-from datetime import datetime
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
-from typing import Optional, Dict, Any, List
-import math, numpy as np, pandas as pd, datetime, logging, decimal
+from typing import Optional, Dict, Any
+import numpy as np, pandas as pd, logging
 
 
 class SynthesizedStrategy_alpha_xbrusd_e55dbf(EdgeStrategy):
@@ -137,8 +136,6 @@ class SynthesizedStrategy_alpha_xbrusd_e55dbf(EdgeStrategy):
 
             current_open = float(ltf_df["open"].iloc[-1])
             current_close = float(ltf_df["close"].iloc[-1])
-            current_high = float(ltf_df["high"].iloc[-1])
-            current_low = float(ltf_df["low"].iloc[-1])
             body = current_close - current_open
 
             bullish_displacement = body >= self.displacement_mult * current_atr

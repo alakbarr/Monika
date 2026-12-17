@@ -8,14 +8,8 @@ Aggregated NewsDigestProcessor combining modular domain mixins.
 
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Optional
 
 from monika.domain.ports.runtime_ports import get_client_for_task
-from monika.application.analysis.prefetch.news_digest.base import (
-    _NewsDigestBase,
-    logger,
-)
 from monika.application.analysis.prefetch.news_digest.constants import (
     CLASSIFICATION_FEW_SHOT_EXAMPLES,
 )

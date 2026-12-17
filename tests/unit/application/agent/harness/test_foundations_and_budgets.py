@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import time
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from pydantic import BaseModel
@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from monika.application.agent.chat_compaction import ChatMicroCompactor
 from monika.application.agent.harness.tool_scheduler import OrderedToolScheduler, PlannedToolCall, ToolCallOutcome
 from monika.application.agent.harness.turn_deliverables import TurnDeliverablesTracker
-from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop, resolve_domain_turn_budgets
+from monika.application.agent.harness.unified_agent_loop import resolve_domain_turn_budgets
 from monika.application.analysis.prompt.prompt_section_registry import (
     PromptSectionOrder,
     PromptSectionRegistry,

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 import importlib
@@ -10,7 +9,7 @@ import json
 import sys
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -23,7 +22,6 @@ import monika.application.analysis.event_broadcaster as ev_bcast_mod
 import monika.application.analysis.memory.chronicle_writer as cw_mod
 import monika.application.analysis.memory.layered_memory as lm_mod
 import monika.application.analysis.prompt.prompt_assembler as pa_mod
-import monika.application.analysis.stages.fundamental_debate as fdeb_mod
 import monika.application.analysis.stages.fundamental_fallback as ffb_mod
 import monika.application.analysis.stages.fundamental_stage as fs_mod
 import monika.application.analysis.stages.fundamental_stage_escalation as fesc_mod
@@ -37,7 +35,6 @@ import monika.core.primitives.clock as clock
 import monika.domain.ports.analysis_repository as ana_repo_mod
 import monika.domain.ports.macro_data_port as macro_port_mod
 import monika.domain.ports.memory_store_port as mem_port_mod
-import monika.domain.ports.runtime_ports as rt_ports_mod
 from monika.application.analysis.stages.fundamental_debate import run_macro_debate
 from monika.application.analysis.stages.fundamental_fallback import (
     generate_deterministic_fallback_brief,

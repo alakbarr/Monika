@@ -2,7 +2,6 @@
 
 import asyncio
 import sys
-import pytest
 from monika.core.platform import get_loop_factory, run_async
 
 

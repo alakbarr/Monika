@@ -1,7 +1,6 @@
 """Unit tests for structured error classification pipeline (Phase 3)."""
 
-import pytest
-from monika.core.errors.taxonomy import ErrorCategory, RecoveryAction, ClassifiedError, ErrorClassifier
+from monika.core.errors.taxonomy import ErrorCategory, RecoveryAction, ErrorClassifier
 
 
 class DummyExceptionWithStatus(Exception):

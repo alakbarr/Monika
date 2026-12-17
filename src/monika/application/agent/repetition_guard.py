@@ -18,9 +18,7 @@ from __future__ import annotations
 
 import logging
 import math
-import re
 from collections import Counter
-from typing import Optional
 
 logger = logging.getLogger("TradingAgent.Agent.RepetitionGuard")
 

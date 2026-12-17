@@ -12,28 +12,21 @@ Proves empirical, real-world data fetching from:
 5. Universal Calculators (Decomposition, Redline Differ, Net Liquidity & Stress)
 """
 
-import asyncio
 import os
 import pytest
-from datetime import datetime, timezone
 from dotenv import load_dotenv
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 
 load_dotenv()
 
 from monika.infrastructure.database.models import (
     Base,
-    EconomicReportDecomposition,
-    CentralBankDocument,
-    MacroLiquidityCreditMetric,
 )
 from monika.infrastructure.data_ingestion.sources.market_stress_auction_fetcher import MarketStressAuctionFetcher
 from monika.infrastructure.data_ingestion.sources.fed_liquidity_h41_fetcher import FedLiquidityH41Fetcher
 from monika.infrastructure.data_ingestion.scrapers.macro.generic_gov_stats_fetcher import GenericGovStatsFetcher
 from monika.infrastructure.data_ingestion.scrapers.macro.central_bank_doc_scraper import CentralBankDocScraper
 from monika.application.analysis.calculators.universal_macro_analyzer import UniversalMacroAnalyzer
-from monika.application.analysis.calculators.universal_cb_differ import UniversalCentralBankDiffer
 from monika.application.analysis.calculators.universal_liquidity_analyzer import UniversalLiquidityAnalyzer
 
 

@@ -10,33 +10,21 @@ and logout for Z.AI (GLM), Gemini (Antigravity), Claude, and ChatGPT (Codex).
 
 from __future__ import annotations
 
-import getpass
-import json
 import logging
 import os
-import secrets
-import subprocess
-import sys
+import subprocess as subprocess
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 from typing import TYPE_CHECKING, Any, Optional
 
-from rich.console import Console
 from rich.table import Table
 
 from monika.interfaces.cli.theme import (
-    BEAR_LOSS,
     BRASS,
-    BULL_PROFIT,
     MUTED,
     get_console,
     get_ledger_box,
     stamp_err,
     stamp_info,
-    stamp_ok,
-    stamp_warn,
 )
 
 if TYPE_CHECKING:

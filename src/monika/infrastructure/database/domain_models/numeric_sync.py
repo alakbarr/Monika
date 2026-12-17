@@ -19,7 +19,6 @@ import logging
 import math
 from typing import Any, Optional
 
-import sqlalchemy as sa
 from sqlalchemy import event
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import instance_state

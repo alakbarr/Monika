@@ -2,20 +2,14 @@
 Point-in-Time Backtest Engine with Real Pipeline Parity and Zero Lookahead Bias.
 """
 
-import asyncio
 import logging
-from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal, Optional
 
 import monika.core.primitives.clock as clock
 from monika.application.backtest.outcome_evaluator import OutcomeEvaluator
 from monika.application.backtest.report_generator import ReportGenerator
-from monika.core.config.risk_defaults import (
-    DEFAULT_ALLOW_HEDGING,
-    DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
-)
-from monika.core.risk.quant_scorecard import AI_DISCRETIONARY_SLOT, is_ai_discretionary_source
+from monika.core.risk.quant_scorecard import is_ai_discretionary_source
 from monika.core.risk.trailing_math import AI_R_RATCHET_MODE
 from monika.domain.ports.backtest_port import (
     BacktestRunRecord as BacktestRun,

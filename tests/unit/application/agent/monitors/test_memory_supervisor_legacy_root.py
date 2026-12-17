@@ -6,12 +6,7 @@
 import asyncio
 import pytest
 from monika.application.agent.monitors.memory_supervisor import (
-    DEFAULT_COOLDOWN_SECONDS,
-    DEFAULT_HARD_LIMIT_MB,
-    DEFAULT_WARN_MB,
-    DEFAULT_COMPACT_MB,
     MemorySupervisor,
-    run_memory_supervisor,
 )
 from monika.core.primitives.compaction import CompactionTarget, get_compaction_registry
 from monika.application.agent.readonly_replay_cache import ReadOnlyReplayCache

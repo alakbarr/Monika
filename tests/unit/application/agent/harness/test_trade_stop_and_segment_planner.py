@@ -1,4 +1,3 @@
-import pytest
 from monika.application.agent.harness.verification_evidence_ledger import VerificationEvidenceLedger
 from monika.application.agent.harness.trade_stop_gates import TradeStopGate
 from monika.application.agent.harness.symbol_segment_planner import SymbolSegmentPlanner

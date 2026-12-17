@@ -9,9 +9,8 @@ Main ChatAgent coordinator combining modular domain mixins.
 from __future__ import annotations
 
 import asyncio
-import json
 import re
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, AsyncContextManager, Optional, Union
 
 from monika.core.primitives.async_tasks import cancel_and_await_task
@@ -19,15 +18,8 @@ from monika.core.primitives.async_tasks import cancel_and_await_task
 from monika.application.agent.chat_tool_router import ChatToolRouter
 from monika.application.analysis.tools.tools_definitions import (
     OPERATOR_INTERACTIVE_TOOLS,
-    PROPOSE_ACTION,
-    SAVE_MARKET_INTELLIGENCE,
 )
-from monika.application.agent.chat.base import _ChatAgentBase, _get_chat_runtime, _get_chat_store, logger
-from monika.application.agent.chat.constants import (
-    TELEGRAM_MAX_CHARS,
-    _sanitize_chat_format,
-    _sanitize_telegram_format,
-)
+from monika.application.agent.chat.base import _get_chat_runtime, _get_chat_store, logger
 from monika.application.agent.chat.pending_actions import PendingAction
 from monika.application.agent.chat.action_state import ActionStateComponent
 from monika.application.agent.chat.action_execution import ActionExecutionComponent
@@ -576,9 +568,6 @@ class ChatAgent(
         finally:
             self._turn_intent_signals = None
 
-        is_cli = getattr(self, "interface", "telegram") in ("cli", "interactive") or (
-            isinstance(self.user_id, str) and (self.user_id.startswith("cli") or self.user_id == "api_client")
-        )
         if domain_profile in ("coding", "devops", "cua"):
             resolved_task_role = domain_task_role
             client = self.get_domain_client(resolved_task_role)

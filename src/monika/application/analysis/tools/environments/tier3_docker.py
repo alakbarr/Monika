@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Dict, Optional
+from typing import Dict, Optional
 
 from monika.application.analysis.tools.environments.base_environment import (
     BaseExecutionEnvironment,

@@ -8,7 +8,7 @@ import logging
 import os
 import shutil
 from dataclasses import dataclass
-from typing import Dict, List, Optional
+from typing import List, Optional
 
 logger = logging.getLogger("TradingAgent.CLI.Profile")
 
@@ -52,7 +52,6 @@ class ProfileManager:
     @staticmethod
     def _validate_profile_name(name: str, *, allow_default: bool = False) -> str:
         import re
-        from pathlib import Path
 
         clean_name = name.strip().lower()
         if clean_name == "default":

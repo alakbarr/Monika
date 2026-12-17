@@ -1,6 +1,4 @@
-import pytest
-import time
-from monika.infrastructure.llm.cache_miss_detector import CacheMissDetector, CacheMissReport
+from monika.infrastructure.llm.cache_miss_detector import CacheMissDetector
 
 
 def test_first_call_not_miss():

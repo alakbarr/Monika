@@ -14,7 +14,7 @@ import hashlib
 import json
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 import monika.core.primitives.clock as clock
 
@@ -56,14 +56,14 @@ from monika.application.analysis.prefetch.macro_precompute_cache import (
     _as_utc,
     _extract_latest_cot_date_str,
     _is_cot_cache_stale,
-    _is_not_future_timestamp,
+    _is_not_future_timestamp as _is_not_future_timestamp,
     _is_surprise_cache_stale,
-    _is_timestamp_older_than,
+    _is_timestamp_older_than as _is_timestamp_older_than,
     _parse_preprocessed_json,
     _read_preprocessed_raw,
     _resolve_cot_fingerprint,
     _resolve_surprise_fingerprint,
-    get_fresh_precomputed_macro,
+    get_fresh_precomputed_macro as get_fresh_precomputed_macro,
 )
 
 

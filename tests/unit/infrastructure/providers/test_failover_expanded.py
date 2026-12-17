@@ -1,4 +1,3 @@
-import pytest
 from monika.infrastructure.providers.provider_failover_classifier import classify_error, FailoverReason
 
 

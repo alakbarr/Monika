@@ -7,7 +7,6 @@ decided exclusively by the strategy evidence store.
 
 from pathlib import Path
 
-import pytest
 
 from monika.application.analysis.strategies.base_strategy import (
     PROMOTED_EMPIRICAL_STRATEGIES as BASE_PROMOTED,

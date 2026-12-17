@@ -147,7 +147,6 @@ async def handle_execute_code(
 
 
 from pathlib import Path
-import os
 
 _DEFAULT_SCRIPTS_DIR = Path("data/user_scripts")
 _SCRIPTS_DIR = _DEFAULT_SCRIPTS_DIR

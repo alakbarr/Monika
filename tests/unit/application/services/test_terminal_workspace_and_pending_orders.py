@@ -16,7 +16,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from monika.application.agent.monitors import paper_trade_monitor
 from monika.core.primitives import clock
 from monika.application.execution.service.multi_account_adapter import MultiAccountBrokerAdapter
-from monika.application.services import terminal_workspace_service as tws_mod
 from monika.application.services import trading_service_pending as tsp_mod
 from monika.application.services.terminal_workspace_service import TerminalWorkspaceService
 from monika.application.services.trading_service import TradingService
@@ -33,7 +32,6 @@ from monika.application.services.trading_service_preview import (
 )
 from monika.application.services.workspace_chart.presets import normalize_chart_workspace_config
 from monika.core.container import get_container
-from monika.domain.entities.order_status import OrderStatus
 from monika.domain.risk.risk_gate import RiskGate
 from monika.infrastructure.brokers import _ibkr_execution_helpers as ibkr_helpers
 from monika.infrastructure.brokers.broker_adapter import BrokerAdapter
@@ -43,13 +41,11 @@ from monika.infrastructure.brokers.mt5.execution import MT5ExecutionComponent
 from monika.infrastructure.brokers.mt5_live_adapter import MT5LiveAdapter
 from monika.infrastructure.brokers.simulated_broker_adapter import SimulatedBrokerAdapter
 from monika.infrastructure.database.models import (
-    ActivityLog,
     AssetAnalysis,
     ChartDrawing,
     DXYData,
     DecisionReflection,
     NewsItem,
-    Order,
     PaperTradeRecord,
     Position,
     PriceOHLCV,

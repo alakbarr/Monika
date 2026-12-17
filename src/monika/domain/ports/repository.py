@@ -13,7 +13,7 @@ strictly isolated from concrete database frameworks, ORMs, and sessions
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Protocol, Sequence, runtime_checkable
+from typing import Any, Dict, Optional, Protocol, Sequence, runtime_checkable
 
 from monika.domain.entities.order import OrderEntity
 from monika.domain.entities.position import PositionEntity

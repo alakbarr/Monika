@@ -18,7 +18,7 @@ from decimal import Decimal
 import json
 import logging
 import time
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from monika.application.agent.harness._task_completion_verifier import enrich_step_error_with_thinking_guidance
 from monika.application.agent.harness.context_budget_manager import ContextBudgetManager
@@ -44,7 +44,7 @@ from monika.application.agent.harness.turn_liveness import (
 from monika.application.agent.harness.turn_response_guards import TurnResponseGuards
 from monika.application.plugins.engine.hooks import PluginHook
 from monika.application.plugins.project_hooks_loader import emit_lifecycle_hook_safe
-from monika.application.analysis.tools.session_scope import bind_tool_session_id, reset_tool_session_id
+from monika.application.analysis.tools.session_scope import bind_tool_session_id
 from monika.application.plugins.engine.hooks import PluginHook, get_plugin_manager
 
 logger = logging.getLogger("Monika.Application.Agent.TurnRunner")

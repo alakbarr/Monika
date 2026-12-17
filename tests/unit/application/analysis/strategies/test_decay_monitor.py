@@ -88,7 +88,6 @@ def test_decay_monitor_recovery():
 
 @pytest.mark.asyncio
 async def test_decay_monitor_suppresses_registry_evaluation():
-    from unittest.mock import AsyncMock
     from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
     from monika.application.analysis.strategies.registry import StrategyRegistry
 

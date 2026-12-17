@@ -12,7 +12,6 @@ import pytest
 
 from monika.application.agent.harness.unified_agent_loop import AgentExecutionResult
 from monika.application.agent.missions import (
-    AutonomousMissionService,
     LlmMissionWaveExecutor,
     MissionCapabilityPack,
     MissionRunner,

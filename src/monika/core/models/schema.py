@@ -20,7 +20,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from monika.core.security.env_sanitizer import DANGEROUS_INJECTION_KEYS
 from monika.core.security._url_ip_rules import (
-    BLOCKED_HOSTNAMES,
     SAFE_SCHEMES,
     canonicalize_ip_or_host,
     is_ip_private_or_reserved,

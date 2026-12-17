@@ -7,13 +7,11 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from decimal import ROUND_HALF_UP, Decimal
 import logging
 from typing import Any, Callable, Dict, List, Optional
 
 from monika.core.container import (
     resolve_port,
-    resolve_shared_risk_gate,
 )
 from monika.core.serialization import fast_json, safe_json_loads
 from monika.domain.ports.service_dashboard_store_port import ServiceDashboardTradingStorePort

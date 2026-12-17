@@ -1,6 +1,5 @@
 import time
-import pytest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
 from monika.infrastructure.data_ingestion.sources.circuit_breaker import (
     DataFeedCircuitBreaker,

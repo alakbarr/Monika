@@ -9,7 +9,7 @@ from sqlalchemy import select, func
 
 import monika.infrastructure.database.db as db_mod
 from monika.infrastructure.database.db import get_session, get_write_session, init_db, close_db
-from monika.infrastructure.database.models import Base, Trade, ActivityLog
+from monika.infrastructure.database.models import Trade, ActivityLog
 from monika.core.telemetry.activity_logger import ActivityLogger
 
 

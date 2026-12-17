@@ -3,7 +3,6 @@ Tests for CrossTimeframeConfirmationGate (HTF Alignment Sentinel - PR-11).
 Verifies directional alignment across H4, H1, and M15 entry decisions.
 """
 
-import pytest
 from monika.application.analysis.validators.cross_timeframe_gate import CrossTimeframeConfirmationGate
 
 

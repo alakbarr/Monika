@@ -4,8 +4,7 @@
 # ==============================================================================
 
 import os
-from unittest.mock import MagicMock, patch
-import pytest
+from unittest.mock import patch
 
 from monika.infrastructure.database.db import get_database_url
 import monika.infrastructure.database.db as db_mod

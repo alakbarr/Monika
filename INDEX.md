@@ -9084,7 +9084,7 @@
 - **Top-Level Functions**:
   - `get_playbook_async_lock() -> asyncio.Lock`: Returns or creates the process-wide asyncio lock for playbook mutations.
 
-#### `playbook_lifecycle.py`
+#### `playbook_lifecycle.py` - *File: analysis/memory/playbook_lifecycle.py*
 - **Path**: [`src/monika/application/analysis/memory/playbook_lifecycle.py`](src/monika/application/analysis/memory/playbook_lifecycle.py)
 - **Classes**:
   - `class TradeRecord`
@@ -18192,6 +18192,15 @@
   - `async get_paper_trade_by_analysis_id(repo: Any, analysis_id: int) -> Optional[Dict[str, Any]]`
   - `async log_prescreen_decision(repo: Any, symbol: str, decision: str, ...) -> None`
 
+#### `_common.py` - *Shared transaction, UTC normalization, and coercion helpers for repositories.*
+- **Path**: [`src/monika/infrastructure/database/repositories/_common.py`](src/monika/infrastructure/database/repositories/_common.py)
+- **Top-Level Functions**:
+  - `async open_repository_tx() -> AsyncIterator[Any]`: Open or reuse a repository async DB session using `tx` -> `tx_opener` -> `default_opener`.
+  - `async open_owned_repository_tx() -> AsyncIterator[tuple[Any, bool]]`: Yield `(session, owned_tx)` so callers know whether to flush or commit locally.
+  - `parse_iso_datetime(val: Any) -> Optional[datetime]`: Parse aware/naive datetime or ISO-8601 string into UTC-aware datetime, or None on invalid input.
+  - `utc_iso(dt: Optional[datetime]) -> Optional[str]`: Normalize an optional datetime to UTC ISO-8601 string.
+  - `to_float(val: object) -> float`: Coerce scalar/Decimal numeric object cleanly into float.
+
 #### `_dashboard_brief_queries.py` - *Extracted FundamentalBrief query and serialization helpers for ServiceDashboardQueryRepository.*
 - **Path**: [`src/monika/infrastructure/database/repositories/_dashboard_brief_queries.py`](src/monika/infrastructure/database/repositories/_dashboard_brief_queries.py)
 - **Top-Level Functions**:
@@ -21693,6 +21702,19 @@
 
 #### `__init__.py` - *Subcommands Registry for Monika Modular CLI.*
 - **Path**: [`src/monika/interfaces/cli/subcommands/__init__.py`](src/monika/interfaces/cli/subcommands/__init__.py)
+
+#### `_parsers.py` - *Canonical zero-heavy-import argparse subparser builders for modular CLI subcommands.*
+- **Path**: [`src/monika/interfaces/cli/subcommands/_parsers.py`](src/monika/interfaces/cli/subcommands/_parsers.py)
+- **Top-Level Functions**:
+  - `build_daemon_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser`
+  - `build_trading_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser`
+  - `build_simulation_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser`
+  - `build_mcp_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser`
+  - `build_runcard_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser`
+  - `build_upgrade_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser`
+  - `build_desks_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser`
+  - `build_strategy_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser`
+  - `build_missions_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser`
 
 #### `base.py` - *Base Protocol for Modular CLI Subcommands in Monika.*
 - **Path**: [`src/monika/interfaces/cli/subcommands/base.py`](src/monika/interfaces/cli/subcommands/base.py)

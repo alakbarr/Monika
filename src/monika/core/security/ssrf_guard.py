@@ -24,7 +24,7 @@ from contextvars import ContextVar
 import ipaddress
 import logging
 import socket
-from typing import Any, Optional, Set
+from typing import Any
 from urllib.parse import urlparse
 
 from aiohttp.abc import AbstractResolver, ResolveResult
@@ -33,7 +33,6 @@ from monika.core.primitives.bounded_lru_cache import BoundedLRUCache
 from monika.core.security._url_ip_rules import (
     ALLOWED_DEFAULT_PORTS,
     BLOCKED_HOSTNAMES,
-    BLOCKED_NETWORKS,
     SAFE_SCHEMES,
     canonicalize_ip_or_host,
     is_ip_private_or_reserved,

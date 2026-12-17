@@ -1,5 +1,4 @@
-import pytest
-from monika.domain.market.currency_utils import get_symbol_currencies, SYMBOL_CURRENCIES
+from monika.domain.market.currency_utils import get_symbol_currencies
 
 
 def test_get_symbol_currencies_known_symbols():

@@ -16,7 +16,6 @@ from enum import Enum
 import logging
 import os
 import sys
-from typing import Optional
 
 
 class ColorDepth(str, Enum):

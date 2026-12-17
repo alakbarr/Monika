@@ -15,12 +15,9 @@ Features:
 """
 
 import asyncio
-import json
 import logging
 import os
-import sys
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, TypeGuard
+from typing import Any, Optional, TypeGuard
 
 import aiohttp
 from rich.console import Console

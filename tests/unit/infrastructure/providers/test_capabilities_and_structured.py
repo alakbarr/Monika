@@ -1,8 +1,6 @@
 """Unit tests for model capabilities and structured output fallback (Phase 6)."""
 
-import pytest
 from pydantic import BaseModel, Field
-from unittest.mock import AsyncMock, MagicMock
 
 from monika.infrastructure.providers.capabilities import (
     ModelCapabilities,

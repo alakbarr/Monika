@@ -3,10 +3,9 @@
 # Description: Regression & Unit Tests for Phase 1 Critical Security & UI/UX Bugfixes
 # ==============================================================================
 
-import inspect
 from typing import Any
 import pytest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 from fastapi import HTTPException, Request
 
 from monika.interfaces.telegram.voice_safety_gate import VoiceSafetyGate

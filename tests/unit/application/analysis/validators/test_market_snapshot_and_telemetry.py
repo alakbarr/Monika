@@ -3,14 +3,12 @@
 # Description: Tests for MarketSnapshotService, VerifiedMarketSnapshot & BatchedTelemetrySink.
 # ==============================================================================
 
-import asyncio
 from datetime import datetime, timezone
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.application.analysis.validators.market_snapshot import VerifiedMarketSnapshot
 from monika.application.services.market_snapshot_service import (
-    AssetMarketSnapshot,
     MarketSnapshotService,
 )
 from monika.infrastructure.database.telemetry_sinks import (

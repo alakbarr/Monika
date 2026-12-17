@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -12,7 +11,7 @@ import pytest
 import monika.core.primitives.clock as clock
 from monika.application.analysis.arbitration.signal_arbitrator import SignalArbitrator
 from monika.application.analysis.strategies.asia_brk_metals import AsiaBrkMetalsStrategy
-from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal, StrategyTier
+from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal
 from monika.application.analysis.strategies.connors_rsi2_equity import ConnorsRsi2EquityStrategy
 from monika.application.analysis.strategies.evidence_store import StrategyEvidenceStore
 from monika.application.analysis.strategies.metals_donchian_trend import MetalsDonchianTrendStrategy
@@ -23,7 +22,7 @@ from monika.application.graph.nodes.risk.quant_arbitration import run_quant_arbi
 from monika.application.scheduler.edge_strategy_runner import EdgeStrategyRunner
 from monika.application.scheduler.graph_cycle_scheduler import GraphCycleScheduler
 from monika.application.scheduler.market_data_scheduler import MarketDataScheduler
-from monika.infrastructure.database.models import PaperTradeRecord, Position, PriceOHLCV, SystemConfig
+from monika.infrastructure.database.models import Position, PriceOHLCV, SystemConfig
 from tests.conftest import create_mock_async_session
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -12,7 +12,6 @@ from monika.application.agent.chat._coordinator_response_verifier import (
     _reply_makes_unfounded_market_driver_claim,
     _reply_makes_unfounded_price_claim,
     try_intercept_trading_command,
-    verify_and_finalize_chat_response,
 )
 from monika.application.agent.harness._grounding_provenance import (
     audit_grounding_and_coverage,
@@ -23,11 +22,9 @@ from monika.application.agent.harness._grounding_provenance import (
 )
 from monika.application.agent.harness.anti_slop_gate import AntiSlopQualityGate
 from monika.application.agent.harness.general_tool_pruner import GeneralToolPruner
-from monika.application.agent.harness.turn_stop_auditor import TurnStopAuditor
 from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
 from monika.application.analysis.tools.handlers.market_data_handlers.technicals import (
     _compact_indicator_snapshot,
-    handle_get_technical_indicators,
 )
 from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
 from monika.infrastructure.providers.gemini.request_builder import messages_to_gemini_contents

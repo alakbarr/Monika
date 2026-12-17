@@ -4,7 +4,6 @@ Unit tests for EnvFileManager.
 
 import os
 import tempfile
-import pytest
 from monika.core.config.env_file_manager import EnvFileManager
 
 

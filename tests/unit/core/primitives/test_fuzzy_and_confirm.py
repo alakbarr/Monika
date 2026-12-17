@@ -4,9 +4,8 @@ Test suite for TurnMarkerManager, FuzzyCommandRouter, and TradeConfirmManager.
 
 import time
 import pytest
-from pathlib import Path
 from monika.core.primitives.turn_marker import TurnMarker, TurnMarkerManager
-from monika.interfaces.telegram.fuzzy_router import FuzzyCommandRouter, TRADING_COMMAND_REGISTRY
+from monika.interfaces.telegram.fuzzy_router import FuzzyCommandRouter
 from monika.domain.risk.approval_hub import ApprovalHub
 
 

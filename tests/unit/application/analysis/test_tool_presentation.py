@@ -3,7 +3,6 @@
 # ==============================================================================
 
 import json
-import pytest
 
 from monika.application.analysis.tools.tool_presentation import (
     DiffCard,

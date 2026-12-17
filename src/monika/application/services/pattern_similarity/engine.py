@@ -20,7 +20,6 @@ import numpy as np
 
 from monika.domain.indicators.pattern_similarity.models import (
     MultiTimeframeScreeningResult,
-    PatternMatch,
     PatternOutcome,
     SingleTimeframeResult,
 )

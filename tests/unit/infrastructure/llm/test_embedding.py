@@ -1,5 +1,5 @@
 import pytest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 from monika.infrastructure.llm.embedding import generate_gemini_embedding
 
 

@@ -7,7 +7,7 @@ confluence calculations against golden test fixtures without incurring API token
 import json
 import pytest
 from pathlib import Path
-from monika.application.analysis.schemas import SubmitAssetAnalysisSchema, TradeDirection
+from monika.application.analysis.schemas import SubmitAssetAnalysisSchema
 
 FIXTURES_PATH = (
     next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())

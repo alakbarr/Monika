@@ -20,9 +20,11 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 from monika.core.analytics.pricing import cost_usd
 from monika.core.config.role_wall_clock import (
-    DOMAIN_BUDGET_FALLBACKS as _DOMAIN_BUDGET_FALLBACKS,
+    DOMAIN_BUDGET_FALLBACKS,
     resolve_role_wall_clock_budget,
 )
+
+_DOMAIN_BUDGET_FALLBACKS = DOMAIN_BUDGET_FALLBACKS
 
 logger = logging.getLogger("TradingAgent.Agent.Harness.TurnBudget")
 

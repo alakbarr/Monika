@@ -2,14 +2,12 @@
 # File: tests/evals/test_phase10_evals_and_observability.py
 # ==============================================================================
 
-import asyncio
 import time
 import pytest
-from pathlib import Path
 
-from monika.application.evals.hostile_market_probe import HostileMarketProbe, HostileTickScenario
-from monika.infrastructure.sandboxes.pty_bridge import PtyBridgeManager, PtySession
-from monika.interfaces.cli.width_budget import compute_progressive_width_budget, ColumnSpec
+from monika.application.evals.hostile_market_probe import HostileMarketProbe
+from monika.infrastructure.sandboxes.pty_bridge import PtyBridgeManager
+from monika.interfaces.cli.width_budget import compute_progressive_width_budget
 
 
 def test_hostile_market_probe_generation_and_resilience():

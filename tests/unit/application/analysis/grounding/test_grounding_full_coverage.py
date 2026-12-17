@@ -4,14 +4,12 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from typing import Any, Optional
 
 import pandas as pd
 import pytest
 
 from monika.application.analysis.grounding import MarketGroundingEngine, ProvenanceLedger
 from monika.application.analysis.grounding.provenance_tagger import AutomatedFigureRedactionGate
-from monika.domain.ports import analysis_repository as analysis_repo_port
 
 
 class _FakeBarRepo:

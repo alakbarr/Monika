@@ -1,8 +1,8 @@
 from tests.conftest import create_mock_async_session
 import pytest
 import logging
-from unittest.mock import AsyncMock, patch, MagicMock
-from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
+from unittest.mock import patch, MagicMock
+from monika.application.analysis.strategies.base_strategy import EdgeStrategy
 from monika.application.analysis.strategies.registry import StrategyRegistry
 
 

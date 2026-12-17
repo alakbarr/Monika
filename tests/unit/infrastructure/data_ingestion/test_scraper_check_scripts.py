@@ -23,7 +23,7 @@ from scripts.check_scrapers.check_news import (
 )
 from scripts.check_scrapers.check_cme import check_cme_fedwatch, print_fed_meetings
 from scripts.check_scrapers.check_sentiment import check_fxssi, check_myfxbook, check_binance, print_ratios_table
-from scripts.check_scrapers.check_twitter import check_twitter, print_tweets_table, check_twitter_sessions
+from scripts.check_scrapers.check_twitter import check_twitter, print_tweets_table
 
 
 class TestCheckCalendar:

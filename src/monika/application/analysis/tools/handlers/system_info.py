@@ -9,7 +9,6 @@ Direct execution without circular trampolines.
 
 import asyncio
 import logging
-import math
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
@@ -171,7 +170,6 @@ async def handle_get_calibration_status(
     args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     effective_session = session or getattr(executor, "session", None)
-    settings = getattr(executor, "settings", {}) or {}
     if not effective_session:
         return {"status": "no_session"}
 
@@ -574,9 +572,7 @@ async def handle_capture_terminal_screenshot(
     args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Captures a screenshot of the active desktop/terminal screen and delivers it to the user chat."""
-    import os
     import time
-    from pathlib import Path
 
     from PIL import Image, ImageDraw
     from monika.core.paths import get_data_dir

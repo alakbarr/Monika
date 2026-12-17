@@ -3,7 +3,7 @@ import json
 from unittest.mock import AsyncMock, patch, MagicMock
 from tests.conftest import create_mock_async_session
 from monika.infrastructure.providers.openrouter import OpenRouterProvider
-from monika.infrastructure.providers.llm_factory import LLMFactory, create_client, get_client_for_task
+from monika.infrastructure.providers.llm_factory import LLMFactory, get_client_for_task
 
 
 @pytest.fixture(autouse=True)
@@ -365,7 +365,6 @@ def test_openrouter_per_model_cooldown_isolation():
     Jika ox-alpha mengalami rate limit / upstream congestion pada suatu key,
     key tersebut HARUS TETAP DAPAT DIGUNAKAN untuk model lain (misal GLM 5.2 free).
     """
-    import time
 
     env = {
         "OPENROUTER_PAID_API_KEY": "sk-or-paid-1",

@@ -11,20 +11,14 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator, model_validator
-import math
 import re
 import json
-import copy
 
 from monika.application.analysis.schemas.common import (
-    ConfidenceLevel,
     MacroRegime,
-    SentimentBand,
-    TradeDirection,
     coerce_float,
     coerce_int,
     coerce_str,
-    coerce_string_list,
 )
 from monika.application.analysis.schemas.sub_models import (
     AssetMacroContext,

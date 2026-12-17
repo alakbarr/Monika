@@ -4,9 +4,9 @@ from tests.conftest import create_mock_async_session
 Unit Tests for PointInTimeBacktestEngine Full Mode Step Execution.
 """
 import pytest
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch, MagicMock
-from monika.infrastructure.database.models import PriceOHLCV, BacktestRun, BacktestTrade
+from monika.infrastructure.database.models import PriceOHLCV
 from monika.application.backtest.point_in_time_engine import PointInTimeBacktestEngine
 from monika.domain.risk.position_sizing import SizingResult
 

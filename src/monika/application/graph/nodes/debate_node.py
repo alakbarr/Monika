@@ -2,46 +2,27 @@
 # File: graph/nodes/debate_node.py
 # ==============================================================================
 
-import asyncio
-import json
 import logging
-import sys
 from typing import Any, AsyncContextManager, Dict, Optional, cast
 
 from langchain_core.runnables.config import RunnableConfig
 
-import monika.core.primitives.clock as clock
-from monika.application.analysis.debate.adjustment_validator import validate_and_apply_judge_adjustments
-from monika.application.analysis.debate.bear_analyst import generate_bear_dissent
+from monika.application.analysis.debate.bear_analyst import generate_bear_dissent as generate_bear_dissent
 
 # Re-export debate components for backward compatibility and test mock targeting
-from monika.application.analysis.debate.bull_analyst import generate_bull_advocacy, generate_bull_rebuttal
-from monika.application.analysis.debate.deterministic_risk import (
-    analyze_risk_aggressive,
-    analyze_risk_conservative,
-    analyze_risk_neutral,
-    make_portfolio_decision_deterministic,
-)
-from monika.application.analysis.debate.fact_sheet import build_fact_sheet
-from monika.application.analysis.debate.investment_judge import evaluate_debate
-from monika.application.analysis.memory.decision_log import DecisionLogger
+from monika.application.analysis.debate.bull_analyst import generate_bull_advocacy as generate_bull_advocacy
+from monika.application.analysis.debate.fact_sheet import build_fact_sheet as build_fact_sheet
+from monika.application.analysis.debate.investment_judge import evaluate_debate as evaluate_debate
 from monika.application.graph.nodes.debate.bear_dissent_node import bear_dissent_node
 from monika.application.graph.nodes.debate.bull_advocate_node import bull_advocate_node
 from monika.application.graph.nodes.debate.debate_judge_node import debate_judge_node
 
 # Import decomposed sub-agent nodes & helpers
 from monika.application.graph.nodes.debate.helpers import (
-    _apply_deterministic_risk_clamp,
-    _get_correlated_exposure_summary,
-    _get_recent_sl_streak,
-    _is_grounded,
-    compute_actual_risk_state,
-    inject_coherence_and_intel,
     sync_facade_patches,
 )
 from monika.application.graph.nodes.debate.rebuttal_node import rebuttal_node
 from monika.application.graph.nodes.debate.risk_evaluator_node import risk_evaluator_node
-from monika.application.graph.nodes.debate.subgraph import build_debate_subgraph
 from monika.application.graph.state import TradingState
 from monika.domain.ports.graph_runtime_port import GraphRuntimePort
 from monika.domain.ports.graph_store_port import GraphStorePort

@@ -120,6 +120,7 @@ __all__ = [
     "MonikaArgumentParser",
     "parse_args",
     "handle_auth_command",
+    "_cmd_eval",
     "_cmd_status",
     "_cmd_pause",
     "_cmd_resume",

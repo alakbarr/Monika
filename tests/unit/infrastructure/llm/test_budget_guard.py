@@ -1,5 +1,4 @@
-import pytest
-from monika.infrastructure.llm.cycle_budget_guard import CycleBudgetGuard, get_cycle_budget_guard
+from monika.infrastructure.llm.cycle_budget_guard import CycleBudgetGuard
 
 
 def test_cycle_budget_guard_defaults():

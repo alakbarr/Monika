@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator
 import asyncio
 import json
-import sys
 import time
 from typing import Any, ClassVar, Optional
 

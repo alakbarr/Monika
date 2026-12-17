@@ -2,15 +2,11 @@ from tests.conftest import create_mock_async_session
 import pytest
 import pandas as pd
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, MagicMock
 from monika.infrastructure.database.models import (
     PriceOHLCV,
     FVGZone,
     OrderBlock,
-    SwingPoint,
-    SRZone,
-    LiquidityZone,
-    StructureBreak,
 )
 from monika.application.services.market_structure_service import MarketStructureService as MarketStructureAnalyzer
 

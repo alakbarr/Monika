@@ -13,10 +13,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import math
-import time
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Optional
 
 from monika.core.container import resolve_port
 from monika.application.execution.effect_gate import AbortRequested
@@ -113,12 +111,7 @@ class AnalysisSubmissionComponent(_ExecutionServiceBase):
         from monika.application.execution.service.executors._analysis_order_builder import make_unexecuted_result
         from monika.application.execution.service.order_executor import (
             _EXECUTION_LOCK,
-            AgentNotifier,
-            ExecutionResult,
-            _prune_executed_analysis_ids,
             is_analysis_executed,
-            mark_analysis_executed,
-            safe_commit,
             transactional_advisory_lock,
         )
 
@@ -130,14 +123,10 @@ class AnalysisSubmissionComponent(_ExecutionServiceBase):
         decision = ctx.decision
         sizing = ctx.sizing
         verdict = ctx.verdict
-        is_edge_signal = ctx.is_edge_signal
-        current_price = ctx.current_price
         order_type = ctx.order_type
         entry_price = ctx.entry_price
         sl_price = ctx.sl_price
         tp_price = ctx.tp_price
-        account_equity = ctx.account_equity
-        is_post_release = ctx.is_post_release
         from monika.core.config.trading_mode import resolve_trading_mode
 
         is_paper_mode = resolve_trading_mode(self.settings, dry_run=bool(getattr(self, "dry_run", False))).is_paper

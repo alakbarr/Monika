@@ -14,7 +14,6 @@ from monika.application.analysis.schemas import (
     ConfidenceLevel,
     EntryCondition,
     FundamentalBriefSchema,
-    KeyDataPointsUsed,
     MacroRegime,
     PricedInAssessment,
     PricedInOverrideJustification,

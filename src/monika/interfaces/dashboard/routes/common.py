@@ -3,15 +3,11 @@
 # Description: Shared State, Models, and Dependencies for Dashboard Routes
 # ==============================================================================
 
-import asyncio
 from collections.abc import Iterator, MutableMapping
-import json
 import logging
 import os
 import sys
 import time
-from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import Depends
@@ -22,13 +18,12 @@ from monika.core.container import ServiceContainer, get_container as get_global_
 
 from monika.core.serialization import safe_json_loads
 from monika.core.streaming.live_event_hub import (
-    StreamSequenceManager,
-    _active_websockets,
-    _client_queues,
+    StreamSequenceManager as StreamSequenceManager,
+    _active_websockets as _active_websockets,
+    _client_queues as _client_queues,
     broadcast_live_event,
-    get_buffered_events_since,
-    get_current_stream_seq,
-    record_stream_event,
+    get_buffered_events_since as get_buffered_events_since,
+    get_current_stream_seq as get_current_stream_seq,
 )
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Routes")

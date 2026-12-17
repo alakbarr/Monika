@@ -4,7 +4,7 @@ import pytest
 from datetime import datetime, timezone, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from monika.infrastructure.database.models import NewsDigest, NewsDigestSlice
+from monika.infrastructure.database.models import NewsDigest
 from monika.application.analysis.tools.handlers.news_tools import (
     handle_get_news_digest,
     handle_get_digest_slices,
@@ -151,10 +151,6 @@ async def test_get_precomputed_cot_signals_and_surprise_summary():
     from monika.application.analysis.tools.handlers.macro_tools import (
         handle_get_precomputed_cot_signals,
         handle_get_surprise_summary,
-    )
-    from monika.application.analysis.tools.handlers.macro_data import (
-        GetPrecomputedCotSignalsHandler,
-        GetSurpriseSummaryHandler,
     )
     from monika.application.analysis.tools.registry import default_tool_registry
 

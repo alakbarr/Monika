@@ -18,13 +18,13 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 import logging
 from typing import Any, Dict, Optional, Tuple
 
 from monika.core.primitives import clock
 from monika.infrastructure.data_ingestion.sources._yahoo_chart import (
-    _finite_pos_float,
+    _finite_pos_float as _finite_pos_float,
     extract_yahoo_price_and_prev_close,
     fetch_yahoo_chart_result,
     fetch_yahoo_chart_result_sync,

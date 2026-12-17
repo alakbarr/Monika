@@ -3,8 +3,7 @@
 # Description: Unit Tests for ThemePack Palettes and CSS
 # ==============================================================================
 
-import pytest
-from monika.interfaces.cli.theme import THEMES, get_theme, ThemePack, build_tui_css, build_chat_css
+from monika.interfaces.cli.theme import THEMES, get_theme, ThemePack, build_tui_css
 
 
 def test_theme_presets_exist():

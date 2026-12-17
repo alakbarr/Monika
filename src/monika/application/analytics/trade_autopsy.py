@@ -5,7 +5,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Optional
 
 from monika.core.analytics.trade_metrics import is_trade_win
-from monika.core.container import get_container
 from monika.core.primitives.clock import clock, ensure_utc
 from monika.domain.ports.analytics_store_port import AnalyticsQueryStorePort
 

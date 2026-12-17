@@ -13,8 +13,6 @@ Tests verify:
 """
 
 import sys
-import os
-import types
 from unittest.mock import MagicMock, patch
 import pytest
 
@@ -24,7 +22,6 @@ from monika.infrastructure.brokers.mt5_compat import (
     is_mt5linux_available,
     MT5BridgeProxy,
     MT5FallbackModule,
-    get_mt5_module,
     ensure_mt5_module,
 )
 

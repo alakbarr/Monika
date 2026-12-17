@@ -141,6 +141,11 @@ exclude = [
     "apps/monika-native/src-tauri/target",
     "apps/monika-native/src-tauri/gen",
     "apps/monika-native/src-tauri/runtime",
+    ".agents",
+    "archive",
+    "moa-traces",
+    "results",
+    "scratch",
 ]
 
 [tool.ruff.lint]
@@ -180,7 +185,22 @@ select = [
     "B034",
     "B035",
     "B039",
+    "B904",
+    "F401",
+    "F841",
+    "ASYNC230",
+    "ASYNC240",
+    "DTZ",
+    "S110",
+    "S112",
 ]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["ASYNC230", "ASYNC240", "DTZ", "F841"]
+"scripts/**" = ["ASYNC230", "ASYNC240", "F841", "S110"]
+"docs/**" = ["F401"]
+"packages/**" = ["F401", "F841", "S110"]
+"typings/**" = ["F401"]
 
 [tool.ruff.format]
 exclude = ["*.md"]

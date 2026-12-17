@@ -1,5 +1,4 @@
 import contextlib
-import datetime
 from unittest.mock import AsyncMock, MagicMock
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
@@ -8,7 +7,6 @@ from tests.conftest import create_mock_async_session
 from monika.application.analysis.tools.executor import ToolExecutor
 from monika.application.analysis.tools.definitions.groups import MACRO_BUNDLED_TOOLS, GET_MARKET_QUOTE
 from monika.application.analysis.tools.composite_tools import execute_macro_sentiment
-from monika.infrastructure.database.models import PriceOHLCV
 
 
 @pytest.mark.asyncio

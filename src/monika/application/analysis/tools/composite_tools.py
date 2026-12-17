@@ -3,7 +3,6 @@ Composite Tools — Multi-tool execution in a single call.
 Reduces tool round-trips from 14 to 5, and shrinks schema footprint.
 """
 
-import asyncio
 import inspect
 import logging
 from typing import Any, Dict, List, Optional
@@ -89,8 +88,6 @@ COMPOSITE_BUNDLE_SUBTOOLS_MAP: dict[str, tuple[str, ...]] = {
         "get_market_correlations",
     ),
 }
-
-from monika.core.primitives.constants import COMPOSITE_BUNDLE_TOOLS
 
 
 _BUNDLE_KEY_TO_TOOL: Dict[str, str] = {

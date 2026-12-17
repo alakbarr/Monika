@@ -1,7 +1,7 @@
 import math
 import pytest
-from datetime import datetime, timezone, UTC
-from unittest.mock import AsyncMock, MagicMock, patch
+from datetime import datetime, UTC
+from unittest.mock import patch
 
 from monika.application.analysis.arbitration.signal_arbitrator import SignalArbitrator
 from monika.application.analysis.debate.deterministic_risk import (

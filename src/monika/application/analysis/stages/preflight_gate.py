@@ -13,7 +13,7 @@ Consumes 0 LLM tokens when preconditions are not met.
 """
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any, Optional, Tuple, cast
 
 import monika.core.primitives.clock as clock

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import builtins
 import os
 from pathlib import Path
 from unittest.mock import patch
@@ -19,9 +18,6 @@ from monika.application.analysis.tools.file_patch_engine import (
     check_file_observation,
     record_file_observation,
 )
-from monika.core.telemetry.reporting import MissingDependencyError
-from monika.core.telemetry.reporting.docx_report_generator import DocxReportGenerator
-from monika.core.telemetry.reporting.pptx_deck_generator import PptxDeckGenerator
 from monika.infrastructure.sandboxes.pty_query_responder import PtyQueryResponder
 
 

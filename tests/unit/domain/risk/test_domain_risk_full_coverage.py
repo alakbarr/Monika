@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from enum import Enum
 import json
 from pathlib import Path
@@ -496,7 +495,6 @@ async def test_pending_action_and_portfolio_optimizer_full_coverage(tmp_path: Pa
         PendingActionManager,
         PendingActionStatus,
     )
-    import monika.domain.risk.portfolio_optimizer as po_mod
     from monika.domain.risk.portfolio_optimizer import (
         PortfolioOptimizer,
         project_vector_bounded_simplex,
@@ -1462,13 +1460,11 @@ async def _seed_passing_gate_db(
 
 @pytest.mark.asyncio
 async def test_risk_gate_and_evaluators_full_coverage(tmp_path: Path, db_session, monkeypatch) -> None:
-    import monika.domain.risk.evaluators.base as ev_base
     from monika.domain.risk.evaluators.base import (
         get_daily_risk_cutoff as ev_cutoff,
         get_trading_day_start as ev_day_start,
     )
     from monika.domain.risk.position_sizing import SizingResult
-    import monika.domain.risk.risk_gate as rg_mod
     from monika.domain.risk.risk_gate import (
         RiskGate,
         RiskVerdict,
@@ -2634,7 +2630,6 @@ async def test_evaluators_intelligence_market_and_portfolio_full_coverage(db_ses
 async def test_domain_risk_remaining_143_lines_coverage(tmp_path: Path, db_session) -> None:
     """Covers the final 143 missed lines across all 12 remaining files in monika.domain.risk."""
     import numpy as np
-    import pandas as pd
 
     from monika.domain.risk.approval_hub import ApprovalHub, get_approval_hub
     from monika.infrastructure.storage.crypto_audit_ledger import (

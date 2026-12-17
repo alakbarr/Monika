@@ -12,7 +12,7 @@ import pytest
 
 import monika.application.analysis as analysis_pkg
 from monika.application.analysis import event_broadcaster
-from monika.application.analysis.evaluation import DecisionQualityEvaluator, EvaluationOutcome
+from monika.application.analysis.evaluation import DecisionQualityEvaluator
 from monika.application.analysis.journal import BrokerTrade, JournalParser, ShadowRuleExtractor
 from monika.application.analysis.pipeline_plugin import AnalysisPipelinePlugin
 from monika.application.analysis.scenario_tree import ScenarioTreeEngine

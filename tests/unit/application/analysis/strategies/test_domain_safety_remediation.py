@@ -13,7 +13,7 @@ from tests.conftest import create_mock_async_session
 from monika.application.validation.data_validator import is_spread_acceptable
 from monika.application.analysis.strategies.gap_fade import DailyReopenGapFade
 from monika.application.analysis.strategies.base_strategy import EdgeSignal
-from monika.application.analysis.arbitration.signal_arbitrator import SignalArbitrator, ArbitrationResult
+from monika.application.analysis.arbitration.signal_arbitrator import SignalArbitrator
 from monika.interfaces.telegram.bot import TelegramBot
 from monika.application.agent.chat_tool_router import ChatToolRouter
 from monika.domain.market.swap_estimator import estimate_swap_cost

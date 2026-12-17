@@ -3,7 +3,6 @@ Unit Tests for SignalArbitrator Runtime Parameter Passing & Decision Source Hand
 """
 
 import pytest
-from datetime import datetime, timezone
 from unittest.mock import AsyncMock
 from tests.conftest import create_mock_async_session
 from monika.application.analysis.arbitration.signal_arbitrator import SignalArbitrator

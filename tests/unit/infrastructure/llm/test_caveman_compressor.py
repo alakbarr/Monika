@@ -1,5 +1,4 @@
 from typing import Any, Dict, List
-import pytest
 from monika.core.llm.caveman_compressor import compress_tool_payload
 
 

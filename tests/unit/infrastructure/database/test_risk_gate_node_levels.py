@@ -1,6 +1,5 @@
 from tests.conftest import create_mock_async_session
 import pytest
-import math
 from unittest.mock import AsyncMock, MagicMock, patch
 from monika.infrastructure.database.models import AssetAnalysis
 from monika.application.graph.nodes.risk_gate_node import _safe_num, risk_gate_node

@@ -4,9 +4,7 @@
 # ==============================================================================
 
 import os
-import sys
 from unittest.mock import patch
-import pytest
 
 from monika.interfaces.cli.platform_compat import (
     ColorDepth,

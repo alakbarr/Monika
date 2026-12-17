@@ -1,7 +1,7 @@
 from tests.conftest import create_mock_async_session
 import pytest
-from unittest.mock import AsyncMock, MagicMock
-from datetime import datetime, timezone, timedelta
+from unittest.mock import MagicMock
+from datetime import datetime, timezone
 from monika.application.analysis.tools.handlers.analytical_query_builder import handle_run_analytical_query
 
 

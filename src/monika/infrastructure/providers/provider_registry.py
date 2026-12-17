@@ -10,7 +10,7 @@ Decouples LLM client creation from hardcoded if/elif chains into dynamic provide
 import logging
 import os
 from abc import ABC, abstractmethod
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from monika.core.contracts.plugin import PluginCategory, PluginMetadata, TradingPlugin
 

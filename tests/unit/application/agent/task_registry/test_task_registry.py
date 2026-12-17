@@ -10,8 +10,6 @@ from unittest.mock import patch
 from monika.application.agent.task_registry import (
     CLEAN_SHUTDOWN_FLAG,
     CORE_TRADING_TASKS,
-    EmergencyExitCoordinator,
-    TaskDefinition,
     TaskRegistry,
     _run_with_restart,
     get_emergency_exit_code,

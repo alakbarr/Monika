@@ -9,10 +9,9 @@ Validates trade proposals with deterministic constraints before entering the deb
 
 import json
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 from monika.application.analysis.calculators.daily_range_calculator import compute_daily_range_context
-from monika.core.config.risk_defaults import DEFAULT_MIN_RR_RATIO
 
 logger = logging.getLogger("TradingAgent.OutputVerifier")
 

@@ -1,4 +1,3 @@
-import pytest
 from monika.application.benchmark.prompt_evolution import GEPAFullEvolver
 
 

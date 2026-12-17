@@ -1,5 +1,5 @@
 import pytest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 from monika.application.execution.health_check import FlakeTolerantHealthChecker
 

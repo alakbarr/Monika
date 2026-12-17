@@ -28,8 +28,6 @@ logger = logging.getLogger("TradingAgent.Adapters")
 # =============================================================================
 
 from monika.core.primitives.currency_tags import (
-    CURRENCY_KEYWORDS,
-    CURRENCY_PATTERNS,
     extract_currency_tags,
 )
 

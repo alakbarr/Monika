@@ -12,7 +12,7 @@ risk gate checks, and pre-commit validations.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from monika.domain.ports.graph_store_port import GraphStorePort
 

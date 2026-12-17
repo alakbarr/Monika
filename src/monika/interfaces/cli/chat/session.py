@@ -10,14 +10,9 @@ thinking scrubber, tool tree cards, and single-turn interrupt handling.
 """
 
 import asyncio
-import base64
-import inspect
-import json
 import logging
 import os
-import sys
 import time
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import aiohttp
@@ -25,8 +20,7 @@ import aiohttp
 from monika.core.config.settings import load_settings
 from monika.interfaces.cli.chat.commands import ChatCommandRouter, CommandResult
 from monika.interfaces.cli.chat.prompt import ChatPromptManager
-from monika.interfaces.cli.chat.renderer import ChatRenderer, ThinkingScrubber
-from monika.interfaces.cli.chat.theme import get_chat_palette
+from monika.interfaces.cli.chat.renderer import ChatRenderer
 
 from monika.core.endpoints import resolve_dashboard_api_url
 from monika.core.paths import get_data_dir

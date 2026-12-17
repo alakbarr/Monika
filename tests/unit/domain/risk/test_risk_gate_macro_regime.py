@@ -1,6 +1,5 @@
 """Unit and integration tests for RiskGate and macro_bias_filter Macro Regime enforcement."""
 
-from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock
 import pytest
 

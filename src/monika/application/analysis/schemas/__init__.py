@@ -40,6 +40,7 @@ from monika.application.analysis.schemas.sub_models import (
 
 __all__ = [
     "AssetMacroContext",
+    "ChecklistVerification",
     "ConfidenceLevel",
     "EntryCondition",
     "FundamentalBriefSchema",

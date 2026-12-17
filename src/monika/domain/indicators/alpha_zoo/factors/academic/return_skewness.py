@@ -13,10 +13,9 @@ z-scores = more negatively-skewed names (the long leg of the skewness premium).
 
 from __future__ import annotations
 
-import numpy as np
 import pandas as pd
 
-from monika.domain.indicators.factor_primitives import cross_sectional_zscore, safe_div, zscore
+from monika.domain.indicators.factor_primitives import cross_sectional_zscore, safe_div
 
 __alpha_meta__ = {
     "id": "academic_retskew",

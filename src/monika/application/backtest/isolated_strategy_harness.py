@@ -11,57 +11,32 @@ Features:
    Probabilistic Sharpe Ratio (PSR), and full AlphaValidation (2.0x cost stress, directional bias, split-half consistency).
 """
 
-import asyncio
 import logging
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Type, Union
 
-import re as _re
 from types import SimpleNamespace
 import numpy as np
 
-from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal, EdgeStrategy
-from monika.application.backtest.alpha_validation import AlphaValidation, validate_alpha
+from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeStrategy
 from monika.application.backtest.outcome_evaluator import ASSET_FRICTION_PROFILE
 from monika.application.backtest.performance_metrics import (
     compute_trade_statistics,
     window_days_from_trades,
 )
-from monika.application.backtest.statistical_tests import (
-    compute_sample_moments,
-    deflated_sharpe_ratio,
-    probabilistic_sharpe_ratio,
-)
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol, symbol_query_aliases
-from monika.domain.ports.backtest_port import BacktestTradeRecord as BacktestTrade, get_backtest_data_port
+from monika.domain.ports.backtest_port import get_backtest_data_port
 from monika.domain.risk.position_sizing import get_instrument_spec
 
 from monika.application.backtest.isolated_harness_models import (
-    _RE_EMA,
-    _RE_FROM,
-    _RE_GT,
-    _RE_GTE,
-    _RE_LT,
-    _RE_LTE,
-    _RE_RSI,
-    _RE_SMA,
-    _RE_SYM,
-    _RE_SYM_IN,
     HarnessMetrics,
-    MockIndicatorRow,
-    MockStructureBreakRow,
-    MockTimesFMForecastRow,
     StrategyTradeRecord,
-    _PriceRow,
     _coerce_candle_dt,
-    _get_parsed_from,
-    _get_parsed_indicator,
-    resample_candles,
+    resample_candles as resample_candles,
 )
-from monika.application.backtest.isolated_harness_session import ZeroLookaheadSliceSession
+from monika.application.backtest.isolated_harness_session import ZeroLookaheadSliceSession as ZeroLookaheadSliceSession
 from monika.application.backtest.isolated_harness_simulation import (
     _isolated_harness_simulation__resolve_sl_tp,
     _isolated_harness_simulation_run_simulation,
@@ -261,7 +236,6 @@ class IsolatedStrategyBacktestHarness:
         profit_factor = round(sum_wins / sum_losses, 2) if sum_losses > 1e-9 else (10.0 if sum_wins > 0 else 0.0)
 
         mean_ret = float(np.mean(returns))
-        std_ret = float(np.std(returns, ddof=1)) if len(returns) > 1 else 1e-6
 
         # Canonical statistics: a per-trade ratio, an annualised ratio derived
         # from the observed trade frequency, and the t-statistic kept separate.

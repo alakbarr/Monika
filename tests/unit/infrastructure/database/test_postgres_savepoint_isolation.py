@@ -46,9 +46,6 @@ from monika.infrastructure.database.repositories.execution_sync_store_repository
 from monika.infrastructure.database.repositories.memory_store_repository import SqlAlchemyMemoryStoreRepository
 from monika.infrastructure.database.repositories.paper_tracker_repository import SqlAlchemyPaperTrackerRepository
 from monika.infrastructure.database.repositories.risk_repository import SqlAlchemyRiskRepository
-from monika.infrastructure.database.repositories.service_trading_store_repository import (
-    SqlAlchemyServiceTradingStoreRepository,
-)
 from monika.infrastructure.database.repositories.tool_trade_intel_repository import SqlAlchemyToolTradeIntelRepository
 from monika.infrastructure.database.safe_ops import (
     is_aborted_tx_error,

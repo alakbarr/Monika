@@ -3,7 +3,6 @@ Unit tests for Funding Rate Resilience and Multi-Meeting FedWatch Dominant Valid
 """
 
 import pytest
-import json
 from unittest.mock import AsyncMock, MagicMock, patch
 from tests.conftest import create_mock_async_session
 

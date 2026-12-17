@@ -14,8 +14,8 @@ import html
 import logging
 import math
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta, timezone, UTC
-from typing import Any, Dict, List, Optional, Union
+from datetime import datetime, timedelta, UTC
+from typing import Any
 from collections.abc import Sequence
 
 import numpy as np

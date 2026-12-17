@@ -6,10 +6,9 @@ leaving only an exact, decisive state receipt and pointer in the active context 
 Prevents O(N) context window degradation and saves thousands of tokens per large tool call.
 """
 
-import asyncio
 import logging
 import uuid
-from typing import Any, Dict, Optional
+from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession

@@ -12,7 +12,9 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 
 from monika.application.analysis.tools.base_handler import ToolHandler
-from monika.application.analysis.tools.handlers.trade_intel._user_alert_helpers import SchedulePreNewsShieldHandler
+from monika.application.analysis.tools.handlers.trade_intel._user_alert_helpers import (
+    SchedulePreNewsShieldHandler as SchedulePreNewsShieldHandler,
+)
 from monika.application.analysis.tools.registry import register_tool
 from monika.core.container import resolve_port
 from monika.domain.ports.backtest_port import get_backtest_data_port

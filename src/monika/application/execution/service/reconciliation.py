@@ -9,7 +9,7 @@ Restores state on startup and matches local records with broker reality.
 
 import logging
 import time
-from typing import Any, Dict, List, Optional, Set, Union
+from typing import Any, Dict, Optional, Union
 
 from monika.core.container import resolve_port
 from monika.domain.ports import PositionRepositoryPort, TradeProposalRepositoryPort, UnitOfWorkPort

@@ -3,8 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
 import pytest
@@ -15,7 +13,7 @@ from monika.core.config._schemas_platform import UiPreferencesConfig
 from monika.core.config.schemas import TradingAgentConfig
 from monika.core.container import get_container
 from monika.core.security.http_auth import LocalAdminTokenManager
-from monika.domain.ports.ui_bridge_port import UiBridgeCommandResult, UiBridgePort
+from monika.domain.ports.ui_bridge_port import UiBridgePort
 from monika.interfaces.dashboard.routes import config as config_routes
 from monika.interfaces.dashboard.routes.ws import agent_chat as ac_mod
 from monika.interfaces.dashboard.ui_bridge_adapter import (

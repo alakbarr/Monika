@@ -1,8 +1,7 @@
 from tests.conftest import create_mock_async_session
 import pytest
 import os
-from unittest.mock import AsyncMock, patch, MagicMock
-from datetime import datetime, timezone
+from unittest.mock import AsyncMock, patch
 
 # ---------------------------------------------------------------------------
 # Test 1: F2-1 Redundant MT5 Multi-Terminal Gateway & Failover

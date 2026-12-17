@@ -4,7 +4,7 @@
 
 import pytest
 from unittest.mock import AsyncMock, MagicMock
-from monika.domain.execution.broker_plugin import OrderRequest, normalize_order_request, BrokerInstrumentSpec, TickData
+from monika.domain.execution.broker_plugin import OrderRequest, normalize_order_request
 from monika.application.execution.broker_registry import BrokerAdapterRegistry
 from monika.infrastructure.brokers.mt5_live_adapter import MT5LiveAdapter
 from monika.infrastructure.brokers.simulated_broker_adapter import SimulatedBrokerAdapter

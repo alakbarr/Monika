@@ -1,5 +1,4 @@
 import asyncio
-import sys
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 

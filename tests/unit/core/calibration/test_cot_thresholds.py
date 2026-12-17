@@ -1,4 +1,3 @@
-import pytest
 from monika.core.calibration.cot_thresholds import cot_extreme_score
 
 

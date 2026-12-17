@@ -2,8 +2,6 @@
 Unit tests for Platt Scaling, Isotonic PAV, and Statistical Confidence Calibration.
 """
 
-import pytest
-import math
 from monika.application.calibration.confidence_calibrator import (
     fit_platt_scaling,
     fit_isotonic_pav,

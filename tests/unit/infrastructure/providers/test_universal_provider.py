@@ -9,7 +9,6 @@ Streaming Think Scrubber, Decimal Pricing Accounting, and Trajectory Compression
 """
 
 from types import SimpleNamespace
-import pytest
 
 from monika.infrastructure.providers.backend_identity import (
     BackendIdentity,
@@ -21,9 +20,7 @@ from monika.application.agent.harness.context_compressor import MessageBudgeter
 from monika.core.streaming.stream_scrubber import StatefulStreamScrubber
 from monika.core.analytics.pricing import (
     CanonicalUsage,
-    cost_usd,
     cost_from_canonical,
-    get_price,
 )
 
 

@@ -6,7 +6,6 @@ before granting 'active' production status in PlaybookLifecycleManager.
 """
 
 import logging
-from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any, Dict, Optional
 

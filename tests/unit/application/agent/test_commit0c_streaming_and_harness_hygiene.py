@@ -18,7 +18,6 @@ from monika.application.analysis.prompt.prompt_compiler import FourBlockCompiled
 from monika.application.analysis.subagent_spawner import SubagentSpec, SubagentWorker
 from monika.application.bootstrap import ensure_infra_ports_registered
 from monika.core.container import get_container
-from monika.infrastructure.database.models import TelegramConversation
 from monika.infrastructure.database.repositories.agent_chat_repository import SqlAlchemyAgentChatRepository
 from monika.infrastructure.llm.prompt_tiers import PromptCapacityTier
 from monika.infrastructure.providers.base_provider import MockBlock, MockResponse

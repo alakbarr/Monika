@@ -5,7 +5,6 @@ Run via: python -m tests.test_paper_tracker_fix
 
 import pytest
 import asyncio
-from datetime import datetime, timezone
 
 
 @pytest.mark.asyncio

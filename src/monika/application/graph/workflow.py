@@ -13,7 +13,6 @@ except ImportError:
     END = "END"
     MemorySaver: Any = None
 
-import asyncio
 import functools
 import inspect
 import time

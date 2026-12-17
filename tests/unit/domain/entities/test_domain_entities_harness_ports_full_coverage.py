@@ -15,7 +15,6 @@ from monika.domain.entities import (
     OrderEntity,
     OrderStatus,
     PositionEntity,
-    TradeTriggerEntity,
 )
 from monika.domain.harness import (
     ComponentType,

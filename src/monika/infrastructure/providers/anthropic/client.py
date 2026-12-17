@@ -1,8 +1,7 @@
 """AnthropicProvider async Messages API client with streaming and structured repair."""
 
-import asyncio
+import asyncio as asyncio
 import logging
-import os
 import sys
 from typing import Any, Optional
 

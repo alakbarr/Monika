@@ -22,7 +22,6 @@ from typing import Any, Mapping, Optional, Sequence, Union
 
 import pandas as pd
 
-from monika.core.container import get_container
 from monika.domain.indicators.smc.models import FVGData, LiquidityZoneData, OrderBlockData, StructureBreakData
 from monika.domain.indicators.smc.structure_breaks import (
     MarketStructureAnalyzer as DomainMarketStructureAnalyzer,

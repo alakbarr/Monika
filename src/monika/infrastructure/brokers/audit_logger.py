@@ -9,7 +9,7 @@ Records execution outcomes to ActivityLog and persists Position & MT5Signal reco
 
 import json
 import logging
-from typing import Any, Optional
+from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 

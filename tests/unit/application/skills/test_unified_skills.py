@@ -8,9 +8,7 @@ Unified Skills Runtime, Two-Tier Progressive Disclosure,
 and Financial/Research Skill Catalog.
 """
 
-import pytest
-
-from monika.application.skills.unified_runtime import UnifiedSkillsRuntime, get_skills_runtime
+from monika.application.skills.unified_runtime import get_skills_runtime
 
 
 def test_skills_runtime_discovery():

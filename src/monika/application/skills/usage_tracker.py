@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 import threading
 import time
-from typing import Any, Dict, Iterator, Optional, Union
+from typing import Any, Dict, Iterator, Union
 
 logger = logging.getLogger("TradingAgent.Skills.UsageTracker")
 

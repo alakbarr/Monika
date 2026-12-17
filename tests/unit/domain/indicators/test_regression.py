@@ -13,9 +13,8 @@ Validates:
 
 from __future__ import annotations
 
-import math
-from datetime import datetime, timedelta, timezone
-from unittest.mock import AsyncMock, MagicMock
+from datetime import datetime, timezone
+from unittest.mock import AsyncMock
 
 import numpy as np
 import pandas as pd
@@ -37,7 +36,6 @@ from monika.domain.indicators.microstructure import (
 )
 from monika.domain.indicators.smc.order_blocks import detect_breaker_blocks
 from monika.domain.indicators.smc.fvg import detect_inverted_fvg, find_wick_to_wick_fvg
-from monika.domain.indicators.smc.structure_breaks import MarketStructureAnalyzer
 from monika.domain.market.swap_estimator import estimate_swap_cost
 
 

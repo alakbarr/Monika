@@ -3,7 +3,7 @@ Position Count Invariant.
 Asserts that open position count does not breach maximum account limits.
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from .registry import (
     InvariantRegistry,

@@ -5,9 +5,8 @@
 import json
 import os
 import tempfile
-import pytest
 from monika.application.skills.skills_hub import SkillsHub
-from monika.application.scheduler.unified_cron_engine import UnifiedCronEngine, CronJob
+from monika.application.scheduler.unified_cron_engine import UnifiedCronEngine
 from monika.core.streaming.session_keys import (
     SessionSource,
     build_session_key,

@@ -1,7 +1,7 @@
 from tests.conftest import create_mock_async_session
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from monika.application.analysis.tools.tool_executor import ToolExecutor
 from monika.infrastructure.database.models import UserMarketIntel, MarketChronicle
 

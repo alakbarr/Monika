@@ -1,5 +1,4 @@
 import json
-import pytest
 from monika.application.agent.harness.repetition_guard import detect_text_repetition
 from monika.application.agent.harness.trade_stop_gates import TradeStopGate
 from monika.application.agent.harness.verification_evidence_ledger import VerificationEvidenceLedger

@@ -17,7 +17,7 @@ import sys
 from typing import TYPE_CHECKING, Any, Callable, Coroutine, Optional
 
 import monika.core.primitives.clock as clock
-from monika.application.agent.task_registry import mark_clean_shutdown, set_emergency_exit_code
+from monika.application.agent.task_registry import mark_clean_shutdown as mark_clean_shutdown, set_emergency_exit_code
 from monika.domain.ports.persistence_port import PersistencePort
 
 

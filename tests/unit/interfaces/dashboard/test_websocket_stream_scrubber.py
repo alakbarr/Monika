@@ -1,5 +1,5 @@
 import pytest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 from monika.interfaces.dashboard.routes.ws import TokenCoalescingBuffer
 from monika.core.streaming.stream_scrubber import StatefulStreamScrubber
 

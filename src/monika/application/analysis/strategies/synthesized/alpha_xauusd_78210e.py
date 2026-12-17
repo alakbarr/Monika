@@ -1,7 +1,6 @@
-from datetime import datetime
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
-from typing import Optional, Dict, Any, List
-import math, numpy as np, pandas as pd, datetime, logging, decimal
+from typing import Optional, Dict, Any
+import numpy as np, pandas as pd
 
 
 class SynthesizedStrategy_alpha_xauusd_78210e(EdgeStrategy):
@@ -79,8 +78,6 @@ class SynthesizedStrategy_alpha_xauusd_78210e(EdgeStrategy):
             # Get latest values
             latest_atr_ratio = df["atr_ratio"].iloc[-1]
             latest_price_deviation = df["price_deviation"].iloc[-1]
-            latest_close = df["close"].iloc[-1]
-            latest_close_mean = df["close_mean"].iloc[-1]
 
             # Check for ATR exhaustion (low volatility)
             atr_exhausted = latest_atr_ratio < (1.0 / self.exhaustion_threshold)

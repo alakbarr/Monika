@@ -23,7 +23,6 @@ from __future__ import annotations
 import ipaddress
 import logging
 import os
-import socket
 import sys
 import types
 from typing import Any, Dict, Optional, Tuple
@@ -265,9 +264,9 @@ def is_native_mt5_available() -> bool:
     if sys.platform != "win32":
         return False
     try:
-        import MetaTrader5
+        import importlib
 
-        return True
+        return importlib.import_module("MetaTrader5") is not None
     except ImportError, Exception:
         return False
 

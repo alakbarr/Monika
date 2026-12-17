@@ -2,15 +2,14 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, AsyncGenerator, Callable, Mapping, Optional, Sequence
+from typing import Any, AsyncGenerator, Mapping, Optional, Sequence
 
 import pytest
 
-from monika.application.analysis.memory import playbook_ledger as pb_ledger_mod
 from monika.application.analysis.memory import skill_crystallizer as sc_mod
 from monika.application.analysis.memory.playbook_ledger import PlaybookLedger
 from monika.application.analysis.tools.handlers.trade_intel import performance as ti_perf
@@ -37,13 +36,11 @@ from monika.core.telemetry.trading_cycle_event_log import get_cycle_event_log
 from monika.domain.entities.order import OrderEntity
 from monika.domain.entities.position import PositionEntity
 from monika.domain.ports.service_dashboard_store_port import (
-    ServiceDashboardIntelStorePort,
     ServiceDashboardQueryStorePort,
     ServiceDashboardTradingStorePort,
 )
-from monika.domain.ports.service_market_store_port import ServiceBenchmarkStorePort, ServiceMarketStorePort
+from monika.domain.ports.service_market_store_port import ServiceBenchmarkStorePort
 from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort
-from monika.domain.ports.service_trading_store_port import ServiceTradingStorePort
 from monika.domain.risk import correlation_matrix as cm_mod
 
 

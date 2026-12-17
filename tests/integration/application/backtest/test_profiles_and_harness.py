@@ -13,7 +13,6 @@ from sqlalchemy import select
 from monika.application.analysis.strategies.base_strategy import CandleDict
 from monika.application.analysis.strategies.connors_rsi2_equity import ConnorsRsi2EquityStrategy
 from monika.application.backtest.isolated_strategy_harness import (
-    IsolatedStrategyBacktestHarness,
     ZeroLookaheadSliceSession,
     resample_candles,
 )

@@ -6,7 +6,6 @@ from datetime import datetime, timedelta, timezone
 import io
 import json
 import math
-import struct
 import sys
 from types import SimpleNamespace
 from typing import Any

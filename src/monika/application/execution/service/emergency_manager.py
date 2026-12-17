@@ -4,14 +4,8 @@ import asyncio
 from contextlib import nullcontext
 import json
 import logging
-import math
-import sys
-import time
-import uuid
-from dataclasses import dataclass
 from datetime import datetime, timezone
-from decimal import Decimal
-from typing import Any, Dict, List, Literal, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional
 
 import monika.core.primitives.clock as clock
 from monika.core.container import resolve_port
@@ -40,11 +34,9 @@ from monika.domain.ports.execution_store_port import (
 from monika.domain.ports.notification_port import NotificationPort
 from monika.domain.risk.position_math import (
     compute_paper_position_pnl_usd,
-    quantize_volume_down,
     summarize_mt5_close_deals,
 )
-from monika.domain.risk.position_sizing import PositionSizer, SizingResult, get_instrument_spec
-from monika.domain.risk.risk_gate import RiskGate
+from monika.domain.risk.position_sizing import get_instrument_spec
 
 logger = logging.getLogger("TradingAgent.ExecutionService.EmergencyManager")
 

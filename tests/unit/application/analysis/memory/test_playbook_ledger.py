@@ -1,4 +1,3 @@
-import pytest
 import os
 import tempfile
 from monika.application.analysis.memory.playbook_ledger import PlaybookLedger

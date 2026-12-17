@@ -175,7 +175,6 @@ async def test_system_tools_and_delegates(monkeypatch: pytest.MonkeyPatch) -> No
     import monika.application.analysis.tools.handlers.verified_snapshot as vs_mod
     import monika.application.analysis.tools.handlers.news_tools as nt_mod
     import monika.application.analysis.tools.handlers.timesfm as tfm_mod
-    import monika.application.analysis.tools.handlers.trade_intel.performance as ti_perf
 
     class FakeVS:
         def __init__(self, settings: object = None) -> None:

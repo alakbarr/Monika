@@ -16,7 +16,6 @@ from monika.infrastructure.database.models import (
     ActivityLog,
     AssetAnalysis,
     DecisionReflection,
-    FundamentalBrief,
     MT5Signal,
     NewsClassificationOutcome,
     NewsItem,

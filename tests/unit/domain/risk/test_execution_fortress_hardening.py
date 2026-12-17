@@ -6,8 +6,7 @@ Position Sizing, and Broker Execution Bridge hardening (EGM-008).
 from __future__ import annotations
 
 from typing import Any
-from datetime import datetime, timedelta, timezone, UTC
-from decimal import Decimal
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -15,9 +14,7 @@ import pytest
 from monika.domain.risk.evaluators.portfolio_checks import RiskPortfolioChecksMixin
 from monika.domain.risk.evaluators.execution_checks import RiskExecutionChecksMixin
 from monika.domain.risk.evaluators.market_checks import RiskMarketChecksMixin
-from monika.domain.risk.instruments.instruments import DEFAULT_INSTRUMENTS, G10_USD_RATES, InstrumentSpec
 from monika.domain.risk.position_sizing import PositionSizer, SizingResult, get_instrument_spec
-from monika.domain.risk.risk_gate import RiskGate
 
 
 class MockGate(

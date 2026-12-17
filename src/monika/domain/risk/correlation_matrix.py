@@ -5,13 +5,11 @@ Calculates rolling returns correlation and covariance matrices to evaluate portf
 
 import logging
 import math
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from datetime import datetime
+from typing import Any
 
 from monika.domain.risk.portfolio_correlation_gate import (
-    _get_usd_directional_delta,
     compute_portfolio_correlation_matrix,
-    filter_correlated_proposals,
 )
 
 logger = logging.getLogger(__name__)

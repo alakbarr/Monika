@@ -19,7 +19,6 @@ from monika.interfaces.dashboard import schemas as all_dash_schemas
 from monika.interfaces.dashboard.schemas import (
     BaseSchema,
     BriefHistoryResponse,
-    BriefItem,
     BriefStructuredPayload,
     ResponseSchema,
     SessionRenameRequest,

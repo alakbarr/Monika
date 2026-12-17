@@ -12,20 +12,15 @@ import threading
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Literal, Mapping, Optional, Union, overload
+from typing import Any, Literal, Mapping, Optional, Union, overload
 
 import yaml
 
 from monika.core.config._dict_utils import deep_merge as _deep_merge
-from monika.core.config.migrations import migrate_config, require_parseable_config
+from monika.core.config.migrations import migrate_config
 from monika.core.config.risk_defaults import get_timesfm_config
 from monika.core.config.schemas import (
-    ExecutionConfig,
-    IndicatorsConfig,
-    PaperTradingConfig,
-    RiskConfig,
     TradingAgentConfig,
-    TradingConfig,
 )
 from monika.core.paths import (
     get_config_dir,

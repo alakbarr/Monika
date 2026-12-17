@@ -1,9 +1,9 @@
 from tests.conftest import create_mock_async_session
 import pytest
 from datetime import datetime, timezone, timedelta
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
-from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal, CandleDict
+from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
 from monika.application.scheduler.strategy_synthesis_scheduler import (
     StrategySynthesisScheduler,
     HistoricalSliceSession,

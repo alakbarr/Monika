@@ -1,6 +1,5 @@
 import pytest
-import sys
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 from monika.application.execution.service.self_healing_executor import MT5SelfHealingExecutor
 
 

@@ -1,6 +1,6 @@
 import pytest
 from pydantic import ValidationError
-from monika.application.analysis.schemas import FundamentalBriefSchema, TradeDirection, ConfidenceLevel
+from monika.application.analysis.schemas import FundamentalBriefSchema
 
 
 def test_fundamental_brief_schema_valid():
@@ -307,7 +307,7 @@ def test_coerce_string_list_and_str_helpers():
 
 def test_submit_asset_analysis_key_news_events_considered_dict_at_index_5():
     """Exact reproduction test for the reported log warning: dictionary at index 5."""
-    from monika.application.analysis.schemas import SubmitAssetAnalysisSchema, EntryCondition
+    from monika.application.analysis.schemas import SubmitAssetAnalysisSchema
 
     payload = {
         "symbol": "XAUUSD",
@@ -756,7 +756,6 @@ def test_fundamental_brief_validate_confidence_scales():
 
 
 def test_phase11_pydantic_hardening_invariants():
-    import math
     import pytest
     from pydantic import ValidationError
     from monika.application.analysis.schemas import (

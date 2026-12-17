@@ -11,32 +11,15 @@ Features:
    Probabilistic Sharpe Ratio (PSR), and full AlphaValidation (2.0x cost stress, directional bias, split-half consistency).
 """
 
-import asyncio
 import logging
-import math
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Type, Union
+from typing import Any, Dict, List, Optional
 
 import re as _re
-from types import SimpleNamespace
 import numpy as np
 
-from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal, EdgeStrategy
-from monika.application.backtest.alpha_validation import AlphaValidation, validate_alpha
-from monika.application.backtest.outcome_evaluator import ASSET_FRICTION_PROFILE
-from monika.application.backtest.performance_metrics import (
-    compute_trade_statistics,
-    window_days_from_trades,
-)
-from monika.application.backtest.statistical_tests import (
-    compute_sample_moments,
-    deflated_sharpe_ratio,
-    probabilistic_sharpe_ratio,
-)
-from monika.domain.market.instrument_identity import is_equity_cfd_symbol, symbol_query_aliases
-from monika.domain.ports.backtest_port import BacktestTradeRecord as BacktestTrade, get_backtest_data_port
-from monika.domain.risk.position_sizing import get_instrument_spec
+from monika.application.analysis.strategies.base_strategy import CandleDict
 
 _RE_EMA = _re.compile(r"EMA_(\d+)")
 _RE_SMA = _re.compile(r"SMA_(\d+)")

@@ -10,15 +10,11 @@ Every check in the Fortress must fail closed:
 
 from __future__ import annotations
 
-import asyncio
-import math
-from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from monika.domain.risk.position_sizing import SizingResult
-from monika.domain.risk.risk_gate import RiskGate, RiskVerdict
+from monika.domain.risk.risk_gate import RiskGate
 
 
 def _base_settings() -> dict:

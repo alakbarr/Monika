@@ -240,7 +240,6 @@ def test_bracket_optimizer_edge_cases_and_fail_closed(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_domain_execution_base_broker_plugin_sizing_creator_and_state_machine(monkeypatch):
-    import monika.domain.execution.broker_plugin as bp_mod
     import monika.domain.market.instrument_identity as ii_mod
     from monika.domain.entities.order_status import InvalidOrderStateTransitionError, OrderStatus
     from monika.application.execution.service.base import _ExecutionServiceMixinBase

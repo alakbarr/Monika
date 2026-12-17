@@ -1,7 +1,6 @@
 import pytest
 import pytest_asyncio
 import json
-from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 from monika.infrastructure.database.models import Base, SystemConfig

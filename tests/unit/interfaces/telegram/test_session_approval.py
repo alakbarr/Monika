@@ -3,7 +3,6 @@ from tests.conftest import create_mock_async_session
 # File: tests/telegram_bot/test_session_approval.py
 # ==============================================================================
 
-import asyncio
 from datetime import datetime, timezone, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 import pytest

@@ -83,4 +83,9 @@ __all__ = [
     "strategy_lab_tools",
     "ui_control_tools",
     "user_chart_review_tools",
+    "domain",
+    "spill_reader_tool",
+    "advanced_quant_tools",
+    "chart_bridge_tools",
+    "interactive_question",
 ]

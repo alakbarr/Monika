@@ -1,7 +1,7 @@
 from tests.conftest import create_mock_async_session
 import pytest
 import json
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import patch
 from monika.application.analysis.prefetch.stage1_prefetcher import Stage1DataBundler
 
 

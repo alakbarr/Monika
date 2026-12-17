@@ -2,11 +2,9 @@
 # File: tests/graph/test_debate_subgraph.py
 # ==============================================================================
 
-import asyncio
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
-from monika.application.graph.state import TradingState
 from monika.application.graph.nodes.debate.bull_advocate_node import bull_advocate_node
 from monika.application.graph.nodes.debate.bear_dissent_node import bear_dissent_node
 from monika.application.graph.nodes.debate.rebuttal_node import rebuttal_node

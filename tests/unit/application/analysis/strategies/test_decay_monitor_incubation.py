@@ -5,8 +5,6 @@ strategy ids, and a persisted "passed" flag was trusted even without paper trade
 Both loopholes are closed.
 """
 
-import pytest
-
 from monika.application.analysis.strategies.decay_monitor import (
     DecayState,
     StrategyDecayMonitor,

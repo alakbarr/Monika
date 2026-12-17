@@ -15,7 +15,6 @@ import json
 import subprocess
 from pathlib import Path
 
-import pytest
 
 from monika.application.services.workspace_chart import CHART_WORKSPACE_PRESETS
 

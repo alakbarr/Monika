@@ -57,7 +57,6 @@ async def test_reflector_includes_alpha():
 @pytest.mark.asyncio
 async def test_stage2_prefetcher_alpha_lessons_none_safe():
     from monika.infrastructure.database.models import DecisionReflection
-    from monika.application.analysis.prefetch.stage2_prefetcher import Stage2DataBundler
 
     # Mock executor & session
     mock_executor = MagicMock()

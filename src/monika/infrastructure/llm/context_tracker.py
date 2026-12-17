@@ -14,7 +14,7 @@ Addresses Open Question 5:
 
 import logging
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from monika.infrastructure.providers.capabilities import get_model_capabilities as get_capabilities

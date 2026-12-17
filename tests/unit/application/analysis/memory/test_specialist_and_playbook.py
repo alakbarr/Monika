@@ -1,16 +1,13 @@
 import pytest
 import tempfile
-import os
 import shutil
 
-from monika.application.analysis.memory.playbook_linter import PlaybookLinter, PlaybookLintResult
+from monika.application.analysis.memory.playbook_linter import PlaybookLinter
 from monika.application.analysis.memory.playbook_ledger import PlaybookLedger
 from monika.application.analysis.memory.playbook_lifecycle import PlaybookLifecycleManager, PlaybookStatus
 from monika.application.analysis.stages.per_asset.specialist_council import (
     SpecialistCouncil,
-    SpecialistRole,
     TradeAction,
-    SpecialistVote,
 )
 
 

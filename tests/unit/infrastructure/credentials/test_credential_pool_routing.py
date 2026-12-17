@@ -3,8 +3,7 @@ Test suite for APICredentialPool hot-path zero-wait, header-aware cooldowns, and
 """
 
 import time
-import pytest
-from monika.infrastructure.credentials.credential_pool import APICredentialPool, KeyHealth
+from monika.infrastructure.credentials.credential_pool import APICredentialPool
 from monika.infrastructure.providers.openrouter import OpenRouterProvider
 
 

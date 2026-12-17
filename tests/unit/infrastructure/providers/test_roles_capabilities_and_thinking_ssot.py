@@ -4,7 +4,6 @@ acyclic legacy aliases, zero-thinking invariance, YAML non-starvation, and live 
 
 from __future__ import annotations
 
-import asyncio
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -20,7 +19,6 @@ from monika.application.agent.startup_checks import StartupChecker
 from monika.core.config.profile_applicator import ALL_TASK_ROLES, PROFILE_METADATA, ProfileApplicator
 from monika.core.config.role_profiles import (
     LEGACY_ROLE_ALIASES,
-    ROLE_CAPABILITY_PROFILES,
     _ZERO_THINKING_SET,
     get_role_capability_profile,
     resolve_canonical_task_role,

@@ -1,5 +1,4 @@
 import threading
-import pytest
 import monika.application.agent.monitors.startup_watchdog as sw_mod
 from monika.application.agent.monitors.startup_watchdog import StartupWatchdog
 

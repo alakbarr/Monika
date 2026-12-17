@@ -2,33 +2,20 @@
 
 import asyncio
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional
+from typing import TYPE_CHECKING, Any, Dict
 
 if TYPE_CHECKING:
     from monika.application.backtest.point_in_time_engine import PointInTimeBacktestEngine
 
 
 import monika.core.primitives.clock as clock
-from monika.application.backtest.outcome_evaluator import OutcomeEvaluator
-from monika.application.backtest.report_generator import ReportGenerator
-from monika.core.config.risk_defaults import (
-    DEFAULT_ALLOW_HEDGING,
-    DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
-)
-from monika.core.risk.quant_scorecard import AI_DISCRETIONARY_SLOT, is_ai_discretionary_source
-from monika.core.risk.trailing_math import AI_R_RATCHET_MODE
+from monika.core.risk.quant_scorecard import AI_DISCRETIONARY_SLOT
 from monika.domain.ports.backtest_port import (
-    BacktestRunRecord as BacktestRun,
     BacktestTradeRecord as BacktestTrade,
     get_backtest_data_port,
 )
-from monika.domain.ports.runtime_ports import (
-    create_simulated_broker_adapter,
-    get_pip_size,
-)
-from monika.domain.risk.position_sizing import PositionSizer
 
 logger = logging.getLogger("TradingAgent.PointInTimeBacktest")
 

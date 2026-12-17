@@ -1,7 +1,6 @@
 from tests.conftest import create_mock_async_session
 import pytest
-import math
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 from monika.application.analytics.edge_tracker import compute_edge_status, binomial_confidence_interval
 
 

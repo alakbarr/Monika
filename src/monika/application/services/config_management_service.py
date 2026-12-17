@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
-import os
 import shutil
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -25,7 +24,6 @@ from monika.core.config.key_validator import canonicalize_config_key, detect_cou
 from monika.core.config.settings import (
     _deep_merge,
     get_paper_graduation_thresholds,
-    load_settings,
     validate_config,
 )
 from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort

@@ -7,7 +7,6 @@ persisting them to Layer 0 memory (TRADING_SOUL.md) and profile state.
 
 import json
 import logging
-import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import List, Optional
@@ -44,7 +43,7 @@ class TraderOnboarding:
         """Executes terminal interview to establish trader persona."""
         from rich.prompt import Prompt
 
-        from monika.interfaces.cli.theme import BRASS, MUTED, PHOSPHOR_AMBER, get_console, stamp_info, stamp_ok
+        from monika.interfaces.cli.theme import BRASS, PHOSPHOR_AMBER, get_console, stamp_info, stamp_ok
 
         console = get_console()
         console.print(f"\n[{PHOSPHOR_AMBER}]══════════════════════════════════════════════════════════════[/]")

@@ -2,17 +2,13 @@
 Unit Tests for Retro-Vintage CLI Theme (cli/theme.py).
 """
 
-import pytest
 from monika.interfaces.cli.theme import (
     PHOSPHOR_AMBER,
     BRASS,
     BULL_PROFIT,
     BEAR_LOSS,
-    MUTED,
-    PAPER,
     CHARCOAL,
     LEDGER_BOX,
-    MONIKA_THEME,
     get_console,
     stamp_ok,
     stamp_err,

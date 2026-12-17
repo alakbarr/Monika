@@ -16,11 +16,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import sys
 import time
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Optional
 
 from monika.core.container import resolve_port
 from monika.application.execution.service.base import _ExecutionServiceBase

@@ -2,7 +2,6 @@
 # File: tests/analysis/tools/test_tool_guardrails.py
 # ==============================================================================
 
-import pytest
 from monika.application.analysis.tools.tool_guardrails import (
     ToolCallSignature,
     AntiOscillationGuard,
@@ -11,7 +10,6 @@ from monika.application.analysis.tools.tool_guardrails import (
     MandatorySizingGuard,
     CategoryTurnCapGuard,
     ToolGuardrailController,
-    GuardrailVerdict,
 )
 
 

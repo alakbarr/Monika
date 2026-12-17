@@ -2,7 +2,6 @@
 # File: tests/analysis/harness/test_tool_batch_and_repair.py
 # ==============================================================================
 
-import pytest
 from monika.application.agent.harness.tool_batch_planner import ToolBatchPlanner
 from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
 from monika.application.agent.harness.tool_repair import (

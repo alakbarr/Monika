@@ -23,7 +23,6 @@ from monika.infrastructure.data_ingestion.scrapers.macro import (
 )
 from monika.infrastructure.database.models import (
     CentralBankDocument,
-    EconomicReportDecomposition,
     InterestRate,
     MacroLiquidityCreditMetric,
     SystemConfig,

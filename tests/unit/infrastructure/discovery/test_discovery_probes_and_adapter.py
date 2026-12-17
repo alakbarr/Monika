@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from decimal import Decimal
 import json
 from pathlib import Path
 from typing import Any, Optional
@@ -11,7 +10,7 @@ from typing import Any, Optional
 from aiohttp import web
 import pytest
 
-from monika.core.models.resolver import DEFAULT_SAFE_CAPABILITIES, ResolvedModelRoute, resolve_route
+from monika.core.models.resolver import ResolvedModelRoute, resolve_route
 from monika.core.models.schema import (
     CapabilitiesSpec,
     DiscoveryConfigSpec,
@@ -21,7 +20,7 @@ from monika.core.models.schema import (
 )
 from monika.core.models.store import ModelCatalogStore
 from monika.core.security import ssrf_guard
-from monika.domain.ports.model_discovery_port import DiscoveredModelRecord, ModelDiscoveryPort
+from monika.domain.ports.model_discovery_port import ModelDiscoveryPort
 from monika.infrastructure.adapters.model_discovery_adapter import InfrastructureModelDiscoveryAdapter
 from monika.infrastructure.discovery import (
     ProbeHttpResponse,
@@ -40,7 +39,6 @@ from monika.infrastructure.discovery import (
 )
 from monika.infrastructure.discovery.base import _is_declared_local_target, resolve_probe_endpoint
 from monika.infrastructure.discovery.harness_probes import (
-    _build_opencode_entry,
     _clamp_limit,
     _parse_opencode_cli_output,
 )

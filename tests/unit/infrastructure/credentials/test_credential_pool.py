@@ -7,10 +7,7 @@ import time
 import pytest
 from monika.infrastructure.credentials.credential_pool import (
     CredentialPool,
-    APICredentialPool,
     LLMCredentialPool,
-    KeyHealth,
-    get_credential_pool,
 )
 from monika.core.errors.taxonomy import FailoverReason
 

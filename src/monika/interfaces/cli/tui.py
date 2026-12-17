@@ -10,7 +10,7 @@ Backward-compatible facade delegating to modular `monika.interfaces.cli.tui_app`
 
 import sys
 import types
-from typing import Any, List, Optional, Tuple
+from typing import Any, List
 
 import monika.interfaces.cli.tui_app as _tui_app_pkg
 import monika.interfaces.cli.tui_app.constants as _constants_mod

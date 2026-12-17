@@ -7,15 +7,12 @@ Validates all 5 Phases across 100 Case Requirements.
 
 import pytest
 import pandas as pd
-import numpy as np
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from monika.application.analysis.strategies.registry import StrategyRegistry, STRATEGY_REGISTRY
 from monika.application.backtest.isolated_strategy_harness import HarnessMetrics
 from monika.domain.indicators.candlestick_patterns import detect_candlestick_patterns
-from monika.application.analytics.chart_generator import generate_smc_candlestick_chart
-from monika.application.analysis.calculators.daily_range_calculator import compute_daily_range_context
 from monika.application.analysis.calculators.volume_profile import compute_anchored_vwap
 from monika.application.analysis.calculators.intraday_level_optimizer import compute_optimal_levels
 from monika.application.analysis.strategies.smc_fvg import SMCFairValueGapStrategy
@@ -23,12 +20,9 @@ from monika.application.analysis.strategies.bb_volume_profile import BBVolumePro
 from monika.application.analysis.memory.counterfactual_simulator import CounterfactualSimulator
 from monika.application.analysis.tools.handlers.trade_intel import (
     handle_get_pnl_summary,
-    handle_run_adhoc_symbol_debate,
     handle_run_hostile_stress_test,
 )
-from monika.application.analysis.tools.handlers.db_tools import handle_read_database_records
 from monika.domain.market.dynamic_correlation import compute_cross_asset_macro_correlation
-from monika.infrastructure.data_ingestion.sources.coinglass_funding import CoinglasFundingFetcher
 from monika.application.agent.task_registry import TaskRegistry, CORE_TRADING_TASKS
 
 

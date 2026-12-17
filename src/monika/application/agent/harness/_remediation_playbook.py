@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from enum import Enum
 import json
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Optional, Tuple
 
 from monika.core.errors.taxonomy.classifier import ErrorClassifier
 from monika.core.errors.taxonomy.reasons import FailoverReason

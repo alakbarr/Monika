@@ -5,7 +5,7 @@ src/monika/domain/execution/ plus Hypothesis RuleBasedStateMachine for OrderStat
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
 import math
 from types import SimpleNamespace
@@ -16,7 +16,7 @@ from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, ru
 import pytest
 
 from monika.core.contracts.plugin import PluginCategory, PluginMetadata
-from monika.core.primitives.event_bus import EventBus, TickPriceEvent
+from monika.core.primitives.event_bus import EventBus
 from monika.domain.entities.order import OrderEntity
 from monika.domain.entities.order_status import InvalidOrderStateTransitionError, OrderStatus
 from monika.domain.execution.bracket_optimizer import BracketOptimizer, get_symbol_decimals

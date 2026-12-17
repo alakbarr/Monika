@@ -8,9 +8,8 @@ OpenAI Protocol, Schema Canonicalization, and Text Extraction Helpers.
 
 from __future__ import annotations
 
-import copy
 import logging
-from typing import Any, Optional
+from typing import Any
 
 logger = logging.getLogger(__name__)
 

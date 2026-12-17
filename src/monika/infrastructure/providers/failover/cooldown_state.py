@@ -5,7 +5,6 @@ from __future__ import annotations
 import copy
 import logging
 import sys
-import time
 from typing import Any, Optional
 
 from monika.infrastructure.providers.circuit_breaker import HOT_PATH_ROLES

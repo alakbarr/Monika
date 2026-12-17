@@ -11,7 +11,6 @@ Provides fail-closed, deterministic admission for all order executors:
 
 from __future__ import annotations
 
-import asyncio
 from contextlib import asynccontextmanager
 import logging
 from typing import Any, AsyncIterator, Callable, Coroutine, Optional, Sequence, Tuple, TypeVar

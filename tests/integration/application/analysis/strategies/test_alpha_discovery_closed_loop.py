@@ -10,7 +10,6 @@ from monika.application.scheduler.alpha_discovery_scheduler import (
     CandidateAlphaProposal,
 )
 from monika.application.scheduler.edge_strategy_runner import EdgeStrategyRunner
-from monika.application.backtest.walk_forward_engine import WalkForwardResult
 
 
 class MockDynamicStrategy(EdgeStrategy):

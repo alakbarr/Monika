@@ -33,11 +33,10 @@ from monika.application.scheduler.trailing_stop_manager import TrailingStopManag
 from monika.application.validation.data_validator import is_spread_acceptable
 from monika.core.config.strategy_profiles import StrategyProfileService
 from monika.core.risk.quant_scorecard import (
-    MACRO_COUNCIL_SCORECARD_KEY,
     MACRO_COUNCIL_SLOT,
     build_macro_council_scorecard,
 )
-from monika.core.risk.trailing_math import FIXED_HORIZON_MODE, build_macro_council_exit_override
+from monika.core.risk.trailing_math import build_macro_council_exit_override
 from monika.domain.ports.analytics_store_port import BarSnapshot
 
 

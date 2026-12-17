@@ -6,7 +6,6 @@
 from pathlib import Path
 from unittest.mock import patch
 
-import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 

@@ -1,5 +1,4 @@
 import time
-import pytest
 from monika.application.agent.monitors.startup_watchdog import StartupWatchdog
 
 

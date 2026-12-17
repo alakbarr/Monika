@@ -2,14 +2,11 @@
 # File: tests/config/test_settings_task_roles.py
 # ==============================================================================
 
-import pytest
-import os
 from monika.core.config.settings import load_settings
 from monika.core.models.resolver import resolve_model_entry
 from monika.core.models.store import ModelCatalogStore
 from monika.infrastructure.providers.base_provider import resolve_catalog_wire_model
 from monika.infrastructure.providers.llm_factory import LLMFactory
-from monika.infrastructure.providers.provider_registry import ProviderRegistry
 
 
 def test_task_roles_uniform_routing():

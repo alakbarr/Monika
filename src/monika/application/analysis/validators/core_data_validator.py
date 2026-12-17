@@ -1,7 +1,7 @@
 import json
 import logging
 from datetime import datetime, timezone
-from typing import Any, Optional, Tuple
+from typing import Any, Tuple
 
 from monika.domain.ports.macro_data_port import get_macro_data_port
 

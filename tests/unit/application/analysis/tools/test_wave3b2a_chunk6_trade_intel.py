@@ -474,7 +474,6 @@ async def test_trade_intel_performance_reporting_and_simulation(
     import monika.application.analysis.memory.counterfactual_simulator as cs_mod
     import monika.application.analysis.strategies.registry as sr_mod
     import monika.application.analytics.paper_tracker as pt_mod
-    import monika.application.analysis.tools.domain.position_handlers as ph_mod
     import monika.application.backtest.isolated_strategy_harness as ish_mod
     import monika.application.backtest.monte_carlo_engine as mc_mod
     import monika.application.backtest.walk_forward_engine as wf_mod

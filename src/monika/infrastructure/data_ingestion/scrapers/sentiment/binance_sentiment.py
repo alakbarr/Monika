@@ -10,7 +10,6 @@ Berguna untuk sentimen Kripto (BTCUSDT, ETHUSDT) sebagai proksi sentimen risiko.
 
 import json
 import logging
-from datetime import datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession

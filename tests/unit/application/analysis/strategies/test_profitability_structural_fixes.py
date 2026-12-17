@@ -5,7 +5,6 @@ and configuration parity.
 """
 
 import pytest
-from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock
 
 from monika.application.analysis.strategies.base_strategy import (
@@ -13,7 +12,6 @@ from monika.application.analysis.strategies.base_strategy import (
     PROMOTED_EMPIRICAL_STRATEGIES,
     QUARANTINED_STRATEGY_IDS,
 )
-from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.application.analysis.strategies.tokyo_sweep import TokyoSweepStrategy
 from monika.application.analysis.strategies.liquidity_sweep_edge import LiquiditySweepStructuralShift
 from monika.application.analysis.tools.mixins.analysis_validation import AssetAnalysisValidationMixin

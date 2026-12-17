@@ -24,14 +24,14 @@ Execution Flow:
 
 import logging
 import math
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
 import pandas as pd
 
 from monika.application.analysis.calculators.intraday_level_optimizer import compute_optimal_levels
 from monika.application.analysis.calculators.timesfm_alpha import TimesFMAlphaCalculator
-from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal, EdgeStrategy
+from monika.application.analysis.strategies.base_strategy import EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.domain.ports.runtime_ports import get_timesfm_engine
 

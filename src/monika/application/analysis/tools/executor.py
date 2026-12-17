@@ -8,7 +8,6 @@ Integrates decorator-based ToolRegistry, domain handlers, dynamic tool dispatch,
 monotonic guards, LFSP condensation, and OpenTelemetry tracing.
 """
 
-import asyncio
 import json
 import logging
 from typing import Any, Optional

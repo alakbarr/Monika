@@ -10,15 +10,12 @@ Handles simultaneous two-legged market and spread hedged orders with atomic roll
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import logging
 import math
-import random
-import time
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_DOWN
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from typing import Any, Optional
 
 from monika.core.container import resolve_port
 from monika.application.execution.effect_gate import AbortRequested
@@ -27,7 +24,6 @@ from monika.application.execution.service.submission_gateway import OrderSubmiss
 from monika.domain.entities.order_status import OrderStatus
 from monika.domain.execution.order_creator import OrderCreator
 from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
-from monika.domain.risk.position_sizing import PositionSizer
 
 logger = logging.getLogger("TradingAgent.ExecutionService.OrderExecutor")
 
@@ -47,8 +43,6 @@ class PairedOrderComponent(_ExecutionServiceBase):
         from monika.application.execution.service.order_executor import (
             AgentNotifier,
             mark_analysis_executed,
-            safe_commit,
-            transactional_advisory_lock,
         )
 
         logger.info(

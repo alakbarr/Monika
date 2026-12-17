@@ -71,7 +71,6 @@ async def bear_dissent_node(state: TradingState, config: Optional[RunnableConfig
         rebuttal_claim = (
             deb.get("bull_rebuttal") or deb.get("bear_rebuttal") or deb.get("rebuttal") or deb.get("pro_rebuttal")
         )
-        rebuttal_completed = bool(rebuttal_claim or deb.get("rebuttal_completed", False))
 
         turn_timeout = resolve_debate_timeout(settings, bear_client)
         async with semaphore:

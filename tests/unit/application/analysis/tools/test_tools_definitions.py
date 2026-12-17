@@ -1,4 +1,3 @@
-import pytest
 from monika.application.analysis.tools.tools_definitions import (
     _tool,
     ALL_TOOLS,

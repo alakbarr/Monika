@@ -14,7 +14,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+from typing import List, Tuple
 
 logger = logging.getLogger("TradingAgent.ContextCompressor")
 

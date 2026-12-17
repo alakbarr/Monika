@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import text, select
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 
-from monika.infrastructure.database.models import Base, SystemConfig, PriceOHLCV
+from monika.infrastructure.database.models import Base, SystemConfig
 from monika.infrastructure.database.safe_ops import safe_commit, safe_db_op
 from tests.conftest import create_mock_async_session
 
@@ -188,7 +188,6 @@ async def test_startup_checks_sqlite_no_deadlock(tmp_path):
     on an active SQLite database where tables are initialized.
     """
     from monika.application.agent.startup_checks import StartupChecker
-    from monika.infrastructure.database import db
 
     test_db_path = tmp_path / "test_startup.db"
     test_db_url = f"sqlite+aiosqlite:///{test_db_path.as_posix()}"

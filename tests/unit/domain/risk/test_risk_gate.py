@@ -2,7 +2,7 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 from datetime import datetime, timezone, timedelta
 from types import SimpleNamespace
-from monika.domain.risk.risk_gate import RiskGate, RiskVerdict
+from monika.domain.risk.risk_gate import RiskGate
 from monika.domain.risk.position_sizing import SizingResult
 
 from tests.conftest import create_mock_async_session

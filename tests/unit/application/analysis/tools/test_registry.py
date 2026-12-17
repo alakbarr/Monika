@@ -4,12 +4,11 @@ from tests.conftest import create_mock_async_session
 # ==============================================================================
 
 import pytest
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 from monika.application.analysis.tools.registry import (
     default_tool_registry,
     ToolRegistry,
-    register_tool,
     ToolDefinition,
 )
 from monika.application.analysis.tools.base_handler import ToolHandler

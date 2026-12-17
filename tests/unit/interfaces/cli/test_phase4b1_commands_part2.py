@@ -5,14 +5,12 @@ from __future__ import annotations
 import asyncio
 import io
 import json
-import sys
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 
-import aiohttp
 import pytest
 from rich.console import Console
 

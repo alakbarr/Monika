@@ -6,7 +6,7 @@ import logging
 import re
 import subprocess
 import sys
-from typing import Any, Optional
+from typing import Any
 
 logger = logging.getLogger("TradingAgent.StrategySynthesisScheduler")
 

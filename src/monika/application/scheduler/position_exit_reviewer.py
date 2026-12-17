@@ -1,7 +1,7 @@
 import asyncio
 import logging
 import math
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, AsyncContextManager
 
 import monika.core.primitives.clock as clock

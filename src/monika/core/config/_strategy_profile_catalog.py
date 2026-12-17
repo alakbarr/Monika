@@ -9,7 +9,6 @@ from typing import Any, Literal
 from monika.core.config.risk_defaults import (
     DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
     DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT,
-    DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT,
     DEFAULT_MIN_RR_RATIO,
 )
 

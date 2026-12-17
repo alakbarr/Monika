@@ -1,10 +1,9 @@
 import pytest
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 
-from monika.infrastructure.database.models import Base, Order, OrderStatus, AssetAnalysis
-from monika.domain.risk.position_sizing import SizingResult
+from monika.infrastructure.database.models import Base, OrderStatus, AssetAnalysis
 from monika.domain.execution.state_machine import OrderStateMachine
 from monika.domain.execution.order_creator import OrderCreator
 from monika.domain.execution.sizing_calculator import SizingCalculator

@@ -5,7 +5,6 @@
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from monika.application.graph.state import TradingState
 from monika.application.graph.nodes.debate.subgraph import build_debate_subgraph
 from monika.application.graph.nodes.debate.round_robin_risk_nodes import (
     conservative_risk_node,

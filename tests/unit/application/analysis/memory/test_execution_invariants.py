@@ -13,12 +13,11 @@ Covers:
 """
 
 import pytest
-import json
 from datetime import datetime, timezone, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from monika.application.analysis.memory.lesson_consolidator import consolidate_lessons_to_playbook
-from monika.application.analysis.arbitration.signal_arbitrator import SignalArbitrator, ArbitrationResult
+from monika.application.analysis.arbitration.signal_arbitrator import SignalArbitrator
 from monika.domain.market.dynamic_correlation import (
     is_crypto_or_commodity_symbol,
     get_correlation_uncertainty_multiplier,

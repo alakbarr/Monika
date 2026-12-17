@@ -6,10 +6,8 @@ import asyncio
 import hashlib
 import importlib.metadata
 import importlib.util
-import shutil
 import subprocess
 import sys
-import types
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace

@@ -8,7 +8,7 @@ import json
 from datetime import datetime, timezone, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 from monika.application.analysis.tools.tool_executor import ToolExecutor
-from monika.application.analysis.tools.tools_definitions import OPERATOR_INTERACTIVE_TOOLS, ALL_TOOLS
+from monika.application.analysis.tools.tools_definitions import OPERATOR_INTERACTIVE_TOOLS
 from monika.infrastructure.database.models import (
     PaperTradeRecord,
     Position,
@@ -16,10 +16,7 @@ from monika.infrastructure.database.models import (
     AssetAnalysis,
     RiskState,
     FundamentalBrief,
-    ActivityLog,
-    TokenUsageLog,
     PriceOHLCV,
-    SystemConfig,
 )
 
 

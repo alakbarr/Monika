@@ -14,7 +14,6 @@ import monika.interfaces.cli.commands.analysis_ctrl as analysis_mod
 import monika.interfaces.cli.commands.benchmark_ctrl as bench_mod
 import monika.interfaces.cli.commands.eval_ctrl as eval_mod
 import monika.interfaces.cli.commands.parser as parser_mod
-import monika.interfaces.cli.profile_manager as pm_mod
 from monika.interfaces.cli.context import cli_main
 
 

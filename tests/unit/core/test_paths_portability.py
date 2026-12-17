@@ -10,8 +10,6 @@ import runpy
 import sqlite3
 import sys
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any
 from unittest.mock import patch
 
 import pytest

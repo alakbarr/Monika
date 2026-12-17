@@ -12,7 +12,6 @@ to local disk cache for reference.
 
 import hashlib
 import logging
-import os
 from pathlib import Path
 from typing import Optional, Tuple, Union
 

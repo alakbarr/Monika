@@ -11,10 +11,8 @@ Tests all critical fixes:
 8. HeartbeatManager tracks consecutive failures and trips circuit breaker on >= 3 failures.
 """
 
-import asyncio
-import math
 import time
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 

@@ -5,12 +5,10 @@ Verifies Phase 5 requirements of the Monika Profitability Remediation Plan.
 
 from datetime import datetime, timezone
 import pandas as pd
-import pytest
 
 from monika.application.analysis.evaluation.decision_quality import (
     DecisionQualityEvaluator,
     EvaluationOutcome,
-    QualityMetrics,
 )
 
 

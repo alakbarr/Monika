@@ -32,14 +32,11 @@ import collections
 import hashlib
 import json
 import logging
-import os
 import re
 import shutil
-import subprocess
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from monika.application.skills.skills_guard import SkillAuditReport, SkillsGuard
 from monika.core.paths import get_runtime_skills_dir, get_skills_dir

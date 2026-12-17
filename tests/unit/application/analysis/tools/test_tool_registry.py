@@ -1,5 +1,4 @@
-import pytest
-from monika.application.analysis.tools.tool_registry import ProgressiveToolRegistry, default_registry
+from monika.application.analysis.tools.tool_registry import ProgressiveToolRegistry
 
 
 def test_registry_init_and_get_tool():

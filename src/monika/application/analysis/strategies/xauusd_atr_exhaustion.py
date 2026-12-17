@@ -65,7 +65,6 @@ class XAUUSDATRExhaustionStrategy(EdgeStrategy):
         highs = np.array([float(c.high if hasattr(c, "high") else c["high"]) for c in candles], dtype=np.float64)
         lows = np.array([float(c.low if hasattr(c, "low") else c["low"]) for c in candles], dtype=np.float64)
         closes = np.array([float(c.close if hasattr(c, "close") else c["close"]) for c in candles], dtype=np.float64)
-        opens = np.array([float(c.open if hasattr(c, "open") else c["open"]) for c in candles], dtype=np.float64)
 
         # True Range
         prev_closes = np.roll(closes, 1)

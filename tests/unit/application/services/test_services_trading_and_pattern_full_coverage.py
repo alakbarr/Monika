@@ -13,7 +13,7 @@ import math
 from pathlib import Path
 import time
 from types import SimpleNamespace
-from typing import Any, AsyncGenerator, Dict, List, Mapping, Optional, Sequence
+from typing import Any, AsyncGenerator, Mapping, Optional, Sequence
 
 import numpy as np
 import pytest
@@ -30,7 +30,7 @@ from monika.application.services.pattern_similarity import (
 )
 from monika.core import paths as core_paths
 from monika.core.container import get_container
-from monika.core.security.estop import arm_estop, disarm_estop
+from monika.core.security.estop import disarm_estop
 from monika.domain.indicators.pattern_similarity.models import (
     MarketContext,
     MultiTimeframeScreeningResult,

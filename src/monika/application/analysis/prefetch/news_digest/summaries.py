@@ -8,15 +8,11 @@ Deterministic macro/currency fallback summary generators and classification heal
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from typing import Any, Dict, Optional, Sequence
 
 import monika.core.primitives.clock as clock
 from monika.domain.ports.macro_data_port import get_macro_data_port
-from monika.application.analysis.prefetch.news_digest.helpers import (
-    _format_news_item_for_prompt,
-    _jaccard_title_similarity,
-)
 
 
 def generate_deterministic_macro_summary(

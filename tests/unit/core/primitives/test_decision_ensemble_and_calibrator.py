@@ -15,11 +15,10 @@ from unittest.mock import AsyncMock
 
 from hypothesis import given, settings as hyp_settings, strategies as st
 import pytest
-from typesafe_sdk import ChoiceAnswer, NoulAnswer, ScoreAnswer, Usage
+from typesafe_sdk import NoulAnswer
 
 from monika.application.calibration.decision_calibrator import (
     DecisionCalibratorEntry,
-    DecisionModelCalibrator,
     compute_calibration_metrics,
     get_decision_calibrator,
     reset_decision_calibrator,

@@ -9,7 +9,7 @@ from typing import Any, Mapping, Optional, Sequence
 import pandas as pd
 import pytest
 
-from monika.application.analytics import _workspace_chart_renderer, chart_generator, performance_reviewer
+from monika.application.analytics import performance_reviewer
 from monika.application.analytics.chart_generator import (
     generate_candlestick_chart,
     generate_candlestick_chart_async,

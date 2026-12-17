@@ -3,7 +3,6 @@
 # Description: Unit tests for Unified Application Composition Root & ServiceContainer
 # ==============================================================================
 
-import pytest
 from unittest.mock import MagicMock, patch
 
 from monika.application.bootstrap import (

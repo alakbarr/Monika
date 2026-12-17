@@ -5,13 +5,10 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from datetime import datetime
+from typing import Any, Dict, Optional
 
-import monika.core.primitives.clock as clock
 from monika.core.risk.quant_scorecard import is_quant_brier_exempt_source
-from monika.domain.ports.analysis_repository import get_analysis_data_port
-from monika.domain.ports.memory_store_port import get_memory_store_port
 
 logger = logging.getLogger("TradingAgent.SignalArbitrator")
 

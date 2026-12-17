@@ -7,7 +7,6 @@ import os
 import yaml
 import tempfile
 from pathlib import Path
-import pytest
 
 from monika.application.plugins.engine.installer import (
     validate_package_spec,

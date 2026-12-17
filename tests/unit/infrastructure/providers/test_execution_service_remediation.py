@@ -3,7 +3,6 @@ Unit test suite verifying all consolidated audit remediations.
 """
 
 import pytest
-import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 import yaml
 import re

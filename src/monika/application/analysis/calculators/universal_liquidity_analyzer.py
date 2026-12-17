@@ -10,10 +10,9 @@ interbank money market funding, corporate credit spreads (HY OAS), and US Treasu
 
 import json
 import logging
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from datetime import datetime
+from typing import Any, Dict, Optional
 
-from monika.core.primitives import clock
 from monika.domain.ports.macro_data_port import get_macro_data_port
 
 logger = logging.getLogger("TradingAgent.UniversalLiquidityAnalyzer")

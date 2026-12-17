@@ -1,6 +1,6 @@
 """Compositional per-asset analysis pipeline replacing deep mixin inheritance."""
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from monika.application.analysis.stages.per_asset.evaluation_context import AssetEvaluationContext
 

@@ -7,7 +7,6 @@ in structured JSONL format for offline reflective prompt optimization.
 
 import json
 import logging
-import os
 import sys
 from contextlib import contextmanager
 from datetime import datetime, timezone

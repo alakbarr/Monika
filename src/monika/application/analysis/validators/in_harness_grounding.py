@@ -14,7 +14,7 @@ Rejects or corrects hallucinations BEFORE the output is accepted by the stage or
 import logging
 import math
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 logger = logging.getLogger("TradingAgent.InHarnessGrounding")
 

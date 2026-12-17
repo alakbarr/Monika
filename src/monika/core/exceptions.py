@@ -3,7 +3,7 @@ Core exception taxonomy for Monika quantitative trading platform.
 Provides a unified, structured hierarchy for domain, infrastructure, and application errors.
 """
 
-from typing import Any, Dict, Optional
+from typing import Any
 
 
 class MonikaError(Exception):

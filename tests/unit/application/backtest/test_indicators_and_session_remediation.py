@@ -140,7 +140,6 @@ class TestIndicatorsRemediation:
 
     def test_structure_fvg_max_distance_and_div_zero_guard(self):
         """Verify FVG_MAX_DISTANCE includes XBRUSD and XTIUSD."""
-        from monika.domain.indicators.smc.structure_breaks import MarketStructureAnalyzer
         from monika.domain.indicators.smc.models import FVG_MAX_DISTANCE
 
         assert "XBRUSD" in FVG_MAX_DISTANCE

@@ -5,11 +5,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 
-from monika.application.agent.chat.history import HistoryComponent
 from monika.application.agent.harness.context_budget_manager import ContextBudgetManager
 from monika.application.agent.harness.context_compressor import ContextCompressor
 from monika.application.agent.harness.general_tool_pruner import GeneralToolPruner

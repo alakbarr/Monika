@@ -19,7 +19,7 @@ import lxml.html as lxml_html
 
 from monika.core.paths import get_data_dir
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
-from monika.core.security.ssrf_guard import SSRFViolationError, validate_request_url
+from monika.core.security.ssrf_guard import SSRFViolationError
 from monika.core.serialization import fast_json
 from monika.infrastructure.data_ingestion.scrapers.models import CalendarEvent
 from monika.infrastructure.network.http_client_factory import HttpClientFactory, fetch_public_url_sync

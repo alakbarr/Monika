@@ -15,7 +15,6 @@ from datetime import UTC, datetime
 from typing import Any, Optional
 
 from monika.core.analytics.trade_metrics import binomial_confidence_interval, is_trade_win
-from monika.core.container import get_container
 from monika.core.primitives.constants import MARKET_OUTCOME_EXIT_REASONS
 from monika.domain.ports.analytics_store_port import AnalyticsQueryStorePort
 from monika.domain.ports.notification_port import NotificationPort

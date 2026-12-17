@@ -1,9 +1,9 @@
 import json
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
-from datetime import datetime, timezone, timedelta
+from datetime import timedelta
 from tests.conftest import create_mock_async_session
-from monika.infrastructure.database.models import UserMarketIntel, ActivityLog, FundamentalBrief
+from monika.infrastructure.database.models import UserMarketIntel, FundamentalBrief
 import monika.core.primitives.clock as clock
 
 

@@ -2,7 +2,6 @@
 Unit tests for benchmark/alpha_arena.py (Elo rating calculations and tournament management).
 """
 
-import pytest
 from monika.application.benchmark.alpha_arena import (
     AlphaArenaTournament,
     update_elo,

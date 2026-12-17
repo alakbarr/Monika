@@ -3,7 +3,6 @@
 # ==============================================================================
 
 import pytest
-from unittest.mock import AsyncMock, MagicMock
 from monika.application.agent.harness.context_compressor import ContextCompressor, TRADING_SUMMARY_SECTIONS
 
 

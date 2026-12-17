@@ -4,7 +4,7 @@
 
 import asyncio
 import pytest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 from monika.domain.execution.order_emulator import ClientOrderEmulator, TrackedPosition
 from monika.core.primitives.event_bus import EventBus, TickPriceEvent
 
@@ -344,7 +344,6 @@ def test_evaluate_pending_order_gap_slippage():
 @pytest.mark.asyncio
 async def test_order_emulator_stops_level_protection():
     """Verify broker stops_level protects against illegal close modifications."""
-    from types import SimpleNamespace
 
     emulator = ClientOrderEmulator(
         settings={

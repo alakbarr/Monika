@@ -10,9 +10,6 @@ import json
 import os
 from pathlib import Path
 import queue
-import runpy
-import socket
-import subprocess
 import sys
 import threading
 import types
@@ -24,8 +21,6 @@ import pytest
 import monika.infrastructure.auth as auth_pkg
 import monika.infrastructure.auth.antigravity_bridge_launcher as launcher
 import monika.infrastructure.auth.acp_protocol as acp_proto
-import monika.infrastructure.auth.acp_server as acp_srv
-import monika.infrastructure.auth.acp_worker as acp_wkr
 import monika.infrastructure.auth.antigravity_bridge as ag_bridge
 import monika.infrastructure.auth.codex_device_flow as codex_flow
 import monika.infrastructure.auth.oauth_store as oauth_store

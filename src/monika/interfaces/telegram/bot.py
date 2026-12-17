@@ -18,7 +18,7 @@ from typing import Any, Optional
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
-from telegram.ext import ApplicationBuilder, ContextTypes
+from telegram.ext import ApplicationBuilder as ApplicationBuilder, ContextTypes
 
 from monika.application.bootstrap import bootstrap_runtime as _bootstrap_runtime
 from monika.core.config.settings import is_placeholder_secret, load_settings

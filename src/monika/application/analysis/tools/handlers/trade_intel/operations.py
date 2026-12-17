@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import math
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -38,7 +37,6 @@ def _runtime() -> ToolTradeIntelRuntimePort:
 
 from monika.application.analysis.tools.handlers.trade_intel._user_alert_helpers import (
     handle_create_price_alert_impl,
-    handle_schedule_pre_news_shield,
 )
 
 

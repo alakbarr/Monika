@@ -1,4 +1,3 @@
-import pytest
 from monika.core.telemetry.tracing.otlp_exporter import OTLPSpanExporter
 
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 from typing import Any, ClassVar, Optional
 
-from monika.core.models.store import ModelCatalogStore
 from monika.infrastructure.llm.rate_limiting._payload_pacing import GEMINI_PROVIDER_KEY_COOLDOWNS
 from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import (
     GeminiRateLimiter,
@@ -41,7 +40,6 @@ from monika.infrastructure.providers.gemini.request_builder import (
 from monika.infrastructure.providers.gemini.tool_transport import execute_tool_agent_loop
 from monika.infrastructure.providers.gemini.transport import execute_generate_loop
 from monika.infrastructure.providers.gemini_protocol import (
-    GEMINI_THINKING_LEVEL_MAP,
     resolve_gemini_thinking_level,
 )
 

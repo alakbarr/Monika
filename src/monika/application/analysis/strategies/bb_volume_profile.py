@@ -1,11 +1,10 @@
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 import numpy as np
-import pandas as pd
 
 from monika.application.analysis.calculators.volume_profile import compute_volume_profile
-from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal, EdgeStrategy
+from monika.application.analysis.strategies.base_strategy import EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.domain.market.instrument_identity import resolve_instrument_identity
 
@@ -45,7 +44,6 @@ class BBVolumeProfileMeanReversion(EdgeStrategy):
         closes = [c.close for c in candles]
         highs = [c.high for c in candles]
         lows = [c.low for c in candles]
-        volumes = [c.volume for c in candles]
 
         # Compute Bollinger Bands
         recent_closes = closes[-bb_period:]

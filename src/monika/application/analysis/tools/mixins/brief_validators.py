@@ -9,7 +9,6 @@ validation functions for Stage 1 Fundamental Brief submission.
 
 from __future__ import annotations
 
-import logging
 import re
 from typing import Any, Callable, List
 

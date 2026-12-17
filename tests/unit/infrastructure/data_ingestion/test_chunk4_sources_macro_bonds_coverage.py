@@ -9,9 +9,7 @@ import logging
 import runpy
 import sys
 import threading
-import time
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
@@ -37,11 +35,8 @@ from monika.infrastructure.data_ingestion.sources import (
 from monika.infrastructure.database.domain_models.market import PriceOHLCV, VIXData
 from monika.infrastructure.database.models import (
     BondYieldData,
-    COTReport,
     EconomicReportDecomposition,
     InterestRate,
-    MacroLiquidityCreditMetric,
-    SystemConfig,
     TreasuryYield,
 )
 

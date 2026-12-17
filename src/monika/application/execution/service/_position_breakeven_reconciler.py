@@ -7,7 +7,6 @@
 import asyncio
 from datetime import datetime, timezone
 import json
-import logging
 from typing import Any, Optional
 
 from monika.domain.entities.payload_contracts import (

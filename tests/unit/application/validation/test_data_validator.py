@@ -1,6 +1,6 @@
 from tests.conftest import create_mock_async_session
 import pytest
-from unittest.mock import MagicMock, AsyncMock, patch
+from unittest.mock import MagicMock, patch
 from monika.application.validation.data_validator import (
     validate_data_freshness,
     check_data_coherence,

@@ -9,7 +9,6 @@ Handles sessions, logs, doctor, setup, and profile management.
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 import logging
 import os

@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 
 from monika.application.services.order_flow_service import OrderFlowService, fetch_latest_order_flow
-from monika.domain.indicators.order_flow import OrderFlowEngine, OrderFlowSnapshot
+from monika.domain.indicators.order_flow import OrderFlowEngine
 from monika.infrastructure.database.models import PriceOHLCV, TechnicalIndicator
 
 

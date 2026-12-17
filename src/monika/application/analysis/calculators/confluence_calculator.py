@@ -1,14 +1,12 @@
 import asyncio
-import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Optional
 
 import pandas as pd
 
 import monika.core.primitives.clock as clock
-from monika.core.calibration.cot_thresholds import cot_extreme_score
-from monika.domain.market.instrument_identity import SYMBOL_TO_COT_MAP, get_cot_code_for_symbol
+from monika.domain.market.instrument_identity import SYMBOL_TO_COT_MAP
 from monika.domain.ports.analysis_repository import get_analysis_data_port
 from monika.domain.ports.macro_data_port import get_macro_data_port
 
@@ -19,7 +17,7 @@ SYMBOL_TO_COT_CODE = dict(SYMBOL_TO_COT_MAP)
 
 from monika.application.analysis.calculators.confluence_priced_in import (
     _get_cot_alignment_value,
-    calculate_priced_in_subscores,
+    calculate_priced_in_subscores as calculate_priced_in_subscores,
 )
 
 

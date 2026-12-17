@@ -19,13 +19,9 @@ Covers:
 import pytest
 import asyncio
 import hashlib
-import re
-import sys
 import argparse
-from datetime import datetime, timezone, timedelta
-from unittest.mock import AsyncMock, MagicMock, patch
-
-from monika.core.primitives import clock
+from datetime import datetime, timezone
+from unittest.mock import MagicMock, patch
 
 
 # ==============================================================================

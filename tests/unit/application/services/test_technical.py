@@ -2,9 +2,8 @@ from tests.conftest import create_mock_async_session
 import pytest
 import pandas as pd
 import numpy as np
-import json
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, MagicMock
 from monika.application.services.technical_indicator_service import (
     TechnicalIndicatorService as TechnicalIndicatorCalculator,
 )

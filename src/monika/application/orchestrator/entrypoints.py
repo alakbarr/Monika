@@ -22,7 +22,6 @@ from monika.application.agent.task_registry import (
 )
 from monika.application.orchestrator.agent import TradingAgent
 from monika.application.orchestrator.lifecycle import BANNER
-from monika.core.config.settings import load_all_config
 from monika.core.platform import configure_event_loop
 from monika.domain.ports.persistence_port import PersistencePort
 from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort

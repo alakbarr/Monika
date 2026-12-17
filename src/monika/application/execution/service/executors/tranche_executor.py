@@ -10,20 +10,17 @@ Handles splitting orders into sequential or multi-target sub-legs (e.g. TP1/TP2 
 from __future__ import annotations
 
 import asyncio
-import copy
 import hashlib
 import inspect
 import logging
 import math
 import random
-import time
 import uuid
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import monika.core.primitives.clock as clock
 from monika.core.container import resolve_port
 from monika.application.execution.service.base import _ExecutionServiceBase
-from monika.application.execution.service.submission_gateway import OrderSubmissionGateway
 from monika.domain.entities.order_status import OrderStatus
 from monika.domain.execution.order_creator import OrderCreator
 from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
@@ -52,8 +49,6 @@ class TrancheOrderComponent(_ExecutionServiceBase):
         from monika.application.execution.service.order_executor import (
             AgentNotifier,
             mark_analysis_executed,
-            safe_commit,
-            transactional_advisory_lock,
         )
         from monika.application.execution.service.submission_gateway import OrderSubmissionGateway
 

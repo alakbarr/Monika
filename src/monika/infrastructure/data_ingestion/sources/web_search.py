@@ -19,7 +19,7 @@ import logging
 import os
 import re
 from collections import OrderedDict
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 import json
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote_plus, unquote, urlencode

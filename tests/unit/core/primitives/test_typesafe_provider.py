@@ -15,7 +15,7 @@ from monika.core.primitives.decision_primitives import (
     build_adjudication_questions,
     build_realtime_news_questions,
 )
-from typesafe_sdk import SystemOneResponse, ChoiceAnswer, NoulAnswer, ScoreAnswer
+from typesafe_sdk import SystemOneResponse, ChoiceAnswer, NoulAnswer
 from typesafe_sdk._core.response_types import Usage
 
 
@@ -538,7 +538,6 @@ async def test_context_verifier_jev_mapping():
     """Verify that PatternContextVerifier correctly processes Decision Model responses."""
     from monika.application.services.pattern_similarity.context_verifier import PatternContextVerifier
     from monika.domain.indicators.pattern_similarity.models import ContextVerdict, MarketContext, PatternMatch
-    from datetime import datetime, timezone
 
     verifier = PatternContextVerifier()
 

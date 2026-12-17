@@ -292,7 +292,6 @@ class SpecialistCouncil:
             )
         # Basic indicators fallback
         regime = bundle_data.get("market_regime", "RANGING").upper()
-        smc = bundle_data.get("get_smc_zones_H4", {})
         bias = "NEUTRAL"
         conf = 0.5
         if "BULLISH" in regime:
@@ -429,7 +428,6 @@ class SpecialistCouncil:
             )
 
         # Determine optimal entry order type
-        atr = bundle_data.get("get_atr_H4", 0.0015)
         spread = bundle_data.get("spread_pips", 1.2)
 
         # Default execution params

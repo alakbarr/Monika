@@ -2,9 +2,7 @@
 # File: tests/provider/test_tool_schema_normalizer.py
 # ==============================================================================
 
-import pytest
 from monika.infrastructure.providers.schema_normalizer import (
-    CanonicalToolSchema,
     ToolSchemaNormalizer,
 )
 

@@ -2,7 +2,6 @@
 # File: tests/utils/test_instrument_identity.py
 # ==============================================================================
 
-import pytest
 from monika.domain.market.instrument_identity import resolve_instrument_identity
 
 

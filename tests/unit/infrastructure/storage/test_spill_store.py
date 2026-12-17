@@ -4,7 +4,6 @@ Unit tests for Output Spill Store (Phase 7.4).
 
 import tempfile
 from pathlib import Path
-import pytest
 from monika.infrastructure.storage.spill_store import SpillStore
 
 

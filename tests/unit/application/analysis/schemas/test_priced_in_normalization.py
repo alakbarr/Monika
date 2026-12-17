@@ -1,4 +1,3 @@
-import pytest
 from monika.application.analysis.schemas.sub_models import PricedInAssessment
 from monika.application.analysis.schemas.analysis_schemas import SubmitAssetAnalysisSchema
 from monika.core.risk.quant_scorecard import evaluate_analysis_scorecard

@@ -1,6 +1,5 @@
 from tests.conftest import create_mock_async_session
 import pytest
-import math
 from unittest.mock import AsyncMock, MagicMock, patch
 from monika.domain.risk.portfolio_correlation_gate import (
     _get_usd_directional_delta,

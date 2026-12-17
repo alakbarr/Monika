@@ -1,7 +1,7 @@
 """Unit tests for synthesized strategy resilience and safe_evaluate error boundary."""
 
 import pytest
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, patch
 from tests.conftest import create_mock_async_session
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal, CandleDict
 from monika.application.analysis.strategies.registry import StrategyRegistry
@@ -706,10 +706,8 @@ async def test_strategy_registry_quarantines_uncompilable_strategy():
 async def test_strategy_registry_self_heals_from_disk(tmp_path, monkeypatch):
     """Verify that a synthesized strategy with corrupt DB code self-heals if disk has valid code."""
     import json
-    from pathlib import Path
     from unittest.mock import MagicMock
     from monika.infrastructure.database.models import SystemConfig
-    from sqlalchemy.sql.dml import Update
 
     StrategyRegistry._blacklisted_ids.clear()
     s_id = "alpha_self_heal_test_123"

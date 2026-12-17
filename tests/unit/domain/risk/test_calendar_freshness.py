@@ -4,7 +4,7 @@ from tests.conftest import create_mock_async_session
 # File: tests/risk/test_calendar_freshness.py
 # ==============================================================================
 import pytest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 from datetime import datetime, timezone, timedelta
 
 from monika.domain.risk.risk_gate import RiskGate

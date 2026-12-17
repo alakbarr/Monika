@@ -5,7 +5,6 @@ Events emitted at key decision points with correlation/causation chain.
 Supports post-mortem replay and audit trail queries.
 """
 
-import asyncio
 import inspect
 import logging
 import uuid

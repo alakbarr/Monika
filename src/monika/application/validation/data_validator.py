@@ -5,16 +5,11 @@
 """Validator Data — Cek kebaruan (freshness) data di DB sebelum analisis."""
 
 import logging
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from typing import Any, Optional
 
 from monika.core.validation.market_calendar import (
-    _NY_TZ,
-    _easter_sunday,
-    _is_nyse_holiday,
-    _last_weekday,
-    _nth_weekday,
-    _observed_date,
+    _is_nyse_holiday as _is_nyse_holiday,
     is_equity_market_closed,
     is_forex_market_closed,
     is_market_reopen_window,

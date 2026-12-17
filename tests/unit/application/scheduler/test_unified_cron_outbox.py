@@ -3,7 +3,6 @@
 # Monika Unified Cron Outbox Delivery Lease Test Suite
 # ==============================================================================
 
-import time
 import pytest
 from monika.application.scheduler.unified_cron_engine import (
     UnifiedCronEngine,

@@ -451,7 +451,6 @@ async def test_additional_hitl_mt5_expenses_and_emergency_accounting_branches(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Cover remaining edge branches across HITL actions, keepalive, MT5 tools, WS turn, and emergency accounting."""
-    from monika.application.agent.chat.action_state import ActionStateComponent
     from monika.application.agent.chat.coordinator import ChatAgent
     from monika.application.execution.service._emergency_paper_close import (
         apply_live_ticket_close_accounting,

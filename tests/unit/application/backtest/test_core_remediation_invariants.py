@@ -5,7 +5,7 @@ Unit & Regression Tests for Remediation Phase 0 & Phase 1.
 """
 import pytest
 import numpy as np
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 from monika.infrastructure.database.models import BacktestRun, BacktestTrade, PaperTradeRecord, AssetAnalysis
 from monika.application.backtest.report_generator import ReportGenerator
 from monika.application.backtest.outcome_evaluator import OutcomeEvaluator
@@ -14,7 +14,7 @@ from monika.application.calibration.confidence_calibrator import (
     apply_calibration_correction,
 )
 from monika.application.analysis.schemas import SubmitFundamentalBriefSchema
-from monika.domain.risk.position_sizing import PositionSizer, InstrumentSpec
+from monika.domain.risk.position_sizing import PositionSizer
 
 
 def test_sharpe_ratio_annualization_sqrt_252():

@@ -353,6 +353,12 @@ def test_risk_config_canonical_aliases_and_fail_closed_coalescing() -> None:
     # Non-dict input and unparseable canonical/alias inputs fail Pydantic validation cleanly
     with pytest.raises(ValidationError):
         RiskConfig.model_validate("not_a_dict")
+
+    # Out-of-bounds or non-finite values MUST fail closed even when a valid sibling alias exists
+    with pytest.raises(ValidationError):
+        RiskConfig.model_validate({"max_daily_drawdown_percent": 99.0, "daily_drawdown_limit": 4.0})
+    with pytest.raises(ValidationError):
+        RiskConfig.model_validate({"risk_percent_per_trade": 1.0, "risk_per_trade_pct": float("nan")})
     with pytest.raises(ValidationError):
         RiskConfig.model_validate({"risk_percent_per_trade": "invalid_num", "risk_per_trade_pct": 1.0})
     with pytest.raises(ValidationError):

@@ -28,7 +28,6 @@ import monika.application.analysis.stages.per_asset.context_builder as cbuild_mo
 import monika.application.analysis.stages.per_asset.context_data_fetch as cdf_mod
 import monika.application.analysis.stages.per_asset.context_helpers as ch_mod
 import monika.application.analysis.stages.per_asset.runner as runner_mod
-import monika.application.analysis.stages.per_asset.specialist_council as sc_mod
 import monika.application.analysis.stages.per_asset.specialist_helpers as sh_mod
 import monika.application.analysis.stages.per_asset.specialist_pipeline as sp_mod
 import monika.application.analysis.stages.per_asset.specialist_synthesis as ss_mod

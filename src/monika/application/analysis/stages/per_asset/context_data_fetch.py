@@ -2,12 +2,8 @@
 # File: analysis/stages/per_asset/context_builder.py
 # ==============================================================================
 
-import asyncio
-import json
 import logging
-import sys
-from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Union
+from typing import TYPE_CHECKING, Any
 
 logger = logging.getLogger("TradingAgent.PerAsset.ContextBuilder")
 
@@ -16,17 +12,9 @@ if TYPE_CHECKING:
 
 
 import monika.core.primitives.clock as clock
-from monika.core.config.risk_defaults import DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE, DEFAULT_MAX_CONFLUENCE_SCORE
+from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
 from monika.domain.ports.analysis_repository import get_analysis_data_port
-from monika.domain.ports.macro_data_port import get_macro_data_port
 from monika.domain.ports.memory_store_port import get_memory_store_port
-from monika.domain.ports.notifier import get_notifier
-from monika.domain.ports.runtime_ports import (
-    build_tiered_prompt,
-    get_cache_breakpoint_manager_cls,
-    get_read_session_scope,
-    get_universal_execution_discipline,
-)
 
 
 def _get_clock():
@@ -65,14 +53,9 @@ _STAGE2_SYNERGY_AND_EXECUTION_RULES = (
 )
 
 from monika.application.analysis.stages.per_asset.context_helpers import (
-    SPECIALIST_PROMPTS,
     SYMBOL_TO_COT,
-    SYSTEM_PROMPT_STATIC,
-    _compose_skill,
     _format_stage2_synergy_and_execution_rules,
-    _render_specialist_prompt,
     get_cot_code_for_symbol,
-    get_dynamic_micro_skills,
     logger,
 )
 
@@ -107,7 +90,7 @@ async def _context_data_fetch__fetch_dynamic_micro_lessons(
 async def _context_data_fetch__fetch_previous_analysis(
     self: "ContextBuilderComponent", session: Any, symbol: str
 ) -> str:
-    from datetime import datetime, timedelta, timezone
+    from datetime import timezone
 
     data_port = get_analysis_data_port(session)
     if data_port is None:
@@ -273,7 +256,6 @@ async def _context_data_fetch__get_performance_context(
     """Menyusun metrik akurasi (win rate & PnL) untuk evaluasi bias (feedback loop)."""
     try:
         from monika.application.analytics.analysis_tracker import (
-            get_adaptive_threshold_hints,
             get_per_asset_bias_report,
         )
         from monika.application.analytics.paper_tracker import PaperTracker
@@ -364,11 +346,6 @@ async def _context_data_fetch__get_performance_context(
 
 def _context_data_fetch__build_user_message(self: "ContextBuilderComponent", symbol: str) -> str:
     """Menyiapkan instruksi langkah demi langkah (playbook sequence) untuk dianalisis AI."""
-
-    from monika.application.protocol.context_coherence import get_base_quote_tags
-
-    currencies = get_base_quote_tags(symbol)
-    cot_code = get_cot_code_for_symbol(symbol) or SYMBOL_TO_COT.get(symbol, "")
 
     # Special instructions untuk OIL dan BTC
     special_notes = ""

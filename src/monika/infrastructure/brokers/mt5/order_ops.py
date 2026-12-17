@@ -4,7 +4,6 @@ Synchronous MT5 order and position manipulation primitives.
 
 import math
 import re
-import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
@@ -14,8 +13,6 @@ from monika.domain.risk.position_math import quantize_price, quantize_volume_dow
 
 from .constants import _resolve_broker_symbol, logger
 from ._history_helpers import (
-    _DEAL_ENTRY_LABELS,
-    _DEAL_REASON_LABELS,
     _normalize_mt5_deal_dict,
     _normalize_mt5_order_dict,
     _to_mt5_server_dt,

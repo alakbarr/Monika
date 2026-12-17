@@ -8,8 +8,6 @@ Unit tests verifying Phase 1 P0 Safety & Financial Gap remediations:
 6. TurnToolRound read vs mutation tool classification.
 """
 
-import asyncio
-import json
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -19,8 +17,6 @@ from monika.application.graph.nodes.debate.debate_judge_node import debate_judge
 from monika.application.skills.skills_guard import SkillsGuard
 from monika.application.skills.skills_hub import SkillsHub
 from monika.domain.risk.risk_gate import RiskGate
-from monika.domain.risk.trade_proposal import TradeProposal
-from monika.infrastructure.database.models import Position
 
 
 @pytest.mark.asyncio

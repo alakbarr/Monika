@@ -16,7 +16,6 @@ from monika.application.calibration.confidence_calibrator import (
     calibrate_probability,
     compute_confidence_calibration,
     evaluate_oos_brier_gate,
-    fit_isotonic_pav,
     fit_platt_scaling,
     get_calibrated_confidence,
 )

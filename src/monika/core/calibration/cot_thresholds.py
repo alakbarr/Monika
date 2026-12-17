@@ -1,5 +1,4 @@
 import math
-from typing import Optional
 
 
 def get_cot_extreme_thresholds(symbol: str, history_percentiles: list | None = None) -> dict:

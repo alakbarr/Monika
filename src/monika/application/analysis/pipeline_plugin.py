@@ -8,7 +8,7 @@ Decouples the complete analysis cycle / trading style into swappable plugins.
 """
 
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from monika.application.plugins.engine.contract import PluginCategory, PluginMetadata, TradingPlugin
 from monika.domain.risk.trade_proposal import TradeProposal

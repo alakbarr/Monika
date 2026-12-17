@@ -9,7 +9,6 @@ and SSVP / Context Discrepancy Score (CDS) drift validation helpers.
 
 from __future__ import annotations
 
-import logging
 from typing import Any, Optional
 
 import monika.core.primitives.clock as clock

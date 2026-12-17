@@ -12,10 +12,6 @@ Unit tests for Token Efficiency Architectural Optimizations:
 10. Adaptive LLMLingua-2 Hardware Detection (AdaptiveLLMLinguaCompressor)
 """
 
-import pytest
-import json
-from unittest.mock import AsyncMock, MagicMock
-
 
 # 1. Compaction Threshold Tests
 def test_compaction_thresholds():

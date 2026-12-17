@@ -9,29 +9,23 @@ News digest generation, currency summaries, consistency validation, and cache ma
 from __future__ import annotations
 
 import json
-import re
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Sequence, Union
+from datetime import timedelta
+from typing import Any, Optional
 
 import monika.core.primitives.clock as clock
 from monika.domain.ports.analysis_repository import get_analysis_data_port
 from monika.domain.ports.macro_data_port import get_macro_data_port
-from monika.domain.ports.runtime_ports import get_client_for_task, resolve_effective_max_tokens
+from monika.domain.ports.runtime_ports import get_client_for_task as get_client_for_task
 from monika.application.analysis.prefetch.news_digest.base import (
-    _NewsDigestBase,
     logger,
 )
 from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 from monika.application.analysis.prefetch.news_digest.reconciliation import (
     format_currency_signal_anchor,
 )
-from monika.application.analysis.prefetch.news_digest.constants import (
-    DIGEST_CONSISTENCY_SCHEMA,
-)
 from monika.application.analysis.prefetch.news_digest.helpers import (
     _deduplicate_items_by_title,
     _detect_digest_section_defect,
-    _extract_numeric_claims,
     _flag_ungrounded_numbers,
     _format_news_item_for_prompt,
     _jaccard_similarity_from_tokens,
@@ -45,8 +39,6 @@ from monika.application.analysis.prefetch.news_digest.summaries import (
 )
 
 from monika.application.analysis.prefetch.news_digest.generation_helpers import (
-    NEWS_DIGEST_VERIFIER_SYSTEM_PROMPT,
-    RECONCILE_DIGEST_SYSTEM_PROMPT,
     _NewsDigestGenerationHelpersComponent,
 )
 

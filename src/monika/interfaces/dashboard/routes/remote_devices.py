@@ -15,7 +15,6 @@ from monika.interfaces.dashboard.auth import require_owner_dep
 from monika.interfaces.dashboard.routes.common import (
     _CONTAINER_DEP,
     get_dashboard_dependency,
-    resolve_dashboard_container,
     resolve_settings_and_agent,
 )
 from monika.interfaces.dashboard.schemas.remote_devices import (

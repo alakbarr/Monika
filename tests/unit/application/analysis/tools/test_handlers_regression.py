@@ -8,7 +8,6 @@ from unittest.mock import AsyncMock, MagicMock
 from monika.application.analysis.tools.handlers.category_loader import (
     handle_load_tool_category,
     handle_get_market_context,
-    handle_get_institutional_data,
 )
 from monika.application.analysis.tools.handlers.market_data import (
     GetPriceDataHandler,

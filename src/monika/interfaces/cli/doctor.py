@@ -13,7 +13,6 @@ rich console tables and stamps.
 from __future__ import annotations
 
 import logging
-from typing import List, Optional
 
 from monika.application.diagnostics.doctor import (
     DiagnosticItem,

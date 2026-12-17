@@ -15,14 +15,12 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from monika.application.analysis.debate.bear_analyst import (
-    generate_bear_claim,
     generate_bear_dissent,
     generate_bear_rebuttal,
 )
 from monika.application.analysis.debate.blackboard import DebateBlackboard
 from monika.application.analysis.debate.bull_analyst import (
     generate_bull_advocacy,
-    generate_bull_claim,
     generate_bull_rebuttal,
 )
 from monika.application.analysis.debate.investment_judge import evaluate_debate

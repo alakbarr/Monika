@@ -7,8 +7,6 @@ Verification suite for Phase 8 architecture hygiene, utility relocation,
 and canonical module re-export backward compatibility.
 """
 
-import pytest
-
 
 def test_brent_yfinance_relocation():
     """Verify brent_yfinance canonical import in infrastructure and absence of domain hack."""
@@ -28,7 +26,6 @@ def test_security_guards_relocation():
     from monika.core.security.nt_guard import (
         assert_safe_nt_path as canonical_nt,
         is_dangerous_nt_namespace,
-        SecurityViolationError,
     )
     from monika.core.security.nt_guard import assert_safe_nt_path as shim_nt
 

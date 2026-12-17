@@ -14,8 +14,6 @@ Refactored into modular components under `execution/service/`:
 
 import asyncio
 import logging
-from dataclasses import dataclass
-from datetime import datetime
 from typing import Any, Optional
 
 from monika.core.container import resolve_port, resolve_shared_position_sizer, resolve_shared_risk_gate
@@ -35,7 +33,7 @@ from monika.core.config.settings import resolve_execution_adapter_type
 from monika.domain.ports.broker_gateway_port import BrokerGatewayPort, OrderRateThrottlerPort
 from monika.domain.ports.execution import BrokerPort
 from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
-from monika.domain.risk.position_sizing import PositionSizer, SizingResult
+from monika.domain.risk.position_sizing import PositionSizer
 from monika.domain.risk.risk_gate import RiskGate
 
 logger = logging.getLogger("TradingAgent.ExecutionService")

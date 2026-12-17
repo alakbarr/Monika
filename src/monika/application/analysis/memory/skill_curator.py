@@ -1,5 +1,3 @@
-from pathlib import Path
-
 from monika.core.paths import get_runtime_playbooks_dir
 
 # ==============================================================================
@@ -20,7 +18,7 @@ import logging
 import os
 import shutil
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Optional, Tuple
 
 import monika.core.primitives.clock as clock
 from monika.domain.ports.memory_store_port import get_memory_store_port

@@ -10,7 +10,6 @@ and Telegram bot surfaces.
 """
 
 import logging
-import os
 import re
 import subprocess
 import sys
@@ -19,8 +18,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
-from monika.application.plugins.engine.contract import PluginCategory, PluginOrigin
-from monika.application.plugins.engine.engine import PluginEngine, get_plugin_engine
+from monika.application.plugins.engine.engine import get_plugin_engine
 from monika.core.security.supply_chain_quarantine import SupplyChainQuarantine
 
 logger = logging.getLogger("TradingAgent.Harness.Installer")

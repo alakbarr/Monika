@@ -8,7 +8,6 @@ import pytest
 from monika.application.graph.nodes.state_pruner import (
     prune_after_fundamental,
     prune_after_debate,
-    prune_before_execution,
 )
 from monika.infrastructure.graph.checkpointers.sqlite_checkpointer import SqliteCheckpointSaver
 

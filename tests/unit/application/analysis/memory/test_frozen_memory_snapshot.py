@@ -3,7 +3,6 @@ from datetime import datetime, timezone, timedelta
 from monika.application.analysis.memory.frozen_snapshot import (
     FrozenMemorySnapshot,
     FrozenSnapshotManager,
-    get_frozen_snapshot_manager,
 )
 
 

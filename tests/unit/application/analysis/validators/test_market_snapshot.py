@@ -5,7 +5,7 @@ Unit tests for Verified Market Snapshot Ground Truth (H4).
 """
 import pytest
 import json
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 from datetime import datetime, timezone
 from monika.application.analysis.validators.market_snapshot import VerifiedMarketSnapshot
 

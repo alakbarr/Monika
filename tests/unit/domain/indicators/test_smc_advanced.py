@@ -1,11 +1,7 @@
-import pytest
 import pandas as pd
-import numpy as np
-from datetime import datetime, timezone, timedelta
 
 from monika.domain.indicators.smc.advanced import detect_inducement, detect_judas_swing, detect_equal_highs_lows
-from monika.domain.indicators.smc.order_blocks import detect_breaker_blocks, compute_ob_fvg_confluence
-from monika.domain.indicators.smc.fvg import find_wick_to_wick_fvg
+from monika.domain.indicators.smc.order_blocks import compute_ob_fvg_confluence
 
 
 def test_compute_ob_fvg_confluence():

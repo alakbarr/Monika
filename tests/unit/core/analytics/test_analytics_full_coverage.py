@@ -10,15 +10,13 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from monika.core.analytics import paper_analytics, pricing, trade_metrics
+from monika.core.analytics import paper_analytics
 from monika.core.analytics.pricing import (
     _FREE,
     CanonicalUsage,
     Price,
-    PricingTier,
     cost_decimal_from_canonical,
     cost_from_canonical,
-    cost_usd,
     cost_usd_decimal,
     get_price,
     infer_provider_from_model,

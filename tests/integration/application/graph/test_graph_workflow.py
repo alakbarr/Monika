@@ -62,7 +62,6 @@ async def test_data_node_calendar_freshness_timedelta_safety():
     """Memastikan bahwa modul data_node mengimpor timedelta dan mengeksekusi logika kalender tanpa NameError."""
     import monika.application.graph.nodes.data_node as dn
     from datetime import datetime, timezone, timedelta
-    from unittest.mock import patch
 
     # Ensure timedelta is defined in data_node module namespace
     assert hasattr(dn, "timedelta")

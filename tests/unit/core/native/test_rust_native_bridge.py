@@ -9,7 +9,6 @@ import math
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -18,7 +17,6 @@ import pytest
 import monika.core.native._ffi_loader as ffi_loader
 import monika.core.native._indicators_ffi as indicators_ffi
 import monika.core.native._portfolio_ffi as portfolio_ffi
-import monika.core.native._smc_ffi as smc_ffi
 import monika.core.native.rust_bridge as rb
 from monika.application.backtest.monte_carlo_engine import MonteCarloStressTester
 from monika.application.backtest.statistical_tests import probability_of_backtest_overfitting
@@ -55,12 +53,9 @@ from monika.core.native.rust_bridge import (
     stochastic_f64,
     supertrend_f64,
     tick_rule_cvd_f64,
-    ts_argmax_f64,
-    ts_argmin_f64,
     ts_max_f64,
     ts_mean_f64,
     ts_min_f64,
-    ts_rank_f64,
     ts_std_f64,
     ts_sum_f64,
     vpin_fractional_f64,

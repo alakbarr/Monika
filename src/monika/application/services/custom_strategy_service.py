@@ -7,10 +7,9 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import re
-from typing import Any, Callable, Dict, Mapping, Optional, Sequence
+from typing import Any, Callable, Mapping, Optional, Sequence
 
 from monika.application.backtest.custom_strategy_backtester import CustomStrategyBacktestRunner
 from monika.application.backtest.indicator_catalog import list_indicator_catalog

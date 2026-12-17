@@ -25,7 +25,7 @@ from .constants import (
     PRIORITY_STANDARD,
     logger,
 )
-from .primitives import _connect, _disconnect, _get_account_info, _is_connected
+from .primitives import _connect, _disconnect, _is_connected
 
 load_monika_dotenv()
 

@@ -8,26 +8,22 @@ Hybrid State, SQLite WAL with Bounded Read Pool, FileLockGuard, FTS5 Fail-Open,
 and Session Lifecycle Lineage & Portability.
 """
 
-import json
 import sqlite3
 import tempfile
-import threading
 from pathlib import Path
-import pytest
 
 from monika.infrastructure.database.session_db_wal import (
     SessionDbWal,
-    SessionDbReadPool,
     FileLockGuard,
     check_fd_headroom,
 )
-from monika.infrastructure.database.fts5_cjk import tokenize_cjk_bigram, sanitize_fts5_term, Fts5SessionSearch
+from monika.infrastructure.database.fts5_cjk import sanitize_fts5_term, Fts5SessionSearch
 from monika.infrastructure.database.session_lifecycle import (
     SessionLifecycleManager,
     derive_session_title,
     EXPORT_SCHEMA_VERSION,
 )
-from monika.application.agent.state_rewind import StateRewindManager, CARRIER_SIDE_EFFECT_PERSISTED
+from monika.application.agent.state_rewind import StateRewindManager
 
 
 # ==============================================================================

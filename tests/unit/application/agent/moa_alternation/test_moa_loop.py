@@ -8,8 +8,6 @@ Tests cutting-edge models (Claude Sonnet 5, DeepSeek V4 Pro/V4.1 Flash, Gemini 3
 parallel fan-out, degradation handling, role alternation, and JSONL trace persistence.
 """
 
-import pytest
-
 from monika.application.agent.harness.message_repair import (
     is_role_alternation_rejection,
     merge_same_role_messages,

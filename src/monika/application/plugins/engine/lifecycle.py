@@ -29,7 +29,7 @@ import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, AsyncIterator, Callable, Dict, Optional, Tuple, Union
 
 logger = logging.getLogger("TradingAgent.Harness.Lifecycle")
 

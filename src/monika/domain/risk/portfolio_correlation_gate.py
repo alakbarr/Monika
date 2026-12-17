@@ -1,7 +1,7 @@
 import logging
 import math
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from monika.domain.market.dynamic_correlation import _static_fallback, get_rolling_correlation
 from monika.domain.market.instrument_identity import canonical_symbol

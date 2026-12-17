@@ -8,11 +8,9 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from telegram import Update, User, Message, Chat
-from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
 from monika.interfaces.telegram.command_router import (
-    CommandRouter,
     DIRECT_COMMANDS,
     COMMAND_HELP,
     CommandType,

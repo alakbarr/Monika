@@ -11,14 +11,7 @@ without introducing runtime overhead or metaclass conflicts.
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
 
 if TYPE_CHECKING:
-    import asyncio
-    from telegram import InlineKeyboardMarkup, Update
-    from telegram.ext import Application, ContextTypes
-
-    from monika.interfaces.telegram.chat_agent import ChatAgent
-    from monika.interfaces.telegram.command_router import CommandRouter
-    from monika.application.services.topic_binding_service import TopicManager
-    from monika.interfaces.telegram.voice_handler import VoiceHandler
+    pass
 
 
 class _TelegramBotBase:

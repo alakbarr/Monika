@@ -13,8 +13,8 @@ import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from monika.application.execution.service.order_executor import OrderExecutorMixin
-from monika.infrastructure.database.models import Order, OrderStatus, Position, AssetAnalysis
-from monika.application.execution.effect_gate import EffectGate, AbortRequested
+from monika.infrastructure.database.models import AssetAnalysis
+from monika.application.execution.effect_gate import EffectGate
 
 
 class DummyExecutor(OrderExecutorMixin):

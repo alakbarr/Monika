@@ -3,8 +3,7 @@ Four-Tier Prompt Assembly Engine — Cache-optimized prompt construction.
 """
 
 import logging
-from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Optional, Sequence, Tuple
 
 if TYPE_CHECKING:
     from monika.application.analysis.prompt.prompt_compiler import FourBlockCompiledPrompt
@@ -15,23 +14,22 @@ from monika.application.analysis.prompt.prompt_agentic_builders import (
 )
 from monika.application.analysis.prompt.prompt_sections import (
     _COMPACT_STAGE1_SKILLS,
-    _COMPACT_STAGE2_SKILLS,
-    CANONICAL_GENERAL_CONSTITUTION,
-    CANONICAL_TRADING_CONSTITUTION,
-    MANDATORY_RULES,
+    CANONICAL_GENERAL_CONSTITUTION as CANONICAL_GENERAL_CONSTITUTION,
+    CANONICAL_TRADING_CONSTITUTION as CANONICAL_TRADING_CONSTITUTION,
+    MANDATORY_RULES as MANDATORY_RULES,
     MANDATORY_RULES_TEMPLATE,
     STAGE1_MANDATORY_RULES,
     STAGE1_TIER1,
-    STAGE2_TIER1,
-    STAGE2_TIER1_TEMPLATE,
-    STAGE2_TOOL_STUBS,
+    STAGE2_TIER1 as STAGE2_TIER1,
+    STAGE2_TIER1_TEMPLATE as STAGE2_TIER1_TEMPLATE,
+    STAGE2_TOOL_STUBS as STAGE2_TOOL_STUBS,
     TIER2_TOOL_STUBS,
     _flatten_system_prompt,
-    SECTION_ORDERS,
+    SECTION_ORDERS as SECTION_ORDERS,
     PromptSection,
     _resolve_stage_skill_config,
     _split_memory,
-    compare_sections,
+    compare_sections as compare_sections,
     compose_ordered_prompt,
     get_canonical_constitution,
 )
@@ -45,7 +43,6 @@ from monika.application.analysis.prompt.prompt_stage2_mixin import (
 from monika.application.skills.unified_runtime import get_skills_runtime
 from monika.core.config.risk_defaults import (
     DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
-    DEFAULT_MAX_CONFLUENCE_SCORE,
     DEFAULT_MIN_RR_RATIO,
 )
 

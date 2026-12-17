@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-import math
 from types import SimpleNamespace
 import warnings
 from typing import Any, Collection, Dict, List, Optional, Sequence

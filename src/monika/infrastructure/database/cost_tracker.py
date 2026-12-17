@@ -4,8 +4,8 @@
 
 import json
 import logging
-from datetime import datetime, timedelta, timezone, UTC
-from typing import Any, Dict, List, Optional
+from datetime import datetime, timedelta, UTC
+from typing import Any, Optional
 
 from sqlalchemy import func, select
 from sqlalchemy.engine import Row

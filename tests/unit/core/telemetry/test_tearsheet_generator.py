@@ -5,7 +5,6 @@ Unit tests for QuantTearsheetGenerator (PyFolio / QuantStats Institutional Grade
 from datetime import datetime, timezone, timedelta
 from dataclasses import dataclass
 from typing import Optional
-import pytest
 
 from monika.core.telemetry.reporting.tearsheet_generator import (
     QuantTearsheetGenerator,

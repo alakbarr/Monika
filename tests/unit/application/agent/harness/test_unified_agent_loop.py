@@ -17,9 +17,7 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock
 import pytest
 
-from monika.application.agent.harness.session_surface import SessionSurface
 from monika.application.agent.harness.unified_agent_loop import (
-    AgentExecutionResult,
     UnifiedAgentLoop,
 )
 

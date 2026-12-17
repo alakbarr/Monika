@@ -6,7 +6,7 @@ from monika.application.analysis.schemas import ReevaluationTrigger, SubmitAsset
 from monika.application.protocol.enhanced_cds import get_cds_thresholds, compute_temporal_cds
 from monika.application.analysis.tools.tool_executor import ToolExecutor
 from monika.application.scheduler.trigger_checker import TriggerChecker
-from monika.infrastructure.database.models import TradeTrigger, PaperTradeRecord, AssetAnalysis, PriceOHLCV
+from monika.infrastructure.database.models import TradeTrigger, PaperTradeRecord, AssetAnalysis
 from monika.application.analytics.paper_tracker import PaperTracker
 
 

@@ -7,17 +7,14 @@
 import asyncio
 import contextlib
 import os
-import json
 import time
 from types import SimpleNamespace
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
-from fastapi.testclient import TestClient
 from telegram.error import NetworkError, RetryAfter, TimedOut
 
 from monika.interfaces.telegram.bot import TelegramBot, _PollingBotProxy
 from monika.interfaces.dashboard.api import app, _allowed_origins
-from tests.conftest import create_mock_async_session
 
 
 @pytest.mark.asyncio

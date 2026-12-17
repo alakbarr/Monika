@@ -1,7 +1,6 @@
-from datetime import datetime
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
-from typing import Optional, Dict, Any, List
-import math, numpy as np, pandas as pd, datetime, logging, decimal
+from typing import Optional, Dict, Any
+import numpy as np, pandas as pd
 
 
 class SynthesizedStrategy_alpha_btcusd_b22661(EdgeStrategy):
@@ -104,8 +103,6 @@ class SynthesizedStrategy_alpha_btcusd_b22661(EdgeStrategy):
         df["vwap_window"] = rolling_pv / (rolling_v + 1e-9)
 
         curr_close = df["close"].iloc[-1]
-        curr_high = df["high"].iloc[-1]
-        curr_low = df["low"].iloc[-1]
         curr_rvol = df["rvol"].iloc[-1]
         curr_vwap = df["vwap_window"].iloc[-1]
         curr_d_high = df["donchian_high"].iloc[-1]

@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import builtins
-import io
-import json
 import runpy
 import shutil
 import sys
@@ -19,7 +17,6 @@ from monika.application.skills import (
     crystallized_registry,
     instruction_loader,
     skill_manager as skill_manager_mod,
-    trading_skill_linter,
     usage_tracker,
 )
 from monika.application.skills.crystallized_registry import (
@@ -33,9 +30,9 @@ from monika.application.skills.instruction_loader import (
     load_workspace_instructions,
 )
 from monika.application.skills.skill_manager import SkillManager
-from monika.application.skills.skills_guard import SkillASTVisitor, SkillAuditReport, SkillsGuard
+from monika.application.skills.skills_guard import SkillsGuard
 from monika.application.skills.skills_hub import SkillMetadata, SkillsHub
-from monika.application.skills.trading_skill_linter import LintIssue, TradingSkillLinter
+from monika.application.skills.trading_skill_linter import TradingSkillLinter
 from monika.application.skills.usage_tracker import SkillUsageTracker, _usage_file_lock
 
 

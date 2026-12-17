@@ -1,5 +1,3 @@
-import yaml
-
 """
 Unit tests for Multi-Tier Dynamic Token Resolution and Headroom Allocation.
 Verifies that max_tokens is maximized according to model/provider hardware and API ceilings,
@@ -7,7 +5,6 @@ thinking_budget is preserved without starving answer headroom, and strict ceilin
 (such as Groq and DeepSeek direct) never exceed their allowed limits.
 """
 
-import pytest
 from monika.infrastructure.providers.capabilities import (
     get_model_capabilities,
     resolve_effective_max_tokens,

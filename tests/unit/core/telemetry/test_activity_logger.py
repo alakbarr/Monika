@@ -8,7 +8,6 @@ from monika.core.telemetry.activity_logger import (
     shutdown_logging,
     ActivityLogger,
     get_activity_logger,
-    CATEGORIES,
 )
 
 

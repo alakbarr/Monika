@@ -9,7 +9,6 @@ and empirical priced-in score cappers for Stage 1 Fundamental Briefs.
 
 from __future__ import annotations
 
-import logging
 from datetime import datetime
 from typing import Any, Dict, Optional, Set
 

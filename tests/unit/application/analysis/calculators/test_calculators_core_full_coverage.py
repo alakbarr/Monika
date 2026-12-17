@@ -5,9 +5,9 @@ from __future__ import annotations
 import importlib
 import json
 import sys
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import numpy as np
 import pandas as pd
@@ -873,6 +873,39 @@ async def test_confluence_priced_in_and_calculator_and_scorer(db_session, monkey
     )
     s_edge3("buy", 1.10, 1.094, 1.120)
     s_edge3("sell", 1.10, 1.106, 1.080)  # sell + neutral asset_bias + ws total_dir=2 opposed
+    s_edge3_sb = build_direction_confluence_scorer(
+        sweep_result={},
+        quant_signals=[],
+        rsi_val=50.0,
+        as_of=now_dt,
+        h4_breaks=None,
+        d1_breaks=None,
+        atr_val=0.005,
+        fvgs=[],
+        obs=[],
+        sr_zones=[],
+        recent_swings=[],
+        recent_h4_bars=[],
+        ema20_val=None,
+        ema50_val=None,
+        vix_row=None,
+        brief={"structured_json": json.dumps({"currency_bias": {"EUR": "strong_bear", "USD": "strong_bull"}})},
+        dxy_trend="neutral",
+        min_rr_ratio=2.0,
+        intraday_min_sl_atr_mult=1.0,
+        risk_cfg={},
+        adr_ctx={},
+        cot_alignment_val=0,
+        symbol="EURUSD",
+        settings={},
+        of_data={},
+        pattern_row=None,
+        ws_eval_result=None,
+        specialist_biases={},
+        confluence_factors=None,
+    )
+    sb_score, _, _ = s_edge3_sb("sell", 1.10, 1.106, 1.080)
+    assert sb_score >= 3
 
     for sym_c, c_bias in [
         ("GBPUSD", {"OIL": "bull"}),

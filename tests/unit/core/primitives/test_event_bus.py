@@ -2,10 +2,7 @@ import pytest
 import asyncio
 from monika.core.primitives.event_bus import (
     EventBus,
-    AppEvent,
     TickPriceEvent,
-    OrderStateChangedEvent,
-    get_event_bus,
 )
 
 

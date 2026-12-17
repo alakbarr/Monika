@@ -15,9 +15,6 @@ to guarantee clean termination without leaving dangling background processes.
 
 from __future__ import annotations
 
-import atexit
-import contextlib
-import io
 import json
 import logging
 import os
@@ -27,10 +24,8 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
-import traceback
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from monika.application.analysis.tools.kernel.code_execution_rpc import (
     CodeExecutionRpcServer,

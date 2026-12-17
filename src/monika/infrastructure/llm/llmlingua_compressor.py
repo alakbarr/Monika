@@ -11,7 +11,7 @@ Features:
 import logging
 import re
 import threading
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 from monika.core.container import (
     ContainerSingletonMeta,

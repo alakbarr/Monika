@@ -6,9 +6,6 @@ StatefulStreamScrubber boundary splitting, and WorktreeManager safety guards.
 """
 
 import base64
-import os
-import tempfile
-from pathlib import Path
 import pytest
 
 from monika.core.security.credential_vault import _EncryptedFileVault, VaultDecryptionError, CredentialVault
@@ -211,7 +208,7 @@ async def test_ssrf_guard_bypasses_and_pinning_resolver():
 
 @pytest.mark.asyncio
 async def test_mcp_sse_cross_origin_endpoint_rejected():
-    from unittest.mock import AsyncMock, MagicMock
+    from unittest.mock import MagicMock
     from monika.infrastructure.mcp.client import McpServerProcess
 
     proc = McpServerProcess(

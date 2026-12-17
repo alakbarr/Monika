@@ -1,10 +1,10 @@
 import copy
 import pytest
-from datetime import datetime, timezone, date, timedelta
+from datetime import datetime, timezone, date
 from unittest.mock import AsyncMock, MagicMock, patch
 from tests.conftest import create_mock_async_session
 from monika.application.analysis.stages.per_asset import PerAssetStage
-from monika.infrastructure.database.models import AssetAnalysis, ActivityLog
+from monika.infrastructure.database.models import ActivityLog
 
 _CACHED_TEST_SETTINGS: dict | None = None
 

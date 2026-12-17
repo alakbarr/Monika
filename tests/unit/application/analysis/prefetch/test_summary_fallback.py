@@ -1,6 +1,4 @@
-import pytest
 from datetime import datetime, timezone
-from unittest.mock import MagicMock
 from monika.application.analysis.prefetch.news_digest import (
     generate_deterministic_macro_summary,
     generate_deterministic_currency_summary,

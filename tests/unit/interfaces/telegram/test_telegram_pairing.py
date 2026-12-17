@@ -15,14 +15,14 @@ Validates:
 import os
 import tempfile
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 from telegram import Update, User, Message, Chat
 from telegram.ext import ContextTypes
 
 from monika.interfaces.telegram.command_router import CommandRouter, CommandType
 from monika.interfaces.telegram.bot import TelegramBot
-from monika.application.services.pairing_service import PairingManager, get_pairing_manager, reset_pairing_manager
+from monika.application.services.pairing_service import PairingManager, reset_pairing_manager
 
 
 @pytest.fixture

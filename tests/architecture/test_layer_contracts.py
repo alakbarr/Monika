@@ -1215,6 +1215,226 @@ def test_zero_top_level_or_cross_subpackage_import_cycles():
     assert not cross_sccs, f"Cross-subpackage combined import cycles forbidden: {cross_sccs[:5]}"
 
 
+def test_zero_suppressed_markers_and_static_dir_constants():
+    """Block suppressed pytest markers and static DATA_DIR/CONFIG_DIR definitions outside core/paths.py."""
+    violations: list[str] = []
+    forbidden_supp = "monika." + "suppressed"
+    forbidden_mark = "@pytest.mark." + "suppressed"
+    for py_file in (*sorted(_SRC_ROOT.rglob("*.py")), *sorted(_TESTS_ROOT.rglob("*.py"))):
+        rel = py_file.relative_to(_REPO_ROOT).as_posix()
+        txt = py_file.read_text(encoding="utf-8", errors="replace")
+        if forbidden_supp in txt or forbidden_mark in txt:
+            violations.append(f"{rel} forbidden {forbidden_supp} marker")
+        if py_file.is_relative_to(_SRC_ROOT):
+            rel_src = py_file.relative_to(_SRC_ROOT).as_posix()
+            if rel_src != "core/paths.py" and ("DATA_DIR" in txt or "CONFIG_DIR" in txt):
+                tree = ast.parse(txt, filename=rel_src)
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Assign):
+                        for tgt in node.targets:
+                            if isinstance(tgt, ast.Name) and tgt.id in ("DATA_DIR", "CONFIG_DIR"):
+                                violations.append(f"{rel_src}:{node.lineno} forbidden static {tgt.id}")
+                    elif (
+                        isinstance(node, ast.AnnAssign)
+                        and isinstance(node.target, ast.Name)
+                        and node.target.id in ("DATA_DIR", "CONFIG_DIR")
+                    ):
+                        violations.append(f"{rel_src}:{node.lineno} forbidden static {node.target.id}")
+
+    assert not violations, "Suppressed marker / static dir violations:\n" + "\n".join(violations)
+
+
+def test_paper_trading_direct_get_allowlist_and_async_hygiene():
+    """Restrict direct .get('paper_trading'), block sync locks held across await, and require create_task tracking."""
+    pt_allowlist = frozenset(
+        {
+            "core/config/trading_mode.py",
+            "core/config/settings.py",
+            "core/config/_section_resolvers.py",
+            "core/config/migrations.py",
+            "core/config/_custom_profile_bridge.py",
+            "core/security/api_route_policy.py",
+            "application/services/config_management_service.py",
+            "application/agent/startup_checks.py",
+        }
+    )
+    violations: list[str] = []
+
+    for py_file in sorted(_SRC_ROOT.rglob("*.py")):
+        rel_src = py_file.relative_to(_SRC_ROOT).as_posix()
+        txt = py_file.read_text(encoding="utf-8", errors="replace")
+        has_pt = "paper_trading" in txt and rel_src not in pt_allowlist
+        has_await_lock = "await" in txt and "Lock" in txt
+        has_create_task = "create_task" in txt
+        if not (has_pt or has_await_lock or has_create_task):
+            continue
+
+        tree = ast.parse(txt, filename=rel_src)
+        if has_pt:
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "get"
+                    and node.args
+                    and isinstance(node.args[0], ast.Constant)
+                    and node.args[0].value == "paper_trading"
+                ):
+                    violations.append(
+                        f"{rel_src}:{node.lineno} direct .get('paper_trading'); use resolve_trading_mode(settings)"
+                    )
+
+        if has_await_lock:
+            sync_lock_names: set[str] = set()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+                    fn = node.value.func
+                    fn_name = fn.attr if isinstance(fn, ast.Attribute) else (fn.id if isinstance(fn, ast.Name) else "")
+                    is_async = (
+                        isinstance(fn, ast.Attribute)
+                        and isinstance(fn.value, ast.Name)
+                        and fn.value.id in ("asyncio", "anyio")
+                    )
+                    if fn_name in ("Lock", "RLock") and not is_async:
+                        for tgt in node.targets:
+                            if isinstance(tgt, ast.Name):
+                                sync_lock_names.add(tgt.id)
+                            elif isinstance(tgt, ast.Attribute):
+                                sync_lock_names.add(tgt.attr)
+            if sync_lock_names:
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.AsyncFunctionDef):
+                        for w in ast.walk(node):
+                            if isinstance(w, ast.With) and any(
+                                isinstance(x, (ast.Await, ast.AsyncWith, ast.AsyncFor)) for x in ast.walk(w)
+                            ):
+                                for item in w.items:
+                                    ctx = item.context_expr
+                                    cname = (
+                                        ctx.attr
+                                        if isinstance(ctx, ast.Attribute)
+                                        else (ctx.id if isinstance(ctx, ast.Name) else "")
+                                    )
+                                    if cname in sync_lock_names:
+                                        violations.append(f"{rel_src}:{w.lineno} sync lock '{cname}' held across await")
+
+        if has_create_task:
+            tg_vars: set[str] = set()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.AsyncWith):
+                    for item in node.items:
+                        ctx = item.context_expr
+                        if (
+                            isinstance(ctx, ast.Call)
+                            and isinstance(ctx.func, ast.Attribute)
+                            and ctx.func.attr == "TaskGroup"
+                            and isinstance(item.optional_vars, ast.Name)
+                        ):
+                            tg_vars.add(item.optional_vars.id)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
+                    fn = node.value.func
+                    if isinstance(fn, ast.Attribute) and fn.attr == "create_task":
+                        if isinstance(fn.value, ast.Name) and fn.value.id in tg_vars:
+                            continue
+                        violations.append(f"{rel_src}:{node.lineno} unassigned create_task() call")
+                    elif isinstance(fn, ast.Name) and fn.id == "create_task":
+                        violations.append(f"{rel_src}:{node.lineno} unassigned create_task() call")
+
+    assert not violations, "SSOT paper_trading / async lock / create_task violations:\n" + "\n".join(violations)
+
+
+def test_zero_new_orphan_production_modules():
+    """Block unreferenced new production modules outside registered plugin/worker/entrypoint trees."""
+    import re
+
+    mods: dict[str, Path] = {}
+    for py_file in sorted(_SRC_ROOT.rglob("*.py")):
+        if py_file.name == "__init__.py":
+            continue
+        rel = py_file.relative_to(_SRC_ROOT.parent).with_suffix("")
+        mods[".".join(rel.parts)] = py_file
+
+    refs: set[str] = {
+        "monika.application.main",
+        "monika.interfaces.cli.main",
+        "monika.interfaces.dashboard.api",
+        "monika.infrastructure.brokers.mt5._worker_entry",
+        "monika.infrastructure.brokers.mt5_gateway_server",
+        "monika.interfaces.cli.commands.parser_analytics",
+        "monika.interfaces.cli.commands.parser_models",
+        "monika.interfaces.cli.commands.parser_ops",
+    }
+    toml_txt = (_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8", errors="replace")
+    for m in re.finditer(r"monika\.[A-Za-z0-9_.]+", toml_txt):
+        refs.add(m.group(0))
+
+    for root_dir in (_SRC_ROOT.parent, _REPO_ROOT / "scripts"):
+        if not root_dir.exists():
+            continue
+        for py_file in root_dir.rglob("*.py"):
+            own_mod = (
+                ".".join(py_file.relative_to(_SRC_ROOT.parent).with_suffix("").parts)
+                if py_file.is_relative_to(_SRC_ROOT.parent)
+                else ""
+            )
+            if own_mod.endswith(".__init__"):
+                own_mod = own_mod[:-9]
+            txt = py_file.read_text(encoding="utf-8", errors="replace")
+            tree = ast.parse(txt, filename=str(py_file))
+            pkg = own_mod.rsplit(".", 1)[0] if "." in own_mod else own_mod
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if alias.name != own_mod:
+                            refs.add(alias.name)
+                elif isinstance(node, ast.ImportFrom):
+                    base = node.module or ""
+                    if node.level > 0 and own_mod:
+                        segs = own_mod.split(".") if py_file.name == "__init__.py" else pkg.split(".")
+                        base = ".".join(segs[: max(0, len(segs) - (node.level - 1))] + ([base] if base else []))
+                    if base and base != own_mod:
+                        refs.add(base)
+                        for alias in node.names:
+                            cand = f"{base}.{alias.name}"
+                            if cand != own_mod:
+                                refs.add(cand)
+            for m in re.finditer(r'(["\'])(monika\.[A-Za-z0-9_.]+)\1', txt):
+                if m.group(2) != own_mod:
+                    refs.add(m.group(2))
+
+    legacy_unreferenced = frozenset(
+        {
+            "application/analysis/prompt/macro_council_schemas.py",
+            "application/analysis/validators/chart_visual_auditor.py",
+        }
+    )
+    dynamic_prefixes = (
+        "infrastructure/database/migrations/",
+        "application/analysis/strategies/synthesized/",
+        "domain/indicators/alpha_zoo/factors/",
+        "application/analysis/tools/domain/",
+        "application/analysis/tools/handlers/",
+        "application/plugins/",
+        "infrastructure/mcp/servers/",
+    )
+
+    orphans: list[str] = []
+    for mod_name, py_file in sorted(mods.items()):
+        rel_src = py_file.relative_to(_SRC_ROOT).as_posix()
+        if (
+            rel_src.startswith(dynamic_prefixes)
+            or py_file.name == "__main__.py"
+            or rel_src.endswith("_worker.py")
+            or mod_name in refs
+        ):
+            continue
+        if rel_src not in legacy_unreferenced:
+            orphans.append(rel_src)
+
+    assert not orphans, "New unreferenced orphan production module(s) detected:\n" + "\n".join(orphans)
+
+
 def _run_ast_guards() -> int:
     """Standalone CLI entrypoint for fast CI lint job (no pytest required)."""
     _get_src_summaries()
@@ -1239,6 +1459,9 @@ def _run_ast_guards() -> int:
         test_e2e_test_files_have_tests_or_live_mark,
         test_position_sizer_sync_calculate_allowlist_contract,
         test_zero_top_level_or_cross_subpackage_import_cycles,
+        test_zero_suppressed_markers_and_static_dir_constants,
+        test_paper_trading_direct_get_allowlist_and_async_hygiene,
+        test_zero_new_orphan_production_modules,
     )
     failed = 0
     for check in checks:

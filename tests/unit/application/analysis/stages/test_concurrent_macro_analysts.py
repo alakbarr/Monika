@@ -1,7 +1,7 @@
 import asyncio
 import json
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 from tests.conftest import create_mock_async_session
 
 from monika.application.analysis.stages.fundamental_stage import FundamentalStage

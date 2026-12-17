@@ -1,4 +1,3 @@
-import pytest
 from monika.infrastructure.database.models import CycleEventRecord
 from monika.application.analysis.tools.base_handler import DisaggregatedToolResult
 

@@ -7,7 +7,6 @@ Unit Test Suite for Stage 9:
 Omni-Channel Gateway, OmnichannelStreamer, and Code Fence Balancing.
 """
 
-import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest

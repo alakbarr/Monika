@@ -9,13 +9,11 @@ Dashboard Observability, Ephemeral WebSocket Tickets, and Incremental LogStreame
 
 import asyncio
 import tempfile
-import time
 from pathlib import Path
 import pytest
 
 from monika.core.security.http_auth import (
     WsTicketManager,
-    get_ws_ticket_manager,
 )
 from monika.application.services.log_stream_service import (
     LogStreamer,

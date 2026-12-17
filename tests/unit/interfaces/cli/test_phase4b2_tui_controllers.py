@@ -15,15 +15,13 @@ from typing import Any
 import aiohttp
 import pytest
 from textual.app import App, ComposeResult
-from textual.widgets import DataTable, Input, RichLog, Static, TabbedContent, TabPane
+from textual.widgets import DataTable, Input, Static, TabbedContent, TabPane
 
 from monika.interfaces.cli.busy_input import BusyInputBuffer
 from monika.interfaces.cli.theme import get_theme
 from monika.interfaces.cli.tui_app.controllers import (
-    TuiActionDispatcher,
     TuiDataSyncController,
     TuiNavigationController,
-    TuiPluginsBenchmarkController,
     TuiStateStore,
     TuiWsClient,
 )
@@ -812,8 +810,8 @@ async def test_ws_client_and_data_sync_controllers(monkeypatch: pytest.MonkeyPat
         async def __anext__(self) -> Any:
             try:
                 return next(self._it)
-            except StopIteration:
-                raise StopAsyncIteration
+            except StopIteration as exc:
+                raise StopAsyncIteration from exc
 
     class _FakeWSSession:
         closed = False

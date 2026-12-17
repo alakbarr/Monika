@@ -4,9 +4,7 @@ Verifies description length, market regime validation, heading enforcement,
 conversational bloat detection, and directory scanning.
 """
 
-import pytest
-from pathlib import Path
-from monika.application.skills.trading_skill_linter import TradingSkillLinter, LintIssue
+from monika.application.skills.trading_skill_linter import TradingSkillLinter
 
 
 def test_valid_skill_passes():

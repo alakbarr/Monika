@@ -3,14 +3,7 @@
 # ==============================================================================
 
 import pytest
-from unittest.mock import AsyncMock, MagicMock
-from monika.domain.execution.broker_plugin import (
-    BrokerPlugin,
-    TickData,
-    BrokerInstrumentSpec,
-    PositionData,
-    AccountInfo,
-)
+from unittest.mock import AsyncMock
 from monika.application.plugins.brokers.mt5_local.mt5_plugin import MT5LocalBrokerPlugin
 from monika.application.plugins.engine.contract import PluginCategory
 

@@ -12,30 +12,21 @@ from __future__ import annotations
 import hashlib
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence
 
 logger = logging.getLogger("TradingAgent.PromptAssembler")
 
 from monika.application.analysis.prompt.prompt_assembler import (
-    _split_memory,
     get_canonical_constitution,
 )
 from monika.application.analysis.prompt.prompt_compiler_templates import (
-    _CODING_SELF_CHECK,
-    _CUA_SELF_CHECK,
     _DEFAULT_GENERAL_DISCIPLINE,
-    _GENERAL_SELF_CHECK,
-    _RESEARCH_SELF_CHECK,
     _ROLE_DIRECTIVE_DEFAULTS,
-    _TRADING_SELF_CHECK,
-    _VOLATILE_CONTEXT_LINE_RE,
     FourBlockCompiledPrompt,
     PromptSSoTParameters,
     _build_compact_execution_scaffold,
     _build_self_check,
     _normalize_domain_profile,
-    _safe_positive_float,
-    _safe_positive_int,
     quarantine_volatile_context,
     render_ssot_parameter_block,
     resolve_prompt_ssot_params,

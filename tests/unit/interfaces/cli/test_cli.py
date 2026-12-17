@@ -641,8 +641,8 @@ async def test_cli_subcommand_chat_invocation():
 @pytest.mark.asyncio
 async def test_tui_command_bar_autocomplete_and_commands():
     """Verify TUI command bar has autocomplete suggester and handles config, sessions, logs commands."""
-    from monika.interfaces.cli.tui import TradingDashboard, LiveTickerBanner, StatusBar
-    from textual.widgets import Input, RichLog, DataTable
+    from monika.interfaces.cli.tui import TradingDashboard
+    from textual.widgets import Input, RichLog
 
     mock_db_data = {
         "source": "mock",
@@ -701,7 +701,7 @@ async def test_tui_command_bar_autocomplete_and_commands():
 @pytest.mark.asyncio
 async def test_tui_ws_event_tick_preserves_position_counts():
     """Verify _handle_ws_event with tick updates quotes and preserves real/paper position counts."""
-    from monika.interfaces.cli.tui import TradingDashboard, LiveTickerBanner
+    from monika.interfaces.cli.tui import TradingDashboard
 
     mock_db_data = {
         "source": "mock",

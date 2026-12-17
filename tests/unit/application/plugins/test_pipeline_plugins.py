@@ -4,9 +4,7 @@ from tests.conftest import create_mock_async_session
 # ==============================================================================
 
 import pytest
-from unittest.mock import AsyncMock, MagicMock
 
-from monika.application.analysis.pipeline_plugin import AnalysisPipelinePlugin
 from monika.application.plugins.engine.contract import PluginCategory
 from monika.application.plugins.analysis_pipelines.macro_to_asset.macro_to_asset_pipeline import MacroToAssetPipeline
 from monika.application.plugins.analysis_pipelines.technical_scalping.scalping_pipeline import TechnicalScalpingPipeline

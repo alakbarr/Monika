@@ -2,7 +2,6 @@
 # File: analysis/tools/handlers/market_data.py
 # ==============================================================================
 
-import json
 from typing import Any, Dict, Optional
 
 from monika.application.analysis.tools.base_handler import ToolHandler

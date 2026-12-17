@@ -3,9 +3,8 @@ from __future__ import annotations
 import hmac
 import hashlib
 import logging
-from io import BytesIO
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 import starlette.websockets
@@ -13,7 +12,6 @@ from fastapi.testclient import TestClient
 
 from monika.core.security.http_auth import resolve_client_locality
 from monika.interfaces.cli.context import validate_cli_export_path
-from monika.interfaces.dashboard.api import app as dashboard_app
 from monika.interfaces.dashboard.routes.config import _mask_sensitive_data, _mask_yaml_text
 from monika.interfaces.gateway.api_server import _webhook_http_status
 from monika.application.services.pairing_service import PairingManager

@@ -27,7 +27,6 @@ from monika.domain.ports.repository import (
     RiskRepositoryPort,
     SystemConfigRepositoryPort,
     TradeProposalRepositoryPort,
-    UserPreferenceRepositoryPort,
 )
 from monika.domain.ports.unit_of_work import UnitOfWorkPort
 from monika.infrastructure.database.db import (

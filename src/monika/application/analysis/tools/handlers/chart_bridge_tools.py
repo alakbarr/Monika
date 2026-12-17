@@ -12,7 +12,7 @@ for multimodal visual inference.
 import asyncio
 import logging
 import os
-from typing import Any, Dict, Optional, Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 logger = logging.getLogger("TradingAgent.Tools.ChartBridge")
 

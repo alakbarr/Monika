@@ -17,7 +17,6 @@ from monika.application.services import (
     remote_device_service as rds_mod,
 )
 from monika.application.services.node_coordination_service import (
-    CONFIG_SYNC_DENYLIST,
     NodeCoordinationService,
 )
 from monika.application.services.onboarding_wizard_service import OnboardingWizardService

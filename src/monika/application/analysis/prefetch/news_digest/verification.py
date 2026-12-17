@@ -8,38 +8,31 @@ Second-pass verification, breaking news cross-checks, calendar corroboration, an
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-import re
-from typing import Any, Optional
+from datetime import datetime, timedelta
+from typing import Any
 
 import monika.core.primitives.clock as clock
 from monika.core.primitives.clock import ensure_utc
 from monika.domain.market.news_impact_keywords import SHOCK_KEYWORDS
 from monika.domain.ports.analysis_repository import get_analysis_data_port
 from monika.domain.ports.macro_data_port import get_macro_data_port
-from monika.domain.ports.runtime_ports import commit_session
-from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 from monika.application.analysis.prefetch.news_digest.base import (
-    _NewsDigestBase,
     logger,
 )
 from monika.application.analysis.prefetch.news_digest.constants import (
-    NEWS_CLASSIFICATION_SCHEMA,
     NON_BREAKING_TITLE_PATTERN,
     _SENTIMENT_SET,
 )
 from monika.application.analysis.prefetch.news_digest.helpers import (
-    _deduplicate_items_by_title,
     _is_zero_based_series,
     _jaccard_similarity_from_tokens,
-    _keyword_fallback_classify,
     _resolve_item_index,
     _tokenize_title_for_jaccard,
 )
 
 from monika.application.analysis.prefetch.news_digest.verification_escalation import (
-    NEWS_BOUNDARY_CALIBRATION_SYSTEM_PROMPT,
-    NEWS_ESCALATION_SYSTEM_PROMPT,
+    NEWS_BOUNDARY_CALIBRATION_SYSTEM_PROMPT as NEWS_BOUNDARY_CALIBRATION_SYSTEM_PROMPT,
+    NEWS_ESCALATION_SYSTEM_PROMPT as NEWS_ESCALATION_SYSTEM_PROMPT,
     _NewsClassificationEscalationComponent,
 )
 

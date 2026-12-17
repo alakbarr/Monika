@@ -5,7 +5,6 @@
 
 import asyncio
 import logging
-import sys
 from datetime import datetime
 from typing import Any, Callable, Optional
 

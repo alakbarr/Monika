@@ -3,7 +3,6 @@ Tests for Task-Level Recursion (Propose -> Probe -> Contrastive Select -> Compos
 and the Unified RecursiveHarnessService.
 """
 
-from monika.domain.harness.models import HarnessViolationError
 from monika.application.analysis.recursive_harness.composer import HarnessComposer
 from monika.application.analysis.recursive_harness.library import DomainExperienceLibrary
 from monika.application.analysis.recursive_harness.prober import HarnessProber, ProbeMetrics, ProbeResult

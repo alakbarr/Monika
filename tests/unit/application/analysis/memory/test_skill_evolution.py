@@ -1,7 +1,7 @@
 import pytest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 from tests.conftest import create_mock_async_session
-from monika.application.analysis.memory.skill_evolution import MicroPlaybookCompiler, PLAYBOOKS_DIR
+from monika.application.analysis.memory.skill_evolution import MicroPlaybookCompiler
 
 
 @pytest.mark.asyncio

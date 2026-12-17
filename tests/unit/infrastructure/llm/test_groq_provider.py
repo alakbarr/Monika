@@ -1,6 +1,5 @@
 from tests.conftest import create_mock_async_session
 import pytest
-import json
 from unittest.mock import AsyncMock, patch
 from monika.core.models.resolver import resolve_wire_model
 from monika.core.models.store import ModelCatalogStore

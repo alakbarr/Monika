@@ -4,11 +4,9 @@
 
 import asyncio
 import pytest
-from pathlib import Path
 
 from monika.application.plugins.engine.lifecycle import (
     ReplacementCoordinator,
-    ReplacementLease,
     ReplacementTimeoutError,
     safe_dispatch_hook,
     get_plugin_storage_dir,

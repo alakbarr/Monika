@@ -1,6 +1,5 @@
 """Unit tests for domain models packaging (Phase 7)."""
 
-import pytest
 import monika.infrastructure.database.domain_models as dm
 
 

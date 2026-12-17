@@ -2,12 +2,10 @@
 # File: tests/scheduler/test_phase8_universal_cron.py
 # ==============================================================================
 
-import os
 import time
 import pytest
-from pathlib import Path
 
-from monika.application.scheduler.unified_cron_engine import UnifiedCronEngine, CronJob
+from monika.application.scheduler.unified_cron_engine import UnifiedCronEngine
 from monika.application.analysis.tools.domain.cron_tool import handle_manage_cron, CronActionInput
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
@@ -124,7 +122,6 @@ async def test_schedule_cron_job_tool_aliases():
 async def test_cli_and_bot_cron_command_routing():
     from unittest.mock import MagicMock
     from monika.interfaces.cli.chat.commands import ChatCommandRouter
-    from monika.interfaces.cli.chat.renderer import ChatRenderer
     from monika.interfaces.cli.chat.prompt import ChatPromptManager
 
     renderer = MagicMock()

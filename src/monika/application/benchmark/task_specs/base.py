@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Optional
 
 if TYPE_CHECKING:
-    from ..db_access import BenchmarkToolExecutor
+    pass
 
 logger = logging.getLogger("Benchmark.TaskSpecs")
 

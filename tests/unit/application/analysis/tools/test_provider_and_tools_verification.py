@@ -4,7 +4,7 @@ Unit test verifying unified provider error taxonomy and tool registry bridging (
 
 import pytest
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 from pydantic import BaseModel, Field
 
 from monika.core.errors.taxonomy import FailoverReason as CanonicalFailoverReason
@@ -36,7 +36,7 @@ def test_failover_reason_unification():
 @pytest.mark.asyncio
 async def test_tool_registry_bridging_and_execution():
     """Verify tools registered in unified_tool_registry are discoverable and executable by ToolExecutor."""
-    from monika.application.analysis.tools.unified_registry import unified_tool_registry, ToolEntry
+    from monika.application.analysis.tools.unified_registry import unified_tool_registry
     from monika.application.analysis.tools.registry import ToolRegistry
     from monika.application.analysis.tools.executor import ToolExecutor
 

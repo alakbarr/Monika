@@ -1,13 +1,12 @@
-import pytest
 import unittest
 from unittest.mock import AsyncMock, patch, MagicMock
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from tests.conftest import create_mock_async_session
 
 from monika.infrastructure.providers.gemini_provider import GeminiProvider
 from monika.application.analysis.stages.per_asset import SPECIALIST_PROMPTS
 from monika.application.analysis.debate.fact_sheet import build_fact_sheet
-from monika.infrastructure.database.models import AssetAnalysis, Position, FundamentalBrief
+from monika.infrastructure.database.models import AssetAnalysis
 
 
 class TestLLMMemoryCacheEnhancements(unittest.IsolatedAsyncioTestCase):
@@ -284,7 +283,6 @@ class TestLLMMemoryCacheEnhancements(unittest.IsolatedAsyncioTestCase):
     async def test_layered_memory_detect_regime_fuses_vix_dxy_macro_brief(self):
         """Pastikan LayeredMemoryManager._detect_regime memadukan VIX, DXY, dan FundamentalBrief."""
         from monika.application.analysis.memory.layered_memory import LayeredMemoryManager
-        from monika.infrastructure.database.models import DXYData, VIXData, FundamentalBrief
 
         mgr = LayeredMemoryManager(self.settings)
         mock_session = create_mock_async_session()

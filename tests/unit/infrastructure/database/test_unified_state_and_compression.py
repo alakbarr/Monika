@@ -3,12 +3,9 @@
 # ==============================================================================
 
 import pytest
-import time
 from pathlib import Path
-from unittest.mock import MagicMock
 
-from monika.infrastructure.database.session_db_wal import SessionDbWal, FileLockGuard, check_fd_headroom
-from monika.infrastructure.database.models import AgentSession, AgentSessionMessage, SystemPrompt
+from monika.infrastructure.database.session_db_wal import SessionDbWal, check_fd_headroom
 from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
 from monika.application.agent.harness.message_repair import repair_message_history
 from monika.infrastructure.llm.compaction.engine import ContextCompactionEngine

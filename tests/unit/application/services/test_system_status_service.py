@@ -2,7 +2,6 @@
 # File: tests/services/test_system_status_service.py
 # ==============================================================================
 
-import pytest
 from unittest.mock import MagicMock
 from monika.application.services.system_status_service import SystemStatusService
 from monika.application.services.market_data_service import MarketDataService

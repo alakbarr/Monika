@@ -9,11 +9,10 @@ Key Features:
 - Provides cross-verification ground truth for InHarnessGroundingValidator and PreCommitGate.
 """
 
-import json
 import logging
 from contextvars import ContextVar
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 logger = logging.getLogger("TradingAgent.WorkingScratchpad")
 

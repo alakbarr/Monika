@@ -1,7 +1,6 @@
-from datetime import datetime
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
 from typing import Optional, Dict, Any, List
-import math, numpy as np, pandas as pd, datetime, logging, decimal
+import numpy as np, pandas as pd
 
 
 class SynthesizedStrategy_alpha_gbpusd_867953(EdgeStrategy):
@@ -104,9 +103,7 @@ class SynthesizedStrategy_alpha_gbpusd_867953(EdgeStrategy):
             latest = df.iloc[-1]
             prev = df.iloc[-2]
 
-            current_close = float(latest["close"])
             current_ema = float(latest["ema"])
-            current_atr = float(latest["atr"])
             current_stretch = float(latest["atr_stretch"])
             current_rsi = float(latest["rsi"])
             lower_wick = float(latest["lower_wick_ratio"])

@@ -34,7 +34,7 @@ import re
 import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, Tuple
 
 from monika.core.native.rust_bridge import scan_text_prefilter
 

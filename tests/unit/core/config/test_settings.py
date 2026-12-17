@@ -1,5 +1,4 @@
 import pytest
-import os
 from unittest.mock import patch, mock_open
 from monika.core.config.settings import load_settings, load_all_config
 

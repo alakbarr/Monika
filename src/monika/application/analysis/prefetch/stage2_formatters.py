@@ -9,28 +9,12 @@ Fungsi: Menarik data teknikal dasar (SMC, OHLCV, dll.) sebelum AI Stage 2 berjal
 Tujuan: Menghemat token & waktu dengan mengubah belasan panggilan tool menjadi satu teks ringkasan (bundle).
 """
 
-import asyncio
-import base64
 import json
 import logging
 from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Optional
 
-import monika.core.primitives.clock as clock
-from monika.application.analysis.calculators.confluence_calculator import (
-    calculate_confluence,
-    calculate_priced_in_subscores,
-)
 from monika.application.analysis.tools.tool_executor import ToolExecutor
-from monika.domain.ports.analysis_repository import get_analysis_data_port
-from monika.domain.ports.memory_store_port import get_memory_store_port
-from monika.domain.ports.runtime_ports import (
-    get_prompt_compressor_factory,
-    get_timesfm_engine,
-    get_write_session_scope,
-    resolve_task_client_or_fallback,
-)
 
 logger = logging.getLogger("TradingAgent.Stage2Prefetcher")
 

@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import json
 import subprocess
 from contextlib import asynccontextmanager
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
 from typing import Any
@@ -24,7 +23,6 @@ from monika.infrastructure.database import db as db_mod
 from monika.infrastructure.database import models as models_mod
 from monika.infrastructure.database import session_db_wal as session_db_wal_mod
 from monika.infrastructure.database.models import (
-    ActivityLog,
     AssetAnalysis,
     BacktestRun,
     Base,
@@ -41,22 +39,17 @@ from monika.infrastructure.database.models import (
     InterestRate,
     LiquidityZone,
     MacroLiquidityCreditMetric,
-    MarketChronicle,
-    NewsClassificationOutcome,
     NewsDigest,
     NewsItem,
     Order,
     OrderBlock,
     OrderStatus,
     PaperTradeRecord,
-    PatternScreeningCache,
-    PlaybookRuleAttribution,
     Position,
     PrescreenLog,
     PriceOHLCV,
     RiskState,
     SRZone,
-    SessionStreamIndex,
     StructureBreak,
     SwingPoint,
     SystemConfig,

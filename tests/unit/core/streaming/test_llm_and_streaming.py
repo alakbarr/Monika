@@ -8,11 +8,9 @@ import pytest
 
 from monika.core.streaming.streaming_lease import (
     StreamWriterLeaseCoordinator,
-    StreamWriterLeaseHandle,
     LeaseAcquisitionTimeoutError,
-    LeaseExpiredOrInvalidError,
 )
-from monika.infrastructure.credentials.credential_pool import KeyHealth, CredentialPool
+from monika.infrastructure.credentials.credential_pool import CredentialPool
 
 
 @pytest.mark.asyncio

@@ -19,7 +19,6 @@ from rich.console import Console
 
 from monika.application.agent.harness import post_edit_diagnostics
 from monika.application.agent.harness.post_edit_diagnostics import (
-    DiagnosticIssue,
     capture_batch_edit_baselines,
     capture_diagnostics_baseline,
     collect_post_edit_diagnostics,
@@ -53,7 +52,6 @@ from monika.core.security.permission_policy import PermissionPolicy, is_protecte
 from monika.domain.ports.mission_store_port import (
     MissionAcceptanceCriteria,
     MissionArchetype,
-    MissionBudgetPolicy,
     MissionRecord,
     MissionStatus,
 )

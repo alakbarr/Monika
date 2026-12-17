@@ -4,14 +4,12 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from decimal import Decimal
-import json
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from monika.core.config.atomic_writer import AtomicConfigWriter
 from monika.core.config.env_file_manager import EnvFileManager
 from monika.core.paths import get_tier_marker_path
 from monika.infrastructure.database import db as db_mod

@@ -13,8 +13,8 @@ Slide 6: Conclusion & Research Disclaimer
 import logging
 import math
 import os
-from datetime import datetime, timezone, UTC
-from typing import Any, Dict, List, Optional
+from datetime import datetime, UTC
+from typing import Any
 
 from monika.core.config.risk_defaults import DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT
 
@@ -57,11 +57,9 @@ class PptxDeckGenerator:
         Returns the absolute filepath to the created presentation.
         """
         try:
-            import pptx
             from pptx import Presentation
             from pptx.dml.color import RGBColor
             from pptx.enum.shapes import MSO_SHAPE
-            from pptx.enum.text import PP_ALIGN
             from pptx.util import Inches, Pt
         except ImportError as e:
             from monika.core.telemetry.reporting.exceptions import MissingDependencyError
@@ -79,7 +77,6 @@ class PptxDeckGenerator:
         NAVY = RGBColor(16, 44, 87)
         GOLD = RGBColor(218, 165, 32)
         DARK_GRAY = RGBColor(40, 44, 52)
-        LIGHT_BG = RGBColor(245, 247, 250)
         WHITE = RGBColor(255, 255, 255)
 
         blank_layout = prs.slide_layouts[6]
@@ -257,7 +254,6 @@ class PptxDeckGenerator:
         return str(target_path)
 
     def _add_slide_header(self, slide, title_text, navy_color, gold_color):
-        from pptx.dml.color import RGBColor
         from pptx.util import Inches, Pt
 
         header_box = slide.shapes.add_textbox(Inches(1.0), Inches(0.6), Inches(11.333), Inches(1.0))

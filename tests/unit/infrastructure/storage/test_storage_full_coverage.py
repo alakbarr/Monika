@@ -28,7 +28,6 @@ from monika.infrastructure.storage.pending_action import (
     default_pending_dir,
 )
 from monika.infrastructure.storage.playbook_catalog_repository import PlaybookCatalogRepository
-import monika.infrastructure.storage.spill_store as ss_mod
 from monika.infrastructure.storage.spill_store import (
     SpillStore,
     encode_safe_segment,

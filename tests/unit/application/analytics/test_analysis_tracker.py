@@ -11,16 +11,14 @@ Validates KeyError fixes, schema consistency, and reporting pipelines.
 import pytest
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
-from datetime import datetime, timezone
 
-from monika.application.analytics.paper_tracker import _group_by_symbol, _group_by_symbol_direction, PaperTracker
+from monika.application.analytics.paper_tracker import _group_by_symbol, _group_by_symbol_direction
 from monika.application.analytics.analysis_tracker import (
     compute_analysis_quality_report,
     get_adaptive_threshold_hints,
     get_per_asset_bias_report,
     get_direction_accuracy_report,
 )
-from monika.infrastructure.database.models import SystemConfig
 
 
 def test_group_by_symbol_and_direction_schema():

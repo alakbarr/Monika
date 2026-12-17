@@ -12,7 +12,6 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any, Optional
 
-from monika.core.container import get_container
 from monika.core.primitives.constants import MARKET_OUTCOME_EXIT_REASONS
 from monika.domain.entities.payload_contracts import (
     DebateBucketStats,

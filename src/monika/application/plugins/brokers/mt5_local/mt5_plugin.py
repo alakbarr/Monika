@@ -16,8 +16,6 @@ from monika.domain.execution.broker_plugin import (
     AccountInfo,
     BrokerInstrumentSpec,
     BrokerPlugin,
-    DealData,
-    ExitReason,
     PositionData,
     TickData,
 )

@@ -3,7 +3,6 @@
 import logging
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from monika.application.skills.unified_runtime import get_skills_runtime
 from monika.core.config.risk_defaults import (
     DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
     DEFAULT_MIN_RR_RATIO,
@@ -168,7 +167,7 @@ STAGE2_TOOL_STUBS = """## AVAILABLE TOOL CATEGORIES (AVAILABLE TOOLS FOR INTRADA
   * read_scratchpad / update_scratchpad: Working memory for multi-step reasoning"""
 
 
-from monika.core.primitives import _flatten_system_prompt
+from monika.core.primitives import _flatten_system_prompt as _flatten_system_prompt
 
 
 def _split_memory(mem: str) -> Tuple[str, str]:

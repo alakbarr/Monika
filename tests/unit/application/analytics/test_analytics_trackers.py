@@ -1,10 +1,9 @@
 from tests.conftest import create_mock_async_session
 import pytest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 from monika.application.analytics.edge_tracker import is_trade_win
 from monika.application.analytics.specialist_tracker import compute_specialist_reliability
 from monika.application.analytics.adversarial_outcome_tracker import compute_adversarial_check_correlation
-from monika.application.analytics.trade_autopsy import run_trade_autopsy
 
 
 def test_is_trade_win_variations():

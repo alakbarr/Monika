@@ -10,7 +10,7 @@ import io
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from prompt_toolkit.completion import CompleteEvent
@@ -54,14 +54,12 @@ from monika.domain.ports.mission_store_port import (
 from monika.infrastructure.llm.compaction.engine import ContextCompactionEngine
 from monika.infrastructure.llm.compaction.summary import (
     _extract_summary_response_text,
-    run_compact_with_summary_model,
     run_mask_aged_observations,
 )
 from monika.interfaces.cli.chat.commands import ChatCommandRouter
 from monika.interfaces.cli.chat.completer import ChatCommandCompleter
 from monika.interfaces.cli.chat.prompt import ChatPromptManager
 from monika.interfaces.cli.chat.renderer import ChatRenderer
-from monika.interfaces.cli.chat.session import ChatReplSession
 from monika.interfaces.cli.chat.session_local import execute_local_turn
 
 

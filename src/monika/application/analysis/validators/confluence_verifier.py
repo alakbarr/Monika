@@ -5,7 +5,6 @@ Checks factual conditions independently dari model's judgment.
 
 import json
 import logging
-from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import monika.core.primitives.clock as clock

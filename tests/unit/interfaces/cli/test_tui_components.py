@@ -3,7 +3,6 @@
 # Description: Unit Tests for TUI LiveTickerBanner trend arrows and components
 # ==============================================================================
 
-import pytest
 from monika.interfaces.cli.tui import LiveTickerBanner
 
 

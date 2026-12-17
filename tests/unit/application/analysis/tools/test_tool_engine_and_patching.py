@@ -5,7 +5,6 @@
 import os
 import sys
 import tempfile
-import pytest
 
 from monika.application.analysis.tools.terminal_process_engine import (
     TerminalProcessEngine,
@@ -15,8 +14,6 @@ from monika.application.analysis.tools.terminal_process_engine import (
 from monika.application.analysis.tools.file_patch_engine import (
     FilePatchEngine,
     V4APatchParser,
-    PatchOperation,
-    SyntaxLinter,
 )
 from monika.application.analysis.tools.tool_search_engine import ToolSearchEngine
 

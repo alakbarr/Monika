@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import datetime
 import logging
 import time
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import TYPE_CHECKING, Any, Optional, Sequence
 
 logger = logging.getLogger("TradingAgent.NewsDigest")
 

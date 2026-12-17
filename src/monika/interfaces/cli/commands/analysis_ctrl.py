@@ -7,13 +7,11 @@ Analysis, Backtesting, Stress Testing, and Backup Commands for Monika.
 Handles ask, analyze, backtest, stress-test, and backup commands.
 """
 
-import argparse
 import asyncio
 import json as _json
-import sys
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict
 
 from monika.interfaces.cli.context import cli_main
 from monika.interfaces.cli.theme import (

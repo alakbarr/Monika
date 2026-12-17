@@ -6,7 +6,7 @@ import logging
 import os
 import re
 import threading
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from monika.core.paths import get_data_dir
 

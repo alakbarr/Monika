@@ -2,7 +2,6 @@
 # File: tests/analysis/grounding/test_extended_grounding.py
 # ==============================================================================
 
-import pytest
 from monika.application.analysis.grounding.provenance_tagger import ProvenanceLedger
 from monika.application.analysis.validators.in_harness_grounding import InHarnessGroundingValidator
 

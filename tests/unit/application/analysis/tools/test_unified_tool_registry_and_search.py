@@ -2,9 +2,8 @@
 # File: tests/analysis/tools/test_unified_tool_registry_and_search.py
 # ==============================================================================
 
-import asyncio
 import pytest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 from monika.application.analysis.tools.tool_search_engine import ToolSearchEngine

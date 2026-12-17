@@ -2,7 +2,6 @@
 # File: tests/test_phase4_toolsets_and_terminal_guard.py
 # ==============================================================================
 
-import asyncio
 from unittest.mock import AsyncMock, MagicMock
 import pytest
 

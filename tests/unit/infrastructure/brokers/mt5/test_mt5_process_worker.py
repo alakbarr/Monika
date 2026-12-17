@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
-from datetime import datetime, timezone
 import functools
 import logging
 import os

@@ -11,14 +11,12 @@ Comprehensive verification test suite for all 6-phase remediation items:
 - P6: Redis doctor check, Alembic SQLite dialect, MT5 error mapping, TradingView normalizer
 """
 
-import os
 import pytest
-from datetime import datetime, timezone, timedelta
 
 
 def test_mt5_actionable_error_mapping():
     """Verify P6.3: MT5 error code mapping returns actionable Indonesian diagnostics."""
-    from monika.infrastructure.brokers.mt5.client import format_mt5_error, MT5_RETCODE_DESCRIPTIONS
+    from monika.infrastructure.brokers.mt5.client import format_mt5_error
 
     # Test known codes
     err_margin = format_mt5_error(10019, "No money")
@@ -100,7 +98,7 @@ def test_currency_conversion_helpers():
 async def test_paper_tracker_suspension():
     """Verify P4.7: PaperTracker symbol suspension."""
     from monika.application.analytics.paper_tracker import PaperTracker
-    from unittest.mock import AsyncMock, MagicMock
+    from unittest.mock import MagicMock
     from monika.infrastructure.database.models import SystemConfig
 
     mock_session = create_mock_async_session()
@@ -125,7 +123,6 @@ async def test_paper_tracker_suspension():
 def test_indonesian_intent_routing_patterns():
     """Verify P5: Indonesian NLP routing for debate, memory, and skill creation."""
     from monika.application.agent.chat_tool_router import ChatToolRouter
-    import re
 
     # Test intelligence pattern ("ingat bahwa...")
     intel_text = "ingat bahwa level 1.0800 adalah support kuat"

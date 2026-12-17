@@ -1,5 +1,4 @@
 import pytest
-import asyncio
 from unittest.mock import AsyncMock, MagicMock
 from monika.application.analysis.validators.output_verifier import OutputVerifier
 

@@ -8,7 +8,6 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 import math
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 from hypothesis import given, settings as h_settings, strategies as st

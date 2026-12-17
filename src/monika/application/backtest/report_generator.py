@@ -3,7 +3,6 @@ Comprehensive Backtest Report Generator with Daily-Resampled Sharpe & Sortino Ra
 """
 
 import logging
-import math
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -116,7 +115,6 @@ class ReportGenerator:
         total_t_count = len(self.trades)
         crypto_t_count = sum(1 for t in self.trades if any(c in t.symbol.upper() for c in crypto_symbols))
 
-        has_crypto = crypto_t_count > 0
         crypto_fraction = (crypto_t_count / total_t_count) if total_t_count > 0 else 0.0
         ann_factor = round(252.0 + (crypto_fraction * (365.0 - 252.0)), 2)
 

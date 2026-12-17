@@ -7,12 +7,11 @@ FortressAdmissionValidator checks, and RiskGate.evaluate_proposal integration.
 """
 
 import pytest
-import math
 from datetime import datetime, timezone, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 from monika.domain.risk.trade_proposal import TradeProposal, FortressAdmissionValidator
-from monika.domain.risk.risk_gate import RiskGate, RiskVerdict
+from monika.domain.risk.risk_gate import RiskGate
 
 
 def test_valid_buy_proposal():

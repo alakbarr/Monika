@@ -100,7 +100,6 @@ async def risk_evaluator_node(state: TradingState, config: Optional[RunnableConf
     async with get_session() as session:
         actual_risk_state = await compute_actual_risk_state(session, settings, mt5_client=mt5_client)
 
-    user_market_intel = state.get("user_market_intel") or []
     if not settings.get("agent_architecture", {}).get("deterministic_risk_gate", True):
         logger.warning(
             "[RiskEvaluator] Legacy non-deterministic risk gate is retired; enforcing deterministic RiskGate."

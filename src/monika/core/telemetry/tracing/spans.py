@@ -3,14 +3,12 @@
 # ==============================================================================
 
 from contextlib import contextmanager
-from typing import Any, Dict, List, Optional
 from collections.abc import Generator
 
 from monika.core.telemetry.tracing.context import (
     _current_cycle_id,
     _current_trace_id,
     generate_trace_id,
-    set_trace_context,
 )
 from monika.core.telemetry.tracing.tracer import Span, get_tracer
 

@@ -1,4 +1,3 @@
-import pytest
 from monika.infrastructure.data_ingestion.scrapers.models import (
     CalendarEvent,
     ScrapedNews,

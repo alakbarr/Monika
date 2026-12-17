@@ -5,13 +5,12 @@ Verifies broker ping, data feed freshness check, position reconciliation, and co
 
 import time
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 from monika.application.agent.monitors.startup_watchdog import (
     verify_broker_ping,
     verify_data_feed_freshness,
     run_cold_start_preflight,
-    global_startup_watchdog,
 )
 
 

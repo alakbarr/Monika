@@ -8,7 +8,6 @@ import time
 from typing import Any
 from unittest.mock import patch
 
-import aiohttp
 from aiohttp import web
 import pytest
 

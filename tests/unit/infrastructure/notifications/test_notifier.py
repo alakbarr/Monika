@@ -1,5 +1,5 @@
 import pytest
-from unittest.mock import MagicMock, AsyncMock, patch
+from unittest.mock import AsyncMock, patch
 import os
 from tests.conftest import create_mock_async_session
 from monika.infrastructure.notifications.telegram_notifier import AgentNotifier

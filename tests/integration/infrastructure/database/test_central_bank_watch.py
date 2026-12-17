@@ -234,7 +234,6 @@ async def test_central_bank_watch_error_handling(db_session):
 @pytest.mark.asyncio
 async def test_central_bank_watch_card_class_matcher(db_session):
     """Verifikasi bahwa class_ filter lambda menangani class None, kosong, dan majemuk dengan benar."""
-    from bs4 import BeautifulSoup
 
     html = """
     <div>

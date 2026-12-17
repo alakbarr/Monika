@@ -20,7 +20,6 @@ import sys
 from pathlib import Path
 from typing import Any, Set
 
-import pytest
 from fastapi.routing import APIRoute
 
 from monika.interfaces.runtime_wiring import assemble_unified_dashboard_app

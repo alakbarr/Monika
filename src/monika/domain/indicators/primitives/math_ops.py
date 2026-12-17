@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 if TYPE_CHECKING:
-    import polars as pl
+    pass
 
 
 class Market(str, Enum):

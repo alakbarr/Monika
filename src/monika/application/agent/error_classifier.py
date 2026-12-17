@@ -13,11 +13,9 @@ fallback model, or quarantine trading symbol).
 
 from __future__ import annotations
 
-import enum
 import logging
 import re
-from dataclasses import dataclass
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Optional
 
 logger = logging.getLogger("TradingAgent.Agent.ErrorClassifier")
 
@@ -92,7 +90,6 @@ def classify_api_error(
 
     status_code = getattr(exc, "status_code", None) or getattr(exc, "status", None)
     err_body = str(exc)
-    err_code = getattr(exc, "code", None) or getattr(exc, "error_code", None)
 
     # 1. Trading & Broker Errors
     for pat in _BROKER_DISCONNECT_PATTERNS:
@@ -229,9 +226,7 @@ def classify_api_error(
         )
 
     # 8. Timeout
-    if isinstance(
-        exc, (TimeoutError, TimeoutException := getattr(__import__("asyncio"), "TimeoutError", TimeoutError))
-    ):
+    if isinstance(exc, (TimeoutError, getattr(__import__("asyncio"), "TimeoutError", TimeoutError))):
         return ClassifiedError(
             reason=FailoverReason.TIMEOUT,
             message=err_body or "Request timed out",

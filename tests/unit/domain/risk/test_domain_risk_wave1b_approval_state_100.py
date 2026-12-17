@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
 import importlib
 import json
 import sys
@@ -46,12 +45,8 @@ from monika.domain.risk.entry_evaluator import (
     run_entry_evaluation,
 )
 from monika.domain.risk.portfolio_optimizer import (
-    PortfolioOptimizer,
-    _hrp_cluster_variance,
     _hrp_hierarchical_linkage,
     _HrpClusterNode,
-    compute_hrp_weights,
-    correlation_distance_matrix,
     project_vector_bounded_simplex,
 )
 from monika.domain.risk.position_sizing import SizingResult

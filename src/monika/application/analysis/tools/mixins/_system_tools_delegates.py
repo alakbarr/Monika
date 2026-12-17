@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from datetime import timezone
 import json
-import logging
 from typing import Any, Optional
 
 from monika.application.analysis.tools.mixins.base import logger

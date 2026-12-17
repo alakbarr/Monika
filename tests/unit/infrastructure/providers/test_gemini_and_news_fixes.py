@@ -1,10 +1,8 @@
-import pytest
 import unittest
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, patch
 from monika.infrastructure.providers.gemini_provider import GeminiProvider
 from monika.application.analysis.prefetch.news_digest import _keyword_fallback_classify
-from monika.domain.market.news_impact_keywords import SHOCK_KEYWORDS, HIGH_IMPACT_KEYWORDS
-from monika.application.analysis.stages.per_asset import PerAssetStage
+from monika.domain.market.news_impact_keywords import SHOCK_KEYWORDS
 
 
 class TestGeminiAndNewsFixes(unittest.IsolatedAsyncioTestCase):

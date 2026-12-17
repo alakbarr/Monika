@@ -9,7 +9,7 @@ Unit tests for OAuth Credential Storage and Token Expiry Utilities.
 import base64
 import json
 import time
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 

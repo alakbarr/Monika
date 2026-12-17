@@ -1,8 +1,7 @@
 import asyncio
 import threading
-import time
 import pytest
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, patch
 from monika.core.exceptions import BrokerConnectionError
 from monika.infrastructure.brokers.mt5.client import (
     MT5Client,

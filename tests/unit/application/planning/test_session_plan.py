@@ -1,7 +1,5 @@
 """Regression tests for session-scoped planning mechanism (Wave 3)."""
 
-import pytest
-
 from monika.application.planning.session_plan import SessionPlan
 
 

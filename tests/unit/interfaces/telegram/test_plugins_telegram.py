@@ -4,9 +4,9 @@
 # ==============================================================================
 
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 from monika.interfaces.telegram.bot import TelegramBot
-from monika.interfaces.telegram.command_router import CommandRouter, CommandType
+from monika.interfaces.telegram.command_router import CommandRouter
 
 
 @pytest.mark.asyncio

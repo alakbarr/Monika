@@ -27,7 +27,6 @@ from monika.infrastructure.data_ingestion.scrapers.models import (
 from monika.infrastructure.database import db as db_mod
 from monika.infrastructure.database.domain_models.base import Base
 from monika.infrastructure.database.models import (
-    ActivityLog,
     AssetAnalysis,
     CyclePerformance,
     DXYData,
@@ -36,7 +35,6 @@ from monika.infrastructure.database.models import (
     EquityDrawdownSnapshot,
     FundamentalBrief,
     InterestRate,
-    MarketChronicle,
     NewsDigest,
     NewsDigestSlice,
     NewsItem,

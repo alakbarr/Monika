@@ -7,7 +7,7 @@
 from dataclasses import dataclass
 import json
 from typing import Any, Dict, List, Tuple
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 import pytest
 
 from monika.core.config.profile_applicator import ALL_TASK_ROLES
@@ -26,7 +26,6 @@ from monika.application.analysis.prefetch.news_digest.classification import (
     NEWS_CLASSIFICATION_VERIFIER_SYSTEM_PROMPT,
 )
 from monika.application.analysis.prefetch.news_digest.verification import (
-    NEWS_BOUNDARY_CALIBRATION_SYSTEM_PROMPT,
     NEWS_ESCALATION_SYSTEM_PROMPT,
 )
 from monika.application.analysis.stages.per_asset.runner_mixins.prescreen import (

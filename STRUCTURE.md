@@ -1974,6 +1974,7 @@ Monika/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── _agent_chat_session_repo.py
 │       │   │   │   ├── _analysis_macro_queries.py
+│       │   │   │   ├── _common.py
 │       │   │   │   ├── _dashboard_brief_queries.py
 │       │   │   │   ├── _graph_repository_helpers.py
 │       │   │   │   ├── _macro_equity_calendar_helpers.py
@@ -2303,6 +2304,7 @@ Monika/
 │       │   │   │   └── plugin_install_modal.py
 │       │   │   ├── subcommands/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _parsers.py
 │       │   │   │   ├── base.py
 │       │   │   │   ├── daemon.py
 │       │   │   │   ├── desks.py
@@ -2763,12 +2765,10 @@ Monika/
 │   │   │       │   ├── LocalEngineBootScreen.test.tsx
 │   │   │       │   ├── UiInteractiveAndMarkdown.test.tsx
 │   │   │       │   └── UiPrimitives.test.tsx
-│   │   │       ├── AnalogDial.tsx
 │   │   │       ├── ApprovalModal.tsx
 │   │   │       ├── AuthModal.tsx
 │   │   │       ├── Badge.tsx
 │   │   │       ├── BootSequence.tsx
-│   │   │       ├── Card.tsx
 │   │   │       ├── CommandPalette.tsx
 │   │   │       ├── ConfirmModal.tsx
 │   │   │       ├── EditorialViews.tsx
@@ -2778,15 +2778,12 @@ Monika/
 │   │   │       ├── KeyboardShortcutsPanel.tsx
 │   │   │       ├── LocalEngineBootScreen.tsx
 │   │   │       ├── ManualOrderDrawer.tsx
-│   │   │       ├── ManualOrderRiskPreviewCard.tsx
 │   │   │       ├── MarkdownRenderer.tsx
 │   │   │       ├── MonikaInfiniteIcon.tsx
 │   │   │       ├── OrderTicketForm.tsx
-│   │   │       ├── SegmentedProgressBar.tsx
 │   │   │       ├── Skeleton.tsx
 │   │   │       ├── StatusIndicator.tsx
 │   │   │       ├── StructuredThesisView.tsx
-│   │   │       ├── ThemeToggle.tsx
 │   │   │       ├── TypewriterButton.tsx
 │   │   │       ├── VuMeter.tsx
 │   │   │       ├── WeekendGapBanner.tsx
@@ -4467,11 +4464,9 @@ Monika/
 │   ├── build_curated_benchmark_fixtures.py
 │   ├── build_empirical_playbooks.py
 │   ├── capture_dashboard_screenshots.js
-│   ├── capture_tui_screenshots.py
 │   ├── check_env_keys.py
 │   ├── cleanup_fvg_duplicates.py
 │   ├── compile_alphas_to_catalog.py
-│   ├── convert_tui_svg_to_png.js
 │   ├── download_timesfm_weights.py
 │   ├── evaluate_gate_filter_pnl.py
 │   ├── generate_ast_docs.py
@@ -4488,7 +4483,6 @@ Monika/
 │   ├── reset_paper_trades.py
 │   ├── run_tests.bat
 │   ├── run_tests.sh
-│   ├── simulate_websocket_handshake.py
 │   ├── test_m15_playbooks.py
 │   ├── test_strict_edge.py
 │   ├── timesfm_sidecar.py
@@ -4673,4 +4667,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4174
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4168

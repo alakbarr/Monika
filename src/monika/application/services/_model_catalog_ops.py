@@ -43,7 +43,7 @@ from monika.core.models.store import (
     parse_catalog_document_cached,
     save_models_good_backup,
 )
-from monika.core.paths import get_config_dir, get_runtime_models_dir, resolve_config_path
+from monika.core.paths import get_config_dir, resolve_config_path
 
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 

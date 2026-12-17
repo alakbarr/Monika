@@ -1,10 +1,9 @@
 from datetime import datetime
-from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 import numpy as np
 
-from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal, EdgeStrategy
+from monika.application.analysis.strategies.base_strategy import EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.core.native.rust_bridge import find_fvg_f64
 
@@ -100,7 +99,7 @@ class SMCFairValueGapStrategy(EdgeStrategy):
                     )
         else:
             for i in range(len(candles) - 3):
-                c1, c2, c3 = candles[i], candles[i + 1], candles[i + 2]
+                c1, c3 = candles[i], candles[i + 2]
 
                 # Bullish FVG
                 if c3.low > c1.high:

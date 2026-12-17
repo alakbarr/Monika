@@ -1,6 +1,6 @@
 from tests.conftest import create_mock_async_session
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 from datetime import datetime, timezone, timedelta
 from monika.application.analysis.prefetch.digest_slice_generator import DigestSliceGenerator
 from monika.infrastructure.database.models import NewsItem, NewsDigestSlice

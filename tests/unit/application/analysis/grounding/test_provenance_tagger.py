@@ -2,8 +2,7 @@
 Unit tests for analysis/grounding/provenance_tagger.py.
 """
 
-import pytest
-from monika.application.analysis.grounding.provenance_tagger import ProvenanceLedger, ObservedFact
+from monika.application.analysis.grounding.provenance_tagger import ProvenanceLedger
 
 
 def test_provenance_ledger_registration():

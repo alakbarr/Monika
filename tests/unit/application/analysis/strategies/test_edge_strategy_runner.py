@@ -266,7 +266,7 @@ class TestEdgeStrategyRunner:
         # In-memory is empty (e.g. freshly restarted)
         assert len(runner._signal_cooldowns) == 0
 
-        from datetime import datetime, timezone, timedelta
+        from datetime import timedelta
         from monika.core.primitives import clock
 
         recent_dt = clock.now() - timedelta(minutes=10)

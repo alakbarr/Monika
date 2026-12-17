@@ -12,19 +12,16 @@ import json
 import logging
 import uuid
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, AsyncContextManager, Dict, List, Optional
 from weakref import WeakKeyDictionary
 
-import monika.application.analysis.strategies
 from monika.application.analysis.calculators.quant_plateau_optimizer import (
     ParameterSpec,
-    PlateauOptimizationResult,
     QuantPlateauOptimizer,
 )
 from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.application.backtest.isolated_strategy_harness import IsolatedStrategyBacktestHarness
-from monika.application.backtest.walk_forward_engine import WalkForwardEngine, WalkForwardResult
 from monika.domain.ports.scheduler_research_store_port import SchedulerResearchStorePort
 
 logger = logging.getLogger("TradingAgent.AlphaDiscoveryScheduler")
@@ -250,10 +247,6 @@ class AlphaDiscoveryScheduler:
         Returns CandidateAlphaProposal if WFE > min_wfe (0.60) and OOS Sharpe > min_oos_sharpe (0.50).
         """
         logger.debug(f"[AlphaDiscovery] Evaluating hypothesis '{hypothesis.name}' on {hypothesis.symbol}...")
-
-        now = datetime.now(timezone.utc)
-        start_date = now - timedelta(days=self.lookback_days)
-        end_date = now
 
         # Construct custom overlay settings for this test
         test_settings = dict(self.settings)

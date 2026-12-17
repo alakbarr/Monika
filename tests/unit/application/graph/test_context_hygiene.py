@@ -1,5 +1,3 @@
-import pytest
-from unittest.mock import MagicMock
 from monika.application.graph.nodes.state_pruner import (
     prune_after_fundamental,
     prune_after_debate,

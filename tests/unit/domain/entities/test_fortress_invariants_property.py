@@ -6,14 +6,13 @@ across arbitrary input distributions.
 
 import logging
 import math
-from datetime import UTC, datetime
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
-from monika.domain.entities.order import OrderEntity, OrderStatus
+from monika.domain.entities.order import OrderEntity
 from monika.domain.entities.position import PositionEntity
 from monika.domain.execution.bracket_optimizer import BracketOptimizer
 from monika.domain.market.candle_ring_buffer import CandleRingBuffer

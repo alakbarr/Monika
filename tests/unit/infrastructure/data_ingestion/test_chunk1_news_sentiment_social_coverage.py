@@ -6,9 +6,7 @@ import asyncio
 import json
 import logging
 import os
-import shutil
 import sys
-import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta

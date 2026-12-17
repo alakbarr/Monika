@@ -15,7 +15,6 @@ from __future__ import annotations
 import argparse
 from dataclasses import replace
 import sys
-from pathlib import Path
 
 from monika.application.evals.harness_audit import (
     report_to_json,

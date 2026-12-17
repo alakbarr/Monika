@@ -16,9 +16,9 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncContextManager, Optional
 
-import monika.core.primitives.clock as clock
 from monika.application.scheduler import _trigger_actions, _trigger_evaluators
 from monika.core.config.strategy_profiles import is_classic_stage2_disabled
+from monika.core.primitives import clock as clock
 from monika.domain.ports.scheduler_trigger_store_port import SchedulerTriggerStorePort
 
 logger = logging.getLogger("TradingAgent.TriggerChecker")

@@ -6,7 +6,6 @@ import asyncio
 import contextvars
 import logging
 import os
-import sys
 import threading
 from contextlib import asynccontextmanager, contextmanager
 import weakref

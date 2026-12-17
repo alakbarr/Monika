@@ -4,7 +4,6 @@ Executes all golden scenario fixtures through OfflineEvalRunner with determinist
 verifying 100% compliance across SMC geometry, risk constraints, and trade discipline without LLM calls.
 """
 
-import pytest
 from monika.application.evals.runner import OfflineEvalRunner
 
 

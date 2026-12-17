@@ -2,7 +2,6 @@
 # File: tests/scrapers/test_http_client_factory.py
 # ==============================================================================
 
-import asyncio
 import aiohttp
 import pytest
 
@@ -35,7 +34,6 @@ async def test_http_client_factory_singleton_and_pool():
 
 @pytest.mark.asyncio
 async def test_fetch_public_url_conditional_cache_304_and_resolver_fallback(monkeypatch):
-    from types import SimpleNamespace
     from monika.infrastructure.network import http_client_factory
     from monika.infrastructure.network._conditional_http import ConditionalHeaderCache
 

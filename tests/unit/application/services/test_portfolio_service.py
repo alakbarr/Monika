@@ -4,9 +4,9 @@ from tests.conftest import create_mock_async_session
 # ==============================================================================
 
 import pytest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 from monika.application.services.portfolio_service import PortfolioService
-from monika.infrastructure.database.models import Position, Order
+from monika.infrastructure.database.models import Position
 
 
 @pytest.mark.asyncio

@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import json
-import math
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,14 +12,10 @@ import monika.core.primitives.clock as clock
 from monika.core.risk.quant_scorecard import AI_DISCRETIONARY_SLOT
 from monika.domain.market.session_info import get_trading_day_start
 from monika.infrastructure.database.models import (
-    AssetAnalysis,
     EquityDrawdownSnapshot,
     Order,
-    OrderLog,
     PaperTradeRecord,
     Position,
-    PriceOHLCV,
-    RiskState,
     SystemConfig,
     TradeOutcome,
     UserPreference,

@@ -3,7 +3,6 @@
 # Description: Unit Tests for Braille Sparklines & Gauge Renderers
 # ==============================================================================
 
-import pytest
 from monika.interfaces.cli.sparklines import braille_sparkline, bar_gauge, BRAILLE_BASE
 
 

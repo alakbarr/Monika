@@ -8,16 +8,15 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 import io
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 import threading
 from types import SimpleNamespace
-from typing import Any, AsyncGenerator, Dict, List, Mapping, Optional
+from typing import Any, AsyncGenerator, Dict, Mapping, Optional
 
 import pytest
 

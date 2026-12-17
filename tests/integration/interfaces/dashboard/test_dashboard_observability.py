@@ -360,6 +360,12 @@ def test_websocket_ticket_query_param_instant_auth(ws_client: TestClient, monkey
         assert init_msg["type"] == "connection_established"
         assert init_msg["status"] == "connected"
 
+    # Replaying a consumed ticket must fail closed immediately with 1008
+    with pytest.raises(starlette.websockets.WebSocketDisconnect) as replay_exc:
+        with ws_client.websocket_connect(f"/ws/live-feed?ticket={ticket1}"):
+            pass
+    assert replay_exc.value.code == 1008
+
     res_ticket2 = ws_client.post("/api/v1/ws/ticket", headers={"X-API-Key": "adm_key"})
     assert res_ticket2.status_code == 200
     ticket2 = res_ticket2.json()["ticket"]

@@ -15,17 +15,15 @@ import tempfile
 import time
 import pytest
 
-from monika.application.services.pairing_service import PairingManager, PairedUserRecord
+from monika.application.services.pairing_service import PairingManager
 from monika.application.scheduler.unified_cron_engine import (
     UnifiedCronEngine,
     UnifiedCronJob,
     compute_next_cron_timestamp,
 )
 from monika.core.security.terminal_guard import (
-    CommandSecurityViolationError,
     deobfuscate_command,
     is_hardline_blocked_command,
-    validate_command,
 )
 
 

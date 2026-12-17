@@ -18,8 +18,8 @@ import io
 import logging
 import math
 import os
-from datetime import date, datetime, timezone
-from typing import Any, Optional
+from datetime import datetime, timezone
+from typing import Optional
 
 import numpy as np
 import pandas as pd

@@ -7,10 +7,8 @@ and that domain port modules remain strictly pure with zero external dependencie
 from __future__ import annotations
 
 import ast
-import inspect
 from pathlib import Path
 
-import pytest
 
 from monika.domain.ports import (
     ActivityLogRepositoryPort,

@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple, Union
+from typing import TYPE_CHECKING, Optional, Sequence, Union
 
 import numpy as np
 
@@ -39,10 +39,10 @@ _HAS_SCIPY: bool = is_optional_package_available("scipy.optimize") and is_option
 
 logger = logging.getLogger(__name__)
 
-from monika.domain.risk.instruments.instruments import (  # noqa: F401
-    DEFAULT_GROUP_CAPS,
-    DEFAULT_GROUP_MAP,
-    get_asset_group,
+from monika.domain.risk.instruments.instruments import (
+    DEFAULT_GROUP_CAPS as DEFAULT_GROUP_CAPS,
+    DEFAULT_GROUP_MAP as DEFAULT_GROUP_MAP,
+    get_asset_group as get_asset_group,
 )
 
 
@@ -333,7 +333,6 @@ class PortfolioOptimizer:
                 "turnover_aware",
             )
 
-        g_map = group_map or DEFAULT_GROUP_MAP
         g_caps = dict(group_caps or DEFAULT_GROUP_CAPS)
 
         # Parse previous weights

@@ -1,4 +1,3 @@
-import pytest
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 
 

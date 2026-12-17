@@ -3,9 +3,6 @@ Unit and integration tests verifying that the Harness system is actively wired
 into Monika's primary runtime (TradingAgent, Container, PromptSectionRegistry, PlaybookCurator).
 """
 
-from unittest.mock import MagicMock, patch
-import pytest
-
 from monika.application.analysis.recursive_harness.library import DomainExperienceLibrary
 from monika.application.analysis.recursive_harness.service import RecursiveHarnessService
 from monika.application.analysis.recursive_harness.tree import HarnessTree

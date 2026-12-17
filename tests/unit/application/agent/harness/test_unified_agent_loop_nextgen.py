@@ -18,13 +18,12 @@ import asyncio
 from collections import deque
 import json
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 import pytest
 
 from monika.application.agent.harness.session_surface import SessionSurface
 from monika.application.agent.harness.tool_scheduler import PlannedToolCall
 from monika.application.agent.harness.unified_agent_loop import (
-    AgentExecutionResult,
     UnifiedAgentLoop,
 )
 

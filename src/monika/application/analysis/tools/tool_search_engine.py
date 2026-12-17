@@ -29,7 +29,7 @@ import difflib
 import json
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set
 
 logger = logging.getLogger("TradingAgent.Tools.ToolSearchEngine")
 

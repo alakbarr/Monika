@@ -4,17 +4,13 @@ Verifies hypothesis generation, Walk-Forward validation vetting,
 WFE threshold filtering (>0.60), and proposal persistence.
 """
 
-import asyncio
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
-from datetime import datetime, timezone
 
 from monika.application.scheduler.alpha_discovery_scheduler import (
     AlphaDiscoveryScheduler,
     AlphaHypothesis,
-    CandidateAlphaProposal,
 )
-from monika.application.backtest.walk_forward_engine import WalkForwardResult, WalkForwardFold
 
 
 @pytest.fixture(autouse=True)

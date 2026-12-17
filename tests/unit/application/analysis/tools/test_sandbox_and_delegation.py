@@ -3,7 +3,6 @@
 # Description: Unit tests for Tier3 persistent Docker sandbox and Subagent delegation tool
 # ==============================================================================
 
-import asyncio
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 

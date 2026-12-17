@@ -4,10 +4,8 @@ Verifies directional accuracy, Brier scoring, token cost efficiency,
 and A/B comparison logic across baseline and candidate variants.
 """
 
-import pytest
 from monika.application.evals.eval_metrics import (
     DecisionEvaluation,
-    AggregateMetrics,
     compute_brier_score,
     aggregate_eval_metrics,
     compare_ab_evaluations,

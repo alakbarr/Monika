@@ -32,9 +32,8 @@ from monika.application.analysis.tools.domain.tool_search_tools import DescribeT
 from monika.application.analysis.tools.handlers.db_tools import handle_backup_database, handle_query_database_sql
 from monika.application.analysis.tools.handlers.trade_intel.reporting import _resolve_safe_report_path
 from monika.application.analysis.tools.tool_registry import LOAD_TOOL_CATEGORY_TOOL, ProgressiveToolRegistry
-from monika.application.analysis.tools.unified_registry import TRADING_TOOLSET, unified_tool_registry
+from monika.application.analysis.tools.unified_registry import TRADING_TOOLSET
 from monika.core.config.role_profiles import ROLE_CAPABILITY_PROFILES, get_role_capability_profile
-from monika.core.security.terminal_guard import SecurityViolationError
 from monika.core.security.tool_classification import (
     CORE_META_TOOLS,
     MUTATING_ACTIONS_MAP,

@@ -18,7 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from typing import Any, Optional, Union
+from typing import Any, Optional
 
 try:
     from telegram.error import BadRequest, RetryAfter

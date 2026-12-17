@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -11,7 +11,6 @@ import pytest
 
 from monika.application.agent.chat_compaction import ChatMicroCompactor
 from monika.application.analysis.memory.working_scratchpad import WorkingScratchpad
-from monika.application.analysis.tools.domain.todo_tool import TodoActionInput, handle_manage_todo
 from monika.application.analysis.tools.handlers.position_mgmt import handle_set_trailing_stop
 from monika.application.analysis.tools.handlers.trading_tools import handle_get_slippage_summary
 from monika.application.backtest.outcome_evaluator import OutcomeEvaluator

@@ -9,8 +9,8 @@ import inspect
 import logging
 import random
 import time
-from typing import Any, Optional, Tuple, Type, TypeVar, Union
-from collections.abc import Callable, Sequence
+from typing import Any, TypeVar, Union
+from collections.abc import Callable
 
 logger = logging.getLogger("TradingAgent.Utils.Retry")
 

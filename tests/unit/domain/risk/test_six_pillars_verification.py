@@ -1,4 +1,3 @@
-import math
 from datetime import datetime, timezone
 import numpy as np
 import pytest
@@ -6,14 +5,10 @@ from unittest.mock import AsyncMock
 
 from monika.application.analysis.strategies.base_strategy import EdgeSignal
 from monika.application.analysis.strategies.evidence_store import (
-    EvidenceStatus,
-    RegimeEvidence,
-    StrategyEvidence,
     StrategyEvidenceStore,
 )
 from monika.application.analysis.strategies.pretrade_gate import (
     evaluate_pretrade_gate,
-    _get_estimated_round_trip_cost,
 )
 from monika.domain.execution.bracket_optimizer import BracketOptimizer
 from monika.domain.execution.order_emulator import ClientOrderEmulator, TrackedPosition

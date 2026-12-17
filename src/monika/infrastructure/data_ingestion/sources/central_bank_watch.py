@@ -17,7 +17,7 @@ import asyncio
 import logging
 import re
 import time
-from datetime import datetime, timezone
+from datetime import timezone
 from typing import Any, Dict, Optional
 
 import lxml.etree as lxml_etree

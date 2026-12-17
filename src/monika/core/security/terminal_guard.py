@@ -11,9 +11,7 @@ or accidental destructive execution.
 
 import os
 import re
-import shlex
 from pathlib import Path
-from typing import List, Optional, Set, Tuple
 
 from monika.core.security.nt_guard import SecurityViolationError, is_dangerous_nt_namespace
 

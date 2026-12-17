@@ -823,7 +823,6 @@ def test_quant_arbitration_all_branches(monkeypatch: pytest.MonkeyPatch) -> None
     import monika.application.analysis.arbitration.signal_arbitrator as sa_mod
     import monika.application.analysis.calculators.technical_regime_calculator as trc_mod
     import monika.application.analysis.strategies.decay_monitor as dm_mod
-    import monika.application.analysis.strategies.pretrade_gate as pg_mod
     import monika.application.analysis.strategies.registry as reg_mod
     import monika.domain.ports as dp_mod
 

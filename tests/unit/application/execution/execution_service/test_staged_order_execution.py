@@ -2,13 +2,10 @@
 # File: tests/execution/test_two_phase_execution.py
 # ==============================================================================
 
-import asyncio
-from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock
 import pytest
 
-from monika.infrastructure.database.models import Order, OrderStatus, OrderEvent, AssetAnalysis
-from monika.application.execution.effect_gate import EffectGate, AbortRequested
+from monika.infrastructure.database.models import Order, OrderStatus, AssetAnalysis
 from monika.application.execution.execution_service import ExecutionService
 
 

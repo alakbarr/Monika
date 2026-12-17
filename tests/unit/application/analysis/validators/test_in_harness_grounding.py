@@ -1,4 +1,3 @@
-import pytest
 from monika.application.analysis.validators.in_harness_grounding import InHarnessGroundingValidator
 
 

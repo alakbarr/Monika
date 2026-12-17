@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import builtins
-import io
 import os
-import signal
 import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -13,14 +11,9 @@ import psutil
 import pytest
 
 import monika.application.bootstrap as bootstrap_mod
-import monika.application.orchestrator.builder as builder_mod
 import monika.application.orchestrator.entrypoints as entrypoints_mod
 import monika.application.orchestrator.lifecycle as lifecycle_mod
 from monika.application.orchestrator import (
-    AgentBuilderComponent,
-    AgentLifecycleComponent,
-    AgentMonitorsComponent,
-    AgentRecoveryComponent,
     TradingAgent,
 )
 from monika.core.container import ServiceContainer

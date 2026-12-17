@@ -4,7 +4,7 @@ Computes directional expansion probability and risk sizing multipliers from Time
 """
 
 import logging
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Union
 
 import numpy as np
 

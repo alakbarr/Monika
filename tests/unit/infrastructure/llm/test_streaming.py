@@ -5,16 +5,13 @@
 """Unit tests for universal streaming consumer and idle timeout engine."""
 
 import asyncio
-import json
 import pytest
-from unittest.mock import AsyncMock, MagicMock
 
 from monika.infrastructure.llm.rate_limiting.streaming import (
     consume_sse_stream,
     StreamConfig,
     StreamResult,
     StreamTimeoutError,
-    StreamSafetyTimeoutError,
 )
 from monika.infrastructure.providers.gemini_provider import _gemini_stream_parser
 

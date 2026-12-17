@@ -21,8 +21,6 @@ from monika.core.config._strategy_profile_catalog import (
     AIEngineMode,
     CLASSIC_ASSET_UNIVERSE,
     DEFAULT_AI_ENGINE,
-    DEFAULT_QUANT_SLOT_DECAY_10,
-    DEFAULT_QUANT_SLOT_DECAY_12,
     DETERMINISTIC_QUANT_PROFILE_STRATEGIES,
     DecisionMode,
     KNOWN_BUILTIN_STRATEGY_IDS,
@@ -33,17 +31,9 @@ from monika.core.config._strategy_profile_catalog import (
     StrategyProfileCatalogBase,
     StrategyProfileSpec,
     US_EQUITIES_303_UNIVERSE_FILE,
-    _ALIAS_TO_PROFILE_ID,
-    _COUNCIL_RESET_RISK_KEYS,
+    _ALIAS_TO_PROFILE_ID as _ALIAS_TO_PROFILE_ID,
     _UNSET,
     _UnsetSentinel,
-    _build_alias_lookup,
-)
-from monika.core.config.risk_defaults import (
-    DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
-    DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT,
-    DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT,
-    DEFAULT_MIN_RR_RATIO,
 )
 
 logger = logging.getLogger("TradingAgent.Config.StrategyProfiles")

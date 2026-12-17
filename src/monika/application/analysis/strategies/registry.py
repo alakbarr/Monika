@@ -7,7 +7,7 @@ import logging
 import math
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional, Type
+from typing import Any, Optional, Type
 
 from monika.application.analysis.strategies.base_strategy import (
     QUARANTINED_STRATEGY_IDS,

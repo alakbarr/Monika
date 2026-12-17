@@ -5,7 +5,7 @@ Unit tests for Advanced Quantitative Tool Handlers (verifying no fake fallbacks 
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import pytest
 from tests.conftest import create_mock_async_session
@@ -13,7 +13,6 @@ from tests.conftest import create_mock_async_session
 from monika.application.analysis.tools.handlers.advanced_quant_tools import (
     handle_get_carry_trade_rankings,
     handle_get_commodity_spread,
-    handle_optimize_strategy_parameters,
     handle_run_model_benchmark,
     handle_run_walk_forward_optimization,
 )

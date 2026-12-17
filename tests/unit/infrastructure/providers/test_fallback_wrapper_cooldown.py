@@ -4,7 +4,6 @@ Unit tests for FallbackClientWrapper slot cooldowns, exponential backoff, and fa
 
 import time
 import pytest
-import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 from monika.infrastructure.providers.llm_factory import FallbackClientWrapper
 

@@ -1,17 +1,15 @@
 import pytest
 import json
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 from monika.infrastructure.mcp.protocol import (
     JsonRpcRequest,
-    JsonRpcResponse,
     make_error_response,
     make_result_response,
-    PARSE_ERROR,
     METHOD_NOT_FOUND,
 )
 from monika.infrastructure.mcp.server import MonikaMcpServer
-from monika.infrastructure.mcp.client import McpClientManager, McpServerProcess
+from monika.infrastructure.mcp.client import McpServerProcess
 from monika.application.analysis.tools.mcp_bridge import McpBridgeHandler
 from monika.application.analysis.tools.registry import default_tool_registry
 

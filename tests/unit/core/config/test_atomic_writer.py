@@ -2,7 +2,6 @@
 Unit tests for AtomicConfigWriter (comment preservation, fsync, and backups).
 """
 
-import os
 from pathlib import Path
 from monika.core.config.atomic_writer import AtomicConfigWriter
 

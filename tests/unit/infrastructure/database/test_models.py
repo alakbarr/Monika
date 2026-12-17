@@ -1,4 +1,3 @@
-import pytest
 from datetime import datetime, timezone
 from monika.infrastructure.database.models import (
     _utcnow,

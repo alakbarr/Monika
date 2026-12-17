@@ -9,13 +9,10 @@ Fungsi: Menarik data teknikal dasar (SMC, OHLCV, dll.) sebelum AI Stage 2 berjal
 Tujuan: Menghemat token & waktu dengan mengubah belasan panggilan tool menjadi satu teks ringkasan (bundle).
 """
 
-import asyncio
-import base64
 import json
 import logging
 from datetime import datetime, timezone
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 if TYPE_CHECKING:
     from monika.application.analysis.prefetch.stage2_prefetcher import Stage2DataBundler
@@ -26,12 +23,10 @@ from monika.application.analysis.calculators.confluence_calculator import (
     calculate_confluence,
     calculate_priced_in_subscores,
 )
-from monika.application.analysis.tools.tool_executor import ToolExecutor
 from monika.domain.ports.analysis_repository import get_analysis_data_port
 from monika.domain.ports.memory_store_port import get_memory_store_port
 from monika.domain.ports.runtime_ports import (
     get_prompt_compressor_factory,
-    get_timesfm_engine,
     get_write_session_scope,
     resolve_task_client_or_fallback,
 )
@@ -164,14 +159,6 @@ async def _stage2_report__format_bundle_report(
         lines.append("── FAILED FETCHES (call these tools manually if needed) ──")
         lines.extend(f"  • {e}" for e in fetch_errors)
         lines.append("")
-
-    asset_sentiments = ""
-    if symbol == "BTCUSD":
-        asset_sentiments = ", get_fear_greed_index, get_funding_rate, get_retail_sentiment"
-    elif symbol in ("EURUSD", "GBPUSD", "AUDUSD", "USDJPY", "XAUUSD"):
-        asset_sentiments = ", get_retail_sentiment"
-    elif symbol in ("XTIUSD", "XBRUSD"):
-        asset_sentiments = ", get_fxssi_sentiment, get_eia_oil_inventory"
 
     cot_msg = ", get_cot_report" if cot_code and "cot_report" in data else ""
     # Build explicit allowed/blocked tool list

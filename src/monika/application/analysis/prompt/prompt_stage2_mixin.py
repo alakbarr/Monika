@@ -1,14 +1,14 @@
 """Stage 2 tier and system tuple assembly methods for PromptAssembler."""
 
 import logging
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Optional, Tuple
 
 if TYPE_CHECKING:
     from monika.application.analysis.prompt.prompt_assembler import PromptAssembler
 
 
 if TYPE_CHECKING:
-    from monika.application.analysis.prompt.prompt_compiler import FourBlockCompiledPrompt
+    pass
 
 from monika.application.analysis.prompt.prompt_sections import (
     _COMPACT_STAGE2_SKILLS,
@@ -19,7 +19,6 @@ from monika.application.analysis.prompt.prompt_sections import (
     _resolve_stage_skill_config,
     _split_memory,
     compose_ordered_prompt,
-    get_canonical_constitution,
 )
 from monika.application.skills.unified_runtime import get_skills_runtime
 from monika.core.config.risk_defaults import (

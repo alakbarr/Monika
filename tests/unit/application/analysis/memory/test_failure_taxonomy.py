@@ -1,10 +1,8 @@
-import pytest
 from monika.application.analysis.memory.failure_taxonomy import (
     FailureCategory,
     ReasoningFailureRecord,
     FailureClassifier,
     generate_negative_constraints,
-    PREVENTATIVE_RULES,
 )
 
 

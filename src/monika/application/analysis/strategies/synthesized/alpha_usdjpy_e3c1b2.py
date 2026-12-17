@@ -1,7 +1,6 @@
-from datetime import datetime
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
 from typing import Optional, Dict, Any, List
-import math, numpy as np, pandas as pd, datetime, logging, decimal
+import numpy as np, pandas as pd
 
 
 class SynthesizedStrategy_alpha_usdjpy_e3c1b2(EdgeStrategy):
@@ -87,7 +86,6 @@ class SynthesizedStrategy_alpha_usdjpy_e3c1b2(EdgeStrategy):
 
             # Analyze latest completed state
             curr = df.iloc[-1]
-            prev = df.iloc[-2]
 
             direction: Optional[str] = None
             confidence: float = 0.0

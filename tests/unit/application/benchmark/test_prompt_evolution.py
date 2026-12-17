@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 from monika.application.benchmark.prompt_evolution import GEPALiteEvolver
-from monika.application.benchmark.judge import JUDGE_PERSONAS, judge_output_ensemble
+from monika.application.benchmark.judge import JUDGE_PERSONAS
 
 
 @pytest.mark.asyncio

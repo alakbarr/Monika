@@ -4,7 +4,6 @@
 # ==============================================================================
 
 import asyncio
-import sys
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 

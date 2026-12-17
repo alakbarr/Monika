@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from monika.application.agent.estop import get_estop_candidate_paths, is_estop_active
+from monika.application.agent.estop import get_estop_candidate_paths
 from monika.application.analysis.strategies.evidence_store import StrategyEvidenceStore
 from monika.application.analysis.tools.handlers.advanced_quant_tools import handle_simulate_portfolio_drawdown
 from monika.application.analysis.tools.kernel.code_execution_rpc import PTCExecutor as PTCHandler

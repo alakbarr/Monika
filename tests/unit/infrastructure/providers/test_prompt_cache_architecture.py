@@ -1,5 +1,4 @@
 import pytest
-from unittest.mock import MagicMock
 from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
 from monika.infrastructure.providers.openai_provider import _canonicalize_schema
 from monika.infrastructure.providers.base_provider import BaseLLMClient
@@ -122,7 +121,6 @@ async def test_harness_negative_prompt_cache_rollback_on_failure():
 async def test_multiturn_react_surface_node_0_byte_invariance():
     """Verify that messages[0] with pre-fetched data remains 100% byte-identical across 5 ReAct turns."""
     import hashlib
-    from monika.infrastructure.providers.base_provider import MockResponse, MockBlock
 
     recorded_turns = []
 
@@ -217,7 +215,6 @@ async def test_multiturn_react_surface_node_0_byte_invariance():
 @pytest.mark.asyncio
 async def test_openai_provider_openrouter_claude_4_breakpoints():
     """Verify that OpenAIProvider sets up to 4 cache_control breakpoints on OpenRouter for Claude."""
-    from unittest.mock import AsyncMock
     from monika.infrastructure.providers.openai_provider import OpenAIProvider
 
     captured_kwargs = {}

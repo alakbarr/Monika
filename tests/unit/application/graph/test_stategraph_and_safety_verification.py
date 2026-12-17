@@ -6,7 +6,6 @@ import pytest
 from unittest.mock import patch, AsyncMock
 from monika.application.graph.nodes.state_pruner import (
     prune_after_fundamental,
-    prune_after_debate,
     _cap_archived_payloads,
     MAX_ARCHIVED_PAYLOAD_ENTRIES,
 )

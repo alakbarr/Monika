@@ -5,7 +5,6 @@ from tests.conftest import create_mock_async_session
 from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.application.scheduler.strategy_synthesis_scheduler import (
     StrategySynthesisScheduler,
-    SynthesizedStrategyCandidate,
 )
 
 
@@ -398,7 +397,7 @@ async def test_strategy_registry_evaluate_all_isolation():
 @pytest.mark.asyncio
 async def test_edge_strategy_get_historical_candles():
     """Verifies that EdgeStrategy.get_historical_candles returns formatted candles from PriceOHLCV."""
-    from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
+    from monika.application.analysis.strategies.base_strategy import EdgeStrategy
     from datetime import datetime, timezone
 
     class MockStrategy(EdgeStrategy):

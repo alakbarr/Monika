@@ -10,15 +10,12 @@ Unit tests for Phase 4 Telegram Enhancements:
 3. Voice Memo Transcription (VoiceHandler audio download, Gemini transcription, ChatAgent routing).
 """
 
-import asyncio
-import time
-from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 
-from monika.infrastructure.database.models import Base, TelegramConversation, TelegramTopicBinding
+from monika.infrastructure.database.models import Base
 from monika.interfaces.telegram.chat_agent import ChatAgent
 from monika.application.services.topic_binding_service import TopicManager
 from monika.interfaces.telegram.voice_handler import VoiceHandler

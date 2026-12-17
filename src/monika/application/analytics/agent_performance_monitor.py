@@ -9,7 +9,6 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any, Optional
 
-from monika.core.container import get_container
 from monika.domain.market.bias_utils import normalize_bias
 from monika.domain.ports.analytics_store_port import AnalyticsQueryStorePort
 

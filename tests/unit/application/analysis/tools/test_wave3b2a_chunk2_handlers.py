@@ -807,8 +807,6 @@ async def test_system_info_trading_and_position_mgmt(monkeypatch: pytest.MonkeyP
     import monika.application.analysis.calculators.confluence_calculator as cc_mod
     import monika.application.analysis.calculators.technical_regime_calculator as trc_mod
     import monika.application.analysis.tools.domain.macro_handlers as mh_mod
-    import monika.application.analysis.tools.domain.position_handlers as ph_mod
-    import monika.application.analysis.tools.domain.pretrade_math_handlers as pmh_mod
     import monika.application.analysis.tools.handlers.analysis_submit as as_mod
     import monika.application.analysis.tools.handlers.trade_intel as ti_mod
     import monika.application.analytics.agent_performance_monitor as apm_mod

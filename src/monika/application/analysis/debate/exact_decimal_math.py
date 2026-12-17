@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import ast
 from decimal import ROUND_HALF_EVEN, Context, Decimal, InvalidOperation
-from typing import Any, Union
+from typing import Any
 
 _CTX = Context(prec=28, rounding=ROUND_HALF_EVEN)
 

@@ -1,4 +1,3 @@
-import pytest
 from monika.application.analysis.memory.working_scratchpad import WorkingScratchpad
 
 

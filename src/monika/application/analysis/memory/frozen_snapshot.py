@@ -1,5 +1,3 @@
-from pathlib import Path
-
 from monika.core.paths import resolve_config_path
 
 """
@@ -16,7 +14,6 @@ import hashlib
 import json
 import logging
 from datetime import datetime, timezone
-from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Dict, Optional
 

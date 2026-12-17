@@ -47,7 +47,6 @@ from monika.infrastructure.notifications.telegram_notifier import (
 from monika.interfaces.cli.commands.parser import parse_args
 from monika.interfaces.cli.width_budget import ColumnSpec, build_responsive_table
 from monika.interfaces.dashboard.api import app as dashboard_app
-from monika.core.security.http_auth import get_ws_ticket_manager
 from monika.application.services.acp_service import AcpServer
 from monika.interfaces.gateway.webhook_ingress import (
     WebhookIngressRouter,

@@ -1,10 +1,10 @@
 from tests.conftest import create_mock_async_session
 import pytest
 import asyncio
-from unittest.mock import MagicMock, AsyncMock, patch
+from unittest.mock import MagicMock, AsyncMock
 
 from monika.application.analysis.calculators.quant_plateau_optimizer import PlateauOptimizationResult
-from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
+from monika.application.analysis.strategies.base_strategy import EdgeSignal
 from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.application.analysis.strategies.tsm_momentum import TimeSeriesMomentum, TrendTrailingMomentum
 from monika.application.analysis.strategies.btc_donchian_breakout import BTCDonchianBreakout, DonchianBreakoutStrategy
@@ -29,7 +29,6 @@ def test_plateau_optimizer_best_parameters_property():
 
 def test_strategy_aliases_registered():
     """Verify alias registrations exist in StrategyRegistry."""
-    import monika.application.analysis.strategies  # trigger full module registrations if needed
 
     if StrategyRegistry.get_strategy("trend_trailing") is None:
         StrategyRegistry.register(TrendTrailingMomentum)

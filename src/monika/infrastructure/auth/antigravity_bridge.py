@@ -18,13 +18,11 @@ import json
 import logging
 import os
 from pathlib import Path
-import queue
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from typing import Any
 import urllib.error
@@ -32,7 +30,7 @@ import urllib.parse
 import urllib.request
 
 from monika.core.security.env_sanitizer import get_sanitized_environment
-from monika.infrastructure.auth.oauth_store import cross_process_auth_lock
+from monika.infrastructure.auth.oauth_store import cross_process_auth_lock as cross_process_auth_lock
 
 logger = logging.getLogger(__name__)
 

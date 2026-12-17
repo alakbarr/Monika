@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-import logging
 from typing import Any, Dict, Optional
 
 import monika.core.primitives.clock as clock

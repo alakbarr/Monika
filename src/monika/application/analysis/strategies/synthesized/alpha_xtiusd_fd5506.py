@@ -1,7 +1,6 @@
-from datetime import datetime
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
-from typing import Optional, Dict, Any, List
-import math, numpy as np, pandas as pd, datetime, logging, decimal
+from typing import Optional, Dict, Any
+import numpy as np, pandas as pd
 
 
 class SynthesizedStrategy_alpha_xtiusd_fd5506(EdgeStrategy):
@@ -97,7 +96,6 @@ class SynthesizedStrategy_alpha_xtiusd_fd5506(EdgeStrategy):
                 )
 
             curr = df.iloc[-1]
-            prev = df.iloc[-2]
 
             atr_val = float(curr["atr"])
             ema_val = float(curr["ema"])

@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import monika.infrastructure.database.db as database_db
 from monika.core.security.http_auth import verify_owner_credential
-from monika.interfaces.dashboard.api import _dependencies, _safe_json, app, set_dashboard_dependencies
+from monika.interfaces.dashboard.api import _safe_json, app, set_dashboard_dependencies
 
 client = TestClient(app, headers={"X-API-Key": "test_default_owner_key"})
 

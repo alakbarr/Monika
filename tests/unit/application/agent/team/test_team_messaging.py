@@ -2,11 +2,9 @@
 # File: tests/unit/application/agent/team/test_team_messaging.py
 # ==============================================================================
 
-import asyncio
 import pytest
 
 from monika.application.agent.team.team_messaging import (
-    TeamMessage,
     TeamMessagingRouter,
     TeamMessageType,
 )

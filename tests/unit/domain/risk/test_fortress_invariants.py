@@ -16,14 +16,13 @@ Verifies:
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from tests.conftest import create_mock_async_session
 from monika.domain.risk.risk_gate import RiskGate, RiskVerdict
 from monika.domain.risk.position_sizing import PositionSizer
 from monika.infrastructure.database.session_db_wal import SessionDbWal
-from monika.application.agent.state_rewind import StateRewindManager, CARRIER_SIDE_EFFECT_PERSISTED
+from monika.application.agent.state_rewind import StateRewindManager
 from monika.application.skills.skills_guard import SkillsGuard
 from monika.core.security.supply_chain_quarantine import SupplyChainQuarantine
 

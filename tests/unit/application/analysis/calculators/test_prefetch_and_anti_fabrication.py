@@ -1,5 +1,5 @@
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 from monika.application.analysis.calculators.universal_cb_differ import UniversalCentralBankDiffer
 from monika.application.analysis.calculators.universal_liquidity_analyzer import UniversalLiquidityAnalyzer

@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import json
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Optional, Sequence
+from typing import Optional, Sequence
 from unittest.mock import AsyncMock
 
 import pytest
 
-import monika.application.protocol.brief_contamination_guard as bcg_mod
 import monika.application.protocol.cross_agent_sync as cas_mod
 import monika.application.protocol.enhanced_cds as ecds_mod
 import monika.core.primitives.clock as clock_mod

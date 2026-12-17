@@ -5,9 +5,7 @@
 import asyncio
 import json
 import logging
-import sys
-from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Optional
 
 import monika.core.primitives.clock as clock
 
@@ -18,7 +16,6 @@ def _get_clock():
 
 from monika.application.analysis.stages.per_asset.context_builder import (
     SPECIALIST_PROMPTS,
-    SYMBOL_TO_COT,
     _render_specialist_prompt,
 )
 from monika.application.analysis.stages.per_asset.specialist_council import (
@@ -417,7 +414,6 @@ class SpecialistPipelineComponent(_SpecialistPipelineHelpersComponent):
                     logger.debug(f"[{symbol}] Failed to persist specialist biases for trust tracking: {e}")
 
             # Specialist Distillation Contract: compact reports to prevent context bloat
-            from monika.application.agent.harness.anti_slop_gate import smart_distill_text
 
             from monika.application.analysis.stages.per_asset.specialist_synthesis import (
                 synthesize_specialist_reports,

@@ -5,8 +5,6 @@
 import os
 import sys
 import tempfile
-from pathlib import Path
-import pytest
 
 # Ensure scripts directory is in sys.path
 from monika.core.paths import get_repo_root
