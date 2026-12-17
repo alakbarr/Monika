@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextlib import redirect_stdout
-from datetime import UTC, datetime
+from datetime import datetime
 import io
 import os
 from pathlib import Path
@@ -150,7 +150,7 @@ async def test_postgresql_dialect_upsert_advisory_lock_and_maintenance_offline(
     )
     dropped = await drop_expired_partitions(part_sess, older_than_days=30)
     assert dropped == 1
-    assert any("DROP TABLE IF EXISTS price_ohlcv_y2020_m01 CASCADE" in s for s in part_sess.compiled_sql)
+    assert any('DROP TABLE IF EXISTS "price_ohlcv_y2020_m01" CASCADE;' in s for s in part_sess.compiled_sql)
 
     class _PgFakeEngine:
         def __init__(self, fail_vacuum: bool = False) -> None:

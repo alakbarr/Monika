@@ -344,10 +344,11 @@ def test_audit_settings_integrity_all_branches(monkeypatch, tmp_path: Path) -> N
     assert "nonexistent_task_id" in joined
     assert "Hardcoded secret-like value" in joined
 
-    # 4b. Catalog port-8000 conflict & parse error detection
+    # 4b. Catalog port-8000 conflict & parse error detection (raw YAML + snapshot)
     broken_models.write_text(
         "schema_version: 1\n"
         "providers:\n"
+        "  non_dict_prov: bad\n"
         "  openai_compatible:\n"
         "    id: openai_compatible\n"
         "    display_name: OpenAI Compatible\n"
@@ -358,6 +359,23 @@ def test_audit_settings_integrity_all_branches(monkeypatch, tmp_path: Path) -> N
     )
     v_port = mod.audit_settings_integrity(broken_yaml, require_paper_enabled=True)
     assert any("localhost:8000" in msg for msg in v_port)
+    from monika.core.models.store import ModelCatalogStore
+
+    real_snap = ModelCatalogStore.get_instance().get_snapshot()
+
+    class _PortConflictSnap:
+        provider_index = {
+            **real_snap.provider_index,
+            "local_8000": SimpleNamespace(id="local_8000", prefixes=(), base_url="http://127.0.0.1:8000/v1"),
+        }
+
+        def __getattr__(self, name: str):
+            return getattr(real_snap, name)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(mod, "_load_catalog_snapshot_for_audit", lambda _p: _PortConflictSnap())
+        v_snap_port = mod.audit_settings_integrity(broken_yaml, require_paper_enabled=True)
+        assert any("127.0.0.1:8000" in msg for msg in v_snap_port)
     broken_models.write_text("schema_version: 1\nschema_version: 2\n", encoding="utf-8")
     v_dup_m = mod.audit_settings_integrity(broken_yaml, require_paper_enabled=True)
     assert any("Model catalog parse error" in msg for msg in v_dup_m)

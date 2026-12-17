@@ -4,8 +4,6 @@ from tests.conftest import create_mock_async_session
 Unit tests for Phase 4: Microstructure Alpha, Observability Live Feed & DB Partitioning.
 """
 
-import asyncio
-from datetime import datetime, timezone
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -196,7 +194,7 @@ class TestDatabasePartitionPruning:
         assert dropped == 1
         # Verify DROP TABLE was executed for the 2024 partition
         calls = [str(c[0][0]) for c in mock_session.execute.call_args_list if len(c[0]) > 0]
-        assert any("DROP TABLE IF EXISTS price_ohlcv_y2024_m01" in s for s in calls)
+        assert any('DROP TABLE IF EXISTS "price_ohlcv_y2024_m01" CASCADE;' in s for s in calls)
 
 
 # ==============================================================================
@@ -340,7 +338,7 @@ class TestTimesFMAlphaIntegration:
     async def test_tool_executor_timesfm_forecast_returns_alpha(self):
         """Verify _tool_get_timesfm_forecast enriches return dict with alpha_analysis."""
         from monika.application.analysis.tools.tool_executor import ToolExecutor
-        from unittest.mock import patch, MagicMock, AsyncMock
+        from unittest.mock import patch, AsyncMock
 
         mock_session = create_mock_async_session()
         executor = ToolExecutor(mock_session, settings={})

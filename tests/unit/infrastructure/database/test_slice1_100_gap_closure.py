@@ -9,9 +9,7 @@ from decimal import Decimal
 import importlib
 import json
 import logging
-import os
 from pathlib import Path
-import queue
 import sqlite3
 import sys
 from types import SimpleNamespace
@@ -24,12 +22,10 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.infrastructure.data_ingestion.scrapers.models import (
     CalendarEvent,
-    FedMeeting,
-    FedProbability,
     ScrapedNews,
     ScrapedTweet,
 )
@@ -65,8 +61,6 @@ from monika.infrastructure.database.session_db_wal import (
     SessionDbReadPool,
     SessionDbWal,
     check_fd_headroom,
-    close_session_db_wal,
-    get_session_db_wal,
 )
 from monika.infrastructure.database.session_lifecycle import SessionLifecycleManager, derive_session_title
 
@@ -919,9 +913,7 @@ def test_wal_search_repair_lifecycle_remaining_branches(tmp_path: Path, monkeypa
         slm = SessionLifecycleManager(wal)
         assert derive_session_title([{"role": "user", "content": "\n\nValid Title Line"}]) == "Valid Title Line"
         assert slm.fork_session("seq_s", up_to_turn=None)
-        wal.get_connection().execute(
-            "INSERT INTO sessions (session_id, parent_session_id, created_at, updated_at) VALUES ('orphan_child', 'missing_parent', 1, 1)"
-        )
+        wal.create_or_touch_session("orphan_child", parent_session_id="missing_parent")
         assert len(slm.get_session_lineage("orphan_child")) == 1
         with pytest.raises(ValueError, match="not found"):
             slm.export_session_json("nonexistent")

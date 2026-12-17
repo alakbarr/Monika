@@ -10,10 +10,7 @@ Unit Tests for Phase 5:
   4. SystemDoctor WAL integrity checks
 """
 
-import json
-import os
 import tempfile
-import time
 from pathlib import Path
 import pytest
 
@@ -54,25 +51,24 @@ def test_file_lock_guard_concurrency(temp_db_dir):
 def test_repair_ledger_scratchpad_fence_repair(temp_db_dir):
     db_path = temp_db_dir / "session_test.sqlite"
     wal_db = SessionDbWal(db_path=db_path, enable_read_pool=False)
-    conn = wal_db.get_connection()
 
     # Create dummy session and message with unbalanced code fence
-    with conn:
-        conn.execute("INSERT INTO sessions (session_id, title) VALUES ('s1', 'Test')")
-        conn.execute(
-            """
-            INSERT INTO session_messages (row_id, session_id, role, content, turn_ordinal, created_at)
-            VALUES (101, 's1', 'assistant', 'Here is the plan:\n```python\nx = 10\n# Unclosed fence', 1, 1000.0)
-            """
-        )
+    wal_db.create_or_touch_session("s1", title="Test")
+    msg_id = wal_db.append_message(
+        "s1",
+        "assistant",
+        "Here is the plan:\n```python\nx = 10\n# Unclosed fence",
+        1,
+        created_at=1000.0,
+    )
 
     repair = RepairLedger(wal_db)
     repaired_count = repair.repair_scratchpad_artifacts(session_id="s1")
     assert repaired_count == 1
 
     # Verify content now has closed fence
-    cursor = conn.execute("SELECT content FROM session_messages WHERE row_id = 101")
-    repaired_content = cursor.fetchone()[0]
+    msgs = wal_db.get_messages("s1")
+    repaired_content = next(m["content"] for m in msgs if m["row_id"] == msg_id)
     assert repaired_content.count("```") % 2 == 0
     assert repaired_content.endswith("```")
 

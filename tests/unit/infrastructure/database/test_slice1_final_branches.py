@@ -49,7 +49,6 @@ from monika.infrastructure.database.session_db_wal import (
     close_session_db_wal,
     get_session_db_wal,
 )
-import monika.infrastructure.database.session_db_wal as wal_mod
 from monika.infrastructure.database.session_lifecycle import derive_session_title
 
 
@@ -688,6 +687,8 @@ async def test_db_wal_telemetry_env_final_gaps(
     try:
         wal_rep.create_or_touch_session("s_norow")
         wrapper_any: Any = SimpleNamespace(
+            engine=wal_rep.engine,
+            session_factory=wal_rep.session_factory,
             get_connection=wal_rep.get_connection,
             get_messages=lambda _sid, active_only=True: [
                 {"row_id": None, "role": "assistant", "content": '{"id": "call_z"}', "turn_ordinal": 1}
@@ -788,109 +789,58 @@ async def test_db_wal_telemetry_env_final_gaps(
             sys.modules.__setitem__("resource", orig_res)
         monkeypatch.setattr(sys, "platform", "win32")
 
-    pool_w = SessionDbReadPool(tmp_path / "rp_edge.db", max_connections=1)
-    with patch.object(
-        wal_mod,
-        "sqlite3",
-        SimpleNamespace(
-            connect=lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("conn boom")),
-            Error=sqlite3.Error,
-            Connection=sqlite3.Connection,
-            Row=sqlite3.Row,
-        ),
-    ):
-        with pytest.raises(RuntimeError, match="conn boom"):
-            pool_w._create_connection()
-
-    monkeypatch.setattr(wal_mod, "_PROCESS_ACTIVE_READERS", wal_mod._READ_POOL_PROCESS_MAX)
-    with pytest.raises(TimeoutError):
-        with pool_w.acquire_reader(timeout=0.01):
-            pass
-    monkeypatch.setattr(wal_mod, "_PROCESS_ACTIVE_READERS", 0)
-
-    # Full pool on exit (148-149), untracked _close_conn (158), closed pool on exit (150-151), bad close on pool.close (163-164, 176-179)
-    with pool_w.acquire_reader() as _c1:
-        extra_mem = sqlite3.connect(":memory:")
-        pool_w._pool.put_nowait(extra_mem)
-    extra_mem.close()
-
-    untracked_mem = sqlite3.connect(":memory:")
-    pool_w._close_conn(untracked_mem)
-    untracked_mem.close()
-
-    with pool_w.acquire_reader():
-        pool_w._closed = True
-
     class _BadCloser:
         def close(self) -> None:
             raise RuntimeError("bad close")
 
     bad_closer: Any = _BadCloser()
-    real_in_pool = sqlite3.connect(":memory:")
-    pool_w._all_conns.add(bad_closer)
-    pool_w._all_conns.add(real_in_pool)
-    pool_w._pool.put_nowait(real_in_pool)
-    pool_w.close()
+    pool_w = SessionDbReadPool(tmp_path / "rp_edge.db", max_connections=1)
+    with patch.object(pool_w._engine, "raw_connection", side_effect=RuntimeError("conn boom")):
+        with pytest.raises(RuntimeError, match="conn boom"):
+            with pool_w.acquire_reader():
+                pass
 
-    # SessionDbWal pragma failures (227-232), vacuum_into OSError unlink (558-561), close() bad conn + unused local (573-574, 577->exit)
+    pool_w._semaphore.acquire(blocking=False)
+    try:
+        with pytest.raises(TimeoutError):
+            with pool_w.acquire_reader(timeout=0.01):
+                pass
+    finally:
+        pool_w._semaphore.release()
+
+    with patch.object(pool_w._engine, "raw_connection", return_value=bad_closer):
+        with pool_w.acquire_reader():
+            pass
+
+    pool_w._active_conns.add(bad_closer)
+    with patch.object(pool_w._engine, "dispose", side_effect=RuntimeError("dispose boom")):
+        pool_w.close()
+
+    with pytest.raises(RuntimeError, match="closed"):
+        with pool_w.acquire_reader():
+            pass
+
     wal_unused = SessionDbWal(db_path=tmp_path / "unused_w.db", enable_read_pool=False)
     await asyncio.to_thread(wal_unused.close)
 
-    class _PragmaFailConn:
-        def __init__(self, inner: sqlite3.Connection) -> None:
-            self._inner = inner
-            self.row_factory: Any = None
-
-        def execute(self, sql: str, *args: Any, **kwargs: Any) -> Any:
-            if "fullfsync" in sql or "mmap_size" in sql:
-                raise sqlite3.OperationalError("unsupported pragma")
-            if "VACUUM INTO" in sql:
-                tmp_target = sql.split("'")[1]
-                Path(tmp_target).write_bytes(b"vac")
-                return None
-            return self._inner.execute(sql, *args, **kwargs)
-
-        def __getattr__(self, name: str) -> Any:
-            return getattr(self._inner, name)
-
-        def commit(self) -> None:
-            self._inner.commit()
-
-        def close(self) -> None:
-            self._inner.close()
-
-        def __enter__(self) -> _PragmaFailConn:
-            self._inner.__enter__()
-            return self
-
-        def __exit__(self, *args: Any) -> Any:
-            return self._inner.__exit__(*args)
-
-    monkeypatch.setattr(sys, "platform", "darwin")
+    wal_pfail = SessionDbWal(db_path=tmp_path / "pfail.db", enable_read_pool=False)
     try:
-        with patch(
-            "monika.infrastructure.database.session_db_wal.sqlite3.connect",
-            side_effect=lambda p, *a, **k: _PragmaFailConn(real_connect(p, *a, **k)),
+
+        def _fail_vac_unlink(self_p: Path, missing_ok: bool = False) -> None:
+            if ".vacuum_" in self_p.name:
+                raise OSError("vac")
+            orig_path_unlink(self_p, missing_ok=missing_ok)
+
+        with (
+            patch("os.replace", side_effect=OSError("replace fail")),
+            patch.object(Path, "unlink", _fail_vac_unlink),
         ):
-            wal_pfail = SessionDbWal(db_path=tmp_path / "pfail.db", enable_read_pool=False)
-            _ = wal_pfail.get_connection()
-            monkeypatch.setattr(sys, "platform", "win32")
-
-            def _fail_vac_unlink(self_p: Path, missing_ok: bool = False) -> None:
-                if ".vacuum_" in self_p.name:
-                    raise OSError("vac")
-                orig_path_unlink(self_p, missing_ok=missing_ok)
-
-            with (
-                patch("monika.infrastructure.database.session_db_wal.os.replace", side_effect=OSError("replace fail")),
-                patch.object(Path, "unlink", _fail_vac_unlink),
-            ):
-                with pytest.raises(OSError, match="replace fail"):
-                    wal_pfail.vacuum_into(tmp_path / "vac_out.db")
-        wal_pfail._all_conns.add(bad_closer)
-        wal_pfail.close()
+            with pytest.raises(OSError, match="replace fail"):
+                wal_pfail.vacuum_into(tmp_path / "vac_out.db")
+        wal_pfail._raw_conns.append(bad_closer)
+        with patch.object(wal_pfail._engine, "dispose", side_effect=RuntimeError("wal dispose boom")):
+            wal_pfail.close()
     finally:
-        monkeypatch.setattr(sys, "platform", "win32")
         for leftover in tmp_path.glob(".vacuum_*"):
             orig_path_unlink(leftover, missing_ok=True)
 

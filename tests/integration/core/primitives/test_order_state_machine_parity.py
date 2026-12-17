@@ -11,10 +11,9 @@ Comprehensive Unit & Integration Test Suite for Phase 3:
 5. PointInTimeBacktestEngine 100% Research-to-Live Parity Execution.
 """
 
-import asyncio
 import time
 import pytest
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from sqlalchemy import select
@@ -29,18 +28,16 @@ from monika.infrastructure.database.models import (
     Position,
     MT5Signal,
     AssetAnalysis,
-    FundamentalBrief,
-    BacktestTrade,
     InvalidOrderStateTransitionError,
 )
 from monika.infrastructure.brokers.broker_adapter import (
     BrokerAdapter,
-    MT5LiveAdapter,
-    SimulatedBrokerAdapter,
     _get_pip_size,
     _get_contract_size,
 )
-from monika.application.execution.execution_service import ExecutionService, ExecutionResult
+from monika.infrastructure.brokers.mt5_live_adapter import MT5LiveAdapter
+from monika.infrastructure.brokers.simulated_broker_adapter import SimulatedBrokerAdapter
+from monika.application.execution.execution_service import ExecutionService
 from monika.core.primitives.event_bus import get_event_bus, reset_event_bus, OrderStateChangedEvent
 import monika.core.primitives.clock as clock
 

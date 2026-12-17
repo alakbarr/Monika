@@ -74,7 +74,9 @@ def test_ssot_mission_capability_packs_and_tool_schema_canonicalization() -> Non
     assert "coding_engineering" in enum_vals
 
 
-def test_criteria_contract_normalization_and_idempotent_wave_migration(tmp_path: Path) -> None:
+def test_criteria_contract_normalization_and_idempotent_wave_migration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     crit = MissionAcceptanceCriteria.from_dict(
         {
             "contract_items": [
@@ -96,9 +98,14 @@ def test_criteria_contract_normalization_and_idempotent_wave_migration(tmp_path:
     assert roundtrip.contract_items == crit.contract_items
     assert MissionAcceptanceCriteria._normalize_contract_items("bad") == ()
 
-    # Legacy DB without evaluation_json / snapshot_id upgrades idempotently
-    db_path = tmp_path / "legacy_missions.db"
-    conn = sqlite3.connect(str(db_path))
+    # Legacy standalone missions.db imports into canonical mission_events & re-opens idempotently
+    from monika.infrastructure.database.legacy_runtime_importer import run_one_time_legacy_runtime_import
+
+    monkeypatch.setenv("MONIKA_DATA_DIR", str(tmp_path))
+    legacy_dir = tmp_path / "missions"
+    legacy_dir.mkdir(parents=True, exist_ok=True)
+    legacy_db = legacy_dir / "missions.db"
+    conn = sqlite3.connect(str(legacy_db))
     with conn:
         conn.executescript(
             """
@@ -128,13 +135,16 @@ def test_criteria_contract_normalization_and_idempotent_wave_migration(tmp_path:
         )
     conn.close()
 
-    repo = SQLiteMissionStoreRepo(db_path=db_path)
-    # Re-opening existing upgraded DB stays idempotent
-    repo2 = SQLiteMissionStoreRepo(db_path=db_path)
-    check_conn = sqlite3.connect(str(db_path))
-    cols = {r[1] for r in check_conn.execute("PRAGMA table_info(mission_waves)").fetchall()}
+    canonical_db = tmp_path / "canonical_missions.db"
+    repo = SQLiteMissionStoreRepo(db_path=canonical_db)
+    assert repo._engine is not None
+    run_one_time_legacy_runtime_import(engine=repo._engine)
+    # Re-opening canonical DB stays idempotent
+    repo2 = SQLiteMissionStoreRepo(db_path=canonical_db)
+    check_conn = sqlite3.connect(str(canonical_db))
+    tables = {r[0] for r in check_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
     check_conn.close()
-    assert {"evaluation_json", "snapshot_id"} <= cols
+    assert {"missions", "mission_events"} <= tables
 
     async def _exercise_repo() -> None:
         waves0 = await repo.list_waves("m_leg")
@@ -153,7 +163,11 @@ def test_criteria_contract_normalization_and_idempotent_wave_migration(tmp_path:
         assert waves1[1].evaluation_json["failed_items"] == ["C1"]
         assert waves1[1].snapshot_id == "snap_2"
 
-    asyncio.run(_exercise_repo())
+    try:
+        asyncio.run(_exercise_repo())
+    finally:
+        repo.close()
+        repo2.close()
 
 
 def test_16k_archetype_aware_hydration_preserves_error_tails_and_omits_trading_noise(tmp_path: Path) -> None:
@@ -764,11 +778,17 @@ async def test_phase3_remaining_edge_branches(tmp_path: Path, monkeypatch: pytes
     conn = sqlite3.connect(str(db_p))
     with conn:
         conn.execute(
-            "INSERT INTO mission_waves (mission_id,wave_number,status,summary,started_at,finished_at,evaluation_json) "
-            "VALUES ('m_corrupt',1,'FAILED','err','t0','t1','{bad-json')"
+            "INSERT INTO mission_events (mission_id,event_kind,wave_number,status,consumed,passed_gate,payload_json,created_at) "
+            "VALUES ('m_corrupt','wave',1,'FAILED',0,0,'{bad-json','t0')"
+        )
+        conn.execute(
+            "INSERT INTO mission_events (mission_id,event_kind,wave_number,status,consumed,passed_gate,payload_json,created_at) "
+            "VALUES ('m_corrupt','wave',2,'FAILED',0,0,'[]','t1')"
         )
     conn.close()
-    assert (await repo.list_waves("m_corrupt"))[0].evaluation_json == {}
+    corrupt_waves = await repo.list_waves("m_corrupt")
+    assert corrupt_waves[0].evaluation_json == {}
+    assert corrupt_waves[1].evaluation_json == {}
 
     # 3. mission_acceptance_verifier 415->410 & 430->429 (non-.py valid file; paths=[] with DELIVERABLE_FILES skip)
     md_f = tmp_path / "notes.md"
