@@ -119,7 +119,7 @@ class TestScraperLanguageIsolation:
             json.dumps([{"name": "sessionid", "value": "tv_val", "domain": ".tradingview.com", "path": "/"}]),
             encoding="utf-8",
         )
-        monkeypatch.setattr(tv_mod, "DATA_DIR", tmp_path)
+        monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
 
         fake_ctrl = MagicMock()
         fake_ctrl.fetch_page = AsyncMock(return_value="<html></html>")

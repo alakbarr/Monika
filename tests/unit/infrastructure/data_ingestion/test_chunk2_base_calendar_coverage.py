@@ -264,7 +264,6 @@ async def test_calendar_finnhub_full_coverage(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_calendar_forexfactory_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(calendar_forexfactory, "DATA_DIR", tmp_path)
     monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
 
     # _clean_val & _write_cache_atomic edge cases
@@ -325,7 +324,7 @@ def test_calendar_forexfactory_full_coverage(monkeypatch: pytest.MonkeyPatch, tm
     ff = calendar_forexfactory.ForexFactoryCalendarScraper(lazy=True)
     ff._save_to_cache([])
     with monkeypatch.context() as mp:
-        mp.setattr(calendar_forexfactory, "DATA_DIR", tmp_path)
+        mp.setattr("monika.core.paths.DATA_DIR", tmp_path)
         bad_f = tmp_path / "cache" / "ff_calendar_thisweek.json"
         bad_f.parent.mkdir(parents=True, exist_ok=True)
         bad_f.write_text("{bad-json", encoding="utf-8")
@@ -340,7 +339,7 @@ def test_calendar_forexfactory_full_coverage(monkeypatch: pytest.MonkeyPatch, tm
     reg_file = tmp_path / "not_a_dir"
     reg_file.write_text("x", encoding="utf-8")
     with monkeypatch.context() as mp:
-        mp.setattr(calendar_forexfactory, "DATA_DIR", reg_file)
+        mp.setattr("monika.core.paths.DATA_DIR", reg_file)
         ff._save_to_cache([{"title": "A"}])
 
     # Direct HTML fallback (no legacy DrissionPage browser) + pure HTTP fetch_feed_events paths
@@ -603,7 +602,6 @@ def test_calendar_forexfactory_full_coverage(monkeypatch: pytest.MonkeyPatch, tm
 
 
 def test_calendar_investing_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(calendar_investing, "DATA_DIR", tmp_path)
     monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
     monkeypatch.setattr(calendar_investing.InvestingCalendarScraper, "CACHE_FILE", tmp_path / "cache" / "inv_cal.json")
     monkeypatch.setattr(asyncio, "sleep", AsyncMock())
@@ -743,7 +741,7 @@ def test_calendar_investing_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_p
     _c_norm.route = AsyncMock(side_effect=_cap_inv_route)
     with monkeypatch.context() as mp:
         mp.setattr(calendar_investing, "get_playwright_browser_controller", lambda: ctrl_norm)
-        mp.setattr(calendar_forexfactory, "DATA_DIR", tmp_path)
+        mp.setattr("monika.core.paths.DATA_DIR", tmp_path)
         mp.setattr(calendar_forexfactory, "afetch_forexfactory_feed_direct", AsyncMock(return_value=[]))
         inv_norm = calendar_investing.InvestingCalendarScraper(lazy_browser=True)
         assert len(inv_norm.fetch_events(fast_mode=False, force_refresh=True)) == 4

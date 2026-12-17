@@ -30,7 +30,8 @@ async def test_cmd_kill_latches_disk_flag_even_when_db_and_api_fail(tmp_path, mo
         rc = await _cmd_kill(args)
 
     assert rc == 0
-    flag = core_paths.DATA_DIR / "kill_switch.flag"
+    flag = core_paths.get_data_dir() / "kill_switch.flag"
+    assert flag.is_relative_to(tmp_path)
     assert flag.exists()
     assert "ACTIVATED" in flag.read_text(encoding="utf-8")
 

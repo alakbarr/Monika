@@ -928,6 +928,7 @@ def test_installer_module_full_coverage(tmp_path: Path, monkeypatch: pytest.Monk
     # _resolve_config_path fallback to core_p and missing p
     fake_cfg = tmp_path / "cfg_empty"
     fake_cfg.mkdir()
+    monkeypatch.delenv("MONIKA_CONFIG_DIR", raising=False)
     monkeypatch.setattr(core_paths, "CONFIG_DIR", fake_cfg)
     assert installer._resolve_config_path("missing_cfg_999.yaml") == fake_cfg / "missing_cfg_999.yaml"
     fake_src = tmp_path / "fake_src"
@@ -976,6 +977,7 @@ def test_installer_module_full_coverage(tmp_path: Path, monkeypatch: pytest.Monk
     # _resolve_config_path existing in core/config & _extract_pkg_name_and_version
     core_cfg_dir = Path(installer.__file__).resolve().parents[2] / "core" / "config"
     if (core_cfg_dir / "__init__.py").is_file():
+        monkeypatch.delenv("MONIKA_CONFIG_DIR", raising=False)
         monkeypatch.setattr(core_paths, "CONFIG_DIR", tmp_path / "cfg_empty")
         assert installer._resolve_config_path("__init__.py").parent == core_cfg_dir
     assert installer._extract_pkg_name_and_version("https://github.com/org/myrepo")[0] == "myrepo"

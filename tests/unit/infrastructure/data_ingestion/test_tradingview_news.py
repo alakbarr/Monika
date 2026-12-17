@@ -37,7 +37,7 @@ class TestTradingViewNewsScraper:
         return_value=(500, "text/plain", b""),
     )
     def test_fetch_news_fail_closed_without_browser(self, _mock_fetch_sync, tmp_path, monkeypatch):
-        monkeypatch.setattr("monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.DATA_DIR", tmp_path)
+        monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
         with patch(
             "monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.get_playwright_browser_controller"
         ) as mock_ctrl:
@@ -50,7 +50,7 @@ class TestTradingViewNewsScraper:
 
     @patch("monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.fetch_public_url_sync")
     def test_fetch_news_http_api_first_single_scan_no_browser(self, mock_fetch_sync, tmp_path, monkeypatch):
-        monkeypatch.setattr("monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.DATA_DIR", tmp_path)
+        monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
         payload = {
             "items": [
                 {
@@ -94,7 +94,7 @@ class TestTradingViewNewsScraper:
         return_value=(500, "text/plain", b""),
     )
     def test_browser_fallback_requires_auth_watchlist_and_3_failures(self, _mock_fetch_sync, tmp_path, monkeypatch):
-        monkeypatch.setattr("monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.DATA_DIR", tmp_path)
+        monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
         sess_dir = tmp_path / "sessions"
         sess_dir.mkdir(parents=True)
         (sess_dir / "tv_session.json").write_text(json.dumps([{"name": "sessionid", "value": "abc"}]), encoding="utf-8")
@@ -131,7 +131,7 @@ class TestTradingViewNewsScraper:
         return_value=(503, "text/plain", b""),
     )
     def test_no_browser_fallback_after_3_failures_without_auth_session(self, _mock_fetch_sync, tmp_path, monkeypatch):
-        monkeypatch.setattr("monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.DATA_DIR", tmp_path)
+        monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
 
         with patch(
             "monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.get_playwright_browser_controller"
@@ -162,7 +162,7 @@ class TestTradingViewNewsScraper:
         return_value=(500, "text/plain", b""),
     )
     def test_browser_fallback_invalid_session_json_reverts_to_public_url(self, _mock_fetch_sync, tmp_path, monkeypatch):
-        monkeypatch.setattr("monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.DATA_DIR", tmp_path)
+        monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
         sess_dir = tmp_path / "sessions"
         sess_dir.mkdir(parents=True)
         (sess_dir / "tv_session.json").write_text("{invalid-json", encoding="utf-8")
@@ -197,7 +197,7 @@ class TestTradingViewNewsScraper:
     ):
         import monika.infrastructure.data_ingestion.scrapers.news.tradingview_news as tv_mod
 
-        monkeypatch.setattr(tv_mod, "DATA_DIR", tmp_path)
+        monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
         sess_dir = tmp_path / "sessions"
         sess_dir.mkdir(parents=True)
         (sess_dir / "tv_session.json").write_text(json.dumps([{"name": "sessionid", "value": "abc"}]), encoding="utf-8")
@@ -249,7 +249,7 @@ class TestTradingViewNewsScraper:
     async def test_afetch_news_async_http_and_browser_fallback(self, tmp_path, monkeypatch):
         import monika.infrastructure.data_ingestion.scrapers.news.tradingview_news as tv_mod
 
-        monkeypatch.setattr(tv_mod, "DATA_DIR", tmp_path)
+        monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
         TradingViewNewsScraper.reset_http_failure_count()
 
         # 1. is_closed early return

@@ -40,8 +40,6 @@ from monika.interfaces.runtime_wiring import assemble_unified_dashboard_app
 @pytest.fixture(autouse=True)
 def _isolated_fase6_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(core_paths, "DATA_DIR", tmp_path)
-    monkeypatch.setattr("monika.application.services.cookie_vault_service.DATA_DIR", tmp_path)
-    monkeypatch.setattr("monika.application.services.brief_data_hub_service.DATA_DIR", tmp_path)
     get_ws_ticket_manager().clear()
     disarm_estop()
     yield

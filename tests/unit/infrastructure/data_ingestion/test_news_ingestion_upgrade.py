@@ -128,7 +128,7 @@ class TestTwitterDualDomUpgrade:
     async def test_afetch_latest_tweets_sets_dom_parse_failed_when_articles_unparsed(
         self, tmp_path: object, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(twitter_watch, "DATA_DIR", tmp_path)
+        monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
 
         class _FakePage:
             def __init__(self) -> None:
@@ -347,7 +347,7 @@ class TestComponent4TagsPrefilterTradingView:
         self, tmp_path: object, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(
-            "monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.DATA_DIR",
+            "monika.core.paths.DATA_DIR",
             tmp_path,
         )
         assert TradingViewNewsScraper._map_related_symbols_to_tags([]) is None
@@ -880,7 +880,7 @@ class TestDefiLlamaStablecoinLiquidity:
     @pytest.mark.asyncio
     async def test_close_remaining_edge_branches(self, tmp_path: object, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(
-            "monika.infrastructure.data_ingestion.scrapers.news.tradingview_news.DATA_DIR",
+            "monika.core.paths.DATA_DIR",
             tmp_path,
         )
         # TradingView edge branches in _parse_api_items and sync/async fallback loops

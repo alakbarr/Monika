@@ -2017,6 +2017,7 @@ async def test_paper_position_book_fill_evaluator_and_tracker_full_coverage(
         assert fc_ok["accounting_status"] == "ok"
 
         # 3. PaperTracker coordinator + check_and_close_trades + yaml resolution
+        monkeypatch.delenv("MONIKA_CONFIG_DIR", raising=False)
         monkeypatch.setattr(paths_mod, "CONFIG_DIR", tmp_path)
         assert PaperTracker(settings=None).settings == {}
         (tmp_path / "settings.yaml").write_text("trading:\n  mode: paper\n", encoding="utf-8")

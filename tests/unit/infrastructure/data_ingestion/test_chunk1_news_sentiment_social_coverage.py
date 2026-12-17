@@ -494,7 +494,6 @@ async def test_kitco_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_pat
 def test_tradingview_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     import socket
 
-    monkeypatch.setattr(tradingview_news, "DATA_DIR", tmp_path)
     monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
     monkeypatch.setenv("TRADINGVIEW_WATCHLIST_ID", "")
     monkeypatch.setattr(
@@ -552,7 +551,7 @@ def test_tradingview_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_pat
     bad_dir_file = tmp_path / "regular_file"
     bad_dir_file.write_text("x", encoding="utf-8")
     with monkeypatch.context() as mp:
-        mp.setattr(tradingview_news, "DATA_DIR", bad_dir_file)
+        mp.setattr("monika.core.paths.DATA_DIR", bad_dir_file)
         tv_wl._save_to_jsonl([{"headline": "A"}])
 
     # HTTP API success paths (endpoint 1 non-200, endpoint 2 valid with dict/empty provider & distinct summary)
@@ -728,7 +727,7 @@ def test_tradingview_news_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_pat
 
 
 def test_stealth_helpers_profile_reaper_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(stealth_helpers, "DATA_DIR", tmp_path)
+    monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
     real_prof_dir = stealth_helpers.get_profiles_dir()
     assert real_prof_dir.exists()
     assert stealth_helpers.prune_browser_profile_caches(profile_name="nonexistent_prof") == 0
@@ -1408,7 +1407,6 @@ async def test_binance_fxssi_myfxbook_sentiment_full_coverage(
 
 @pytest.mark.asyncio
 async def test_twitter_watch_async_empty_pool_alert(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(twitter_watch, "DATA_DIR", tmp_path)
     monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
     sent_alerts: list[str] = []
 
@@ -1441,7 +1439,6 @@ async def test_twitter_watch_async_empty_pool_alert(monkeypatch: pytest.MonkeyPa
 
 
 def test_twitter_watch_full_coverage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(twitter_watch, "DATA_DIR", tmp_path)
     monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
     monkeypatch.setattr(asyncio, "sleep", AsyncMock())
 

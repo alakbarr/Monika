@@ -265,9 +265,8 @@ async def test_context_all_branches(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     from monika.core import paths as core_paths
 
     monkeypatch.setenv("MONIKA_HOME", str(tmp_path / "data_kill"))
-    monkeypatch.setattr(core_paths, "DATA_DIR", tmp_path / "data_kill")
     assert ctx_mod.latch_disk_kill_switch("test kill") is True
-    assert (tmp_path / "data_kill" / "kill_switch.flag").exists()
+    assert (tmp_path / "data_kill" / "data" / "kill_switch.flag").exists()
 
     monkeypatch.setattr(ctx_mod.os, "replace", lambda a, b: (_ for _ in ()).throw(OSError("disk err")))
     orig_unlink = Path.unlink

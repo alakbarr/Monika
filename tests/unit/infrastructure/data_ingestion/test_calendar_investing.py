@@ -82,9 +82,7 @@ class TestInvestingCalendarScraper:
         new=AsyncMock(return_value=[]),
     )
     def test_fetch_events_fail_navigate(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(
-            "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.DATA_DIR", tmp_path
-        )
+        monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
         ctrl, _page, visited_urls, _calls = _make_playwright_setup(wait_side_effect=TimeoutError("wait timeout"))
         with patch(
             "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_investing.get_playwright_browser_controller",
@@ -100,9 +98,7 @@ class TestInvestingCalendarScraper:
         new=AsyncMock(return_value=[]),
     )
     def test_fetch_events_no_table(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(
-            "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.DATA_DIR", tmp_path
-        )
+        monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
         ctrl, _page, _visited, _calls = _make_playwright_setup()
         with patch(
             "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_investing.get_playwright_browser_controller",

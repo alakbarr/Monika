@@ -16,9 +16,7 @@ def _fake_getaddrinfo(*args, **kwargs):
 
 class TestForexFactoryCalendarScraper:
     def test_fetch_events_fail_closed_without_feed(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(
-            "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.DATA_DIR", tmp_path
-        )
+        monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
         scraper = ForexFactoryCalendarScraper()
         assert scraper.fetch_events(prefer_feed=False) == []
         assert asyncio.run(scraper.afetch_events(prefer_feed=False)) == []
@@ -55,9 +53,7 @@ class TestForexFactoryCalendarScraper:
         "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.fetch_public_url_sync",
     )
     def test_fetch_feed_events_success(self, mock_fetch_sync, tmp_path, monkeypatch):
-        monkeypatch.setattr(
-            "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.DATA_DIR", tmp_path
-        )
+        monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
         feed_body = b"""[
             {
                 "title": "Non-Farm Employment Change",
@@ -96,9 +92,7 @@ class TestForexFactoryCalendarScraper:
         assert (tmp_path / "cache" / "ff_calendar_thisweek.json").exists()
 
     def test_fetch_feed_from_cache_hit(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(
-            "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.DATA_DIR", tmp_path
-        )
+        monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
         cache_dir = tmp_path / "cache"
         cache_dir.mkdir(parents=True)
         cached_data = [

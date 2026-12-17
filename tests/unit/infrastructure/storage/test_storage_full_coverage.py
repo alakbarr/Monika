@@ -407,7 +407,7 @@ def test_playbook_catalog_repository_full_coverage(tmp_path: Path, monkeypatch: 
     # Missing dir returns []
     missing_repo = PlaybookCatalogRepository()
     missing_repo._playbooks_dir = tmp_path / "missing_pb"
-    with patch("monika.infrastructure.storage.playbook_catalog_repository.REPO_ROOT", tmp_path / "no_repo"):
+    with patch("monika.core.paths.REPO_ROOT", tmp_path / "no_repo"):
         assert missing_repo.load_playbooks_for_symbol("XAUUSD") == []
         assert missing_repo.load_reserve_playbooks() == []
 

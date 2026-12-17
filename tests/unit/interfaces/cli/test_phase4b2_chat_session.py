@@ -333,6 +333,7 @@ def test_session_ws_alive_and_locks(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     monkeypatch.setattr(atexit, "register", lambda fn: registered_cleanups.append(fn))
 
     # 1. Existing lock with live python PID -> returns existing PID
+    monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path / "data")
     lock_dir = tmp_path / "data" / "locks"
     lock_dir.mkdir(parents=True, exist_ok=True)
     lock_file = lock_dir / "cli_chat_cli_s1.pid"

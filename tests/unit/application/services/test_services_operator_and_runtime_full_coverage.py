@@ -888,7 +888,6 @@ async def test_config_management_and_onboarding_services_full_coverage(
     container.register_instance("service_operator_store", op_store)
     container.register_instance("programmatic_migration_port", op_store)
     container.register_instance("notification_port", _FakeNotificationPort())
-    cfg_mod.ConfigManagementService._write_lock = None
 
     try:
         # is_paper_mode_enabled matrix
@@ -1138,7 +1137,6 @@ async def test_config_management_and_onboarding_services_full_coverage(
         )
         assert web_res2["db"] == "postgres"
     finally:
-        cfg_mod.ConfigManagementService._write_lock = None
         container.reset()
 
 

@@ -82,6 +82,17 @@ def test_settings_example_yaml_validates_strictly_and_env_vars_exist() -> None:
     assert cfg.paper_trading.enabled is True
 
 
+def test_tauri_config_seed_matches_canonical_settings_example() -> None:
+    canonical = REPO_ROOT / "config" / "settings.example.yaml"
+    tauri_seed = (
+        REPO_ROOT / "apps" / "monika-native" / "src-tauri" / "runtime" / "config_seed" / "settings.example.yaml"
+    )
+    if tauri_seed.is_file():
+        assert tauri_seed.read_bytes() == canonical.read_bytes(), (
+            "Tauri config_seed/settings.example.yaml drifted from config/settings.example.yaml"
+        )
+
+
 def test_cycle_budget_guard_reads_every_canonical_pydantic_field() -> None:
     fn = _find_func(_parse("infrastructure/llm/cycle_budget_guard.py"), "from_settings")
     read_keys = _string_get_keys(fn, {"cfg"})
