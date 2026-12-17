@@ -7236,6 +7236,33 @@
   - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via AgentChatStorePort.
   - `get_client_for_task(task_role: str, settings: Optional[dict[str, Any]]) -> Any`: Resolve an LLM task-role client via AgentChatRuntimePort.
 
+#### `_action_execution_helpers.py` - *Handler implementations and helpers decomposed from ActionExecutionComponent.*
+- **Path**: [`src/monika/application/agent/chat/_action_execution_helpers.py`](src/monika/application/agent/chat/_action_execution_helpers.py)
+- **Top-Level Functions**:
+  - `async execute_place_order(ae_mod: Any, agent: Any, svc: Any, ...) -> str`
+  - `async execute_close_position(ae_mod: Any, agent: Any, svc: Any, ...) -> str`
+  - `async execute_close_all_positions(_ae_mod: Any, _agent: Any, svc: Any, ...) -> str`
+  - `async execute_cancel_order(_ae_mod: Any, _agent: Any, svc: Any, ...) -> str`
+  - `async execute_close_paper_trade(ae_mod: Any, agent: Any, _svc: Any, ...) -> str`
+  - `async execute_modify_paper_sl_tp(ae_mod: Any, _agent: Any, _svc: Any, ...) -> str`
+  - `async execute_cancel_trigger(ae_mod: Any, _agent: Any, _svc: Any, ...) -> str`
+  - `async execute_pause_trading(ae_mod: Any, agent: Any, _svc: Any, ...) -> str`
+  - `async execute_resume_trading(ae_mod: Any, agent: Any, _svc: Any, ...) -> str`
+  - `async execute_modify_sl_tp(_ae_mod: Any, _agent: Any, svc: Any, ...) -> str`
+  - `async execute_save_market_intelligence(ae_mod: Any, agent: Any, _svc: Any, ...) -> str`
+  - `async execute_secure_positions(_ae_mod: Any, _agent: Any, svc: Any, ...) -> str`
+  - `async execute_cancel_stale_pending_orders(_ae_mod: Any, _agent: Any, _svc: Any, ...) -> str`
+  - `async execute_set_trailing_stop(ae_mod: Any, agent: Any, _svc: Any, ...) -> str`
+  - `async execute_update_config(ae_mod: Any, agent: Any, svc: Any, ...) -> str`
+  - `async execute_update_user_preference(ae_mod: Any, agent: Any, _svc: Any, ...) -> str`
+  - `async execute_terminal_command(ae_mod: Any, agent: Any, _svc: Any, ...) -> str`
+  - `async execute_desktop_gui_action(ae_mod: Any, agent: Any, _svc: Any, ...) -> str`
+  - `async execute_mcp_write(ae_mod: Any, agent: Any, _svc: Any, ...) -> str`
+  - `async execute_file_write(ae_mod: Any, agent: Any, _svc: Any, ...) -> str`
+  - `async execute_hitl_tool_execution(ae_mod: Any, agent: Any, _svc: Any, ...) -> str`
+  - `async execute_exit_plan_mode(ae_mod: Any, agent: Any, _svc: Any, ...) -> str`
+  - `async execute_partial_close_and_breakeven(ae_mod: Any, _agent: Any, svc: Any, ...) -> str`
+
 #### `_coordinator_response_verifier.py` - *Trading command interception, unfounded-claim grounded retry verification, and pending-action*
 - **Path**: [`src/monika/application/agent/chat/_coordinator_response_verifier.py`](src/monika/application/agent/chat/_coordinator_response_verifier.py)
 - **Top-Level Functions**:
@@ -14294,6 +14321,31 @@
 - **Top-Level Functions**:
   - `async check_position(manager: Any, session: Any, pos: Any, ...) -> dict`: Evaluasi logika Breakeven & Trailing per posisi.
   - `async evaluate_custom_exit_mode(manager: Any) -> tuple[bool, Optional[float], str, Optional[dict[str, Any]]]`: Handle deterministic exit modes (equity_sma5_d1, metals_m15_be65, metals_h4_ema20_trail).
+
+#### `_trailing_stop_exit_helpers.py` - *Custom exit mode evaluators decomposed from _trailing_stop_evaluators.*
+- **Path**: [`src/monika/application/scheduler/_trailing_stop_exit_helpers.py`](src/monika/application/scheduler/_trailing_stop_exit_helpers.py)
+- **Top-Level Functions**:
+  - `closed_exit_result(pos: Any, r: str, ok_val: bool) -> tuple[bool, Optional[float], str, Optional[dict[str, Any]]]`: Build standard early-close result tuple for custom exit modes.
+  - `async resolve_risk_distance(store: Any, session: Any, pos: Any, ...) -> float`: Resolve initial R distance from override_cfg, DB analysis initial SL, or active SL.
+  - `async eval_equity_intraday_eod(manager: Any, session: Any, pos: Any, ...) -> tuple[bool, Optional[float], str, Optional[dict[str, Any]]]`: Close intraday equity positions at the configured ET cutoff.
+  - `async eval_equity_sma5_d1(manager: Any, session: Any, store: Any, ...) -> tuple[bool, Optional[float], str, Optional[dict[str, Any]]]`: Evaluate equity D1 SMA5 mean-reversion exit, max holding days, and profit-lock stop.
+  - `async eval_r_trailing_mode(_tsm: Any, manager: Any, session: Any, ...) -> tuple[bool, Optional[float], str, Optional[dict[str, Any]]]`: Evaluate R-multiple ratchet trailing stops and metals_m15_be65 time/weekend cutoffs.
+  - `async eval_metals_h4_ema20_trail(manager: Any, session: Any, store: Any, ...) -> tuple[bool, Optional[float], str, Optional[dict[str, Any]]]`: Evaluate H4 EMA20 runner trailing stop with ATR buffer for metals trends.
+
+#### `_trailing_stop_helpers.py` - *Helper functions decomposed from _trailing_stop_evaluators for trailing stops and custom exits.*
+- **Path**: [`src/monika/application/scheduler/_trailing_stop_helpers.py`](src/monika/application/scheduler/_trailing_stop_helpers.py)
+- **Top-Level Functions**:
+  - `async check_news_window_pause(_tsm: Any, manager: Any, session: Any, ...) -> bool`: Return True if high-impact news for pos currencies pauses trailing adjustment.
+  - `async resolve_live_price(_tsm: Any, manager: Any, pos: Any, ...) -> Optional[float]`: Fetch current price from override or MT5 open positions when available.
+  - `parse_trailing_override(_tsm: Any, manager: Any, pos: Any) -> tuple[Dict[str, Any], Optional[float], Optional[float], float, float]`: Parse trailing_override_json once and extract static pip / ATR multiplier overrides.
+  - `async check_fixed_horizon_exit(_tsm: Any, manager: Any, session: Any, ...) -> dict`: Close position when macro council fixed-horizon max_hold_hours has elapsed.
+  - `async adjust_trail_for_timesfm(manager: Any, session: Any, pos: Any, ...) -> float`: Scale trailing ATR multiple dynamically based on TimesFM volatility expansion ratio.
+  - `compute_static_pips_sl(_tsm: Any, pos: Any, entry: float, ...) -> tuple[float, Optional[float], str]`: Compute breakeven and trailing SL from fixed pip distances symmetrically for buy/sell.
+  - `compute_atr_trailing_sl(pos: Any, entry: float, current_price: float, ...) -> tuple[float, Optional[float], str]`: Compute breakeven, trailing SL, and near-TP lock from ATR multiples symmetrically.
+  - `async process_trade_plan_tp1_scaleout(_tsm: Any, manager: Any, session: Any, ...) -> None`: Scale out probe legs and advance TradePlan to PARTIAL_TP1_HIT at >= 1 ATR profit.
+  - `async process_config_partial_tp1(_tsm: Any, manager: Any, pos: Any, ...) -> tuple[Optional[float], str]`: Execute config-driven partial TP1 scale-out and breakeven stop bump when enabled.
+  - `reject_suicide_stop(_tsm: Any, pos: Any, current_price: float, ...) -> Optional[float]`: Fail-closed check blocking SL moves that cross or hug current market price.
+  - `async execute_sl_modification(_tsm: Any, manager: Any, session: Any, ...) -> dict`: Acquire emulator/ticket lock, enforce monotonic SL improvement, and apply broker + DB update.
 
 #### `_trigger_actions.py` - *Trigger execution handlers, invalidation checking, and reanalysis routing.*
 - **Path**: [`src/monika/application/scheduler/_trigger_actions.py`](src/monika/application/scheduler/_trigger_actions.py)

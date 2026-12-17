@@ -10,6 +10,7 @@ Monika/
 │       │   ├── agent/
 │       │   │   ├── chat/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _action_execution_helpers.py
 │       │   │   │   ├── _coordinator_response_verifier.py
 │       │   │   │   ├── _interactive_prompt_blocks.py
 │       │   │   │   ├── _tier_deep_research.py
@@ -897,6 +898,8 @@ Monika/
 │       │   │   ├── _strategy_code_sanitizer.py
 │       │   │   ├── _strategy_sandbox.py
 │       │   │   ├── _trailing_stop_evaluators.py
+│       │   │   ├── _trailing_stop_exit_helpers.py
+│       │   │   ├── _trailing_stop_helpers.py
 │       │   │   ├── _trigger_actions.py
 │       │   │   ├── _trigger_evaluators.py
 │       │   │   ├── _user_strategy_worker.py
@@ -4667,4 +4670,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4168
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4171
