@@ -276,7 +276,7 @@ def test_frontend_components_read_canonical_backend_schema_keys() -> None:
     }
     assert expected_preview.issubset(preview_fields)
 
-    preview_tsx = (FE_SRC / "components/ui/ManualOrderRiskPreviewCard.tsx").read_text(encoding="utf-8")
+    preview_tsx = (FE_SRC / "components/ui/OrderTicketForm.tsx").read_text(encoding="utf-8")
     for key in expected_preview:
         assert key in preview_tsx
 

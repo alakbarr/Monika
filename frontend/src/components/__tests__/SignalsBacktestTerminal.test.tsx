@@ -565,7 +565,10 @@ describe('SignalsTriggersPanel, BacktestPanel, and TerminalPanel full coverage',
       const wsReconn = MockTermWs.instances[MockTermWs.instances.length - 1];
       unmountDark();
       act(() => {
+        wsReconn.onopen?.();
+        wsReconn.onmessage?.({ data: 'late' });
         wsReconn.onerror?.();
+        wsReconn.onclose?.({ code: 1000, reason: '' });
       });
 
       // NODE_CHANGED_EVENT triggers reconnect, and zeroNodeIdle skips WS connection

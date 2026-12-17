@@ -170,7 +170,7 @@ describe('useAgentChatWs', () => {
     expect(imgMsgs[1].chart_image).toBe('data:image/png;base64,BBB');
     expect(imgMsgs[2].chart_image).toBeUndefined();
 
-    // file_download: base64, valid https URL, rejected javascript/http/malformed URLs
+    // file_download: base64, valid https URL, loopback http URL, rejected non-loopback http / javascript / malformed URLs
     act(() => {
       ws.onmessage?.({
         data: JSON.stringify({ type: 'file_download', data: 'QUJD', filename: 'tear sheet!.pdf', text: 'Ready' }),
@@ -179,13 +179,19 @@ describe('useAgentChatWs', () => {
         data: JSON.stringify({ type: 'file_download', url: 'https://cdn.example.com/rep.csv' }),
       });
       ws.onmessage?.({
+        data: JSON.stringify({ type: 'file_download', url: 'http://127.0.0.1:8000/api/v1/reports/local.pdf' }),
+      });
+      ws.onmessage?.({
+        data: JSON.stringify({ type: 'file_download', url: 'http://evil.example.com/steal.pdf' }),
+      });
+      ws.onmessage?.({
         data: JSON.stringify({ type: 'file_download', download_url: 'javascript:alert(1)' }),
       });
       ws.onmessage?.({
         data: JSON.stringify({ type: 'file_download', url: 'http://[invalid' }),
       });
     });
-    const dlMsgs = result.current.messages.slice(-4);
+    const dlMsgs = result.current.messages.slice(-6);
     expect(dlMsgs[0].file_download).toEqual({
       url: 'data:application/octet-stream;base64,QUJD',
       filename: 'tear_sheet_.pdf',
@@ -194,8 +200,13 @@ describe('useAgentChatWs', () => {
       url: 'https://cdn.example.com/rep.csv',
       filename: 'report.pdf',
     });
-    expect(dlMsgs[2].file_download?.url).toBe('#');
+    expect(dlMsgs[2].file_download).toEqual({
+      url: 'http://127.0.0.1:8000/api/v1/reports/local.pdf',
+      filename: 'report.pdf',
+    });
     expect(dlMsgs[3].file_download?.url).toBe('#');
+    expect(dlMsgs[4].file_download?.url).toBe('#');
+    expect(dlMsgs[5].file_download?.url).toBe('#');
 
     // approval_request & respondApproval
     act(() => {
@@ -962,5 +973,35 @@ describe('useAgentChatWs', () => {
 
     unmount();
     nodeRegistry.resetForTests();
+  });
+
+  it('recovers with reconnect backoff when openNativeAwareWebSocket throws synchronously', async () => {
+    vi.spyOn(api, 'createWsTicket').mockResolvedValue({ ticket: 'chat-retry-tkt' } as never);
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    let attempts = 0;
+    class ThrowingOnceWs extends MockChatWebSocket {
+      constructor(url: string) {
+        attempts += 1;
+        if (attempts === 1) {
+          throw new Error('pinned ws init failure');
+        }
+        super(url);
+      }
+    }
+    vi.stubGlobal('WebSocket', ThrowingOnceWs as unknown as typeof WebSocket);
+
+    const { result, unmount } = renderHook(() => useAgentChatWs());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(attempts).toBe(1);
+    expect(result.current.wsConnected).toBe(false);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(attempts).toBe(2);
+    expect(MockChatWebSocket.instances).toHaveLength(1);
+    unmount();
   });
 });

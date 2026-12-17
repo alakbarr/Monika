@@ -119,15 +119,11 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
 
     await page.goto('/?tab=trading_terminal');
     const header = page.locator('header.liquid-glass-chrome');
+    await expect(header.getByText(/\b(DB|SQLITE)\b/)).toBeVisible({ timeout: 10_000 });
     await header.getByRole('button', { name: 'New Order', exact: true }).click();
 
-    const authDialog = page.getByRole('dialog', { name: /DASHBOARD AUTHENTICATION/i });
-    await expect(authDialog).toBeVisible();
-    await authDialog.locator('#dashboard-api-key-input').fill(readLocalAdminToken());
-    await authDialog.getByRole('button', { name: 'Authenticate & Connect' }).click();
-
     const orderDialog = page.getByRole('dialog');
-    await expect(orderDialog.getByText('Manual Order Ticket')).toBeVisible();
+    await expect(orderDialog.getByText('Manual Order Ticket')).toBeVisible({ timeout: 10_000 });
 
     await orderDialog.getByPlaceholder('Optional SL').fill('1.08000');
     await orderDialog.getByPlaceholder('Optional TP').fill('1.09500');
@@ -227,17 +223,14 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     });
     expect(unpreviewedRes.status()).toBe(422);
 
-    // 4. UI Manual Order with invalid BUY geometry (SL above current entry) blocks submission
+    // 4. UI Manual Order with invalid BUY geometry (SL above current entry) blocks submission under active HttpOnly owner session
     await page.goto('/?tab=trading_terminal');
     const header = page.locator('header.liquid-glass-chrome');
+    await expect(header.getByText(/\b(DB|SQLITE)\b/)).toBeVisible({ timeout: 10_000 });
     await header.getByRole('button', { name: 'New Order', exact: true }).click();
 
-    const authDialog = page.getByRole('dialog', { name: /DASHBOARD AUTHENTICATION/i });
-    await authDialog.locator('#dashboard-api-key-input').fill(readLocalAdminToken());
-    await authDialog.getByRole('button', { name: 'Authenticate & Connect' }).click();
-
     const orderDialog = page.getByRole('dialog');
-    await expect(orderDialog.getByText('Manual Order Ticket')).toBeVisible();
+    await expect(orderDialog.getByText('Manual Order Ticket')).toBeVisible({ timeout: 10_000 });
     await orderDialog.getByPlaceholder('Optional SL').fill('1.12000');
     await orderDialog.getByPlaceholder('Optional TP').fill('1.09500');
 
@@ -389,16 +382,10 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
 
     const adminToken = readLocalAdminToken();
 
-    // Authenticate first via NEW ORDER modal (avoids initial unauthenticated 401 console noise on Admin Settings)
+    // HttpOnly local owner session unlocks Settings & Dashboard directly on localhost
     await page.goto('/?tab=chat_main');
     const header = page.locator('header.liquid-glass-chrome');
-    await header.getByRole('button', { name: 'New Order', exact: true }).click();
-    const authDialog = page.getByRole('dialog', { name: /DASHBOARD AUTHENTICATION/i });
-    await expect(authDialog).toBeVisible();
-    await authDialog.locator('#dashboard-api-key-input').fill(adminToken);
-    await authDialog.getByRole('button', { name: 'Authenticate & Connect' }).click();
-    await expect(page.getByText('Manual Order Ticket')).toBeVisible({ timeout: 10_000 });
-    await page.keyboard.press('Escape');
+    await expect(header.getByText(/\b(DB|SQLITE)\b/)).toBeVisible({ timeout: 10_000 });
 
     // Navigate to Settings via Floating Bottom Dock
     const dockNav = page.getByRole('navigation', { name: 'Workspace Navigation', exact: true });
@@ -436,6 +423,12 @@ test.describe('Monika Live Dashboard E2E (Real FastAPI + SQLite + RiskGate)', ()
     await expect(page.getByText(/OWNER SESSION ACCESS/i)).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText(/OWNER: AUTHENTICATED/i)).toBeVisible({ timeout: 10_000 });
     await expect(header.getByRole('button', { name: /emergency halt/i })).toBeEnabled();
+    await page.getByRole('button', { name: /CONFIGURE API KEY/i }).click();
+    const authDialog = page.getByRole('dialog', { name: /DASHBOARD AUTHENTICATION/i });
+    await expect(authDialog).toBeVisible();
+    await authDialog.locator('#dashboard-api-key-input').fill(adminToken);
+    await authDialog.getByRole('button', { name: 'Authenticate & Connect' }).click();
+    await expect(authDialog).toBeHidden({ timeout: 5_000 });
 
     // Tab 4: LLM
     await subNav.getByRole('button', { name: 'LLM', exact: true }).click();

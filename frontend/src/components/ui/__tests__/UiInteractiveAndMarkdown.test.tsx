@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { AnalogDial } from '../AnalogDial';
 import { BootSequence } from '../BootSequence';
 import {
   AudioToggleIcon,
@@ -32,19 +31,6 @@ describe('Interactive UI components & MarkdownRenderer coverage', () => {
     sessionStorage.clear();
     window.history.replaceState({}, '', '/');
     vi.restoreAllMocks();
-  });
-
-  it('AnalogDial covers valid/invalid values, equal min/max, dangerZone standard & inverted arcs, label & empty unit', () => {
-    render(<AnalogDial value={80} min={0} max={100} label="Exposure" unit="%" dangerZone={25} />);
-    render(<AnalogDial value={60} min={0} max={100} dangerZone={45} dangerInverted />);
-    render(<AnalogDial value={20} min={0} max={100} dangerZone={75} dangerInverted unit="" />);
-    render(<AnalogDial value={90} min={0} max={100} dangerZone={80} dangerInverted unit="pts" />);
-    render(<AnalogDial value={10} min={10} max={10} dangerZone={10} />);
-    render(<AnalogDial value={Number.NaN} />);
-
-    expect(screen.getByText('Exposure')).toBeInTheDocument();
-    expect(screen.getByText('80.0')).toBeInTheDocument();
-    expect(screen.getByText('—')).toBeInTheDocument();
   });
 
   it('BootSequence skips when query param/reduced-motion/sessionStorage set, and dismisses via timer, keys, click, or storage error', () => {

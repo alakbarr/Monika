@@ -170,18 +170,23 @@ function resolveCredentialsMode(url: string): RequestCredentials {
   return url.startsWith('/') ? 'same-origin' : 'omit';
 }
 
-async function performFetch(url: string, init: RequestInit): Promise<Response> {
-  const activeNode = nodeRegistry.getActiveNode();
+async function performFetch(
+  url: string,
+  init: RequestInit,
+  opts?: { certPinSha256?: string; attachActiveSignal?: boolean },
+): Promise<Response> {
+  const certPinSha256 =
+    opts && 'certPinSha256' in opts ? opts.certPinSha256 : nodeRegistry.getActiveNode()?.certPinSha256;
   const bridge = getNativeBridge();
-  const finalInit: RequestInit = {
-    ...init,
-    signal: init.signal ?? nodeRegistry.getActiveAbortSignal(),
-  };
+  const resolvedSignal =
+    init.signal ?? (opts?.attachActiveSignal === false ? undefined : nodeRegistry.getActiveAbortSignal());
+  const finalInit: RequestInit =
+    resolvedSignal !== undefined ? { ...init, signal: resolvedSignal } : { ...init };
 
-  if (bridge.getPlatform() !== 'web' && shouldUseNativeTransport(url, activeNode?.certPinSha256)) {
+  if (bridge.getPlatform() !== 'web' && shouldUseNativeTransport(url, certPinSha256)) {
     return bridge.pinnedFetch(url, {
       ...finalInit,
-      certPinSha256: activeNode?.certPinSha256,
+      certPinSha256,
     });
   }
   return fetch(url, finalInit);
@@ -280,13 +285,7 @@ export async function ensureLocalSessionToken(): Promise<boolean> {
   }
 
   try {
-    const res =
-      getNativeBridge().getPlatform() !== 'web' && shouldUseNativeTransport(url, activeNode?.certPinSha256)
-        ? await getNativeBridge().pinnedFetch(url, {
-            ...init,
-            certPinSha256: activeNode?.certPinSha256,
-          })
-        : await fetch(url, init);
+    const res = await performFetch(url, init, { attachActiveSignal: false });
     return res.ok;
   } catch {
     return false;
@@ -330,11 +329,10 @@ export async function requestNodeDirect<T>(
     init.body = JSON.stringify(options.body);
   }
 
-  const bridge = getNativeBridge();
-  const res =
-    bridge.getPlatform() !== 'web' && shouldUseNativeTransport(url, options.certPinSha256)
-      ? await bridge.pinnedFetch(url, { ...init, certPinSha256: options.certPinSha256 })
-      : await fetch(url, init);
+  const res = await performFetch(url, init, {
+    certPinSha256: options.certPinSha256,
+    attachActiveSignal: false,
+  });
 
   if (!res.ok) {
     const errData = (await res.json().catch(() => ({}))) as { detail?: string; message?: string } & Record<string, unknown>;

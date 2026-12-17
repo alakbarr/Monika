@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { Copy, QrCode, Server, ShieldAlert, Wifi } from 'lucide-react';
 import { api } from '../../lib/api';
@@ -26,6 +26,13 @@ export const StepRemoteConnect: React.FC<StepRemoteConnectProps> = ({
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    return () => {
+      window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -75,7 +82,8 @@ export const StepRemoteConnect: React.FC<StepRemoteConnectProps> = ({
     try {
       await getNativeBridge().copyToClipboard(uri);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 2000);
     } catch {
       // clipboard blocked
     }

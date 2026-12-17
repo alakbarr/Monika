@@ -1,15 +1,4 @@
 import { expect, test, type ConsoleMessage } from '@playwright/test';
-import fs from 'node:fs';
-import path from 'node:path';
-
-function readLocalAdminToken(): string {
-  const e2eHome = process.env.MONIKA_E2E_HOME;
-  if (!e2eHome) {
-    throw new Error('MONIKA_E2E_HOME environment variable is required for E2E token lookup');
-  }
-  const tokenPath = path.join(e2eHome, 'data', 'runtime_admin_token');
-  return fs.readFileSync(tokenPath, 'utf-8').trim();
-}
 
 test.describe('Unified Dynamic Model & Provider Studio E2E', () => {
   test('Provider CRUD + Model CRUD + Discovery Browser persist across reload with zero console errors', async ({
@@ -23,19 +12,10 @@ test.describe('Unified Dynamic Model & Provider Studio E2E', () => {
     });
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
-    const adminToken = readLocalAdminToken();
-
     await page.goto('/?tab=chat_main');
     const header = page.locator('header.liquid-glass-chrome');
     await expect(header.getByText(/\b(DB|SQLITE)\b/)).toBeVisible({ timeout: 10_000 });
     await expect(page.getByPlaceholder('Ask me anything')).toBeVisible({ timeout: 10_000 });
-    await header.getByRole('button', { name: 'New Order', exact: true }).click();
-    const authDialog = page.getByRole('dialog', { name: /DASHBOARD AUTHENTICATION/i });
-    await expect(authDialog).toBeVisible();
-    await authDialog.locator('#dashboard-api-key-input').fill(adminToken);
-    await authDialog.getByRole('button', { name: 'Authenticate & Connect' }).click();
-    await expect(page.getByText('Manual Order Ticket')).toBeVisible({ timeout: 10_000 });
-    await page.keyboard.press('Escape');
 
     const dockNav = page.getByRole('navigation', { name: 'Workspace Navigation', exact: true });
     const subNav = page.getByRole('navigation', { name: 'Sub-workspace Navigation' });

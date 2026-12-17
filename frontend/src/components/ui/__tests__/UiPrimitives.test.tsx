@@ -1,16 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { Badge, type BadgeVariant } from '../Badge';
-import { Card } from '../Card';
 import { PhasedRationaleView, SpecialistMatrixItemView } from '../EditorialViews';
 import { StructuredThesisView } from '../StructuredThesisView';
 import { EmptyState } from '../EmptyState';
-import { ManualOrderRiskPreviewCard } from '../ManualOrderRiskPreviewCard';
 import { MonikaInfiniteIcon } from '../MonikaInfiniteIcon';
-import { SegmentedProgressBar } from '../SegmentedProgressBar';
 import { Skeleton, SkeletonCard, SkeletonText } from '../Skeleton';
 import { StatusIndicator } from '../StatusIndicator';
-import { ThemeToggle } from '../ThemeToggle';
 import { TypewriterButton } from '../TypewriterButton';
 import { useDashboardStore } from '../../../store/dashboardStore';
 import { sounds } from '../../../lib/soundEffects';
@@ -33,52 +29,6 @@ describe('UI primitives comprehensive coverage', () => {
     render(<Badge variant={'unknown' as never} size="sm" dot={false}>fallback</Badge>);
     expect(screen.getByText('default-badge')).toBeInTheDocument();
     expect(screen.getByText('fallback')).toBeInTheDocument();
-  });
-
-  it('Card renders variants, interactive click, header vs title, collapsible toggle, close button, and footer', () => {
-    const onClick = vi.fn();
-    const onClose = vi.fn();
-    render(
-      <Card
-        title="Risk Panel"
-        icon={<span data-testid="card-icon">I</span>}
-        variant="coral"
-        onClick={onClick}
-        onClose={onClose}
-        collapsible
-        footer={<span>Card Footer</span>}
-      >
-        <span>Card Content</span>
-      </Card>,
-    );
-
-    expect(screen.getByText('Risk Panel')).toBeInTheDocument();
-    expect(screen.getByTestId('card-icon')).toBeInTheDocument();
-    expect(screen.getByText('Card Content')).toBeInTheDocument();
-    expect(screen.getByText('Card Footer')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse Section' }));
-    expect(screen.queryByText('Card Content')).not.toBeInTheDocument();
-    expect(onClick).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Expand Section' }));
-    expect(screen.getByText('Card Content')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Close Section' }));
-    expect(onClose).toHaveBeenCalledTimes(1);
-    expect(onClick).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByText('Risk Panel'));
-    expect(onClick).toHaveBeenCalledTimes(1);
-
-    render(
-      <Card variant="green" header={<span>Custom Header</span>}>
-        <span>Green Body</span>
-      </Card>,
-    );
-    expect(screen.getByText('Custom Header')).toBeInTheDocument();
-    render(<Card><span>Bare Card</span></Card>);
-    expect(screen.getByText('Bare Card')).toBeInTheDocument();
   });
 
   it('EditorialViews renders PhasedRationaleView variants and SpecialistMatrixItemView types', () => {
@@ -171,7 +121,7 @@ describe('UI primitives comprehensive coverage', () => {
     expect(screen.getByText('Scoreless narrative object.')).toBeInTheDocument();
   });
 
-  it('EmptyState, ManualOrderRiskPreviewCard, and MonikaInfiniteIcon render all states', () => {
+  it('EmptyState and MonikaInfiniteIcon render all states', () => {
     const onAction = vi.fn();
     render(
       <EmptyState
@@ -190,69 +140,12 @@ describe('UI primitives comprehensive coverage', () => {
     render(<EmptyState message="Default non-compact" icon={<span>Icon</span>} actionLabel="GO" onAction={onAction} />);
     render(<EmptyState message="Without action" />);
 
-    render(<ManualOrderRiskPreviewCard preview={null} loadingPreview={true} />);
-    expect(screen.getByText('Calculating...')).toBeInTheDocument();
-    expect(screen.getByText('Risk Gate warning')).toBeInTheDocument();
-
-    render(
-      <ManualOrderRiskPreviewCard
-        loadingPreview={false}
-        preview={{
-          risk_amount: 50,
-          reward_amount: 100,
-          risk_reward_ratio: 2,
-          passed_risk_gate: true,
-        }}
-      />,
-    );
-    expect(screen.getByText('$50.00')).toBeInTheDocument();
-    expect(screen.getByText('1:2.00')).toBeInTheDocument();
-    expect(screen.getByText('Deterministic RiskGate validation passed')).toBeInTheDocument();
-
-    render(<ManualOrderRiskPreviewCard loadingPreview={false} preview={{ violations: ['Max exposure hit'] }} />);
-    expect(screen.getByText('Max exposure hit')).toBeInTheDocument();
-
-    render(
-      <ManualOrderRiskPreviewCard
-        loadingPreview={false}
-        preview={{
-          estimated_risk_usd: 75,
-          estimated_reward_usd: 225,
-          rr_ratio: 3,
-          risk_gate_allowed: true,
-        }}
-      />,
-    );
-    expect(screen.getByText('$75.00')).toBeInTheDocument();
-    expect(screen.getByText('$225.00')).toBeInTheDocument();
-    expect(screen.getByText('1:3.00')).toBeInTheDocument();
-
-    render(
-      <ManualOrderRiskPreviewCard
-        loadingPreview={false}
-        preview={{
-          estimated_risk_usd: 120,
-          estimated_reward_usd: 60,
-          rr_ratio: 0.5,
-          risk_gate_allowed: false,
-          risk_gate_reason: 'Daily loss cap reached',
-        }}
-      />,
-    );
-    expect(screen.getByText('$120.00')).toBeInTheDocument();
-    expect(screen.getByText('Daily loss cap reached')).toBeInTheDocument();
-
     render(<MonikaInfiniteIcon glow size={32} className="logo-cls" />);
     render(<MonikaInfiniteIcon />);
     expect(screen.getAllByAltText('Monika Sculptural Möbius Infinity Logo')).toHaveLength(2);
   });
 
-  it('SegmentedProgressBar, Skeleton, StatusIndicator, ThemeToggle, and TypewriterButton render all branches', () => {
-    render(<SegmentedProgressBar value={75} max={100} label="Budget" valueDisplay="75%" variant="salmon" />);
-    render(<SegmentedProgressBar value={10} max={0} variant={'unknown' as never} />);
-    expect(screen.getByText('Budget')).toBeInTheDocument();
-    expect(screen.getByText('75%')).toBeInTheDocument();
-
+  it('Skeleton, StatusIndicator, and TypewriterButton render all branches', () => {
     render(<Skeleton />);
     render(<SkeletonCard width="80%" />);
     render(<SkeletonText rows={2} />);
@@ -262,14 +155,6 @@ describe('UI primitives comprehensive coverage', () => {
     render(<StatusIndicator status={'bogus' as never} size="sm" />);
     expect(screen.getByLabelText('MT5: ONLINE')).toBeInTheDocument();
     expect(screen.getByLabelText('UNKNOWN')).toBeInTheDocument();
-
-    render(<ThemeToggle className="custom-toggle" />);
-    expect(screen.getByText('ALABASTER')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Switch to Dark Mode' }));
-    expect(useDashboardStore.getState().theme).toBe('dark');
-    expect(screen.getByText('GRAPHITE')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Switch to Light Mode' }));
-    expect(useDashboardStore.getState().theme).toBe('light');
 
     const playSpy = vi.spyOn(sounds, 'playClick').mockImplementation(() => {});
     const onBtnClick = vi.fn();

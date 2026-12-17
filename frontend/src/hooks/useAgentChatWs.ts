@@ -118,7 +118,22 @@ export function useAgentChatWs() {
     const queryString = queryParts.length > 0 ? `?${queryParts.join('&')}` : '';
     const url = nodeRegistry.getActiveWsUrl('/ws/agent-chat', queryString);
 
-    const ws = openNativeAwareWebSocket(url, nodeRegistry.getActiveNode()?.certPinSha256);
+    let ws: WebSocket;
+    try {
+      ws = openNativeAwareWebSocket(url, nodeRegistry.getActiveNode()?.certPinSha256);
+    } catch {
+      cleanupWebSocket(socketRef.current);
+      socketRef.current = null;
+      isAuthenticatedRef.current = false;
+      setWsConnected(false);
+      setIsProcessing(false);
+      reconnectAttemptsRef.current += 1;
+      const delay = computeWsReconnectDelay(1006, reconnectAttemptsRef.current);
+      reconnectTimerRef.current = setTimeout(() => {
+        void connect();
+      }, delay);
+      return;
+    }
 
     ws.onopen = () => {
       if (!isMountedRef.current || gen !== connectGenRef.current) {
@@ -301,7 +316,11 @@ export function useAgentChatWs() {
                 const originBase =
                   activeNode?.lastHealthyEndpoint || activeNode?.endpoints[0] || window.location.origin;
                 const parsed = new URL(rawUrl, originBase);
-                if (parsed.protocol === 'https:') {
+                const host = parsed.hostname.toLowerCase();
+                const isLoopbackHttp =
+                  parsed.protocol === 'http:' &&
+                  new Set(['127.0.0.1', 'localhost', '::1', '[::1]']).has(host);
+                if (parsed.protocol === 'https:' || isLoopbackHttp) {
                   safeFileUrl = parsed.href;
                 }
               } catch {

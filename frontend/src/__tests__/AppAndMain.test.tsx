@@ -352,7 +352,19 @@ describe('App & main.tsx', () => {
     expect(screen.getByRole('dialog', { name: 'Command Palette' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('dialog', { name: 'Command Palette' }));
 
-    // NEW ORDER without token opens AuthModal, canceling resets pendingOpenManualOrder
+    // NEW ORDER with active HttpOnly cookie session (isAuthenticated=true, no stored token) opens drawer directly
+    clearStoredToken();
+    act(() => {
+      useDashboardStore.setState({ isAuthenticated: true });
+    });
+    fireEvent.click(screen.getByRole('button', { name: /new order/i }));
+    expect(await screen.findByText(/Manual Order Ticket/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /close order drawer/i }));
+
+    // NEW ORDER when unauthenticated (no HttpOnly cookie and no token) opens AuthModal, canceling resets pendingOpenManualOrder
+    act(() => {
+      useDashboardStore.setState({ isAuthenticated: false });
+    });
     fireEvent.click(screen.getByRole('button', { name: /new order/i }));
     expect(screen.getByRole('dialog', { name: /monika security/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
@@ -372,18 +384,22 @@ describe('App & main.tsx', () => {
     expect(await screen.findByText(/Manual Order Ticket/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /close order drawer/i }));
 
-    // Auth modal via header role button + dashboard-auth-error event when token cleared
+    // Auth modal via dashboard-auth-error resets HttpOnly isAuthenticated flag and opens modal when token cleared
     clearStoredToken();
     act(() => {
+      useDashboardStore.setState({ isAuthenticated: true });
       window.dispatchEvent(new CustomEvent('dashboard-auth-error', { detail: { status: 401 } }));
     });
+    expect(useDashboardStore.getState().isAuthenticated).toBe(false);
     expect(screen.getByRole('dialog', { name: /monika security/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /close authentication modal/i }));
 
     setStoredToken('still-valid', 'memory');
     act(() => {
+      useDashboardStore.setState({ isAuthenticated: true });
       window.dispatchEvent(new CustomEvent('monika:auth-error'));
     });
+    expect(useDashboardStore.getState().isAuthenticated).toBe(false);
     expect(screen.queryByRole('dialog', { name: /monika security/i })).not.toBeInTheDocument();
 
     // Settings auth callback opens AuthModal directly

@@ -146,6 +146,10 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
       wsRef.current = ws;
 
       ws.onopen = () => {
+        if (isCancelled) {
+          ws.close();
+          return;
+        }
         setSafeState('connected');
         term.writeln('\x1b[1;32m[CONNECTED] OS Terminal Subprocess Ready.\x1b[0m\r\n');
         try {
@@ -155,15 +159,18 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
       };
 
       ws.onmessage = (event) => {
+        if (isCancelled) return;
         term.write(event.data);
       };
 
       ws.onerror = () => {
+        if (isCancelled) return;
         setSafeState('disconnected');
         term.writeln('\r\n\x1b[1;31m[ERROR] Terminal connection interrupted.\x1b[0m');
       };
 
       ws.onclose = (event) => {
+        if (isCancelled) return;
         if (event.code === 1008 && (event.reason || '').toLowerCase().includes('disabled')) {
           setSafeState('blocked');
           term.writeln(

@@ -100,7 +100,7 @@ function detectMobileViewport(): boolean {
 }
 
 const App: React.FC = () => {
-  const { activeTab, setActiveTab, setTheme, brief, fetchAll, standbyMode } =
+  const { activeTab, setActiveTab, setTheme, brief, fetchAll, standbyMode, isAuthenticated } =
     useDashboardStore();
   const { zeroNodeIdle } = useNodeRegistry();
 
@@ -251,6 +251,7 @@ const App: React.FC = () => {
 
   useEffect(() => {
     const handleAuthError = () => {
+      useDashboardStore.setState({ isAuthenticated: false });
       if (!getStoredToken()) setAuthModalOpen(true);
     };
     window.addEventListener('dashboard-auth-error', handleAuthError);
@@ -262,7 +263,7 @@ const App: React.FC = () => {
   }, []);
 
   const handleOpenManualOrder = () => {
-    if (!getStoredToken()) {
+    if (!(isAuthenticated || getStoredToken())) {
       setPendingOpenManualOrder(true);
       setAuthModalOpen(true);
     } else {

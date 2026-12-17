@@ -54,6 +54,23 @@ export const GraphVisualizerPanel: React.FC = () => {
   const panStartRef = useRef<{ startX: number; startY: number; initX: number; initY: number }>({ startX: 0, startY: 0, initX: 0, initY: 0 });
   const containerRef = useRef<HTMLDivElement>(null);
   const lastFetchedCycleRef = useRef<string | null>(null);
+  const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+
+  const scheduleTimer = useCallback((fn: () => void, ms: number) => {
+    const id = setTimeout(() => {
+      timersRef.current.delete(id);
+      fn();
+    }, ms);
+    timersRef.current.add(id);
+  }, []);
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      timers.forEach((id) => clearTimeout(id));
+      timers.clear();
+    };
+  }, []);
 
   const fitGraphToContainer = useCallback((mode: 'compact' | 'wide' = layoutMode) => {
     const el = containerRef.current;
@@ -192,19 +209,19 @@ export const GraphVisualizerPanel: React.FC = () => {
       setTriggerMsg(null);
       const res = await api.triggerCycle(true, 'Manual trigger from LangGraph Visualizer');
       setTriggerMsg(`Cycle triggered successfully (${res.status || 'dispatched'})`);
-      setTimeout(() => loadGraphState(), 1000);
+      scheduleTimer(() => loadGraphState(), 1000);
     } catch (err: unknown) {
       setTriggerMsg(`Trigger failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setTriggering(false);
-      setTimeout(() => setTriggerMsg(null), 6000);
+      scheduleTimer(() => setTriggerMsg(null), 6000);
     }
   };
 
   const handleCopyPayload = () => {
     void getNativeBridge().copyToClipboard(JSON.stringify(selectedNode!.output_payload, null, 2));
     setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    scheduleTimer(() => setCopied(false), 2000);
   };
 
   const handleSendSteer = async () => {
@@ -216,10 +233,10 @@ export const GraphVisualizerPanel: React.FC = () => {
       setShowSteerModal(false);
       setSteerMessage('');
       setSteerSymbols('');
-      setTimeout(() => setTriggerMsg(null), 6000);
+      scheduleTimer(() => setTriggerMsg(null), 6000);
     } catch (err: unknown) {
       setTriggerMsg(`Steer failed: ${err instanceof Error ? err.message : String(err)}`);
-      setTimeout(() => setTriggerMsg(null), 6000);
+      scheduleTimer(() => setTriggerMsg(null), 6000);
     } finally {
       setSteerLoading(false);
     }
