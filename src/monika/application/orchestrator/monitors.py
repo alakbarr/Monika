@@ -119,7 +119,7 @@ class AgentMonitorsComponent:
 
     async def _run_flash_crash_detector(self) -> None:
         """Dedicated loop to monitor flash crashes and extreme volatility spikes."""
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.orchestrator_store_port import OrchestratorStorePort
 
         orch_store = resolve_port("orchestrator_store", OrchestratorStorePort)
@@ -151,7 +151,7 @@ class AgentMonitorsComponent:
         logger.info("What-If resolver started (interval: 1h)")
 
         from monika.application.analysis.memory.outcome_linker import OutcomeLinker
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.orchestrator_store_port import OrchestratorStorePort
 
         orch_store = resolve_port("orchestrator_store", OrchestratorStorePort)
@@ -183,7 +183,7 @@ class AgentMonitorsComponent:
         Evaluates trade memories and promotes high-performing strategies (>=3 consecutive wins or >=65% win rate).
         """
         from monika.application.analysis.memory.skill_evolution import MicroPlaybookCompiler
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.orchestrator_store_port import OrchestratorStorePort
 
         orch_store = resolve_port("orchestrator_store", OrchestratorStorePort)
@@ -212,7 +212,7 @@ class AgentMonitorsComponent:
         Periodically audits and archives stale playbooks and deduplicates redundant conditions (every 24 hours).
         """
         from monika.application.analysis.memory.playbook_lifecycle_orchestrator import PlaybookLifecycleOrchestrator
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.orchestrator_store_port import OrchestratorStorePort
 
         orch_store = resolve_port("orchestrator_store", OrchestratorStorePort)
@@ -314,7 +314,7 @@ class AgentMonitorsComponent:
                     if consecutive_failures == max_failures_before_alert:
                         if self.mt5_health_checker is not None:
                             self.mt5_health_checker.record_failure()
-                        from monika.application.bootstrap import resolve_port
+                        from monika.core.container import resolve_port
                         from monika.domain.ports.notification_port import NotificationPort
 
                         await resolve_port("notification_port", NotificationPort).send_critical(
@@ -340,7 +340,7 @@ class AgentMonitorsComponent:
                             self._background_tasks.add(sync_task)
                             sync_task.add_done_callback(self._background_tasks.discard)
                         try:
-                            from monika.application.bootstrap import resolve_port
+                            from monika.core.container import resolve_port
                             from monika.domain.ports.notification_port import NotificationPort
 
                             await resolve_port("notification_port", NotificationPort).send_info(

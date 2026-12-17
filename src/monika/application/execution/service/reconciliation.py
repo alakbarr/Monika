@@ -11,7 +11,7 @@ import logging
 import time
 from typing import Any, Dict, List, Optional, Set, Union
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.domain.ports import PositionRepositoryPort, TradeProposalRepositoryPort, UnitOfWorkPort
 from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
 

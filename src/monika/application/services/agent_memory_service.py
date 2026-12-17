@@ -17,7 +17,7 @@ import re
 import threading
 from typing import Any, Callable, Dict, List, Optional
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.core.paths import resolve_config_path
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 from monika.domain.agents.hierarchy import MONIKA_AGENT_ID, normalize_agent_id

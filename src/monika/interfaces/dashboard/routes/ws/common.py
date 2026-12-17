@@ -108,7 +108,7 @@ class DashboardDeviceWsSessionAdapter:
 
 async def _verify_device_token_for_ws(token: str) -> Optional[str]:
     try:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.device_pairing_port import DevicePairingStorePort
 
         store = resolve_port("device_pairing_store", DevicePairingStorePort)

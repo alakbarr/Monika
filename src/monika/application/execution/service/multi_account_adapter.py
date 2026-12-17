@@ -18,7 +18,7 @@ import math
 from typing import Any, Dict, List, Optional
 
 import monika.core.primitives.clock as clock
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.execution.effect_gate import AbortRequested
 from monika.application.execution.service.submission_gateway import OrderSubmissionGateway
 from monika.domain.execution.broker_plugin import OrderRequest, normalize_order_request

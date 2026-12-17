@@ -286,7 +286,10 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
         if cls_obj is not None:
             strat_instances[sid] = cls_obj(eff_settings)
 
-    from monika.application.bootstrap import resolve_shared_position_sizer, resolve_shared_risk_gate
+    from monika.core.container import (
+        resolve_shared_position_sizer,
+        resolve_shared_risk_gate,
+    )
 
     eff_sizer = resolve_shared_position_sizer(settings=eff_settings, mt5_client=None)
     enforce_gate = bool(eff_settings.get("backtest", {}).get("enforce_risk_gate", True))

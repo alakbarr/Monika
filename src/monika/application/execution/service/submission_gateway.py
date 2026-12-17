@@ -16,7 +16,7 @@ from contextlib import asynccontextmanager
 import logging
 from typing import Any, AsyncIterator, Callable, Coroutine, Optional, Sequence, Tuple, TypeVar
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.execution.service.fortress_pipeline import (
     FortressAdmissionPipeline,
 )

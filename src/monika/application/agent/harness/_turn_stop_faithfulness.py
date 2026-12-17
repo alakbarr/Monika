@@ -54,7 +54,7 @@ def evaluate_compact_verification_guard(
     if not model_name and not provider_name:
         return None
 
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
     from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
     from monika.domain.ports.runtime_ports import PromptCapacityTier
 

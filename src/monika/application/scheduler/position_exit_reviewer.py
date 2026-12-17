@@ -18,7 +18,7 @@ logger = logging.getLogger("TradingAgent.PositionExitReviewer")
 
 
 def _risk_store() -> SchedulerRiskStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("scheduler_risk_store", SchedulerRiskStorePort)
 
@@ -179,7 +179,7 @@ class PositionExitReviewer:
                 bool(review_cfg.get("decision_prescreen_enabled", True)) if isinstance(review_cfg, dict) else True
             )
             if prescreen_enabled:
-                from monika.application.bootstrap import resolve_port
+                from monika.core.container import resolve_port
                 from monika.core.primitives.decision_primitives import build_exit_review_prescreen
 
                 decision_exit_client: Any = resolve_port(
@@ -317,7 +317,7 @@ class PositionExitReviewer:
                         requested_by="position_exit_reviewer",
                         reason=f"AI review: thesis invalidated after {holding_hours:.1f}h",
                     )
-                    from monika.application.bootstrap import resolve_port
+                    from monika.core.container import resolve_port
 
                     await resolve_port("notification_port", NotificationPort).send_info(
                         f"[AI] <b>Auto-Close: {position.symbol}</b>\nThesis invalidated after {holding_hours:.1f}h\nPnL: {current_pnl_pct:.2f}%\nResult: {('[OK] Closed' if close_result.get('success') else '[GAGAL] Failed: ' + str(close_result.get('error')))}"
@@ -325,7 +325,7 @@ class PositionExitReviewer:
                 except Exception as e:
                     logger.error(f"Auto-close failed for {position.mt5_ticket}: {e}")
             else:
-                from monika.application.bootstrap import resolve_port
+                from monika.core.container import resolve_port
 
                 rationale = result.get("rationale", "No rationale provided")[:300]
                 await resolve_port("notification_port", NotificationPort).send_warning(

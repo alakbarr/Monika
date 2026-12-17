@@ -9,7 +9,7 @@ import json
 import logging
 from typing import Any, Optional
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.core.primitives import clock
 from monika.core.serialization import safe_json_loads
 from monika.domain.ports.protocol_store_port import ProtocolStorePort

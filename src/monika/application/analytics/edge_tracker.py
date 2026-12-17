@@ -26,7 +26,7 @@ __all__ = ["binomial_confidence_interval", "is_trade_win", "compute_edge_status"
 
 
 def _resolve_store(store: Optional[AnalyticsQueryStorePort] = None) -> AnalyticsQueryStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("analytics_query_store", AnalyticsQueryStorePort, store)
 
@@ -138,7 +138,7 @@ async def compute_edge_status(
                     f"WR={win_rate * 100:.1f}%. System has no statistical edge."
                 )
                 try:
-                    from monika.application.bootstrap import resolve_port
+                    from monika.core.container import resolve_port
 
                     notif = resolve_port("notification_port", NotificationPort, notification_port)
                     await notif.send_critical(

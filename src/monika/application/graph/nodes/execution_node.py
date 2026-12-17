@@ -26,13 +26,13 @@ logger = logging.getLogger("TradingAgent.Graph.ExecutionNode")
 
 
 def _graph_store() -> GraphStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("graph_store", GraphStorePort)
 
 
 def _graph_runtime() -> GraphRuntimePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("graph_runtime_port", GraphRuntimePort)
 
@@ -188,7 +188,7 @@ async def _execution_node_impl(state: TradingState, config: Optional[RunnableCon
 
             exec_svc = getattr(scheduler, "execution_service", None) or getattr(scheduler, "_execution_service", None)
             if exec_svc is None:
-                from monika.application.bootstrap import resolve_shared_execution_service
+                from monika.core.container import resolve_shared_execution_service
 
                 exec_svc = resolve_shared_execution_service(
                     settings=scheduler.settings,

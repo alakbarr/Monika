@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import monika.core.primitives.clock as clock
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.execution.service.base import _ExecutionServiceBase
 from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
 from monika.domain.risk.position_sizing import PositionSizer, SizingResult

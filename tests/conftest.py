@@ -64,6 +64,18 @@ hypothesis_settings.load_profile(os.getenv("HYPOTHESIS_PROFILE", "ci"))
 
 _INFRA_PORTS_REGISTERED_ONCE = False
 
+
+def _lazy_conftest_port_initializer(container: object) -> None:
+    """Populate canonical ports on demand even if resolved during test collection."""
+    from monika.application.bootstrap import register_canonical_ports_in_container
+
+    register_canonical_ports_in_container(container)
+
+
+from monika.core.container import register_port_initializer as _conftest_reg_port_init
+
+_conftest_reg_port_init(_lazy_conftest_port_initializer)
+
 # Permanently locked at zero: implicit mock-DB fallback is completely removed across all tests.
 # Every test that touches the database must request `db_session` / `wal_db_engine` or mock `AsyncSessionLocal` explicitly.
 _LEGACY_IMPLICIT_MOCK_DB_ALLOWLIST: frozenset[str] = frozenset()

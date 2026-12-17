@@ -73,7 +73,7 @@ async def check_api_keys(checker: Any) -> Tuple[bool, List[str]]:
     providers_cfg = checker.settings.get("llm", {}).get("providers", {})
     model_catalog = _resolve_probe_catalog(checker.settings)
 
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
     from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
     runtime_ops = resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort)
@@ -280,7 +280,7 @@ async def check_mt5_connection(checker: Any) -> Tuple[bool, List[str]]:
     ok = True
     warnings: List[str] = []
     try:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
         runtime_ops = resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort)
@@ -323,7 +323,7 @@ async def check_tool_handlers(checker: Any) -> Tuple[bool, List[str]]:
         from monika.application.analysis.tools.registry import default_tool_registry
         from monika.application.analysis.tools.tool_executor import ToolExecutor
         from monika.application.analysis.tools.tools_definitions import ALL_TOOLS
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.agent_runtime_store_port import AgentRuntimeStorePort
 
         runtime_store = resolve_port("agent_runtime_store", AgentRuntimeStorePort)
@@ -453,7 +453,7 @@ def check_model_roles(checker: Any) -> Tuple[bool, List[str]]:
         "deep_research",
     ]
     task_roles_cfg = checker.settings.get("llm", {}).get("task_roles", {})
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
     from monika.core.config.role_profiles import ROLE_CAPABILITY_PROFILES
     from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
@@ -515,7 +515,7 @@ def check_model_roles(checker: Any) -> Tuple[bool, List[str]]:
 
 def check_token_headroom(checker: Any, strict: Optional[bool] = None) -> Tuple[bool, List[str]]:
     """Verify max_tokens >= thinking_budget + min_output_reserve invariant across task_roles."""
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
     from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
     report = resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort).validate_role_token_headroom(checker.settings)

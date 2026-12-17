@@ -714,13 +714,13 @@ async def test_computer_use_tool_full(tmp_path, monkeypatch):
         assert "denied by ApprovalHub" in denied_res
 
         fake_hub.await_decision = AsyncMock(return_value=(True, "approved"))
-        with patch("monika.application.bootstrap.resolve_port", side_effect=RuntimeError("no gui")):
+        with patch("monika.core.container.resolve_port", side_effect=RuntimeError("no gui")):
             assert "pyautogui' is required" in await computer_use_tool.handle_computer_use(
                 computer_use_tool.ComputerUseInput(action="left_click", coordinate=[10, 10])
             )
 
     # pyautogui unavailable -> PIL fallback success, PIL error, non-screenshot unavailable
-    with patch("monika.application.bootstrap.resolve_port", side_effect=RuntimeError("no gui")):
+    with patch("monika.core.container.resolve_port", side_effect=RuntimeError("no gui")):
         fake_img = SimpleNamespace(width=100, height=100, save=MagicMock())
         with patch("PIL.ImageGrab.grab", return_value=fake_img):
             assert "SCREENSHOT CAPTURED via PIL" in await computer_use_tool.handle_computer_use(
@@ -755,7 +755,7 @@ async def test_computer_use_tool_full(tmp_path, monkeypatch):
     )
     fake_rt_gui = SimpleNamespace(load_gui_automation_module=lambda: fake_pyauto)
     with (
-        patch("monika.application.bootstrap.resolve_port", return_value=fake_rt_gui),
+        patch("monika.core.container.resolve_port", return_value=fake_rt_gui),
         patch("monika.domain.risk.approval_hub.ApprovalHub.get_instance", return_value=fake_hub),
         monkeypatch.context() as mp,
     ):

@@ -235,7 +235,7 @@ def test_workflow_token_summary_skip_event_and_wrappers(monkeypatch: pytest.Monk
     runtime = _FakeGraphRuntime(fail_usage=True)
     monkeypatch.setattr(workflow_mod, "_graph_runtime", lambda: runtime) if False else None
     # Register cleanly on bootstrap via monkeypatching resolve_port (public API!)
-    import monika.application.bootstrap as bootstrap_mod
+    import monika.core.container as bootstrap_mod
 
     monkeypatch.setattr(bootstrap_mod, "resolve_port", lambda name, proto: runtime)
 
@@ -391,7 +391,7 @@ def test_workflow_build_checkpointer_fallbacks_and_routing(monkeypatch: pytest.M
     import asyncio
     import types
 
-    import monika.application.bootstrap as bootstrap_mod
+    import monika.core.container as bootstrap_mod
     from langgraph.checkpoint.memory import MemorySaver
 
     runtime = _FakeGraphRuntime(fail_cp=False)
@@ -614,7 +614,7 @@ def test_team_compiler_roles_tools_config_consensus_and_execution(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     import asyncio
-    import monika.application.bootstrap as bootstrap_mod
+    import monika.core.container as bootstrap_mod
 
     runtime = _FakeGraphRuntime()
     monkeypatch.setattr(bootstrap_mod, "resolve_port", lambda name, proto: runtime)
@@ -962,7 +962,7 @@ def test_team_compiler_roles_tools_config_consensus_and_execution(
 def test_reactive_graph_all_nodes_and_routing(monkeypatch: pytest.MonkeyPatch) -> None:
     import asyncio
     import types
-    import monika.application.bootstrap as bootstrap_mod
+    import monika.core.container as bootstrap_mod
 
     store = _FakeGraphStore()
     runtime = _FakeGraphRuntime()
@@ -1247,7 +1247,7 @@ def test_reactive_graph_all_nodes_and_routing(monkeypatch: pytest.MonkeyPatch) -
 def test_workflow_team_reactive_remaining_branches(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     import asyncio
     from contextlib import contextmanager
-    import monika.application.bootstrap as bootstrap_mod
+    import monika.core.container as bootstrap_mod
     import monika.core.config.settings as set_mod
     import monika.application.calibration.confidence_calibrator as cal_mod
     import monika.application.analysis.calculators.unified_threshold_calculator as thr_mod

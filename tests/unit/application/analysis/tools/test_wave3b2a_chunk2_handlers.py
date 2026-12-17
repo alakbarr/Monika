@@ -32,7 +32,7 @@ async def test_advanced_quant_and_regime_tools(monkeypatch: pytest.MonkeyPatch) 
     import monika.application.backtest.statistical_tests as stat_mod
     import monika.application.backtest.walk_forward_engine as wf_mod
     import monika.application.benchmark.alpha_arena as aa_mod
-    import monika.application.bootstrap as boot_mod
+    import monika.core.container as boot_mod
     import monika.domain.indicators.cointegration as coint_mod
     import monika.domain.risk.position_sizing as ps_mod
     import monika.domain.risk.risk_gate as rg_mod
@@ -115,7 +115,7 @@ async def test_advanced_quant_and_regime_tools(monkeypatch: pytest.MonkeyPatch) 
 
     orig_aqt_store = advanced_quant_tools._market_store
     with monkeypatch.context() as mp:
-        mp.setattr("monika.application.bootstrap.resolve_port", lambda n, p, *_a: StoreStub())
+        mp.setattr("monika.core.container.resolve_port", lambda n, p, *_a: StoreStub())
         assert orig_aqt_store() is not None
         assert _advanced_quant_regime_tools._market_store() is not None
 
@@ -450,7 +450,7 @@ async def test_smc_and_structural_tools(monkeypatch: pytest.MonkeyPatch) -> None
 
     orig_smc_store = smc_tools._market_store
     with monkeypatch.context() as mp:
-        mp.setattr("monika.application.bootstrap.resolve_port", lambda n, p, *_a: SmcStoreStub())
+        mp.setattr("monika.core.container.resolve_port", lambda n, p, *_a: SmcStoreStub())
         assert orig_smc_store() is not None
         assert _smc_structural_tools._market_store() is not None
 
@@ -813,7 +813,7 @@ async def test_system_info_trading_and_position_mgmt(monkeypatch: pytest.MonkeyP
     import monika.application.analytics.analysis_tracker as at_mod
     import monika.application.analytics.edge_tracker as et_mod
     import monika.application.analytics.specialist_tracker as st_mod
-    import monika.application.bootstrap as boot_mod
+    import monika.core.container as boot_mod
     import monika.application.calibration.confidence_calibrator as cal_mod
     import monika.application.diagnostics.doctor as doc_mod
     import monika.application.protocol.enhanced_cds as cds_mod
@@ -855,7 +855,7 @@ async def test_system_info_trading_and_position_mgmt(monkeypatch: pytest.MonkeyP
     orig_sys_store = system_info._market_store
     orig_sys_rt = system_info._runtime_port
     with monkeypatch.context() as mp:
-        mp.setattr("monika.application.bootstrap.resolve_port", lambda n, p, *_a: SysStore())
+        mp.setattr("monika.core.container.resolve_port", lambda n, p, *_a: SysStore())
         assert orig_sys_store() is not None
         assert orig_sys_rt() is not None
     assert system_info._get_session_and_settings({}, {}) == (None, {})
@@ -1214,7 +1214,7 @@ async def test_system_info_trading_and_position_mgmt(monkeypatch: pytest.MonkeyP
 async def test_position_mgmt_handlers(monkeypatch: pytest.MonkeyPatch) -> None:
     import monika.application.analysis.tools.domain.position_handlers as ph_mod
     import monika.application.analysis.tools.domain.pretrade_math_handlers as pmh_mod
-    import monika.application.bootstrap as boot_mod
+    import monika.core.container as boot_mod
 
     class PosHandlersStub:
         def __init__(self, settings: object = None) -> None:
@@ -1439,7 +1439,7 @@ async def test_chunk2_edge_gaps(monkeypatch: pytest.MonkeyPatch) -> None:
     assert isinstance(res_fvg, dict)
 
     # 3. advanced_quant_tools gaps
-    import monika.application.bootstrap as boot_mod
+    import monika.core.container as boot_mod
     import monika.domain.risk.risk_gate as rg_mod
 
     monkeypatch.setattr(

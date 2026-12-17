@@ -78,7 +78,7 @@ class MarketStructureService:
 
     def _get_store(self) -> MarketStructureStorePort:
         if self._store is None:
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
 
             self._store = resolve_port("market_structure_store", MarketStructureStorePort)
         return self._store

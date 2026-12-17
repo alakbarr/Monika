@@ -25,7 +25,7 @@ DEFAULT_GLOBAL_BRIEF_TIMES_LOCAL: tuple[str, ...] = ("07:00", "15:00", "20:00")
 
 
 def _market_store() -> SchedulerMarketStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("scheduler_market_store", SchedulerMarketStorePort)
 

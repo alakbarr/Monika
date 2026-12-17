@@ -122,7 +122,7 @@ class AgentBuilderComponent:
         from monika.application.scheduler.position_guardian import PositionGuardian
         from monika.application.scheduler.trailing_stop_manager import TrailingStopManager
         from monika.application.scheduler.trigger_checker import TriggerChecker
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
         from monika.domain.ports.notification_port import NotificationPort
 

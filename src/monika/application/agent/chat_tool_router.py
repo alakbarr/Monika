@@ -216,7 +216,7 @@ class ChatToolRouter:
 
         adaptive_cap: Optional[int] = max(1, int(max_tools)) if max_tools is not None else None
         if adaptive_cap is None and (model_name or provider_name):
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
             from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
             settings_obj = getattr(self, "settings", None)
@@ -261,7 +261,7 @@ class ChatToolRouter:
         q_clean = strip_internal_routing_wrappers(str(query or ""))
         eff_cap = max(1, int(max_tools)) if max_tools is not None else self.MAX_ROUTED_TOOLS
         if model_name or provider_name:
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
             from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
             settings_obj = getattr(self, "settings", None)

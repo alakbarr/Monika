@@ -9,7 +9,7 @@ logger = logging.getLogger("TradingAgent.ExecutionHandlers")
 
 
 def _runtime() -> ToolTradeIntelRuntimePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("tool_trade_intel_runtime_port", ToolTradeIntelRuntimePort)
 
@@ -63,7 +63,7 @@ class ExecutionToolHandlers:
                 "risk_amount": 0.0,
                 "units": 0,
             }
-        from monika.application.bootstrap import resolve_shared_position_sizer
+        from monika.core.container import resolve_shared_position_sizer
         from monika.domain.risk.position_sizing import calculate_lot_size
 
         mt5 = kwargs.pop("mt5_client", None) or self.mt5_client

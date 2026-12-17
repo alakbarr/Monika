@@ -20,7 +20,7 @@ def _normalize_liq_billions(raw_val: float) -> float:
 
 
 def _market_store() -> ToolMarketStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("tool_market_store", ToolMarketStorePort)
 

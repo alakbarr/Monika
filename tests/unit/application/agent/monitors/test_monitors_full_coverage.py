@@ -73,7 +73,7 @@ async def test_db_health_all_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     store = SimpleNamespace(ping_database=ping_db)
     notif = SimpleNamespace(send_critical=send_critical)
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, _cls: store if name == "agent_runtime_store" else notif,
     )
 
@@ -128,7 +128,7 @@ async def test_paper_trade_monitor_all_paths(monkeypatch: pytest.MonkeyPatch) ->
             raise RuntimeError("boom")
 
     store = SimpleNamespace(open_tx=lambda: _TxCtx())
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda *_a: store)
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda *_a: store)
     monkeypatch.setattr("monika.application.analytics.paper_tracker.PaperTracker", _FakeTracker)
     monkeypatch.setattr(
         "monika.application.analytics.news_classification_tracker.resolve_pending_news_outcomes",
@@ -225,7 +225,7 @@ async def test_scraper_loop_all_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     ops = SimpleNamespace(prune_browser_profile_caches=prune_fn)
     store = _FakeStore()
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, _cls: store if name == "agent_runtime_store" else ops,
     )
 
@@ -440,7 +440,7 @@ async def test_drawdown_monitor_all_paths(monkeypatch: pytest.MonkeyPatch) -> No
             if store_raises["flag"]:
                 raise RuntimeError("upsert err")
 
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda *_a: _Store())
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda *_a: _Store())
 
     mono_vals = iter([100.0, 101.0, 102.0, 103.0, 2000.0, 2001.0, 2002.0, 2003.0, 2004.0, 2005.0, 2006.0, 2007.0])
     monkeypatch.setattr(drawdown_monitor.time, "monotonic", lambda: next(mono_vals, 3000.0))
@@ -540,7 +540,7 @@ async def test_memory_supervisor_all_paths(monkeypatch: pytest.MonkeyPatch) -> N
         staticmethod(lambda **_kw: (_ for _ in ()).throw(RuntimeError("trim err"))),
     )
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda *_a: (_ for _ in ()).throw(RuntimeError("sqlite err")),
     )
     monkeypatch.setattr(
@@ -573,7 +573,7 @@ async def test_memory_supervisor_all_paths(monkeypatch: pytest.MonkeyPatch) -> N
 
     monkeypatch.delitem(sys.modules, "torch", raising=False)
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda *_a: SimpleNamespace(maintenance=SimpleNamespace(compact_memory_sync=lambda: None)),
     )
     monkeypatch.setattr(memory_supervisor.sys, "platform", "linux")
@@ -1289,7 +1289,7 @@ async def test_db_health_blank_timeout_error_and_scraper_loop_configurable_timeo
     )
     fake_notif = SimpleNamespace(send_critical=_send_crit)
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, _cls=None: fake_notif if name == "notification_port" else fake_store,
     )
     with caplog.at_level(logging.ERROR, logger="TradingAgent.DBHealth"):
@@ -1322,7 +1322,7 @@ async def test_db_health_blank_timeout_error_and_scraper_loop_configurable_timeo
     monkeypatch.setattr("monika.application.agent.monitors.scraper_loop.asyncio.wait_for", _cap_wait_for)
     fake_ops = SimpleNamespace(prune_browser_profile_caches=lambda: None)
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, _cls=None: fake_ops if name == "agent_runtime_ops_port" else fake_store,
     )
     caplog.clear()
@@ -1362,7 +1362,7 @@ async def test_scraper_loop_reuses_runner_via_reset(monkeypatch: pytest.MonkeyPa
     fake_store = _FakeStore()
     fake_ops = SimpleNamespace(prune_browser_profile_caches=lambda: None)
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, _cls=None: fake_ops if name == "agent_runtime_ops_port" else fake_store,
     )
 

@@ -357,7 +357,7 @@ class PersistentSessionKernel:
         )
         if _IS_WINDOWS:
             try:
-                from monika.application.bootstrap import resolve_port
+                from monika.core.container import resolve_port
                 from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 
                 rt = resolve_port("tool_runtime_port", ToolRuntimePort)
@@ -528,7 +528,7 @@ class PersistentSessionKernel:
             self.proc = None
         if hasattr(self, "_h_job") and self._h_job is not None:
             try:
-                from monika.application.bootstrap import resolve_port
+                from monika.core.container import resolve_port
                 from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 
                 resolve_port("tool_runtime_port", ToolRuntimePort).terminate_win32_job(self._h_job)

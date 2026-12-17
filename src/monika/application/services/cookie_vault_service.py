@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 from typing import Any, Dict, Optional
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.services.brief_data_hub_service import inspect_twitter_session_health
 from monika.core.paths import get_data_dir
 from monika.core.serialization import fast_json

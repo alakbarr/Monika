@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, Optional, Sequence, Union
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.domain.entities.position import PositionEntity
 from monika.domain.ports import UnitOfWorkPort
 from monika.domain.ports.repository import (

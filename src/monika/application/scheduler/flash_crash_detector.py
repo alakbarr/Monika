@@ -34,7 +34,7 @@ logger = logging.getLogger("TradingAgent.FlashCrashDetector")
 
 
 def _risk_store() -> SchedulerRiskStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("scheduler_risk_store", SchedulerRiskStorePort)
 

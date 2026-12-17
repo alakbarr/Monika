@@ -164,7 +164,7 @@ class StartupChecker:
                                         break
                             if role_val:
                                 used_roles.add(role_val)
-                from monika.application.bootstrap import resolve_port
+                from monika.core.container import resolve_port
                 from monika.core.config.profile_applicator import ALL_TASK_ROLES
                 from monika.core.config.role_profiles import (
                     LEGACY_ROLE_ALIASES,
@@ -383,7 +383,7 @@ class StartupChecker:
 
         try:
             from monika.application.analytics.paper_tracker import PaperTracker
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
             from monika.domain.ports.agent_runtime_store_port import AgentRuntimeStorePort
 
             async with resolve_port("agent_runtime_store", AgentRuntimeStorePort).open_direct_tx() as raw_session:
@@ -430,7 +430,7 @@ class StartupChecker:
         ok = True
         warnings: List[str] = []
         try:
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
             from monika.domain.ports.agent_runtime_store_port import AgentRuntimeStorePort
 
             runtime_store = resolve_port("agent_runtime_store", AgentRuntimeStorePort)

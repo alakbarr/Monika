@@ -113,7 +113,7 @@ class _StubDiagPort:
 @pytest.mark.asyncio
 async def test_system_doctor_runtime_fs_deps_config_creds_mt5(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     port = _StubDiagPort()
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda name, iface: port)
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda name, iface: port)
 
     doc = SystemDoctor(fix=False)
     data_dir = tmp_path / "data"
@@ -301,7 +301,7 @@ async def test_doctor_db_probes_and_run_diagnostics_full_coverage(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     port = _StubDiagPort()
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda name, iface: port)
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda name, iface: port)
 
     doc_fix = SystemDoctor(fix=True, live_probes=False)
     doc_no = SystemDoctor(fix=False, live_probes=True)

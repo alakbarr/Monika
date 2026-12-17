@@ -48,7 +48,7 @@ __all__ = ["risk_gate_node", "_safe_num", "_ai_portfolio_synthesis"]
 
 
 def _graph_store() -> GraphStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("graph_store", GraphStorePort)
 
@@ -154,7 +154,7 @@ async def _risk_gate_node_impl(state: TradingState, config: Optional[RunnableCon
     # 4. Institutional 22-Check Risk Gate Evaluation
     if actionable:
         try:
-            from monika.application.bootstrap import resolve_shared_risk_gate
+            from monika.core.container import resolve_shared_risk_gate
             from monika.core.config.settings import get_paper_trading_config
             from monika.domain.risk.trade_proposal import TradeProposal
 
@@ -266,7 +266,7 @@ async def _risk_gate_node_impl(state: TradingState, config: Optional[RunnableCon
                         sizing_res = None
                         if calc_lots <= 0.0:
                             try:
-                                from monika.application.bootstrap import resolve_shared_position_sizer
+                                from monika.core.container import resolve_shared_position_sizer
 
                                 s_cfg = scheduler.settings if scheduler else {}
                                 r_cfg = s_cfg.get("trading", {}).get("risk", {}) if isinstance(s_cfg, dict) else {}

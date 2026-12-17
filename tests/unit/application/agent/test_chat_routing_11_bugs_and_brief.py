@@ -525,7 +525,7 @@ async def test_decision_router_nonce_stage2_rerank_and_cache_key_isolation(monke
             captured_priority.append(priority_names)
             return tools[:1]
 
-    import monika.application.bootstrap as bootstrap_mod
+    import monika.core.container as bootstrap_mod
 
     monkeypatch.setattr(bootstrap_mod, "resolve_port", lambda _name, _cls: _FakeRuntimeOps())
     harness_stub = SimpleNamespace(

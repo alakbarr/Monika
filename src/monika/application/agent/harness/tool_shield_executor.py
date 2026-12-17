@@ -73,7 +73,7 @@ class ToolShieldExecutor:
                 recalc_session = getattr(active_exec, "session", None)
                 recalc_entry = prop_entry_f
                 if recalc_entry is None and recalc_session is not None:
-                    from monika.application.bootstrap import resolve_port
+                    from monika.core.container import resolve_port
                     from monika.core.primitives.clock import now as get_clock_now
                     from monika.domain.ports.agent_runtime_store_port import AgentRuntimeStorePort
 

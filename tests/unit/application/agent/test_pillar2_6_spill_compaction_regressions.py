@@ -317,7 +317,7 @@ async def test_history_component_widened_tool_digests_and_omission_disclosure(mo
         get_client_for_task=lambda *_a, **_kw: fake_client, initialize_mcp_servers=AsyncMock()
     )
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, _cls: fake_store if name == "agent_chat_store" else fake_runtime,
     )
 

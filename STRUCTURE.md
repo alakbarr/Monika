@@ -1204,6 +1204,7 @@ Monika/
 │       │   │   └── trailing_math.py
 │       │   ├── security/
 │       │   │   ├── __init__.py
+│       │   │   ├── _tool_classification_constants.py
 │       │   │   ├── _tool_safety_predicates.py
 │       │   │   ├── _url_ip_rules.py
 │       │   │   ├── api_route_policy.py
@@ -1607,6 +1608,7 @@ Monika/
 │       │   │   │   ├── structure_breaks.py
 │       │   │   │   └── swings.py
 │       │   │   ├── __init__.py
+│       │   │   ├── _classic_core.py
 │       │   │   ├── _classic_extended.py
 │       │   │   ├── _custom_indicator_ast.py
 │       │   │   ├── candlestick_patterns.py
@@ -1826,6 +1828,7 @@ Monika/
 │       │   │   ├── _ibkr_execution_helpers.py
 │       │   │   ├── audit_logger.py
 │       │   │   ├── broker_adapter.py
+│       │   │   ├── broker_factory.py
 │       │   │   ├── ibkr_adapter.py
 │       │   │   ├── idempotency_guard.py
 │       │   │   ├── mt5_compat.py
@@ -4694,4 +4697,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4194
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4197

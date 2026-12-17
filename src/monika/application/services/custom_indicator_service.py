@@ -15,7 +15,7 @@ from typing import Any, Optional
 import numpy as np
 import pandas as pd
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.services.custom_indicator_sandbox import (
     run_custom_indicator_confined,
     run_quant_fortress_confined,

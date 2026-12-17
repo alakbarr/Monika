@@ -18,7 +18,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Sequence, Union
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.services.trading_service_actions import (
     bulk_breakeven as _act_bulk_breakeven,
     close_position as _act_close_position,
@@ -423,7 +423,7 @@ class TradingService:
                 if risk_gate is not None:
                     rg = risk_gate
                 else:
-                    from monika.application.bootstrap import resolve_shared_risk_gate
+                    from monika.core.container import resolve_shared_risk_gate
                     from monika.core.config.settings import load_settings
 
                     rg = resolve_shared_risk_gate(settings=load_settings(), mt5_client=broker_adapter)

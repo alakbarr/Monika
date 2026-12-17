@@ -33,7 +33,11 @@ from monika.application.analysis.tools.domain.browser_session_tools import (
 from monika.application.analysis.tools.tool_registry import ProgressiveToolRegistry
 from monika.application.analysis.tools.terminal_process_engine import TerminalProcessEngine
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
-from monika.application.bootstrap import ensure_risk_ports_registered, resolve_port, resolve_shared_risk_gate
+from monika.core.container import (
+    ensure_risk_ports_registered,
+    resolve_port,
+    resolve_shared_risk_gate,
+)
 from monika.application.evals.audit_models import AuditReport, AuditResult
 from monika.application.evals.mast_telemetry import (
     MAST_TAXONOMY_SPECS,

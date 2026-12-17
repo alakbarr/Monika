@@ -35,13 +35,13 @@ from monika.domain.ports.tool_submission_store_port import ToolSubmissionStorePo
 
 
 def _get_tool_submission_store() -> ToolSubmissionStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("tool_submission_store", ToolSubmissionStorePort)
 
 
 def _get_tool_submission_runtime() -> ToolSubmissionRuntimePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("tool_submission_runtime_port", ToolSubmissionRuntimePort)
 

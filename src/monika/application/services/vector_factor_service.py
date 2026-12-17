@@ -13,7 +13,7 @@ from typing import Optional
 
 import pandas as pd
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.domain.indicators.alpha_zoo.vector_factor_engine import (
     VectorFactorEngine,
     VectorFactorResult,

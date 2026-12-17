@@ -188,7 +188,7 @@ async def test_news_responder_noul_parsing_exemptions_and_stage2_suppression(mon
 @pytest.mark.asyncio
 async def test_post_release_trigger_friday_and_preflight_council_guards(monkeypatch: pytest.MonkeyPatch) -> None:
     # 1. PostReleaseAnalyzer: Tier-1 patch runs even when per_asset=None & Stage-2 disabled
-    import monika.application.bootstrap as bs_mod
+    import monika.core.container as bs_mod
 
     fake_store = SimpleNamespace(open_tx=lambda **_kw: _FakeTx(object()))
     monkeypatch.setattr(bs_mod, "resolve_port", lambda *_a, **_kw: fake_store)
@@ -396,7 +396,7 @@ async def test_timesfm_ttl_adapter_and_recovery_decoupling(monkeypatch: pytest.M
         open_tx=lambda **_kw: _FakeTx(object()),
         is_startup_first_cycle_disabled=AsyncMock(return_value=False),
     )
-    import monika.application.bootstrap as bs_mod
+    import monika.core.container as bs_mod
 
     monkeypatch.setattr(bs_mod, "resolve_port", lambda *_a, **_kw: fake_orch)
     await rec._post_restart_recovery()
@@ -624,7 +624,7 @@ async def test_council_macro_context_and_scheduler_and_stage1_hooks(monkeypatch:
 
     # 4. MacroBriefScheduler full lifecycle
     from monika.application.scheduler import macro_brief_scheduler as mbs_mod
-    import monika.application.bootstrap as bs_mod
+    import monika.core.container as bs_mod
 
     stage_mock = SimpleNamespace(run=AsyncMock(return_value={"success": True, "brief_id": 77}))
     orig_market_store_fn = mbs_mod._market_store
@@ -1400,7 +1400,7 @@ async def test_council_branch_closure_and_stage2_exemptions(monkeypatch: pytest.
     await _news_responder.tighten_sl_on_breaking_news(watcher_s1, ["US500"])
 
     # 5. PostReleaseAnalyzer._do_targeted_reanalysis Stage-2 disabled skip (481-486)
-    import monika.application.bootstrap as bs_mod
+    import monika.core.container as bs_mod
 
     monkeypatch.setattr(
         bs_mod, "resolve_port", lambda *_a, **_kw: SimpleNamespace(open_tx=lambda **_kw2: _FakeTx(object()))

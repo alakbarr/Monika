@@ -104,7 +104,7 @@ async def test_position_exit_reviewer_rejects_skip_without_live_price():
             return fake_store
         return fake_provider_gateway
 
-    with patch("monika.application.bootstrap.resolve_port", side_effect=_resolve_port):
+    with patch("monika.core.container.resolve_port", side_effect=_resolve_port):
         # Should NOT call Decision Model classify_json with fake entry_price; must proceed past pre-screen to full review
         res = await reviewer._review_single_position(pos)
 

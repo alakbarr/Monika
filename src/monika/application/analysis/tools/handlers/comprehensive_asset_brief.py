@@ -22,7 +22,7 @@ from monika.application.analysis.calculators.causal_telemetry import (
 )
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.domain.market.currency_utils import get_symbol_currencies
 from monika.domain.market.instrument_identity import canonical_symbol, resolve_instrument_identity
 from monika.domain.ports.macro_data_port import get_macro_data_port

@@ -1309,7 +1309,7 @@ async def test_tool_shield_executor_and_outcome_processor(tmp_path: Path, monkey
     )
 
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda _n, _c: SimpleNamespace(get_latest_close_price=lambda **_kw: asyncio.sleep(0, result=1.0850)),
     )
     monkeypatch.setattr(
@@ -1544,7 +1544,7 @@ async def test_tool_shield_executor_and_outcome_processor(tmp_path: Path, monkey
         {"decision": "buy", "symbol": "EURUSD", "entry_price": 1.0850, "stop_loss": 1.0800},
     )
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda _n, _c: SimpleNamespace(get_latest_close_price=lambda **_kw: asyncio.sleep(0, result=None)),
     )
     await tool_shield_executor.ToolShieldExecutor.recalculate_proposal_sizing_if_needed(
@@ -1553,7 +1553,7 @@ async def test_tool_shield_executor_and_outcome_processor(tmp_path: Path, monkey
         {"decision": "buy", "symbol": "EURUSD", "stop_loss": 1.0800},
     )
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda _n, _c: SimpleNamespace(get_latest_close_price=lambda **_kw: asyncio.sleep(0, result=1.0850)),
     )
     monkeypatch.setattr(

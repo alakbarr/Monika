@@ -17,7 +17,7 @@ from pathlib import Path
 import re
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.skills.consumer_cache import get_skill_consumer_cache
 from monika.application.skills.loader import (
     _read_skill_raw,

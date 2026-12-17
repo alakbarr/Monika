@@ -23,13 +23,13 @@ from monika.domain.ports.tool_trade_intel_store_port import ToolTradeIntelStoreP
 
 
 def _store() -> ToolTradeIntelStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("tool_trade_intel_store", ToolTradeIntelStorePort)
 
 
 def _runtime() -> ToolTradeIntelRuntimePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("tool_trade_intel_runtime_port", ToolTradeIntelRuntimePort)
 

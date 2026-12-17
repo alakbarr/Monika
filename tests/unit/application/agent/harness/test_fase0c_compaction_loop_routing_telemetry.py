@@ -669,7 +669,7 @@ async def test_mast_hooks_interactive_snapshot_and_mid_batch_steering(tmp_path: 
             _LegacySched(), calls=calls[:1], execute_fn=_exec, workspace_root=ws, steering_check_fn=lambda: False
         )
         assert len(leg_outs2) == 1
-    with patch("monika.application.bootstrap.resolve_port", side_effect=RuntimeError("no port")):
+    with patch("monika.core.container.resolve_port", side_effect=RuntimeError("no port")):
         await emit_turn_pre_execute_event(SimpleNamespace(session=object(), turns=1, cycle_id="c1"), [])
     await emit_turn_pre_execute_event(SimpleNamespace(session=None), [])
 

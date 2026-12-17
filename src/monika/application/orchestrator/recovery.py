@@ -253,7 +253,7 @@ class AgentRecoveryComponent:
         2. Check apakah ada analysis yang sudah expired yang perlu di-refresh
         3. Reset Gemini rate limiter counters jika hari baru
         """
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.orchestrator_store_port import OrchestratorStorePort
 
         orch_store = resolve_port("orchestrator_store", OrchestratorStorePort)

@@ -9,7 +9,10 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
-from monika.application.bootstrap import resolve_port, resolve_shared_risk_gate
+from monika.core.container import (
+    resolve_port,
+    resolve_shared_risk_gate,
+)
 from monika.domain.ports.service_operator_store_port import ServiceCliStorePort, ServiceOperatorStorePort
 
 logger = logging.getLogger("TradingAgent.Application.CliRuntimeService")

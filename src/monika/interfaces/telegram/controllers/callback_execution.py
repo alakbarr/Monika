@@ -50,7 +50,7 @@ async def handle_position_callback(bot: Any, update: Update, query: Any, data: s
             return True
         ticket = int(data.split(":", 1)[1])
         await query.edit_message_text(f"Moving Stop Loss #{ticket} to breakeven...")
-        from monika.application.bootstrap import resolve_shared_execution_service
+        from monika.core.container import resolve_shared_execution_service
 
         sync = getattr(bot, "execution_service", None) or resolve_shared_execution_service(settings=bot.settings)
         res = await sync.apply_immediate_breakeven(ticket=ticket)
@@ -71,7 +71,7 @@ async def handle_position_callback(bot: Any, update: Update, query: Any, data: s
             await query.answer("Access denied: Bulk breakeven is restricted to Admins.", show_alert=True)
             return True
         await query.edit_message_text("Moving all profitable positions to breakeven...")
-        from monika.application.bootstrap import resolve_shared_execution_service
+        from monika.core.container import resolve_shared_execution_service
 
         sync = getattr(bot, "execution_service", None) or resolve_shared_execution_service(settings=bot.settings)
         res = await sync.apply_immediate_breakeven(only_profit=True)

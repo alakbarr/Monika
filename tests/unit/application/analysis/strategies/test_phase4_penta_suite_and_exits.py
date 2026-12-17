@@ -1538,7 +1538,7 @@ async def test_phase4_cognitive_track_wiring_trailing_and_backtest_parity(tmp_pa
         ),
     )
     with (
-        patch("monika.application.bootstrap.resolve_shared_position_sizer", return_value=mock_sizer_pit),
+        patch("monika.core.container.resolve_shared_position_sizer", return_value=mock_sizer_pit),
         patch(
             "monika.application.analysis.calculators.technical_regime_calculator.classify_market_regime",
             AsyncMock(return_value={"regime": "TREND"}),

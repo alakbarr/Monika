@@ -365,7 +365,7 @@ async def test_prompt_builder_injects_rbac_outbound_and_replied_context(monkeypa
                 ),
             ]
 
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda *_a, **_kw: FakeLedger())
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda *_a, **_kw: FakeLedger())
 
     class DummyPromptBuilder(PromptBuilderComponent):
         settings = {"trading": {}}
@@ -403,7 +403,7 @@ async def test_prompt_builder_injects_rbac_outbound_and_replied_context(monkeypa
     assert res_san["messages"][0]["plain_text"] == "san"
 
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port", lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("no port"))
+        "monika.core.container.resolve_port", lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("no port"))
     )
     res_err = await handle_get_recent_system_messages({}, executor=SimpleNamespace(user_id="1001", is_admin=False))
     assert res_err["status"] == "error"
@@ -438,18 +438,18 @@ async def test_prompt_builder_injects_rbac_outbound_and_replied_context(monkeypa
 
     assert await build_recent_outbound_block("1001", False) == ""
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda *_a, **_kw: SimpleNamespace(list_recent_delivered=AsyncMock(side_effect=RuntimeError("db fail"))),
     )
     assert await build_recent_outbound_block("", False) == ""
     assert await build_recent_outbound_block("1001", False) == ""
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda *_a, **_kw: SimpleNamespace(list_recent_delivered=AsyncMock(return_value=[])),
     )
     assert await build_recent_outbound_block("1001", False) == ""
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda *_a, **_kw: SimpleNamespace(
             list_recent_delivered=AsyncMock(
                 return_value=[

@@ -27,7 +27,7 @@ logger = logging.getLogger("TradingAgent.StrategySynthesisScheduler")
 
 
 def _research_store() -> SchedulerResearchStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("scheduler_research_store", SchedulerResearchStorePort)
 
@@ -285,7 +285,7 @@ class StrategySynthesisScheduler:
 
         code = None
         try:
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
 
             client = resolve_port("model_provider_port", ModelProviderGatewayPort).resolve_client_for_role(
                 "strategy_discovery", self.settings

@@ -104,7 +104,7 @@ async def test_app_main_runtime_and_db_helpers(monkeypatch: pytest.MonkeyPatch, 
     fake_persistence = SimpleNamespace(
         maintenance=SimpleNamespace(initialize=AsyncMock(), close=AsyncMock()),
     )
-    monkeypatch.setattr(bootstrap_mod, "resolve_port", lambda _name, _iface: fake_persistence)
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda _name, _iface: fake_persistence)
     await app_main.init_db()
     await app_main.close_db()
     fake_persistence.maintenance.initialize.assert_awaited_once()
@@ -816,6 +816,16 @@ def test_sync_broker_registry_and_build_risk_gate_branches(monkeypatch: pytest.M
     rg = bootstrap_mod._build_risk_gate(c, flash_crash_detector=fc_explicit, position_sizer=None)
     assert rg.flash_crash_detector is fc_explicit
     assert c.has("position_sizer")
+
+    from monika.core.container import get_runtime_hook, register_runtime_hook, resolve_shared_risk_gate
+
+    prev_build_rg = get_runtime_hook("build_risk_gate")
+    try:
+        register_runtime_hook("build_risk_gate", None)
+        with pytest.raises(RuntimeError, match="build_risk_gate"):
+            resolve_shared_risk_gate(settings={})
+    finally:
+        register_runtime_hook("build_risk_gate", prev_build_rg)
 
 
 def test_build_application_container_env_and_credential_pool(monkeypatch: pytest.MonkeyPatch) -> None:

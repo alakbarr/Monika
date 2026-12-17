@@ -48,7 +48,7 @@ async def handle_get_mt5_chart_objects(args: dict, **ctx) -> dict:
     client = _get_mt5_client(ctx)
 
     if not client:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 
         client = resolve_port("tool_runtime_port", ToolRuntimePort).get_broker_client()
@@ -81,7 +81,7 @@ async def handle_capture_mt5_chart_screenshot(args: dict, **ctx) -> dict:
 
     client = _get_mt5_client(ctx)
     if not client:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 
         client = resolve_port("tool_runtime_port", ToolRuntimePort).get_broker_client()

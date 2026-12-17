@@ -21,7 +21,7 @@ import uuid
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 import monika.core.primitives.clock as clock
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.execution.service.base import _ExecutionServiceBase
 from monika.application.execution.service.submission_gateway import OrderSubmissionGateway
 from monika.domain.entities.order_status import OrderStatus

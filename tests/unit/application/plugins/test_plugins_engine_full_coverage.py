@@ -18,7 +18,7 @@ from typing import Any, Dict
 import pytest
 import yaml
 
-from monika.application import bootstrap as bootstrap_mod
+from monika.core import container as bootstrap_mod
 from monika.application.analysis.strategies.base_strategy import EdgeSignal, EdgeStrategy
 from monika.application.analysis.tools.registry import CORE_PROTECTED_TOOLS, ToolDefinition, ToolRegistry
 from monika.application.analysis.tools.unified_registry import unified_tool_registry

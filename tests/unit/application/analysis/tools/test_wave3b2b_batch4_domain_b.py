@@ -328,7 +328,7 @@ async def test_skill_and_spill_tools_full(tmp_path, monkeypatch):
     fake_pg = SimpleNamespace(
         get_spilled_blob_payload=AsyncMock(side_effect=["pg content", None, RuntimeError("pg down")])
     )
-    with patch("monika.application.bootstrap.resolve_port", return_value=fake_pg):
+    with patch("monika.core.container.resolve_port", return_value=fake_pg):
         assert spill_reader_tool._store() is fake_pg
         r_pg = await spill_reader_tool.handle_retrieve_spilled_context({"blob_id": "b_pg"}, session=SimpleNamespace())
         assert r_pg["source"] == "postgres"

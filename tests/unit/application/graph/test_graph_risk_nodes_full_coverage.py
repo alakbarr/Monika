@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 
 import pytest
 
-import monika.application.bootstrap as bootstrap_mod
+import monika.core.container as bootstrap_mod
 import monika.application.graph.nodes.risk.level_synthesizer as ls_mod
 import monika.application.graph.nodes.risk.portfolio_synthesis as ps_mod
 import monika.application.graph.nodes.risk.proposal_notifier as pn_mod

@@ -129,7 +129,10 @@ async def _isolated_harness_candle_sim__run_simulation_on_candles(
     parity_sizer = None
     parity_gate = None
     if self.parity_mode:
-        from monika.application.bootstrap import resolve_shared_position_sizer, resolve_shared_risk_gate
+        from monika.core.container import (
+            resolve_shared_position_sizer,
+            resolve_shared_risk_gate,
+        )
 
         parity_sizer = resolve_shared_position_sizer(settings=self.settings, mt5_client=None)
         parity_gate = resolve_shared_risk_gate(settings=self.settings, mt5_client=None)

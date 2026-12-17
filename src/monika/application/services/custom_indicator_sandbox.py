@@ -17,7 +17,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.domain.indicators.custom_indicator_validator import (
     QuantFortressReport,
     validate_custom_indicator_ast,

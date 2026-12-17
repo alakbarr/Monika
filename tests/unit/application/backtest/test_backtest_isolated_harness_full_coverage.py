@@ -548,8 +548,8 @@ async def test_isolated_strategy_harness_core_and_candle_sim(monkeypatch: pytest
         async def check(self, **kw):
             return SimpleNamespace(approved=True)
 
-    monkeypatch.setattr("monika.application.bootstrap.resolve_shared_position_sizer", lambda **kw: _OkSizer())
-    monkeypatch.setattr("monika.application.bootstrap.resolve_shared_risk_gate", lambda **kw: _OkGate())
+    monkeypatch.setattr("monika.core.container.resolve_shared_position_sizer", lambda **kw: _OkSizer())
+    monkeypatch.setattr("monika.core.container.resolve_shared_risk_gate", lambda **kw: _OkGate())
 
     # Craft 60 bars forcing: BUY gap SL, BUY collision (low<=SL & high>=TP), BUY SL, BUY TP, SELL gap SL, SELL collision, SELL SL, SELL TP, time_exit
     c_sim = _make_candles(60, base=1.1000)
@@ -599,11 +599,11 @@ async def test_isolated_strategy_harness_core_and_candle_sim(monkeypatch: pytest
         async def calculate_with_session(self, **kw):
             return SimpleNamespace(is_valid=False, recommended_lots=0.0)
 
-    monkeypatch.setattr("monika.application.bootstrap.resolve_shared_position_sizer", lambda **kw: _BadSizer())
+    monkeypatch.setattr("monika.core.container.resolve_shared_position_sizer", lambda **kw: _BadSizer())
     assert (await h_parity_buy._run_simulation_on_candles(c_sim)).total_trades == 0
-    monkeypatch.setattr("monika.application.bootstrap.resolve_shared_position_sizer", lambda **kw: _OkSizer())
+    monkeypatch.setattr("monika.core.container.resolve_shared_position_sizer", lambda **kw: _OkSizer())
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_shared_risk_gate",
+        "monika.core.container.resolve_shared_risk_gate",
         lambda **kw: SimpleNamespace(
             check=lambda **kw: __import__("asyncio").sleep(0, result=SimpleNamespace(approved=False))
         ),
@@ -658,7 +658,7 @@ async def test_isolated_harness_simulation_and_walkforward(monkeypatch: pytest.M
             lambda _s=None: _FakeHarnessPort(rows_by_tf={"D1": d1_rows}, us500_rows=d1_rows)
         )
         monkeypatch.setattr(
-            "monika.application.bootstrap.resolve_shared_position_sizer",
+            "monika.core.container.resolve_shared_position_sizer",
             lambda **kw: SimpleNamespace(
                 calculate_with_session=lambda **kw: __import__("asyncio").sleep(
                     0, result=SimpleNamespace(is_valid=True, recommended_lots=0.1)
@@ -666,7 +666,7 @@ async def test_isolated_harness_simulation_and_walkforward(monkeypatch: pytest.M
             ),
         )
         monkeypatch.setattr(
-            "monika.application.bootstrap.resolve_shared_risk_gate",
+            "monika.core.container.resolve_shared_risk_gate",
             lambda **kw: SimpleNamespace(
                 check=lambda **kw: __import__("asyncio").sleep(0, result=SimpleNamespace(approved=True))
             ),
@@ -743,7 +743,7 @@ async def test_isolated_harness_simulation_and_walkforward(monkeypatch: pytest.M
             await h_g.run_simulation(None, min_candles=15, burn_in_bars=20)
 
         monkeypatch.setattr(
-            "monika.application.bootstrap.resolve_shared_position_sizer",
+            "monika.core.container.resolve_shared_position_sizer",
             lambda **kw: SimpleNamespace(
                 calculate_with_session=lambda **kw: __import__("asyncio").sleep(
                     0, result=SimpleNamespace(is_valid=False, recommended_lots=0.0)
@@ -755,7 +755,7 @@ async def test_isolated_harness_simulation_and_walkforward(monkeypatch: pytest.M
         )
         assert (await h_par_bad.run_simulation(None, min_candles=15, burn_in_bars=20)).total_trades == 0
         monkeypatch.setattr(
-            "monika.application.bootstrap.resolve_shared_position_sizer",
+            "monika.core.container.resolve_shared_position_sizer",
             lambda **kw: SimpleNamespace(
                 calculate_with_session=lambda **kw: __import__("asyncio").sleep(
                     0, result=SimpleNamespace(is_valid=True, recommended_lots=0.1)
@@ -763,7 +763,7 @@ async def test_isolated_harness_simulation_and_walkforward(monkeypatch: pytest.M
             ),
         )
         monkeypatch.setattr(
-            "monika.application.bootstrap.resolve_shared_risk_gate",
+            "monika.core.container.resolve_shared_risk_gate",
             lambda **kw: SimpleNamespace(
                 check=lambda **kw: __import__("asyncio").sleep(0, result=SimpleNamespace(approved=False))
             ),

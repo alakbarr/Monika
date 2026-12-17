@@ -16,7 +16,7 @@ import threading
 from typing import Any, AsyncIterator, Awaitable, Dict, Optional, TypeVar
 import uuid
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.domain.ports.agent_runtime_store_port import AgentRuntimeStorePort
 
 logger = logging.getLogger("TradingAgent.SubagentCoordinator")

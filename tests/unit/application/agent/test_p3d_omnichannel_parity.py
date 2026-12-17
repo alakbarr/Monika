@@ -373,7 +373,7 @@ async def test_owner_principal_unification_and_omnichannel_memory_parity(
     assert tg_agent.principal_id == web_agent.principal_id == cli_agent.principal_id == "owner"
     assert non_admin_agent.principal_id == "dm:888002:0"
 
-    with patch("monika.application.bootstrap.resolve_port", return_value=repo):
+    with patch("monika.core.container.resolve_port", return_value=repo):
         exec_tg = SimpleNamespace(user_id=tg_agent.user_id, principal_id=tg_agent.principal_id, is_admin=True)
         res_add = await handle_memory_tool(
             MemoryActionInput(action="add", scope="user", key="preferred_session", value="London-NY overlap"),
@@ -547,13 +547,13 @@ async def test_omnichannel_web_upload_ws_and_durable_approvals(
     )
     tg_upd = SimpleNamespace(message=tg_msg, effective_user=SimpleNamespace(id=777001))
     bot = SimpleNamespace(_is_authorized=lambda _u: True, _is_admin=lambda _u: True)
-    with patch("monika.application.bootstrap.resolve_port", return_value=repo):
+    with patch("monika.core.container.resolve_port", return_value=repo):
         await trading_orders.cmd_approvals(bot, tg_upd, SimpleNamespace(args=[]))
     assert replies and "act_web_1" in replies[0]
 
     # When Hub AND DB both hold act_web_1, cmd_approvals deduplicates cleanly
     ApprovalHub.get_instance().create_request("act_web_1", symbol="XAUUSD", action="BUY")
-    with patch("monika.application.bootstrap.resolve_port", return_value=repo):
+    with patch("monika.core.container.resolve_port", return_value=repo):
         await trading_orders.cmd_approvals(bot, tg_upd, SimpleNamespace(args=[]))
     ApprovalHub.reset_instance()
 
@@ -686,7 +686,7 @@ async def test_omnichannel_web_upload_ws_and_durable_approvals(
         patch("monika.core.config.settings.load_settings", return_value={"llm": {"task_roles": {}}}),
         patch("monika.domain.risk.approval_hub.ApprovalHub.get_instance", return_value=dup_hub),
         patch("monika.application.agent.chat_agent.ChatAgent", return_value=fake_ws_agent),
-        patch("monika.application.bootstrap.resolve_port", return_value=repo),
+        patch("monika.core.container.resolve_port", return_value=repo),
     ):
         await ac_mod.websocket_agent_chat(_FakeWs())
 
@@ -713,7 +713,7 @@ async def test_omnichannel_web_upload_ws_and_durable_approvals(
     with (
         patch("monika.core.config.settings.load_settings", return_value={"llm": {"task_roles": {}}}),
         patch("monika.application.agent.chat_agent.ChatAgent", return_value=_SlottedWsAgent()),
-        patch("monika.application.bootstrap.resolve_port", return_value=repo),
+        patch("monika.core.container.resolve_port", return_value=repo),
     ):
         await ac_mod.websocket_agent_chat(_QuickCloseWs())
 

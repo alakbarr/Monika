@@ -637,7 +637,7 @@ class SummaryCompactor:
         client = self.aux_client
         if client is None and should_call_llm:
             try:
-                from monika.application.bootstrap import resolve_port
+                from monika.core.container import resolve_port
                 from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
 
                 provider_port = resolve_port("model_provider_port", ModelProviderGatewayPort)

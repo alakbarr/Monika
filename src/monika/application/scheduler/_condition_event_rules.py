@@ -163,7 +163,7 @@ def _compute_causal_builtin_series(
 
 async def _load_causal_bars(symbol: str, timeframe: str, now_utc: datetime, tx: object) -> list[dict[str, Any]]:
     """Fetch strictly causal OHLCV bars (`as_of=now_utc`) via ServiceMarketStorePort using an active tx."""
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     try:
         market_store = resolve_port("service_market_store", ServiceMarketStorePort)
@@ -367,7 +367,7 @@ async def dispatch_event_rule_action(
     reanalyzed: list[str],
 ) -> None:
     """Execute deterministic event-rule protection or notification when fired."""
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
     from monika.application.scheduler import trigger_checker as _tc
 
     cond = _parse_condition_dict(trigger)

@@ -84,7 +84,7 @@ class BrokerAdapterRegistry:
 # Register standard built-in factories lazily
 def _register_builtins():
     def _gateway():
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
 
         return resolve_port("broker_gateway_port", BrokerGatewayPort)

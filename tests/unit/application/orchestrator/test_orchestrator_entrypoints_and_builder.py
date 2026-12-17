@@ -102,7 +102,9 @@ def _make_fake_ports():
 
 
 def _patch_ports(monkeypatch: pytest.MonkeyPatch, ports: dict[str, object]) -> None:
-    orig_resolve = bootstrap_mod.resolve_port
+    import monika.core.container as container_mod
+
+    orig_resolve = container_mod.resolve_port
 
     def _fake_resolve(key: str, iface: object = None, override: object = None):
         if override is not None:
@@ -111,7 +113,7 @@ def _patch_ports(monkeypatch: pytest.MonkeyPatch, ports: dict[str, object]) -> N
             return ports[key]
         return orig_resolve(key, iface, override)
 
-    monkeypatch.setattr(bootstrap_mod, "resolve_port", _fake_resolve)
+    monkeypatch.setattr(container_mod, "resolve_port", _fake_resolve)
 
 
 @pytest.mark.asyncio

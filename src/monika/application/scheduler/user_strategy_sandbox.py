@@ -14,7 +14,7 @@ import subprocess
 import sys
 from typing import Any, Mapping, Sequence
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.scheduler._sandbox_security import check_sandbox_ast_escapes
 from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 

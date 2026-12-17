@@ -669,7 +669,7 @@ async def test_risk_control_service_full_coverage(tmp_path: Path, monkeypatch: p
         ] == "failed"
 
         monkeypatch.setattr(
-            "monika.application.bootstrap.resolve_shared_risk_gate",
+            "monika.core.container.resolve_shared_risk_gate",
             lambda settings: SimpleNamespace(resume_trading=lambda s, **kw: _ret(True)),
         )
         orig_unlink = Path.unlink
@@ -2038,7 +2038,7 @@ async def test_trading_service_family_full_coverage(tmp_path: Path, monkeypatch:
 
         monkeypatch.setattr("monika.core.config.settings.load_settings", lambda: {})
         monkeypatch.setattr(
-            "monika.application.bootstrap.resolve_shared_risk_gate",
+            "monika.core.container.resolve_shared_risk_gate",
             lambda **kw: (_ for _ in ()).throw(RuntimeError("rg err")),
         )
         assert (

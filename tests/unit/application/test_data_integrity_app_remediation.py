@@ -160,7 +160,7 @@ async def test_market_data_scheduler_schmitt_h1_to_d1_fallback_and_both_nan():
     fake_detector.last_density = 0.42
 
     with (
-        patch("monika.application.bootstrap.resolve_port", return_value=mock_store),
+        patch("monika.core.container.resolve_port", return_value=mock_store),
         patch("monika.domain.indicators.regime_detector.get_schmitt_regime_detector", return_value=fake_detector),
     ):
         info = await sched._refresh_schmitt_regime(sess, ["EURUSD", "XAUUSD"], now_utc)
@@ -175,7 +175,7 @@ async def test_market_data_scheduler_schmitt_h1_to_d1_fallback_and_both_nan():
     fake_detector_nan.last_density = 0.0
 
     with (
-        patch("monika.application.bootstrap.resolve_port", return_value=mock_store),
+        patch("monika.core.container.resolve_port", return_value=mock_store),
         patch("monika.domain.indicators.regime_detector.get_schmitt_regime_detector", return_value=fake_detector_nan),
     ):
         info_fb = await sched._refresh_schmitt_regime(sess, ["EURUSD", "XAUUSD"], now_utc)
@@ -196,7 +196,7 @@ async def test_market_data_scheduler_schmitt_h1_to_d1_fallback_and_both_nan():
     fake_detector_c.update.return_value = MagicMock(value="DIVERSIFIED")
     fake_detector_c.last_density = 0.25
     with (
-        patch("monika.application.bootstrap.resolve_port", return_value=mock_store),
+        patch("monika.core.container.resolve_port", return_value=mock_store),
         patch("monika.domain.indicators.regime_detector.get_schmitt_regime_detector", return_value=fake_detector_c),
     ):
         info_c = await sched._refresh_schmitt_regime(sess, ["BTCUSD", "EU50", "HK50", "FR40"], now_utc)
@@ -236,7 +236,7 @@ async def test_market_data_scheduler_tier2_cold_start_catchup_branches():
 
         with (
             patch("monika.application.scheduler.market_data_scheduler.datetime", _FixedDatetime),
-            patch("monika.application.bootstrap.resolve_port", return_value=mock_store),
+            patch("monika.core.container.resolve_port", return_value=mock_store),
             patch("monika.application.scheduler.market_data_scheduler.TechnicalIndicatorCalculator") as mock_calc_cls,
             patch("monika.application.scheduler.market_data_scheduler.MarketStructureAnalyzer") as mock_ms_cls,
         ):
@@ -305,7 +305,7 @@ async def test_macro_data_scheduler_eia_downtime_catchup_outside_wed_thu():
             MagicMock(now=MagicMock(return_value=mon_dt)),
         ),
         patch("monika.application.scheduler.macro_data_scheduler.get_session", return_value=mock_ctx),
-        patch("monika.application.bootstrap.resolve_port", return_value=fake_ingestion),
+        patch("monika.core.container.resolve_port", return_value=fake_ingestion),
     ):
         res = await sched.refresh_macro_data()
 

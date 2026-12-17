@@ -13,7 +13,10 @@ import json
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 
-from monika.application.bootstrap import resolve_port, resolve_shared_risk_gate
+from monika.core.container import (
+    resolve_port,
+    resolve_shared_risk_gate,
+)
 from monika.domain.entities.payload_contracts import FactorEffectivenessReport
 from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort
 from monika.domain.ports.service_trading_store_port import ServiceTradingStorePort

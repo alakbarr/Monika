@@ -164,7 +164,7 @@ class TestPostReleaseAnalyzer:
         )
         with (
             patch.object(pra_mod.clock, "now", return_value=now_fixed.replace(tzinfo=None)),
-            patch("monika.application.bootstrap.resolve_port", return_value=fake_store),
+            patch("monika.core.container.resolve_port", return_value=fake_store),
         ):
             assert await self.analyzer._compute_next_sleep_seconds() == 900.0
             fake_store.get_next_high_impact_calendar_time.return_value = now_fixed + timedelta(seconds=600)
@@ -180,7 +180,7 @@ class TestPostReleaseAnalyzer:
             fake_store.get_next_high_impact_calendar_time.return_value = now_fixed + timedelta(seconds=3600)
             assert await self.analyzer._compute_next_sleep_seconds() == 900.0
 
-        with patch("monika.application.bootstrap.resolve_port", side_effect=RuntimeError("store err")):
+        with patch("monika.core.container.resolve_port", side_effect=RuntimeError("store err")):
             assert await self.analyzer._compute_next_sleep_seconds() == 120.0
 
     @pytest.mark.asyncio
@@ -209,7 +209,7 @@ class TestPostReleaseAnalyzer:
 
         with (
             patch("monika.application.graph.reactive_graph.get_reactive_graph", return_value=fake_graph),
-            patch("monika.application.bootstrap.resolve_port", side_effect=lambda name, _cls: fake_ports[name]),
+            patch("monika.core.container.resolve_port", side_effect=lambda name, _cls: fake_ports[name]),
             caplog.at_level(logging.ERROR, logger="TradingAgent.PostReleaseAnalyzer"),
         ):
             await analyzer._do_targeted_reanalysis(["EURUSD"], "release context", [ev])

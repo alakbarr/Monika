@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 
 import yaml
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.services.cookie_vault_service import as_int, as_str_list, resolve_settings_ops
 from monika.application.services.model_catalog_service import ModelCatalogService
 from monika.core.config.atomic_writer import AtomicConfigWriter

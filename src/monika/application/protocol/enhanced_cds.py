@@ -17,7 +17,7 @@ import math
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.core.primitives import clock
 from monika.core.serialization import coerce_str_dict
 from monika.domain.market.bias_utils import normalize_bias

@@ -31,7 +31,7 @@ async def test_otc_jp225_tick_with_last_zero_passes_while_invalid_or_crossed_fai
     fake_client = SimpleNamespace(get_current_price=_get_quote_valid)
     fake_runtime = SimpleNamespace(get_broker_client=lambda _s: fake_client)
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, _cls: fake_store if name == "tool_market_store" else fake_runtime,
     )
 
@@ -92,7 +92,7 @@ async def test_paper_mode_isolates_live_fbs_demo_account_and_positions(
     )
     fake_runtime = SimpleNamespace(get_broker_client=lambda _s: fake_client)
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, _cls: fake_store if name == "tool_trade_intel_store" else fake_runtime,
     )
 
@@ -177,7 +177,7 @@ async def test_get_trade_history_discloses_truncation_and_registry_has_no_duplic
         list_live_order_history=AsyncMock(return_value=[]),
     )
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda *_a, **_kw: fake_store,
     )
     res = await handle_get_trade_history({"limit": 5}, session=object())
@@ -305,7 +305,7 @@ async def test_db_tools_and_pending_orders_and_repository_queries(monkeypatch: p
     fake_store = SimpleNamespace(list_pending_paper_orders=AsyncMock(return_value=[{"ticket": 77, "symbol": "JP225"}]))
     fake_runtime = SimpleNamespace(get_broker_client=lambda _s: fake_client)
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, _cls: fake_store if name == "tool_trade_intel_store" else fake_runtime,
     )
     handlers = PositionToolHandlers(settings={"paper_trading": {"enabled": True}})
@@ -322,6 +322,6 @@ async def test_db_tools_and_pending_orders_and_repository_queries(monkeypatch: p
 
     # Live trade history mode skips paper table
     fake_hist_store = SimpleNamespace(list_position_history=AsyncMock(return_value=[]))
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda *_a, **_kw: fake_hist_store)
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda *_a, **_kw: fake_hist_store)
     live_hist = await handle_get_trade_history({"limit": 5, "mode": "live"}, session=object())
     assert live_hist["trades"] == []

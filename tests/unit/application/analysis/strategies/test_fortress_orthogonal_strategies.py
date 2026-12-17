@@ -680,7 +680,7 @@ async def test_cross_sectional_ranking_and_dynamic_exit_parity() -> None:
 
     with (
         clock.frozen_time(datetime(2026, 11, 17, 14, 35, tzinfo=timezone.utc)),
-        patch("monika.application.bootstrap.resolve_port", return_value=fake_risk),
+        patch("monika.core.container.resolve_port", return_value=fake_risk),
         patch(
             "monika.application.scheduler.edge_strategy_runner.validate_data_freshness",
             AsyncMock(return_value={"errors": []}),
@@ -832,7 +832,7 @@ async def test_cross_sectional_ranking_and_dynamic_exit_parity() -> None:
         patch("monika.application.backtest.pit_quant_runner.get_backtest_data_port", return_value=None),
         patch("monika.application.analysis.strategies.load_all_strategies"),
         patch("monika.application.analysis.strategies.registry.StrategyRegistry.get_strategy", side_effect=_get_strat),
-        patch("monika.application.bootstrap.resolve_shared_position_sizer", return_value=fake_sizer),
+        patch("monika.core.container.resolve_shared_position_sizer", return_value=fake_sizer),
     ):
         await eng._run_quant_profile_full_mode("quant_profile")
 
@@ -898,7 +898,7 @@ async def test_cross_sectional_ranking_and_dynamic_exit_parity() -> None:
             "monika.application.analysis.strategies.registry.StrategyRegistry.get_strategy",
             side_effect=_get_strat2,
         ),
-        patch("monika.application.bootstrap.resolve_shared_position_sizer", return_value=fake_sizer),
+        patch("monika.core.container.resolve_shared_position_sizer", return_value=fake_sizer),
     ):
         await eng2._run_quant_profile_full_mode("quant_profile")
     assert sum(1 for t in eng2.trades if t.source_strategy_id == "cta_d1_trend") == 1

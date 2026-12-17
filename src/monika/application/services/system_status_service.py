@@ -121,7 +121,7 @@ class SystemStatusService:
         session: Any = None,
     ) -> Dict[str, Any]:
         """Async health check performing a real DB connectivity probe before reporting status."""
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.service_market_store_port import ServiceMarketStorePort
 
         store = resolve_port("service_market_store", ServiceMarketStorePort)

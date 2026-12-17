@@ -26,7 +26,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Mapping, Optional
 from weakref import WeakKeyDictionary
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.domain.ports.service_trading_store_port import ServiceTradingStorePort
 from monika.domain.risk.position_math import quantize_volume_down
 from monika.domain.risk.position_sizing import get_instrument_spec

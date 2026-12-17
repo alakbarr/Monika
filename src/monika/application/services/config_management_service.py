@@ -18,7 +18,7 @@ from typing import Any, Callable, Dict, Optional
 
 import yaml
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.core.config.atomic_writer import AtomicConfigWriter
 from monika.core.config.file_lock import config_file_lock
 from monika.core.config.key_validator import canonicalize_config_key, detect_coupled_risk_constraints

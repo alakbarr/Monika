@@ -25,13 +25,13 @@ logger = logging.getLogger("TradingAgent.ScraperRunner")
 
 
 def _market_store() -> SchedulerMarketStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("scheduler_market_store", SchedulerMarketStorePort)
 
 
 def _ingestion_port() -> SchedulerIngestionPort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("scheduler_ingestion_port", SchedulerIngestionPort)
 
@@ -105,7 +105,7 @@ class ScraperRunner:
         self.failure_alert_threshold: int = int(scraping_cfg.get("consecutive_failure_alert", 3))
         if isinstance(scraping_cfg, dict) and scraping_cfg:
             try:
-                from monika.application.bootstrap import resolve_port
+                from monika.core.container import resolve_port
                 from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
                 resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort).configure_browser_runtime(scraping_cfg)
@@ -156,7 +156,7 @@ class ScraperRunner:
 
     async def _arecycle_idle_browser(self) -> bool:
         try:
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
             from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
             return await resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort).arecycle_idle_browser_runtime()
@@ -280,7 +280,7 @@ class ScraperRunner:
                 )
                 logger.warning(f"Scraper '{name}' consecutive failure threshold reached ({count}). Alerting admin.")
                 try:
-                    from monika.application.bootstrap import resolve_port
+                    from monika.core.container import resolve_port
 
                     await resolve_port("notification_port", NotificationPort).send_warning(msg)
                 except Exception as notify_err:
@@ -616,7 +616,7 @@ class ScraperRunner:
 
     async def _send_rss_warning(self, message: str) -> None:
         try:
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
 
             await resolve_port("notification_port", NotificationPort).send_warning(message)
         except Exception as notify_err:

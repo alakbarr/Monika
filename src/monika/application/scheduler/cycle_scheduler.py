@@ -6,7 +6,7 @@ from typing import Any, AsyncContextManager, Callable, Coroutine, Optional, Prot
 
 from monika.application.analysis.stages.fundamental_stage import FundamentalStage
 from monika.application.analysis.stages.per_asset import PerAssetStage
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.scheduler import _cycle_maintenance, _cycle_reporting
 from monika.domain.ports.llm_runtime_port import LlmRuntimePort
 from monika.domain.ports.model_provider_port import ModelProviderGatewayPort

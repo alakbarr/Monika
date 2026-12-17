@@ -4,7 +4,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.core.primitives.constants import MARKET_OUTCOME_EXIT_REASONS
 from monika.domain.ports.protocol_store_port import ProtocolStorePort
 

@@ -224,7 +224,7 @@ def build_replied_message_block(replied_message_text: Optional[str]) -> str:
 async def build_recent_outbound_block(user_id: Any, is_admin: bool, *, max_items: int = 3) -> str:
     """Fetch recent delivered Telegram outbound messages strictly scoped by caller RBAC."""
     try:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.delivery_ledger_port import DeliveryLedgerPort
 
         ledger = resolve_port("delivery_ledger_port", DeliveryLedgerPort)

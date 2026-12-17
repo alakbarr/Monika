@@ -128,7 +128,7 @@ def _probe_plugin_and_mcp_health(doctor: Any, settings: Dict[str, Any]) -> None:
 
 def _probe_mission_and_cron_health(doctor: Any) -> None:
     try:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.diagnostics_runtime_port import DiagnosticsRuntimePort
 
         diag = resolve_port("diagnostics_runtime_port", DiagnosticsRuntimePort).probe_mission_and_cron_health(

@@ -229,6 +229,17 @@
   - `set_container_singleton(key: str, value: Any) -> None`: Bind or clear a container-managed singleton instance.
   - `resolve_container_singleton(key: str, factory: Callable[[], T]) -> T`: Resolve or lazily initialize a container-managed singleton instance.
   - `clear_container_singleton(key: str) -> None`: Clear a container-managed singleton instance (primarily for test isolation).
+  - `register_port_initializer(fn: Optional[Callable[[ServiceContainer], None]]) -> None`: Register the composition-root callback that lazily populates canonical ports.
+  - `register_runtime_hook(name: str, fn: Optional[Callable[..., Any]]) -> None`: Register or clear a named composition-root factory/initializer hook.
+  - `get_runtime_hook(name: str) -> Optional[Callable[..., Any]]`: Return a registered composition-root runtime hook callback, if any.
+  - `invoke_runtime_hook(name: str) -> Any`: Execute a registered composition-root hook, failing closed if missing.
+  - `resolve_port(name: str, expected_type: type[_PortT], explicit: Optional[_PortT]) -> _PortT`: Resolve a strictly-typed port from explicit DI or ServiceContainer, initializing lazily.
+  - `ensure_infra_ports_registered(settings: Optional[dict[str, Any]]) -> None`: Trigger the composition-root infrastructure/LLM/MCP port wiring hook.
+  - `ensure_risk_ports_registered(settings: Optional[dict[str, Any]]) -> None`: Trigger the composition-root domain risk port wiring hook.
+  - `resolve_shared_position_sizer(settings: Optional[dict[str, Any]], mt5_client: Any) -> Any`: Resolve the shared PositionSizer via composition-root DI hook.
+  - `resolve_shared_risk_gate(settings: Optional[dict[str, Any]], mt5_client: Any, data_provider: Any, ...) -> Any`: Resolve the shared RiskGate via composition-root DI hook.
+  - `resolve_shared_execution_service(settings: Optional[dict[str, Any]], mt5_client: Any, dry_run: Any, ...) -> Any`: Resolve the shared ExecutionService via composition-root DI hook.
+  - `bootstrap_application(settings: Optional[dict[str, Any]], overrides: Optional[dict[str, Any]]) -> Any`: Run unified application composition root via registered hook.
 
 #### `endpoints.py` - *Canonical internal endpoint resolution for Monika CLI, TUI, and desktop helpers.*
 - **Path**: [`src/monika/core/endpoints.py`](src/monika/core/endpoints.py)
@@ -1482,6 +1493,22 @@
 #### `__init__.py` - *Security and Credential Management Package for Monika Trading Agent.*
 - **Path**: [`src/monika/core/security/__init__.py`](src/monika/core/security/__init__.py)
 
+#### `_tool_classification_constants.py` - *Canonical ToolCategory, ToolCapability, and safety constant primitives for tool classification.*
+- **Path**: [`src/monika/core/security/_tool_classification_constants.py`](src/monika/core/security/_tool_classification_constants.py)
+- **Classes**:
+  - `class ToolCategory(str, Enum)`: Canonical single-source-of-truth tool categories across RoleCapabilityProfile and registries.
+  - `class ToolCapability(str, Enum)`: Single authoritative capability classification for every tool in Monika.
+- **Top-Level Functions**:
+  - `normalize_tool_category(raw_category: str) -> str`: Normalize any tool category or legacy synonym into its canonical ToolCategory string.
+  - `expand_category_aliases(raw_category: str) -> Tuple[str, ...]`: Return a category along with its canonical target and any legacy synonyms sharing that target.
+  - `is_tool_category_allowed(tool_category: str, allowed_categories: Iterable[str]) -> bool`: Symmetrically check whether a tool category (or synonym) is permitted for a role.
+  - `unwrap_deferred_tool_call(tool_name: str, arguments: Any) -> Tuple[str, Dict[str, Any]]`: Unwrap `invoke_deferred_tool` payloads to canonical `(target_name, target_args)` once.
+  - `classify_extended_hitl_tool(tool_name: str, arguments: Optional[Dict[str, Any]]) -> Tuple[Optional[str], Optional[str]]`: Classify extended stateful/mutating tools requiring HITL operator confirmation.
+  - `is_in_plan_mode(context: Optional[Any]) -> Optional[bool]`: Resolve canonical Plan Mode flag from context dict/object ('is_plan_mode' or legacy 'plan_mode').
+  - `is_broker_write_tool(name: str, capability: ToolCapability | None) -> bool`: Return True if tool must be protected by asyncio.shield & TurnJournal crash barrier.
+  - `is_parallel_safe_capability(capability: ToolCapability | None) -> bool`: Only READ and PURE_COMPUTE capabilities may ever opt in to parallel execution.
+  - `format_scoped_tool_call(tool_name: str, tool_args: Optional[Dict[str, Any]]) -> str`: Attach canonical symbol/table + timeframe scope to a tool call key when present.
+
 #### `_tool_safety_predicates.py` - *Tool safety, terminal read-only, cron, MCP, and error payload predicates.*
 - **Path**: [`src/monika/core/security/_tool_safety_predicates.py`](src/monika/core/security/_tool_safety_predicates.py)
 - **Top-Level Functions**:
@@ -2393,6 +2420,21 @@
 
 #### `__init__.py` - *Quantitative Indicators, Causal SMC, Microstructure & Alpha Zoo Domain Architecture.*
 - **Path**: [`src/monika/domain/indicators/__init__.py`](src/monika/domain/indicators/__init__.py)
+
+#### `_classic_core.py` - *Core Pure Mathematical and Statistical Indicator Functions.*
+- **Path**: [`src/monika/domain/indicators/_classic_core.py`](src/monika/domain/indicators/_classic_core.py)
+- **Top-Level Functions**:
+  - `compute_yang_zhang_volatility(df: pd.DataFrame, window: int) -> pd.Series`: Yang-Zhang (2000) historical volatility estimator.
+  - `compute_lag1_autocorrelation(close: pd.Series, window: int) -> pd.Series`: Lag-1 return autocorrelation rolling window.
+  - `compute_moving_averages(close: pd.Series, sma_periods: tuple[int, ...], ema_periods: tuple[int, ...]) -> dict[str, pd.Series]`: Computes SMAs and canonical SMA-seeded EMAs via Rust C-ABI with Polars fallback.
+  - `compute_rsi(close: pd.Series, period: int) -> pd.Series`: Computes canonical Wilder SMA-seeded RSI via Rust C-ABI with Polars fallback.
+  - `compute_stochastic(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> tuple[pd.Series, pd.Series]`: Computes Stochastic %K and %D with Rust acceleration and Polars fallback.
+  - `compute_macd(close: pd.Series, fast: int, slow: int, ...) -> tuple[pd.Series, pd.Series, pd.Series]`: Computes MACD line, signal line, and histogram with Rust acceleration and Polars fallback.
+  - `compute_bollinger_bands(close: pd.Series, period: int, std_dev: float) -> tuple[pd.Series, pd.Series, pd.Series, pd.Series, pd.Series]`: Computes Bollinger Bands: upper, middle, lower, pct_b, bandwidth.
+  - `compute_atr(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> pd.Series`: Computes canonical Wilder ATR with Rust acceleration and Polars fallback.
+  - `compute_adx(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> tuple[pd.Series, pd.Series, pd.Series]`: Computes ADX, +DI, and -DI using compiled Rust kernel or vectorized Polars engine.
+  - `compute_pivot_points(high: float, low: float, close: float, ...) -> dict[str, Any]`: Computes Classical / Camarilla / Fibonacci / Woodie Pivot Points from one bar.
+  - `compute_ichimoku(df: pd.DataFrame, tenkan_period: int, kijun_period: int, ...) -> dict[str, Any]`: Computes causal Ichimoku Kinko Hyo components (zero negative-shift look-ahead):
 
 #### `_classic_extended.py` - *Extended divergence and vectorized series indicators (WMA, VWAP, Supertrend, Channels, Ichimoku, OBV, CVD).*
 - **Path**: [`src/monika/domain/indicators/_classic_extended.py`](src/monika/domain/indicators/_classic_extended.py)
@@ -6878,7 +6920,6 @@
   - `build_application_container(settings: Optional[dict[str, Any]], overrides: Optional[dict[str, Any]]) -> Any`: Build and configure the canonical ServiceContainer for Monika.
   - `ensure_infra_ports_registered(settings: dict | None) -> None`: Wire domain ports for infrastructure/llm, providers, and mcp idempotently.
   - `register_canonical_ports_in_container(container: Any) -> None`: Wire all strongly-typed Canonical Domain Ports into `ServiceContainer`.
-  - `resolve_port(name: str, expected_type: type[_PortT], explicit: Optional[_PortT]) -> _PortT`: Resolve a strictly-typed port from explicit DI or ServiceContainer, bootstrapping lazily if reset.
   - `ensure_risk_ports_registered(settings: dict | None) -> None`: Wire domain risk, infra, and MCP ports with application and infrastructure providers idempotently.
   - `bootstrap_application(settings: Optional[dict[str, Any]], overrides: Optional[dict[str, Any]]) -> Any`: Unified one-shot application composition root.
   - `async preseed_market_state(container: Any) -> None`: Pre-seeds OHLCV bars and technical indicators on startup for all universe symbols.
@@ -16308,6 +16349,11 @@
     - `async is_connected() -> bool` - *Universal check whether broker connection is active.*
     - `async get_deal_history(ticket: Optional[int], symbol: Optional[str], date_from: Any, ...) -> List[dict]` - *Return executed broker deals filtered by ticket, symbol, and/or time range.*
     - `async get_order_history(ticket: Optional[int], symbol: Optional[str], date_from: Any, ...) -> List[dict]` - *Return historical broker orders filtered by ticket, symbol, and/or time range.*
+
+#### `broker_factory.py` - *Broker Adapter Settings Factory.*
+- **Path**: [`src/monika/infrastructure/brokers/broker_factory.py`](src/monika/infrastructure/brokers/broker_factory.py)
+- **Top-Level Functions**:
+  - `create_broker_adapter_from_settings(settings: Optional[dict[str, Any]]) -> Optional[BrokerAdapter]`: Canonical factory for instantiating BrokerAdapter based on execution configuration.
 
 #### `ibkr_adapter.py` - *Interactive Brokers Execution Adapter (Async, Fail-Closed).*
 - **Path**: [`src/monika/infrastructure/brokers/ibkr_adapter.py`](src/monika/infrastructure/brokers/ibkr_adapter.py)

@@ -18,7 +18,7 @@ from rich import box
 from rich.markup import escape
 from rich.table import Table
 
-from monika.application.bootstrap import ensure_infra_ports_registered
+from monika.core.container import ensure_infra_ports_registered
 from monika.application.services._model_catalog_ops import (
     CatalogConflictError,
     CatalogNotFoundError,

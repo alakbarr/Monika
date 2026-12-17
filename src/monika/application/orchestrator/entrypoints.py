@@ -30,14 +30,14 @@ from monika.domain.ports.service_operator_store_port import ServiceOperatorStore
 
 async def init_db() -> None:
     """Initialize configured persistence storage through PersistencePort."""
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     await resolve_port("persistence_port", PersistencePort).maintenance.initialize()
 
 
 async def close_db() -> None:
     """Close configured persistence storage through PersistencePort."""
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     await resolve_port("persistence_port", PersistencePort).maintenance.close()
 
@@ -172,7 +172,7 @@ async def _amain() -> None:
     container.register("dry_run", effective_dry_run)
 
     # Configure Gemini Rate Limiter limits from settings
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     resolve_port("service_operator_store", ServiceOperatorStorePort).configure_llm_rate_limiters(settings)
 

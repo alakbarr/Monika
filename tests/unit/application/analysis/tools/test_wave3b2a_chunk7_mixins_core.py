@@ -57,7 +57,7 @@ def test_mixins_exports_and_base() -> None:
 
 @pytest.mark.asyncio
 async def test_system_tools_and_delegates(monkeypatch: pytest.MonkeyPatch) -> None:
-    import monika.application.bootstrap as boot_mod
+    import monika.core.container as boot_mod
     import monika.application.analysis.memory.working_scratchpad as ws_mod
     import monika.application.analysis.tools.kernel.code_execution_rpc as ptc_mod
 
@@ -591,7 +591,7 @@ async def _async_val(val: object) -> object:
 
 @pytest.mark.asyncio
 async def test_brief_formatters_and_validators_and_submission(monkeypatch: pytest.MonkeyPatch) -> None:
-    import monika.application.bootstrap as boot_mod
+    import monika.core.container as boot_mod
 
     now = datetime.now(timezone.utc)
 

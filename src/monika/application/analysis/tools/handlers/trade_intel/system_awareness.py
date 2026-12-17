@@ -22,7 +22,7 @@ async def handle_get_recent_system_messages(
     args: dict, session: Optional[Any] = None, executor: Optional[Any] = None, **kwargs
 ) -> dict:
     """Retrieve recent delivered outbound system notifications and command replies scoped by caller RBAC."""
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
     from monika.core.security.log_redactor import redact_sensitive_text
     from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
     from monika.domain.ports.delivery_ledger_port import DeliveryLedgerPort

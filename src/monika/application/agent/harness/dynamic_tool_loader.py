@@ -178,7 +178,7 @@ class DynamicToolLoader:
 
     @staticmethod
     def resolve_compact_tool_cap(llm_client: Any, settings: Optional[Dict[str, Any]]) -> Optional[int]:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
         model_name_cap = StreamRelay.get_client_str_attr(llm_client, "model", default="")

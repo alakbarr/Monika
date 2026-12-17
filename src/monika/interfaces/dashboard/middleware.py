@@ -32,7 +32,7 @@ logger = logging.getLogger("TradingAgent.DashboardAPI.Middleware")
 
 async def _verify_device_token_via_port(token: str) -> Optional[str]:
     try:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.device_pairing_port import DevicePairingStorePort
 
         store = resolve_port("device_pairing_store", DevicePairingStorePort)
@@ -44,7 +44,7 @@ async def _verify_device_token_via_port(token: str) -> Optional[str]:
 
 async def _record_device_activity_best_effort(device_id: str, client_host: str) -> None:
     try:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.device_pairing_port import DevicePairingStorePort
 
         store = resolve_port("device_pairing_store", DevicePairingStorePort)

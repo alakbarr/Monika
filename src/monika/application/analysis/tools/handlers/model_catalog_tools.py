@@ -26,7 +26,7 @@ from monika.application.analysis.tools.handlers.model_config_tools import (
     handle_switch_agent_model,
 )
 from monika.application.analysis.tools.registry import register_tool
-from monika.application.bootstrap import ensure_infra_ports_registered
+from monika.core.container import ensure_infra_ports_registered
 from monika.application.services._model_catalog_ops import find_model_role_references
 from monika.application.services.model_catalog_service import (
     CatalogConflictError,

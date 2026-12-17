@@ -371,7 +371,7 @@ async def test_omnichannel_notifier_and_runtime_port_resolution() -> None:
     container.clear()
     with (
         patch("monika.application.agent.missions.omnichannel_notifier.broadcast_live_event", side_effect=_fake_ws),
-        patch("monika.application.bootstrap.resolve_port", side_effect=RuntimeError("ops unavailable")),
+        patch("monika.core.container.resolve_port", side_effect=RuntimeError("ops unavailable")),
     ):
         await dispatch_mission_notification(mission, "progress", "   ")
 
@@ -387,7 +387,7 @@ async def test_omnichannel_notifier_and_runtime_port_resolution() -> None:
             "monika.application.agent.missions.omnichannel_notifier.broadcast_live_event",
             side_effect=_fake_ws,
         ),
-        patch("monika.application.bootstrap.resolve_port", return_value=ops_stub),
+        patch("monika.core.container.resolve_port", return_value=ops_stub),
     ):
         await dispatch_mission_notification(mission, "progress", "", ())
     assert len(sent) == sent_before + 1

@@ -421,7 +421,7 @@ async def validate_trigger_with_decision_model(
 ) -> dict:
     """Evaluates whether a pending trade trigger remains valid using a Decision Model."""
     try:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.application.scheduler._decision_context_builders import build_trigger_derived_metrics
         from monika.core.primitives.decision_primitives import Noul, Score
 

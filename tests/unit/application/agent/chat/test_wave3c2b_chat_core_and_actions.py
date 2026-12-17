@@ -44,7 +44,7 @@ def _make_agent(monkeypatch: pytest.MonkeyPatch, *, is_admin: bool = True, exec_
         log_activity=AsyncMock(),
     )
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, _cls: fake_store if name == "agent_chat_store" else fake_runtime,
     )
     return ChatAgent(
@@ -64,7 +64,7 @@ def test_chat_init_constants_and_pending_actions(monkeypatch: pytest.MonkeyPatch
     fake_store = SimpleNamespace(open_tx=lambda: _TxCtx())
     fake_runtime = SimpleNamespace(get_client_for_task=lambda *_a, **_kw: "cli")
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, _cls: fake_store if name == "agent_chat_store" else fake_runtime,
     )
     assert chat_pkg.get_session() is not None
@@ -545,7 +545,7 @@ async def test_chat_action_execution_all_branches(monkeypatch: pytest.MonkeyPatc
 
     # pause_trading & resume_trading
     gate_mock = SimpleNamespace(pause_trading=AsyncMock(), resume_trading=AsyncMock())
-    monkeypatch.setattr("monika.application.bootstrap.resolve_shared_risk_gate", lambda _s: gate_mock)
+    monkeypatch.setattr("monika.core.container.resolve_shared_risk_gate", lambda _s: gate_mock)
     for dur in ("30m", "2d", "3h", "1.5", "bad", None):
         params = {"duration": dur} if dur is not None else {"reason": "sampai besok"}
         assert "[PAUSED]" in await agent._execute_action(PendingAction("1", "pause_trading", params, "d"))

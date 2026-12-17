@@ -23,13 +23,13 @@ logger = logging.getLogger("TradingAgent.Tools.PositionMgmt")
 
 
 def _store() -> ToolTradeIntelStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("tool_trade_intel_store", ToolTradeIntelStorePort)
 
 
 def _runtime() -> ToolTradeIntelRuntimePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("tool_trade_intel_runtime_port", ToolTradeIntelRuntimePort)
 
@@ -356,7 +356,7 @@ async def handle_set_trailing_stop(
     try:
         import inspect
 
-        from monika.application.bootstrap import resolve_shared_risk_gate
+        from monika.core.container import resolve_shared_risk_gate
 
         rg = getattr(executor, "risk_gate", None) or resolve_shared_risk_gate(settings=settings or {})
         pause_fn = getattr(rg, "_check_system_paused", None)

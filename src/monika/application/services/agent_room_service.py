@@ -20,7 +20,7 @@ import json
 import logging
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Protocol, runtime_checkable
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.services.agent_interrupt_registry import (
     get_agent_interrupt_registry,
 )

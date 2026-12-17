@@ -132,7 +132,7 @@ async def test_single_ssot_session_ledger_tool_digests_and_portable_search(mem_s
     assert await repo.search_sessions(tx=mem_session, user_id="user_42", session_id="sess_sub_1", limit=5) == []
 
     # 3. Unified session_search tool handler
-    with patch("monika.application.bootstrap.resolve_port", return_value=repo):
+    with patch("monika.core.container.resolve_port", return_value=repo):
         res_tool = await handle_session_search(
             {"query": "XAUUSD", "after": "7d", "limit": 5},
             session=mem_session,
@@ -157,7 +157,7 @@ async def test_isolated_memory_tool_namespaces_guards_and_indonesian_injection(m
     """memory tool enforces namespace isolation, admin guard, forbidden keys, 2500-char cap, injection block, and untrusted turn guard."""
     repo = SqlAlchemyAgentChatRepository()
 
-    with patch("monika.application.bootstrap.resolve_port", return_value=repo):
+    with patch("monika.core.container.resolve_port", return_value=repo):
         # 1. Fail-closed without user_id
         r_no_uid = await handle_memory_tool(
             MemoryActionInput(action="add", scope="user", key="style", value="ringkas"),
@@ -377,7 +377,7 @@ async def test_phase4_full_branch_coverage_memory_and_session_repo(mem_session: 
 
     # 1. memory_tool.py: dict context, empty key/value, append add, remove missing, open_tx fallback, MemoryToolHandler
     with (
-        patch("monika.application.bootstrap.resolve_port", return_value=repo),
+        patch("monika.core.container.resolve_port", return_value=repo),
         patch.object(repo, "open_tx", _fake_open_tx),
     ):
         dict_ctx = {"user_id": "u_cov", "is_admin": True, "untrusted_content_ingested": False, "session": mem_session}

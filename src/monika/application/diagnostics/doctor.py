@@ -203,7 +203,7 @@ class SystemDoctor:
 
         # Check MetaTrader5 Python package or Linux RPC bridge via DiagnosticsRuntimePort
         try:
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
             from monika.domain.ports.diagnostics_runtime_port import DiagnosticsRuntimePort
 
             sdk_probe = resolve_port("diagnostics_runtime_port", DiagnosticsRuntimePort).probe_broker_terminal_sdk()
@@ -356,7 +356,7 @@ class SystemDoctor:
         try:
             import subprocess
 
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
             from monika.core.security.credential_vault import vault
             from monika.domain.ports.diagnostics_runtime_port import DiagnosticsRuntimePort
 
@@ -494,7 +494,7 @@ class SystemDoctor:
 
         # Broker UTC Offset resolver configuration
         try:
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
             from monika.domain.ports.diagnostics_runtime_port import DiagnosticsRuntimePort
 
             offset_hours = resolve_port(

@@ -14,7 +14,7 @@ from pathlib import Path
 import time
 from typing import Any, Callable, Dict, List, Optional
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.core.config.settings import is_placeholder_secret
 from monika.core.security.kill_switch import KillSwitchCoordinator
 from monika.core.serialization import safe_json_loads

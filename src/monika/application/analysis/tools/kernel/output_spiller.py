@@ -55,7 +55,7 @@ def truncate_and_spill_output(
     # Persist full output to disk (via canonical SandboxAndStoragePort when using default cache_dir)
     if not cache_dir:
         try:
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
             from monika.domain.ports.sandbox_storage_port import SandboxAndStoragePort
 
             ref = resolve_port("sandbox_storage_port", SandboxAndStoragePort).save_spill_text(

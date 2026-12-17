@@ -21,7 +21,7 @@ logger = logging.getLogger("TradingAgent.Graph.Debate.BearDissentNode")
 
 
 def _graph_runtime() -> GraphRuntimePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("graph_runtime_port", GraphRuntimePort)
 

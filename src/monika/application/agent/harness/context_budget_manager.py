@@ -327,7 +327,7 @@ class ContextBudgetManager:
         if id(client) not in touched_snapshots:
             touched_snapshots[id(client)] = (client, cls.capture_client_thinking_state(client))
 
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
         runtime_ops = resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort)
@@ -404,7 +404,7 @@ class ContextBudgetManager:
         active_tools: Optional[List[Dict[str, Any]]] = None,
     ) -> None:
         """Recompile system prompt and prune active tools to match swapped client capacity."""
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
         runtime_ops = resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort)

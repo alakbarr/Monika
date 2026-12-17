@@ -446,7 +446,7 @@ def core_ports():
 
 
 def test_adhoc_proxy_uses_existing_or_bootstrapped_container(monkeypatch):
-    import monika.application.bootstrap as bootstrap_mod
+    import monika.core.container as bootstrap_mod
     from monika.core.container import ServiceContainer
 
     c = get_container()

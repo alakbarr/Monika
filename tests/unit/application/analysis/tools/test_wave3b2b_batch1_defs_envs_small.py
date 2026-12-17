@@ -765,7 +765,7 @@ async def test_tier3_docker_full():
     env_no_close.cleanup()
 
     # get_execution_environment & _get_default_docker_backend
-    with patch("monika.application.bootstrap.resolve_port") as mock_resolve:
+    with patch("monika.core.container.resolve_port") as mock_resolve:
         mock_port = MagicMock()
         mock_port.create_docker_sandbox.return_value = backend
         mock_resolve.return_value = mock_port

@@ -1545,9 +1545,7 @@ async def test_wave4_final_branch_closure_all_remaining_paths(tmp_path: Path, mo
         assert _effective_doctor_catalog({}) == {}
         d_probe = _MinDoc()
         _probe_model_role_compatibility(d_probe, {"llm": {"task_roles": {"a": {"primary": "m"}}}})
-        mp.setattr(
-            "monika.application.bootstrap.resolve_port", lambda *_a: (_ for _ in ()).throw(RuntimeError("port err"))
-        )
+        mp.setattr("monika.core.container.resolve_port", lambda *_a: (_ for _ in ()).throw(RuntimeError("port err")))
         _probe_mission_and_cron_health(d_probe)
         assert any(s == "WARN" for _, _, s, _ in d_probe.items)
 

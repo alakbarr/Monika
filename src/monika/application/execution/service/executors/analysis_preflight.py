@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional, Tuple
 
 import monika.core.primitives.clock as clock
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.execution.service.base import _ExecutionServiceBase
 from monika.application.execution.service.executors._analysis_preflight_checks import (
     run_preflight_eligibility_checks,

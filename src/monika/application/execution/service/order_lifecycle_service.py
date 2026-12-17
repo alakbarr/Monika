@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, Optional, Union
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.core.primitives.event_bus import OrderStateChangedEvent, get_event_bus
 from monika.domain.entities.order_status import OrderStatus
 from monika.domain.ports.execution_store_port import ExecutionOrderStorePort

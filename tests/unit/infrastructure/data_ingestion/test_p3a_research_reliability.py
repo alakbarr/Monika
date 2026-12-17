@@ -644,7 +644,7 @@ async def test_p3a_adapters_tools_handlers_and_definitions(tmp_path) -> None:
         create_web_reader=lambda max_chars=12000: mock_reader,
         create_academic_search_client=lambda: mock_acad,
     )
-    with patch("monika.application.bootstrap.resolve_port", return_value=runtime_port):
+    with patch("monika.core.container.resolve_port", return_value=runtime_port):
         await news_tools.handle_read_url({"url": "https://ex.com/doc.pdf", "page_start": 2, "page_end": 5})
         mock_reader.read_url.assert_awaited_with("https://ex.com/doc.pdf", page_start=2, page_end=5)
         await news_tools.handle_search_academic({"query": "vpin", "sources": "arxiv,openalex", "categories": ["q-fin"]})

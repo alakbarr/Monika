@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, Field
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 from monika.domain.ports.runtime_stores_port import CronJobDTO, CronStorePort
 

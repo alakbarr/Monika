@@ -20,7 +20,7 @@ logger = logging.getLogger("TradingAgent.Graph.Risk.RejectionAuditor")
 
 
 def _graph_store() -> GraphStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("graph_store", GraphStorePort)
 

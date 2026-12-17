@@ -12,7 +12,7 @@ logger = logging.getLogger("TradingAgent.SpecialistTracker")
 
 
 def _resolve_store(store: Optional[AnalyticsQueryStorePort] = None) -> AnalyticsQueryStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("analytics_query_store", AnalyticsQueryStorePort, store)
 

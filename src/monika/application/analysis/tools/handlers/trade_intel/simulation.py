@@ -22,7 +22,7 @@ from monika.domain.ports.tool_trade_intel_store_port import ToolTradeIntelStoreP
 
 
 def _store() -> ToolTradeIntelStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("tool_trade_intel_store", ToolTradeIntelStorePort)
 
@@ -664,7 +664,7 @@ async def handle_trigger_market_scan(
     live_candidates: list[dict[str, Any]] = []
     try:
         from monika.application.analysis.scanner.multitf_opportunity_scanner import load_and_scan_from_store
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
 
         mkt_store = resolve_port("tool_market_store", ToolMarketStorePort)

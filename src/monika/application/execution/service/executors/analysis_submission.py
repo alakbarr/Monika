@@ -18,7 +18,7 @@ import time
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.execution.effect_gate import AbortRequested
 from monika.application.execution.service.base import _ExecutionServiceBase, find_open_symbol_conflict
 from monika.domain.entities.order_status import OrderStatus

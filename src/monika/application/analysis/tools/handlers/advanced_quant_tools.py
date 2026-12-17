@@ -38,7 +38,7 @@ logger = logging.getLogger("TradingAgent.Tools.AdvancedQuant")
 
 
 def _market_store() -> ToolMarketStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("tool_market_store", ToolMarketStorePort)
 
@@ -87,7 +87,7 @@ async def handle_simulate_portfolio_drawdown(args: dict, **ctx) -> dict:
 
     if equity <= 0 and settings:
         try:
-            from monika.application.bootstrap import resolve_shared_risk_gate
+            from monika.core.container import resolve_shared_risk_gate
             from monika.domain.risk.risk_gate import get_current_risk_state
 
             rg = resolve_shared_risk_gate(settings=settings, mt5_client=client)

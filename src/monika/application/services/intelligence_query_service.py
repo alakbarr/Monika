@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 import logging
 from typing import Any, Callable, Dict, List, Optional
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.core.primitives.fedwatch_calendar import (
     deduplicate_and_sort_fedwatch_rows,
     deduplicate_cb_expectation_rows,

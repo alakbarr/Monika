@@ -25,7 +25,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.scheduler.cron_outbox import CronOutboxManager, run_coro_sync
 from monika.application.scheduler.cron_storage import (
     ALLOWED_CRON_CAPABILITY_SCOPES,
@@ -374,7 +374,7 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
                     from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
                     from monika.application.analysis.tools.definitions.groups import OPERATOR_INTERACTIVE_TOOLS
                     from monika.application.analysis.tools.tool_executor import ToolExecutor
-                    from monika.application.bootstrap import resolve_port
+                    from monika.core.container import resolve_port
                     from monika.core.config.settings import load_settings
                     from monika.core.security.tool_classification import is_autonomous_cron_safe_tool
                     from monika.domain.ports.model_provider_port import ModelProviderGatewayPort

@@ -433,7 +433,7 @@ async def handle_computer_use(
 
     pyautogui: Any = None
     try:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 
         pyautogui = resolve_port("tool_runtime_port", ToolRuntimePort).load_gui_automation_module()

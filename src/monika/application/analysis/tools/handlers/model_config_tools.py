@@ -18,7 +18,7 @@ import yaml
 
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
-from monika.application.bootstrap import ensure_infra_ports_registered
+from monika.core.container import ensure_infra_ports_registered
 from monika.application.services.config_management_service import ConfigManagementService
 from monika.application.services.model_catalog_service import ModelCatalogService
 import monika.core.config.atomic_writer as _atomic_writer_mod

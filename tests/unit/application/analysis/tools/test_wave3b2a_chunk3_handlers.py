@@ -145,7 +145,7 @@ async def test_analytical_query_builder(monkeypatch: pytest.MonkeyPatch) -> None
             ]
 
     orig_aq_store = analytical_query_builder._store
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda n, p: StoreStub())
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda n, p: StoreStub())
     assert orig_aq_store() is not None
 
     monkeypatch.setattr(analytical_query_builder, "_store", lambda: StoreStub("outcomes"))
@@ -229,7 +229,7 @@ async def test_intelligence_handlers(monkeypatch: pytest.MonkeyPatch) -> None:
             return None if self.missing_archive else SimpleNamespace(id=kw["intel_id"], title="Archived")
 
     orig_intel_store = intelligence._store
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda n, p: IntelStoreStub())
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda n, p: IntelStoreStub())
     assert orig_intel_store() is not None
     monkeypatch.setattr(intelligence, "_store", lambda: IntelStoreStub())
 
@@ -359,7 +359,7 @@ async def test_news_tools(monkeypatch: pytest.MonkeyPatch) -> None:
 
     orig_news_store = news_tools._market_store
     orig_news_rt = news_tools._runtime_port
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda n, p: NewsStoreStub())
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda n, p: NewsStoreStub())
     assert orig_news_store() is not None
     assert orig_news_rt() is not None
     assert news_tools._get_session({}, {}) == (None, {})

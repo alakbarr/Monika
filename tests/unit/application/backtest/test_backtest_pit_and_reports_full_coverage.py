@@ -387,7 +387,7 @@ async def test_point_in_time_engine_core_replay_and_parity(pit_ports, monkeypatc
     def _boom_gate(**kw):
         raise RuntimeError("broken gate")
 
-    monkeypatch.setattr("monika.application.bootstrap.resolve_shared_risk_gate", _boom_gate)
+    monkeypatch.setattr("monika.core.container.resolve_shared_risk_gate", _boom_gate)
     with pytest.raises(RuntimeError, match="RiskGate initialization failed"):
         PointInTimeBacktestEngine(t0, t1, settings={"backtest": {"enforce_risk_gate": True}})
 
@@ -396,7 +396,7 @@ async def test_point_in_time_engine_core_replay_and_parity(pit_ports, monkeypatc
         raise RuntimeError("no adapter")
 
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_shared_execution_service",
+        "monika.core.container.resolve_shared_execution_service",
         lambda **kw: (_ for _ in ()).throw(RuntimeError("no exec")),
     )
     monkeypatch.setattr(pit_mod, "create_simulated_broker_adapter", _boom_adapter)
@@ -1289,9 +1289,9 @@ async def test_pit_quant_runner_full_branches(pit_ports, monkeypatch: pytest.Mon
         lambda *a, **kw: __import__("asyncio").sleep(0, result={"regime": "TREND"}),
     )
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_shared_position_sizer", lambda **kw: _FakeSizer(valid=True, lots=0.1)
+        "monika.core.container.resolve_shared_position_sizer", lambda **kw: _FakeSizer(valid=True, lots=0.1)
     )
-    monkeypatch.setattr("monika.application.bootstrap.resolve_shared_risk_gate", lambda **kw: _FakeGate(approved=True))
+    monkeypatch.setattr("monika.core.container.resolve_shared_risk_gate", lambda **kw: _FakeGate(approved=True))
 
     settings_quant = {
         "trading": {
@@ -1531,7 +1531,7 @@ async def test_pit_quant_runner_full_branches(pit_ports, monkeypatch: pytest.Mon
 
     # First: resolve_shared_risk_gate raises -> falls back to self.gate; classify_market_regime raises -> suppressed; invalid sizing & gate veto/boom
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_shared_risk_gate",
+        "monika.core.container.resolve_shared_risk_gate",
         lambda **kw: (_ for _ in ()).throw(RuntimeError("gate fail")),
     )
     monkeypatch.setattr(
@@ -1572,7 +1572,7 @@ async def test_pit_quant_runner_full_branches(pit_ports, monkeypatch: pytest.Mon
     await eng_q2._run_quant_profile_full_mode("quant_profile")
 
     # Second: enforce_risk_gate=False (eff_gate=None) + invalid sizing + equity/metals/total caps + _evaluator=None + _evaluator boom + EURUSD slot_mult=1.0
-    monkeypatch.setattr("monika.application.bootstrap.resolve_shared_risk_gate", lambda **kw: _FakeGate(explode=True))
+    monkeypatch.setattr("monika.core.container.resolve_shared_risk_gate", lambda **kw: _FakeGate(explode=True))
     eng_q3 = PointInTimeBacktestEngine(
         t_day_s,
         t_day_e,
@@ -1610,7 +1610,7 @@ async def test_pit_quant_runner_full_branches(pit_ports, monkeypatch: pytest.Mon
             sz_calls += 1
             return SimpleNamespace(is_valid=(sz_calls > 1), recommended_lots=0.1)
 
-    monkeypatch.setattr("monika.application.bootstrap.resolve_shared_position_sizer", lambda **kw: _ToggleSizer())
+    monkeypatch.setattr("monika.core.container.resolve_shared_position_sizer", lambda **kw: _ToggleSizer())
     eng_q3._evaluator = None
     await eng_q3._run_quant_profile_full_mode("quant_profile")
 
@@ -1620,9 +1620,9 @@ async def test_pit_quant_runner_full_branches(pit_ports, monkeypatch: pytest.Mon
         lambda *a, **kw: __import__("asyncio").sleep(0, result={"regime": ""}),
     )
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_shared_position_sizer", lambda **kw: _FakeSizer(valid=True, lots=0.1)
+        "monika.core.container.resolve_shared_position_sizer", lambda **kw: _FakeSizer(valid=True, lots=0.1)
     )
-    monkeypatch.setattr("monika.application.bootstrap.resolve_shared_risk_gate", lambda **kw: _FakeGate(explode=True))
+    monkeypatch.setattr("monika.core.container.resolve_shared_risk_gate", lambda **kw: _FakeGate(explode=True))
     eng_q4 = PointInTimeBacktestEngine(
         t_day_s,
         t_day_e,
@@ -1640,7 +1640,7 @@ async def test_pit_quant_runner_full_branches(pit_ports, monkeypatch: pytest.Mon
     )
     await eng_q4._run_quant_profile_full_mode("quant_profile")
 
-    monkeypatch.setattr("monika.application.bootstrap.resolve_shared_risk_gate", lambda **kw: _FakeGate(approved=True))
+    monkeypatch.setattr("monika.core.container.resolve_shared_risk_gate", lambda **kw: _FakeGate(approved=True))
     eng_q4._evaluator = OutcomeEvaluator()
     orig_eval_q = OutcomeEvaluator.evaluate_trade
     monkeypatch.setattr(

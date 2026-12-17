@@ -19,7 +19,7 @@ def _resolve_outbound_notifier() -> NotifierPort | None:
     if notifier is not None:
         return notifier
     try:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
         return resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort).create_notifier()

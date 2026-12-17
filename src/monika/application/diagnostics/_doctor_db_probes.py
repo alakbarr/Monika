@@ -14,7 +14,7 @@ import urllib.parse
 async def check_database_migrations(doctor: Any) -> None:
     """Verify database connectivity, active DBA transaction locks, and schema migrations."""
     try:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.diagnostics_runtime_port import DiagnosticsRuntimePort
 
         db_diag = await resolve_port("diagnostics_runtime_port", DiagnosticsRuntimePort).probe_database_and_migrations()
@@ -97,7 +97,7 @@ async def check_startup_checker_suite(doctor: Any, settings: dict) -> None:
 
 def check_wal_integrity_and_repair(doctor: Any) -> None:
     """Verify runtime WAL stores integrity via DiagnosticsRuntimePort."""
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
     from monika.domain.ports.diagnostics_runtime_port import DiagnosticsRuntimePort
 
     try:
@@ -145,7 +145,7 @@ def check_database_url_and_offline_integrity(doctor: Any, settings: Optional[dic
         else:
             file_path = Path(db_path)
 
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.diagnostics_runtime_port import DiagnosticsRuntimePort
 
         chk = resolve_port("diagnostics_runtime_port", DiagnosticsRuntimePort).probe_offline_sqlite_file(file_path)
@@ -189,7 +189,7 @@ def check_database_url_and_offline_integrity(doctor: Any, settings: Optional[dic
 async def check_price_data_integrity(doctor: Any) -> None:
     """Verify that price_ohlcv has 0 duplicate bars and canonical timestamps."""
     try:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.diagnostics_runtime_port import DiagnosticsRuntimePort
 
         integrity = await resolve_port("diagnostics_runtime_port", DiagnosticsRuntimePort).check_price_ohlcv_integrity()
@@ -235,7 +235,7 @@ async def check_price_data_integrity(doctor: Any) -> None:
 async def check_delivery_dead_letters(doctor: Any) -> None:
     """Non-blocking diagnostic check for notification delivery dead-letter queue."""
     try:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.diagnostics_runtime_port import DiagnosticsRuntimePort
 
         dead_count = await resolve_port(

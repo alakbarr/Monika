@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, List, Optional
 import numpy as np
 import pandas as pd
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.services.workspace_chart import (
     CHART_WORKSPACE_PRESETS,
     evaluate_workspace_indicators,

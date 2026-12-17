@@ -73,7 +73,7 @@ class PaperEquityProjector:
             return self._store
         container = get_container()
         if not container.has("paper_tracker_store"):
-            from monika.application.bootstrap import ensure_infra_ports_registered
+            from monika.core.container import ensure_infra_ports_registered
 
             ensure_infra_ports_registered()
         resolved = container.get("paper_tracker_store")
@@ -88,7 +88,7 @@ class PaperEquityProjector:
             return self._analytics_store
         container = get_container()
         if not container.has("analytics_query_store"):
-            from monika.application.bootstrap import ensure_infra_ports_registered
+            from monika.core.container import ensure_infra_ports_registered
 
             ensure_infra_ports_registered()
         resolved = container.get("analytics_query_store")
@@ -103,7 +103,7 @@ class PaperEquityProjector:
             return self._notification_port
         container = get_container()
         if not container.has("notification_port"):
-            from monika.application.bootstrap import ensure_infra_ports_registered
+            from monika.core.container import ensure_infra_ports_registered
 
             ensure_infra_ports_registered()
         resolved = container.get("notification_port")

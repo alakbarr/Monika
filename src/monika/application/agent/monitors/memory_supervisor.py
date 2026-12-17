@@ -94,7 +94,7 @@ class MemorySupervisor:
     async def _recycle_idle_browser(self) -> bool:
         """Best-effort prune of any idle Playwright browser via AgentRuntimeOpsPort."""
         try:
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
             from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
             return bool(
@@ -136,7 +136,7 @@ class MemorySupervisor:
         # 0c. SQLite connection page-cache release (Tier 2 & 3) via PersistencePort
         if tier >= 2:
             try:
-                from monika.application.bootstrap import resolve_port
+                from monika.core.container import resolve_port
                 from monika.domain.ports.persistence_port import PersistencePort
 
                 resolve_port("persistence_port", PersistencePort).maintenance.compact_memory_sync()

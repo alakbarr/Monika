@@ -16,7 +16,7 @@ _POSITIVE_EXIT_REASONS = frozenset({"tp_hit", "trailing_stop_win"})
 
 
 def _resolve_store(store: Optional[CalibrationValidationStorePort] = None) -> CalibrationValidationStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("calibration_validation_store", CalibrationValidationStorePort, store)
 

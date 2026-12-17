@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.execution.service.base import _ExecutionServiceBase
 from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
 from monika.domain.ports.notification_port import NotificationPort

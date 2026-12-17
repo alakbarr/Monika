@@ -19,13 +19,13 @@ logger = logging.getLogger("TradingAgent.Graph.Debate.Helpers")
 
 
 def _graph_store() -> GraphStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("graph_store", GraphStorePort)
 
 
 def _graph_runtime() -> GraphRuntimePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("graph_runtime_port", GraphRuntimePort)
 
@@ -270,7 +270,7 @@ async def compute_actual_risk_state(session, settings: dict, mt5_client=None) ->
 
     portfolio_heat_pct = 0.0
     try:
-        from monika.application.bootstrap import resolve_shared_position_sizer
+        from monika.core.container import resolve_shared_position_sizer
 
         sizer = resolve_shared_position_sizer(settings=settings, mt5_client=mt5_client)
         heat_usd = 0.0

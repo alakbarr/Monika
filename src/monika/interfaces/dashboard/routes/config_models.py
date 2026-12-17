@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import JSONResponse
 
-from monika.application.bootstrap import ensure_infra_ports_registered
+from monika.core.container import ensure_infra_ports_registered
 from monika.application.services._model_catalog_ops import (
     CatalogConflictError,
     CatalogNotFoundError,

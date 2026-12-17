@@ -239,7 +239,7 @@ async def test_task_registry_all_branches(tmp_path: Path, monkeypatch: pytest.Mo
     # _safe_notify_warning & _safe_notify_critical success and failure
     notifier_ok = SimpleNamespace(send_warning=AsyncMock(), send_critical=AsyncMock())
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda *_a: SimpleNamespace(create_notifier=lambda: notifier_ok),
     )
     await task_registry._safe_notify_warning("w")
@@ -249,7 +249,7 @@ async def test_task_registry_all_branches(tmp_path: Path, monkeypatch: pytest.Mo
         send_critical=AsyncMock(side_effect=RuntimeError("c")),
     )
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda *_a: SimpleNamespace(create_notifier=lambda: notifier_bad),
     )
     await task_registry._safe_notify_warning("w")

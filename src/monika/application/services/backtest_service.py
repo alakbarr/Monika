@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 import logging
 from typing import Any, Callable, Dict, Optional
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.domain.ports.service_market_store_port import ServiceBenchmarkStorePort
 
 logger = logging.getLogger("TradingAgent.Application.BacktestService")

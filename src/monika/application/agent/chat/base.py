@@ -24,13 +24,13 @@ logger = logging.getLogger("TradingAgent.ChatAgent")
 
 
 def _get_chat_store() -> AgentChatStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("agent_chat_store", AgentChatStorePort)
 
 
 def _get_chat_runtime() -> AgentChatRuntimePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("agent_chat_runtime_port", AgentChatRuntimePort)
 

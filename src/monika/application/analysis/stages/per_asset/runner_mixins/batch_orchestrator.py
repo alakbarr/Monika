@@ -46,7 +46,7 @@ class BatchOrchestratorComponent(_RunnerComponentBase):
 
         from monika.application.analysis.scanner.decision_opportunity_triage import triage_scanner_candidates
         from monika.application.analysis.scanner.multitf_opportunity_scanner import load_and_scan_from_store
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.application.services.agent_runtime_service import AgentRuntimeFacade
         from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
         from monika.domain.ports.tool_market_store_port import ToolMarketStorePort

@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Optional
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.kernel.output_spiller import truncate_and_spill_output
 from monika.application.analysis.tools.registry import register_tool
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.core.platform import safe_subprocess_run
 from monika.core.security.log_redactor import redact_sensitive_text
 from monika.domain.ports.broker_gateway_port import BrokerGatewayPort

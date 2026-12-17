@@ -17,7 +17,7 @@ logger = logging.getLogger("Monika.Application.Agent.CompactionStateRestoration"
 def save_spill_safety_net(session_id: str, tool_name: str, content: str) -> str:
     """Persist oversized unspilled tool output via SandboxAndStoragePort before pruning."""
     try:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.sandbox_storage_port import SandboxAndStoragePort
 
         rec = resolve_port("sandbox_storage_port", SandboxAndStoragePort).save_spill_text(
@@ -134,7 +134,7 @@ def build_post_compaction_restoration_message(
 
 def resolve_ssot_compaction_engine(settings: Any = None, domain_profile: Optional[str] = None) -> Any:
     """Resolve canonical ContextCompactionEngine through AgentRuntimeOpsPort."""
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
     from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
     cfg = settings if isinstance(settings, dict) else {}
@@ -279,7 +279,7 @@ async def proactively_compact_surface(
                     surface_op="append",
                 )
             try:
-                from monika.application.bootstrap import resolve_port
+                from monika.core.container import resolve_port
                 from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
                 caller_id = str(getattr(ctx.active_surface, "session_id", None) or "harness")

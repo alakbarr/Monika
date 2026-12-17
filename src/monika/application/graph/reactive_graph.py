@@ -33,7 +33,7 @@ logger = logging.getLogger("TradingAgent.Graph.ReactiveGraph")
 
 
 def _graph_store() -> GraphStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("graph_store", GraphStorePort)
 
@@ -411,7 +411,7 @@ async def reactive_execution_node(state: ReactiveState, config: Optional[Runnabl
         or configurable.get("execution_service")
     )
     if not exec_svc:
-        from monika.application.bootstrap import resolve_shared_execution_service
+        from monika.core.container import resolve_shared_execution_service
 
         exec_svc = resolve_shared_execution_service(settings=settings, mt5_client=mt5_client, dry_run=dry_run)
 

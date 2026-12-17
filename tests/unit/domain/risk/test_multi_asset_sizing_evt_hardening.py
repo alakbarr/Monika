@@ -950,7 +950,7 @@ async def test_ws3_risk_gate_node_macro_council_presizing_uses_ai_council_risk()
             rgn_mod, "apply_portfolio_synthesis_reduction", AsyncMock(return_value=(state["actionable_trades"], []))
         ),
         patch.object(rgn_mod, "get_session", _fake_sess),
-        patch("monika.application.bootstrap.resolve_port", return_value=fake_graph_store),
+        patch("monika.core.container.resolve_port", return_value=fake_graph_store),
         patch.object(
             rgn_mod,
             "resolve_and_repair_levels",
@@ -960,7 +960,7 @@ async def test_ws3_risk_gate_node_macro_council_presizing_uses_ai_council_risk()
             "monika.application.analysis.validators.precommit_gate.TradePreCommitGate.verify_precommit",
             AsyncMock(return_value=(True, [])),
         ),
-        patch("monika.application.bootstrap.resolve_shared_risk_gate", return_value=fake_gate),
+        patch("monika.core.container.resolve_shared_risk_gate", return_value=fake_gate),
     ):
         out = await rgn_mod.risk_gate_node(state, config={"configurable": {"scheduler": fake_sched}})
 

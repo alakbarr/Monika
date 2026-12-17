@@ -92,7 +92,7 @@ class PointInTimeBacktestEngine:
         self._unsettled_trades: List[tuple[BacktestTrade, Dict[str, Any]]] = []
         self._simulated_daily_pnl: Dict[Any, float] = {}
         self.equity_curve: List[Dict[str, Any]] = [{"timestamp": start_date, "equity": initial_equity}]
-        from monika.application.bootstrap import (
+        from monika.core.container import (
             resolve_shared_execution_service,
             resolve_shared_position_sizer,
             resolve_shared_risk_gate,

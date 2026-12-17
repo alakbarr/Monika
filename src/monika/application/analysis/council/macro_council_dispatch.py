@@ -9,7 +9,7 @@ import logging
 from typing import Any, Optional
 
 from monika.application.analysis.council.macro_council_runner import MacroCouncilRunner
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.core.risk.quant_scorecard import MACRO_COUNCIL_SLOT, is_macro_council_source
 from monika.domain.ports.analysis_repository import get_analysis_data_port
 from monika.domain.ports.macro_data_port import get_macro_data_port

@@ -10,7 +10,7 @@ from typing import Any, Dict, Optional
 
 from monika.application.analysis.tools.domain.sentiment_handlers import SentimentToolHandlers
 from monika.application.analysis.tools.registry import ToolDefinition, ToolRegistry
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 
 logger = logging.getLogger("TradingAgent.Tools.Sentiment")

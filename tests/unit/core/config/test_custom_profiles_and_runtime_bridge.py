@@ -554,7 +554,7 @@ def test_custom_adapter_helpers_and_registry_loader(tmp_path: Path, monkeypatch:
                 {"strategy_id": "cust_uncert_strat", "mode": "visual", "symbol": "XAUUSD", "timeframe": "H1"},
             ]
         )
-        with patch("monika.application.bootstrap.resolve_port", return_value=mock_store):
+        with patch("monika.core.container.resolve_port", return_value=mock_store):
             loaded = await load_custom_strategies_into_registry(
                 None,
                 {

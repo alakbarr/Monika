@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 
 import pytest
 
-import monika.application.bootstrap as bootstrap_mod
+import monika.core.container as bootstrap_mod
 import monika.application.graph.nodes.data_node as data_mod
 import monika.application.graph.nodes.debate_node as debate_facade_mod
 import monika.application.graph.nodes.execution_node as exec_mod

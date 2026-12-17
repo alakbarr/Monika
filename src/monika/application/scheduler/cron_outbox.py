@@ -173,7 +173,7 @@ class CronOutboxManager:
                 self._engine._channel_dispatcher(job, execution_output)
                 delivered = True
             elif job.target_delivery == "telegram":
-                from monika.application.bootstrap import resolve_port
+                from monika.core.container import resolve_port
                 from monika.domain.ports.notification_port import NotificationPort
 
                 notifier: Any = resolve_port("notification_port", NotificationPort).create_notifier()
@@ -248,7 +248,7 @@ class CronOutboxManager:
         payload: str,
         db_path: Optional[Path] = None,
     ) -> str:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.scheduler_research_store_port import SchedulerResearchStorePort
 
         delivery_id = f"cdel_{uuid.uuid4().hex[:12]}"
@@ -270,7 +270,7 @@ class CronOutboxManager:
         db_path: Optional[Path] = None,
     ) -> List[Dict[str, Any]]:
         from monika.application.agent.harness.harness_state import SteeringMessage
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.scheduler_research_store_port import SchedulerResearchStorePort
 
         now = datetime.datetime.now(datetime.UTC).isoformat()
@@ -402,7 +402,7 @@ class CronOutboxManager:
                     )
                     self._engine._channel_dispatcher(job, payload)
                 elif channel == "telegram":
-                    from monika.application.bootstrap import resolve_port
+                    from monika.core.container import resolve_port
                     from monika.domain.ports.notification_port import NotificationPort
 
                     notifier: Any = resolve_port("notification_port", NotificationPort).create_notifier()

@@ -12,7 +12,7 @@ from typing import Any, Dict
 
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
 
 logger = logging.getLogger("TradingAgent.ToolHandlers.PatternSimilarity")

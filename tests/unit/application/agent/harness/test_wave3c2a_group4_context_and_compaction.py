@@ -160,12 +160,12 @@ def test_dynamic_tool_loader_all_branches(monkeypatch: pytest.MonkeyPatch) -> No
     # cap_dynamic_tools_for_capacity & resolve_compact_tool_cap
     assert DTL.cap_dynamic_tools_for_capacity(None, None, [], current_active_count=0) == []
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda _n, _c: SimpleNamespace(resolve_compact_tool_budget_if_needed=lambda **_kw: None),
     )
     assert len(DTL.cap_dynamic_tools_for_capacity(None, {}, [{"name": "a"}], current_active_count=0)) == 1
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda _n, _c: SimpleNamespace(resolve_compact_tool_budget_if_needed=lambda **_kw: 3),
     )
     assert (
@@ -720,7 +720,7 @@ def test_context_budget_manager_all_branches(monkeypatch: pytest.MonkeyPatch) ->
         compile_system_prompt_for_capacity=lambda txt, **_kw: txt + " [compiled]",
         filter_tool_schemas_for_capacity=lambda ts, **_kw: ts[:1],
     )
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda _n, _c: fake_ops)
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda _n, _c: fake_ops)
 
     # none + no escalation -> None
     assert (
@@ -1405,7 +1405,7 @@ async def test_compaction_stack_all_branches(monkeypatch: pytest.MonkeyPatch) ->
 
     # SummaryCompactor summarize_middle resolve_port fallback chain (summarizer fails -> context_compaction succeeds -> port raises -> aux short)
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda _n, _c: SimpleNamespace(
             resolve_client_for_role=lambda role, _s: (
                 (_ for _ in ()).throw(RuntimeError("no summarizer"))
@@ -1420,7 +1420,7 @@ async def test_compaction_stack_all_branches(monkeypatch: pytest.MonkeyPatch) ->
     assert "<compacted-summary>" in await SC(settings={}).summarize_middle(big_mid, domain_profile="trading")
 
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda _n, _c: (_ for _ in ()).throw(RuntimeError("no port")),
     )
     assert "Key established facts" in await SC(settings={}).summarize_middle(big_mid, domain_profile="trading")

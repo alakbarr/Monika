@@ -51,6 +51,7 @@ def test_mt5_client_singleton_unification_across_adapters() -> None:
 
 def test_builder_syncs_mt5_client_and_singleton_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     import monika.application.bootstrap as boot_mod
+    import monika.core.container as container_mod
     from monika.application.orchestrator import TradingAgent
 
     base_settings: dict[str, Any] = {
@@ -70,7 +71,7 @@ def test_builder_syncs_mt5_client_and_singleton_keys(monkeypatch: pytest.MonkeyP
         resolve_broker=lambda _s: None,
         create_heartbeat_manager=lambda **_kw: SimpleNamespace(get_watchdog=lambda: MagicMock()),
     )
-    orig_resolve = boot_mod.resolve_port
+    orig_resolve = container_mod.resolve_port
 
     def _fake_resolve(name: str, cls: Any = None, override: Any = None) -> Any:
         if name == "broker_gateway_port":
@@ -79,7 +80,7 @@ def test_builder_syncs_mt5_client_and_singleton_keys(monkeypatch: pytest.MonkeyP
             return SimpleNamespace(create_notifier=lambda **_kw: MagicMock())
         return orig_resolve(name, cls, override)
 
-    monkeypatch.setattr(boot_mod, "resolve_port", _fake_resolve)
+    monkeypatch.setattr(container_mod, "resolve_port", _fake_resolve)
     monkeypatch.setattr(boot_mod, "resolve_shared_position_sizer", lambda **_kw: MagicMock())
     monkeypatch.setattr(boot_mod, "resolve_shared_risk_gate", lambda **_kw: MagicMock())
     monkeypatch.setattr(boot_mod, "resolve_shared_execution_service", lambda **_kw: MagicMock())

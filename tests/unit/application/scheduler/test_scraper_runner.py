@@ -1017,7 +1017,7 @@ class TestScraperRunner:
     async def test_rss_dedups_duplicate_urls_across_feeds_and_init_tolerates_missing_ops_port(
         self, mock_save_news, mock_get_session, settings, monkeypatch
     ):
-        from monika.application import bootstrap as bootstrap_mod
+        from monika.core import container as bootstrap_mod
 
         with monkeypatch.context() as mp:
             mp.setattr(bootstrap_mod, "resolve_port", MagicMock(side_effect=RuntimeError("no ops port")))
@@ -1077,7 +1077,7 @@ class TestScraperRunner:
 
     @pytest.mark.asyncio
     async def test_arecycle_idle_browser_and_run_all_stages(self, settings, monkeypatch):
-        from monika.application import bootstrap as bootstrap_mod
+        from monika.core import container as bootstrap_mod
 
         runner = ScraperRunner(settings)
 

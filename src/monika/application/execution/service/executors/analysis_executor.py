@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any, Optional
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.execution.service.executors.analysis_preflight import AnalysisPreflightComponent
 from monika.application.execution.service.executors.analysis_submission import AnalysisSubmissionComponent
 from monika.application.execution.service.base import _ExecutionServiceBase

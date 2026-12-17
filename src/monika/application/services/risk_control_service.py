@@ -16,7 +16,7 @@ from typing import Any, Callable, Dict, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.execution.service._emergency_kill_helpers import (
     is_db_lock_or_timeout,
     kill_switch_db_locked_scope,
@@ -213,7 +213,7 @@ class RiskControlService:
             )
             res = raw_res if isinstance(raw_res, dict) else {"success": raw_res is not False}
         else:
-            from monika.application.bootstrap import resolve_shared_risk_gate
+            from monika.core.container import resolve_shared_risk_gate
 
             gate = resolve_shared_risk_gate(settings or {})
             raw_res = await gate.resume_trading(

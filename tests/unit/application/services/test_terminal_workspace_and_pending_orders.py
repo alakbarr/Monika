@@ -1220,7 +1220,7 @@ async def test_fase4a_edge_branches_full_coverage(
 
     # Market BUY/SELL open TP + risk_gate=None fallback + risk_gate error
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_shared_risk_gate",
+        "monika.core.container.resolve_shared_risk_gate",
         lambda **_kw: None,
     )
     monkeypatch.setattr("monika.core.config.settings.load_settings", lambda: {})

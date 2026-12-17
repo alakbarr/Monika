@@ -680,7 +680,7 @@ async def test_callbacks_dispatch_execution_plugins_models() -> None:
     # Position, Approval, and Trade Action callbacks (callback_execution)
     for cb in ("close:0", "close:1:-1", "close:1:0.1", "close:1", "be:5", "be:6", "bulk_be"):
         await callback_dispatch.handle_callback_query(bot_nonadm, _make_upd(query=_q(cb)), MagicMock())
-        with patch("monika.application.bootstrap.resolve_shared_execution_service", return_value=exec_svc):
+        with patch("monika.core.container.resolve_shared_execution_service", return_value=exec_svc):
             await callback_dispatch.handle_callback_query(bot, _make_upd(query=_q(cb)), MagicMock())
     await callback_dispatch.handle_callback_query(bot_none_es, _make_upd(query=_q("close:1")), MagicMock())
 

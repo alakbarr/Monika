@@ -98,7 +98,7 @@ from monika.core.telemetry.activity_logger import ActivityLogger
 
 async def init_db() -> None:
     """Initialize database schema via PersistencePort."""
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
     from monika.domain.ports.persistence_port import PersistencePort
 
     await resolve_port("persistence_port", PersistencePort).maintenance.initialize()
@@ -106,7 +106,7 @@ async def init_db() -> None:
 
 async def close_db() -> None:
     """Close database engine pools via PersistencePort."""
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
     from monika.domain.ports.persistence_port import PersistencePort
 
     await resolve_port("persistence_port", PersistencePort).maintenance.close()

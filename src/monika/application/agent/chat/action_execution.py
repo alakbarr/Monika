@@ -26,7 +26,7 @@ class ActionExecutionComponent(_ChatAgentBase):
 
     async def _execute_action(self, action: PendingAction) -> str:
         """Meneruskan aksi yang dikonfirmasi ke ExecutionService."""
-        from monika.application.bootstrap import resolve_shared_execution_service
+        from monika.core.container import resolve_shared_execution_service
 
         svc = getattr(self, "execution_service", None) or resolve_shared_execution_service(settings=self.settings)
         params = action.params
@@ -321,7 +321,7 @@ class ActionExecutionComponent(_ChatAgentBase):
                 return f"[OK] Trigger #{cancelled_id} cancelled."
 
         elif action.action_type == "pause_trading":
-            from monika.application.bootstrap import resolve_shared_risk_gate
+            from monika.core.container import resolve_shared_risk_gate
 
             dur_raw = params.get("duration") or params.get("duration_hours") or params.get("duration_str")
             duration_hours = None
@@ -356,7 +356,7 @@ class ActionExecutionComponent(_ChatAgentBase):
             return "[PAUSED] Trading paused."
 
         elif action.action_type == "resume_trading":
-            from monika.application.bootstrap import resolve_shared_risk_gate
+            from monika.core.container import resolve_shared_risk_gate
 
             async with get_session() as session:
                 gate = resolve_shared_risk_gate(self.settings)
@@ -432,7 +432,7 @@ class ActionExecutionComponent(_ChatAgentBase):
                     value=str(value),
                 )
                 try:
-                    from monika.application.bootstrap import resolve_shared_risk_gate
+                    from monika.core.container import resolve_shared_risk_gate
 
                     gate = getattr(svc, "risk_gate", None) or resolve_shared_risk_gate(self.settings)
                     if hasattr(gate, "update_parameters"):

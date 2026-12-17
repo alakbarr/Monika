@@ -212,7 +212,7 @@ class _ValidatorStoreStub:
 
 @pytest.mark.asyncio
 async def test_validation_structural_and_coherence(monkeypatch: pytest.MonkeyPatch) -> None:
-    import monika.application.bootstrap as boot_mod
+    import monika.core.container as boot_mod
 
     store_ok = _ValidatorStoreStub("ok")
     orig_get_store = aval_mod._get_tool_submission_store
@@ -455,7 +455,7 @@ async def test_factor_bracket_persister_and_analysis_submission(monkeypatch: pyt
     assert res_bad["status"] in ("validation_failed", "saved")
 
     # Expanded branch sweep for chunk8 mixins (analysis_submission, analysis_validation, validation_structural, validation_coherence, persister, factor/bracket)
-    import monika.application.bootstrap as boot_mod
+    import monika.core.container as boot_mod
     import monika.application.analysis.stages.per_asset.evaluation_context as ec_mod
     import monika.application.analysis.calculators.invariant_calculator as ic_mod
     import monika.domain.risk.position_sizing as ps_mod
@@ -791,7 +791,7 @@ async def test_factor_bracket_persister_and_analysis_submission(monkeypatch: pyt
 
     # Full closure for analysis_submission, analysis_validation, validation_coherence, validation_structural
     # 1. analysis_submission: _get_tool_submission_store + resolution early_return vs coerced WAIT
-    import monika.application.bootstrap as boot_mod2
+    import monika.core.container as boot_mod2
 
     monkeypatch.setattr(boot_mod2, "resolve_port", lambda *a, **kw: store_ok)
     assert orig_asub_get_store() is store_ok

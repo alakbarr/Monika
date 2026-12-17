@@ -506,7 +506,7 @@ async def tighten_sl_on_breaking_news(watcher: Any, affected_symbols: list[str])
 async def evaluate_realtime_news_shock(watcher: Any, news_item: Any, open_positions: Optional[list] = None) -> dict:
     """Instant sub-100ms news impact & position threat assessment via Decision Model."""
     try:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.core.primitives.decision_primitives import build_realtime_news_questions
 
         client: Any = resolve_port("model_provider_port", ModelProviderGatewayPort).resolve_client_for_role(

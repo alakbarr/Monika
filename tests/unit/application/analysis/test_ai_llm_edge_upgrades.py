@@ -98,12 +98,12 @@ async def test_sentiment_handlers_checks_binance_cache_and_crypto_live_fallback(
     def _resolve_live(name: str, _iface: Any) -> Any:
         return _EmptyMarketStore() if name == "tool_market_store" else fake_runtime
 
-    with patch("monika.application.bootstrap.resolve_port", side_effect=_resolve_cached):
+    with patch("monika.core.container.resolve_port", side_effect=_resolve_cached):
         res_btc = await handlers.get_retail_sentiment(symbol="BTCUSD", session=object())
         assert res_btc["long_pct"] == 52.0
         assert "binance_sentiment_latest" in seen_keys
 
-    with patch("monika.application.bootstrap.resolve_port", side_effect=_resolve_live):
+    with patch("monika.core.container.resolve_port", side_effect=_resolve_live):
         res_sol = await handlers.get_retail_sentiment(symbol="SOLUSD", session=object())
         assert res_sol["source"] == "binance_live"
         fake_runtime.create_data_fetcher.assert_called_once()

@@ -11,7 +11,7 @@ from pathlib import Path
 import time
 from typing import Any, Dict, Optional, Protocol, runtime_checkable
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.core.paths import get_data_dir
 from monika.core.primitives import clock
 from monika.core.risk.quant_scorecard import (

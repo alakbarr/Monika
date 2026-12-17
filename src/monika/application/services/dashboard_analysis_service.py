@@ -11,7 +11,7 @@ import json
 import logging
 from typing import Any, Callable, Dict, List, Optional
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.core.serialization import normalize_brief_structured_dict, safe_json_loads
 from monika.domain.ports.service_dashboard_store_port import ServiceDashboardIntelStorePort
 

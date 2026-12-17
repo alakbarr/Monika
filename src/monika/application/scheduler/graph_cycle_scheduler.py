@@ -8,7 +8,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any, AsyncContextManager, Optional
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.graph.state import merge_dicts
 from monika.application.graph.workflow import build_trading_graph
 from monika.application.scheduler import _graph_cycle_helpers, _graph_cycle_maintenance

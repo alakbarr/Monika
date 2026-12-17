@@ -107,7 +107,7 @@ class ToolResultStorage(metaclass=ContainerSingletonMeta):
             file_pos = ""
             if self._use_canonical_port:
                 try:
-                    from monika.application.bootstrap import resolve_port
+                    from monika.core.container import resolve_port
                     from monika.domain.ports.sandbox_storage_port import SandboxAndStoragePort
 
                     rec = resolve_port("sandbox_storage_port", SandboxAndStoragePort).save_spill_text(

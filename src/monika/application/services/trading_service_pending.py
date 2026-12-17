@@ -8,7 +8,7 @@ import inspect
 import logging
 from typing import Any, Mapping, Optional
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.services.trading_service_preview import (
     TradeExecutionResult,
     validate_pending_geometry,
@@ -73,7 +73,7 @@ async def _evaluate_pending_risk_gate(
     exclude_order_id: Optional[str] = None,
 ) -> tuple[bool, str]:
     if risk_gate is None:
-        from monika.application.bootstrap import resolve_shared_risk_gate
+        from monika.core.container import resolve_shared_risk_gate
         from monika.core.config.settings import load_settings
 
         rg = resolve_shared_risk_gate(settings=load_settings(), mt5_client=broker_adapter)

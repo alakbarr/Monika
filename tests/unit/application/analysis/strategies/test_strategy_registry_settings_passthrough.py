@@ -169,7 +169,7 @@ async def test_edge_strategy_runner_honors_signal_cooldown_attribute(monkeypatch
             get_recent_strategy_analysis_time=AsyncMock(return_value=None),
         )
         c.register_instance("scheduler_risk_store", fake_risk_store)
-        monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda *_a, **_k: fake_risk_store)
+        monkeypatch.setattr("monika.core.container.resolve_port", lambda *_a, **_k: fake_risk_store)
 
         freshness_mock = AsyncMock(return_value={"errors": []})
         monkeypatch.setattr(esr_mod, "validate_data_freshness", freshness_mock)

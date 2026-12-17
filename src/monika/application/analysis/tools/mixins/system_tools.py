@@ -26,13 +26,13 @@ from monika.domain.ports.tool_submission_store_port import ToolSubmissionStorePo
 
 
 def _get_tool_submission_store() -> ToolSubmissionStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("tool_submission_store", ToolSubmissionStorePort)
 
 
 def _resolve_task_client(task_role: str, settings: dict) -> Any:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     try:
         return resolve_port("model_provider_port", ModelProviderGatewayPort).resolve_client_for_role(

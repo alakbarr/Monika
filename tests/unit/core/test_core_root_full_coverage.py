@@ -173,6 +173,61 @@ def test_container_get_instance_double_check(monkeypatch: pytest.MonkeyPatch) ->
         _restore_container_state(snap)
 
 
+def test_container_port_initializer_and_runtime_hooks() -> None:
+    snap = _snapshot_container_state()
+    prev_init = ServiceContainer._port_initializer
+    prev_hooks = dict(ServiceContainer._runtime_hooks)
+    try:
+        ServiceContainer.reset()
+        ServiceContainer._runtime_hooks.clear()
+
+        # register_runtime_hook / get_runtime_hook / invoke_runtime_hook fail-closed & success
+        assert container_mod.get_runtime_hook("missing") is None
+        with pytest.raises(RuntimeError, match="is not registered"):
+            container_mod.invoke_runtime_hook("missing")
+
+        seen: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
+        for hook_name in (
+            "ensure_infra_ports",
+            "ensure_risk_ports",
+            "resolve_position_sizer",
+            "resolve_risk_gate",
+            "resolve_execution_service",
+            "bootstrap_application",
+        ):
+            container_mod.register_runtime_hook(
+                hook_name,
+                lambda *a, _n=hook_name, **kw: seen.append((_n, a, kw)) or _n,
+            )
+
+        assert container_mod.get_runtime_hook("ensure_infra_ports") is not None
+        container_mod.ensure_infra_ports_registered({"x": 1})
+        container_mod.ensure_risk_ports_registered({"y": 2})
+        assert container_mod.resolve_shared_position_sizer({"a": 1}) == "resolve_position_sizer"
+        assert container_mod.resolve_shared_risk_gate({"b": 2}) == "resolve_risk_gate"
+        assert container_mod.resolve_shared_execution_service({"c": 3}) == "resolve_execution_service"
+        assert container_mod.bootstrap_application({"d": 4}, {"e": 5}) == "bootstrap_application"
+        assert len(seen) == 6
+
+        container_mod.register_runtime_hook("ensure_infra_ports", None)
+        assert container_mod.get_runtime_hook("ensure_infra_ports") is None
+
+        # resolve_port explicit, lazy initializer, uninitialized fallback, and type failure
+        assert container_mod.resolve_port("anything", str, explicit="ok") == "ok"
+        container_mod.register_port_initializer(None)
+        with pytest.raises(RuntimeError, match="is not an instance of str"):
+            container_mod.resolve_port("unregistered_port", str)
+
+        container_mod.register_port_initializer(lambda ctr: ctr.register("lazy_port", "ready"))
+        assert container_mod.resolve_port("lazy_port", str) == "ready"
+        assert container_mod.resolve_port("lazy_port", str) == "ready"
+    finally:
+        container_mod.register_port_initializer(prev_init)
+        ServiceContainer._runtime_hooks.clear()
+        ServiceContainer._runtime_hooks.update(prev_hooks)
+        _restore_container_state(snap)
+
+
 def test_paths_resolution_and_atomic_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for env_key in (
         "MONIKA_DATA_DIR",

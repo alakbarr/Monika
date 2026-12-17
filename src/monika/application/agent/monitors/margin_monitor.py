@@ -9,7 +9,7 @@ import asyncio
 import logging
 from typing import Any, Optional
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.domain.ports.notification_port import NotificationPort
 from monika.domain.ports.notifier import NotifierPort
 

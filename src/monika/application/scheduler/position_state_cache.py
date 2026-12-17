@@ -173,7 +173,7 @@ class ActivePositionStateCache:
             if self.is_fresh() and self.is_kill_fresh():
                 return
 
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
             from monika.core.paths import get_data_dir
             from monika.domain.ports.scheduler_risk_store_port import SchedulerRiskStorePort
 

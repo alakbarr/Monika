@@ -19,7 +19,7 @@ logger = logging.getLogger("TradingAgent.DigestSliceScheduler")
 
 
 def _research_store() -> SchedulerResearchStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("scheduler_research_store", SchedulerResearchStorePort)
 

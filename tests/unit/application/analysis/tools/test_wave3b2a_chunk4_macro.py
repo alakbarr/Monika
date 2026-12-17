@@ -182,7 +182,7 @@ async def test_macro_base_calendar_and_regime(monkeypatch: pytest.MonkeyPatch) -
 
     orig_cal_store = macro_cal._market_store
     orig_cal_rt = macro_cal._runtime_port
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda n, p: CalStoreStub())
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda n, p: CalStoreStub())
     assert orig_cal_store() is not None
     assert orig_cal_rt() is not None
     monkeypatch.setattr(macro_cal, "_market_store", lambda: CalStoreStub())
@@ -273,7 +273,7 @@ async def test_macro_base_calendar_and_regime(monkeypatch: pytest.MonkeyPatch) -
 
     # 3. macro/regime.py
     orig_reg_store = macro_reg._market_store
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda n, p: CalStoreStub())
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda n, p: CalStoreStub())
     assert orig_reg_store() is not None
     monkeypatch.setattr(macro_reg, "_market_store", lambda: CalStoreStub())
 
@@ -491,7 +491,7 @@ async def test_macro_fixed_income_and_central_banks(monkeypatch: pytest.MonkeyPa
     orig_fi_store = macro_fi._market_store
     orig_cb_store = macro_cb._market_store
     orig_cb_rt = macro_cb._runtime_port
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda n, p: FiCbStoreStub())
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda n, p: FiCbStoreStub())
     assert orig_fi_store() is not None
     assert orig_cb_store() is not None
     assert orig_cb_rt() is not None
@@ -763,7 +763,7 @@ async def test_macro_sentiment_commodities(monkeypatch: pytest.MonkeyPatch) -> N
 
     orig_sc_store = macro_sc._market_store
     orig_sc_rt = macro_sc._runtime_port
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda n, p: ScStoreStub())
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda n, p: ScStoreStub())
     assert orig_sc_store() is not None
     assert orig_sc_rt() is not None
 

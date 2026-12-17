@@ -43,7 +43,7 @@ def _dispatch_domain_registration(self, plugin: TradingPlugin) -> None:
     # 2. LLM Provider Plugins
     if cat == PluginCategory.LLM_PROVIDER or hasattr(plugin, "create_client"):
         try:
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
             from monika.domain.ports.diagnostics_runtime_port import DiagnosticsRuntimePort
 
             resolve_port("diagnostics_runtime_port", DiagnosticsRuntimePort).register_llm_provider_plugin(

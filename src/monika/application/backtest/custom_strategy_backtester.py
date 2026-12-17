@@ -29,7 +29,7 @@ from monika.application.backtest.visual_strategy_compiler import (
     evaluate_visual_signals,
     validate_visual_rules,
 )
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.scheduler._sandbox_security import check_sandbox_ast_escapes
 from monika.application.scheduler.user_strategy_sandbox import run_custom_python_strategy_sandbox
 from monika.core.config.settings import load_all_config

@@ -498,7 +498,7 @@ async def test_mt5_symbols_rpc_and_scheduler_orchestrator_toolkit_wiring(monkeyp
             return mock_runtime
         return mock_store
 
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", _fake_port)
+    monkeypatch.setattr("monika.core.container.resolve_port", _fake_port)
     monkeypatch.setattr("monika.application.analysis.tools.handlers.mt5_trader_toolkit.resolve_port", _fake_port)
     promoted = await orch._resolve_scanner_targets(object(), macro_regime="RISK_ON")
     assert promoted == ["EURUSD", "XAUUSD"]

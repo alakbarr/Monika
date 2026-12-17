@@ -171,7 +171,7 @@ async def test_startup_checks_and_probes_full_paths(tmp_path: Path, monkeypatch:
         probe_dxy_data_table=AsyncMock(side_effect=RuntimeError("no dxy")),
     )
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, _cls: runtime_store_mock if name == "agent_runtime_store" else runtime_ops_mock,
     )
 
@@ -240,7 +240,7 @@ async def test_startup_checks_and_probes_full_paths(tmp_path: Path, monkeypatch:
         inspect_database_schema=AsyncMock(return_value=SimpleNamespace(connected=False, error="conn refused"))
     )
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, _cls: runtime_store_fail if name == "agent_runtime_store" else runtime_ops_mock,
     )
     assert (
@@ -250,7 +250,7 @@ async def test_startup_checks_and_probes_full_paths(tmp_path: Path, monkeypatch:
 
     # Restore store/ops
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, _cls: runtime_store_mock if name == "agent_runtime_store" else runtime_ops_mock,
     )
 
@@ -315,7 +315,7 @@ async def test_startup_checks_and_probes_full_paths(tmp_path: Path, monkeypatch:
         check_and_update_budget_status=AsyncMock(side_effect=RuntimeError("budget err")),
     )
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, _cls: runtime_store_pg if name == "agent_runtime_store" else runtime_ops_mock,
     )
     monkeypatch.setattr(
@@ -343,7 +343,7 @@ async def test_startup_checks_and_probes_full_paths(tmp_path: Path, monkeypatch:
     # _startup_runtime_probes additional branches:
     # check_api_keys: factory error, bridge unhealthy, ping TimeoutError, Groq request error, ollama model missing
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, _cls: runtime_store_mock if name == "agent_runtime_store" else runtime_ops_mock,
     )
     runtime_ops_mock.check_antigravity_bridge_health = lambda: {"healthy": False, "message": "down"}
@@ -427,7 +427,7 @@ async def test_startup_checks_and_probes_full_paths(tmp_path: Path, monkeypatch:
 
     runtime_store_bad_th = SimpleNamespace(open_direct_tx=lambda: (_ for _ in ()).throw(RuntimeError("tx err")))
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, _cls: runtime_store_bad_th if name == "agent_runtime_store" else runtime_ops_mock,
     )
     assert (
@@ -436,7 +436,7 @@ async def test_startup_checks_and_probes_full_paths(tmp_path: Path, monkeypatch:
 
     # check_model_roles: notes path out of bounds, anthropic init success & failure
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, _cls: runtime_store_mock if name == "agent_runtime_store" else runtime_ops_mock,
     )
     monkeypatch.setattr(
@@ -573,7 +573,7 @@ async def test_startup_checks_and_probes_remaining_branches(tmp_path: Path, monk
         probe_dxy_data_table=AsyncMock(),
     )
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, _cls: store_clean if name == "agent_runtime_store" else ops_clean,
     )
     c_roles = startup_checks.StartupChecker({"llm": {"task_roles": {"r1": {"primary": "m"}}}})
@@ -800,7 +800,7 @@ async def test_startup_api_probes_opencode_keyless_free_and_unused_cli_providers
         get_groq_model_aliases=lambda: {},
     )
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda *_a, **_kw: runtime_ops_mock,
     )
 

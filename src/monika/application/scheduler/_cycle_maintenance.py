@@ -48,7 +48,7 @@ async def handle_weekend_positions(scheduler: Any) -> dict:
             )
         if strategy == "close_positions":
             msg_lines.append("\n<b>AUTO-CLOSING non-exempt positions before weekend.</b>")
-            from monika.application.bootstrap import resolve_shared_execution_service
+            from monika.core.container import resolve_shared_execution_service
 
             exec_svc = (
                 getattr(scheduler, "_execution_service", None)
@@ -70,7 +70,7 @@ async def handle_weekend_positions(scheduler: Any) -> dict:
         elif strategy == "close_if_profitable":
             msg_lines.append("\n<b>Applying close_if_profitable strategy.</b>")
             threshold = weekend_cfg.get("profit_threshold_pct", 0.5)
-            from monika.application.bootstrap import resolve_shared_execution_service
+            from monika.core.container import resolve_shared_execution_service
 
             exec_svc = (
                 getattr(scheduler, "_execution_service", None)

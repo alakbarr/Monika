@@ -13,7 +13,7 @@ async def _check_trading_riskgate_e2e() -> AuditResult:
 
     import monika.core.primitives.clock as clock
     from monika.application.agent.harness.verification_evidence_ledger import VerificationEvidenceLedger
-    from monika.application.bootstrap import resolve_shared_risk_gate
+    from monika.core.container import resolve_shared_risk_gate
     from monika.core.container import get_container
     from monika.domain.ports import (
         register_data_freshness_validator,
@@ -191,7 +191,7 @@ async def _check_trading_riskgate_e2e() -> AuditResult:
             },
         )
     finally:
-        from monika.application.bootstrap import ensure_risk_ports_registered
+        from monika.core.container import ensure_risk_ports_registered
 
         ensure_risk_ports_registered()
         if orig_freshness is not None:

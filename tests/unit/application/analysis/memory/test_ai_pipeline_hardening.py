@@ -82,7 +82,7 @@ async def test_debate_judge_enforces_configured_min_confluence_10_on_override() 
         )
         with (
             patch(
-                "monika.application.bootstrap.resolve_port",
+                "monika.core.container.resolve_port",
                 return_value=fake_store,
             ),
             patch(
@@ -168,7 +168,7 @@ async def test_quant_arbitration_lowercases_decision_sets_price_and_attaches_sco
     ]
 
     with (
-        patch("monika.application.bootstrap.resolve_port", return_value=fake_store),
+        patch("monika.core.container.resolve_port", return_value=fake_store),
         patch("monika.application.graph.nodes.risk.quant_arbitration.get_session", _fake_session),
         patch("monika.application.analysis.arbitration.signal_arbitrator.SignalArbitrator", return_value=mock_arb),
         patch(

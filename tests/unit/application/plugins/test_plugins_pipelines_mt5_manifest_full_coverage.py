@@ -14,7 +14,7 @@ import pytest
 
 from monika.core.exceptions import BrokerQueryError
 
-from monika.application import bootstrap as bootstrap_mod
+from monika.core import container as bootstrap_mod
 from monika.application.plugins.analysis_pipelines.macro_to_asset.macro_to_asset_pipeline import (
     MacroToAssetPipeline,
 )

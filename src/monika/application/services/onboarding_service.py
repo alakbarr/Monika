@@ -12,7 +12,10 @@ import os
 from pathlib import Path
 from typing import Any, AsyncGenerator, Dict, Optional
 
-from monika.application.bootstrap import ensure_infra_ports_registered, resolve_port
+from monika.core.container import (
+    ensure_infra_ports_registered,
+    resolve_port,
+)
 from monika.domain.ports.service_operator_store_port import (
     ProgrammaticMigrationPort,
     ServiceOperatorStorePort,

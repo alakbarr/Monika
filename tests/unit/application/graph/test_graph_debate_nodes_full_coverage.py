@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 
 import pytest
 
-import monika.application.bootstrap as bootstrap_mod
+import monika.core.container as bootstrap_mod
 import monika.application.graph.nodes.debate as deb_pkg
 import monika.application.graph.nodes.debate_node as debate_facade_mod
 import monika.application.graph.nodes.debate.helpers as hlp_mod

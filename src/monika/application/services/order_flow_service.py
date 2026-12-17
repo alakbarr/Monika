@@ -18,7 +18,7 @@ from typing import Any, Optional
 
 import pandas as pd
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.domain.indicators.order_flow import OrderFlowEngine, OrderFlowSnapshot
 from monika.domain.ports.service_market_store_port import ServiceMarketStorePort
 

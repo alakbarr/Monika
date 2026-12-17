@@ -19,7 +19,7 @@ from typing import Any
 import yaml
 
 from monika.application.agent.harness.tool_scheduler import PlannedToolCall, ToolCallOutcome
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.plugins.engine.hooks import PluginHook, get_plugin_manager
 from monika.core.security.env_sanitizer import get_sanitized_environment
 from monika.domain.ports.tool_runtime_port import ToolRuntimePort

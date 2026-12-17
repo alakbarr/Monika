@@ -1022,7 +1022,7 @@ async def test_quant_arbitration_persists_suppressed_and_held_quant_evaluations(
 
     fake_store.open_tx = _fake_tx
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda *_a, **_kw: fake_store,
     )
     monkeypatch.setattr(trc_mod, "classify_market_regime", AsyncMock(return_value="chop_string"))

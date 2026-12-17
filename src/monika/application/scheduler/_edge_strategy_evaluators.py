@@ -305,7 +305,7 @@ async def materialize_and_route(
         gw = getattr(runner, "model_gateway", None)
         if gw is None:
             try:
-                from monika.application.bootstrap import resolve_port
+                from monika.core.container import resolve_port
                 from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
 
                 gw = resolve_port("model_provider_port", ModelProviderGatewayPort)

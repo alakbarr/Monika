@@ -11,7 +11,7 @@ from typing import Any, Mapping, Optional
 from urllib.parse import quote
 
 import monika
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.core.config.settings import get_installation_tier, load_settings
 from monika.core.security.device_tokens import (
     generate_device_token,

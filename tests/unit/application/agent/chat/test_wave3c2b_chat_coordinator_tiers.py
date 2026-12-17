@@ -69,7 +69,7 @@ def _patch_ports(monkeypatch: pytest.MonkeyPatch, fake_runtime=None, fake_store=
     rt = fake_runtime or rt
     st = fake_store or st
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, _cls: st if name == "agent_chat_store" else rt,
     )
     return rt, st, cl

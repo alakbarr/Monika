@@ -249,3 +249,15 @@ forbidden_modules =
     monika.interfaces.dashboard
     monika.interfaces.telegram
     monika.interfaces.gateway
+
+[importlinter:contract:21]
+name = Bootstrap Composition Root Isolation
+type = forbidden
+source_modules =
+    monika.application
+forbidden_modules =
+    monika.application.bootstrap
+ignore_imports =
+    monika.application.main -> monika.application.bootstrap
+    monika.application.orchestrator.entrypoints -> monika.application.bootstrap
+    monika.application.orchestrator.builder -> monika.application.bootstrap

@@ -6,7 +6,7 @@ import logging
 from datetime import datetime
 from typing import Any, Optional
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.domain.ports.protocol_store_port import ProtocolStorePort
 
 logger = logging.getLogger("TradingAgent.ContextSnapshot")

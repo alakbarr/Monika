@@ -262,7 +262,7 @@ async def load_custom_strategies_into_registry(
 ) -> list[str]:
     """Load custom strategies referenced by active profile/settings into StrategyRegistry."""
     from monika.application.analysis.strategies.registry import StrategyRegistry
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
     from monika.core.config.custom_strategy_profiles import load_custom_profiles
     from monika.core.config.settings import load_all_config
     from monika.domain.ports.service_market_store_port import ServiceBenchmarkStorePort

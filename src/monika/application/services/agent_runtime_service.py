@@ -49,7 +49,7 @@ class AgentRuntimeFacade:
 
     @staticmethod
     def resolve_llm_client(task_role: str, settings: Optional[Dict[str, Any]] = None) -> Any:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
 
         resolved_settings = settings if isinstance(settings, dict) else load_settings()
@@ -197,7 +197,7 @@ class AgentRuntimeFacade:
         """Execute a gateway OpenAI chat-completions turn cleanly inside application layer."""
         from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
         from monika.application.analysis.tools.tool_executor import ToolExecutor
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
 
         order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)

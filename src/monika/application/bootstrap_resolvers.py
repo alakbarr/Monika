@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from typing import Any, Callable, Optional
 
-_UNSET = object()
+from monika.core.container import UNSET as _UNSET
+
 _INTERFACE_OVERRIDES_BUILDER: Optional[Callable[..., dict[str, Any]]] = None
 
 
@@ -103,11 +104,17 @@ def resolve_shared_risk_gate(
     ensure_risk_ports_fn: Optional[Callable[..., Any]] = None,
 ) -> Any:
     """Resolve the singleton RiskGate from ServiceContainer, wiring shared ports lazily if needed."""
-    from monika.application import bootstrap as bootstrap_mod
-    from monika.core.container import ServiceContainer, get_container
+    from monika.core.container import (
+        ServiceContainer,
+        ensure_risk_ports_registered,
+        get_container,
+        get_runtime_hook,
+    )
 
-    build_rg = build_risk_gate_fn or bootstrap_mod._build_risk_gate
-    ensure_risk = ensure_risk_ports_fn or bootstrap_mod.ensure_risk_ports_registered
+    build_rg = build_risk_gate_fn or get_runtime_hook("build_risk_gate")
+    if not callable(build_rg):
+        raise RuntimeError("Runtime composition hook 'build_risk_gate' is not registered")
+    ensure_risk = ensure_risk_ports_fn or ensure_risk_ports_registered
 
     container = get_container()
     existing = container.get("risk_gate")

@@ -88,7 +88,7 @@ async def validate_custom_strategy(req: StrategyValidateRequest, request: Reques
         python_code=req.python_code,
     )
     if req.strategy_id:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.service_market_store_port import ServiceBenchmarkStorePort
 
         store = resolve_port("service_benchmark_store", ServiceBenchmarkStorePort)

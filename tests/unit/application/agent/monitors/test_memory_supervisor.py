@@ -46,10 +46,10 @@ async def test_memory_supervisor_low_host_ram_triggers_browser_recycle_and_compa
 
     # _recycle_idle_browser success and error fallback
     fake_ops = SimpleNamespace(arecycle_idle_browser_runtime=AsyncMock(return_value=True))
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda *_a, **_kw: fake_ops)
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda *_a, **_kw: fake_ops)
     assert await sup._recycle_idle_browser() is True
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port", lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("no port"))
+        "monika.core.container.resolve_port", lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("no port"))
     )
     assert await sup._recycle_idle_browser() is False
 

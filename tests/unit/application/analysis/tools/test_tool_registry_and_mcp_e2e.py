@@ -439,7 +439,7 @@ async def test_registry_sync_warning_and_startup_probe_unbound_bridge(
         verify_order_block_model_available=lambda: (True, ""),
         probe_dxy_data_table=AsyncMock(),
     )
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda *_a, **_kw: fake_store)
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda *_a, **_kw: fake_store)
     monkeypatch.setattr(
         "monika.application.analysis.tools.tools_definitions.ALL_TOOLS",
         [{"name": "dtr_broken_bridge_t"}],

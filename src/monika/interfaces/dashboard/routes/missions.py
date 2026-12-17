@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse
 
 from monika.application.agent.missions.mission_service import get_autonomous_mission_service
 from monika.application.analysis.strategies.decay_monitor import StrategyDecayMonitor
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.services.config_management_service import ConfigManagementService
 from monika.core.config.custom_strategy_profiles import (
     load_custom_profiles,

@@ -11,7 +11,7 @@ logger = logging.getLogger("TradingAgent.Graph.PlanRefinementNode")
 
 
 def _graph_store() -> GraphStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("graph_store", GraphStorePort)
 
@@ -196,7 +196,7 @@ async def plan_refinement_node(state: TradingState, config: Optional[RunnableCon
             if adjusted:
                 # Recalculate position sizing fail-closed
                 try:
-                    from monika.application.bootstrap import resolve_shared_position_sizer
+                    from monika.core.container import resolve_shared_position_sizer
 
                     sizer = (
                         configurable.get("position_sizer") if isinstance(configurable, dict) else None

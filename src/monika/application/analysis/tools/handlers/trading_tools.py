@@ -103,7 +103,7 @@ async def handle_get_slippage_summary(args: dict, **ctx) -> dict:
 
     import monika.core.primitives.clock as clock
     from monika.application.backtest.outcome_evaluator import ASSET_FRICTION_PROFILE
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
     from monika.domain.ports.tool_trade_intel_store_port import ToolTradeIntelStorePort
 
     symbol = str(args.get("symbol") or "EURUSD").upper()

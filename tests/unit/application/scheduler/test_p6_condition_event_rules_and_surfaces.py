@@ -307,7 +307,7 @@ async def test_create_indicator_alert_and_schedule_event_rule_handlers(monkeypat
         "status"
     ] == "rejected"
 
-    import monika.application.bootstrap as boot_mod
+    import monika.core.container as boot_mod
 
     monkeypatch.setattr(boot_mod, "resolve_port", lambda name, *a, **k: (_ for _ in ()).throw(RuntimeError("no port")))
     assert (await cth.ScheduleEventRuleHandler().execute({"event_keyword": "NFP"}, None))["status"] == "rejected"
@@ -459,7 +459,7 @@ async def test_condition_event_rules_evaluator_and_actions(monkeypatch: pytest.M
     sent_msgs: list[str] = []
     fake_notifier = SimpleNamespace(send_message=AsyncMock(side_effect=lambda m: sent_msgs.append(m)))
     fake_notif_port = SimpleNamespace(create_notifier=lambda: fake_notifier)
-    import monika.application.bootstrap as boot_mod
+    import monika.core.container as boot_mod
 
     monkeypatch.setattr(
         boot_mod,

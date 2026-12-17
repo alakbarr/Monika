@@ -233,7 +233,7 @@ async def test_trigger_actions_pre_news_shield_indonesian_alert() -> None:
 
     checker = SimpleNamespace(_execution_service=None, _per_asset=None)
     with (
-        patch("monika.application.bootstrap.resolve_port", return_value=notif_port),
+        patch("monika.core.container.resolve_port", return_value=notif_port),
         patch("monika.application.scheduler.trigger_checker.clock") as mock_clock,
     ):
         mock_clock.now.return_value = now
@@ -266,7 +266,7 @@ async def test_user_alert_helpers_full_branch_coverage() -> None:
     now = datetime(2026, 5, 1, 12, 0, tzinfo=timezone.utc)
 
     with (
-        patch("monika.application.bootstrap.resolve_port", return_value=fake_store),
+        patch("monika.core.container.resolve_port", return_value=fake_store),
         patch.object(uah, "get_default_risk_data_provider", return_value=fake_provider),
         patch.object(uah.clock, "now", return_value=now),
     ):

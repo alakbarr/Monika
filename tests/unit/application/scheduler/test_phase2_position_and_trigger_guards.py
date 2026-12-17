@@ -251,7 +251,7 @@ async def test_exit_reviewer_guardian_and_trigger_prescreen_toggles_and_noul_boo
         per_asset_stage=pa_stage,
     )
     with (
-        patch("monika.application.bootstrap.resolve_port", return_value=mock_port),
+        patch("monika.core.container.resolve_port", return_value=mock_port),
         patch("monika.application.scheduler.position_exit_reviewer.get_session", return_value=fake_ctx),
     ):
         res_force = await rev_force._review_single_position(pos)
@@ -279,7 +279,7 @@ async def test_exit_reviewer_guardian_and_trigger_prescreen_toggles_and_noul_boo
         }
     )
     with (
-        patch("monika.application.bootstrap.resolve_port", return_value=mock_port),
+        patch("monika.core.container.resolve_port", return_value=mock_port),
         patch("monika.application.scheduler.position_exit_reviewer.get_session", return_value=fake_ctx),
     ):
         res_dec = await rev_force._review_single_position(pos_young)
@@ -293,13 +293,13 @@ async def test_exit_reviewer_guardian_and_trigger_prescreen_toggles_and_noul_boo
         )
     )
     mock_port.resolve_client_for_role.return_value = mock_guard_client
-    with patch("monika.application.bootstrap.resolve_port", return_value=mock_port):
+    with patch("monika.core.container.resolve_port", return_value=mock_port):
         threat = await evaluate_position_threat_with_decision_model(guardian, pos, current_price=1.09)
     assert threat["adverse_momentum"] is True
     assert threat["should_tighten_stop"] is False
 
     mock_guard_client.classify_json = AsyncMock(return_value={})
-    with patch("monika.application.bootstrap.resolve_port", return_value=mock_port):
+    with patch("monika.core.container.resolve_port", return_value=mock_port):
         assert await evaluate_position_threat_with_decision_model(guardian, pos, current_price=1.09) == {}
 
     # 4. _trigger_actions honors "NO" string invalidation from Decision Model
@@ -361,7 +361,7 @@ async def test_phase2_scheduler_remaining_edge_branches() -> None:
     pg._protect_position = AsyncMock(return_value={"action": "none"})
     with (
         patch("monika.application.scheduler.position_guardian.get_session", return_value=fake_ctx),
-        patch("monika.application.bootstrap.resolve_port", return_value=pg_store),
+        patch("monika.core.container.resolve_port", return_value=pg_store),
         patch("pathlib.Path.exists", return_value=False),
         patch("monika.application.scheduler.position_guardian.clock") as pg_clk,
     ):
@@ -393,7 +393,7 @@ async def test_phase2_scheduler_remaining_edge_branches() -> None:
     ind_trig = SimpleNamespace(id=2, asset_analysis_id=None, symbol="EURUSD", condition_json="{}")
     with (
         patch("monika.application.scheduler.trigger_checker.get_session", return_value=fake_ctx),
-        patch("monika.application.bootstrap.resolve_port", return_value=ind_store),
+        patch("monika.core.container.resolve_port", return_value=ind_store),
         patch("monika.application.scheduler.trigger_checker.clock") as tc_clk,
     ):
         tc_clk.now.return_value = naive_now
@@ -413,7 +413,7 @@ async def test_phase2_scheduler_remaining_edge_branches() -> None:
     n_port.create_notifier.return_value = notif_fail
     checker_stub = SimpleNamespace(_execution_service=None, _per_asset=None)
     with (
-        patch("monika.application.bootstrap.resolve_port", return_value=n_port),
+        patch("monika.core.container.resolve_port", return_value=n_port),
         patch("monika.application.scheduler.trigger_checker.clock") as tc_clk,
     ):
         tc_clk.now.return_value = naive_now
@@ -462,7 +462,7 @@ async def test_phase2_scheduler_remaining_edge_branches() -> None:
     fc_store.get_latest_price_bar = AsyncMock(return_value=None)
     with (
         patch("monika.application.scheduler.trigger_checker.get_session", return_value=fake_ctx),
-        patch("monika.application.bootstrap.resolve_port", return_value=fc_store),
+        patch("monika.core.container.resolve_port", return_value=fc_store),
         patch("monika.application.scheduler.trigger_checker.safe_commit", AsyncMock()),
         patch("monika.application.scheduler.trigger_checker.clock") as tc_clk,
     ):
@@ -494,7 +494,7 @@ async def test_phase2_scheduler_remaining_edge_branches() -> None:
     fc_store.get_latest_price_bar = AsyncMock(return_value=SimpleNamespace(close=1.12))
     with (
         patch("monika.application.scheduler.trigger_checker.get_session", return_value=fake_ctx),
-        patch("monika.application.bootstrap.resolve_port", return_value=fc_store),
+        patch("monika.core.container.resolve_port", return_value=fc_store),
         patch("monika.application.scheduler.trigger_checker.safe_commit", AsyncMock()),
         patch("monika.application.scheduler.trigger_checker.clock") as tc_clk,
     ):

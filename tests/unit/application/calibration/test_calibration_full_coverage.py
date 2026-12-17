@@ -198,7 +198,7 @@ async def test_cds_threshold_calibrator_full_coverage() -> None:
 async def test_confidence_calibrator_and_prescreen_full_coverage(monkeypatch: pytest.MonkeyPatch) -> None:
     store = _MemoryCalStore()
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, iface, override=None: override if override is not None else store,
     )
 

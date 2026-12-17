@@ -103,7 +103,7 @@ class PostReleaseAnalyzer:
         if now.tzinfo is None:
             now = now.replace(tzinfo=timezone.utc)
         try:
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
             from monika.domain.ports.scheduler_market_store_port import SchedulerMarketStorePort
 
             store = resolve_port("scheduler_market_store", SchedulerMarketStorePort)
@@ -199,7 +199,7 @@ class PostReleaseAnalyzer:
 
     async def _check_releases(self):
         """Check for recently-released high-impact events and trigger re-analysis."""
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.scheduler_market_store_port import SchedulerMarketStorePort
 
         store = resolve_port("scheduler_market_store", SchedulerMarketStorePort)
@@ -320,7 +320,7 @@ class PostReleaseAnalyzer:
             return None
 
         from monika.application.analysis.calculators.universal_cb_differ import UniversalCentralBankDiffer
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.scheduler_market_store_port import SchedulerMarketStorePort
 
         diff_summaries: list[str] = []
@@ -411,7 +411,7 @@ class PostReleaseAnalyzer:
             logger.warning("[PostReleaseAnalyzer] No PerAssetStage — cannot re-analyze")
             return
 
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.scheduler_market_store_port import SchedulerMarketStorePort
 
         _gs = resolve_port("scheduler_market_store", SchedulerMarketStorePort).open_tx
@@ -552,7 +552,7 @@ class PostReleaseAnalyzer:
             # Notify via Telegram if actionable
             if actionable:
                 try:
-                    from monika.application.bootstrap import resolve_port
+                    from monika.core.container import resolve_port
                     from monika.domain.ports.notification_port import NotificationPort
 
                     notifier: Any = resolve_port("notification_port", NotificationPort).notifier

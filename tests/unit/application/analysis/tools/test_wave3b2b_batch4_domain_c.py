@@ -78,7 +78,7 @@ async def test_macro_handlers_full(monkeypatch):
     ]
     fake_store = SimpleNamespace(list_economic_calendar_events=AsyncMock(return_value=fake_rows))
     with (
-        patch("monika.application.bootstrap.resolve_port", return_value=fake_store),
+        patch("monika.core.container.resolve_port", return_value=fake_store),
         patch("monika.core.primitives.clock.now", return_value=datetime(2026, 11, 24, 12, 0, 0, tzinfo=timezone.utc)),
     ):
         cal_res = await mh.get_economic_calendar(session=SimpleNamespace(), currency_filter="AUD,AU,GBP,UK,JPY,EUR")
@@ -146,7 +146,7 @@ async def test_macro_handlers_full(monkeypatch):
     fake_rt_err = SimpleNamespace(
         create_scraper=MagicMock(side_effect=RuntimeError("chrome crash")), create_data_fetcher=MagicMock()
     )
-    with patch("monika.application.bootstrap.resolve_port", return_value=fake_rt_err):
+    with patch("monika.core.container.resolve_port", return_value=fake_rt_err):
         assert macro_handlers._runtime_port() is fake_rt_err
 
     with monkeypatch.context() as mp:
@@ -348,7 +348,7 @@ async def test_position_and_pretrade_math_handlers_full(monkeypatch):
     )
 
     with patch(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         side_effect=lambda name, port: (
             fake_store if "store" in name else SimpleNamespace(get_broker_client=lambda *a, **kw: fake_client)
         ),
@@ -406,7 +406,7 @@ async def test_position_and_pretrade_math_handlers_full(monkeypatch):
 
     # client=None for get_open_positions, get_pending_orders, get_account_info
     with patch(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         side_effect=lambda name, port: (
             fake_store if "store" in name else SimpleNamespace(get_broker_client=lambda *a, **kw: None)
         ),
@@ -424,7 +424,7 @@ async def test_position_and_pretrade_math_handlers_full(monkeypatch):
     emh = pretrade_math_handlers.ExecutionToolHandlers(settings={"k": 1})
     with (
         monkeypatch.context() as mp,
-        patch("monika.application.bootstrap.resolve_shared_position_sizer", return_value=MagicMock()),
+        patch("monika.core.container.resolve_shared_position_sizer", return_value=MagicMock()),
         patch("monika.domain.risk.position_sizing.calculate_lot_size", AsyncMock(return_value={"lots": 0.1})),
     ):
         mp.setattr(pretrade_math_handlers, "_runtime", MagicMock(side_effect=RuntimeError("no broker")))
@@ -435,7 +435,7 @@ async def test_position_and_pretrade_math_handlers_full(monkeypatch):
 
     with (
         patch(
-            "monika.application.bootstrap.resolve_port",
+            "monika.core.container.resolve_port",
             return_value=SimpleNamespace(
                 get_broker_client=lambda s: SimpleNamespace(get_spread=AsyncMock(return_value={"spread": 0.9}))
             ),
@@ -539,7 +539,7 @@ async def test_sentiment_handlers_full(monkeypatch):
             ]
         ),
     )
-    with patch("monika.application.bootstrap.resolve_port", return_value=fake_store):
+    with patch("monika.core.container.resolve_port", return_value=fake_store):
         assert sentiment_handlers._market_store() is fake_store
         assert sentiment_handlers._runtime_port() is fake_store
 
@@ -721,9 +721,7 @@ async def test_technical_handlers_full():
     assert await th.get_price_history("EURUSD", mt5_client=async_cli) == [{"close": 1.2}]
 
     with (
-        patch(
-            "monika.application.bootstrap.resolve_port", return_value=SimpleNamespace(get_broker_client=lambda s: None)
-        ),
+        patch("monika.core.container.resolve_port", return_value=SimpleNamespace(get_broker_client=lambda s: None)),
         patch(
             "monika.application.analysis.tools.handlers.market_data_tools.handle_get_price_history",
             AsyncMock(return_value={"bars": []}),
@@ -757,7 +755,7 @@ async def test_technical_handlers_full():
         ),
     )
     with (
-        patch("monika.application.bootstrap.resolve_port", return_value=fake_store),
+        patch("monika.core.container.resolve_port", return_value=fake_store),
         patch("monika.core.primitives.clock.now", return_value=now_dt),
     ):
         smc = await th.get_smc_zones("EURUSD", session=SimpleNamespace())

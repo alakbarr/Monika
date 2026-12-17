@@ -102,7 +102,7 @@ async def dispatch_fired_trigger_actions(
 
     if trigger_cond.get("pre_news_shield"):
         try:
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
 
             event_title = trigger_cond.get("event_title") or trigger_cond.get("note") or "High-Impact News"
             lead_mins = int(float(trigger_cond.get("lead_minutes") or 30))
@@ -131,7 +131,7 @@ async def dispatch_fired_trigger_actions(
             logger.error(f"Failed to send pre-news shield notification: {shield_notify_err}")
     elif trigger_cond.get("is_user_alert"):
         try:
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
 
             p_level = trigger_cond.get("price") or trigger_cond.get("target_price")
             cond_dir = trigger_cond.get("direction") or trigger_cond.get("condition", "")
@@ -236,7 +236,7 @@ async def dispatch_fired_trigger_actions(
                             f"auto_execute=false — sending trade proposal for {symbol} (analysis #{analysis_res.get('analysis_id')}) from trigger re-analysis"
                         )
                     try:
-                        from monika.application.bootstrap import resolve_port
+                        from monika.core.container import resolve_port
 
                         notif_port = resolve_port("notification_port", NotificationPort)
                         notifier: Any = notif_port.create_notifier()
@@ -426,7 +426,7 @@ async def check_invalidation_conditions(checker: Any) -> list[dict]:
                 await store.upsert_system_config(key=alert_key, value=now_str, tx=session, commit=True)
 
                 try:
-                    from monika.application.bootstrap import resolve_port
+                    from monika.core.container import resolve_port
 
                     await resolve_port("notification_port", NotificationPort).send_warning(alert_msg)
                     logger.warning(f"Invalidation alert sent for {pos.symbol} position {pos.id}")

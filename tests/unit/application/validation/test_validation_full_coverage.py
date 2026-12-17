@@ -57,7 +57,7 @@ class _StubValStore:
 async def test_data_temporal_validator_full_coverage(monkeypatch: pytest.MonkeyPatch) -> None:
     store = _StubValStore()
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, iface, override=None: override if override is not None else store,
     )
 
@@ -118,7 +118,7 @@ async def test_data_temporal_validator_full_coverage(monkeypatch: pytest.MonkeyP
 async def test_data_validator_remaining_branches(monkeypatch: pytest.MonkeyPatch) -> None:
     store = _StubValStore()
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, iface, override=None: override if override is not None else store,
     )
 

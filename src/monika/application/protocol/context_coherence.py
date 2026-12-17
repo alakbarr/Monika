@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Optional
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.core.serialization import coerce_str_dict
 from monika.domain.market.bias_utils import normalize_bias
 from monika.domain.ports.protocol_store_port import ProtocolStorePort

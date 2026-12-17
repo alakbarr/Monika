@@ -131,7 +131,7 @@ async def test_unified_auto_spill_covers_medium_outputs_str_and_safety_net(
     big_log.write_text("\n".join(f"line {i}: long diagnostic payload text" for i in range(400)), encoding="utf-8")
     fake_sub_rt = SimpleNamespace(condense_tool_observation=AsyncMock(return_value="condensed str receipt -> disk_ref"))
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, _proto: (
             fake_sub_rt if name == "tool_submission_runtime_port" else (_ for _ in ()).throw(KeyError(name))
         ),
@@ -163,7 +163,7 @@ async def test_unified_auto_spill_covers_medium_outputs_str_and_safety_net(
         )
     )
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, _proto: fake_port if name == "sandbox_storage_port" else (_ for _ in ()).throw(KeyError(name)),
     )
     active_tools: list[dict] = []
@@ -197,7 +197,7 @@ async def test_unified_auto_spill_covers_medium_outputs_str_and_safety_net(
 
     # Unregistered port falls back cleanly to local get_data_dir() / tool_spill in save_spill_safety_net
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda *_a: (_ for _ in ()).throw(RuntimeError("no container")),
     )
     fb_path = csr_mod.save_spill_safety_net("s1", "bash", "secret api_key=sk-1234567890abcdef1234567890abcdef " * 20)
@@ -206,7 +206,7 @@ async def test_unified_auto_spill_covers_medium_outputs_str_and_safety_net(
 
     # 4. ToolResultStorage default dir routes through SandboxAndStoragePort when registered
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, _proto: fake_port,
     )
     trs = ToolResultStorage(threshold_bytes=50)
@@ -250,7 +250,7 @@ async def test_60_turn_compaction_tools_disabled_restoration_and_telemetry(
     engine = ContextCompactionEngine(settings={}, domain_profile="coding")
     ops_adapter = InfrastructureAgentRuntimeOpsAdapter()
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, _proto: ops_adapter if name == "agent_runtime_ops_port" else (_ for _ in ()).throw(KeyError(name)),
     )
 
@@ -346,7 +346,7 @@ async def test_60_turn_compaction_tools_disabled_restoration_and_telemetry(
     assert len(fallback_res) < len(huge_hist)
 
     # Legacy compactors expose SSoT check_and_compact_async delegation cleanly
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda *_a: ops_adapter)
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda *_a: ops_adapter)
     cc_out = await ContextCompressor(settings={}).check_and_compact_async(huge_hist, context_window=2000)
     assert len(cc_out) < len(huge_hist)
     chat_out = await ChatMicroCompactor().check_and_compact_async(huge_hist, context_window=2000)
@@ -444,7 +444,7 @@ async def test_compaction_state_restoration_and_wal_edge_branches(
     empty_port = SimpleNamespace(
         save_spill_text=lambda *_a: SpillArtifactRecord(artifact_id="e", path="", preview="", byte_size=0)
     )
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda *_a: empty_port)
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda *_a: empty_port)
     p1 = csr_mod.save_spill_safety_net("s1", "toolA", "payload dedup check")
     p2 = csr_mod.save_spill_safety_net("s1", "toolA", "payload dedup check")
     assert Path(p1).exists() and p1 == p2
@@ -511,7 +511,7 @@ async def test_compaction_state_restoration_and_wal_edge_branches(
             return [{"role": "user", "content": f"compacted {len(messages)}"}]
 
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda *_a: (_ for _ in ()).throw(RuntimeError("telemetry port down")),
     )
     h_no_ac = SimpleNamespace(
@@ -774,7 +774,7 @@ async def test_executor_dispatch_rbac_validation_and_spill_edge_branches(
 
     # ToolResultStorage port fallback to local storage_dir when port raises
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda *_a: (_ for _ in ()).throw(RuntimeError("port err")),
     )
     trs = ToolResultStorage(threshold_bytes=10)

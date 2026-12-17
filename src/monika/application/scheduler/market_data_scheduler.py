@@ -47,13 +47,13 @@ _TF_SECONDS: dict[str, int] = {
 
 
 def _market_store() -> SchedulerMarketStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("scheduler_market_store", SchedulerMarketStorePort)
 
 
 def _ingestion_port() -> SchedulerIngestionPort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("scheduler_ingestion_port", SchedulerIngestionPort)
 
@@ -159,7 +159,7 @@ class MarketDataScheduler:
             if 0.0 <= age_sec < 21600.0:
                 return list(self._discovered_universe_symbols)
 
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
 
         gateway = resolve_port("broker_gateway_port", BrokerGatewayPort)

@@ -11,7 +11,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import logging
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.domain.ports.service_dashboard_store_port import ServiceDashboardQueryStorePort
 from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort
 

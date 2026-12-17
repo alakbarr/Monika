@@ -32,7 +32,7 @@ _ALLOWED_EVENT_ACTIONS = frozenset(
 
 
 def _trade_store() -> ToolTradeIntelStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("tool_trade_intel_store", ToolTradeIntelStorePort)
 
@@ -207,7 +207,7 @@ async def _resolve_event_from_calendar(
     now_utc: datetime,
     tx: object,
 ) -> tuple[Optional[str], Optional[datetime]]:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     try:
         market_store = resolve_port("service_market_store", ServiceMarketStorePort)

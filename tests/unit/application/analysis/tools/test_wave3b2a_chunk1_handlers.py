@@ -105,7 +105,7 @@ async def test_behavioral_alert_tool(monkeypatch: pytest.MonkeyPatch) -> None:
     assert res_quar["quarantine_until"] is not None
     assert len(recorded) == 1
 
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda name, port: StoreStub())
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda name, port: StoreStub())
     assert orig_store_fn() is not None
 
 
@@ -211,7 +211,7 @@ async def test_category_loader_and_handlers(monkeypatch: pytest.MonkeyPatch) -> 
 async def test_chart_bridge_tools(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     import monika.application.analysis.tools.domain.multimodal_tools as mm_mod
     import monika.application.analysis.tools.handlers.market_data_handlers.charts as charts_mod
-    import monika.application.bootstrap as boot_mod
+    import monika.core.container as boot_mod
 
     class BadClient:
         pass
@@ -344,7 +344,7 @@ async def test_db_tools_all_branches(monkeypatch: pytest.MonkeyPatch) -> None:
 
     orig_db_store = db_tools._store
     monkeypatch.setattr(db_tools, "_store", lambda: StoreStub())
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda name, port: StoreStub())
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda name, port: StoreStub())
     assert orig_db_store() is not None
     assert db_tools.get_table_model_map() == {"system_config": dict}
     assert db_tools._serialize_row({"a": 1}, ["a"])["columns"] == ["a"]
@@ -845,7 +845,7 @@ async def test_verified_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
     assert res_unavail["status"] == "DATA_UNAVAILABLE_REJECTED"
 
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, port: StoreStub(None) if name == "tool_market_store" else RuntimeStub(),
     )
     assert orig_market_store() is not None

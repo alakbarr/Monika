@@ -63,7 +63,7 @@ def test_chat_tool_router_core_and_guards(monkeypatch: pytest.MonkeyPatch) -> No
 
     # model_name/provider_name compact budget branch
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda *_a: SimpleNamespace(resolve_compact_tool_budget_if_needed=lambda **_kw: 2),
     )
     capped = r.route_tools_for_query("fix test in src/foo.py", model_name="ollama:qwen", provider_name="ollama")

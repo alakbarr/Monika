@@ -14,7 +14,7 @@ from decimal import Decimal
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
 import monika.core.primitives.clock as clock
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.execution.service._emergency_kill_helpers import (
     cancel_pending_orders_before_flatten,
     cleanup_orphaned_paper_trades_on_kill,

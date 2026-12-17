@@ -403,7 +403,7 @@ class SessionSurface:
         pairs = list(zip(batch, offsets))
         if index_in_db and pairs:
             try:
-                from monika.application.bootstrap import resolve_port
+                from monika.core.container import resolve_port
                 from monika.domain.ports.agent_runtime_store_port import AgentRuntimeStorePort
 
                 entries = [

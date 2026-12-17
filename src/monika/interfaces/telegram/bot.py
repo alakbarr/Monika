@@ -20,6 +20,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import ApplicationBuilder, ContextTypes
 
+from monika.application.bootstrap import bootstrap_runtime as _bootstrap_runtime
 from monika.core.config.settings import is_placeholder_secret, load_settings
 from monika.core.models.store import ModelCatalogStore
 from monika.core.streaming.bot_loop_guard import BotLoopGuard
@@ -63,6 +64,7 @@ class TelegramBot:
         execution_service: Any = None,
         cycle_scheduler: Any = None,
     ) -> None:
+        _bootstrap_runtime()
         self.settings = settings if settings is not None else {}
         self.execution_service = execution_service
         self.cycle_scheduler = cycle_scheduler

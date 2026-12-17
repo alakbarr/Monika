@@ -693,7 +693,7 @@ async def test_chart_screenshot_fallback_provenance_and_recursive_media_strippin
 
     fake_rt = SimpleNamespace(get_broker_client=lambda: FakeGuiClient())
     with (
-        patch("monika.application.bootstrap.resolve_port", return_value=fake_rt),
+        patch("monika.core.container.resolve_port", return_value=fake_rt),
         patch(
             "monika.application.analysis.tools.domain.multimodal_tools.handle_chart_vision_analyze",
             new=AsyncMock(
@@ -735,7 +735,7 @@ async def test_chart_screenshot_fallback_provenance_and_recursive_media_strippin
     fake_exec = SimpleNamespace(
         execute=AsyncMock(return_value={"status": "success", "file_path": str(tmp_path / "missing.png")})
     )
-    with patch("monika.application.bootstrap.resolve_port", return_value=fake_no_gui_rt):
+    with patch("monika.core.container.resolve_port", return_value=fake_no_gui_rt):
         res_fb = await handle_capture_mt5_chart_screenshot({"symbol": "EURUSD", "timeframe": "H4"}, executor=fake_exec)
     assert res_fb["fallback_used"] is True
     assert res_fb["capture_source"] == "synthetic_smc_fallback"

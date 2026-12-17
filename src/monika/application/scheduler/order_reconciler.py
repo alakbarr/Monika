@@ -57,7 +57,7 @@ _EXPORTED_SEAMS = (datetime, timezone, Set, Tuple, BrokerGatewayPort, CircuitBre
 
 
 def _trade_store() -> SchedulerTradeStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("scheduler_trade_store", SchedulerTradeStorePort)
 

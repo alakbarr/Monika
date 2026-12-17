@@ -27,13 +27,13 @@ logger = logging.getLogger("TradingAgent.MacroDataScheduler")
 
 
 def _market_store() -> SchedulerMarketStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("scheduler_market_store", SchedulerMarketStorePort)
 
 
 def _ingestion_port() -> SchedulerIngestionPort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("scheduler_ingestion_port", SchedulerIngestionPort)
 

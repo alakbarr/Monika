@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional, Sequence
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.domain.entities.order import OrderEntity
 from monika.domain.entities.position import PositionEntity
 from monika.domain.ports.repository import PositionRepositoryPort

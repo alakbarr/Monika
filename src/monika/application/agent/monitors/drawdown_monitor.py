@@ -69,7 +69,7 @@ async def run_floating_drawdown_monitor(agent: Any) -> None:
                             )
                             continue
                         try:
-                            from monika.application.bootstrap import resolve_port
+                            from monika.core.container import resolve_port
                             from monika.domain.ports.agent_runtime_store_port import AgentRuntimeStorePort
 
                             runtime_store = resolve_port("agent_runtime_store", AgentRuntimeStorePort)

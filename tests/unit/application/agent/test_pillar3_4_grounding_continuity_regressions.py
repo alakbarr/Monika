@@ -193,7 +193,7 @@ def test_dynamic_tool_loader_breaks_cap_deadlock_for_retrieve_spilled_context(mo
     fake_ops = SimpleNamespace(
         resolve_compact_tool_budget_if_needed=lambda **kw: int(kw.get("explicit_cap") or 5),
     )
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda *_a, **_kw: fake_ops)
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda *_a, **_kw: fake_ops)
 
     active_tools = [
         {"name": "get_account_info"},
@@ -272,7 +272,7 @@ async def test_streaming_memory_mutation_invalidates_frozen_cache(monkeypatch: p
         initialize_mcp_servers=AsyncMock(),
     )
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda name, _cls: fake_store if name == "agent_chat_store" else fake_runtime,
     )
 
@@ -293,7 +293,7 @@ def test_pillar3_4_additional_grounding_loader_and_router_branches(monkeypatch: 
     fake_ops = SimpleNamespace(
         resolve_compact_tool_budget_if_needed=lambda **kw: int(kw.get("explicit_cap") or 4),
     )
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda *_a, **_kw: fake_ops)
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda *_a, **_kw: fake_ops)
 
     # All 4 slots occupied by _PRIORITY_PROTECTED_ORDER[:4] so normal eviction fails -> hits lines 233-245
     active_tools = [
@@ -375,7 +375,7 @@ def test_pillar3_4_additional_grounding_loader_and_router_branches(monkeypatch: 
     empty_safe = router.route_tools_for_query("halo", domain="coding", is_admin=False)
     assert isinstance(empty_safe, list)
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda *_a, **_kw: SimpleNamespace(resolve_compact_tool_budget_if_needed=lambda **_kw: 6),
     )
     capped = router.route_tools_for_query(

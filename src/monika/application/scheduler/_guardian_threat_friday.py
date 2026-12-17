@@ -124,7 +124,7 @@ async def check_friday_close_protection(guardian: Any) -> dict:
             lines.append("\nSemua posisi at-risk telah diamankan dari weekend gap.")
 
             try:
-                from monika.application.bootstrap import resolve_port
+                from monika.core.container import resolve_port
 
                 await resolve_port("notification_port", _pg.NotificationPort).send_info("\n".join(lines))
             except Exception as e:
@@ -148,7 +148,7 @@ async def check_friday_close_protection(guardian: Any) -> dict:
         )
 
         try:
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
 
             await resolve_port("notification_port", _pg.NotificationPort).send_critical("\n".join(lines))
         except Exception as e:
@@ -286,7 +286,7 @@ async def evaluate_position_threat_with_decision_model(
     from monika.application.scheduler import position_guardian as _pg
 
     try:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.application.scheduler._decision_context_builders import build_position_derived_metrics
         from monika.core.primitives.decision_primitives import build_position_guard_questions, parse_noul_bool
 

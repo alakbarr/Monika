@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, ROUND_DOWN
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.execution.effect_gate import AbortRequested
 from monika.application.execution.service.base import _ExecutionServiceBase
 from monika.application.execution.service.submission_gateway import OrderSubmissionGateway

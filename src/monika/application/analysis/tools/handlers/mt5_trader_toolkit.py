@@ -13,7 +13,7 @@ import numpy as np
 
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.domain.ports.backtest_port import get_backtest_data_port
 from monika.domain.ports.tool_trade_intel_store_port import ToolTradeIntelStorePort
 

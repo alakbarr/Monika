@@ -33,7 +33,7 @@ _EXPORTED_SEAMS = (datetime, timezone, ModelProviderGatewayPort)
 
 
 def _trade_store() -> SchedulerTradeStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("scheduler_trade_store", SchedulerTradeStorePort)
 
@@ -421,7 +421,7 @@ class PositionGuardian:
                         )
 
                         try:
-                            from monika.application.bootstrap import resolve_port
+                            from monika.core.container import resolve_port
 
                             await resolve_port("notification_port", NotificationPort).send_info(
                                 "<b>● TRANCHE SCALE-OUT · LEG 1 CLOSED</b>\n"
@@ -498,7 +498,7 @@ class PositionGuardian:
             action_type = "alerted"
 
         try:
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
 
             await resolve_port("notification_port", NotificationPort).send_warning(msg)
         except Exception as e:

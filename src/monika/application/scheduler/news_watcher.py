@@ -26,7 +26,7 @@ logger = logging.getLogger("TradingAgent.NewsWatcher")
 
 
 def _market_store() -> SchedulerMarketStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("scheduler_market_store", SchedulerMarketStorePort)
 
@@ -315,7 +315,7 @@ class NewsWatcher:
                 f"LLM classification pipeline failed — applying conservative SHOCK-only fallback (no full validation layer available): {e}"
             )
             try:
-                from monika.application.bootstrap import resolve_port
+                from monika.core.container import resolve_port
 
                 notif = resolve_port("notification_port", NotificationPort)
                 self._track_task(
@@ -386,7 +386,7 @@ class NewsWatcher:
             result["reanalysis_triggered"] = True
 
             try:
-                from monika.application.bootstrap import resolve_port
+                from monika.core.container import resolve_port
 
                 top_items_text = "\n".join(
                     [f"• [{n.impact}] {n.title} ({n.source or 'News'})" for n in actionable_breaking_items[:3]]

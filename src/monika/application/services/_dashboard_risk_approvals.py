@@ -11,7 +11,10 @@ from decimal import ROUND_HALF_UP, Decimal
 import logging
 from typing import Any, Callable, Dict, List, Optional
 
-from monika.application.bootstrap import resolve_port, resolve_shared_risk_gate
+from monika.core.container import (
+    resolve_port,
+    resolve_shared_risk_gate,
+)
 from monika.domain.ports.service_dashboard_store_port import ServiceDashboardTradingStorePort
 from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort
 

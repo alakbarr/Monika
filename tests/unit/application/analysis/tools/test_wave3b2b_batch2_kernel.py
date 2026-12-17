@@ -41,13 +41,13 @@ def test_output_spiller_full(tmp_path):
 
     # Default cache_dir with SandboxAndStoragePort succeeding
     fake_port = SimpleNamespace(save_spill_text=lambda kind, name, body: SimpleNamespace(path=str(tmp_path / "p.txt")))
-    with patch("monika.application.bootstrap.resolve_port", return_value=fake_port):
+    with patch("monika.core.container.resolve_port", return_value=fake_port):
         text_port, trunc_port = output_spiller.truncate_and_spill_output("P" * 200, "", max_chars=100)
     assert trunc_port is True and "spilled to disk:" in text_port
 
     # Default cache_dir with SandboxAndStoragePort failure -> fallback to get_data_dir()
     with (
-        patch("monika.application.bootstrap.resolve_port", side_effect=RuntimeError("no port")),
+        patch("monika.core.container.resolve_port", side_effect=RuntimeError("no port")),
         patch("monika.core.paths.get_data_dir", return_value=tmp_path),
     ):
         text2, truncated2 = output_spiller.truncate_and_spill_output("B" * 200, "t", max_chars=100)
@@ -466,7 +466,7 @@ def test_persistent_session_kernel_full(tmp_path, monkeypatch):
     with (
         patch("ctypes.windll", None, create=True),
         patch("subprocess.Popen", return_value=fake_proc),
-        patch("monika.application.bootstrap.resolve_port", return_value=fake_rt),
+        patch("monika.core.container.resolve_port", return_value=fake_rt),
         monkeypatch.context() as mp,
     ):
         mp.setattr(persistent_session_kernel, "_IS_WINDOWS", True)
@@ -499,7 +499,7 @@ def test_persistent_session_kernel_full(tmp_path, monkeypatch):
         patch("ctypes.windll", fake_windll, create=True),
         patch("subprocess.Popen", return_value=fake_proc_lin),
         patch(
-            "monika.application.bootstrap.resolve_port",
+            "monika.core.container.resolve_port",
             return_value=SimpleNamespace(create_win32_confined_job=lambda: None),
         ),
         monkeypatch.context() as mp,
@@ -511,7 +511,7 @@ def test_persistent_session_kernel_full(tmp_path, monkeypatch):
     with (
         patch("ctypes.windll", fake_windll, create=True),
         patch("subprocess.Popen", return_value=fake_proc_lin),
-        patch("monika.application.bootstrap.resolve_port", side_effect=RuntimeError("no job port")),
+        patch("monika.core.container.resolve_port", side_effect=RuntimeError("no job port")),
         monkeypatch.context() as mp,
     ):
         mp.setattr(persistent_session_kernel, "_IS_WINDOWS", True)
@@ -604,7 +604,7 @@ def test_persistent_session_kernel_full(tmp_path, monkeypatch):
     kern_term._h_job = 123
     kern_term._temp_dir = MagicMock()
     kern_term._temp_dir.cleanup.side_effect = OSError("cleanup err")
-    with patch("monika.application.bootstrap.resolve_port", side_effect=RuntimeError("port err")):
+    with patch("monika.core.container.resolve_port", side_effect=RuntimeError("port err")):
         kern_term.terminate()
     assert kern_term.proc is None and kern_term._h_job is None and kern_term._temp_dir is None
 

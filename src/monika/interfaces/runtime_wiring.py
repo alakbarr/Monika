@@ -9,6 +9,7 @@ from typing import Any, Dict
 
 from fastapi import FastAPI
 
+from monika.application.bootstrap import register_interface_overrides_builder
 from monika.application.services.onboarding_service import OnboardingService
 from monika.application.services.webhook_signal_service import WebhookSignalService
 from monika.core.container import get_container
@@ -123,8 +124,6 @@ def build_interface_overrides(*, is_dry_run: bool) -> Dict[str, Any]:
 
 
 try:
-    from monika.application.bootstrap import register_interface_overrides_builder
-
     register_interface_overrides_builder(build_interface_overrides)
 except Exception as _reg_err:
     logger.debug("Interface overrides registration skipped: %s", _reg_err)

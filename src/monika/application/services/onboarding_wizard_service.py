@@ -12,7 +12,7 @@ from typing import Any, Mapping, Optional
 
 import aiohttp
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.orchestrator._standby_helpers import has_configured_llm_provider
 from monika.application.services.model_catalog_service import ModelCatalogService
 from monika.application.services.onboarding_service import OnboardingService

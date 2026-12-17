@@ -194,7 +194,7 @@ class UnifiedAgentLoop:
         from monika.application.agent.harness.general_tool_pruner import GeneralToolPruner
         from monika.application.agent.harness.stall_guard import StallGuard, resolve_workspace_read_allowance
         from monika.application.agent.harness.verification_evidence_ledger import VerificationEvidenceLedger
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
         self.empty_response_guard = EmptyResponseGuard()

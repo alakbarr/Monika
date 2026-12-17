@@ -144,6 +144,10 @@ async def _guarded_dashboard_startup_recovery() -> None:
 
 @asynccontextmanager
 async def _dashboard_lifespan(_app: FastAPI):
+    from monika.application.bootstrap import bootstrap_runtime, ensure_infra_ports_registered
+
+    bootstrap_runtime()
+    ensure_infra_ports_registered()
     if getattr(_app.state, "container", None) is None:
         _app.state.container = get_global_container()
     from monika.interfaces.dashboard.routes.ws.common import DashboardDeviceWsSessionAdapter

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Any, Optional, TypeVar
+from typing import Any, Optional
 
 from monika.application.bootstrap_resolvers import (
     _INTERFACE_OVERRIDES_BUILDER,
@@ -37,7 +37,12 @@ from monika.application.bootstrap_runtime_net import (
     race_dual_stack_socket,
 )
 
-_PortT = TypeVar("_PortT")
+from monika.core.container import (
+    register_port_initializer,
+    register_runtime_hook,
+    resolve_port as resolve_port,
+)
+
 logger = logging.getLogger("TradingAgent.Bootstrap")
 
 
@@ -57,6 +62,7 @@ def register_canonical_infrastructure_ports(container: Any) -> None:
 
 def bootstrap_runtime() -> None:
     """One-shot idempotent runtime bootstrapper."""
+    _register_container_hooks()
     if BootstrapRuntime.is_initialized():
         return
 
@@ -508,21 +514,6 @@ def register_canonical_ports_in_container(container: Any) -> None:
     register_canonical_infrastructure_ports(container)
 
 
-def resolve_port(name: str, expected_type: type[_PortT], explicit: Optional[_PortT] = None) -> _PortT:
-    """Resolve a strictly-typed port from explicit DI or ServiceContainer, bootstrapping lazily if reset."""
-    if explicit is not None:
-        return explicit
-    from monika.core.container import get_container
-
-    container = get_container()
-    if not container.has(name):
-        register_canonical_ports_in_container(container)
-    resolved = container.get(name)
-    if not isinstance(resolved, expected_type):
-        raise RuntimeError(f"Port '{name}' is not an instance of {expected_type.__name__}")
-    return resolved
-
-
 def ensure_risk_ports_registered(settings: dict | None = None) -> None:
     """Wire domain risk, infra, and MCP ports with application and infrastructure providers idempotently."""
     ensure_infra_ports_registered(settings)
@@ -653,6 +644,21 @@ async def preseed_market_state(container: Any) -> None:
             if hasattr(svc, "compute_all_symbols"):
                 await svc.compute_all_symbols(symbols=universe, timeframes=timeframes, force=False)
             logger.info("[Bootstrap] Market data pre-seeding completed.")
+
+
+def _register_container_hooks() -> None:
+    """Expose bootstrap resolvers to `monika.core.container` without upward imports."""
+    register_port_initializer(register_canonical_ports_in_container)
+    register_runtime_hook("build_risk_gate", _build_risk_gate)
+    register_runtime_hook("ensure_infra_ports", ensure_infra_ports_registered)
+    register_runtime_hook("ensure_risk_ports", ensure_risk_ports_registered)
+    register_runtime_hook("resolve_position_sizer", resolve_shared_position_sizer)
+    register_runtime_hook("resolve_risk_gate", resolve_shared_risk_gate)
+    register_runtime_hook("resolve_execution_service", resolve_shared_execution_service)
+    register_runtime_hook("bootstrap_application", bootstrap_application)
+
+
+_register_container_hooks()
 
 
 __all__ = [

@@ -35,13 +35,13 @@ from monika.domain.ports.tool_trade_intel_store_port import ToolTradeIntelStoreP
 
 
 def _store() -> ToolTradeIntelStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("tool_trade_intel_store", ToolTradeIntelStorePort)
 
 
 def _runtime() -> ToolTradeIntelRuntimePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("tool_trade_intel_runtime_port", ToolTradeIntelRuntimePort)
 
@@ -612,7 +612,7 @@ async def handle_get_broker_expenses_summary(
                 raw_deals = await mt5_client.get_deal_history(date_from=since, date_to=now)
             deals = list(raw_deals or [])
         else:
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
             from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
 
             gateway = resolve_port("broker_gateway_port", BrokerGatewayPort)

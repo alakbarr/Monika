@@ -55,7 +55,7 @@ async def reconcile_missing_terminal_order(
             elif reconciler.mt5_client and hasattr(reconciler.mt5_client, "get_deal_history"):
                 deals = await asyncio.wait_for(reconciler.mt5_client.get_deal_history(t_ticket), timeout=10.0)
             elif reconciler.mt5_client and hasattr(reconciler.mt5_client, "_run"):
-                from monika.application.bootstrap import resolve_port
+                from monika.core.container import resolve_port
 
                 deals = await asyncio.wait_for(
                     resolve_port("broker_gateway_port", _or_mod.BrokerGatewayPort).fetch_terminal_deal_history(
@@ -302,7 +302,7 @@ async def reconcile_positions(
                 elif reconciler.broker_adapter and hasattr(reconciler.broker_adapter, "get_deals"):
                     deals = await asyncio.wait_for(reconciler.broker_adapter.get_deals(ticket), timeout=10.0)
                 elif reconciler.mt5_client and hasattr(reconciler.mt5_client, "_run"):
-                    from monika.application.bootstrap import resolve_port
+                    from monika.core.container import resolve_port
 
                     deals = await asyncio.wait_for(
                         resolve_port("broker_gateway_port", _or_mod.BrokerGatewayPort).fetch_terminal_deal_history(
@@ -603,7 +603,7 @@ async def handle_foreign_node_detected(
         _or_mod.logger.debug("[OrderReconciler] Foreign-node CircuitBreakerEvent note: %s", bus_err)
 
     try:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.notification_port import NotificationPort
 
         await resolve_port("notification_port", NotificationPort).send_critical(msg)

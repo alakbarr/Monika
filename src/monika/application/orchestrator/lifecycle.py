@@ -23,7 +23,7 @@ from monika.domain.ports.persistence_port import PersistencePort
 
 async def close_db() -> None:
     """Close configured persistence storage through PersistencePort."""
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     await resolve_port("persistence_port", PersistencePort).maintenance.close()
 
@@ -249,7 +249,7 @@ class AgentLifecycleComponent:
         # Connect MT5 / Broker Gateway Adapter
         global_startup_watchdog.report_progress("broker_connection", lease_seconds=45.0)
         try:
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
             from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
 
             broker_gw = resolve_port("broker_gateway_port", BrokerGatewayPort)
@@ -277,7 +277,7 @@ class AgentLifecycleComponent:
         # Non-blocking crash-recovery scan for pending TurnJournals, TurnMarkers & RepairLedger
         try:
             from monika.application.agent.harness.turn_journal import get_turn_journal
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
             from monika.core.primitives.turn_marker import TurnMarkerManager
             from monika.domain.ports.orchestrator_store_port import OrchestratorStorePort
 
@@ -541,7 +541,7 @@ class AgentLifecycleComponent:
         try:
             import json
 
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
             from monika.domain.ports.orchestrator_store_port import OrchestratorStorePort
 
             orch_store = resolve_port("orchestrator_store", OrchestratorStorePort)
@@ -740,7 +740,7 @@ class AgentLifecycleComponent:
 
         # Flush and stop batched telemetry before closing DB pool
         try:
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
             from monika.domain.ports.orchestrator_store_port import OrchestratorStorePort
 
             await resolve_port("orchestrator_store", OrchestratorStorePort).disable_batched_telemetry()
@@ -758,7 +758,7 @@ class AgentLifecycleComponent:
 
         # Close shared HTTP connection pool
         try:
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
             from monika.domain.ports.orchestrator_store_port import OrchestratorStorePort
 
             await resolve_port("orchestrator_store", OrchestratorStorePort).close_http_client_pools()

@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import io
 from typing import Any, Callable, Mapping, Optional, Sequence
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.services.trading_service_pending import (
     cancel_pending_order as _svc_cancel_pending,
     modify_pending_order as _svc_modify_pending,

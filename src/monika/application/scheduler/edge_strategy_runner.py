@@ -34,7 +34,7 @@ _EXPORTED_SEAMS = (json, math, EdgeSignal, DecayState, attach_quant_scorecard, b
 
 
 def _risk_store() -> SchedulerRiskStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("scheduler_risk_store", SchedulerRiskStorePort)
 

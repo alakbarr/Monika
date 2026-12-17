@@ -1262,7 +1262,7 @@ async def test_stage2_prefetcher_and_pipeline_all_branches(db_session, tmp_path)
                 return_value={"primary_timeframe": "H4", "formatted_report": "WS OK"},
             ),
             patch(
-                "monika.application.bootstrap.resolve_port",
+                "monika.core.container.resolve_port",
                 return_value=SimpleNamespace(
                     load_ohlcv_raw=AsyncMock(
                         return_value=pd.DataFrame(
@@ -1394,7 +1394,7 @@ async def test_stage2_prefetcher_and_pipeline_all_branches(db_session, tmp_path)
                 return_value={"primary_timeframe": "H4"},
             ),
             patch(
-                "monika.application.bootstrap.resolve_port",
+                "monika.core.container.resolve_port",
                 return_value=SimpleNamespace(
                     load_ohlcv_raw=AsyncMock(
                         return_value=pd.DataFrame(
@@ -2325,7 +2325,7 @@ async def test_prefetch_core_remaining_edge_branches(db_session, tmp_path) -> No
                 return_value={"primary_timeframe": "H4"},
             ),
             patch(
-                "monika.application.bootstrap.resolve_port",
+                "monika.core.container.resolve_port",
                 return_value=SimpleNamespace(
                     load_ohlcv_raw=AsyncMock(
                         return_value=pd.DataFrame(
@@ -2377,7 +2377,7 @@ async def test_prefetch_core_remaining_edge_branches(db_session, tmp_path) -> No
                 return_value={"primary_timeframe": "H4"},
             ),
             patch(
-                "monika.application.bootstrap.resolve_port",
+                "monika.core.container.resolve_port",
                 return_value=SimpleNamespace(
                     load_ohlcv_raw=AsyncMock(
                         return_value=pd.DataFrame(

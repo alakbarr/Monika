@@ -18,7 +18,7 @@ import logging
 from pathlib import Path
 from typing import Any, Optional
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.services.model_catalog_service import ModelCatalogService
 from monika.core.models.store import ModelCatalogStore
 from monika.core.streaming.live_event_hub import broadcast_live_event

@@ -16,6 +16,8 @@ from typing import Any, Callable, ClassVar, Dict, Optional, TypeVar
 
 logger = logging.getLogger("TradingAgent.Container")
 T = TypeVar("T")
+_PortT = TypeVar("_PortT")
+UNSET: Any = object()
 
 
 class ContainerSingletonMeta(type):
@@ -61,6 +63,8 @@ class ServiceContainer:
     _singleton_lock: ClassVar[threading.RLock] = threading.RLock()
     _catalog_singletons: ClassVar[Dict[str, Any]] = {}
     _preserved_ports: ClassVar[Dict[str, Any]] = {}
+    _port_initializer: ClassVar[Optional[Callable[["ServiceContainer"], None]]] = None
+    _runtime_hooks: ClassVar[Dict[str, Callable[..., Any]]] = {}
 
     def __init__(self, parent: Optional["ServiceContainer"] = None):
         seen_parents: set[int] = {id(self)}
@@ -321,13 +325,133 @@ def clear_container_singleton(key: str, *, lock: Any = None, catalog: bool = Fal
         get_container().pop_singleton(key)
 
 
+def register_port_initializer(fn: Optional[Callable[[ServiceContainer], None]]) -> None:
+    """Register the composition-root callback that lazily populates canonical ports."""
+    ServiceContainer._port_initializer = fn
+
+
+def register_runtime_hook(name: str, fn: Optional[Callable[..., Any]]) -> None:
+    """Register or clear a named composition-root factory/initializer hook."""
+    if fn is None:
+        ServiceContainer._runtime_hooks.pop(name, None)
+    else:
+        ServiceContainer._runtime_hooks[name] = fn
+
+
+def get_runtime_hook(name: str) -> Optional[Callable[..., Any]]:
+    """Return a registered composition-root runtime hook callback, if any."""
+    return ServiceContainer._runtime_hooks.get(name)
+
+
+def invoke_runtime_hook(name: str, *args: Any, **kwargs: Any) -> Any:
+    """Execute a registered composition-root hook, failing closed if missing."""
+    hook = get_runtime_hook(name)
+    if not callable(hook):
+        raise RuntimeError(f"Runtime composition hook '{name}' is not registered")
+    return hook(*args, **kwargs)
+
+
+def resolve_port(name: str, expected_type: type[_PortT], explicit: Optional[_PortT] = None) -> _PortT:
+    """Resolve a strictly-typed port from explicit DI or ServiceContainer, initializing lazily."""
+    if explicit is not None:
+        return explicit
+    container = get_container()
+    if not container.has(name):
+        initializer = ServiceContainer._port_initializer
+        if callable(initializer):
+            initializer(container)
+    resolved = container.get(name)
+    if not isinstance(resolved, expected_type):
+        raise RuntimeError(f"Port '{name}' is not an instance of {expected_type.__name__}")
+    return resolved
+
+
+def ensure_infra_ports_registered(settings: Optional[dict[str, Any]] = None) -> None:
+    """Trigger the composition-root infrastructure/LLM/MCP port wiring hook."""
+    invoke_runtime_hook("ensure_infra_ports", settings)
+
+
+def ensure_risk_ports_registered(settings: Optional[dict[str, Any]] = None) -> None:
+    """Trigger the composition-root domain risk port wiring hook."""
+    invoke_runtime_hook("ensure_risk_ports", settings)
+
+
+def resolve_shared_position_sizer(
+    settings: Optional[dict[str, Any]] = None,
+    mt5_client: Any = UNSET,
+) -> Any:
+    """Resolve the shared PositionSizer via composition-root DI hook."""
+    return invoke_runtime_hook("resolve_position_sizer", settings, mt5_client)
+
+
+def resolve_shared_risk_gate(
+    settings: Optional[dict[str, Any]] = None,
+    mt5_client: Any = UNSET,
+    data_provider: Any = None,
+    flash_crash_detector: Any = UNSET,
+    *,
+    build_risk_gate_fn: Optional[Callable[..., Any]] = None,
+    ensure_risk_ports_fn: Optional[Callable[..., Any]] = None,
+) -> Any:
+    """Resolve the shared RiskGate via composition-root DI hook."""
+    return invoke_runtime_hook(
+        "resolve_risk_gate",
+        settings,
+        mt5_client,
+        data_provider,
+        flash_crash_detector,
+        build_risk_gate_fn=build_risk_gate_fn,
+        ensure_risk_ports_fn=ensure_risk_ports_fn,
+    )
+
+
+def resolve_shared_execution_service(
+    settings: Optional[dict[str, Any]] = None,
+    mt5_client: Any = UNSET,
+    dry_run: Any = UNSET,
+    broker_adapter: Any = UNSET,
+    risk_gate: Any = UNSET,
+    position_sizer: Any = UNSET,
+) -> Any:
+    """Resolve the shared ExecutionService via composition-root DI hook."""
+    return invoke_runtime_hook(
+        "resolve_execution_service",
+        settings,
+        mt5_client,
+        dry_run,
+        broker_adapter,
+        risk_gate,
+        position_sizer,
+    )
+
+
+def bootstrap_application(
+    settings: Optional[dict[str, Any]] = None,
+    overrides: Optional[dict[str, Any]] = None,
+) -> Any:
+    """Run unified application composition root via registered hook."""
+    return invoke_runtime_hook("bootstrap_application", settings, overrides)
+
+
 __all__ = [
     "ContainerSingletonMeta",
     "ServiceContainer",
     "Context",
+    "UNSET",
+    "bootstrap_application",
     "clear_container_singleton",
+    "ensure_infra_ports_registered",
+    "ensure_risk_ports_registered",
     "get_container",
     "get_container_singleton",
+    "get_runtime_hook",
+    "invoke_runtime_hook",
+    "register_port_initializer",
+    "register_runtime_hook",
     "resolve_container_singleton",
+    "resolve_port",
+    "resolve_shared_execution_service",
+    "resolve_shared_position_sizer",
+    "resolve_shared_risk_gate",
     "set_container_singleton",
 ]

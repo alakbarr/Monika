@@ -139,7 +139,7 @@ async def test_chat_agent_reset_clears_plan_scratchpad_pending_and_orphan_ledger
     with (
         patch("monika.application.agent.chat_agent.get_client_for_task", return_value=MagicMock()),
         patch(
-            "monika.application.bootstrap.resolve_port",
+            "monika.core.container.resolve_port",
             lambda name, _cls: fake_store if name == "agent_chat_store" else fake_runtime,
         ),
         patch("monika.application.agent.chat_agent.get_session", side_effect=_open_mem_tx),

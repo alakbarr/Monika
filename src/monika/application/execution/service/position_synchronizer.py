@@ -13,7 +13,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 import uuid
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.execution.service._position_breakeven_reconciler import (
     apply_immediate_breakeven as _apply_immediate_breakeven_helper,
     reconcile_inflight_orders as _reconcile_inflight_orders_helper,

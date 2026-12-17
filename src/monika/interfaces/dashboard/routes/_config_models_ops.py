@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional
 from fastapi.responses import JSONResponse
 import yaml
 
-from monika.application.bootstrap import ensure_infra_ports_registered
+from monika.core.container import ensure_infra_ports_registered
 from monika.core.config.atomic_writer import AtomicConfigWriter
 from monika.core.config.model_role_compatibility import validate_model_role_compatibility
 from monika.core.config.role_profiles import ALL_TASK_ROLES, resolve_canonical_task_role

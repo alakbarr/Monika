@@ -10,7 +10,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.core.security.log_redactor import redact_sensitive_text
 from monika.core.streaming.sanitizer import sanitize_telegram_html
 from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort

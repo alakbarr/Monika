@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-import monika.application.bootstrap as bootstrap_mod
+import monika.core.container as bootstrap_mod
 import monika.application.orchestrator.lifecycle as lifecycle_mod
 import monika.application.orchestrator.monitors as monitors_mod
 import monika.application.orchestrator.recovery as recovery_mod

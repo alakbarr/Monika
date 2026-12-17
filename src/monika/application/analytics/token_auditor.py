@@ -18,7 +18,7 @@ get_session: Optional[Callable[[], Any]] = None
 
 
 def _resolve_store(store: Optional[TokenAuditStorePort] = None) -> TokenAuditStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("token_audit_store", TokenAuditStorePort, store)
 

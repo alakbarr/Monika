@@ -13,7 +13,7 @@ from typing import Any
 from pydantic import BaseModel, Field, field_validator
 import yaml
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.plugins.engine.hooks import HookDispatcher, get_plugin_manager
 from monika.application.plugins.manifest import SUPPORTED_HOOKS
 from monika.core.security.env_sanitizer import get_sanitized_environment

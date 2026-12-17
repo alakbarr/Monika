@@ -168,7 +168,7 @@ def make_staged_boot_runner(
 async def close_browser_runtime_on_shutdown() -> None:
     """Gracefully shut down any dormant or active Playwright browser runtime."""
     try:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
         runtime_ops = resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort)

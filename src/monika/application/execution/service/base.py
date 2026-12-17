@@ -78,7 +78,7 @@ async def find_open_symbol_conflict(
     settings: dict[str, Any] | None,
 ) -> Any | None:
     """Check open ``Position`` and (when ``is_paper``) ``PaperTradeRecord`` for slot or netting conflicts."""
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
     from monika.core.config.risk_defaults import DEFAULT_ALLOW_HEDGING
     from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
 

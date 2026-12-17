@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Optional
 
-import monika.application.bootstrap as _bootstrap
+from monika.core.container import resolve_port, resolve_shared_position_sizer, resolve_shared_risk_gate
 from monika.application.execution.service.emergency_manager import EmergencyManagerComponent
 from monika.application.execution.service.order_executor import (
     _EXECUTED_ANALYSIS_IDS,
@@ -43,7 +43,7 @@ logger = logging.getLogger("TradingAgent.ExecutionService")
 
 def RateThrottler(settings: Optional[dict] = None) -> OrderRateThrottlerPort:
     """Resolve a configured OrderRateThrottlerPort through BrokerGatewayPort."""
-    return _bootstrap.resolve_port("broker_gateway_port", BrokerGatewayPort).create_rate_throttler(settings or {})
+    return resolve_port("broker_gateway_port", BrokerGatewayPort).create_rate_throttler(settings or {})
 
 
 # ---------------------------------------------------------------------------
@@ -79,11 +79,10 @@ class ExecutionService(
             risk_gate:      Optional existing RiskGate instance.
             position_sizer: Optional shared PositionSizer instance.
         """
-        from monika.application.bootstrap import resolve_shared_position_sizer, resolve_shared_risk_gate
         from monika.application.execution.broker_registry import BrokerAdapterRegistry
 
         self.settings = settings
-        gateway = _bootstrap.resolve_port("broker_gateway_port", BrokerGatewayPort, broker_gateway)
+        gateway = resolve_port("broker_gateway_port", BrokerGatewayPort, broker_gateway)
         self._broker_gateway = gateway
         self.dry_run = resolve_paper_trading_enabled(self.settings, dry_run=dry_run)
         self._execution_lock = asyncio.Lock()

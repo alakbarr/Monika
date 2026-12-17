@@ -32,7 +32,7 @@ _EXPORTED_SEAMS = (datetime, json, R_TRAILING_MODES, compute_r_ratchet_stop, _ge
 
 
 def _trade_store() -> SchedulerTradeStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("scheduler_trade_store", SchedulerTradeStorePort)
 

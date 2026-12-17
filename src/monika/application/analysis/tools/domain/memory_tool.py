@@ -45,7 +45,7 @@ _SCOPE_TO_CATEGORY: Dict[str, str] = {
 
 
 def _get_store() -> AgentChatStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("agent_chat_store", AgentChatStorePort)
 

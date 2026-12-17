@@ -132,7 +132,7 @@ async def test_market_data_charts_and_quotes(monkeypatch: pytest.MonkeyPatch, tm
     orig_ch_store = md_charts._market_store
     orig_qp_store = md_qp._market_store
     orig_qp_rt = md_qp._runtime_port
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda n, p: MdStoreStub())
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda n, p: MdStoreStub())
     assert orig_ch_store() is not None
     assert orig_qp_store() is not None
     assert orig_qp_rt() is not None
@@ -436,7 +436,7 @@ async def test_market_data_structures_and_technicals(monkeypatch: pytest.MonkeyP
 
     orig_smc_store = md_smc._market_store
     orig_tech_store = md_tech._market_store
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda n, p: StructStoreStub())
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda n, p: StructStoreStub())
     assert orig_smc_store() is not None
     assert orig_tech_store() is not None
     monkeypatch.setattr(md_smc, "_market_store", lambda: StructStoreStub())

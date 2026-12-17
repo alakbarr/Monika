@@ -21,7 +21,7 @@ import numpy as np
 import pandas as pd
 
 import monika.core.primitives.clock as clock
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.domain.market.instrument_identity import resolve_instrument_identity
 from monika.domain.ports.service_market_store_port import ServiceMarketStorePort
 from monika.domain.risk.position_sizing import get_instrument_spec

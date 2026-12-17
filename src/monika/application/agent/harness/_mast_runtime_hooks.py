@@ -100,7 +100,7 @@ async def emit_turn_pre_execute_event(ctx: Any, tool_calls: list[dict[str, Any]]
     if ctx.session is None:
         return
     try:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.agent_runtime_store_port import AgentRuntimeStorePort
 
         await resolve_port("agent_runtime_store", AgentRuntimeStorePort).emit_trading_event(

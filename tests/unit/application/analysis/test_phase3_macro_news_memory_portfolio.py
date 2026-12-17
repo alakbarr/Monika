@@ -638,7 +638,7 @@ async def test_phase3_failure_taxonomy_reranker_chronicle_and_portfolio_crowding
     fake_store.get_latest_fundamental_brief = AsyncMock(return_value=None)
     fake_store.get_latest_vix_close = AsyncMock(return_value=18.0)
     with (
-        patch("monika.application.bootstrap.resolve_port", return_value=fake_store),
+        patch("monika.core.container.resolve_port", return_value=fake_store),
         patch(
             "monika.domain.market.dynamic_correlation.get_rolling_correlation", AsyncMock(return_value=(0.8, "test"))
         ),
@@ -665,7 +665,7 @@ async def test_phase3_failure_taxonomy_reranker_chronicle_and_portfolio_crowding
         ),
     )
     with (
-        patch("monika.application.bootstrap.resolve_port", return_value=fake_store),
+        patch("monika.core.container.resolve_port", return_value=fake_store),
         patch(
             "monika.domain.market.dynamic_correlation.get_rolling_correlation", AsyncMock(return_value=(0.1, "test"))
         ),

@@ -25,7 +25,7 @@ logger = logging.getLogger("TradingAgent.TriggerChecker")
 
 
 def _trigger_store() -> SchedulerTriggerStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("scheduler_trigger_store", SchedulerTriggerStorePort)
 

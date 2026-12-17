@@ -134,7 +134,7 @@ def mark_clean_shutdown():
 
 async def _safe_notify_warning(msg: str) -> None:
     try:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
         notifier = resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort).create_notifier()
@@ -145,7 +145,7 @@ async def _safe_notify_warning(msg: str) -> None:
 
 async def _safe_notify_critical(msg: str) -> None:
     try:
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
         from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 
         notifier = resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort).create_notifier()

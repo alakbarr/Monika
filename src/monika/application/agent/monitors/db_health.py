@@ -12,7 +12,7 @@ logger = logging.getLogger("TradingAgent.DBHealth")
 
 async def run_db_health_check(agent: Any) -> None:
     """Monitor Database connection pool health."""
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
     from monika.domain.ports.agent_runtime_store_port import AgentRuntimeStorePort
     from monika.domain.ports.notification_port import NotificationPort
 

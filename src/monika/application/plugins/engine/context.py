@@ -251,7 +251,7 @@ class PluginContext:
         Execute an MCP tool via Monika's MCP client with error and timeout boundaries.
         """
         try:
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
             from monika.domain.ports.diagnostics_runtime_port import DiagnosticsRuntimePort
 
             return await resolve_port("diagnostics_runtime_port", DiagnosticsRuntimePort).call_mcp_tool(

@@ -32,7 +32,7 @@ class AdHocCycleContext:
         self.dry_run = resolve_paper_trading_enabled(self.settings, dry_run=dry_run)
 
         if container is None and (mt5_client is None or execution_service is None or risk_gate is None):
-            from monika.application.bootstrap import bootstrap_application
+            from monika.core.container import bootstrap_application
             from monika.core.container import get_container
 
             existing_container = get_container()

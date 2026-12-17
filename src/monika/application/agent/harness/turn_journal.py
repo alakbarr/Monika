@@ -18,7 +18,7 @@ import threading
 import time
 from typing import Any, Dict, FrozenSet, List, Optional
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.core.security.tool_classification import unwrap_deferred_tool_call
 from monika.domain.ports.runtime_stores_port import TurnJournalStorePort
 

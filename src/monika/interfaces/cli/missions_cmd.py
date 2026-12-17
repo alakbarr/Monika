@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from monika.application.agent.missions.mission_service import get_autonomous_mission_service
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.services.config_management_service import ConfigManagementService
 from monika.core.config.settings import load_settings
 from monika.core.config.strategy_profiles import StrategyProfileService

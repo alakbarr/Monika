@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.core.security.log_redactor import redact_sensitive_text
 from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
 from monika.domain.ports.sandbox_storage_port import SandboxAndStoragePort

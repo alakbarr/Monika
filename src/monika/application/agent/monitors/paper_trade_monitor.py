@@ -16,7 +16,7 @@ async def evaluate_manual_paper_pending_orders(session: Any) -> dict[str, Any]:
         return {"evaluated": 0, "filled_count": 0, "expired_count": 0}
     from datetime import datetime, timedelta, timezone
 
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
     from monika.domain.market.instrument_identity import symbol_query_aliases
     from monika.domain.ports.analytics_store_port import PaperTrackerStorePort
     from monika.domain.ports.terminal_store_port import TerminalStorePort
@@ -64,7 +64,7 @@ async def run_paper_trade_monitor(agent: Any) -> None:
         try:
             from monika.application.analytics.news_classification_tracker import resolve_pending_news_outcomes
             from monika.application.analytics.paper_tracker import PaperTracker
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
             from monika.application.calibration.prescreen_calibrator import resolve_pending_prescreen_logs
             from monika.domain.ports.agent_runtime_store_port import AgentRuntimeStorePort
 

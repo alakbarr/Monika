@@ -876,7 +876,7 @@ async def test_session_surface_all_branches(tmp_path: Path, monkeypatch: pytest.
 
     # flush_to_disk with & without db index
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda *_a: (_ for _ in ()).throw(RuntimeError("no db")),
     )
     flushed = await surf.flush_to_disk(index_in_db=True)
@@ -1378,7 +1378,7 @@ async def test_response_guards_stop_auditor_and_coordinator(tmp_path: Path, monk
         is None
     )
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda _n, _c: SimpleNamespace(resolve_prompt_capacity_tier=lambda **_kw: PromptCapacityTier.COMPACT),
     )
     h_compact = SimpleNamespace(
@@ -1585,7 +1585,7 @@ async def test_response_guards_stop_auditor_and_coordinator(tmp_path: Path, monk
         }
     )
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda _n, _c: SimpleNamespace(resolve_prompt_capacity_tier=lambda **_kw: PromptCapacityTier.COMPACT),
     )
     assert (
@@ -2543,7 +2543,7 @@ async def test_response_guards_stop_auditor_and_coordinator(tmp_path: Path, monk
     # dispatch_tool_batch: session pre_execute emit (ok + exc), cancel mid-batch (_execute_single_call), stall_verdict break, scheduler RuntimeError
     tdc_ctx.cycle_id = "c1"
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda _n, _c: SimpleNamespace(emit_trading_event=lambda **_kw: asyncio.sleep(0)),
     )
     tdc_ctx.session = object()
@@ -2557,7 +2557,7 @@ async def test_response_guards_stop_auditor_and_coordinator(tmp_path: Path, monk
     tdc_ctx.cancel_event.clear()
 
     monkeypatch.setattr(
-        "monika.application.bootstrap.resolve_port",
+        "monika.core.container.resolve_port",
         lambda _n, _c: (_ for _ in ()).throw(RuntimeError("emit fail")),
     )
     tdc_h._execute_planned_tool_call = lambda **kw: asyncio.sleep(

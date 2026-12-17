@@ -17,7 +17,10 @@ from typing import Any, Dict, List, Mapping, Optional
 
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
-from monika.application.bootstrap import ensure_infra_ports_registered, resolve_port
+from monika.core.container import (
+    ensure_infra_ports_registered,
+    resolve_port,
+)
 from monika.core.config.model_role_compatibility import determine_model_class
 from monika.core.config.schemas import TradingAgentConfig
 from monika.core.config.settings import load_settings

@@ -16,7 +16,7 @@ _NEWS_RESULT_KEYS = ("rss", "telegram_osint", "tradingview", "kitco", "twitter")
 async def run_scraper_loop(agent: Any) -> None:
     """Scraper background loop (interval: 1h, Stage 2 every 2h)."""
     logger.info("Scraper background loop started (interval: 1h, Stage 2 every 2h)")
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
     from monika.application.scheduler.scraper_runner import ScraperRunner
     from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
     from monika.domain.ports.agent_runtime_store_port import AgentRuntimeStorePort

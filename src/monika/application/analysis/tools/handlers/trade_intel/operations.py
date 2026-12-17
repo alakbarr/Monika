@@ -25,13 +25,13 @@ from monika.domain.ports.tool_trade_intel_store_port import ToolTradeIntelStoreP
 
 
 def _store() -> ToolTradeIntelStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("tool_trade_intel_store", ToolTradeIntelStorePort)
 
 
 def _runtime() -> ToolTradeIntelRuntimePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("tool_trade_intel_runtime_port", ToolTradeIntelRuntimePort)
 
@@ -168,7 +168,7 @@ async def handle_session_search(
 
     async def _run_with_tx(tx: Any) -> dict:
         try:
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
             from monika.domain.ports.agent_chat_store_port import AgentChatStorePort
 
             chat_store = resolve_port("agent_chat_store", AgentChatStorePort)
@@ -616,7 +616,7 @@ async def handle_close_positions_batch(
                 }
 
             # Delegate safely through ExecutionService with audit logging
-            from monika.application.bootstrap import resolve_shared_execution_service
+            from monika.core.container import resolve_shared_execution_service
 
             exec_svc = getattr(executor, "execution_service", None) or resolve_shared_execution_service(
                 settings=settings

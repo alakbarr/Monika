@@ -773,7 +773,7 @@ def test_discovery_diagnostics_doctor_cli_auth_and_adapter_shutdown(monkeypatch:
         )
     )
     with (
-        patch("monika.application.bootstrap.resolve_port", return_value=fake_port),
+        patch("monika.core.container.resolve_port", return_value=fake_port),
         patch("monika.core.security.credential_vault.vault.get_secret", return_value=None),
         patch("shutil.which", return_value=None),
         patch.dict("os.environ", {}, clear=True),
@@ -790,7 +790,7 @@ def test_discovery_diagnostics_doctor_cli_auth_and_adapter_shutdown(monkeypatch:
         )
     )
     with (
-        patch("monika.application.bootstrap.resolve_port", return_value=fake_port_v1),
+        patch("monika.core.container.resolve_port", return_value=fake_port_v1),
         patch("monika.core.security.credential_vault.vault.get_secret", return_value=None),
         patch("shutil.which", return_value=None),
         patch.dict("os.environ", {}, clear=True),

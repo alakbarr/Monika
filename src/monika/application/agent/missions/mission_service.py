@@ -20,7 +20,7 @@ from monika.application.agent.missions.mission_runner import (
 )
 from monika.application.agent.missions.mission_skill_crystallizer import crystallize_completed_mission
 from monika.application.agent.missions.omnichannel_notifier import dispatch_mission_notification
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.core.container import clear_container_singleton, resolve_container_singleton
 from monika.core.primitives.workspace_snapshot import WorkspaceSnapshot
 from monika.core.security.estop import is_estop_active

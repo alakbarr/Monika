@@ -149,7 +149,7 @@ class PaperFillEvaluator:
             return self._store
         container = get_container()
         if not container.has("paper_tracker_store"):
-            from monika.application.bootstrap import ensure_infra_ports_registered
+            from monika.core.container import ensure_infra_ports_registered
 
             ensure_infra_ports_registered()
         resolved = container.get("paper_tracker_store")

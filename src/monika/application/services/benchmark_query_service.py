@@ -11,7 +11,7 @@ import logging
 from typing import Any, Callable, Dict, List, Optional
 import uuid
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.core.config.settings import load_all_config
 from monika.core.serialization import safe_json_loads
 from monika.core.streaming.live_event_hub import broadcast_live_event

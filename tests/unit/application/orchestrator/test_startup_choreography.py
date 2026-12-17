@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-import monika.application.bootstrap as bootstrap_mod
+import monika.core.container as bootstrap_mod
 from monika.application.orchestrator import startup_choreography as sc_mod
 
 

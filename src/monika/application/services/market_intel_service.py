@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.application.services.vector_factor_service import VectorFactorService
 from monika.domain.indicators.alpha_zoo.vector_factor_engine import VectorFactorResult
 from monika.domain.ports.service_market_store_port import ServiceMarketStorePort

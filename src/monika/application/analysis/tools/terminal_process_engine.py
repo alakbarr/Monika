@@ -51,7 +51,7 @@ _ACTIVE_PROCESSES: Dict[str, Any] = {}
 _DEFAULT_ENGINE: Optional[TerminalProcessEngine] = None
 
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 
 

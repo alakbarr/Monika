@@ -24,7 +24,7 @@ logger = logging.getLogger("TradingAgent.PaperTracker")
 
 
 def _resolve_store(store: Optional[AnalyticsQueryStorePort] = None) -> AnalyticsQueryStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("analytics_query_store", AnalyticsQueryStorePort, store)
 
@@ -198,7 +198,7 @@ async def check_and_suspend_poor_performers(
                 )
 
                 try:
-                    from monika.application.bootstrap import resolve_port
+                    from monika.core.container import resolve_port
 
                     notif = resolve_port("notification_port", NotificationPort, notification_port)
                     await notif.send_warning(
@@ -399,7 +399,7 @@ async def check_recent_streak(
             "Consider pausing and reviewing recent analyses."
         )
         try:
-            from monika.application.bootstrap import resolve_port
+            from monika.core.container import resolve_port
 
             notif = resolve_port("notification_port", NotificationPort, notification_port)
             await notif.send_critical(msg)

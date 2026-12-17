@@ -210,7 +210,7 @@ async def test_macro_calendar_and_sentiment_news_filter_propagation():
         list_recent_news_items_for_symbol=AsyncMock(return_value=[news_row]),
     )
 
-    with patch("monika.application.bootstrap.resolve_port", return_value=fake_store):
+    with patch("monika.core.container.resolve_port", return_value=fake_store):
         macro_h = MacroToolHandlers()
         cal_res = await macro_h.get_economic_calendar(session=mock_session, event_name="Non-Farm")
         assert cal_res["count"] == 1

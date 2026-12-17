@@ -26,7 +26,7 @@ def _resolve_store(store: Optional[AnalyticsQueryStorePort] = None) -> Analytics
         return store
     container = get_container()
     if not container.has("analytics_query_store"):
-        from monika.application.bootstrap import ensure_infra_ports_registered
+        from monika.core.container import ensure_infra_ports_registered
 
         ensure_infra_ports_registered()
     resolved = container.get("analytics_query_store")

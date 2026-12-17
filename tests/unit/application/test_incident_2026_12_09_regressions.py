@@ -1331,7 +1331,7 @@ async def test_macro_scheduler_reporting_and_db_branch_closure(
         )
         with (
             patch(
-                "monika.application.bootstrap.resolve_port",
+                "monika.core.container.resolve_port",
                 return_value=bad_dict_store,
             ),
             patch(
@@ -1351,7 +1351,7 @@ async def test_macro_scheduler_reporting_and_db_branch_closure(
         sc_store = SimpleNamespace(
             get_system_config_value=AsyncMock(return_value=json.dumps({"total_supply_usd": 100e9}))
         )
-        with patch("monika.application.bootstrap.resolve_port", return_value=sc_store):
+        with patch("monika.core.container.resolve_port", return_value=sc_store):
             assert (await handle_get_stablecoin_liquidity({}, session=db_session))["total_supply_usd"] == 100e9
 
         sc_missing_key_store = SimpleNamespace(get_system_config_value=AsyncMock(return_value=json.dumps({"other": 1})))
@@ -1361,7 +1361,7 @@ async def test_macro_scheduler_reporting_and_db_branch_closure(
             )
         )
         with patch(
-            "monika.application.bootstrap.resolve_port",
+            "monika.core.container.resolve_port",
             side_effect=lambda name, _p=None: sc_missing_key_store if name == "tool_market_store" else sc_err_dict_rt,
         ):
             assert (await handle_get_stablecoin_liquidity({}, session=None))["error"] == "rate_limit"
@@ -1370,7 +1370,7 @@ async def test_macro_scheduler_reporting_and_db_branch_closure(
             create_data_fetcher=lambda _k, tx=None: SimpleNamespace(fetch=AsyncMock(return_value=None))
         )
         with patch(
-            "monika.application.bootstrap.resolve_port",
+            "monika.core.container.resolve_port",
             side_effect=lambda name, _p=None: sc_missing_key_store if name == "tool_market_store" else sc_none_rt,
         ):
             assert (await handle_get_stablecoin_liquidity({}, session=db_session))["status"] == "unavailable"
@@ -1382,7 +1382,7 @@ async def test_macro_scheduler_reporting_and_db_branch_closure(
             )
         )
         with patch(
-            "monika.application.bootstrap.resolve_port",
+            "monika.core.container.resolve_port",
             side_effect=lambda name, _p=None: sc_bad_store if name == "tool_market_store" else sc_rt,
         ):
             assert (await handle_get_stablecoin_liquidity({}, session=db_session))["total_supply_usd"] == 50e9
@@ -1393,7 +1393,7 @@ async def test_macro_scheduler_reporting_and_db_branch_closure(
             )
         )
         with patch(
-            "monika.application.bootstrap.resolve_port",
+            "monika.core.container.resolve_port",
             side_effect=lambda name, _p=None: (
                 SimpleNamespace(get_system_config_value=AsyncMock(return_value=None))
                 if name == "tool_market_store"
@@ -1427,7 +1427,7 @@ async def test_macro_scheduler_reporting_and_db_branch_closure(
         )
         with (
             patch(
-                "monika.application.bootstrap.resolve_port",
+                "monika.core.container.resolve_port",
                 side_effect=lambda name, _p=None: (
                     SimpleNamespace(create_macro_fetcher=dummy_fetcher)
                     if name == "scheduler_ingestion_port"

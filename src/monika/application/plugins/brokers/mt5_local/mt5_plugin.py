@@ -48,7 +48,7 @@ class MT5LocalBrokerPlugin(BrokerPlugin):
             root_settings = container.get("settings") or self.config
         except Exception:
             root_settings = self.config
-        from monika.application.bootstrap import resolve_port
+        from monika.core.container import resolve_port
 
         self.mt5_client = resolve_port("broker_gateway_port", BrokerGatewayPort).create_terminal_client(
             root_settings if isinstance(root_settings, dict) else {}

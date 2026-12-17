@@ -122,7 +122,7 @@ async def test_trade_intel_debate_and_base(monkeypatch: pytest.MonkeyPatch) -> N
 
     orig_deb_store = ti_debate._store
     orig_deb_rt = ti_debate._runtime
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda n, p: DebateStoreStub())
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda n, p: DebateStoreStub())
     assert orig_deb_store() is not None
     assert orig_deb_rt() is not None
     monkeypatch.setattr(ti_debate, "_store", lambda: DebateStoreStub())
@@ -260,7 +260,7 @@ async def test_trade_intel_debate_and_base(monkeypatch: pytest.MonkeyPatch) -> N
 
 @pytest.mark.asyncio
 async def test_trade_intel_operations(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    import monika.application.bootstrap as boot_mod
+    import monika.core.container as boot_mod
     import monika.core.config.settings as set_mod
     import monika.domain.risk.correlation_matrix as cm_mod
 
@@ -327,7 +327,7 @@ async def test_trade_intel_operations(monkeypatch: pytest.MonkeyPatch, tmp_path:
 
     orig_ops_store = ti_ops._store
     orig_ops_rt = ti_ops._runtime
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda n, p: OpsStoreStub())
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda n, p: OpsStoreStub())
     assert orig_ops_store() is not None
     assert orig_ops_rt() is not None
     monkeypatch.setattr(ti_ops, "_store", lambda: OpsStoreStub())
@@ -744,12 +744,12 @@ async def test_trade_intel_performance_reporting_and_simulation(
 
     for mod in (ti_perf, ti_rep, ti_sim):
         orig_s = mod._store
-        monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda n, p: PerfStoreStub())
+        monkeypatch.setattr("monika.core.container.resolve_port", lambda n, p: PerfStoreStub())
         assert orig_s() is not None
         monkeypatch.setattr(mod, "_store", lambda: PerfStoreStub())
 
     orig_perf_rt = ti_perf._runtime
-    monkeypatch.setattr("monika.application.bootstrap.resolve_port", lambda n, p: SimpleNamespace())
+    monkeypatch.setattr("monika.core.container.resolve_port", lambda n, p: SimpleNamespace())
     assert orig_perf_rt() is not None
 
     # Performance handlers: omitted mode now merges paper+live ('all' per schema default)

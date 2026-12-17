@@ -15,13 +15,13 @@ logger = logging.getLogger("TradingAgent.VerifiedSnapshotHandler")
 
 
 def _market_store() -> ToolMarketStorePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("tool_market_store", ToolMarketStorePort)
 
 
 def _runtime_port() -> ToolMarketRuntimePort:
-    from monika.application.bootstrap import resolve_port
+    from monika.core.container import resolve_port
 
     return resolve_port("tool_market_runtime_port", ToolMarketRuntimePort)
 

@@ -12,7 +12,7 @@ from typing import Any, Mapping, Optional
 
 import aiohttp
 
-from monika.application.bootstrap import resolve_port
+from monika.core.container import resolve_port
 from monika.core.config.atomic_writer import AtomicConfigWriter
 from monika.core.config.settings import load_settings, resolve_config_path
 from monika.core.paths import atomic_write_text, get_config_dir, get_data_dir
