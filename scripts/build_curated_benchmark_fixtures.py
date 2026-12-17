@@ -18,7 +18,6 @@ import json
 import logging
 import psycopg2
 from pathlib import Path
-from datetime import datetime, timezone
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("BuildBenchmarkFixtures")

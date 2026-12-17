@@ -42,7 +42,6 @@ from monika.core.analytics.pricing import cost_usd
 from monika.application.analysis.debate.bull_analyst import generate_bull_advocacy
 from monika.application.analysis.debate.bear_analyst import generate_bear_dissent
 from monika.application.analysis.debate.investment_judge import evaluate_debate
-from monika.application.analysis.debate.exact_decimal_math import to_exact_decimal, exact_rr_ratio
 
 # Evaluated models (Claude Opus 5.5 and Grok 4.6 explicitly excluded)
 MODELS_TO_BENCHMARK = [

@@ -10,6 +10,12 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+SRC_DIR = REPO_ROOT / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from monika.interfaces.cli.platform_compat import ensure_utf8_streams
+
 FRONTEND_SRC = REPO_ROOT / "frontend" / "src"
 INDEX_CSS = FRONTEND_SRC / "index.css"
 
@@ -54,7 +60,7 @@ def scan_g1_forbidden_effects():
     raw_hex_hits = []
 
     for p in sorted(FRONTEND_SRC.rglob("*")):
-        if p.suffix not in (".tsx", ".ts", ".css"):
+        if p.suffix not in (".tsx", ".ts", ".css") or "__tests__" in p.parts or ".test." in p.name:
             continue
         text = p.read_text(encoding="utf-8", errors="ignore")
         rel_path = p.relative_to(REPO_ROOT)
@@ -84,6 +90,7 @@ def scan_g1_forbidden_effects():
     for hit in raw_hex_hits[:15]:
         print(f"  - {hit[0]}:{hit[1]} [{hit[2]}]: {hit[3]}")
     print()
+    return len(forbidden_hits) + len(sub_1px_hits)
 
 
 def scan_g2_contrast():
@@ -129,6 +136,7 @@ def scan_g2_contrast():
         print(f"  [{status}] {ratio:5.2f}:1 (req >= {min_req}:1) - {label} ({fg} on {bg})")
 
     print(f"Total Contrast Failures: {failures}\n")
+    return failures
 
 
 def scan_g3_type_floor():
@@ -136,7 +144,7 @@ def scan_g3_type_floor():
     small_font_pat = re.compile(r"(?:font-size|fontSize)\s*:\s*['\"]?([0-9]+(?:\.[0-9]+)?)px")
     hits = []
     for p in sorted(FRONTEND_SRC.rglob("*")):
-        if p.suffix not in (".tsx", ".ts", ".css"):
+        if p.suffix not in (".tsx", ".ts", ".css") or "__tests__" in p.parts or ".test." in p.name:
             continue
         text = p.read_text(encoding="utf-8", errors="ignore")
         rel_path = p.relative_to(REPO_ROOT)
@@ -166,13 +174,17 @@ def scan_g4_affordances():
     for hit in hits:
         print(f"  - {hit[0]}:{hit[1]}: {hit[2]}")
     print()
+    return len(hits)
 
 
 if __name__ == "__main__":
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
-    scan_g1_forbidden_effects()
-    scan_g2_contrast()
+    ensure_utf8_streams()
+    violations = 0
+    violations += scan_g1_forbidden_effects()
+    violations += scan_g2_contrast()
     scan_g3_type_floor()
-    scan_g4_affordances()
+    violations += scan_g4_affordances()
+    if violations > 0:
+        print(f"[FAIL] UX audit detected {violations} critical violation(s).")
+        sys.exit(1)
     print("Scan completed successfully.")

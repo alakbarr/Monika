@@ -12,7 +12,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 # Set up paths
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -20,6 +20,8 @@ _src_dir = REPO_ROOT / "src"
 if str(_src_dir) not in sys.path:
     sys.path.insert(0, str(_src_dir))
 os.chdir(str(REPO_ROOT))
+
+from monika.core.paths import get_data_dir
 
 # Ensure stdout handles UTF-8 on Windows
 if sys.stdout.encoding != "utf-8":
@@ -109,8 +111,8 @@ MODELS_TO_BENCHMARK = [
     },
 ]
 
-JSON_OUTPUT_PATH = REPO_ROOT / "data" / "benchmark_results" / "benchmark_stage2_results.json"
-MARKDOWN_OUTPUT_PATH = REPO_ROOT / "data" / "benchmark_results" / "benchmark_stage2_per_asset_openrouter.md"
+JSON_OUTPUT_PATH = get_data_dir() / "benchmark_results" / "benchmark_stage2_results.json"
+MARKDOWN_OUTPUT_PATH = get_data_dir() / "benchmark_results" / "benchmark_stage2_per_asset_openrouter.md"
 
 
 def extract_turn_details(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

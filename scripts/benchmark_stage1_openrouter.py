@@ -12,7 +12,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 # Set up paths
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -20,6 +20,8 @@ _src_dir = REPO_ROOT / "src"
 if str(_src_dir) not in sys.path:
     sys.path.insert(0, str(_src_dir))
 os.chdir(str(REPO_ROOT))
+
+from monika.core.paths import get_data_dir
 
 # Ensure stdout handles UTF-8 on Windows
 if sys.stdout.encoding != "utf-8":
@@ -39,7 +41,6 @@ from monika.application.benchmark.task_specs import _stage1_system_prompt, STAGE
 from monika.application.benchmark.fixture_loader import get_synthetic_stage1_bundle
 from monika.application.analysis.tools.tools_definitions import MACRO_ANALYSIS_TOOLS
 from monika.application.analysis.prefetch.stage1_prefetcher import (
-    PREFETCH_KEY_TO_TOOL,
     CORE_STAGE1_PREFETCH_TOOLS,
     prune_stage1_tools,
 )
@@ -113,8 +114,8 @@ MODELS_TO_BENCHMARK = [
     },
 ]
 
-JSON_OUTPUT_PATH = REPO_ROOT / "data" / "benchmark_results" / "benchmark_stage1_results.json"
-MARKDOWN_OUTPUT_PATH = REPO_ROOT / "data" / "benchmark_results" / "benchmark_stage1_fundamental_openrouter.md"
+JSON_OUTPUT_PATH = get_data_dir() / "benchmark_results" / "benchmark_stage1_results.json"
+MARKDOWN_OUTPUT_PATH = get_data_dir() / "benchmark_results" / "benchmark_stage1_fundamental_openrouter.md"
 
 
 def extract_turn_details(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

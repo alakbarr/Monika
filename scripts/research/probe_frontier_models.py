@@ -22,7 +22,6 @@ if _SRC_DIR not in sys.path:
 import asyncio
 import json
 import logging
-import os
 import sys
 import time
 from typing import Any, Dict

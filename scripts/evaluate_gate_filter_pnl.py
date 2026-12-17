@@ -49,7 +49,6 @@ from monika.core.risk.quant_scorecard import (
     build_quant_scorecard,
     evaluate_analysis_scorecard,
     is_quantitative_source,
-    validate_quant_scorecard,
 )
 from monika.infrastructure.database.models import BacktestTrade
 

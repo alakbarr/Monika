@@ -7,14 +7,9 @@ and realistic broker friction, and extracts at least 15 verified playbooks
 per asset with genuine positive statistical edge (PF >= 1.08, Sharpe >= 0.50, DD <= 15%).
 """
 
-import os
 import sys
-import math
-import json
-import hashlib
-from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from typing import Dict, List, Any, Optional, Tuple
+from typing import Tuple
 
 import numpy as np
 import pandas as pd
@@ -22,12 +17,6 @@ import pandas as pd
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR / "src"))
 
-import MetaTrader5 as mt5
-
-from monika.application.backtest.outcome_evaluator import ASSET_FRICTION_PROFILE
-from monika.application.skills.trading_skill_linter import TradingSkillLinter
-from monika.application.analysis.memory.playbook_linter import PlaybookLinter
-from monika.application.analysis.memory.playbook_ledger import PlaybookLedger, PlaybookMetadata, PlaybookState
 
 PLAYBOOKS_DIR = ROOT_DIR / "skills" / "trading" / "playbooks"
 PLAYBOOKS_DIR.mkdir(parents=True, exist_ok=True)

@@ -4,7 +4,6 @@ import math
 from typing import Any, Optional
 import numpy as np
 import pandas as pd
-from scipy import stats
 import MetaTrader5 as mt5
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

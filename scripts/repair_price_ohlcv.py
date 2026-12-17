@@ -20,9 +20,9 @@ import argparse
 import asyncio
 import logging
 import sys
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List
 
-from sqlalchemy import func, select, text
+from sqlalchemy import select, text
 
 import sys
 from pathlib import Path
@@ -33,7 +33,7 @@ if _SRC_DIR not in sys.path:
 from monika.core.config.settings import load_settings
 from monika.infrastructure.brokers.mt5.broker_time import BrokerTimeResolver
 from monika.infrastructure.database.db import get_session
-from monika.infrastructure.database.models import PriceOHLCV, PriceOHLCVRejected
+from monika.infrastructure.database.models import PriceOHLCV
 from monika.interfaces.cli.platform_compat import ensure_utf8_streams
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")

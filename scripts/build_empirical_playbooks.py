@@ -11,14 +11,11 @@ and generates exactly 30 verified institutional trading playbooks per asset (240
 - PlaybookLifecycleFSM state management (.playbook_lifecycle.json)
 """
 
-import os
 import sys
-import math
 import json
-import hashlib
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Any, Optional, Tuple
+from typing import Dict, Any, Tuple
 
 import numpy as np
 import pandas as pd
@@ -30,6 +27,7 @@ sys.path.insert(0, str(Path(ROOT_DIR) / "src"))
 
 import MetaTrader5 as mt5
 
+from monika.core.paths import get_runtime_skills_dir
 from monika.application.backtest.outcome_evaluator import ASSET_FRICTION_PROFILE
 from monika.application.backtest.performance_metrics import (
     compute_trade_statistics,
@@ -37,14 +35,13 @@ from monika.application.backtest.performance_metrics import (
 )
 from monika.application.skills.trading_skill_linter import TradingSkillLinter
 from monika.application.analysis.memory.playbook_linter import PlaybookLinter
-from monika.application.analysis.memory.playbook_ledger import PlaybookLedger, PlaybookMetadata, PlaybookState
+from monika.application.analysis.memory.playbook_ledger import PlaybookLedger
 from scripts.empirical_alpha.evaluator import EmpiricalEvaluator
 from scripts.empirical_alpha.signals import build_all_signals
 from scripts.empirical_alpha.metadata import get_setup_metadata
 
 
-PLAYBOOKS_DIR = ROOT_DIR / "skills" / "trading" / "playbooks"
-PLAYBOOKS_DIR.mkdir(parents=True, exist_ok=True)
+PLAYBOOKS_DIR = get_runtime_skills_dir() / "trading" / "playbooks"
 
 
 def get_pip_size(symbol: str) -> float:
@@ -429,10 +426,6 @@ class Evaluator:
         }
 
 
-from scripts.empirical_alpha.baseline_signals import get_all_signal_generators
-from scripts.empirical_alpha.metadata import SETUP_DOCS
-
-
 def generate_playbook_markdown(
     symbol: str, setup_id: str, meta: Dict[str, Any], metrics: Dict[str, Any], params: Dict[str, Any]
 ) -> str:
@@ -541,6 +534,7 @@ def run_pipeline():
     ts_linter = TradingSkillLinter()
     pb_linter = PlaybookLinter()
 
+    PLAYBOOKS_DIR.mkdir(parents=True, exist_ok=True)
     lifecycle_path = PLAYBOOKS_DIR / ".playbook_lifecycle.json"
     lifecycle_data = {}
     if lifecycle_path.exists():

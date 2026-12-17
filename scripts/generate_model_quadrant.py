@@ -4,7 +4,6 @@
 
 import csv
 import json
-import os
 import statistics
 from pathlib import Path
 

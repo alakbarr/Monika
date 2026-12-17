@@ -24,6 +24,7 @@ from monika.domain.indicators.classic import (
     compute_moving_averages as _canonical_mas,
     compute_rsi as _canonical_rsi,
     compute_stochastic as _canonical_stoch,
+    compute_vwap as _canonical_vwap,
 )
 from monika.domain.ports.runtime_ports import get_pip_size as _canonical_get_pip_size
 
@@ -96,23 +97,15 @@ def calculate_vwap(
     volumes: np.ndarray,
     datetimes: pd.DatetimeIndex,
 ) -> np.ndarray:
-    n = len(closes)
-    typical_price = (highs + lows + closes) / 3.0
-    vwap = np.zeros(n, dtype=float)
-    cum_pv = 0.0
-    cum_vol = 0.0
-    current_day = -1
-    for i in range(n):
-        day = datetimes[i].day
-        if day != current_day:
-            cum_pv = 0.0
-            cum_vol = 0.0
-            current_day = day
-        vol = float(volumes[i]) if volumes[i] > 0 else 0.0
-        cum_pv += typical_price[i] * vol
-        cum_vol += vol
-        vwap[i] = cum_pv / cum_vol if cum_vol > 0 else float(typical_price[i])
-    return vwap
+    if len(closes) == 0:
+        return np.zeros(0, dtype=float)
+    s_vwap = _canonical_vwap(
+        pd.Series(highs, index=datetimes, dtype=float),
+        pd.Series(lows, index=datetimes, dtype=float),
+        pd.Series(closes, index=datetimes, dtype=float),
+        pd.Series(volumes, index=datetimes, dtype=float),
+    )
+    return s_vwap.to_numpy(dtype=float)
 
 
 def calculate_macd(

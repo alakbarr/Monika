@@ -6,7 +6,6 @@ Runs the harness audit and prints a one-line verdict per check,
 mirroring the contract verification that runs before major releases.
 """
 
-import asyncio
 import sys
 from pathlib import Path
 
