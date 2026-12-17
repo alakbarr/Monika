@@ -268,7 +268,10 @@ async def test_decision_provider_decide_classify_json_and_generate_content():
         assert res["_is_high_confidence"] is True
         assert fake_session.calls[0]["headers"]["x-goog-api-key"] == "AIzaFakeKeyOne1234567890"
         assert isinstance(fake_session.calls[0]["json"]["input"], str)
-        assert "criteria" not in fake_session.calls[0]["json"]["questions"]["veto_trade"]
+        assert fake_session.calls[0]["json"]["questions"]["veto_trade"]["criteria"] == {
+            "true_description": "Tail risk",
+            "false_description": "Safe",
+        }
         provider._save_token_usage.assert_awaited_once()
         assert provider._save_token_usage.call_args.kwargs["output_tokens"] == 0
         assert provider._save_token_usage.call_args.kwargs["cost_source"] == "gemini_free_tier"
