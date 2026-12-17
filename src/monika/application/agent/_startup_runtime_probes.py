@@ -196,8 +196,21 @@ async def check_api_keys(checker: Any) -> Tuple[bool, List[str]]:
                 client = factory._create_client_instance(model_id, {"max_tokens": 256})
                 if client:
                     logger.info(f"  [TEST] Pinging {prov_name} (model: {model_id})...")
+                    native_flag = getattr(client, "supports_native_decisions", None)
+                    is_native_dec = native_flag is True
+                    if native_flag is None:
+                        from monika.core.models.resolver import resolve_model_entry
+                        from monika.core.models.store import ModelCatalogStore
+
+                        _, spec = resolve_model_entry(model_id, ModelCatalogStore.get_instance().get_snapshot())
+                        low_id = str(model_id or "").lower()
+                        is_native_dec = bool(
+                            (spec is not None and spec.capabilities.supports_native_decisions)
+                            or "jev" in low_id
+                            or "gemini-decision" in low_id
+                        )
                     async with asyncio.timeout(ping_timeout):
-                        if prov_name == "typesafe" or "jev" in model_id.lower():
+                        if is_native_dec:
                             res = await client.classify_json(
                                 "ping", schema={"type": "object", "properties": {"ok": {"type": "boolean"}}}
                             )

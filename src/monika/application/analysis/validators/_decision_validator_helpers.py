@@ -29,10 +29,13 @@ from monika.domain.ports.runtime_ports import (
 def _is_calibration_enabled(settings: Mapping[str, Any] | None) -> bool:
     if not isinstance(settings, Mapping):
         return False
+    if "confidence_calibration" not in settings or settings.get("confidence_calibration") is None:
+        return True
     cal_cfg = settings.get("confidence_calibration")
     if not isinstance(cal_cfg, Mapping):
         return False
-    return bool(cal_cfg.get("decision_model_calibration_enabled", True))
+    val = cal_cfg.get("decision_model_calibration_enabled")
+    return True if val is None else bool(val)
 
 
 def eval_noul_flag(
@@ -119,8 +122,10 @@ async def invoke_validator_with_optional_ensemble(
     decision_questions: dict[str, Any],
     prob_key: str,
     temperature: float = 0.0,
+    positive_is_hazard: bool = True,
+    is_multimodal: bool = False,
 ) -> tuple[dict[str, Any] | None, BinaryEnsembleVerdict | None]:
-    """Execute validator natively and fuse with Asymmetric Ensemble v2 when configured."""
+    """Execute validator natively and fuse with Selective/Asymmetric Ensemble when configured."""
     if getattr(primary_client, "supports_native_decisions", False) is not True:
         return await primary_call(), None
 
@@ -129,7 +134,7 @@ async def invoke_validator_with_optional_ensemble(
         _create_secondary_client(settings, primary_client, task_role, cfg.secondary_model) if cfg.enabled else None
     )
     calibrator = get_decision_calibrator() if _is_calibration_enabled(settings) else None
-    primary_model = _resolve_model_name(primary_client, "gemini-decision-1")
+    primary_model = _resolve_model_name(primary_client, "gemini-decision-2")
 
     if secondary_client is None:
         primary_res = await primary_call()
@@ -141,7 +146,10 @@ async def invoke_validator_with_optional_ensemble(
                 primary_res = {**primary_res, "_noul_probs": noul_map}
         return primary_res, None
 
-    sec_questions = normalize_decisions_questions(decision_questions, allow_indeterminate=True)
+    sec_questions = normalize_decisions_questions(
+        decision_questions, noul_criteria_mode="preserve", allow_indeterminate=True
+    )
+    secondary_supports_vision = getattr(secondary_client, "supports_vision", False) is True
 
     async def _secondary_call() -> dict[str, Any] | None:
         return await secondary_client.classify_json(
@@ -168,6 +176,9 @@ async def invoke_validator_with_optional_ensemble(
         primary_model=primary_model,
         secondary_model=cfg.secondary_model,
         task_role=task_role,
+        positive_is_hazard=positive_is_hazard,
+        is_multimodal=is_multimodal,
+        secondary_supports_vision=secondary_supports_vision,
     )
 
     chosen: dict[str, Any] | None = None
@@ -179,7 +190,11 @@ async def invoke_validator_with_optional_ensemble(
     if chosen is None:
         return None, verdict
 
-    chosen["_ensemble"] = {
+    noul_map = dict(chosen.get("_noul_probs") or {})
+    noul_map[prob_key] = round(float(verdict.p_fused), 4)
+    chosen["_noul_probs"] = noul_map
+
+    ens_meta = {
         "p_fused": verdict.p_fused,
         "p_primary": verdict.p_primary,
         "p_secondary": verdict.p_secondary,
@@ -189,7 +204,10 @@ async def invoke_validator_with_optional_ensemble(
         "flagged": verdict.flagged,
         "primary_available": verdict.primary_available,
         "secondary_available": verdict.secondary_available,
+        "positive_is_hazard": positive_is_hazard,
     }
+    chosen["_ensemble"] = ens_meta
+    chosen["_ensemble_verdict"] = ens_meta
     return chosen, verdict
 
 

@@ -319,16 +319,21 @@ class CycleBudgetConfig(SubscriptableConfig):
 
 
 class DecisionEnsembleConfig(SubscriptableConfig):
-    """Configuration for Asymmetric Brier-Weighted Decision Ensemble v2."""
+    """Configuration for Asymmetric Brier-Weighted Decision Ensemble v3."""
 
     enabled: bool = True
+    mode: Literal["selective_uncertainty", "always_on"] = "selective_uncertainty"
+    uncertainty_band_low: float = Field(default=0.10, ge=0.0, le=0.5)
+    uncertainty_band_high: float = Field(default=0.90, ge=0.5, le=1.0)
     secondary_model: str = "opencode/jev-1.13-free"
-    primary_weight: float = Field(default=0.72, ge=0.0, le=1.0)
-    secondary_weight: float = Field(default=0.28, ge=0.0, le=1.0)
-    smoothing_alpha: float = Field(default=0.05, ge=0.0, le=0.5)
+    primary_weight: float = Field(default=0.85, ge=0.0, le=1.0)
+    secondary_weight: float = Field(default=0.15, ge=0.0, le=1.0)
+    smoothing_alpha: float = Field(default=0.02, ge=0.0, le=0.5)
     secondary_timeout_seconds: float = Field(default=1.2, ge=0.1, le=30.0)
     jsd_escalation_threshold: float = Field(default=0.15, ge=0.0, le=1.0)
     payload_qps_pacing_seconds: float = Field(default=1.5, ge=0.0, le=30.0)
+    multi_key_payload_qps_pacing_seconds: float = Field(default=0.25, ge=0.0, le=30.0)
+    multi_key_pacing_min_keys: int = Field(default=4, ge=1, le=100)
     primary_positive_threshold: float = Field(default=0.58, ge=0.0, le=1.0)
     secondary_positive_threshold: float = Field(default=0.65, ge=0.0, le=1.0)
     fused_positive_threshold: float = Field(default=0.55, ge=0.0, le=1.0)
@@ -710,6 +715,7 @@ class TradingConfig(SubscriptableConfig):
     strategy_profile: str | None = Field(default="penta_multi_asset")
     previous_strategy_profile: str | None = Field(default=None)
     decision_mode: Literal["ai_only", "hybrid", "quant_profile"] | None = Field(default="hybrid")
+    specialist_decision_pretriage_enabled: bool = True
     ai_engine: Literal["classic_confluence", "macro_regime_council"] | None = Field(default=DEFAULT_AI_ENGINE)
     allow_hedging: bool | None = Field(default=DEFAULT_ALLOW_HEDGING)
     cost_mode: str | None = "standard"

@@ -632,6 +632,7 @@ def resolve_native_decision_client(
     primary_client: Any = None,
     gateway_role: str = "decision_trigger_validator",
     task_role: str = "decision_trigger_validator",
+    fallback_decision_role: str | None = None,
     require_vision: bool = False,
 ) -> Any:
     """Resolve explicit/gateway/configured native Decision client failing closed on mock gateways."""
@@ -645,26 +646,36 @@ def resolve_native_decision_client(
 
     if primary_client is not None and callable(getattr(primary_client, "classify_json", None)):
         return primary_client
+    roles_to_try: list[str] = []
+    for role_cand in (gateway_role, task_role, fallback_decision_role):
+        if role_cand and role_cand not in roles_to_try:
+            roles_to_try.append(role_cand)
+
     if model_gateway is not None:
-        for method_name in ("resolve_client_for_role", "resolve_client_with_fallback"):
-            resolver = getattr(model_gateway, method_name, None)
-            if callable(resolver):
-                try:
-                    candidate = resolver(gateway_role, settings=settings)
-                    if _is_eligible(candidate):
-                        return candidate
-                except Exception as exc:
-                    logging.getLogger(__name__).debug(
-                        "Model gateway %s failed for %s: %s", method_name, gateway_role, exc
-                    )
-                    continue
+        for role_name in roles_to_try:
+            for method_name in ("resolve_client_for_role", "resolve_client_with_fallback"):
+                resolver = getattr(model_gateway, method_name, None)
+                if callable(resolver):
+                    try:
+                        candidate = resolver(role_name, settings=settings)
+                        if _is_eligible(candidate):
+                            return candidate
+                    except Exception as exc:
+                        logging.getLogger(__name__).debug(
+                            "Model gateway %s failed for %s: %s", method_name, role_name, exc
+                        )
+                        continue
     if isinstance(settings, Mapping) and isinstance(settings.get("llm"), Mapping):
-        try:
-            candidate = get_llm_client_for_task(task_role, dict(settings))
-            if _is_eligible(candidate):
-                return candidate
-        except Exception:
-            return None
+        for role_name in roles_to_try:
+            if role_name == gateway_role and gateway_role != task_role:
+                continue
+            try:
+                candidate = get_llm_client_for_task(role_name, dict(settings))
+                if _is_eligible(candidate):
+                    return candidate
+            except Exception as exc:
+                logging.getLogger(__name__).debug("Decision role %s fallback skipped: %s", role_name, exc)
+                continue
     return None
 
 

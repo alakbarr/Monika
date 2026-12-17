@@ -157,6 +157,8 @@ class TelegramConfig(SubscriptableConfig):
     enabled: bool | None = False
     polling_enabled: bool | None = True
     voice_transcription_model: str | None = "gemini-3.8-flash"
+    voice_native_audio_triage_enabled: bool = False
+    media_visual_guard_enabled: bool = True
     connect_timeout: float | None = Field(default=15.0, gt=0.0)
     read_timeout: float | None = Field(default=30.0, gt=0.0)
     write_timeout: float | None = Field(default=20.0, gt=0.0)
@@ -365,6 +367,7 @@ class ZomaVisualAuditorConfig(SubscriptableConfig):
     down_weight_multiplier: float = Field(default=0.50, ge=0.1, le=1.0)
     single_chart_qps_seconds: float = Field(default=1.5, ge=0.0, le=10.0)
     visual_conviction_sizing_mode: Literal["shadow_telemetry", "soft_sizing"] = "shadow_telemetry"
+    image_resolution: Literal["low", "medium", "high"] = "medium"
     max_calls_per_minute: float | None = Field(default=None, ge=1.0, le=1000.0)
 
 

@@ -57,6 +57,7 @@ DECISION_MODEL_OPENROUTER_ALIASES: dict[str, str] = {
     "jev-1.13": "typesafe/jev-1.13",
     "typesafe/jev-1.13": "typesafe/jev-1.13",
     "google/gemini-decision-1": "google/gemini-decision-1",
+    "google/gemini-decision-2": "google/gemini-decision-2",
     "liquid-d1": "liquid/lfm-2.5-2.6b:free",
     "lfm-7b-d1": "liquid/lfm-2.5-2.6b:free",
     "liquid/lfm-7b-d1": "liquid/lfm-2.5-2.6b:free",
@@ -80,6 +81,7 @@ OPENROUTER_NATIVE_DECISION_MODELS: frozenset[str] = frozenset(
         "jev-1.14",
         "jev-1.13",
         "google/gemini-decision-1",
+        "google/gemini-decision-2",
         "openai/gpt-6-luna-decisions",
     }
 )

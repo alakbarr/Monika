@@ -3,8 +3,17 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import hashlib
 import math
-from typing import Any
+import re
+from typing import TYPE_CHECKING, Any, Union
+
+import msgspec
+from typesafe_sdk import ChoiceAnswer, NoulAnswer, ScoreAnswer, SystemOneResponse as DecisionResponse, Usage
+
+_VALID_KEY_CHARS_RE = re.compile(r"[^A-Za-z0-9_-]+")
+_MULTI_UNDERSCORE_RE = re.compile(r"_+")
+_MAX_DECISION_KEY_LEN = 64
 
 
 def safe_finite_float(value: Any) -> float | None:
@@ -108,10 +117,198 @@ def score_distribution_stats(probs_map: Mapping[Any, float] | None) -> tuple[flo
     return mean, std, is_bimodal
 
 
+def sanitize_decision_question_key(raw_key: str, used: set[str]) -> str:
+    """Normalize a question key to unique 1..64 ASCII `[A-Za-z0-9_-]+` characters."""
+    text = str(raw_key or "")
+    cleaned = _MULTI_UNDERSCORE_RE.sub("_", _VALID_KEY_CHARS_RE.sub("_", text)).strip("_-")
+    if not cleaned:
+        cleaned = "q_key"
+    if len(cleaned) <= _MAX_DECISION_KEY_LEN and cleaned not in used:
+        used.add(cleaned)
+        return cleaned
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:8]
+    candidate = f"{cleaned[:55]}_{digest}"
+    counter = 1
+    while candidate in used:
+        suffix = f"_{digest}_{counter}"
+        candidate = f"{cleaned[: max(1, _MAX_DECISION_KEY_LEN - len(suffix))]}{suffix}"
+        counter += 1
+    used.add(candidate)
+    return candidate
+
+
+def sanitize_decision_question_map(questions: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, str]]:
+    """Sanitize all question keys to wire-safe identifiers and return `(sanitized_map, wire_to_orig)`."""
+    used: set[str] = set()
+    sanitized: dict[str, Any] = {}
+    wire_to_orig: dict[str, str] = {}
+    for orig_key, q_val in questions.items():
+        orig_str = str(orig_key)
+        wire_key = sanitize_decision_question_key(orig_str, used)
+        sanitized[wire_key] = q_val
+        wire_to_orig[wire_key] = orig_str
+    return sanitized, wire_to_orig
+
+
+def _remap_keyed_collection(container: Any, wire_to_orig: Mapping[str, str]) -> Any:
+    if isinstance(container, Mapping):
+        return {wire_to_orig.get(str(k), str(k)): v for k, v in container.items()}
+    if isinstance(container, list):
+        return [wire_to_orig.get(str(item), str(item)) for item in container]
+    return container
+
+
+def remap_sanitized_decision_answers(parsed: Any, wire_to_orig: Mapping[str, str]) -> Any:
+    """Restore original caller keys from wire-sanitized keys on DecisionResponse or dict payloads."""
+    if not wire_to_orig or all(k == v for k, v in wire_to_orig.items()):
+        return parsed
+    if isinstance(parsed, Mapping):
+        remapped: dict[str, Any] = {}
+        meta_keys = {
+            "_noul_probs",
+            "_confidences",
+            "_probabilities",
+            "_score_spread_confidences",
+            "_score_stds",
+            "_entropies",
+            "_bimodal_questions",
+            "_indeterminate_questions",
+        }
+        for k, v in parsed.items():
+            ks = str(k)
+            if ks in meta_keys:
+                remapped[ks] = _remap_keyed_collection(v, wire_to_orig)
+            elif ks.startswith("_"):
+                remapped[ks] = v
+            else:
+                remapped[wire_to_orig.get(ks, ks)] = v
+        return remapped
+    answers = getattr(parsed, "answers", None)
+    if isinstance(answers, Mapping):
+        remapped_ans = {wire_to_orig.get(str(k), str(k)): v for k, v in answers.items()}
+        boxes = getattr(parsed, "boxes", None)
+        kwargs: dict[str, Any] = {
+            "model": getattr(parsed, "model", ""),
+            "answers": remapped_ans,
+            "usage": getattr(parsed, "usage", None),
+        }
+        if isinstance(boxes, Mapping) and boxes:
+            kwargs["boxes"] = {wire_to_orig.get(str(k), str(k)): v for k, v in boxes.items()}
+        return type(parsed)(**kwargs)
+    return parsed
+
+
+def is_score_uncertain(
+    result: Mapping[str, Any] | None,
+    key: str,
+    *,
+    min_spread_confidence: float = 0.50,
+) -> bool:
+    """Return True when a Score answer is missing, bimodal, or below `min_spread_confidence`."""
+    if not isinstance(result, Mapping):
+        return True
+    bimodal = result.get("_bimodal_questions")
+    if isinstance(bimodal, Sequence) and not isinstance(bimodal, (str, bytes)) and key in bimodal:
+        return True
+    spread_map = result.get("_score_spread_confidences")
+    conf_map = spread_map if isinstance(spread_map, Mapping) and key in spread_map else result.get("_confidences")
+    if not isinstance(conf_map, Mapping):
+        return True
+    conf = safe_finite_float(conf_map.get(key))
+    if conf is None:
+        return True
+    return conf < float(min_spread_confidence)
+
+
+class BoxAnswer(msgspec.Struct, frozen=True, kw_only=True):
+    """Spatial/interval bounding-box answer emitted by Jev 1.14 `box` primitive."""
+
+    box: Any
+    confidence: float = 1.0
+    label: str = ""
+
+
+def _build_rich_decision_models(
+    noul_base: type[NoulAnswer],
+    response_base: type[DecisionResponse],
+) -> tuple[type[NoulAnswer], type[DecisionResponse]]:
+    """Build RichNoulAnswer and RichDecisionResponse for msgspec (0.6.x) or pydantic (0.7.x+) SDK bases."""
+    if issubclass(noul_base, msgspec.Struct):
+
+        class _MsgspecRichNoulAnswer(noul_base, frozen=True, kw_only=True):
+            confidence: float | None = None
+
+        class _MsgspecRichDecisionResponse(response_base, frozen=True, kw_only=True):
+            boxes: dict[str, BoxAnswer] = msgspec.field(default_factory=dict)
+
+        _MsgspecRichNoulAnswer.__name__ = "RichNoulAnswer"
+        _MsgspecRichNoulAnswer.__qualname__ = "RichNoulAnswer"
+        _MsgspecRichDecisionResponse.__name__ = "RichDecisionResponse"
+        _MsgspecRichDecisionResponse.__qualname__ = "RichDecisionResponse"
+        return _MsgspecRichNoulAnswer, _MsgspecRichDecisionResponse
+
+    from pydantic import ConfigDict, PrivateAttr
+
+    class _PydanticRichNoulAnswer(noul_base):
+        model_config = ConfigDict(frozen=True)
+        confidence: float | None = None
+
+    class _PydanticRichDecisionResponse(response_base):
+        model_config = ConfigDict(frozen=True)
+        _extra_boxes: dict[str, BoxAnswer] = PrivateAttr(default_factory=dict)
+
+        def __init__(self, *, boxes: dict[str, BoxAnswer] | None = None, **data: Any) -> None:
+            super().__init__(**data)
+            object.__setattr__(self, "_extra_boxes", dict(boxes) if boxes is not None else {})
+
+        @property
+        def boxes(self) -> dict[str, BoxAnswer]:
+            return self._extra_boxes
+
+    _PydanticRichNoulAnswer.__name__ = "RichNoulAnswer"
+    _PydanticRichNoulAnswer.__qualname__ = "RichNoulAnswer"
+    _PydanticRichDecisionResponse.__name__ = "RichDecisionResponse"
+    _PydanticRichDecisionResponse.__qualname__ = "RichDecisionResponse"
+    return _PydanticRichNoulAnswer, _PydanticRichDecisionResponse
+
+
+if TYPE_CHECKING:
+
+    class RichNoulAnswer(NoulAnswer, frozen=True):
+        confidence: float | None = None
+
+        def __init__(self, *, noul: float, confidence: float | None = None) -> None:
+            return None
+
+    class RichDecisionResponse(DecisionResponse, frozen=True):
+        boxes: dict[str, BoxAnswer]
+
+        def __init__(
+            self,
+            *,
+            model: str,
+            answers: Mapping[str, Union[ChoiceAnswer, ScoreAnswer, NoulAnswer]],
+            usage: Usage,
+            boxes: dict[str, BoxAnswer] | None = None,
+        ) -> None:
+            return None
+
+else:
+    RichNoulAnswer, RichDecisionResponse = _build_rich_decision_models(NoulAnswer, DecisionResponse)
+
+
 __all__ = [
+    "BoxAnswer",
+    "RichDecisionResponse",
+    "RichNoulAnswer",
+    "_build_rich_decision_models",
     "extract_binary_prob",
+    "is_score_uncertain",
     "parse_noul_bool",
+    "remap_sanitized_decision_answers",
     "safe_finite_float",
+    "sanitize_decision_question_key",
+    "sanitize_decision_question_map",
     "score_distribution_stats",
     "shannon_entropy",
 ]

@@ -133,6 +133,14 @@ class FallbackClientWrapper(BaseLLMClient):
         return bool(get_model_capabilities(target_model).supports_native_decisions)
 
     @property
+    def supports_vision(self) -> bool:
+        """Return True when the currently active/primary model supports image/PDF vision inputs."""
+        from monika.infrastructure.providers.capabilities import get_model_capabilities
+
+        target_model = self.model or self.primary
+        return bool(get_model_capabilities(target_model).supports_vision)
+
+    @property
     def provider_name(self) -> str:
         """Return the provider name of the currently active model slot."""
         try:

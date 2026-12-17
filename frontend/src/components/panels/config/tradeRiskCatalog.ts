@@ -146,6 +146,14 @@ export const TRADE_RISK_SECTIONS: SettingsSectionDef[] = [
             defaultVal: true,
           },
           {
+            id: 'trading.specialist_decision_pretriage_enabled',
+            path: ['trading', 'specialist_decision_pretriage_enabled'],
+            label: 'Specialist Decision Pre-Triage',
+            description: 'Score specialist domains via Gemini Decision 2 prior to full specialist execution.',
+            kind: 'boolean',
+            defaultVal: true,
+          },
+          {
             id: 'trading.on_skill_load_failure',
             path: ['trading', 'on_skill_load_failure'],
             label: 'On Skill Load Failure',

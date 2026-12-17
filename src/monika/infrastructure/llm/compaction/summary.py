@@ -9,6 +9,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from monika.core.primitives.decision_primitives import (
     Score,
+    is_score_uncertain,
     normalize_decisions_questions,
     safe_finite_float,
 )
@@ -299,6 +300,7 @@ async def score_turns_salience_with_decision_model(
         primary_client=client,
         gateway_role="context_compaction",
         task_role="context_compaction",
+        fallback_decision_role="decision_chat_intent",
     )
     if dec_client is None:
         return []
@@ -306,7 +308,7 @@ async def score_turns_salience_with_decision_model(
     window = list(turns_to_score[: max(1, int(max_turns))])
     state_lines: List[str] = []
     q_specs: Dict[str, Any] = {}
-    turn_entries: List[tuple[int, str]] = []
+    turn_entries: List[tuple[int, str, str]] = []
     for idx, turn in enumerate(window, start=1):
         role = str(turn.get("role", "user")).upper()
         content = str(turn.get("content", "") or "").strip().replace("\n", " ")[:350]
@@ -314,7 +316,7 @@ async def score_turns_salience_with_decision_model(
             continue
         tid = f"t{idx}"
         state_lines.append(f"[{tid}] {role}: {content}")
-        turn_entries.append((idx - 1, f"{role}: {content}"))
+        turn_entries.append((idx - 1, tid, f"{role}: {content}"))
         q_specs[f"keep__{tid}"] = Score(
             instructions=(
                 f"Retention priority for turn [{tid}] during context compaction "
@@ -350,15 +352,19 @@ async def score_turns_salience_with_decision_model(
         return []
 
     scored: List[Dict[str, Any]] = []
-    for idx_in_entries, (orig_idx, preview) in enumerate(turn_entries, start=1):
-        q_key = f"keep__t{idx_in_entries}"
+    for orig_idx, tid, preview in turn_entries:
+        q_key = f"keep__{tid}"
         score_val = safe_finite_float(res.get(q_key))
         eff_score = max(0.0, min(3.0, score_val)) if score_val is not None else 1.0
+        uncertain = is_score_uncertain(res, q_key, min_spread_confidence=0.35)
+        if eff_score >= 1.5 and uncertain:
+            eff_score = max(eff_score, 2.0)
         scored.append(
             {
                 "index": orig_idx,
                 "score": round(eff_score, 3),
                 "preserve_critical_state": eff_score >= 2.0,
+                "uncertain": uncertain,
                 "preview": preview,
             }
         )

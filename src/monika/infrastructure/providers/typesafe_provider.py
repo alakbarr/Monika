@@ -155,7 +155,7 @@ class TypeSafeProvider(BaseLLMClient):
         )
         normalized_q = normalize_decisions_questions(
             questions,
-            fold_noul_criteria=("gemini-decision" in wire_model.lower()),
+            noul_criteria_mode="google_native" if "gemini-decision" in wire_model.lower() else "preserve",
         )
 
         payload = {

@@ -83,6 +83,29 @@ async def run_paper_trade_monitor(agent: Any) -> None:
                     sched = getattr(agent, "cycle_scheduler", None)
                     if sched and hasattr(sched, "_update_adaptive_thresholds_realtime"):
                         await sched._update_adaptive_thresholds_realtime(session, closed)
+                    try:
+                        from monika.application.calibration.decision_calibrator import get_decision_calibrator
+                        from monika.core.primitives.decision_ensemble import get_rolling_brier_tracker
+
+                        cal = get_decision_calibrator()
+                        brier_tr = get_rolling_brier_tracker()
+                        for tr in closed:
+                            if not isinstance(tr, dict):
+                                continue
+                            pnl_val = tr.get("pnl_usd", tr.get("pnl_pct"))
+                            if isinstance(pnl_val, (int, float)) and not isinstance(pnl_val, bool):
+                                y_win = 1 if float(pnl_val) > 0.0 else 0
+                                mod_name = str(tr.get("decision_model") or "gemini-decision-2")
+                                dec_probs = tr.get("decision_probs")
+                                if isinstance(dec_probs, dict):
+                                    for qk, pv in dec_probs.items():
+                                        if isinstance(pv, (int, float)) and not isinstance(pv, bool):
+                                            cal.record_observation(
+                                                mod_name, "stage2_prescreen", str(qk), float(pv), y_win
+                                            )
+                                            brier_tr.record(mod_name, "stage2_prescreen", float(pv), y_win)
+                    except Exception as cal_err:
+                        logger.debug("PaperMonitor Decision calibrator observation skipped: %s", cal_err)
                 await evaluate_manual_paper_pending_orders(session)
         except Exception as e:
             logger.error(f"Paper trade monitor error (non-fatal): {e}")

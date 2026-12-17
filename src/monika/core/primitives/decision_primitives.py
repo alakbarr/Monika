@@ -8,9 +8,8 @@ primitives (Choice, Score, Noul, Box).
 from collections.abc import Mapping, Sequence
 import logging
 import math
-from typing import TYPE_CHECKING, Any, Union
+from typing import Any, Literal, Union
 
-import msgspec
 from typesafe_sdk import (
     Choice,
     ChoiceAnswer,
@@ -28,9 +27,17 @@ from monika.core.primitives._decision_batch import (
     classify_news_batch_with_decision_model,
 )
 from monika.core.primitives._decision_parsing import (
+    BoxAnswer,
+    RichDecisionResponse,
+    RichNoulAnswer,
+    _build_rich_decision_models,
     extract_binary_prob,
+    is_score_uncertain,
     parse_noul_bool,
+    remap_sanitized_decision_answers,
     safe_finite_float,
+    sanitize_decision_question_key,
+    sanitize_decision_question_map,
     score_distribution_stats,
     shannon_entropy,
 )
@@ -69,95 +76,6 @@ from monika.core.primitives._decision_builders_risk import (
 )
 
 logger = logging.getLogger("TradingAgent.DecisionPrimitives")
-
-
-class BoxAnswer(msgspec.Struct, frozen=True, kw_only=True):
-    """Spatial/interval bounding-box answer emitted by Jev 1.14 `box` primitive."""
-
-    box: Any
-    confidence: float = 1.0
-    label: str = ""
-
-
-def _build_rich_decision_models(
-    noul_base: type[NoulAnswer],
-    response_base: type[DecisionResponse],
-) -> tuple[type[NoulAnswer], type[DecisionResponse]]:
-    """Build RichNoulAnswer and RichDecisionResponse for msgspec (0.6.x) or pydantic (0.7.x+) SDK bases."""
-    if issubclass(noul_base, msgspec.Struct):
-
-        class _MsgspecRichNoulAnswer(noul_base, frozen=True, kw_only=True):
-            """NoulAnswer extension preserving provider-native confidence when emitted."""
-
-            confidence: float | None = None
-
-        class _MsgspecRichDecisionResponse(response_base, frozen=True, kw_only=True):
-            """DecisionResponse extension retaining parsed `box` primitive answers."""
-
-            boxes: dict[str, BoxAnswer] = msgspec.field(default_factory=dict)
-
-        _MsgspecRichNoulAnswer.__name__ = "RichNoulAnswer"
-        _MsgspecRichNoulAnswer.__qualname__ = "RichNoulAnswer"
-        _MsgspecRichDecisionResponse.__name__ = "RichDecisionResponse"
-        _MsgspecRichDecisionResponse.__qualname__ = "RichDecisionResponse"
-        return _MsgspecRichNoulAnswer, _MsgspecRichDecisionResponse
-
-    from pydantic import ConfigDict, PrivateAttr
-
-    class _PydanticRichNoulAnswer(noul_base):
-        """NoulAnswer extension preserving provider-native confidence when emitted."""
-
-        model_config = ConfigDict(frozen=True)
-        confidence: float | None = None
-
-    class _PydanticRichDecisionResponse(response_base):
-        """DecisionResponse extension retaining parsed `box` primitive answers."""
-
-        model_config = ConfigDict(frozen=True)
-        _extra_boxes: dict[str, BoxAnswer] = PrivateAttr(default_factory=dict)
-
-        def __init__(self, *, boxes: dict[str, BoxAnswer] | None = None, **data: Any) -> None:
-            super().__init__(**data)
-            object.__setattr__(self, "_extra_boxes", dict(boxes) if boxes is not None else {})
-
-        @property
-        def boxes(self) -> dict[str, BoxAnswer]:
-            return self._extra_boxes
-
-    _PydanticRichNoulAnswer.__name__ = "RichNoulAnswer"
-    _PydanticRichNoulAnswer.__qualname__ = "RichNoulAnswer"
-    _PydanticRichDecisionResponse.__name__ = "RichDecisionResponse"
-    _PydanticRichDecisionResponse.__qualname__ = "RichDecisionResponse"
-    return _PydanticRichNoulAnswer, _PydanticRichDecisionResponse
-
-
-if TYPE_CHECKING:
-
-    class RichNoulAnswer(NoulAnswer, frozen=True):
-        """NoulAnswer extension preserving provider-native confidence when emitted."""
-
-        confidence: float | None = None
-
-        def __init__(self, *, noul: float, confidence: float | None = None) -> None:
-            return None
-
-    class RichDecisionResponse(DecisionResponse, frozen=True):
-        """DecisionResponse extension retaining parsed `box` primitive answers."""
-
-        boxes: dict[str, BoxAnswer]
-
-        def __init__(
-            self,
-            *,
-            model: str,
-            answers: Mapping[str, Union[ChoiceAnswer, ScoreAnswer, NoulAnswer]],
-            usage: Usage,
-            boxes: dict[str, BoxAnswer] | None = None,
-        ) -> None:
-            return None
-
-else:
-    RichNoulAnswer, RichDecisionResponse = _build_rich_decision_models(NoulAnswer, DecisionResponse)
 
 
 def schema_to_decision_questions(schema: dict, base_prompt: str = "") -> dict[str, Union[Choice, Score, Noul]]:
@@ -246,15 +164,9 @@ def decision_questions_to_schema(
     *,
     include_reasoning_trace: bool = False,
     allow_indeterminate: bool = False,
+    zero_based_score: bool = False,
 ) -> dict:
-    """
-    Reverse schema synthesis: transforms a dictionary of Decision Model Questions (Choice, Score, Noul)
-    into a strictly validated JSON Schema suitable for fallback Generation Models (Gemini, Groq, Anthropic).
-
-    When include_reasoning_trace=True (used for Generation Model thinking=0 / COMPACT fallbacks),
-    prepends an `evidence_trace` array field before boolean/enum decision fields so models cite
-    verified observations before committing to a verdict.
-    """
+    """Reverse schema synthesis translating Decision Model Questions into JSON Schema for Generation fallbacks."""
     properties: dict[str, Any] = {}
     required: list[str] = []
     if not isinstance(questions, dict):
@@ -269,6 +181,12 @@ def decision_questions_to_schema(
                 "deciding any boolean, score, or choice fields below."
             ),
         }
+
+    def _score_desc(base_desc: str, crit: Any, start_idx: int) -> str:
+        if isinstance(crit, Sequence) and not isinstance(crit, (str, bytes)) and len(crit) > 0:
+            levels = "; ".join(f"{start_idx + i}={str(lbl).strip()}" for i, lbl in enumerate(crit))
+            return f"{base_desc} (Scale: {levels})"
+        return base_desc
 
     for q_name, q_obj in questions.items():
         required.append(q_name)
@@ -289,12 +207,16 @@ def decision_questions_to_schema(
             }
         elif isinstance(q_obj, Score):
             criteria = getattr(q_obj, "criteria", None)
-            max_val = len(criteria) if criteria else 5
+            min_val = 0 if zero_based_score else 1
+            if criteria:
+                max_val = max(1, len(criteria) - 1) if zero_based_score else len(criteria)
+            else:
+                max_val = 4 if zero_based_score else 5
             properties[q_name] = {
                 "type": "integer",
-                "minimum": 1,
+                "minimum": min_val,
                 "maximum": max_val,
-                "description": getattr(q_obj, "instructions", f"Rate {q_name}"),
+                "description": _score_desc(getattr(q_obj, "instructions", f"Rate {q_name}"), criteria, min_val),
             }
         elif isinstance(q_obj, dict):
             t = str(q_obj.get("type", "noul")).lower()
@@ -305,8 +227,21 @@ def decision_questions_to_schema(
                     opts.append("indeterminate")
                 properties[q_name] = {"type": "string", "enum": opts, "description": desc}
             elif t == "score":
-                rng = q_obj.get("range", [1, 5])
-                properties[q_name] = {"type": "integer", "minimum": rng[0], "maximum": rng[1], "description": desc}
+                crit = q_obj.get("criteria")
+                min_s = 0 if zero_based_score else 1
+                default_rng = [
+                    min_s,
+                    max(1, len(crit) - 1)
+                    if (crit and zero_based_score)
+                    else (len(crit) if crit else (4 if zero_based_score else 5)),
+                ]
+                rng = q_obj.get("range", default_rng)
+                properties[q_name] = {
+                    "type": "integer",
+                    "minimum": rng[0],
+                    "maximum": rng[1],
+                    "description": _score_desc(str(desc), crit, int(rng[0])),
+                }
             else:
                 properties[q_name] = {"type": "boolean", "description": desc}
 
@@ -372,6 +307,7 @@ def parse_decision_response_to_dict(
     noul_probs: dict[str, float] = {}
     entropies: dict[str, float] = {}
     score_stds: dict[str, float] = {}
+    score_spread_confidences: dict[str, float] = {}
     bimodal_questions: list[str] = []
     overall_confidence: float = 0.0
 
@@ -418,8 +354,17 @@ def parse_decision_response_to_dict(
 
         elif isinstance(ans, ScoreAnswer):
             score_val = float(ans.score)
-            conf = getattr(ans, "confidence", 1.0)
-            confidences[q_name] = float(conf)
+            raw_conf = getattr(ans, "confidence", 1.0)
+            conf = (
+                float(raw_conf)
+                if isinstance(raw_conf, (int, float))
+                and not isinstance(raw_conf, bool)
+                and math.isfinite(float(raw_conf))
+                else 0.0
+            )
+            conf = max(0.0, min(1.0, conf))
+            confidences[q_name] = conf
+            score_spread_confidences[q_name] = round(conf, 4)
             probs_map = getattr(ans, "probabilities", {}) or {}
             probabilities[q_name] = probs_map
             entropies[q_name] = shannon_entropy(probs_map) if probs_map else 0.0
@@ -482,6 +427,7 @@ def parse_decision_response_to_dict(
     result["_noul_probs"] = noul_probs
     result["_entropies"] = entropies
     result["_score_stds"] = score_stds
+    result["_score_spread_confidences"] = score_spread_confidences
     result["_bimodal_questions"] = bimodal_questions
     result["_is_high_confidence"] = overall_confidence >= default_confidence_threshold
     result["_decision_model"] = response.model
@@ -494,11 +440,11 @@ def _extract_noul_criteria_pair(criteria: Any) -> tuple[str | None, str | None]:
     if criteria is None:
         return None, None
     if isinstance(criteria, Mapping):
-        t_val = criteria.get("true")
-        f_val = criteria.get("false")
+        t_val = criteria.get("true") if criteria.get("true") is not None else criteria.get("true_description")
+        f_val = criteria.get("false") if criteria.get("false") is not None else criteria.get("false_description")
     else:
-        t_val = getattr(criteria, "true", None)
-        f_val = getattr(criteria, "false", None)
+        t_val = getattr(criteria, "true", None) or getattr(criteria, "true_description", None)
+        f_val = getattr(criteria, "false", None) or getattr(criteria, "false_description", None)
 
     def _clean(val: Any) -> str | None:
         if val is None or isinstance(val, bool):
@@ -520,20 +466,50 @@ def _with_indeterminate_option(crit_map: dict[str, str], allow_indeterminate: bo
     return crit_map
 
 
+def _apply_noul_criteria(instr: str, criteria: Any, mode: str) -> dict[str, Any]:
+    """Serialize a Noul question using explicit criteria handling mode."""
+    t_desc, f_desc = _extract_noul_criteria_pair(criteria)
+    entry: dict[str, Any] = {"type": "noul", "instructions": instr}
+    if not (t_desc or f_desc):
+        return entry
+    if mode == "google_native":
+        crit = {}
+        if t_desc:
+            crit["true_description"] = t_desc
+        if f_desc:
+            crit["false_description"] = f_desc
+        entry["criteria"] = crit
+    elif mode == "preserve":
+        crit = {}
+        if t_desc:
+            crit["true"] = t_desc
+        if f_desc:
+            crit["false"] = f_desc
+        entry["criteria"] = crit
+    elif mode == "fold":
+        parts = [instr]
+        if t_desc:
+            parts.append(f"- True/Yes criteria: {t_desc}")
+        if f_desc:
+            parts.append(f"- False/No criteria: {f_desc}")
+        entry["instructions"] = "\n".join(parts)
+    return entry
+
+
 def normalize_decisions_questions(
     questions: Mapping[str, Any],
     *,
-    fold_noul_criteria: bool = False,
+    fold_noul_criteria: bool | None = None,
+    noul_criteria_mode: Literal["preserve", "google_native", "fold", "omit"] | None = None,
     strict: bool = False,
     allow_indeterminate: bool = False,
 ) -> dict[str, dict[str, Any]]:
-    """Normalize TypeSafe SDK objects or dicts into wire-ready Decisions API question maps.
-
-    When fold_noul_criteria=True (Google Gemini Decisions API), Noul true/false criteria are
-    folded into `instructions` and the `criteria` field is omitted to satisfy v1beta/decisions.
-    When allow_indeterminate=True, choice questions gain an explicit `indeterminate` abstention
-    option when absent to prevent forced choice collapse under ambiguity.
-    """
+    """Normalize TypeSafe SDK objects or dicts into wire-ready Decisions API question maps."""
+    eff_mode = (
+        noul_criteria_mode
+        if noul_criteria_mode is not None
+        else ("fold" if fold_noul_criteria is True else ("omit" if fold_noul_criteria is False else "preserve"))
+    )
     normalized: dict[str, dict[str, Any]] = {}
     for q_name, q_val in questions.items():
         if isinstance(q_val, Mapping):
@@ -541,11 +517,11 @@ def normalize_decisions_questions(
             instr = str(q_val.get("instructions") or q_val.get("description") or f"Evaluate {q_name}").strip()
             if raw_type == "choice":
                 raw_crit = q_val.get("criteria")
-                if not isinstance(raw_crit, Mapping):
-                    opts = q_val.get("choices") or q_val.get("options") or []
-                    crit_map = {str(c): str(c) for c in opts}
-                else:
-                    crit_map = {str(k): str(v) for k, v in raw_crit.items()}
+                crit_map = (
+                    {str(k): str(v) for k, v in raw_crit.items()}
+                    if isinstance(raw_crit, Mapping)
+                    else {str(c): str(c) for c in (q_val.get("choices") or q_val.get("options") or [])}
+                )
                 crit_map = _with_indeterminate_option(crit_map, allow_indeterminate)
                 if strict and len(crit_map) < 2:
                     raise ValueError(f"Decision choice question '{q_name}' requires at least 2 criteria options.")
@@ -562,36 +538,23 @@ def normalize_decisions_questions(
                     crit_list = [str(v).strip() for v in raw_crit if str(v).strip()]
                 else:
                     rng = q_val.get("range")
-                    if isinstance(rng, (list, tuple)) and len(rng) == 2:
-                        crit_list = [f"Level {i}" for i in range(int(rng[0]), int(rng[1]) + 1)]
-                    else:
-                        crit_list = []
+                    crit_list = (
+                        [f"Level {i}" for i in range(int(rng[0]), int(rng[1]) + 1)]
+                        if isinstance(rng, (list, tuple)) and len(rng) == 2
+                        else []
+                    )
                 if strict and len(crit_list) < 2:
                     raise ValueError(f"Decision score question '{q_name}' requires at least 2 rubric levels.")
                 normalized[q_name] = {"type": "score", "instructions": instr, "criteria": crit_list}
             else:
-                if fold_noul_criteria:
-                    t_desc, f_desc = _extract_noul_criteria_pair(q_val.get("criteria"))
-                    if t_desc or f_desc:
-                        parts = [instr]
-                        if t_desc:
-                            parts.append(f"- True/Yes criteria: {t_desc}")
-                        if f_desc:
-                            parts.append(f"- False/No criteria: {f_desc}")
-                        instr = "\n".join(parts)
-                normalized[q_name] = {"type": "noul", "instructions": instr}
+                normalized[q_name] = _apply_noul_criteria(instr, q_val.get("criteria"), eff_mode)
         elif isinstance(q_val, Choice):
             crit_map = _with_indeterminate_option(
-                {str(k): str(v) for k, v in (q_val.criteria or {}).items()},
-                allow_indeterminate,
+                {str(k): str(v) for k, v in (q_val.criteria or {}).items()}, allow_indeterminate
             )
             if strict and len(crit_map) < 2:
                 raise ValueError(f"Decision choice question '{q_name}' requires at least 2 criteria options.")
-            normalized[q_name] = {
-                "type": "choice",
-                "instructions": str(q_val.instructions),
-                "criteria": crit_map,
-            }
+            normalized[q_name] = {"type": "choice", "instructions": str(q_val.instructions), "criteria": crit_map}
         elif isinstance(q_val, Score):
             raw_crit = q_val.criteria
             if isinstance(raw_crit, Mapping):
@@ -604,23 +567,11 @@ def normalize_decisions_questions(
                 crit_list = [str(v).strip() for v in (raw_crit or []) if str(v).strip()]
             if strict and len(crit_list) < 2:
                 raise ValueError(f"Decision score question '{q_name}' requires at least 2 rubric levels.")
-            normalized[q_name] = {
-                "type": "score",
-                "instructions": str(q_val.instructions),
-                "criteria": crit_list,
-            }
+            normalized[q_name] = {"type": "score", "instructions": str(q_val.instructions), "criteria": crit_list}
         elif isinstance(q_val, Noul):
-            instr = str(q_val.instructions)
-            if fold_noul_criteria:
-                t_desc, f_desc = _extract_noul_criteria_pair(getattr(q_val, "criteria", None))
-                if t_desc or f_desc:
-                    parts = [instr]
-                    if t_desc:
-                        parts.append(f"- True/Yes criteria: {t_desc}")
-                    if f_desc:
-                        parts.append(f"- False/No criteria: {f_desc}")
-                    instr = "\n".join(parts)
-            normalized[q_name] = {"type": "noul", "instructions": instr}
+            normalized[q_name] = _apply_noul_criteria(
+                str(q_val.instructions), getattr(q_val, "criteria", None), eff_mode
+            )
         elif hasattr(q_val, "instructions"):
             q_type = str(getattr(q_val, "type", "choice" if hasattr(q_val, "criteria") else "noul")).lower()
             instr = str(getattr(q_val, "instructions", f"Evaluate {q_name}"))
@@ -629,8 +580,7 @@ def normalize_decisions_questions(
                 raw_obj_crit = getattr(q_val, "criteria")
                 if q_type == "choice" and isinstance(raw_obj_crit, Mapping):
                     entry["criteria"] = _with_indeterminate_option(
-                        {str(k): str(v) for k, v in raw_obj_crit.items()},
-                        allow_indeterminate,
+                        {str(k): str(v) for k, v in raw_obj_crit.items()}, allow_indeterminate
                     )
                 else:
                     entry["criteria"] = raw_obj_crit
@@ -752,6 +702,7 @@ __all__ = [
     "Usage",
     "_DATA_POINT_REGEX",
     "_MONIKA_ASSETS",
+    "_build_rich_decision_models",
     "build_adjudication_questions",
     "build_adversarial_check_questions",
     "build_aggressive_risk_questions",
@@ -785,12 +736,16 @@ __all__ = [
     "decision_questions_to_schema",
     "extract_binary_prob",
     "is_high_confidence",
+    "is_score_uncertain",
     "list_to_decision_questions",
     "normalize_decisions_questions",
     "parse_decision_response_to_dict",
     "parse_decisions_json_response",
     "parse_noul_bool",
+    "remap_sanitized_decision_answers",
     "safe_finite_float",
+    "sanitize_decision_question_key",
+    "sanitize_decision_question_map",
     "schema_to_decision_questions",
     "score_distribution_stats",
     "shannon_entropy",

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 import logging
 import math
 import threading
-from typing import Any
+from typing import Any, Literal
 
 logger = logging.getLogger("TradingAgent.DecisionEnsemble")
 
@@ -25,9 +25,12 @@ class DecisionEnsembleRuntimeConfig:
     """Configuration governing Asymmetric Brier-Weighted Decision Model fusion."""
 
     enabled: bool = True
-    primary_weight: float = 0.72
-    secondary_weight: float = 0.28
-    smoothing_alpha: float = 0.05
+    mode: Literal["selective_uncertainty", "always_on"] = "selective_uncertainty"
+    uncertainty_band_low: float = 0.10
+    uncertainty_band_high: float = 0.90
+    primary_weight: float = 0.85
+    secondary_weight: float = 0.15
+    smoothing_alpha: float = 0.02
     secondary_model: str = "opencode/jev-1.13-free"
     secondary_timeout_seconds: float = 1.2
     jsd_escalation_threshold: float = 0.15
@@ -68,11 +71,22 @@ def resolve_ensemble_config(settings: Mapping[str, Any] | None) -> DecisionEnsem
     raw = llm_cfg.get("decision_ensemble")
     if not isinstance(raw, Mapping):
         return DecisionEnsembleRuntimeConfig()
+    raw_mode = str(raw.get("mode") or "selective_uncertainty").strip().lower()
+    mode: Literal["selective_uncertainty", "always_on"] = (
+        "always_on" if raw_mode == "always_on" else "selective_uncertainty"
+    )
+    band_low = _clamp_prob(float(raw.get("uncertainty_band_low", 0.10)))
+    band_high = _clamp_prob(float(raw.get("uncertainty_band_high", 0.90)))
+    if band_low > band_high:
+        band_low, band_high = 0.10, 0.90
     return DecisionEnsembleRuntimeConfig(
         enabled=bool(raw.get("enabled", True)),
-        primary_weight=float(raw.get("primary_weight", 0.72)),
-        secondary_weight=float(raw.get("secondary_weight", 0.28)),
-        smoothing_alpha=float(raw.get("smoothing_alpha", 0.05)),
+        mode=mode,
+        uncertainty_band_low=band_low,
+        uncertainty_band_high=band_high,
+        primary_weight=float(raw.get("primary_weight", 0.85)),
+        secondary_weight=float(raw.get("secondary_weight", 0.15)),
+        smoothing_alpha=float(raw.get("smoothing_alpha", 0.02)),
         secondary_model=str(raw.get("secondary_model") or "opencode/jev-1.13-free"),
         secondary_timeout_seconds=max(0.2, float(raw.get("secondary_timeout_seconds", 1.2))),
         jsd_escalation_threshold=float(raw.get("jsd_escalation_threshold", 0.15)),
@@ -92,7 +106,8 @@ def temperature_smooth_probs(probs: Mapping[str, float], alpha: float = 0.05) ->
     """Smooth quantized 0/1 probabilities (e.g., Jev Choice/Noul) toward uniform by alpha."""
     if not probs:
         return {}
-    clamped_alpha = max(0.0, min(1.0, float(alpha)))
+    raw_alpha = float(alpha)
+    clamped_alpha = max(0.0, min(1.0, raw_alpha)) if math.isfinite(raw_alpha) else 0.02
     k = len(probs)
     uniform = 1.0 / k
     out: dict[str, float] = {}
@@ -110,8 +125,15 @@ def js_divergence(p_dist: Mapping[str, float], q_dist: Mapping[str, float], eps:
     keys = sorted(set(p_dist.keys()) | set(q_dist.keys()))
     if not keys:
         return 0.0
-    p_raw = [max(0.0, float(p_dist.get(k, 0.0))) + eps for k in keys]
-    q_raw = [max(0.0, float(q_dist.get(k, 0.0))) + eps for k in keys]
+
+    def _safe_mass(raw: Any) -> float:
+        if isinstance(raw, bool):
+            return 0.0
+        fv = float(raw)
+        return max(0.0, fv) if math.isfinite(fv) else 0.0
+
+    p_raw = [_safe_mass(p_dist.get(k, 0.0)) + eps for k in keys]
+    q_raw = [_safe_mass(q_dist.get(k, 0.0)) + eps for k in keys]
     sp = sum(p_raw)
     sq = sum(q_raw)
     p = [x / sp for x in p_raw]
@@ -185,6 +207,54 @@ class RollingBrierTracker:
         with self._lock:
             self._records.clear()
 
+    def get_samples(self, model_name: str, task_role: str) -> tuple[list[float], list[int]]:
+        """Return `(probs, outcomes)` lists for a `(model_name, task_role)` bucket."""
+        key = (model_name.strip().lower(), task_role.strip().lower())
+        with self._lock:
+            buf = self._records.get(key)
+            if not buf:
+                return [], []
+            return [p for p, _ in buf], [y for _, y in buf]
+
+    def snapshot(self) -> dict[str, list[list[float | int]]]:
+        """Serialize rolling Brier buffers keyed by `model|role` for persistence."""
+        with self._lock:
+            return {
+                f"{m}|{r}": [[round(p, 6), int(y)] for p, y in buf]
+                for (m, r), buf in sorted(self._records.items())
+                if buf
+            }
+
+    def load_snapshot(self, payload: Mapping[str, Any]) -> int:
+        """Restore rolling Brier buffers from persisted snapshot; returns observation count loaded."""
+        if not isinstance(payload, Mapping):
+            return 0
+        loaded = 0
+        with self._lock:
+            for raw_key, items in payload.items():
+                if not isinstance(raw_key, str) or "|" not in raw_key or not isinstance(items, list):
+                    continue
+                model_name, task_role = raw_key.split("|", 1)
+                m_clean = model_name.strip().lower()
+                r_clean = task_role.strip().lower()
+                if not m_clean or not r_clean:
+                    continue
+                buf = self._records[(m_clean, r_clean)]
+                for pair in items[-self._max_samples :]:
+                    if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+                        continue
+                    raw_p, raw_y = pair[0], pair[1]
+                    if isinstance(raw_p, bool) or not isinstance(raw_p, (int, float)):
+                        continue
+                    pf = float(raw_p)
+                    if not math.isfinite(pf):
+                        continue
+                    p = _clamp_prob(pf)
+                    y = 1 if (raw_y is True or (not isinstance(raw_y, bool) and float(raw_y) >= 0.5)) else 0
+                    buf.append((p, y))
+                    loaded += 1
+        return loaded
+
 
 _DEFAULT_ROLLING_TRACKER = RollingBrierTracker()
 
@@ -203,8 +273,15 @@ def fuse_binary_probabilities(
     secondary_brier: float | None = None,
     primary_result: dict[str, Any] | None = None,
     secondary_result: dict[str, Any] | None = None,
+    positive_is_hazard: bool = True,
 ) -> BinaryEnsembleVerdict:
-    """Fuse primary and secondary binary probabilities with smoothing and JSD disagreement escalation."""
+    """Fuse primary and secondary binary probabilities with smoothing and JSD disagreement escalation.
+
+    When both models fail to emit finite probabilities, fails closed according to
+    `positive_is_hazard`: hazard keys default to `p_fused=1.0, flagged=True`; positive
+    approval/consistency keys (`positive_is_hazard=False`) default to `p_fused=0.0, flagged=False`
+    with `escalate_to_system2=True`.
+    """
     cfg = config or DecisionEnsembleRuntimeConfig()
     w_p, w_s = compute_dynamic_brier_weights(
         primary_brier,
@@ -284,15 +361,16 @@ def fuse_binary_probabilities(
         )
 
     # Fail-closed when both primary and secondary fail to produce finite probabilities
+    fail_p = 1.0 if positive_is_hazard else 0.0
     return BinaryEnsembleVerdict(
         p_primary=None,
         p_secondary=None,
         p_secondary_smoothed=None,
-        p_fused=1.0,
+        p_fused=fail_p,
         jsd=0.0,
         disagreement=False,
         escalate_to_system2=True,
-        flagged=True,
+        flagged=bool(positive_is_hazard),
         w_primary=0.0,
         w_secondary=0.0,
         primary_available=False,
@@ -310,20 +388,26 @@ async def run_decision_ensemble(
     config: DecisionEnsembleRuntimeConfig | None = None,
     primary_calibrator: Callable[[float], float] | None = None,
     secondary_calibrator: Callable[[float], float] | None = None,
-    primary_model: str = "gemini-decision-1",
+    primary_model: str = "gemini-decision-2",
     secondary_model: str = "opencode/jev-1.13-free",
     task_role: str = "default",
     tracker: RollingBrierTracker | None = None,
+    positive_is_hazard: bool = True,
+    is_multimodal: bool = False,
+    secondary_supports_vision: bool = False,
 ) -> BinaryEnsembleVerdict:
-    """Execute primary and secondary Decision calls via TaskGroup with tail cap & Brier weighting."""
+    """Execute Decision fusion (Selective-Uncertainty or Always-On) with vision guard & Brier weighting."""
     cfg = config or DecisionEnsembleRuntimeConfig()
     primary_res: dict[str, Any] | None = None
     secondary_res: dict[str, Any] | None = None
+    can_run_secondary = secondary_call is not None and cfg.enabled and (not is_multimodal or secondary_supports_vision)
 
     async def _run_primary() -> None:
         nonlocal primary_res
         try:
             primary_res = await primary_call()
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:
             logger.debug(f"[DecisionEnsemble] Primary model call failed ({task_role}): {exc}")
             primary_res = None
@@ -334,6 +418,8 @@ async def run_decision_ensemble(
         try:
             async with asyncio.timeout(cfg.secondary_timeout_seconds):
                 secondary_res = await secondary_call()
+        except asyncio.CancelledError:
+            raise
         except TimeoutError:
             logger.debug(
                 f"[DecisionEnsemble] Secondary model timed out after {cfg.secondary_timeout_seconds:.2f}s ({task_role})"
@@ -343,14 +429,22 @@ async def run_decision_ensemble(
             logger.debug(f"[DecisionEnsemble] Secondary model failed ({task_role}): {exc}")
             secondary_res = None
 
-    async with asyncio.TaskGroup() as tg:
-        tg.create_task(_run_primary())
-        if secondary_call is not None and cfg.enabled:
-            tg.create_task(_run_secondary())
+    if cfg.mode == "always_on":
+        async with asyncio.TaskGroup() as tg:
+            tg.create_task(_run_primary())
+            if can_run_secondary:
+                tg.create_task(_run_secondary())
+        raw_p = extract_prob(primary_res) if isinstance(primary_res, dict) else None
+        p_cal = primary_calibrator(raw_p) if (raw_p is not None and primary_calibrator is not None) else raw_p
+    else:
+        await _run_primary()
+        raw_p = extract_prob(primary_res) if isinstance(primary_res, dict) else None
+        p_cal = primary_calibrator(raw_p) if (raw_p is not None and primary_calibrator is not None) else raw_p
+        in_uncertain_band = p_cal is None or (cfg.uncertainty_band_low <= float(p_cal) <= cfg.uncertainty_band_high)
+        if can_run_secondary and in_uncertain_band:
+            await _run_secondary()
 
-    raw_p = extract_prob(primary_res) if isinstance(primary_res, dict) else None
     raw_s = extract_prob(secondary_res) if isinstance(secondary_res, dict) else None
-    p_cal = primary_calibrator(raw_p) if (raw_p is not None and primary_calibrator is not None) else raw_p
     s_cal = secondary_calibrator(raw_s) if (raw_s is not None and secondary_calibrator is not None) else raw_s
 
     active_tracker = tracker or _DEFAULT_ROLLING_TRACKER
@@ -365,6 +459,7 @@ async def run_decision_ensemble(
         secondary_brier=s_brier,
         primary_result=primary_res,
         secondary_result=secondary_res,
+        positive_is_hazard=positive_is_hazard,
     )
 
 

@@ -503,7 +503,7 @@
   - `class SmallRolesAnchorConfig(SubscriptableConfig)`
   - `class CacheWarmingConfig(SubscriptableConfig)`
   - `class CycleBudgetConfig(SubscriptableConfig)`
-  - `class DecisionEnsembleConfig(SubscriptableConfig)`: Configuration for Asymmetric Brier-Weighted Decision Ensemble v2.
+  - `class DecisionEnsembleConfig(SubscriptableConfig)`: Configuration for Asymmetric Brier-Weighted Decision Ensemble v3.
   - `class CostBucketConfig(SubscriptableConfig)`
   - `class CostTrackingConfig(SubscriptableConfig)`
   - `class DiscoverySettingsConfig(SubscriptableConfig)`: Settings v5 runtime control knobs for UDMC catalog discovery scheduler.
@@ -1218,12 +1218,18 @@
 
 #### `_decision_parsing.py` - *Scalar/boolean parsing and uncertainty statistics for Decision Model primitives.*
 - **Path**: [`src/monika/core/primitives/_decision_parsing.py`](src/monika/core/primitives/_decision_parsing.py)
+- **Classes**:
+  - `class BoxAnswer(msgspec.Struct)`: Spatial/interval bounding-box answer emitted by Jev 1.14 `box` primitive.
 - **Top-Level Functions**:
   - `safe_finite_float(value: Any) -> float | None`: Return finite float for numeric/string scalars while rejecting bool/NaN/Inf.
   - `extract_binary_prob(result: Mapping[str, Any] | None, key: str) -> float | None`: Extract scalar probability for `key` from `_noul_probs` or fall back to boolean encoding.
   - `parse_noul_bool(val: Any, default: bool) -> bool`: Safely parse boolean/Noul values without treating string 'NO' as truthy.
   - `shannon_entropy(probs: Sequence[float] | Mapping[Any, float]) -> float`: Compute base-2 Shannon entropy (bits) over a probability distribution.
   - `score_distribution_stats(probs_map: Mapping[Any, float] | None) -> tuple[float, float, bool]`: Compute (expected_score, std_dev, is_bimodal) from a Score probabilities map.
+  - `sanitize_decision_question_key(raw_key: str, used: set[str]) -> str`: Normalize a question key to unique 1..64 ASCII `[A-Za-z0-9_-]+` characters.
+  - `sanitize_decision_question_map(questions: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, str]]`: Sanitize all question keys to wire-safe identifiers and return `(sanitized_map, wire_to_orig)`.
+  - `remap_sanitized_decision_answers(parsed: Any, wire_to_orig: Mapping[str, str]) -> Any`: Restore original caller keys from wire-sanitized keys on DecisionResponse or dict payloads.
+  - `is_score_uncertain(result: Mapping[str, Any] | None, key: str) -> bool`: Return True when a Score answer is missing, bimodal, or below `min_spread_confidence`.
 
 #### `async_session_lock.py` - *Task-reentrant async lock, rollback, and TransactionalContext guards for shared DB sessions.*
 - **Path**: [`src/monika/core/primitives/async_session_lock.py`](src/monika/core/primitives/async_session_lock.py)
@@ -1312,6 +1318,9 @@
     - `record(model_name: str, task_role: str, prob: float, ...) -> None` - *Record one observed probability and binary outcome (0 or 1).*
     - `get_brier(model_name: str, task_role: str) -> float | None` - *Return rolling Brier score if at least `min_samples` observations exist.*
     - `clear() -> None` - *Clear all recorded rolling observations.*
+    - `get_samples(model_name: str, task_role: str) -> tuple[list[float], list[int]]` - *Return `(probs, outcomes)` lists for a `(model_name, task_role)` bucket.*
+    - `snapshot() -> dict[str, list[list[float | int]]]` - *Serialize rolling Brier buffers keyed by `model|role` for persistence.*
+    - `load_snapshot(payload: Mapping[str, Any]) -> int` - *Restore rolling Brier buffers from persisted snapshot; returns observation count loaded.*
 - **Top-Level Functions**:
   - `resolve_ensemble_config(settings: Mapping[str, Any] | None) -> DecisionEnsembleRuntimeConfig`: Resolve `DecisionEnsembleRuntimeConfig` safely from settings mapping.
   - `temperature_smooth_probs(probs: Mapping[str, float], alpha: float) -> dict[str, float]`: Smooth quantized 0/1 probabilities (e.g., Jev Choice/Noul) toward uniform by alpha.
@@ -1319,15 +1328,13 @@
   - `compute_dynamic_brier_weights(primary_brier: float | None, secondary_brier: float | None) -> tuple[float, float]`: Compute bounded asymmetric inverse-Brier fusion weights when rolling telemetry exists.
   - `get_rolling_brier_tracker() -> RollingBrierTracker`: Return process-wide RollingBrierTracker singleton.
   - `fuse_binary_probabilities(p_primary: float | None, p_secondary: float | None) -> BinaryEnsembleVerdict`: Fuse primary and secondary binary probabilities with smoothing and JSD disagreement escalation.
-  - `async run_decision_ensemble() -> BinaryEnsembleVerdict`: Execute primary and secondary Decision calls via TaskGroup with tail cap & Brier weighting.
+  - `async run_decision_ensemble() -> BinaryEnsembleVerdict`: Execute Decision fusion (Selective-Uncertainty or Always-On) with vision guard & Brier weighting.
 
 #### `decision_primitives.py` - *Decision Model Primitives & Question Builders for Quantitative Trading Agent.*
 - **Path**: [`src/monika/core/primitives/decision_primitives.py`](src/monika/core/primitives/decision_primitives.py)
-- **Classes**:
-  - `class BoxAnswer(msgspec.Struct)`: Spatial/interval bounding-box answer emitted by Jev 1.14 `box` primitive.
 - **Top-Level Functions**:
   - `schema_to_decision_questions(schema: dict, base_prompt: str) -> dict[str, Union[Choice, Score, Noul]]`: Dynamically converts a JSON Schema (commonly passed to classify_json)
-  - `decision_questions_to_schema(questions: Mapping[str, Any]) -> dict`: Reverse schema synthesis: transforms a dictionary of Decision Model Questions (Choice, Score, Noul)
+  - `decision_questions_to_schema(questions: Mapping[str, Any]) -> dict`: Reverse schema synthesis translating Decision Model Questions into JSON Schema for Generation fallbacks.
   - `list_to_decision_questions(questions_list: list) -> dict[str, Union[Choice, Score, Noul]]`: Convert a list of question specifications into a dictionary of Decision Model Questions.
   - `parse_decision_response_to_dict(response: DecisionResponse, schema: dict | None, default_confidence_threshold: float, ...) -> dict[str, Any]`: Transforms a DecisionResponse into the standard dict expected by classify_json callers.
   - `normalize_decisions_questions(questions: Mapping[str, Any]) -> dict[str, dict[str, Any]]`: Normalize TypeSafe SDK objects or dicts into wire-ready Decisions API question maps.
@@ -12241,7 +12248,7 @@
   - `eval_noul_flag(result: Mapping[str, Any], key: str) -> bool`: Safely evaluate a boolean/Noul/numeric field using `_noul_probs` when available.
   - `has_indeterminate_field(result: Mapping[str, Any], keys: tuple[str, ...]) -> bool`: Return True if any listed field in a Decision result is `indeterminate`.
   - `prepare_decision_questions_for_client(client: Any, questions: dict[str, Any]) -> dict[str, Any]`: Attach `indeterminate` Choice criterion only when dispatching to native Decision Models.
-  - `async invoke_validator_with_optional_ensemble() -> tuple[dict[str, Any] | None, BinaryEnsembleVerdict | None]`: Execute validator natively and fuse with Asymmetric Ensemble v2 when configured.
+  - `async invoke_validator_with_optional_ensemble() -> tuple[dict[str, Any] | None, BinaryEnsembleVerdict | None]`: Execute validator natively and fuse with Selective/Asymmetric Ensemble when configured.
 
 #### `adjudication_verifier.py`
 - **Path**: [`src/monika/application/analysis/validators/adjudication_verifier.py`](src/monika/application/analysis/validators/adjudication_verifier.py)
@@ -13030,14 +13037,16 @@
     - `from_dict(data: dict[str, Any]) -> DecisionCalibratorEntry` - *Hydrate entry from serialized dict.*
   - `class DecisionModelCalibrator`: Registry of OOS-validated probability calibrators per `(model_name, task_role, question_key)`.
     - `__init__() -> None`
+    - `record_observation(model_name: str, task_role: str, question_key: str, ...) -> bool` - *Append one labeled probability observation into the bounded per-bucket ring buffer.*
+    - `refit_all_from_observations() -> dict[str, dict[str, Any]]` - *Refit all observation buckets meeting `min_samples` and flag calibration drift.*
     - `fit(model_name: str, task_role: str, question_key: str, ...) -> DecisionCalibratorEntry` - *Fit Platt Scaling & Isotonic PAV and select winner via chronological OOS Brier gate.*
     - `get_entry(model_name: str, task_role: str, question_key: str) -> DecisionCalibratorEntry | None` - *Retrieve fitted calibrator entry (exact match, falling back to wildcard `*` question key).*
     - `calibrate(model_name: str, task_role: str, question_key: str, ...) -> float` - *Calibrate raw Decision probability; fails closed to 0.0 on invalid/non-finite inputs.*
-    - `snapshot() -> dict[str, dict[str, Any]]` - *Serialize all registered calibrators to JSON-friendly dict keyed by `model|role|question`.*
-    - `load_snapshot(payload: dict[str, Any]) -> int` - *Load calibrator entries from serialized snapshot dict; returns count loaded.*
+    - `snapshot() -> dict[str, Any]` - *Serialize registered calibrators, observation ring buffers, and rolling Brier state.*
+    - `load_snapshot(payload: Mapping[str, Any]) -> int` - *Load calibrator entries, observations, and rolling Brier state; returns entry count loaded.*
     - `async save_to_store(session: Any) -> None` - *Persist calibrated model params into SystemConfig via CalibrationValidationStorePort.*
     - `async load_from_store(session: Any) -> int` - *Load persisted calibrator params from SystemConfig via CalibrationValidationStorePort.*
-    - `clear() -> None` - *Clear all cached calibrator entries.*
+    - `clear() -> None` - *Clear all cached calibrator entries and observation ring buffers.*
 - **Top-Level Functions**:
   - `compute_calibration_metrics(probs: Sequence[float], outcomes: Sequence[int], n_bins: int) -> dict[str, float]`: Compute Brier score, Expected Calibration Error (ECE), and Brier Skill Score.
   - `get_decision_calibrator() -> DecisionModelCalibrator`: Return process-wide DecisionModelCalibrator singleton.
@@ -13823,6 +13832,8 @@
   - `async promote_agent_from_onboarding(agent: Any) -> tuple[bool, list[str]]`: Validate credentials and transition a standby TradingAgent into active operation (fail-closed).
   - `async send_startup_notification(agent: Any) -> None`: Send startup notification to Telegram admin (best-effort).
   - `configure_otlp_at_startup(settings: Any) -> None`: Configure optional OTLP tracing exporter from settings safely.
+  - `async hydrate_decision_calibrators_at_startup(settings: dict[str, Any]) -> int`: Hydrate DecisionModelCalibrator and RollingBrierTracker from SystemConfig at startup (fail-safe).
+  - `async initialize_startup_subsystems(settings: dict[str, Any]) -> int`: Configure OTLP exporter and hydrate persisted Decision calibrators at startup.
 
 #### `agent.py` - *TradingAgent composite class orchestrating all subsystems and mixins.*
 - **Path**: [`src/monika/application/orchestrator/agent.py`](src/monika/application/orchestrator/agent.py)
@@ -20798,6 +20809,7 @@
   - `class FallbackClientWrapper(BaseLLMClient)`: Wrapper that tries primary model, and if it fails, tries fallback models.
     - `__init__(factory: LLMFactory, primary: str, fallbacks: list[str], ...)`
     - `supports_native_decisions() -> bool` - *Return True when the configured primary slot is a native Decision Model engine.*
+    - `supports_vision() -> bool` - *Return True when the currently active/primary model supports image/PDF vision inputs.*
     - `provider_name() -> str` - *Return the provider name of the currently active model slot.*
     - `provider_name(value: str) -> None`
     - `set_thinking_budget(budget: int) -> None`
@@ -20847,7 +20859,7 @@
 #### `decision_provider.py` - *GeminiDecisionProvider: Native Google Gemini Decisions API (/v1beta/decisions) Decision Model client.*
 - **Path**: [`src/monika/infrastructure/providers/gemini/decision_provider.py`](src/monika/infrastructure/providers/gemini/decision_provider.py)
 - **Classes**:
-  - `class GeminiDecisionProvider(GeminiProvider)`: Native Decision Model client for Google Gemini Decision 1 (`POST /v1beta/decisions`).
+  - `class GeminiDecisionProvider(GeminiProvider)`: Native Decision Model client for Google Gemini Decision 1 & 2 (`POST /v1beta/decisions`).
     - `__init__(model: str, max_tokens: int, max_tool_turns: int, ...)`
     - `async decide(state: Any, questions: dict[str, Any] | list[dict[str, Any]], timeout: float) -> Any` - *Execute a native closed-set Decision Model evaluation via POST /v1beta/decisions.*
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]` - *Execute native Decision Model classification and return standard Monika dict payload.*

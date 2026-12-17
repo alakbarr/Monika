@@ -245,6 +245,7 @@ async def classify_failure_with_decision_model(
         primary_client=client,
         gateway_role="trade_reflection",
         task_role="trade_reflection",
+        fallback_decision_role="decision_trigger_validator",
     )
     if dec_client is None:
         return det_cat, 0.5, {"source": "deterministic_fallback"}

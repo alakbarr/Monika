@@ -225,6 +225,7 @@ Rationale: {rationale[:1500]}"""
             decision_questions=adjudication_decision_q,
             prob_key="adjudication_rule_correctly_applied",
             temperature=0.0,
+            positive_is_hazard=False,
         )
         if not result or not isinstance(result, dict):
             det = _deterministic_adjudication_audit(

@@ -149,9 +149,40 @@ def configure_otlp_at_startup(settings: Any) -> None:
         logger.warning("[OTLP] Failed to configure OTLP exporter at startup: %s", otlp_err)
 
 
+async def hydrate_decision_calibrators_at_startup(settings: dict[str, Any]) -> int:
+    """Hydrate DecisionModelCalibrator and RollingBrierTracker from SystemConfig at startup (fail-safe)."""
+    del settings
+    try:
+        from monika.application.calibration.decision_calibrator import get_decision_calibrator
+        from monika.core.container import resolve_port
+        from monika.domain.ports.agent_runtime_store_port import AgentRuntimeStorePort
+        from monika.domain.ports.calibration_validation_store_port import CalibrationValidationStorePort
+
+        store = resolve_port("calibration_validation_store", CalibrationValidationStorePort)
+        rt_store = resolve_port("agent_runtime_store", AgentRuntimeStorePort)
+        async with rt_store.open_tx() as raw_session:
+            loaded = await get_decision_calibrator().load_from_store(raw_session, store=store)
+            if loaded:
+                logger.info("[Calibration] Hydrated %d persisted DecisionModelCalibrator bucket(s).", loaded)
+            return loaded
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.debug("[Calibration] Startup DecisionModelCalibrator hydration skipped: %s", exc)
+        return 0
+
+
+async def initialize_startup_subsystems(settings: dict[str, Any]) -> int:
+    """Configure OTLP exporter and hydrate persisted Decision calibrators at startup."""
+    configure_otlp_at_startup(settings)
+    return await hydrate_decision_calibrators_at_startup(settings)
+
+
 __all__ = [
     "configure_otlp_at_startup",
     "has_configured_llm_provider",
+    "hydrate_decision_calibrators_at_startup",
+    "initialize_startup_subsystems",
     "promote_agent_from_onboarding",
     "run_onboarding_standby",
     "send_startup_notification",

@@ -254,14 +254,28 @@ async def resolve_pending_news_outcomes(
         threshold = await _get_dynamic_move_threshold_pct(
             session, rec.symbol_checked, rec.classified_impact, store=repo
         )
+        matched = move_pct >= threshold
         await repo.resolve_news_outcome(
             rec.outcome_id,
             price_2h_after=price_after,
             move_pct_2h=round(move_pct, 4),
-            outcome_matched=move_pct >= threshold,
+            outcome_matched=matched,
             checked_at=now_utc,
             tx=session,
         )
+        try:
+            from monika.application.calibration.decision_calibrator import get_decision_calibrator
+            from monika.core.primitives.decision_ensemble import get_rolling_brier_tracker
+
+            raw_conf = getattr(rec, "confidence", None)
+            if isinstance(raw_conf, (int, float)) and not isinstance(raw_conf, bool) and math.isfinite(float(raw_conf)):
+                model_n = str(getattr(rec, "model_name", None) or "gemini-decision-2")
+                p_obs = max(0.0, min(1.0, float(raw_conf)))
+                y_obs = 1 if matched else 0
+                get_decision_calibrator().record_observation(model_n, "news_classification", "impact", p_obs, y_obs)
+                get_rolling_brier_tracker().record(model_n, "news_classification", p_obs, y_obs)
+        except Exception as cal_exc:
+            logger.debug("News outcome Decision calibrator observation skipped: %s", cal_exc)
         resolved += 1
 
     if resolved or expired:

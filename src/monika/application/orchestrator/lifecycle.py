@@ -241,10 +241,10 @@ class AgentLifecycleComponent:
         global_startup_watchdog.report_progress("component_initialization", lease_seconds=60.0)
         self._init_components()
 
-        # Configure optional OTLP tracing export from settings.yaml
-        from monika.application.orchestrator._standby_helpers import configure_otlp_at_startup
+        # Configure optional OTLP tracing export & hydrate Decision calibrators at startup
+        from monika.application.orchestrator._standby_helpers import initialize_startup_subsystems
 
-        configure_otlp_at_startup(self.settings)
+        await initialize_startup_subsystems(self.settings)
 
         # Connect MT5 / Broker Gateway Adapter
         global_startup_watchdog.report_progress("broker_connection", lease_seconds=45.0)

@@ -21,9 +21,13 @@ def adapt_generation_model_payload(method_name: str, safe_args: list[Any], safe_
         if isinstance(decision_q, list):
             decision_q = list_to_decision_questions(decision_q)
         if method_name == "classify_json" and not safe_kwargs.get("schema"):
-            safe_kwargs["schema"] = decision_questions_to_schema(decision_q, include_reasoning_trace=True)
+            safe_kwargs["schema"] = decision_questions_to_schema(
+                decision_q, include_reasoning_trace=True, zero_based_score=True
+            )
         elif method_name == "generate_content" and not safe_kwargs.get("response_schema"):
-            safe_kwargs["response_schema"] = decision_questions_to_schema(decision_q, include_reasoning_trace=True)
+            safe_kwargs["response_schema"] = decision_questions_to_schema(
+                decision_q, include_reasoning_trace=True, zero_based_score=True
+            )
 
         criteria_bullets = []
         for q_name, q_obj in list(decision_q.items())[:8]:

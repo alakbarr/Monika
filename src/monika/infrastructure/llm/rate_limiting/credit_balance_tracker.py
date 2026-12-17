@@ -295,6 +295,7 @@ class CreditBalanceTracker:
             "gemini-3.5-flash-lite": "Gemini 3.5 Flash-Lite",
             "gemini-3.1-flash-lite": "Gemini 3.1 Flash-Lite",
             "gemini-3.0-flash-preview": "Gemini 3.0 Flash",
+            "gemini-decision-2": "Gemini Decision 2",
             "gemini-decision-1": "Gemini Decision 1",
             "gemini-4-hydrogen": "Gemini 4 Hydrogen",
             "gemini-embedding-2": "Gemini Embedding 2",

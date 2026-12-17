@@ -175,6 +175,7 @@ class ChronicleCurator:
             primary_client=client,
             gateway_role="macro_chronicle_curator",
             task_role="macro_chronicle_curator",
+            fallback_decision_role="news_classification",
         )
         if dec_client is None:
             return None

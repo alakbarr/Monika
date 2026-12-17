@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 import json
 from typing import Any, Optional
 
@@ -249,7 +250,7 @@ async def audit_debate_evidence(
 
     questions = build_debate_evidence_audit_questions()
     norm_q = (
-        normalize_decisions_questions(questions, allow_indeterminate=True)
+        normalize_decisions_questions(questions, noul_criteria_mode="preserve", allow_indeterminate=True)
         if getattr(client, "supports_native_decisions", False) is True
         else questions
     )
@@ -265,16 +266,23 @@ async def audit_debate_evidence(
         return res if isinstance(res, dict) else None
 
     ens_cfg = resolve_ensemble_config(settings)
+    llm_ens = (
+        (settings.get("llm") or {}).get("decision_ensemble")
+        if isinstance(settings, Mapping) and isinstance(settings.get("llm"), Mapping)
+        else None
+    )
+    if not (isinstance(llm_ens, Mapping) and "mode" in llm_ens):
+        ens_cfg = replace(ens_cfg, mode="always_on")
     sec = secondary_client
     if sec is None and cfg["use_ensemble"] and ens_cfg.enabled:
         sec = _create_secondary_client(settings, client, "adjudication_verifier", ens_cfg.secondary_model)
 
     calibrator = get_decision_calibrator() if _is_calibration_enabled(settings) else None
-    primary_model = _resolve_model_name(client, "gemini-decision-1")
+    primary_model = _resolve_model_name(client, "gemini-decision-2")
 
     if sec is not None and callable(getattr(sec, "classify_json", None)):
         sec_q = (
-            normalize_decisions_questions(questions, allow_indeterminate=True)
+            normalize_decisions_questions(questions, noul_criteria_mode="preserve", allow_indeterminate=True)
             if getattr(sec, "supports_native_decisions", False) is True
             else questions
         )
@@ -297,6 +305,10 @@ async def audit_debate_evidence(
             secondary_calibrator=lambda p: _calibrate_defect(
                 p, calibrator=calibrator, model_name=ens_cfg.secondary_model
             ),
+            primary_model=primary_model,
+            secondary_model=ens_cfg.secondary_model,
+            task_role="adjudication_verifier",
+            positive_is_hazard=True,
         )
         raw_primary = verdict.primary_result
         p_ens = float(verdict.p_fused)

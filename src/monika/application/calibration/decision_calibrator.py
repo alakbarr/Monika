@@ -10,7 +10,8 @@ when sample size < 20 or OOS Brier fails to improve).
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections import deque
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 import json
 import logging
@@ -26,6 +27,7 @@ from monika.application.calibration.confidence_calibrator import (
     fit_isotonic_pav,
     fit_platt_scaling,
 )
+from monika.core.primitives.decision_ensemble import get_rolling_brier_tracker
 from monika.domain.ports.calibration_validation_store_port import CalibrationValidationStorePort
 
 logger = logging.getLogger("TradingAgent.DecisionCalibrator")
@@ -135,9 +137,72 @@ def _normalize_key(model_name: str, task_role: str, question_key: str) -> tuple[
 class DecisionModelCalibrator:
     """Registry of OOS-validated probability calibrators per `(model_name, task_role, question_key)`."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, max_observations: int = 250) -> None:
         self._lock = threading.RLock()
+        self._max_observations = max(20, int(max_observations))
         self._entries: dict[tuple[str, str, str], DecisionCalibratorEntry] = {}
+        self._observations: dict[tuple[str, str, str], deque[tuple[float, int]]] = {}
+
+    def record_observation(
+        self,
+        model_name: str,
+        task_role: str,
+        question_key: str,
+        raw_prob: float,
+        outcome: int | bool,
+    ) -> bool:
+        """Append one labeled probability observation into the bounded per-bucket ring buffer."""
+        if isinstance(raw_prob, bool) or not isinstance(raw_prob, (int, float)):
+            return False
+        rp = float(raw_prob)
+        if not math.isfinite(rp):
+            return False
+        clamped_p = max(0.0, min(1.0, rp))
+        y = 1 if (outcome is True or (not isinstance(outcome, bool) and float(outcome) >= 0.5)) else 0
+        key = _normalize_key(model_name, task_role, question_key)
+        if not all(key):
+            return False
+        with self._lock:
+            buf = self._observations.get(key)
+            if buf is None:
+                buf = deque(maxlen=self._max_observations)
+                self._observations[key] = buf
+            buf.append((clamped_p, y))
+        return True
+
+    def refit_all_from_observations(
+        self,
+        *,
+        min_samples: int = 20,
+        min_oos: int = 8,
+        ece_drift_threshold: float = 0.08,
+        bss_drift_threshold: float = 0.0,
+    ) -> dict[str, dict[str, Any]]:
+        """Refit all observation buckets meeting `min_samples` and flag calibration drift."""
+        with self._lock:
+            snapshot_buckets = [(k, list(buf)) for k, buf in self._observations.items()]
+
+        report: dict[str, dict[str, Any]] = {}
+        req = max(20, int(min_samples))
+        for (m_key, r_key, q_key), pairs in snapshot_buckets:
+            if len(pairs) < req:
+                continue
+            probs = [p for p, _ in pairs]
+            outcomes = [y for _, y in pairs]
+            entry = self.fit(m_key, r_key, q_key, probs, outcomes, min_samples=req, min_oos=min_oos)
+            cal_probs = [self.calibrate(m_key, r_key, q_key, p) for p in probs]
+            post = compute_calibration_metrics(cal_probs, outcomes)
+            drifted = post["ece"] > float(ece_drift_threshold) or post["brier_skill_score"] < float(bss_drift_threshold)
+            report[f"{m_key}|{r_key}|{q_key}"] = {
+                "method": entry.active_method,
+                "samples": len(probs),
+                "raw_brier": entry.raw_brier,
+                "calibrated_brier": entry.calibrated_brier,
+                "calibrated_ece": post["ece"],
+                "brier_skill_score": post["brier_skill_score"],
+                "drifted": drifted,
+            }
+        return report
 
     def fit(
         self,
@@ -245,17 +310,44 @@ class DecisionModelCalibrator:
             return calibrate_probability(rc, platt_params=entry.platt_params)
         return round(rc, 4)
 
-    def snapshot(self) -> dict[str, dict[str, Any]]:
-        """Serialize all registered calibrators to JSON-friendly dict keyed by `model|role|question`."""
+    def snapshot(self) -> dict[str, Any]:
+        """Serialize registered calibrators, observation ring buffers, and rolling Brier state."""
         with self._lock:
-            return {f"{k[0]}|{k[1]}|{k[2]}": entry.to_dict() for k, entry in sorted(self._entries.items())}
+            out: dict[str, Any] = {
+                f"{k[0]}|{k[1]}|{k[2]}": entry.to_dict() for k, entry in sorted(self._entries.items())
+            }
+            if self._observations:
+                out["__observations__"] = {
+                    f"{k[0]}|{k[1]}|{k[2]}": [[round(p, 6), int(y)] for p, y in buf]
+                    for k, buf in sorted(self._observations.items())
+                    if buf
+                }
+            brier_snap = get_rolling_brier_tracker().snapshot()
+            if brier_snap:
+                out["__rolling_brier__"] = brier_snap
+            return out
 
-    def load_snapshot(self, payload: dict[str, Any]) -> int:
-        """Load calibrator entries from serialized snapshot dict; returns count loaded."""
+    def load_snapshot(self, payload: Mapping[str, Any]) -> int:
+        """Load calibrator entries, observations, and rolling Brier state; returns entry count loaded."""
         loaded = 0
         with self._lock:
-            for val in payload.values():
-                if not isinstance(val, dict):
+            raw_obs = payload.get("__observations__")
+            if isinstance(raw_obs, Mapping):
+                for obs_key, pairs in raw_obs.items():
+                    if not isinstance(obs_key, str) or obs_key.count("|") < 2 or not isinstance(pairs, list):
+                        continue
+                    parts = obs_key.split("|", 2)
+                    norm_k = _normalize_key(parts[0], parts[1], parts[2])
+                    if not all(norm_k):
+                        continue
+                    for pair in pairs[-self._max_observations :]:
+                        if isinstance(pair, (list, tuple)) and len(pair) == 2:
+                            self.record_observation(norm_k[0], norm_k[1], norm_k[2], pair[0], pair[1])
+            raw_brier = payload.get("__rolling_brier__")
+            if isinstance(raw_brier, Mapping):
+                get_rolling_brier_tracker().load_snapshot(raw_brier)
+            for key_str, val in payload.items():
+                if str(key_str).startswith("__") or not isinstance(val, dict):
                     continue
                 entry = DecisionCalibratorEntry.from_dict(val)
                 if entry.model_name and entry.task_role and entry.question_key:
@@ -291,9 +383,10 @@ class DecisionModelCalibrator:
         return self.load_snapshot(parsed)
 
     def clear(self) -> None:
-        """Clear all cached calibrator entries."""
+        """Clear all cached calibrator entries and observation ring buffers."""
         with self._lock:
             self._entries.clear()
+            self._observations.clear()
 
 
 _DEFAULT_CALIBRATOR = DecisionModelCalibrator()

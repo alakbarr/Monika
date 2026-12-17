@@ -380,6 +380,7 @@ def resolve_provider(
             "gpt-6-luna-decisions",
             "mercury",
             "google/gemini-decision-1",
+            "google/gemini-decision-2",
         )
     ):
         return "typesafe"

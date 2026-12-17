@@ -121,6 +121,7 @@ Strongest Counter Thesis: {structured.get("strongest_counter_thesis")}"""
             decision_questions=decision_q,
             prob_key="internally_consistent",
             temperature=0.0,
+            positive_is_hazard=False,
         )
         if not result or not isinstance(result, dict):
             return default

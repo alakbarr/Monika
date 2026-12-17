@@ -360,7 +360,7 @@ async def dispatch_systemone(
     if not provider_obj.model_spec.is_free and not provider_obj.api_key:
         raise APIStatusError(status=401, message="OPENCODE_API_KEY is missing.", url=url)
 
-    normalized_q = normalize_decisions_questions(questions, fold_noul_criteria=False)
+    normalized_q = normalize_decisions_questions(questions, noul_criteria_mode="preserve")
     payload: dict[str, Any] = {
         "model": provider_obj.model,
         "state": state if isinstance(state, (str, dict, list)) else str(state),

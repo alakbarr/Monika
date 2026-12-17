@@ -95,6 +95,7 @@ async def pretriage_portfolio_crowding_with_decision_model(
         primary_client=client,
         gateway_role="portfolio_synthesis",
         task_role="portfolio_synthesis",
+        fallback_decision_role="decision_trigger_validator",
     )
     if dec_client is None:
         return None

@@ -82,17 +82,39 @@ def build_shadow_check_questions() -> dict[str, Union[Noul, Score]]:
     """
     return {
         "is_internally_consistent": Noul(
-            instructions="Is the fundamental analysis free of contradictory statements between macro assumptions and conclusions?"
+            instructions="Is the fundamental analysis free of contradictory statements between macro assumptions and conclusions?",
+            criteria={
+                "true": "Assumptions, biases, and narrative conclusions align.",
+                "false": "Contains internal contradictions.",
+            },
         ),
         "cites_specific_numbers": Noul(
-            instructions="Does the brief cite specific numeric data points (GDP %, interest rates, CPI numbers)?"
+            instructions="Does the brief cite specific numeric data points (GDP %, interest rates, CPI numbers)?",
+            criteria={
+                "true": "Cites concrete numeric macro values or percentages.",
+                "false": "Vague qualitative prose only.",
+            },
         ),
-        "tone_matches_data": Noul(instructions="Is the narrative tone consistent with the data direction described?"),
+        "tone_matches_data": Noul(
+            instructions="Is the narrative tone consistent with the data direction described?",
+            criteria={
+                "true": "Narrative tone matches the numerical trend.",
+                "false": "Tone contradicts the cited numbers.",
+            },
+        ),
         "rate_direction_consistent": Noul(
-            instructions="Is the stated interest rate direction consistent with the central bank stance described?"
+            instructions="Is the stated interest rate direction consistent with the central bank stance described?",
+            criteria={
+                "true": "Rate path aligns with hawkish/dovish CB rhetoric.",
+                "false": "Rate path contradicts CB rhetoric.",
+            },
         ),
         "has_data_hallucination": Noul(
-            instructions="Does the brief cite specific macroeconomic data points, percentages, or rate numbers that contradict provided reality baseline?"
+            instructions="Does the brief cite specific macroeconomic data points, percentages, or rate numbers that contradict provided reality baseline?",
+            criteria={
+                "true": "Cites fabricated or baseline-contradicting macro numbers.",
+                "false": "All cited numbers match reality baseline or none fabricated.",
+            },
         ),
         "quality_score": Score(
             instructions="Rate overall analytic quality and reasoning coherence",
@@ -219,10 +241,25 @@ def build_realtime_news_questions(open_positions: list[str] | None = None) -> di
             ],
         ),
         "threatens_positions": Noul(
-            instructions="Does this headline introduce immediate sharp adverse volatility threat to active open positions specified in state?"
+            instructions="Does this headline introduce immediate sharp adverse volatility threat to active open positions specified in state?",
+            criteria={
+                "true": "Direct adverse shock threatening open positions in listed currencies/assets.",
+                "false": "Unrelated, minor, or supportive news for listed open positions.",
+            },
         ),
         "requires_circuit_breaker": Noul(
-            instructions="Is this an extreme systemic shock requiring emergency circuit breaker or stop tightening?"
+            instructions="Is this an extreme systemic shock requiring emergency circuit breaker or stop tightening?",
+            criteria={
+                "true": "Severe systemic shock, surprise CB action, or flash dislocation needing immediate protection.",
+                "false": "Normal scheduled volatility or non-systemic news.",
+            },
+        ),
+        "should_tighten_stop": Noul(
+            instructions="Should trailing stop-loss levels on exposed open positions be tightened proactively now?",
+            criteria={
+                "true": "Headline raises near-term reversal or volatility spike risk against exposed positions.",
+                "false": "No immediate stop tightening required.",
+            },
         ),
     }
 
@@ -328,7 +365,13 @@ def build_news_classification_verify_questions() -> dict[str, Union[Choice, Noul
                 "NONE": "Noise, opinion, stale rehash, or non-financial content",
             },
         ),
-        "currencies_relevant": Noul(instructions="Are the tagged currency pairs actually affected by this news?"),
+        "currencies_relevant": Noul(
+            instructions="Are the tagged currency pairs actually affected by this news?",
+            criteria={
+                "true": "Tagged currencies/assets have direct causal exposure to this news.",
+                "false": "Tagged currencies are wrong, missing key exposures, or irrelevant.",
+            },
+        ),
         "breaking_verdict": Choice(
             instructions="For items classified as BREAKING: should the classification be confirmed or downgraded?",
             criteria={
@@ -362,10 +405,18 @@ def build_digest_consistency_questions() -> dict[str, Union[Noul, Score, Choice]
             },
         ),
         "captures_key_events": Noul(
-            instructions="Does the digest accurately capture the most market-moving events from the news batch?"
+            instructions="Does the digest accurately capture the most market-moving events from the news batch?",
+            criteria={
+                "true": "All high-impact catalysts from the news batch are faithfully covered.",
+                "false": "Omits or buries major market-moving events from the batch.",
+            },
         ),
         "bias_balanced": Noul(
-            instructions="Is the digest balanced, not overweighting minor news while underweighting major catalysts?"
+            instructions="Is the digest balanced, not overweighting minor news while underweighting major catalysts?",
+            criteria={
+                "true": "Proportional weighting of high-impact catalysts vs minor updates.",
+                "false": "Distorted emphasis overweighting noise over major macro catalysts.",
+            },
         ),
         "digest_quality": Score(
             instructions="Rate the overall quality and utility of this news digest for trading decisions",
@@ -401,7 +452,11 @@ def build_position_guard_questions(symbol: str = "", direction: str = "") -> dic
             ],
         ),
         "should_tighten_stop": Noul(
-            instructions="Based on current volatility and price structure, should the trailing stop for the position be tightened?"
+            instructions="Based on current volatility and price structure, should the trailing stop for the position be tightened?",
+            criteria={
+                "true": "Adverse momentum or elevated volatility warrants tightening trailing stop.",
+                "false": "Normal price breathing room; keep current stop distance.",
+            },
         ),
     }
 
@@ -470,7 +525,11 @@ def build_telegram_intent_questions() -> dict[str, Union[Choice, Noul]]:
             instructions="Needs system health, API token usage/costs, server telemetry, or system logs?"
         ),
         "cap_raw_sql_admin": Noul(
-            instructions="User EXPLICITLY requests executing raw SQL or inspecting database table schemas (NOT casually saying 'update' or 'database berita')?"
+            instructions="User EXPLICITLY requests executing raw SQL or inspecting database table schemas (NOT casually saying 'update' or 'database berita')?",
+            criteria={
+                "true": "Explicit request for raw SQL queries, SQL SELECT, table counts, or DB schema inspection.",
+                "false": "Normal market/brief/news/trade question answered by domain tools (even if saying 'update' or 'database').",
+            },
         ),
         "cap_quant_stats": Noul(
             instructions="Needs win rate, profit factor, analytical breakdown per pair, signal performance, edge/calibration status, or strategy backtest?"

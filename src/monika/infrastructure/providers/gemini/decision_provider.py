@@ -16,6 +16,8 @@ from monika.core.primitives.decision_primitives import (
     normalize_decisions_questions,
     parse_decision_response_to_dict,
     parse_decisions_json_response,
+    remap_sanitized_decision_answers,
+    sanitize_decision_question_map,
     schema_to_decision_questions,
 )
 from monika.infrastructure.database.db import get_session
@@ -37,14 +39,21 @@ _LEGACY_GET_SESSION_COMPAT = get_session
 
 def _is_valid_multimodal_blocks(value: Any) -> bool:
     """Return True when value is a non-empty list of typed content blocks for /v1beta/decisions."""
-    return (
+    if not (
         isinstance(value, list)
         and len(value) > 0
         and all(
             isinstance(item, dict) and isinstance(item.get("type"), str) and bool(item["type"].strip())
             for item in value
         )
-    )
+    ):
+        return False
+    for item in value:
+        if item.get("type") == "image" and "resolution" in item and item["resolution"] is not None:
+            res = str(item["resolution"]).strip().lower()
+            if res not in ("low", "medium", "high"):
+                raise ValueError(f"Unsupported image resolution '{item['resolution']}'; expected low/medium/high.")
+    return True
 
 
 def _normalize_decision_input(state: Any) -> str | list[dict[str, Any]]:
@@ -57,6 +66,18 @@ def _normalize_decision_input(state: Any) -> str | list[dict[str, Any]]:
             raise ValueError("GeminiDecisionProvider requires non-empty input string; failing closed.")
         return cleaned
     if _is_valid_multimodal_blocks(state):
+        if len(state) >= 2:
+            spaced: list[dict[str, Any]] = []
+            for blk in state:
+                if (
+                    spaced
+                    and spaced[-1].get("type") == "text"
+                    and blk.get("type") == "text"
+                    and not str(spaced[-1].get("text") or "").endswith("\n")
+                ):
+                    spaced.append({"type": "text", "text": "\n"})
+                spaced.append(blk)
+            return spaced
         return state
     serialized = json.dumps(state, ensure_ascii=False, sort_keys=True, default=str).strip()
     if not serialized or serialized in ("{}", "[]", '""', "null"):
@@ -65,7 +86,7 @@ def _normalize_decision_input(state: Any) -> str | list[dict[str, Any]]:
 
 
 class GeminiDecisionProvider(GeminiProvider):
-    """Native Decision Model client for Google Gemini Decision 1 (`POST /v1beta/decisions`)."""
+    """Native Decision Model client for Google Gemini Decision 1 & 2 (`POST /v1beta/decisions`)."""
 
     DECISIONS_URL = "https://generativelanguage.googleapis.com/v1beta/decisions"
     supports_native_decisions: bool = True
@@ -73,7 +94,7 @@ class GeminiDecisionProvider(GeminiProvider):
 
     def __init__(
         self,
-        model: str = "gemini-decision-1",
+        model: str = "gemini-decision-2",
         max_tokens: int = 2048,
         max_tool_turns: int = 1,
         thinking_level: str = "none",
@@ -111,7 +132,8 @@ class GeminiDecisionProvider(GeminiProvider):
             raise ValueError("GeminiDecisionProvider requires non-empty typed questions; failing closed.")
 
         normalized_input = _normalize_decision_input(state)
-        normalized_q = normalize_decisions_questions(q_map, fold_noul_criteria=True, strict=True)
+        sanitized_q, wire_to_orig = sanitize_decision_question_map(q_map)
+        normalized_q = normalize_decisions_questions(sanitized_q, noul_criteria_mode="google_native", strict=True)
         payload = {
             "model": self.resolved_model,
             "input": normalized_input,
@@ -125,6 +147,12 @@ class GeminiDecisionProvider(GeminiProvider):
         )
         raw_pacing = ens_cfg.get("payload_qps_pacing_seconds", 1.5) if isinstance(ens_cfg, dict) else 1.5
         payload_pacing = max(0.0, float(raw_pacing if raw_pacing is not None else 1.5))
+        raw_multi_pacing = (
+            ens_cfg.get("multi_key_payload_qps_pacing_seconds", 0.25) if isinstance(ens_cfg, dict) else 0.25
+        )
+        multi_pacing = max(0.0, float(raw_multi_pacing if raw_multi_pacing is not None else 0.25))
+        raw_min_keys = ens_cfg.get("multi_key_pacing_min_keys", 4) if isinstance(ens_cfg, dict) else 4
+        min_keys_for_fast_pacing = max(1, int(raw_min_keys if raw_min_keys is not None else 4))
 
         task_name = str(kwargs.get("task_name") or getattr(self, "role", None) or "decision")
         resolved_role = kwargs.get("task_role") or getattr(self, "role", None)
@@ -133,6 +161,8 @@ class GeminiDecisionProvider(GeminiProvider):
 
         rl_cls = GeminiRateLimiter
         candidate_keys, tier, preferred_key = resolve_candidate_keys(self)
+        if len(candidate_keys) >= min_keys_for_fast_pacing:
+            payload_pacing = min(payload_pacing, multi_pacing)
         est_tokens = estimate_gemini_payload_tokens(payload)
         http_session = await HttpClientFactory.get_instance().get_session()
 
@@ -154,7 +184,8 @@ class GeminiDecisionProvider(GeminiProvider):
                         raw_text = await resp.text()
                         if resp.status == 200:
                             data = json.loads(raw_text) if raw_text.strip() else {}
-                            parsed = parse_decisions_json_response(data, default_model=self.resolved_model)
+                            parsed_raw = parse_decisions_json_response(data, default_model=self.resolved_model)
+                            parsed = remap_sanitized_decision_answers(parsed_raw, wire_to_orig)
                             latency_ms = int((time.perf_counter() - t0) * 1000)
                             is_paid = self._is_paid_key(api_key)
                             is_free = not is_paid

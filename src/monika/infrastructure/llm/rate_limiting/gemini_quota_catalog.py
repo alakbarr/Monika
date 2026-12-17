@@ -29,6 +29,7 @@ _CALIBRATED_LIMITS: dict[tuple[str, str, str], tuple[str, int]] = {}
 
 DEFAULT_CORE_GEMINI_MODELS: tuple[str, ...] = (
     "gemini-3.5-flash-lite",
+    "gemini-decision-2",
     "gemini-decision-1",
     "gemini-3.1-flash-lite",
     "gemini-4-hydrogen",

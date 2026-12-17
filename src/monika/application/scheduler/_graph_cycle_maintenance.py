@@ -103,6 +103,26 @@ async def run_post_cycle_housekeeping(
                         f"Higher confidence scores do NOT reliably predict higher win rates.\n"
                         f"{calibration.get('recommendation', '')}"
                     )
+
+                from monika.application.calibration.decision_calibrator import get_decision_calibrator
+
+                dec_cal_enabled = (
+                    bool(cal_cfg.get("decision_model_calibration_enabled", True)) if isinstance(cal_cfg, dict) else True
+                )
+                if dec_cal_enabled:
+                    dec_min = max(20, int(cal_cfg.get("decision_min_samples", 20))) if isinstance(cal_cfg, dict) else 20
+                    dec_cal = get_decision_calibrator()
+                    refit_rep = dec_cal.refit_all_from_observations(min_samples=dec_min)
+                    await dec_cal.save_to_store(session)
+                    drifted_buckets = [
+                        f"{bk} (ECE={m['calibrated_ece']:.3f}, BSS={m['brier_skill_score']:.3f})"
+                        for bk, m in refit_rep.items()
+                        if m.get("drifted")
+                    ]
+                    if drifted_buckets:
+                        await _gcs._notification_port().send_warning(
+                            "[PERINGATAN] <b>Decision Model Calibration Drift</b>\n" + "\n".join(drifted_buckets[:5])
+                        )
     except Exception as e:
         logger.debug(f"Health trend check failed (non-fatal): {e}")
 

@@ -156,7 +156,7 @@ async def _invoke_adversarial_llm(
         assert res is not None
         return res
 
-    res, _ = await invoke_validator_with_optional_ensemble(
+    res, verdict = await invoke_validator_with_optional_ensemble(
         primary_client=client,
         primary_call=_primary_adv,
         settings=settings,
@@ -167,9 +167,18 @@ async def _invoke_adversarial_llm(
         decision_questions=adv_decision_q,
         prob_key="approve",
         temperature=0.0,
+        positive_is_hazard=False,
     )
     if not isinstance(res, dict) or not res:
         raise RuntimeError("Unparseable response received from adversarial check Decision Ensemble")
+    if verdict is not None and verdict.escalate_to_system2:
+        out_res = dict(res)
+        out_res["recommend_block"] = True
+        out_res["approve"] = False
+        out_res["block_reason"] = str(
+            out_res.get("block_reason") or "Decision Ensemble JSD disagreement escalated to defensive block."
+        )
+        return out_res
     return res
 
 

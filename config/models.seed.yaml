@@ -3189,6 +3189,59 @@ models:
     tags:
     - decision
     grounding_urls: []
+  openrouter/google/gemini-decision-2:
+    id: openrouter/google/gemini-decision-2
+    provider: openrouter
+    wire_model: google/gemini-decision-2
+    provider_wire_models: {}
+    aliases: []
+    extra_headers: {}
+    extra_body: {}
+    cost_tier: cheap
+    capabilities:
+      model_class: decision
+      context_window: 262144
+      max_output_tokens: 4096
+      supports_tool_calling: false
+      supported_tool_choices:
+      - auto
+      supports_structured_output: true
+      supports_json_mode: true
+      supports_streaming: false
+      supports_vision: true
+      supports_audio: true
+      supports_caching: false
+      prompt_cache_strategy: none
+      supports_temperature: true
+      supports_top_p: true
+      supports_native_decisions: true
+      normalize_content: false
+      prompt_tier: compact
+      zdr: false
+    reasoning:
+      supported: false
+      style: none
+      supported_efforts: []
+      default_effort: none
+      reasoning_field: ''
+      requires_roundtrip: false
+      requires_split: false
+    pricing:
+      is_free: false
+      free_tier_eligible: false
+      billing_mode: per_token
+      input_per_1m: 0.1
+      output_per_1m: 0.0
+      cached_read_per_1m: 0.01
+      note: Google Gemini Decision 2 via OpenRouter - output free
+    rate_limits:
+      rpm: 600
+    status: active
+    source: seed
+    tier1_corroborated: false
+    tags:
+    - decision
+    grounding_urls: []
   openrouter/google/gemini-decision-1:
     id: openrouter/google/gemini-decision-1
     provider: openrouter
@@ -11934,6 +11987,61 @@ models:
     tags:
     - free
     grounding_urls: []
+  gemini-decision-2:
+    id: gemini-decision-2
+    provider: gemini
+    wire_model: gemini-decision-2
+    provider_wire_models: {}
+    aliases: []
+    extra_headers: {}
+    extra_body: {}
+    cost_tier: free
+    capabilities:
+      model_class: decision
+      context_window: 262144
+      max_output_tokens: 4096
+      supports_tool_calling: false
+      supported_tool_choices:
+      - auto
+      supports_structured_output: true
+      supports_json_mode: true
+      supports_streaming: false
+      supports_vision: true
+      supports_audio: true
+      supports_caching: false
+      prompt_cache_strategy: none
+      supports_temperature: true
+      supports_top_p: true
+      supports_native_decisions: true
+      normalize_content: false
+      prompt_tier: compact
+      zdr: false
+    reasoning:
+      supported: false
+      style: none
+      supported_efforts: []
+      default_effort: none
+      reasoning_field: ''
+      requires_roundtrip: false
+      requires_split: false
+    pricing:
+      is_free: true
+      free_tier_eligible: true
+      billing_mode: per_token
+      input_per_1m: 0.1
+      output_per_1m: 0.0
+      cached_read_per_1m: 0.01
+      note: Google Gemini Decision 2 - $0.10/1M input, $0 output
+    rate_limits:
+      rpm: 200
+      tpm: 50000
+      rpd: 10000
+    status: active
+    source: seed
+    tier1_corroborated: false
+    tags:
+    - free
+    grounding_urls: []
   gemini-decision-1:
     id: gemini-decision-1
     provider: gemini
@@ -13457,6 +13565,58 @@ models:
     capabilities:
       model_class: decision
       context_window: 64000
+      max_output_tokens: 4096
+      supports_tool_calling: false
+      supported_tool_choices: []
+      supports_structured_output: true
+      supports_json_mode: true
+      supports_streaming: true
+      supports_vision: false
+      supports_audio: false
+      supports_caching: false
+      prompt_cache_strategy: none
+      supports_temperature: false
+      supports_top_p: false
+      supports_native_decisions: true
+      normalize_content: false
+      prompt_tier: standard
+      zdr: true
+      wire_dialect: systemone
+    reasoning:
+      supported: false
+      style: none
+      supported_efforts: []
+      default_effort: none
+      reasoning_field: ''
+      requires_roundtrip: false
+      requires_split: false
+    pricing:
+      is_free: false
+      free_tier_eligible: false
+      billing_mode: subscription
+      input_per_1m: 0.0
+      output_per_1m: 0.0
+      cached_read_per_1m: 0.0
+      note: ''
+    rate_limits: {}
+    status: active
+    source: seed
+    tier1_corroborated: false
+    tags:
+    - opencode
+    grounding_urls: []
+  opencode/gemini-decision-2:
+    id: opencode/gemini-decision-2
+    provider: opencode_go
+    wire_model: gemini-decision-2
+    provider_wire_models: {}
+    aliases: []
+    extra_headers: {}
+    extra_body: {}
+    cost_tier: subscription
+    capabilities:
+      model_class: decision
+      context_window: 128000
       max_output_tokens: 4096
       supports_tool_calling: false
       supported_tool_choices: []
