@@ -55,7 +55,18 @@ def _effective_catalog_path(catalog_file: Optional[Path] = None) -> Path:
         return catalog_file
     if CATALOG_PATH != _INITIAL_CATALOG_PATH:
         return CATALOG_PATH
-    return _resolve_config_path("plugin_catalog.yaml")
+    resolved = _resolve_config_path("plugin_catalog.yaml")
+    if resolved.exists():
+        return resolved
+    from monika.core.paths import get_config_seed_dir, get_repo_root
+
+    for fallback in (
+        get_config_seed_dir() / "plugin_catalog.yaml",
+        get_repo_root() / "config" / "plugin_catalog.yaml",
+    ):
+        if fallback.is_file():
+            return fallback
+    return resolved
 
 
 # Regex patterns for safe package specification

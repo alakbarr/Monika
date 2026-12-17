@@ -162,3 +162,35 @@ def test_list_all_plugins_status():
         assert "enabled" in p
         assert "status" in p
         assert "can_toggle" in p
+
+
+def test_effective_catalog_path_seed_and_repo_fallbacks(tmp_path: Path, monkeypatch) -> None:
+    """Ensure kill_list/catalog resolution works deterministically in isolated unseeded MONIKA_CONFIG_DIR."""
+    import monika.core.paths as core_paths
+    from monika.application.plugins.engine import installer
+
+    iso_cfg = tmp_path / "iso_cfg"
+    iso_cfg.mkdir()
+    monkeypatch.setenv("MONIKA_CONFIG_DIR", str(iso_cfg))
+    monkeypatch.setattr(installer, "CATALOG_PATH", installer._INITIAL_CATALOG_PATH)
+
+    # 1. Seed dir missing -> falls back to repo_root/config/plugin_catalog.yaml
+    seed_missing = tmp_path / "seed_missing"
+    repo_fallback = tmp_path / "repo_fb"
+    (repo_fallback / "config").mkdir(parents=True)
+    (repo_fallback / "config" / "plugin_catalog.yaml").write_text("kill_list: []\nplugins: []\n", encoding="utf-8")
+    monkeypatch.setattr(core_paths, "get_config_seed_dir", lambda: seed_missing)
+    monkeypatch.setattr(core_paths, "get_repo_root", lambda: repo_fallback)
+    assert installer._effective_catalog_path() == repo_fallback / "config" / "plugin_catalog.yaml"
+
+    # 2. Both seed & repo missing -> returns unresolved isolated path safely
+    monkeypatch.setattr(core_paths, "get_repo_root", lambda: tmp_path / "no_repo")
+    assert installer._effective_catalog_path() == iso_cfg / "plugin_catalog.yaml"
+
+    # 3. Direct config file present -> uses iso_cfg directly
+    (iso_cfg / "plugin_catalog.yaml").write_text("kill_list: []\n", encoding="utf-8")
+    assert installer._effective_catalog_path() == iso_cfg / "plugin_catalog.yaml"
+
+    # 4. SETTINGS_PATH override branch
+    monkeypatch.setattr(installer, "SETTINGS_PATH", iso_cfg / "custom_settings.yaml")
+    assert installer._effective_settings_path() == iso_cfg / "custom_settings.yaml"

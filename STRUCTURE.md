@@ -3846,6 +3846,7 @@ Monika/
 │   │   │   │   ├── test_decision_v2_milestone1.py
 │   │   │   │   ├── test_decision_v2_milestone2.py
 │   │   │   │   ├── test_decision_v2_milestone3.py
+│   │   │   │   ├── test_decision_v2_milestone4.py
 │   │   │   │   ├── test_decision_verifiers_and_builders.py
 │   │   │   │   ├── test_event_bus.py
 │   │   │   │   ├── test_event_bus_enhancements.py
@@ -4536,6 +4537,7 @@ Monika/
 │   │   ├── database_architecture_modernization.md
 │   │   ├── decision_intent_routing_and_pg_savepoint.md
 │   │   ├── decision_model_holistic_optimization.md
+│   │   ├── decision_model_v2_architecture.md
 │   │   ├── ea_auto_compile_sync_and_restart.md
 │   │   ├── edge_optimization_and_fortress_parity.md
 │   │   ├── gemini_decision_and_cloud_antigravity.md
@@ -4674,4 +4676,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4175
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4177
