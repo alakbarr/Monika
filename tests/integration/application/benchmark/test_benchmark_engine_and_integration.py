@@ -435,8 +435,8 @@ async def test_all_64_roles_case_builder_with_fixtures():
         has_content = bool(case.user_prompt or case.custom_fn or case.state or case.system_prompt)
         assert has_content, f"Role {role} has no content"
 
-    # Also verify all 55 tasks in registry (47 canonical roles + 3 harness probes + probe_stage2_adjudication + 4 general autonomous cases)
-    assert len(TASKS) == 55, f"Expected 55 tasks, got {len(TASKS)}"
+    # Also verify all 65 tasks in registry (47 canonical roles + 3 harness probes + probe_stage2_adjudication + 4 general autonomous cases + 10 Decision v2 specs)
+    assert len(TASKS) == 65, f"Expected 65 tasks, got {len(TASKS)}"
     for task_name, spec in TASKS.items():
         case = await spec.build_case(None, {"_use_fixtures": True}, None)
         assert case is not None, f"Failed building case for {task_name}"
