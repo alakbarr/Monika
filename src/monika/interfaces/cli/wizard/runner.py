@@ -31,7 +31,11 @@ class SetupWizard:
     """Guided terminal configuration wizard with live broker handshake and atomic persistence."""
 
     def __init__(self, settings_path: Optional[str] = None):
-        self.settings_path = settings_path or "config/settings.yaml"
+        if settings_path is None:
+            from monika.core.config.settings import resolve_config_path
+
+            settings_path = resolve_config_path()
+        self.settings_path = settings_path
 
     @staticmethod
     def detect_mt5_path() -> Optional[str]:

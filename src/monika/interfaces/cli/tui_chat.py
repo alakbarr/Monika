@@ -31,18 +31,14 @@ from textual.screen import Screen
 from textual.widgets import Footer, Header, Input, RichLog, Static
 
 from monika.core.config.settings import load_settings
+from monika.core.endpoints import resolve_dashboard_api_url
 from monika.interfaces.cli.formatters import rich_escape_brackets
 from monika.interfaces.cli.theme import build_chat_css
 from monika.interfaces.cli.tui_chat_ws import get_prompt_session, run_ws_chat_turn, submit_cli_decision
 
 logger = logging.getLogger("TradingAgent.TUI.Chat")
 
-DEFAULT_API_URL = (
-    os.environ.get("MONIKA_API_URL")
-    or os.environ.get("TRADEAGENT_API_URL")
-    or os.environ.get("DASHBOARD_URL")
-    or "http://127.0.0.1:8000"
-)
+DEFAULT_API_URL = resolve_dashboard_api_url()
 
 CHAT_SCREEN_CSS = build_chat_css()
 

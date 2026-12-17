@@ -109,7 +109,7 @@ class RetrieveSpilledContextInput(BaseModel):
 
 
 def _spill_search_dirs() -> List[Path]:
-    from monika.core.paths import DATA_DIR, get_data_dir
+    from monika.core.paths import DATA_DIR, _is_isolated_runtime, get_data_dir
 
     data_root = get_data_dir()
     dirs = [
@@ -119,25 +119,26 @@ def _spill_search_dirs() -> List[Path]:
         data_root / "tool_results",
         data_root / "compaction_spill",
     ]
-    if data_root != DATA_DIR:
+    if not _is_isolated_runtime():
+        if data_root != DATA_DIR:
+            dirs.extend(
+                [
+                    DATA_DIR / "spill",
+                    DATA_DIR / "cache" / "spillover",
+                    DATA_DIR / "tool_spill",
+                    DATA_DIR / "tool_results",
+                    DATA_DIR / "compaction_spill",
+                ]
+            )
         dirs.extend(
             [
-                DATA_DIR / "spill",
-                DATA_DIR / "cache" / "spillover",
-                DATA_DIR / "tool_spill",
-                DATA_DIR / "tool_results",
-                DATA_DIR / "compaction_spill",
+                Path("data/spill"),
+                Path("data/cache/spillover"),
+                Path("data/tool_spill"),
+                Path("data/tool_results"),
+                Path("data/compaction_spill"),
             ]
         )
-    dirs.extend(
-        [
-            Path("data/spill"),
-            Path("data/cache/spillover"),
-            Path("data/tool_spill"),
-            Path("data/tool_results"),
-            Path("data/compaction_spill"),
-        ]
-    )
     return dirs
 
 
@@ -306,9 +307,10 @@ def _collect_session_spill_candidates(executor: Optional[Any], *, max_candidates
 
     recent_files: List[tuple[float, str]] = []
     cutoff = time.time() - 900.0
-    from monika.core.paths import DATA_DIR
+    from monika.core.paths import get_data_dir
 
-    for pdir in (DATA_DIR / "tool_spill", DATA_DIR / "cache" / "spillover", DATA_DIR / "spill"):
+    data_root = get_data_dir()
+    for pdir in (data_root / "tool_spill", data_root / "cache" / "spillover", data_root / "spill"):
         if not pdir.exists():
             continue
         for f in pdir.iterdir():

@@ -17,7 +17,7 @@ from dateutil import parser as dateutil_parser
 import lxml.etree as lxml_etree
 import lxml.html as lxml_html
 
-from monika.core.paths import DATA_DIR
+from monika.core.paths import get_data_dir
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 from monika.core.security.ssrf_guard import SSRFViolationError, validate_request_url
 from monika.core.serialization import fast_json
@@ -47,7 +47,7 @@ def _clean_val(val: Any) -> Optional[str]:
 
 
 def _ff_cache_path() -> Path:
-    cache_dir = DATA_DIR / "cache"
+    cache_dir = get_data_dir() / "cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
     return cache_dir / "ff_calendar_thisweek.json"
 

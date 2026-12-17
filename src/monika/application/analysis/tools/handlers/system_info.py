@@ -577,8 +577,9 @@ async def handle_capture_terminal_screenshot(
     from pathlib import Path
 
     from PIL import Image, ImageDraw
+    from monika.core.paths import get_data_dir
 
-    out_dir = Path("data/screenshots")
+    out_dir = get_data_dir() / "screenshots"
     await asyncio.to_thread(out_dir.mkdir, parents=True, exist_ok=True)
     ts = int(time.time())
     file_path = str(out_dir / f"terminal_screen_{ts}.png")

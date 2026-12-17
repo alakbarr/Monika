@@ -6,18 +6,55 @@ import inspect
 import logging
 import os
 import threading
+from collections.abc import Iterable
 from typing import Any, Optional
-
-from monika.core.config.atomic_writer import AtomicConfigWriter
 
 logger = logging.getLogger("TradingAgent.ConfigHotReload")
 
-_SPLIT_CONFIG_FILENAMES: tuple[str, ...] = (
+SPLIT_CONFIG_FILENAMES: tuple[str, ...] = (
     "risk.yaml",
     "llm.yaml",
     "scheduler.yaml",
     "strategies.yaml",
 )
+
+
+def resolve_watched_config_paths(config_path: str, *, models_path: str | None = None) -> list[str]:
+    """Resolve main and modular split YAML configuration paths for hot-reload tracking."""
+    if not config_path:
+        return [config_path]
+    cfg_dir = os.path.dirname(os.path.abspath(config_path))
+    paths: list[str] = [config_path]
+    for filename in SPLIT_CONFIG_FILENAMES:
+        paths.append(os.path.join(cfg_dir, filename))
+    catalog_path = models_path or os.path.join(cfg_dir, "models.yaml")
+    return list(dict.fromkeys([*paths, catalog_path]))
+
+
+def collect_config_mtimes(paths: Iterable[str]) -> dict[str, float]:
+    """Collect modification timestamps for existing readable config files."""
+    mtimes: dict[str, float] = {}
+    for path in paths:
+        if path and os.path.exists(path):
+            try:
+                mtimes[path] = os.path.getmtime(path)
+            except OSError as exc:
+                logger.debug("HotReload mtime stat skipped for %s: %s", path, exc)
+    return mtimes
+
+
+def sync_model_catalog_on_reload() -> str | None:
+    """Refresh ModelCatalogStore and bump settings version after a validated config reload."""
+    try:
+        from monika.core.models.store import ModelCatalogStore
+
+        store = ModelCatalogStore.get_instance()
+        snap = store.get_snapshot(refresh_if_stale=True)
+        store.bump_settings_version()
+        return snap.models_catalog_hash
+    except Exception as exc:
+        logger.debug("[HotReload] ModelCatalogStore sync skipped: %s", exc)
+        return None
 
 
 class ConfigReloader:
@@ -45,23 +82,10 @@ class ConfigReloader:
             self.last_mtime = self._watched_mtimes[self.config_path]
 
     def _watched_paths(self) -> list[str]:
-        paths = [self.config_path]
-        if self.config_path:
-            cfg_dir = os.path.dirname(os.path.abspath(self.config_path))
-            for filename in _SPLIT_CONFIG_FILENAMES:
-                paths.append(os.path.join(cfg_dir, filename))
-            paths.append(os.path.join(cfg_dir, "models.yaml"))
-        return paths
+        return resolve_watched_config_paths(self.config_path)
 
     def _collect_mtimes(self) -> dict[str, float]:
-        mtimes: dict[str, float] = {}
-        for path in self._watched_paths():
-            if os.path.exists(path):
-                try:
-                    mtimes[path] = os.path.getmtime(path)
-                except OSError as exc:
-                    logger.debug("HotReload mtime stat skipped for %s: %s", path, exc)
-        return mtimes
+        return collect_config_mtimes(self._watched_paths())
 
     def subscribe(self, callback: Any) -> None:
         """Register a subscriber callback or object with on_config_reloaded."""
@@ -132,14 +156,7 @@ class ConfigReloader:
             self.last_mtime = current_mtimes.get(self.config_path)
             subs_snapshot = list(self.subscribers)
 
-        try:
-            from monika.core.models.store import ModelCatalogStore
-
-            store = ModelCatalogStore.get_instance()
-            store.get_snapshot(refresh_if_stale=True)
-            store.bump_settings_version()
-        except Exception as model_sync_err:
-            logger.debug("[HotReload] ModelCatalogStore sync skipped: %s", model_sync_err)
+        sync_model_catalog_on_reload()
 
         # Notify subscriber snapshot outside state lock to prevent lock inversion
         for sub in subs_snapshot:
@@ -215,5 +232,8 @@ class RiskParameterReloader(ConfigReloader):
 __all__ = [
     "ConfigReloader",
     "RiskParameterReloader",
-    "AtomicConfigWriter",
+    "SPLIT_CONFIG_FILENAMES",
+    "collect_config_mtimes",
+    "resolve_watched_config_paths",
+    "sync_model_catalog_on_reload",
 ]

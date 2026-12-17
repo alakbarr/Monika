@@ -17,7 +17,7 @@ def save_local_agent_artifacts(local_agent: Any, renderer: Any) -> None:
     from monika.core import paths as core_paths
 
     if hasattr(local_agent, "pop_pending_charts"):
-        out_dir = (core_paths.DATA_DIR / "charts").resolve()
+        out_dir = (core_paths.get_data_dir() / "charts").resolve()
         out_dir.mkdir(parents=True, exist_ok=True)
         for chart in local_agent.pop_pending_charts():
             if isinstance(chart, dict):
@@ -35,7 +35,7 @@ def save_local_agent_artifacts(local_agent: Any, renderer: Any) -> None:
                 renderer.render_notice(f"Chart saved: {out_path} ({caption})", level="info")
 
     if hasattr(local_agent, "pop_pending_files"):
-        out_dir = (core_paths.DATA_DIR / "exports").resolve()
+        out_dir = (core_paths.get_data_dir() / "exports").resolve()
         out_dir.mkdir(parents=True, exist_ok=True)
         for item in local_agent.pop_pending_files():
             if isinstance(item, dict):

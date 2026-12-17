@@ -28,14 +28,12 @@ from monika.interfaces.cli.chat.prompt import ChatPromptManager
 from monika.interfaces.cli.chat.renderer import ChatRenderer, ThinkingScrubber
 from monika.interfaces.cli.chat.theme import get_chat_palette
 
+from monika.core.endpoints import resolve_dashboard_api_url
+from monika.core.paths import get_data_dir
+
 logger = logging.getLogger("TradingAgent.CLI.Chat.Session")
 
-DEFAULT_API_URL = (
-    os.environ.get("MONIKA_API_URL")
-    or os.environ.get("TRADEAGENT_API_URL")
-    or os.environ.get("DASHBOARD_URL")
-    or "http://127.0.0.1:8000"
-)
+DEFAULT_API_URL = resolve_dashboard_api_url()
 
 
 def _is_ws_alive(ws: Optional[aiohttp.ClientWebSocketResponse]) -> bool:
@@ -61,7 +59,7 @@ def acquire_cli_session_lock(session_id: str) -> Optional[int]:
     import psutil
 
     safe_id = re.sub(r"[^a-zA-Z0-9_\-]", "_", session_id)
-    lock_file = Path("data/locks") / f"cli_chat_{safe_id}.pid"
+    lock_file = get_data_dir() / "locks" / f"cli_chat_{safe_id}.pid"
     current_pid = os.getpid()
 
     if lock_file.exists():
@@ -103,7 +101,7 @@ def release_cli_session_lock(session_id: str) -> None:
     import re
 
     safe_id = re.sub(r"[^a-zA-Z0-9_\-]", "_", session_id)
-    lock_file = Path("data/locks") / f"cli_chat_{safe_id}.pid"
+    lock_file = get_data_dir() / "locks" / f"cli_chat_{safe_id}.pid"
     try:
         if lock_file.exists():
             c = lock_file.read_text(encoding="utf-8").strip()

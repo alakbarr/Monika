@@ -1177,6 +1177,7 @@ Monika/
 │       │   │   ├── _decision_builders_risk.py
 │       │   │   ├── _decision_parsing.py
 │       │   │   ├── async_session_lock.py
+│       │   │   ├── async_tasks.py
 │       │   │   ├── bounded_lru_cache.py
 │       │   │   ├── clock.py
 │       │   │   ├── compaction.py
@@ -3848,6 +3849,7 @@ Monika/
 │   │   │   ├── primitives/
 │   │   │   │   ├── test_2_remediation.py
 │   │   │   │   ├── test_async_session_lock.py
+│   │   │   │   ├── test_async_tasks.py
 │   │   │   │   ├── test_decision_ensemble_and_calibrator.py
 │   │   │   │   ├── test_decision_schema_invariance.py
 │   │   │   │   ├── test_decision_verifiers_and_builders.py
@@ -4680,4 +4682,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4180
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4182

@@ -142,17 +142,16 @@ def __getattr__(name: str) -> Any:
 
 logger = logging.getLogger("TradingAgent.CLI.Context")
 
-DEFAULT_API_URL = (
-    os.environ.get("MONIKA_API_URL")
-    or os.environ.get("TRADEAGENT_API_URL")
-    or os.environ.get("DASHBOARD_URL")
-    or "http://127.0.0.1:8000"
-)
+from monika.core.endpoints import resolve_dashboard_api_url
+
+DEFAULT_API_URL = resolve_dashboard_api_url()
 
 
 def get_pid_file_path() -> str:
     """Resolve active or expected PID file path for the trading daemon."""
     import importlib
+
+    from monika.core import paths as core_paths
 
     try:
         rm = importlib.import_module("monika.application.main")
@@ -161,6 +160,8 @@ def get_pid_file_path() -> str:
     pid_file = getattr(rm, "PID_FILE", None) if rm else None
     if pid_file and os.path.exists(pid_file):
         return pid_file
+    if core_paths._is_isolated_runtime():
+        return str(core_paths.get_logs_dir() / "trading_agent.pid")
     for cand in [
         os.path.join(_parent_dir, "logs", "trading_agent.pid"),
         os.path.join(os.getcwd(), "logs", "trading_agent.pid"),
@@ -233,7 +234,9 @@ def spawn_daemon_background(mode: str = "paper", config_path: Optional[str] = No
     if config_path:
         cmd.extend(["--config", config_path])
 
-    log_dir = os.path.join(_parent_dir, "logs")
+    from monika.core import paths as core_paths
+
+    log_dir = str(core_paths.get_logs_dir()) if core_paths._is_isolated_runtime() else os.path.join(_parent_dir, "logs")
     os.makedirs(log_dir, exist_ok=True)
     daemon_log_path = os.path.join(log_dir, "daemon.log")
 
@@ -343,7 +346,7 @@ def latch_disk_kill_switch(reason: str = "CLI emergency kill switch") -> bool:
     except Exception as exc:
         logger.warning("In-memory ESTOP arm failed before disk kill_switch.flag write: %s", exc)
 
-    data_dir = core_paths.DATA_DIR
+    data_dir = core_paths.get_data_dir()
     flag_path = data_dir / "kill_switch.flag"
     tmp_flag = data_dir / "kill_switch.flag.tmp"
     try:

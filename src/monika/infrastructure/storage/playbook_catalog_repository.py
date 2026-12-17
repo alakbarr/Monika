@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import yaml
-from monika.core.paths import REPO_ROOT
+from monika.core.paths import get_repo_root
 from monika.core.primitives.bounded_lru_cache import BoundedLRUCache
 
 from monika.domain.market.playbook_screener import PlaybookSpec
@@ -33,11 +33,11 @@ class PlaybookCatalogRepository:
         )
 
     def get_playbooks_dir(self) -> Path:
-        """Resolve the playbooks directory path via canonical REPO_ROOT."""
+        """Resolve the playbooks directory path via canonical get_repo_root()."""
         if self._playbooks_dir is not None and self._playbooks_dir.exists():
             return self._playbooks_dir
 
-        resolved = (REPO_ROOT / "skills" / "trading" / "playbooks").resolve()
+        resolved = (get_repo_root() / "skills" / "trading" / "playbooks").resolve()
         if resolved.exists():
             self._playbooks_dir = resolved
         return resolved

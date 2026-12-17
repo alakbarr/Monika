@@ -39,10 +39,9 @@ HEARTBEAT_STALE_THRESHOLD_SECONDS = 240.0
 
 
 def _get_data_dir() -> Path:
-    from monika.core.paths import DATA_DIR
+    from monika.core.paths import get_data_dir
 
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    return DATA_DIR
+    return get_data_dir()
 
 
 def _get_heartbeat_path() -> Path:

@@ -429,6 +429,17 @@ HarnessCycleRequest.model_rebuild()
 
 def _get_settings_path() -> str:
     """Resolve absolute path to settings.yaml with active profile support."""
+    env_settings = os.getenv("SETTINGS_PATH")
+    if env_settings and os.path.exists(env_settings):
+        return os.path.abspath(env_settings)
+
+    from monika.core.paths import _is_isolated_runtime
+
+    if _is_isolated_runtime():
+        from monika.core.config.settings import resolve_config_path
+
+        return resolve_config_path()
+
     # Check for active profile marker first
     if os.path.exists("profiles/active_profile"):
         try:
@@ -442,7 +453,7 @@ def _get_settings_path() -> str:
             logger.debug("Active profile settings resolution skipped: %s", exc)
 
     candidates = [
-        os.getenv("SETTINGS_PATH"),
+        env_settings,
         "config/settings.yaml",
         os.path.join(
             os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),

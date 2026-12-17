@@ -183,9 +183,9 @@ class RunManifestGenerator:
 
     @classmethod
     def save_manifest(cls, manifest: RunManifest, directory: Optional[Path] = None) -> Path:
-        from monika.core.paths import DATA_DIR
+        from monika.core.paths import get_data_dir
 
-        target_dir = directory or (DATA_DIR / "manifests")
+        target_dir = directory or (get_data_dir() / "manifests")
         target_dir.mkdir(parents=True, exist_ok=True)
         file_path = target_dir / f"run_manifest_{manifest.manifest_id[:16]}.json"
         temp_path = target_dir / f"run_manifest_{manifest.manifest_id[:16]}.tmp"

@@ -156,8 +156,9 @@ _SCRIPTS_DIR = _DEFAULT_SCRIPTS_DIR
 def _get_scripts_dir() -> Path:
     if _SCRIPTS_DIR != _DEFAULT_SCRIPTS_DIR:
         return _SCRIPTS_DIR
-    data_root = os.environ.get("MONIKA_DATA_DIR")
-    return (Path(data_root) / "user_scripts") if data_root else _SCRIPTS_DIR
+    from monika.core.paths import get_data_dir
+
+    return get_data_dir() / "user_scripts"
 
 
 class SaveScriptInput(BaseModel):

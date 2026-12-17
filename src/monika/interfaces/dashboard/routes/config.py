@@ -97,47 +97,18 @@ def reload_runtime_components(
     *,
     container: Optional[ServiceContainer] = None,
 ) -> bool:
-    """Shared hot-reload helper syncing RiskGate, reloader, ConfigManager, and dashboard runtime settings."""
-    reloaded = False
+    """Shared hot-reload helper delegating to ConfigManagementService.reload_runtime_components."""
+    from monika.application.services.config_management_service import ConfigManagementService
+
     eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
-    reloader = resolve_container_dependency(eff_container, "risk_parameter_reloader", get_dashboard_dependency)
-    if reloader and hasattr(reloader, "check_and_reload"):
-        try:
-            reloaded = bool(reloader.check_and_reload())
-        except Exception as e:
-            logger.warning(f"Reloader trigger failed: {e}")
-
-    risk_gate = resolve_container_dependency(eff_container, "risk_gate", get_dashboard_dependency)
-    if risk_gate and hasattr(risk_gate, "update_parameters"):
-        try:
-            risk_gate.update_parameters(merged_settings)
-            reloaded = True
-        except Exception as e:
-            logger.warning(f"Risk gate parameter update failed: {e}")
-
-    runtime_settings = resolve_container_dependency(eff_container, "settings", get_dashboard_dependency)
-    if runtime_settings is not None and isinstance(runtime_settings, dict):
-        if runtime_settings is not merged_settings:
-            runtime_settings.clear()
-            runtime_settings.update(merged_settings)
-        reloaded = True
-
-    try:
-        from monika.core.config.config_manager import ConfigManager
-
-        ConfigManager.get_instance().check_for_updates()
-        reloaded = True
-    except Exception as e:
-        logger.debug(f"ConfigManager check_for_updates failed: {e}")
-
-    try:
-        from monika.application.analysis.strategies.registry import StrategyRegistry
-
-        StrategyRegistry.invalidate_tier_cache()
-    except Exception as exc:
-        logger.debug("StrategyRegistry tier cache invalidation skipped: %s", exc)
-
-    return reloaded
+    return ConfigManagementService.reload_runtime_components(
+        merged_settings,
+        risk_parameter_reloader=resolve_container_dependency(
+            eff_container, "risk_parameter_reloader", get_dashboard_dependency
+        ),
+        risk_gate=resolve_container_dependency(eff_container, "risk_gate", get_dashboard_dependency),
+        runtime_settings=resolve_container_dependency(eff_container, "settings", get_dashboard_dependency),
+    )
 
 
 @router.get("/settings", response_model=ConfigSettingsResponse, tags=["Config"])

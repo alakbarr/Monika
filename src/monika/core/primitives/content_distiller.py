@@ -45,7 +45,12 @@ class ContentDistiller:
         spill_dir: Path | None = None,
     ):
         self.max_chars = max_chars
-        self.spill_dir = spill_dir or DEFAULT_SPILL_DIR
+        if spill_dir is None:
+            from monika.core.paths import get_data_dir
+
+            self.spill_dir = get_data_dir() / "spill"
+        else:
+            self.spill_dir = spill_dir
 
     def defuse_binaries(self, text: str) -> str:
         """Strips base64 image urls and large binary blocks."""

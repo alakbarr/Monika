@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 import yaml
 
+from monika.core.config.file_lock import config_file_lock
 from monika.core.config.trading_mode import resolve_trading_mode
 from monika.core.container import ServiceContainer
 from monika.interfaces.dashboard.routes.common import (
@@ -23,8 +24,6 @@ from monika.interfaces.dashboard.routes.common import (
     resolve_container_dependency,
     resolve_dashboard_container,
 )
-
-_SETTINGS_FILE_LOCK = asyncio.Lock()
 
 
 class StrategyProfileSelectRequest(BaseModel):
@@ -102,8 +101,6 @@ async def list_strategy_profiles_impl(
         )
     except Exception:
         settings = resolve_container_dependency(eff_container, "settings", get_dashboard_dependency) or {}
-
-    from monika.core.config.trading_mode import resolve_trading_mode
 
     trading_cfg = settings.get("trading", {}) if isinstance(settings, dict) else {}
     risk_cfg = trading_cfg.get("risk", {}) if isinstance(trading_cfg, dict) else {}
@@ -208,7 +205,7 @@ async def select_strategy_profile_impl(
         return load_settings(str(written))
 
     try:
-        async with _SETTINGS_FILE_LOCK:
+        async with config_file_lock(Path(settings_path).parent):
             updated_settings = await asyncio.to_thread(_apply_and_load_sync)
     except Exception as e:
         return JSONResponse(status_code=422, content={"status": "error", "message": f"Failed applying profile: {e}"})
@@ -229,8 +226,6 @@ async def select_strategy_profile_impl(
             "reloaded": reloaded,
         },
     )
-    from monika.core.config.trading_mode import resolve_trading_mode
-
     return {
         "status": "success",
         "strategy_profile": spec.profile_id,
@@ -256,7 +251,7 @@ async def toggle_strategy_state_impl(
         )
 
     try:
-        async with _SETTINGS_FILE_LOCK:
+        async with config_file_lock(settings_path.parent):
             updated_settings = await asyncio.to_thread(_toggle_strategy_write_sync, settings_path, sid, payload.enabled)
     except Exception as e:
         return JSONResponse(status_code=422, content={"status": "validation_error", "message": f"Toggle failed: {e}"})
@@ -301,7 +296,7 @@ async def rollback_strategy_profile_impl(
         return prev_pid, load_settings(str(written))
 
     try:
-        async with _SETTINGS_FILE_LOCK:
+        async with config_file_lock(Path(settings_path).parent):
             prev_pid, updated_settings = await asyncio.to_thread(_rollback_and_load_sync)
     except Exception as e:
         return JSONResponse(status_code=422, content={"status": "error", "message": f"Rollback failed: {e}"})

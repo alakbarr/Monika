@@ -96,7 +96,7 @@ async def execute_ws_turn(session_obj: Any, text: str, model: str, t0: float) ->
                 if img_b64:
                     from monika.core import paths as core_paths
 
-                    out_dir = (core_paths.DATA_DIR / "charts").resolve()
+                    out_dir = (core_paths.get_data_dir() / "charts").resolve()
                     out_dir.mkdir(parents=True, exist_ok=True)
                     out_path = (out_dir / safe_name).resolve()
                     if out_path.is_relative_to(out_dir):
@@ -110,7 +110,7 @@ async def execute_ws_turn(session_obj: Any, text: str, model: str, t0: float) ->
                 if file_b64:
                     from monika.core import paths as core_paths
 
-                    out_dir = (core_paths.DATA_DIR / "exports").resolve()
+                    out_dir = (core_paths.get_data_dir() / "exports").resolve()
                     out_dir.mkdir(parents=True, exist_ok=True)
                     out_path = (out_dir / safe_name).resolve()
                     if out_path.is_relative_to(out_dir):

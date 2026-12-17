@@ -27,7 +27,8 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 logger = logging.getLogger("TradingAgent.Strategies.HypothesisRegistry")
 
-DEFAULT_STORAGE_FILE = Path("data/strategy_hypotheses.json")
+_INITIAL_STORAGE_FILE = Path("data/strategy_hypotheses.json")
+DEFAULT_STORAGE_FILE = _INITIAL_STORAGE_FILE
 
 
 class HypothesisStatus(str, Enum):
@@ -134,7 +135,15 @@ class HypothesisRegistry:
     """Persistent storage and lifecycle manager for quantitative hypotheses."""
 
     def __init__(self, storage_path: Path | str = DEFAULT_STORAGE_FILE) -> None:
-        self.storage_path = Path(storage_path)
+        cand_path = Path(storage_path)
+        if cand_path == _INITIAL_STORAGE_FILE:
+            if DEFAULT_STORAGE_FILE != _INITIAL_STORAGE_FILE:
+                cand_path = Path(DEFAULT_STORAGE_FILE)
+            else:
+                from monika.core.paths import get_data_dir
+
+                cand_path = get_data_dir() / "strategy_hypotheses.json"
+        self.storage_path = cand_path
         self.storage_path.parent.mkdir(parents=True, exist_ok=True)
         self._hypotheses: dict[str, StrategyHypothesis] = {}
         self._load()

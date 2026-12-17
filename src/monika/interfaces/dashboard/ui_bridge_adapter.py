@@ -18,9 +18,9 @@ import yaml
 
 from monika.core.config._schemas_trading import UiPreferencesConfig
 from monika.core.config.atomic_writer import AtomicConfigWriter
+from monika.core.config.file_lock import config_file_lock
 from monika.domain.ports.ui_bridge_port import UiBridgeCommandResult, UiBridgePort
 from monika.interfaces.dashboard.routes.common import _get_settings_path
-from monika.interfaces.dashboard.routes.config_profiles import _SETTINGS_FILE_LOCK
 from monika.interfaces.dashboard.routes.ws.agent_chat import dispatch_ui_command_to_ws
 
 logger = logging.getLogger("TradingAgent.Interfaces.UiBridge")
@@ -170,7 +170,7 @@ async def save_persisted_ui_preferences(
         save_lkg_good_backup(str(target))
         return validated
 
-    async with _SETTINGS_FILE_LOCK:
+    async with config_file_lock(target.parent):
         return await asyncio.to_thread(_sync_update)
 
 

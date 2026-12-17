@@ -80,9 +80,9 @@ class ObservabilityQueryService:
         except Exception as e:
             logger.debug("Failed to load DB playbooks for tree: %s", e)
 
-        from monika.core.paths import REPO_ROOT
+        from monika.core.paths import get_repo_root
 
-        base_dir = skills_base_dir or REPO_ROOT
+        base_dir = skills_base_dir or get_repo_root()
         playbooks_dir = base_dir / "skills" / "trading" / "playbooks"
         if playbooks_dir.exists():
             for f in list(playbooks_dir.glob("*.md")) + list(playbooks_dir.glob("*/SKILL.md")):

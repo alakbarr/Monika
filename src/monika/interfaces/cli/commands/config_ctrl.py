@@ -276,15 +276,23 @@ async def _cmd_config_set(args: Any) -> int:
 
         settings_path = getattr(args, "config", None)
         if not settings_path:
-            settings_path = await asyncio.to_thread(
-                _first_existing,
-                (
-                    os.path.join(_parent_dir, "config", "settings.yaml"),
-                    "config/settings.yaml",
-                ),
-            )
+            from monika.core.config.settings import resolve_config_path
+            from monika.core.paths import _is_isolated_runtime
+
+            if _is_isolated_runtime():
+                settings_path = resolve_config_path()
+            else:
+                settings_path = await asyncio.to_thread(
+                    _first_existing,
+                    (
+                        os.path.join(_parent_dir, "config", "settings.yaml"),
+                        "config/settings.yaml",
+                    ),
+                )
         if not settings_path:
-            settings_path = "config/settings.yaml"
+            from monika.core.config.settings import resolve_config_path
+
+            settings_path = resolve_config_path()
 
         existing = cli_main.load_settings(settings_path)
         merged = _deep_merge(existing, update_dict)

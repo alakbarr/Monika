@@ -13,7 +13,7 @@ from typing import Any, List, Optional
 
 import lxml.html as lxml_html
 
-from monika.core.paths import DATA_DIR
+from monika.core.paths import get_data_dir
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 from monika.core.security.ssrf_guard import SSRFViolationError, async_validate_request_url
 from monika.core.serialization import fast_json
@@ -163,7 +163,7 @@ class TradingViewNewsScraper:
 
     def _find_session_file(self) -> Optional[str]:
         candidate_paths = [
-            str(DATA_DIR / "sessions" / "tv_session.json"),
+            str(get_data_dir() / "sessions" / "tv_session.json"),
             os.path.join(
                 os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
                 "data",
@@ -207,7 +207,7 @@ class TradingViewNewsScraper:
         if not news_items:
             return
         try:
-            out_dir = DATA_DIR / "news"
+            out_dir = get_data_dir() / "news"
             out_dir.mkdir(parents=True, exist_ok=True)
             out_file = out_dir / "tradingview.jsonl"
             with open(out_file, "a", encoding="utf-8") as f:

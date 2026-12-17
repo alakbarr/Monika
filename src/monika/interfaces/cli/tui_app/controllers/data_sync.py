@@ -125,7 +125,7 @@ class TuiDataSyncController:
         if not hasattr(self.app, "_last_table_snapshots"):
             self.app._last_table_snapshots = {}
 
-        disk_ks = (core_paths.DATA_DIR / "kill_switch.flag").exists()
+        disk_ks = (core_paths.get_data_dir() / "kill_switch.flag").exists()
         self.app.kill_switch = bool(ov.get("kill_switch", False)) or disk_ks
         self.app.system_paused = bool(ov.get("system_paused", False) or ov.get("trading_paused", False))
         self.app.auto_execute = bool(ov.get("auto_execute", False))

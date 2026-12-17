@@ -25,7 +25,8 @@ from monika.application.analysis.tools.unified_registry import unified_tool_regi
 
 logger = logging.getLogger("TradingAgent.Tools.Cron")
 
-DEFAULT_CRON_FILE = "data/cron_schedules.json"
+_INITIAL_CRON_FILE = "data/cron_schedules.json"
+DEFAULT_CRON_FILE = _INITIAL_CRON_FILE
 
 
 class CronActionInput(BaseModel):
@@ -70,6 +71,13 @@ class CronRegistry:
     """Manages persistent recurring schedules on disk."""
 
     def __init__(self, file_path: str = DEFAULT_CRON_FILE):
+        if file_path == _INITIAL_CRON_FILE:
+            if DEFAULT_CRON_FILE != _INITIAL_CRON_FILE:
+                file_path = DEFAULT_CRON_FILE
+            else:
+                from monika.core.paths import get_data_dir
+
+                file_path = str(get_data_dir() / "cron_schedules.json")
         self.file_path = file_path
         self._jobs: Dict[str, CronJobRecord] = {}
         self._load()

@@ -602,6 +602,10 @@
     - `check_and_reload() -> bool` - *Check if main or split config files were modified and reload safely. Returns True if reloaded.*
     - `async watch_and_reload(shutdown_event: asyncio.Event | None) -> None` - *Continuous background task watching config files.*
   - `class RiskParameterReloader(ConfigReloader)`: Backward-compatible alias for ConfigReloader focusing on RiskGate.
+- **Top-Level Functions**:
+  - `resolve_watched_config_paths(config_path: str) -> list[str]`: Resolve main and modular split YAML configuration paths for hot-reload tracking.
+  - `collect_config_mtimes(paths: Iterable[str]) -> dict[str, float]`: Collect modification timestamps for existing readable config files.
+  - `sync_model_catalog_on_reload() -> str | None`: Refresh ModelCatalogStore and bump settings version after a validated config reload.
 
 #### `key_validator.py` - *Configuration key canonicalization, validation, and 4-way coupled risk guard.*
 - **Path**: [`src/monika/core/config/key_validator.py`](src/monika/core/config/key_validator.py)
@@ -1185,6 +1189,13 @@
   - `has_active_tx_context_manager(session: Optional[object]) -> bool`: Return True when ``session`` currently sits inside an active transaction context manager.
   - `async safe_locked_rollback(session: Optional[object]) -> None`: Roll back ``session`` under its canonical lock unless an active tx context owns it.
   - `async safe_locked_execute(session: Optional[object], stmt: object) -> Any`: Execute ``stmt`` on ``session`` under its canonical lock with atomic concurrency retry.
+
+#### `async_tasks.py` - *Tracked asyncio background task helpers preserving strong references and surfacing failures.*
+- **Path**: [`src/monika/core/primitives/async_tasks.py`](src/monika/core/primitives/async_tasks.py)
+- **Top-Level Functions**:
+  - `spawn_tracked_task(coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]`: Schedule ``coro`` with strong-reference tracking, auto-discard, and exception logging.
+  - `async drain_tracked_tasks(task_set: set[asyncio.Task[Any]]) -> None`: Await active tracked tasks up to ``timeout``, cancelling stragglers cleanly.
+  - `async cancel_and_await_task(task: asyncio.Task[Any] | None) -> None`: Cancel an optional task and await its exit while propagating outer cancellation.
 
 #### `bounded_lru_cache.py`
 - **Path**: [`src/monika/core/primitives/bounded_lru_cache.py`](src/monika/core/primitives/bounded_lru_cache.py)
@@ -2025,7 +2036,7 @@
 - **Path**: [`src/monika/core/telemetry/reporting/docx_report_generator.py`](src/monika/core/telemetry/reporting/docx_report_generator.py)
 - **Classes**:
   - `class DocxReportGenerator`: Generates institutional-grade .docx performance tearsheets and summaries.
-    - `__init__(output_dir: str)`
+    - `__init__(output_dir: str | None)`
     - `generate_report(metrics: dict[str, Any], narrative_synthesis: str | None, recommendations: list[str] | None, ...) -> str` - *Builds and saves a styled Word document.*
 
 #### `exceptions.py` - *Reporting dependency and validation exceptions.*
@@ -2037,7 +2048,7 @@
 - **Path**: [`src/monika/core/telemetry/reporting/pptx_deck_generator.py`](src/monika/core/telemetry/reporting/pptx_deck_generator.py)
 - **Classes**:
   - `class PptxDeckGenerator`: Generates PowerPoint presentation slide decks for Monika portfolio pitch and review.
-    - `__init__(output_dir: str)`
+    - `__init__(output_dir: str | None)`
     - `generate_pitch_deck(metrics: dict[str, Any], title: str, subtitle: str, ...) -> str` - *Builds and saves a PowerPoint presentation.*
 
 #### `tearsheet_generator.py` - *Executive Quant Tearsheet Engine (PyFolio / QuantStats Institutional Grade).*
@@ -16843,8 +16854,8 @@
   - `should_abort_resource_type(resource_type: str, blocked_types: frozenset[str]) -> bool`: Return True when a Playwright request resource_type matches the blocked set.
   - `async launch_browser_with_stealth_fallback(playwright_obj: Any) -> Any`: Launch stealth Chromium probing system chrome -> msedge -> bundled chromium fallback.
   - `normalize_playwright_cookies(raw_cookies: Any) -> list[dict[str, Any]]`: Normalize dict (`{name: value}`) or list-of-dicts session cookies into Playwright cookie objects.
-  - `get_profiles_dir() -> Path`: Return (creating if absent) legacy browser profile storage directory under DATA_DIR.
-  - `prune_browser_profile_caches(max_cache_size_mb: float, profile_name: Optional[str]) -> int`: Prune disposable cache directories across `DATA_DIR/sessions/browser_profile` exceeding threshold.
+  - `get_profiles_dir() -> Path`: Return (creating if absent) legacy browser profile storage directory under get_data_dir().
+  - `prune_browser_profile_caches(max_cache_size_mb: float, profile_name: Optional[str]) -> int`: Prune disposable cache directories across `get_data_dir()/sessions/browser_profile` exceeding threshold.
   - `prune_stale_test_profiles(max_age_days: float) -> int`: Purge stale temporary test/debug/bench browser profile directories older than `max_age_days`.
   - `run_coro_sync(coro_fn: Callable[[], Awaitable[_T]]) -> _T`: Run an async coroutine cleanly from sync CLI scripts or legacy synchronous callers.
 
@@ -21003,7 +21014,7 @@
 - **Classes**:
   - `class PlaybookCatalogRepository`: Filesystem repository for empirical trading playbooks and reserve catalogs.
     - `__init__(playbooks_dir: Optional[Path]) -> None`
-    - `get_playbooks_dir() -> Path` - *Resolve the playbooks directory path via canonical REPO_ROOT.*
+    - `get_playbooks_dir() -> Path` - *Resolve the playbooks directory path via canonical get_repo_root().*
     - `set_playbooks_dir(custom_dir: Path) -> None` - *Explicitly override directory for testing or configuration.*
     - `load_playbooks_for_symbol(symbol: str) -> List[PlaybookSpec]` - *Load and cache all playbook specifications for a given symbol.*
     - `load_reserve_playbooks(symbol: Optional[str]) -> List[Dict[str, Any]]` - *Load quantitative reserve playbooks from reserve_catalog.json.*
@@ -21954,7 +21965,7 @@
 - **Classes**:
   - `class ConfigUpdateRequest(BaseModel)`
 - **Top-Level Functions**:
-  - `reload_runtime_components(merged_settings: Dict[str, Any]) -> bool`: Shared hot-reload helper syncing RiskGate, reloader, ConfigManager, and dashboard runtime settings.
+  - `reload_runtime_components(merged_settings: Dict[str, Any]) -> bool`: Shared hot-reload helper delegating to ConfigManagementService.reload_runtime_components.
   - `async get_config_settings(request: Request)`: Return full settings.yaml as structured JSON along with raw YAML text with secrets masked.
   - `async get_config_schema(request: Request)`: Return Pydantic TradingAgentConfig as JSON Schema for form rendering.
   - `async get_all_plugin_config_schemas(request: Request)`: Return dictionary of plugin_id -> JSON Schema for registered plugins.

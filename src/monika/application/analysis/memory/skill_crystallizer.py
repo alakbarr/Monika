@@ -23,7 +23,6 @@ import logging
 import os
 import re
 from datetime import datetime, timezone
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Union
 
@@ -162,12 +161,19 @@ class ReadBeforeWriteGuard:
         return ""
 
 
+class _DynamicCrystallizedDir:
+    """Resolve runtime crystallized skills directory dynamically under get_runtime_skills_dir()."""
+
+    def __get__(self, obj: Any, owner: Any = None) -> Path:
+        return get_runtime_skills_dir() / "crystallized"
+
+
 class SkillCrystallizer:
     """
     Crystallizes empirical trading successes into reusable skill definitions.
     """
 
-    SKILLS_DIR = get_runtime_skills_dir() / "crystallized"
+    SKILLS_DIR: Any = _DynamicCrystallizedDir()
 
     def __init__(self, settings: Optional[dict] = None, llm_client: Any = None):
         self.settings = settings or {}

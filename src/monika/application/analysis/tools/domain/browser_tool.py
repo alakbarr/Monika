@@ -128,7 +128,9 @@ async def handle_browser_tool(params: BrowserActionInput, context: Optional[Any]
             }
 
         if action == "screenshot":
-            out_dir = Path("data/screenshots")
+            from monika.core.paths import get_data_dir
+
+            out_dir = get_data_dir() / "screenshots"
             await asyncio.to_thread(out_dir.mkdir, parents=True, exist_ok=True)
             filename = f"browser_{int(time.time())}.png"
             filepath = out_dir / filename

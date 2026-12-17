@@ -26,10 +26,10 @@ from monika.application.analysis.tools.unified_registry import unified_tool_regi
 
 logger = logging.getLogger("TradingAgent.Tools.Kanban")
 
-from monika.core.paths import DATA_DIR
+from monika.core.paths import get_data_dir
 
-_KANBAN_DIR = DATA_DIR
-_KANBAN_FILE = _KANBAN_DIR / "kanban_board.json"
+_KANBAN_DIR: Optional[Path] = None
+_KANBAN_FILE: Optional[Path] = None
 
 VALID_COLUMNS = frozenset({"backlog", "in_progress", "review", "done"})
 
@@ -49,19 +49,24 @@ class KanbanBoardInput(BaseModel):
     notes: Optional[str] = Field(default=None, description="Detailed description, checklist, or findings.")
 
 
+def _resolve_kanban_dir() -> Path:
+    return _KANBAN_DIR if _KANBAN_DIR is not None else get_data_dir()
+
+
 def _resolve_kanban_file(context: Optional[Any] = None) -> Path:
-    """Resolve session-scoped Kanban JSON file while preserving default path."""
+    """Resolve session-scoped Kanban JSON file under canonical runtime data dir."""
     from monika.application.analysis.tools.session_scope import resolve_tool_session_id
 
+    kanban_dir = _resolve_kanban_dir()
     sid = resolve_tool_session_id(context=context)
     if not sid or sid == "default":
-        return _KANBAN_FILE
-    return _KANBAN_DIR / f"kanban_board_{sid}.json"
+        return _KANBAN_FILE if _KANBAN_FILE is not None else (kanban_dir / "kanban_board.json")
+    return kanban_dir / f"kanban_board_{sid}.json"
 
 
 def _load_board(board_file: Optional[Path] = None) -> Dict[str, List[Dict[str, Any]]]:
     """Load kanban board data from disk."""
-    target = board_file or _KANBAN_FILE
+    target = board_file or (_KANBAN_FILE if _KANBAN_FILE is not None else (_resolve_kanban_dir() / "kanban_board.json"))
     if not target.exists():
         return {col: [] for col in VALID_COLUMNS}
     try:
@@ -77,7 +82,7 @@ def _load_board(board_file: Optional[Path] = None) -> Dict[str, List[Dict[str, A
 
 def _save_board(data: Dict[str, List[Dict[str, Any]]], board_file: Optional[Path] = None) -> None:
     """Save kanban board data to disk atomically."""
-    target = board_file or _KANBAN_FILE
+    target = board_file or (_KANBAN_FILE if _KANBAN_FILE is not None else (_resolve_kanban_dir() / "kanban_board.json"))
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = target.with_suffix(".tmp")
     tmp_path.write_text(json.dumps(data, indent=2), encoding="utf-8")

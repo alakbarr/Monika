@@ -81,9 +81,9 @@ class PaperTracker:
         if settings is None:
             try:
                 import yaml
-                from monika.core.paths import CONFIG_DIR
+                from monika.core.paths import get_config_dir
 
-                cfg_file = CONFIG_DIR / "settings.yaml"
+                cfg_file = get_config_dir() / "settings.yaml"
                 if cfg_file.exists():
                     with open(cfg_file, encoding="utf-8") as f:
                         self.settings = yaml.safe_load(f) or {}

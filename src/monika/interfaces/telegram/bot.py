@@ -104,7 +104,9 @@ class TelegramBot:
         self._last_send_global: float = 0.0
         self._last_send_per_chat: dict[int, float] = {}
         self._chat_flood_until: dict[int, float] = {}
-        self._offline_queue_file: str = os.path.join("data", "telegram_offline_queue.jsonl")
+        from monika.core.paths import get_data_dir
+
+        self._offline_queue_file: str = str(get_data_dir() / "telegram_offline_queue.jsonl")
         self._offline_flush_lock: asyncio.Lock = asyncio.Lock()
         self._background_tasks: set[asyncio.Task[Any]] = set()
         self._consecutive_network_errors: int = 0

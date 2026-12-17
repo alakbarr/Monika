@@ -27,9 +27,9 @@ logger = logging.getLogger("TradingAgent.Harness.Installer")
 
 
 def _resolve_config_path(filename: str) -> Path:
-    from monika.core.paths import CONFIG_DIR
+    from monika.core.paths import get_config_dir
 
-    p = CONFIG_DIR / filename
+    p = get_config_dir() / filename
     if p.exists():
         return p
     core_p = Path(__file__).resolve().parents[2] / "core" / "config" / filename
@@ -38,8 +38,27 @@ def _resolve_config_path(filename: str) -> Path:
     return p
 
 
-SETTINGS_PATH = _resolve_config_path("settings.yaml")
-CATALOG_PATH = _resolve_config_path("plugin_catalog.yaml")
+_INITIAL_SETTINGS_PATH = _resolve_config_path("settings.yaml")
+_INITIAL_CATALOG_PATH = _resolve_config_path("plugin_catalog.yaml")
+SETTINGS_PATH = _INITIAL_SETTINGS_PATH
+CATALOG_PATH = _INITIAL_CATALOG_PATH
+
+
+def _effective_settings_path(settings_file: Optional[Path] = None) -> Path:
+    if settings_file is not None:
+        return settings_file
+    if SETTINGS_PATH != _INITIAL_SETTINGS_PATH:
+        return SETTINGS_PATH
+    return _resolve_config_path("settings.yaml")
+
+
+def _effective_catalog_path(catalog_file: Optional[Path] = None) -> Path:
+    if catalog_file is not None:
+        return catalog_file
+    if CATALOG_PATH != _INITIAL_CATALOG_PATH:
+        return CATALOG_PATH
+    return _resolve_config_path("plugin_catalog.yaml")
+
 
 # Regex patterns for safe package specification
 _SAFE_PACKAGE_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_\-\.]*([=><~^!]=?[a-zA-Z0-9_\-\.]+)?$")
@@ -54,7 +73,7 @@ def get_kill_list(catalog_file: Optional[Path] = None) -> List[Dict[str, str]]:
     """
     Returns list of revoked/blacklisted packages from plugin_catalog.yaml.
     """
-    cat_path = catalog_file or CATALOG_PATH
+    cat_path = _effective_catalog_path(catalog_file)
     if not cat_path.exists():
         return []
     try:
@@ -340,7 +359,7 @@ def get_community_catalog(catalog_file: Optional[Path] = None) -> List[Dict[str,
     Returns the curated catalog of official and verified community plugins
     available for 1-click installation from plugin_catalog.yaml.
     """
-    cat_path = catalog_file or CATALOG_PATH
+    cat_path = _effective_catalog_path(catalog_file)
     if cat_path.exists():
         try:
             with open(cat_path, "r", encoding="utf-8") as f:
@@ -430,7 +449,7 @@ def toggle_plugin_state(
             logger.warning(f"[Harness.Installer] Refusing to enable revoked plugin '{plugin_id}': {revoke_reason}")
             return False, f"Aktivasi plugin ditolak karena kebijakan keamanan: {revoke_reason}"
 
-    path = settings_file or SETTINGS_PATH
+    path = _effective_settings_path(settings_file)
     if not path.exists():
         return False, f"Settings configuration file not found at: {path}"
 
@@ -535,7 +554,7 @@ def list_all_plugins_status(settings_file: Optional[Path] = None) -> List[Dict[s
     PluginEngine runtime instances and settings.yaml configuration.
     """
     results: Dict[str, Dict[str, Any]] = {}
-    path = settings_file or SETTINGS_PATH
+    path = _effective_settings_path(settings_file)
     settings_plugins: Dict[str, Any] = {}
 
     if path.exists():

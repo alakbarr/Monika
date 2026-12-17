@@ -12,7 +12,7 @@ import shutil
 import time
 from typing import Any, Literal, Optional, TypeVar
 
-from monika.core.paths import DATA_DIR
+from monika.core.paths import get_data_dir
 
 _T = TypeVar("_T")
 
@@ -175,8 +175,8 @@ def normalize_playwright_cookies(
 
 
 def get_profiles_dir() -> Path:
-    """Return (creating if absent) legacy browser profile storage directory under DATA_DIR."""
-    p = DATA_DIR / "sessions" / "browser_profile"
+    """Return (creating if absent) legacy browser profile storage directory under get_data_dir()."""
+    p = get_data_dir() / "sessions" / "browser_profile"
     p.mkdir(parents=True, exist_ok=True)
     return p
 
@@ -185,7 +185,7 @@ def prune_browser_profile_caches(
     max_cache_size_mb: float = 50.0,
     profile_name: Optional[str] = None,
 ) -> int:
-    """Prune disposable cache directories across `DATA_DIR/sessions/browser_profile` exceeding threshold."""
+    """Prune disposable cache directories across `get_data_dir()/sessions/browser_profile` exceeding threshold."""
     profiles_dir = get_profiles_dir()
     if not profiles_dir.exists():
         return 0

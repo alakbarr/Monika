@@ -37,7 +37,11 @@ def _safe_fmt(val: Any, spec: str = ".2f", prefix: str = "", suffix: str = "", d
 class PptxDeckGenerator:
     """Generates PowerPoint presentation slide decks for Monika portfolio pitch and review."""
 
-    def __init__(self, output_dir: str = "data/reports"):
+    def __init__(self, output_dir: str | None = None):
+        if output_dir is None:
+            from monika.core.paths import get_data_dir
+
+            output_dir = str(get_data_dir() / "reports")
         self.output_dir = output_dir
         os.makedirs(self.output_dir, exist_ok=True)
 

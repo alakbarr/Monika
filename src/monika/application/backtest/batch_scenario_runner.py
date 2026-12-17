@@ -178,7 +178,7 @@ class BatchScenarioRunner:
     ):
         from monika.core import paths as core_paths
 
-        self.output_dir = output_dir or (core_paths.DATA_DIR / "benchmark_results")
+        self.output_dir = output_dir or (core_paths.get_data_dir() / "benchmark_results")
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.max_workers = max_workers or min(8, os.cpu_count() or 1)
 

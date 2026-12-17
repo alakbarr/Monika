@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Literal, Optional, Tuple
 import lxml.etree as lxml_etree
 import lxml.html as lxml_html
 
-from monika.core.paths import DATA_DIR
+from monika.core.paths import get_data_dir
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 from monika.core.serialization import fast_json
 from monika.infrastructure.browser.playwright_controller import (
@@ -58,11 +58,18 @@ _COUNTRY_TO_CURRENCY: dict[str, str] = {
 }
 
 
+class _DynamicInvestingCacheFile:
+    """Resolve Investing.com disk cache dynamically under get_data_dir()."""
+
+    def __get__(self, obj: Any, owner: Any = None) -> Path:
+        return get_data_dir() / "cache" / "investing_calendar.json"
+
+
 class InvestingCalendarScraper:
     """Stealth Playwright Investing.com economic calendar scraper with shared 15m cache & FF fallback."""
 
     CACHE_TTL_SECONDS: float = 900.0
-    CACHE_FILE: Path = DATA_DIR / "cache" / "investing_calendar.json"
+    CACHE_FILE: Any = _DynamicInvestingCacheFile()
     _SHARED_CACHE: Dict[Tuple[bool, str], Tuple[float, List[CalendarEvent]]] = {}
     _CACHE_LOCK = threading.Lock()
 

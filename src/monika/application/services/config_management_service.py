@@ -20,6 +20,7 @@ import yaml
 
 from monika.application.bootstrap import resolve_port
 from monika.core.config.atomic_writer import AtomicConfigWriter
+from monika.core.config.file_lock import config_file_lock
 from monika.core.config.key_validator import canonicalize_config_key, detect_coupled_risk_constraints
 from monika.core.config.settings import (
     _deep_merge,
@@ -209,14 +210,6 @@ def _write_settings_sync(settings_path: Path, merged_settings: Dict[str, Any]) -
 class ConfigManagementService:
     """Application facade governing settings.yaml mutations, Paper Graduation Gate, and hot reload."""
 
-    _write_lock: Optional[asyncio.Lock] = None
-
-    @classmethod
-    def _get_write_lock(cls) -> asyncio.Lock:
-        if cls._write_lock is None:
-            cls._write_lock = asyncio.Lock()
-        return cls._write_lock
-
     @staticmethod
     def reload_runtime_components(
         merged_settings: Dict[str, Any],
@@ -330,7 +323,7 @@ class ConfigManagementService:
         path_obj = Path(settings_path)
         store = resolve_port("service_operator_store", ServiceOperatorStorePort)
 
-        async with cls._get_write_lock():
+        async with config_file_lock(path_obj.parent):
             existing_settings = await asyncio.to_thread(_read_yaml_sync, path_obj)
             clean_payload = (
                 _unmask_against_existing(incoming_settings, existing_settings)

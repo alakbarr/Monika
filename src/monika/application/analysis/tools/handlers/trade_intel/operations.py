@@ -728,7 +728,9 @@ async def handle_export_tick_data(
         df = pd.DataFrame(ticks)
 
         def _write_ticks_csv_sync() -> Path:
-            export_dir = Path("data/exports")
+            from monika.core.paths import get_data_dir
+
+            export_dir = get_data_dir() / "exports"
             export_dir.mkdir(parents=True, exist_ok=True)
             out_path = export_dir / filename
             df.to_csv(out_path, index=False)

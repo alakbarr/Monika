@@ -100,8 +100,8 @@ def check_wal_integrity_and_repair(doctor: Any) -> None:
     import sqlite3
 
     from monika.core.paths import (
-        DATA_DIR,
         get_checkpoints_db_path,
+        get_data_dir,
         get_harness_state_db_path,
         get_session_db_path,
     )
@@ -110,7 +110,7 @@ def check_wal_integrity_and_repair(doctor: Any) -> None:
         get_session_db_path(),
         get_checkpoints_db_path(),
         get_harness_state_db_path(),
-        DATA_DIR / "universal_cron.db",
+        get_data_dir() / "universal_cron.db",
     ]
     for db_file in wal_dbs:
         if not db_file.exists():

@@ -31,7 +31,14 @@ from monika.domain.ports.memory_store_port import get_memory_store_port
 
 logger = logging.getLogger("TradingAgent.SkillEvolution")
 
-PLAYBOOKS_DIR = get_runtime_playbooks_dir()
+_INITIAL_PLAYBOOKS_DIR = Path("data/runtime_skills/playbooks")
+PLAYBOOKS_DIR = _INITIAL_PLAYBOOKS_DIR
+
+
+def _resolve_playbooks_dir() -> Path:
+    if PLAYBOOKS_DIR != _INITIAL_PLAYBOOKS_DIR:
+        return PLAYBOOKS_DIR
+    return get_runtime_playbooks_dir()
 
 
 class MicroPlaybookCompiler:
@@ -46,8 +53,9 @@ class MicroPlaybookCompiler:
     @classmethod
     def ensure_playbooks_dir(cls) -> Path:
         """Ensures playbooks directory exists."""
-        PLAYBOOKS_DIR.mkdir(parents=True, exist_ok=True)
-        return PLAYBOOKS_DIR
+        pb_dir = _resolve_playbooks_dir()
+        pb_dir.mkdir(parents=True, exist_ok=True)
+        return pb_dir
 
     @classmethod
     async def evaluate_and_compile(
@@ -117,8 +125,9 @@ class MicroPlaybookCompiler:
                 qualifies_by_rate = len(trades) >= min_sample_size and win_rate >= min_win_rate
 
                 if qualifies_by_streak or qualifies_by_rate:
+                    pb_dir = _resolve_playbooks_dir()
                     playbook_name = f"{sym.lower()}_{regime.lower()}_playbook"
-                    playbook_path = PLAYBOOKS_DIR / f"{playbook_name}.md"
+                    playbook_path = pb_dir / f"{playbook_name}.md"
 
                     # Synthesize playbook content
                     top_lessons = []
@@ -165,7 +174,7 @@ sample_size: {len(trades)}
                         continue
 
                     async with get_playbook_async_lock():
-                        ledger = PlaybookLedger(str(PLAYBOOKS_DIR))
+                        ledger = PlaybookLedger(str(pb_dir))
                         action = "update" if playbook_path.exists() else "create"
                         blob_hash = await ledger.record_mutation_async(
                             playbook_name=playbook_name,
@@ -185,7 +194,7 @@ sample_size: {len(trades)}
                             PlaybookStatus,
                         )
 
-                        lifecycle = PlaybookLifecycleManager(playbooks_dir=str(PLAYBOOKS_DIR))
+                        lifecycle = PlaybookLifecycleManager(playbooks_dir=str(pb_dir))
                         lifecycle.register_playbook(playbook_name, status=PlaybookStatus.ACTIVE)
                     except Exception as lm_err:
                         logger.warning(

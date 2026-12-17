@@ -12,7 +12,7 @@ import time
 from typing import Any, Dict, Optional, Protocol, runtime_checkable
 
 from monika.application.bootstrap import resolve_port
-from monika.core.paths import DATA_DIR
+from monika.core.paths import get_data_dir
 from monika.core.primitives import clock
 from monika.core.risk.quant_scorecard import (
     AI_DISCRETIONARY_SLOT,
@@ -117,7 +117,7 @@ def _parse_iso_utc(raw: str) -> Optional[datetime]:
 
 def inspect_twitter_session_health(*, session_dir: Optional[Path] = None) -> Dict[str, Any]:
     """Inspect X/Twitter Playwright cookie session presence & quarantine without reading cookie secrets."""
-    target_dir = session_dir or (DATA_DIR / "sessions")
+    target_dir = session_dir or (get_data_dir() / "sessions")
     if not target_dir.exists():
         return {
             "status": "missing",

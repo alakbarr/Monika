@@ -44,6 +44,7 @@ from monika.interfaces.dashboard.routes._config_models_ops import (
     read_raw_yaml_sync,
     store_for_settings_path,
 )
+from monika.core.config.file_lock import config_file_lock
 from monika.interfaces.dashboard.routes.common import (
     _CONTAINER_DEP,
     broadcast_live_event,
@@ -52,7 +53,6 @@ from monika.interfaces.dashboard.routes.common import (
     resolve_dashboard_container,
     resolve_optional_container_port,
 )
-from monika.interfaces.dashboard.routes.config_profiles import _SETTINGS_FILE_LOCK
 from monika.interfaces.dashboard.routes.ws.agent_chat import (
     extract_tier_models,
     refresh_active_chat_agents_settings,
@@ -273,7 +273,7 @@ async def import_models(
     skipped: list[str] = []
     errors: list[dict[str, str]] = []
 
-    async with _SETTINGS_FILE_LOCK:
+    async with config_file_lock(settings_path.parent):
         snap = target_store.get_snapshot()
         for raw_id in payload.model_ids:
             clean_id = raw_id.strip()
@@ -364,7 +364,7 @@ async def _upsert_model_route_impl(
     target_store = store_for_settings_path(settings_path)
 
     try:
-        async with _SETTINGS_FILE_LOCK:
+        async with config_file_lock(settings_path.parent):
             if await asyncio.to_thread(settings_path.is_file):
                 existing_cfg = await asyncio.to_thread(read_raw_yaml_sync, settings_path)
                 TradingAgentConfig.model_validate(existing_cfg)
@@ -448,7 +448,7 @@ async def delete_custom_model(
     target_store = store_for_settings_path(settings_path)
 
     try:
-        async with _SETTINGS_FILE_LOCK:
+        async with config_file_lock(settings_path.parent):
             delete_res = await ModelCatalogService.delete_model(
                 clean_id,
                 replace_with=replace_with,
@@ -554,7 +554,7 @@ async def _upsert_provider_impl(
     settings_path = Path(config_mod._resolve_settings_path())
     target_store = store_for_settings_path(settings_path)
     try:
-        async with _SETTINGS_FILE_LOCK:
+        async with config_file_lock(settings_path.parent):
             existing_spec = target_store.get_snapshot().provider_index.get(clean_id) if merge_existing else None
             spec_payload = build_provider_spec_payload(clean_id, payload, existing=existing_spec)
             saved = await ModelCatalogService.upsert_provider(
@@ -642,7 +642,7 @@ async def delete_provider_route(
     settings_path = Path(config_mod._resolve_settings_path())
     target_store = store_for_settings_path(settings_path)
     try:
-        async with _SETTINGS_FILE_LOCK:
+        async with config_file_lock(settings_path.parent):
             del_res = await ModelCatalogService.delete_provider(
                 clean_id,
                 force_cascade=force_cascade,

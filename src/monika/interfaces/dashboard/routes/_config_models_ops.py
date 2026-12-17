@@ -32,9 +32,9 @@ from monika.core.models.schema import (
     RateLimitSpec,
     ReasoningSpec,
 )
+from monika.core.config.file_lock import config_file_lock
 from monika.core.models.store import ModelCatalogSnapshot, ModelCatalogStore
 from monika.domain.ports.runtime_ports import validate_role_token_headroom
-from monika.interfaces.dashboard.routes.config_profiles import _SETTINGS_FILE_LOCK
 from monika.interfaces.dashboard.routes.ws.agent_chat import extract_tier_models
 from monika.interfaces.dashboard.schemas import (
     CustomModelCreateRequest,
@@ -437,7 +437,7 @@ async def execute_task_role_patch(
     settings_path = Path(resolve_settings_path_fn())
     ensure_infra_ports_registered()
 
-    async with _SETTINGS_FILE_LOCK:
+    async with config_file_lock(settings_path.parent):
         existing = await asyncio.to_thread(read_raw_yaml_sync, settings_path)
         merged = copy.deepcopy(existing)
         llm_sec = merged.setdefault("llm", {})

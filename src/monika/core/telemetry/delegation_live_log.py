@@ -22,9 +22,7 @@ from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger("TradingAgent.Logging.DelegationLiveLog")
 
-from monika.core.paths import SUBAGENT_LOGS_DIR
-
-DEFAULT_LOG_DIR = SUBAGENT_LOGS_DIR
+from monika.core.paths import get_subagent_logs_dir
 
 
 class LiveTranscriptWriter:
@@ -36,7 +34,7 @@ class LiveTranscriptWriter:
     def __init__(self, subagent_id: str, log_dir: Path | None = None):
         safe_id = re.sub(r"[^a-zA-Z0-9_\-\.]", "_", str(subagent_id))
         self.subagent_id = safe_id
-        self.log_dir = Path(log_dir or DEFAULT_LOG_DIR).resolve()
+        self.log_dir = Path(log_dir or get_subagent_logs_dir()).resolve()
         self.log_dir.mkdir(parents=True, exist_ok=True)
         self.log_path = self.log_dir / f"{self.subagent_id}.jsonl"
         self._lock = threading.Lock()

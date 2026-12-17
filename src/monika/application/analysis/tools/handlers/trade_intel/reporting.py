@@ -35,10 +35,10 @@ def _resolve_safe_report_path(
     allowed_exts: tuple[str, ...],
 ) -> tuple[str, str]:
     """Resolve a flat, traversal-safe report path strictly inside the canonical reports directory."""
+    from monika.core.paths import get_data_dir
     from monika.core.security.terminal_guard import assert_safe_write_path
 
-    data_root = os.environ.get("MONIKA_DATA_DIR")
-    reports_dir = (Path(data_root) / "reports") if data_root else Path("data/reports")
+    reports_dir = get_data_dir() / "reports"
     base_dir = reports_dir.resolve()
     base_dir.mkdir(parents=True, exist_ok=True)
 

@@ -3,20 +3,15 @@
 # Description: Constants and defaults for Monika TUI Terminal Dashboard
 # ==============================================================================
 
-import os
 from typing import List, Tuple
 
 from monika.core.config.risk_defaults import (
     DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT,
     DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT,
 )
+from monika.core.endpoints import resolve_dashboard_api_url
 
-DEFAULT_API_URL: str = (
-    os.environ.get("MONIKA_API_URL")
-    or os.environ.get("TRADEAGENT_API_URL")
-    or os.environ.get("DASHBOARD_URL")
-    or "http://127.0.0.1:8000"
-)
+DEFAULT_API_URL: str = resolve_dashboard_api_url()
 
 COMMAND_SUGGESTIONS: List[str] = [
     "status",

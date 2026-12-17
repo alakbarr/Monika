@@ -86,11 +86,15 @@ class ProfileManager:
         logger.info(f"Switched active profile to: {clean_name}")
         return True
 
+    @staticmethod
+    def _default_root_dir() -> str:
+        from monika.core.paths import _is_isolated_runtime, get_base_dir, get_repo_root
+
+        return str(get_base_dir() if _is_isolated_runtime() else get_repo_root())
+
     def list_profiles(self) -> List[ProfileInfo]:
         """Lists all existing profiles."""
-        from monika.core.paths import get_repo_root
-
-        repo_root = str(get_repo_root())
+        repo_root = self._default_root_dir()
         active_name = self.get_active_profile_name()
         profiles = [
             ProfileInfo(
@@ -136,9 +140,7 @@ class ProfileManager:
         # Create isolated data dir
         os.makedirs(os.path.join(p_dir, "data"), exist_ok=True)
 
-        from monika.core.paths import get_repo_root
-
-        repo_root = str(get_repo_root())
+        repo_root = self._default_root_dir()
         source_cfg = os.path.join(repo_root, "config", "settings.yaml")
         source_models = os.path.join(repo_root, "config", "models.yaml")
 
@@ -200,9 +202,7 @@ class ProfileManager:
         import zipfile
 
         clean_name = self._validate_profile_name(name, allow_default=True)
-        from monika.core.paths import get_repo_root
-
-        repo_root = str(get_repo_root())
+        repo_root = self._default_root_dir()
 
         if clean_name == "default":
             # Export default settings and data folder safely without packing other profiles

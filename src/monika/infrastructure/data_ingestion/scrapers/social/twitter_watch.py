@@ -17,7 +17,7 @@ from typing import Any, List, Optional
 import lxml.etree as lxml_etree
 import lxml.html as lxml_html
 
-from monika.core.paths import DATA_DIR
+from monika.core.paths import get_data_dir
 from monika.core.primitives import clock
 from monika.core.primitives.async_tasks import drain_tracked_tasks, spawn_tracked_task
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
@@ -218,7 +218,7 @@ class TwitterWatchScraper:
         quarantine_ttl_hours: Optional[int] = None,
     ):
         self.headless = headless
-        self.session_dir = DATA_DIR / "sessions"
+        self.session_dir = get_data_dir() / "sessions"
         self.session_dir.mkdir(parents=True, exist_ok=True)
         self.rotation_state_file = self.session_dir / "twitter_pool_state.json"
         self.quarantined_file = self.session_dir / "twitter_quarantined.json"

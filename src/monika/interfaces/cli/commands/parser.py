@@ -100,12 +100,9 @@ class MonikaArgumentParser(argparse.ArgumentParser):
 
 
 def parse_args(args_list: Optional[List[str]] = None) -> argparse.Namespace:
-    default_api_url = (
-        os.environ.get("MONIKA_API_URL")
-        or os.environ.get("TRADEAGENT_API_URL")
-        or os.environ.get("DASHBOARD_URL")
-        or "http://127.0.0.1:8000"
-    )
+    from monika.core.endpoints import resolve_dashboard_api_url
+
+    default_api_url = resolve_dashboard_api_url()
     parser = MonikaArgumentParser(
         prog="monika",
         description="AI Trading Agent CLI Interface",

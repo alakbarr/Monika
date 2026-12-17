@@ -13,7 +13,7 @@ from typing import Any, Dict, Optional
 
 from monika.application.bootstrap import resolve_port
 from monika.application.services.brief_data_hub_service import inspect_twitter_session_health
-from monika.core.paths import DATA_DIR
+from monika.core.paths import get_data_dir
 from monika.core.serialization import fast_json
 from monika.domain.ports.settings_vault_port import SettingsRuntimeOpsPort
 
@@ -45,7 +45,7 @@ def as_str_list(val: object) -> list[str]:
 
 
 def _default_sessions_dir(session_dir: Optional[Path] = None) -> Path:
-    return (session_dir or (DATA_DIR / "sessions")).resolve()
+    return (session_dir or (get_data_dir() / "sessions")).resolve()
 
 
 def _parse_iso_utc(raw: str) -> Optional[datetime]:
