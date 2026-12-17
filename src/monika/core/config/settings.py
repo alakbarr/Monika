@@ -16,6 +16,7 @@ from typing import Any, Dict, Literal, Mapping, Optional, Union, overload
 
 import yaml
 
+from monika.core.config._dict_utils import deep_merge as _deep_merge
 from monika.core.config.migrations import migrate_config, require_parseable_config
 from monika.core.config.risk_defaults import get_timesfm_config
 from monika.core.config.schemas import (
@@ -166,17 +167,6 @@ def save_lkg_good_backup(path: str, raw_content: str | None = None) -> None:
 
 
 _write_lkg_good_backup = save_lkg_good_backup
-
-
-def _deep_merge(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
-    """Recursively merge overlay dict into base dict."""
-    merged = dict(base)
-    for key, value in overlay.items():
-        if key in merged and isinstance(merged[key], dict) and isinstance(value, dict):
-            merged[key] = _deep_merge(merged[key], value)
-        else:
-            merged[key] = value
-    return merged
 
 
 def get_paper_trading_config(settings: dict[str, Any] | None) -> dict[str, Any]:

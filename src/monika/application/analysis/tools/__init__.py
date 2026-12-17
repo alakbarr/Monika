@@ -10,6 +10,10 @@ from monika.application.analysis.tools.registry import (
     default_tool_registry,
     register_tool,
 )
+from monika.application.analysis.tools.tool_catalog import (
+    ToolCatalog,
+    default_tool_catalog,
+)
 from monika.application.analysis.tools.tool_registry import (
     ProgressiveToolRegistry,
     default_registry,
@@ -24,6 +28,8 @@ from monika.application.analysis.tools.unified_registry import (
 )
 
 __all__ = [
+    "ToolCatalog",
+    "default_tool_catalog",
     "UnifiedToolRegistry",
     "unified_tool_registry",
     "ToolRegistry",

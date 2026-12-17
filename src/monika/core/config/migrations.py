@@ -367,7 +367,7 @@ def _apply_v4_to_v5(cfg: dict[str, Any]) -> dict[str, Any]:
 
 def _apply_v5_to_v6(cfg: dict[str, Any]) -> dict[str, Any]:
     """Apply v5 -> v6 migration: retire strategy_min_rr_overrides & upgrade legacy profiles to penta_multi_asset."""
-    from monika.core.config.strategy_profiles import StrategyProfileService
+    from monika.core.config._strategy_profile_catalog import StrategyProfileCatalogBase
 
     settings = copy.deepcopy(cfg)
     _cleanup_legacy_keys(settings)
@@ -383,7 +383,7 @@ def _apply_v5_to_v6(cfg: dict[str, Any]) -> dict[str, Any]:
 
         raw_prof = str(trading.get("strategy_profile") or "").strip().lower()
         if raw_prof in _LEGACY_RETIRED_BUILTINS:
-            patch = StrategyProfileService.build_settings_patch("penta_multi_asset")["trading"]
+            patch = StrategyProfileCatalogBase.build_settings_patch("penta_multi_asset")["trading"]
             trading["strategy_profile"] = patch["strategy_profile"]
             trading["decision_mode"] = patch["decision_mode"]
             trading["ai_engine"] = patch["ai_engine"]

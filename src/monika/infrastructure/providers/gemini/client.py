@@ -6,6 +6,7 @@ import os
 from typing import Any, ClassVar, Optional
 
 from monika.core.models.store import ModelCatalogStore
+from monika.infrastructure.llm.rate_limiting._payload_pacing import GEMINI_PROVIDER_KEY_COOLDOWNS
 from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import (
     GeminiRateLimiter,
     canonical_gemini_model_name,
@@ -49,7 +50,7 @@ class GeminiProvider(BaseLLMClient):
     """Async REST/SSE client for Google Gemini API."""
 
     BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
-    _key_cooldowns: dict[Any, float] = {}
+    _key_cooldowns: dict[Any, float] = GEMINI_PROVIDER_KEY_COOLDOWNS
     _cooling_models: dict[str, set[str]] = {}
     _key_index: ClassVar[int] = 0
 

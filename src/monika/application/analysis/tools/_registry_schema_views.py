@@ -174,9 +174,9 @@ def run_security_interceptors_impl(name: str, arguments: Dict[str, Any]) -> None
 
     try:
         from monika.core.security.terminal_guard import assert_safe_read_path, assert_safe_write_path
-        from monika.core.security.tool_classification import FILE_WRITE_TOOLS
+        from monika.core.security.tool_classification import is_file_write_tool
 
-        is_write_tool = name in FILE_WRITE_TOOLS or name in ("delete_file", "append_file", "save_file")
+        is_write_tool = is_file_write_tool(name)
         if name == "apply_file_patch":
             patch_text = str(arguments.get("patch_text") or "")
             if patch_text.strip():

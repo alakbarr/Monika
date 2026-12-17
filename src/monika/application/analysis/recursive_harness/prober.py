@@ -153,10 +153,12 @@ class ScenarioBasedProbeRunner:
         try:
             from datetime import timedelta
 
-            from monika.application.backtest.point_in_time_engine import PointInTimeBacktestEngine
             from monika.application.benchmark.paired_evaluator import PairedStrategyEvaluator
+            from monika.core.container import invoke_runtime_hook
             from monika.domain.ports.backtest_port import BacktestTradeRecord as BacktestTrade
             from monika.domain.risk.position_sizing import PositionSizer
+
+            PointInTimeBacktestEngine = invoke_runtime_hook("get_point_in_time_engine_cls")
 
             start_dt = datetime(2025, 1, 1, tzinfo=UTC)
             engine = PointInTimeBacktestEngine(
@@ -295,8 +297,10 @@ class ScenarioBasedProbeRunner:
         """Execute full production-parity replay through PointInTimeBacktestEngine.execute_trade_parity."""
         from datetime import timedelta
 
-        from monika.application.backtest.point_in_time_engine import PointInTimeBacktestEngine
+        from monika.core.container import invoke_runtime_hook
         from monika.domain.risk.position_sizing import PositionSizer
+
+        PointInTimeBacktestEngine = invoke_runtime_hook("get_point_in_time_engine_cls")
 
         start_dt = datetime(2025, 1, 1, tzinfo=UTC)
         engine = PointInTimeBacktestEngine(

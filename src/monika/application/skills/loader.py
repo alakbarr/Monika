@@ -17,6 +17,7 @@ from typing import Optional
 
 logger = logging.getLogger("TradingAgent.SkillLoader")
 
+from monika.application.skills.frontmatter import parse_skill_frontmatter
 from monika.core.paths import (
     get_skills_dir,
     get_runtime_skills_dir,
@@ -38,28 +39,6 @@ def _sanitize_skill_name(name: str) -> str:
     if not clean or clean.startswith("."):
         raise ValueError(f"Invalid skill name: '{name}'")
     return clean
-
-
-import yaml
-
-
-def parse_skill_frontmatter(content: str) -> tuple[dict, str]:
-    """Parse YAML frontmatter delimited by --- if present (Phase 4.5)."""
-    if not content or not content.startswith("---"):
-        return {}, content
-
-    parts = content.split("---", 2)
-    if len(parts) >= 3:
-        raw_yaml = parts[1]
-        body = parts[2].lstrip("\r\n")
-        try:
-            meta = yaml.safe_load(raw_yaml) or {}
-            if isinstance(meta, dict):
-                return meta, body
-        except Exception as e:
-            logger.debug(f"Failed to parse skill YAML frontmatter: {e}")
-            return {}, content
-    return {}, content
 
 
 @lru_cache(maxsize=1)

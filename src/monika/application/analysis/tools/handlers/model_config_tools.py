@@ -18,8 +18,7 @@ import yaml
 
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
-from monika.core.container import ensure_infra_ports_registered
-from monika.application.services.config_management_service import ConfigManagementService
+from monika.core.container import ensure_infra_ports_registered, invoke_runtime_hook
 from monika.application.services.model_catalog_service import ModelCatalogService
 import monika.core.config.atomic_writer as _atomic_writer_mod
 from monika.core.config.atomic_writer import AtomicConfigWriter as AtomicConfigWriter
@@ -38,6 +37,17 @@ from monika.core.streaming.live_event_hub import broadcast_live_event
 from monika.domain.ports.runtime_ports import validate_role_token_headroom
 
 logger = logging.getLogger("TradingAgent.ModelConfigTools")
+
+
+def _resolve_config_management_service() -> Any:
+    override = globals().get("ConfigManagementService")
+    return override if override is not None else invoke_runtime_hook("get_config_management_service_cls")
+
+
+def __getattr__(name: str) -> Any:
+    if name == "ConfigManagementService":
+        return invoke_runtime_hook("get_config_management_service_cls")
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 _SAFE_THINKING_MIN_TOKENS: dict[str, int] = {
@@ -127,7 +137,7 @@ async def _sync_executor_and_runtime(
         if callable(reload_fn):
             reload_fn(copy.deepcopy(updated_settings))
 
-    reloaded = ConfigManagementService.reload_runtime_components(updated_settings)
+    reloaded = _resolve_config_management_service().reload_runtime_components(updated_settings)
     tier_models = _extract_tier_models(updated_settings)
     await broadcast_live_event(
         "config_updated",
@@ -424,7 +434,7 @@ async def execute_validated_config_update(
             if executor is not None and isinstance(getattr(executor, "settings", None), dict)
             else base_settings
         )
-        reloaded = ConfigManagementService.reload_runtime_components(reload_target)
+        reloaded = _resolve_config_management_service().reload_runtime_components(reload_target)
         await broadcast_live_event(
             "config_updated",
             {

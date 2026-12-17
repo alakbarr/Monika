@@ -266,7 +266,9 @@ async def handle_run_walk_forward_optimization(args: dict, **ctx) -> dict:
     try:
         from datetime import timezone
 
-        from monika.application.backtest.walk_forward_engine import WalkForwardEngine
+        from monika.core.container import invoke_runtime_hook
+
+        WalkForwardEngine = invoke_runtime_hook("get_walk_forward_engine_cls")
 
         end_date = datetime.now(timezone.utc)
         start_date = end_date - timedelta(days=90 * n_folds)

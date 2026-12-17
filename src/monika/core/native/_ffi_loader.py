@@ -14,13 +14,23 @@ import sys
 import tempfile
 import threading
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 logger = logging.getLogger("TradingAgent.RustBridge")
 
 _LIB_INSTANCE: Optional[ctypes.CDLL] = None
 _LIB_INITIALIZED: bool = False
 _LIB_LOAD_LOCK = threading.RLock()
+_SIGNATURE_BINDERS: list[Callable[[ctypes.CDLL], None]] = []
+
+
+def register_signature_binder(binder: Callable[[ctypes.CDLL], None]) -> None:
+    """Register a C-ABI ctypes signature binder, applying immediately if library is already loaded."""
+    with _LIB_LOAD_LOCK:
+        if binder not in _SIGNATURE_BINDERS:
+            _SIGNATURE_BINDERS.append(binder)
+        if _LIB_INSTANCE is not None:
+            binder(_LIB_INSTANCE)
 
 
 class CSimulatedTradeOutcome(ctypes.Structure):
@@ -174,23 +184,8 @@ def _load_library_unlocked() -> Optional[ctypes.CDLL]:
 
         lib = ctypes.CDLL(str(load_path))
 
-        from monika.core.native import (
-            _indicators_ffi,
-            _portfolio_ffi,
-            _qlib_ffi,
-            _risk_ffi,
-            _smc_ffi,
-            _stats_ffi,
-            _text_ffi,
-        )
-
-        _indicators_ffi.register_signatures(lib)
-        _smc_ffi.register_signatures(lib)
-        _risk_ffi.register_signatures(lib)
-        _portfolio_ffi.register_signatures(lib)
-        _stats_ffi.register_signatures(lib)
-        _qlib_ffi.register_signatures(lib)
-        _text_ffi.register_signatures(lib)
+        for binder in tuple(_SIGNATURE_BINDERS):
+            binder(lib)
 
         _LIB_INSTANCE = lib
         _LIB_INITIALIZED = True

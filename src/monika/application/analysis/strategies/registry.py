@@ -97,10 +97,11 @@ class StrategyRegistry:
     @classmethod
     def _ensure_loaded(cls) -> None:
         if not cls._registry:
-            from monika.application.analysis.strategies import is_loading_strategies, load_all_strategies
+            from monika.core.container import get_runtime_hook
 
-            if not is_loading_strategies():
-                load_all_strategies()
+            hook = get_runtime_hook("ensure_strategies_loaded")
+            if callable(hook):
+                hook()
 
     @classmethod
     def get_strategy_counts(cls) -> tuple[int, dict[str, int]]:
@@ -411,7 +412,9 @@ class StrategyRegistry:
                             except Exception as purge_err:
                                 logger.debug(f"[StrategyRegistry] Failed purging stub {s_id} from DB: {purge_err}")
                             continue
-                        from monika.application.scheduler.strategy_synthesis_scheduler import StrategySynthesisScheduler
+                        from monika.core.container import invoke_runtime_hook
+
+                        StrategySynthesisScheduler = invoke_runtime_hook("get_strategy_synthesis_scheduler_cls")
 
                         synth_sched = StrategySynthesisScheduler({})
                         loaded_cls = await asyncio.to_thread(synth_sched.compile_strategy_class, py_code, cls_name)

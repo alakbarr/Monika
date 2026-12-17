@@ -73,8 +73,79 @@ def _lazy_conftest_port_initializer(container: object) -> None:
 
 
 from monika.core.container import register_port_initializer as _conftest_reg_port_init
+from monika.core.container import register_runtime_hook as _conftest_reg_runtime_hook
+
+
+def _conftest_get_plugin_engine():
+    from monika.application.plugins.engine.engine import get_plugin_engine
+
+    return get_plugin_engine()
+
+
+def _conftest_load_builtin_tools() -> None:
+    import importlib
+    from monika.application.analysis.tools import registry as _reg_mod
+
+    importlib.import_module("monika.application.analysis.tools.domain")
+    importlib.import_module("monika.application.analysis.tools.handlers")
+    dtr = _reg_mod.default_tool_registry
+    if not dtr._tools and not dtr._handlers:
+        dtr.auto_discover()
+
+
+def _conftest_build_executor_domain_handlers(settings=None):
+    from monika.application._bootstrap_runtime_hooks import build_executor_domain_handlers_hook
+
+    return build_executor_domain_handlers_hook(settings)
+
+
+def _conftest_ensure_strategies_loaded() -> None:
+    from monika.application.analysis.strategies import is_loading_strategies, load_all_strategies
+
+    if not is_loading_strategies():
+        load_all_strategies()
+
+
+def _make_conftest_lazy_hook(hook_name: str):
+    def _resolver():
+        from monika.application.bootstrap import _resolve_lazy_runtime_hook
+
+        return _resolve_lazy_runtime_hook(hook_name)
+
+    return _resolver
+
 
 _conftest_reg_port_init(_lazy_conftest_port_initializer)
+_conftest_reg_runtime_hook("get_plugin_engine", _conftest_get_plugin_engine)
+_conftest_reg_runtime_hook("get_default_tool_handler_package", lambda: "monika.application.analysis.tools.handlers")
+_conftest_reg_runtime_hook("load_builtin_tools", _conftest_load_builtin_tools)
+_conftest_reg_runtime_hook("build_executor_domain_handlers", _conftest_build_executor_domain_handlers)
+_conftest_reg_runtime_hook("ensure_strategies_loaded", _conftest_ensure_strategies_loaded)
+for _hook_name in (
+    "plugin_get_prompt_section_registry",
+    "plugin_get_broker_registry",
+    "plugin_get_strategy_base",
+    "plugin_get_strategy_registry",
+    "plugin_get_tool_registry_bindings",
+    "plugin_get_unified_registry_bindings",
+    "analytics_get_strategy_decay_monitor_fn",
+    "analytics_get_outcome_linker_cls",
+    "analytics_get_promote_lesson_fn",
+    "get_unified_agent_loop_cls",
+    "get_dynamic_tool_loader_cls",
+    "get_point_in_time_engine_cls",
+    "get_walk_forward_engine_cls",
+    "get_strategy_synthesis_scheduler_cls",
+    "get_unified_cron_engine_fn",
+    "get_system_doctor_cls",
+    "get_debate_orchestrator_cls",
+    "get_config_management_service_cls",
+    "get_agent_runtime_facade_cls",
+    "get_startup_checker_cls",
+    "get_adhoc_scheduler_proxy_cls",
+    "get_build_trading_graph_fn",
+):
+    _conftest_reg_runtime_hook(_hook_name, _make_conftest_lazy_hook(_hook_name))
 
 # Permanently locked at zero: implicit mock-DB fallback is completely removed across all tests.
 # Every test that touches the database must request `db_session` / `wal_db_engine` or mock `AsyncSessionLocal` explicitly.

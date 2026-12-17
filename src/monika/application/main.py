@@ -73,6 +73,15 @@ def init_process_runtime(*, log_level: Optional[int] = None) -> None:
     _PROCESS_RUNTIME_INITIALIZED = True
 
 
+def _register_process_runtime_hook() -> None:
+    from monika.core.container import register_runtime_hook
+
+    register_runtime_hook("init_process_runtime", lambda: init_process_runtime())
+
+
+_register_process_runtime_hook()
+
+
 logger = logging.getLogger("TradingAgent.Main")
 
 # ---------------------------------------------------------------------------

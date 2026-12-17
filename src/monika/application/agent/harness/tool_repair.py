@@ -17,6 +17,7 @@ from monika.application.agent.harness.tool_argument_coercion import (
     coerce_tool_arguments,
 )
 from monika.application.agent.harness.tool_deep_repair import deep_repair_tool_arguments
+from monika.core.primitives.tool_text_utils import parse_xml_parameters as _parse_xml_parameters
 
 logger = logging.getLogger("TradingAgent.ToolRepair")
 
@@ -127,39 +128,6 @@ def repair_tool_name(raw_name: str) -> str:
         logger.debug("Tool alias registry repair lookup skipped for %r: %s", clean, exc)
 
     return clean
-
-
-def _parse_xml_parameters(text: str) -> Optional[Dict[str, Any]]:
-    """Parse XML parameter tags into a dictionary."""
-    if not isinstance(text, str):
-        return None
-    lower_text = text.lower()
-    if "<parameter" not in lower_text and "<arg" not in lower_text:
-        return None
-
-    pattern = re.compile(
-        r'<(?:parameter|arg)(?:\s+name=["\']?([^"\'\s>]+)["\']?|=\s*["\']?([^"\'\s>]+)["\']?)\s*>(.*?)(?:</(?:parameter|arg)>|(?=<(?:parameter|arg))|$)',
-        re.DOTALL | re.IGNORECASE,
-    )
-    matches = pattern.findall(text)
-    if not matches:
-        return None
-    res: Dict[str, Any] = {}
-    for k1, k2, val in matches:
-        key = (k1 or k2).strip()
-        v_str = val.strip()
-        try:
-            res[key] = json.loads(v_str)
-        except Exception:
-            if v_str.lower() == "true":
-                res[key] = True
-            elif v_str.lower() == "false":
-                res[key] = False
-            elif v_str.lower() in ("null", "none"):
-                res[key] = None
-            else:
-                res[key] = v_str
-    return res
 
 
 def _apply_xml_nested_values(parsed: Dict[str, Any]) -> Dict[str, Any]:

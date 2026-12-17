@@ -7,6 +7,7 @@ import ctypes
 import hashlib
 from typing import Optional
 
+import monika.core.native._ffi_loader as _ffi_loader
 from monika.core.native._ffi_loader import _load_library
 
 
@@ -150,3 +151,6 @@ def jaccard_matrix_u64(
     if rc != 0:
         return None
     return [[float(out_buf[i * n_sets + j]) for j in range(n_sets)] for i in range(n_sets)]
+
+
+_ffi_loader.register_signature_binder(register_signatures)

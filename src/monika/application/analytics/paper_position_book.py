@@ -391,7 +391,9 @@ class PaperPositionBook:
                 trade, "source_strategy_id", None
             )
             if strat_id is not None:
-                from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+                from monika.core.container import invoke_runtime_hook
+
+                get_strategy_decay_monitor = invoke_runtime_hook("analytics_get_strategy_decay_monitor_fn")
 
                 mon = get_strategy_decay_monitor()
                 mon.record_trade_outcome(
@@ -443,7 +445,9 @@ class PaperPositionBook:
 
         if trade.analysis_id and trade.pnl_pct is not None:
             try:
-                from monika.application.analysis.memory.outcome_linker import OutcomeLinker
+                from monika.core.container import invoke_runtime_hook
+
+                OutcomeLinker = invoke_runtime_hook("analytics_get_outcome_linker_cls")
 
                 linker = OutcomeLinker(self._settings())
                 if use_savepoints_for_all:

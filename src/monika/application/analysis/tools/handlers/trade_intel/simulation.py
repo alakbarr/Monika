@@ -320,7 +320,9 @@ async def handle_run_walk_forward_analysis(
 
     try:
         from monika.application.analysis.strategies.registry import STRATEGY_REGISTRY, EdgeStrategy
-        from monika.application.backtest.walk_forward_engine import WalkForwardEngine
+        from monika.core.container import invoke_runtime_hook
+
+        WalkForwardEngine = invoke_runtime_hook("get_walk_forward_engine_cls")
 
         strategy_cls = None
         for k, v in STRATEGY_REGISTRY.items():

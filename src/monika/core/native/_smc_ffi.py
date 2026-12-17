@@ -652,3 +652,6 @@ def find_wick_fvg_f64(
         out_gap_highs[:count].copy(),
         out_midpoints[:count].copy(),
     )
+
+
+_ffi_loader.register_signature_binder(register_signatures)

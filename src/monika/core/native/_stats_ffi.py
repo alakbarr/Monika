@@ -83,3 +83,6 @@ __all__ = [
     "kendall_tau_f64",
     "register_signatures",
 ]
+
+
+_ffi_loader.register_signature_binder(register_signatures)

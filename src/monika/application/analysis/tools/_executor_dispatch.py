@@ -369,9 +369,9 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
 
     if handler is None:
         logger.warning(f"Unknown tool called: '{tool_name}' (normalized: '{normalized_name}')")
-        from monika.application.agent.harness._remediation_playbook import format_unknown_tool_error
         from monika.application.analysis.tools.tools_definitions import ALL_TOOLS
         from monika.application.analysis.tools.unified_registry import unified_tool_registry
+        from monika.core.primitives.tool_text_utils import format_unknown_tool_error
 
         reg_list_fn = getattr(unified_tool_registry, "list_tools", None)
         raw_reg = reg_list_fn(only_available=False) if callable(reg_list_fn) else ()

@@ -332,8 +332,9 @@ async def check_tool_handlers(checker: Any) -> Tuple[bool, List[str]]:
             executor = ToolExecutor(session)
 
         try:
-            importlib.import_module("monika.application.analysis.tools.domain")
-            importlib.import_module("monika.application.analysis.tools.handlers")
+            from monika.application.analysis.tools.unified_registry import unified_tool_registry
+
+            unified_tool_registry._ensure_builtins_loaded()
         except Exception as reg_err:
             logger.error(f"  [FAIL] Tool handler registration import: {reg_err}")
             ok = False

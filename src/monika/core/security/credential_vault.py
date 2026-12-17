@@ -27,6 +27,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
+from monika.core.security._redaction_utils import redact_value_with
+
 logger = logging.getLogger("monika.core.security.credential_vault")
 
 # Immutable freeze flag evaluated at import time to prevent prompt injection manipulation
@@ -692,8 +694,6 @@ class SensitiveMaskingFilter(logging.Filter):
         self.vault = vault_instance or vault
 
     def filter(self, record: logging.LogRecord) -> bool:
-        from monika.core.security.log_redactor import redact_value_with
-
         try:
             if isinstance(record.msg, str):
                 record.msg = self.vault.mask_sensitive(record.msg)

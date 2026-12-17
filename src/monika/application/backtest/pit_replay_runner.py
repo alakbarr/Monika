@@ -168,7 +168,9 @@ async def _pit_replay_runner__run_langgraph_parity_mode(self: "PointInTimeBackte
     through historical timeline with as_of temporal context, achieving 100% production code parity.
     """
     logger.debug(f"Running LangGraph Parity Mode from {self.start_date} to {self.end_date}")
-    from monika.application.graph.workflow import build_trading_graph
+    from monika.core.container import invoke_runtime_hook
+
+    build_trading_graph = invoke_runtime_hook("get_build_trading_graph_fn")
 
     graph = build_trading_graph()
 

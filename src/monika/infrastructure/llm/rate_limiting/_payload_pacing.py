@@ -77,24 +77,23 @@ def record_payload_qps_cooldown(
     )
 
 
-def mirror_provider_cooldown(api_key: str, canon_model: str, until_wall: float, *, is_forbidden: bool = False) -> None:
-    """Mirror key cooldown timestamps onto GeminiProvider shared dict."""
-    from monika.infrastructure.providers.gemini.client import GeminiProvider
+GEMINI_PROVIDER_KEY_COOLDOWNS: dict[Any, float] = {}
 
+
+def mirror_provider_cooldown(api_key: str, canon_model: str, until_wall: float, *, is_forbidden: bool = False) -> None:
+    """Mirror key cooldown timestamps onto shared GeminiProvider cooldown map."""
     if is_forbidden:
-        GeminiProvider._key_cooldowns[("FORBIDDEN", api_key)] = until_wall
-        GeminiProvider._key_cooldowns[("ALL", api_key)] = until_wall
+        GEMINI_PROVIDER_KEY_COOLDOWNS[("FORBIDDEN", api_key)] = until_wall
+        GEMINI_PROVIDER_KEY_COOLDOWNS[("ALL", api_key)] = until_wall
     else:
-        GeminiProvider._key_cooldowns[(canon_model, api_key)] = until_wall
+        GEMINI_PROVIDER_KEY_COOLDOWNS[(canon_model, api_key)] = until_wall
 
 
 def provider_cooldown_remaining(api_key: str, canon_model: str, now_wall: float) -> tuple[bool, float]:
-    """Return `(is_forbidden, remaining_seconds)` from GeminiProvider cooldown map."""
-    from monika.infrastructure.providers.gemini.client import GeminiProvider
-
-    f_exp = GeminiProvider._key_cooldowns.get(("FORBIDDEN", api_key), 0.0)
+    """Return `(is_forbidden, remaining_seconds)` from shared GeminiProvider cooldown map."""
+    f_exp = GEMINI_PROVIDER_KEY_COOLDOWNS.get(("FORBIDDEN", api_key), 0.0)
     if f_exp > now_wall:
         return (True, f_exp - now_wall)
-    all_exp = GeminiProvider._key_cooldowns.get(("ALL", api_key), 0.0)
-    mod_exp = GeminiProvider._key_cooldowns.get((canon_model, api_key), 0.0)
+    all_exp = GEMINI_PROVIDER_KEY_COOLDOWNS.get(("ALL", api_key), 0.0)
+    mod_exp = GEMINI_PROVIDER_KEY_COOLDOWNS.get((canon_model, api_key), 0.0)
     return (False, max(0.0, all_exp - now_wall, mod_exp - now_wall))

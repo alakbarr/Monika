@@ -33,7 +33,7 @@ class ProgressivePlaybookLoader:
         Level 0: Return compact progressive disclosure index of available strategies and active regimes
         with parsed YAML frontmatter descriptions.
         """
-        from monika.application.skills.loader import parse_skill_frontmatter
+        from monika.application.skills.frontmatter import parse_skill_frontmatter
 
         skills_summary: List[str] = []
 
@@ -126,7 +126,7 @@ class ProgressivePlaybookLoader:
         session_label: Optional[str] = None,
     ) -> tuple[Optional[str], list[tuple[int, int, str, str]]]:
         """Collect active canonical playbook match or delimiter-bounded scored candidates."""
-        from monika.application.skills.loader import parse_skill_frontmatter
+        from monika.application.skills.frontmatter import parse_skill_frontmatter
 
         clean_sym = symbol.strip().upper()
         sym_lower = clean_sym.lower()

@@ -284,7 +284,9 @@ async def handle_run_system_doctor_check(
 ) -> dict:
     """Run comprehensive diagnostic doctor check (directories, APIs, MT5, dependencies, database)."""
     try:
-        from monika.application.diagnostics.doctor import SystemDoctor
+        from monika.core.container import invoke_runtime_hook
+
+        SystemDoctor = invoke_runtime_hook("get_system_doctor_cls")
 
         raw_live = args.get("live_probes", False)
         live_probes = raw_live.strip().lower() in ("true", "1", "yes") if isinstance(raw_live, str) else bool(raw_live)

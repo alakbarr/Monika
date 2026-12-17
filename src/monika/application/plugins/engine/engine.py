@@ -8,6 +8,8 @@ Provides entry-point & directory discovery, dependency resolution (Kahn's topolo
 lifecycle orchestration, and clean teardown via disposer stacks.
 """
 
+from __future__ import annotations
+
 import asyncio
 import importlib
 import importlib.util
@@ -16,12 +18,10 @@ import logging
 import os
 import sys
 from collections import defaultdict, deque
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Type
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tuple, Type
 
 import yaml
 
-from monika.application.agent.task_registry import TaskRegistry
-from monika.application.analysis.prompt.prompt_section_registry import get_prompt_section_registry
 from monika.application.plugins.engine.context import PluginContext
 from monika.application.plugins.engine.contract import (
     PluginCategory,
@@ -43,8 +43,12 @@ from monika.core.container import (
     clear_container_singleton,
     get_container,
     get_container_singleton,
+    invoke_runtime_hook,
     set_container_singleton,
 )
+
+if TYPE_CHECKING:
+    from monika.application.agent.task_registry import TaskRegistry
 from monika.core.primitives.event_bus import (
     BarClosedEvent,
     CircuitBreakerEvent,
@@ -232,7 +236,7 @@ class PluginEngine(metaclass=ContainerSingletonMeta):
             )
         else:
             self.hook_manager = get_plugin_manager()
-        self.prompt_registry = get_prompt_section_registry()
+        self.prompt_registry = invoke_runtime_hook("plugin_get_prompt_section_registry")()
         self.ordered_plugins: List[TradingPlugin] = []
         self._disposers: Dict[str, List[Callable[[], Any]]] = defaultdict(list)
         self._system_commands: Dict[str, Tuple[Callable, str, str]] = {}
@@ -307,7 +311,9 @@ class PluginEngine(metaclass=ContainerSingletonMeta):
     ) -> bool:
         """Register tool into ToolRegistry with core override protection."""
         try:
-            from monika.application.analysis.tools.registry import CORE_PROTECTED_TOOLS, ToolDefinition, ToolRegistry
+            CORE_PROTECTED_TOOLS, ToolDefinition, ToolRegistry = invoke_runtime_hook(
+                "plugin_get_tool_registry_bindings"
+            )
 
             reg = ToolRegistry.get_instance()
 
@@ -356,7 +362,7 @@ class PluginEngine(metaclass=ContainerSingletonMeta):
     def unregister_tool_from_plugin(self, name: str) -> None:
         """Unregister a plugin-provided tool from ToolRegistry."""
         try:
-            from monika.application.analysis.tools.registry import ToolRegistry
+            _, _, ToolRegistry = invoke_runtime_hook("plugin_get_tool_registry_bindings")
 
             ToolRegistry.get_instance().unregister(name)
             logger.debug(f"[PluginEngine] Unregistered tool '{name}'")

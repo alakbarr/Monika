@@ -178,3 +178,6 @@ __all__ = [
     "qlib158_factor_count",
     "register_signatures",
 ]
+
+
+_ffi_loader.register_signature_binder(register_signatures)

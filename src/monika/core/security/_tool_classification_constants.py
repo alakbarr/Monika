@@ -460,6 +460,83 @@ FILE_WRITE_TOOLS: FrozenSet[str] = frozenset(
     }
 )
 
+FILE_WRITE_EXTRA_TOOLS: FrozenSet[str] = frozenset({"delete_file", "append_file", "save_file", "remove_file"})
+
+CONCURRENCY_MUTATING_PREFIXES: Tuple[str, ...] = (
+    "execute_order",
+    "modify_position",
+    "close_position",
+    "patch_",
+    "patch",
+    "write_",
+    "write",
+    "run_terminal",
+    "terminal",
+    "submit_",
+    "submit",
+    "create_",
+    "update_",
+    "delete_",
+    "execute_market_order",
+    "execute_order_guard",
+    "propose_action",
+)
+
+DATABASE_SERIALIZED_TOOLS: FrozenSet[str] = frozenset(
+    {
+        "get_cot_report",
+        "get_forex_sentiment",
+        "get_funding_rate",
+        "get_stablecoin_liquidity",
+        "get_dxy",
+        "get_vix",
+        "get_treasury_yields",
+        "get_bond_yield_spreads",
+        "get_economic_calendar",
+        "get_economic_surprise",
+        "get_interest_rates",
+        "get_precomputed_cot_signals",
+        "get_surprise_summary",
+        "get_retail_sentiment",
+        "get_fxssi_sentiment",
+        "get_fear_greed_index",
+        "get_eia_oil_inventory",
+        "get_fedwatch_probabilities",
+        "get_central_bank_expectations",
+        "get_price_history",
+        "get_indicator_snapshot",
+        "get_open_positions",
+        "get_trade_history",
+        "get_active_triggers",
+        "get_system_health",
+        "get_fundamental_brief",
+        "get_smc_zones",
+        "get_structure_breaks",
+        "get_order_blocks",
+        "get_liquidity_pools",
+        "get_fair_value_gaps",
+        "get_swing_points",
+        "get_atr",
+        "get_fibonacci_levels",
+        "get_mt5_bars",
+        "get_macro_bias_score",
+        "get_daily_range_context",
+        "get_volatility_regime",
+        "get_sr_zones",
+    }
+)
+
+STANDALONE_CONCURRENCY_SAFE_TOOLS: FrozenSet[str] = frozenset(
+    {"get_market_quote", "calculate_position_size", "web_search", "scrape_url"}
+)
+
+CONCURRENCY_SAFE_READ_PREFIXES: Tuple[str, ...] = (
+    "read_",
+    "search_",
+    "calculate_",
+    "retrieve_",
+)
+
 MUTATING_ACTIONS_MAP: Dict[str, str] = {
     "place_order": "place_order",
     "close_position": "close_position",

@@ -13,10 +13,21 @@ import inspect
 import logging
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
+from monika.core.container import invoke_runtime_hook
 from monika.domain.ports.runtime_ports import extract_and_parse_json
 
 logger = logging.getLogger("TradingAgent.JudgeHarness")
+
+
+def _resolve_unified_agent_loop() -> Any:
+    override = globals().get("UnifiedAgentLoop")
+    return override if override is not None else invoke_runtime_hook("get_unified_agent_loop_cls")
+
+
+def __getattr__(name: str) -> Any:
+    if name == "UnifiedAgentLoop":
+        return invoke_runtime_hook("get_unified_agent_loop_cls")
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 async def execute_two_phase_judge(
@@ -41,6 +52,7 @@ async def execute_two_phase_judge(
     log_prefix: str = "[Judge]",
 ) -> Optional[Dict[str, Any]]:
     """Execute tool-grounded verification followed by schema-forced JSON extraction."""
+    UnifiedAgentLoop = _resolve_unified_agent_loop()
     loop_notes = ""
     has_unified = any(
         UnifiedAgentLoop._get_real_client_method(client, m) is not None for m in required_methods_for_loop
@@ -61,7 +73,7 @@ async def execute_two_phase_judge(
                     "domain_profile": domain_profile,
                 },
             )
-            from monika.application.agent.harness.dynamic_tool_loader import DynamicToolLoader
+            DynamicToolLoader = invoke_runtime_hook("get_dynamic_tool_loader_cls")
 
             prepared_tools = DynamicToolLoader.ensure_deferred_dispatch_tool_if_caching(
                 list(tools),

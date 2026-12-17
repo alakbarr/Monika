@@ -277,15 +277,10 @@ def _convert_cron_to_utc(cron_expr: str, tz_name: str) -> str:
 
 
 @unified_tool_registry.register(
-    name="schedule_cron_job",
-    category="TASK_MANAGEMENT",
-    input_model=CronActionInput,
-    defer_loading=True,
-)
-@unified_tool_registry.register(
     name="manage_cron",
     category="TASK_MANAGEMENT",
     input_model=CronActionInput,
+    aliases=["cron_manage", "schedule_cron_job"],
     defer_loading=True,
     input_examples=[
         {
@@ -341,7 +336,9 @@ async def handle_manage_cron(
             launch_mission=bool(params.launch_mission),
         )
         try:
-            from monika.application.scheduler.unified_cron_engine import get_unified_cron_engine
+            from monika.core.container import invoke_runtime_hook
+
+            get_unified_cron_engine = invoke_runtime_hook("get_unified_cron_engine_fn")
 
             engine = get_unified_cron_engine()
             engine.register_job(
@@ -384,7 +381,9 @@ async def handle_manage_cron(
         ok = _get_cron_registry().remove_job(params.name)
         engine_ok = False
         try:
-            from monika.application.scheduler.unified_cron_engine import get_unified_cron_engine
+            from monika.core.container import invoke_runtime_hook
+
+            get_unified_cron_engine = invoke_runtime_hook("get_unified_cron_engine_fn")
 
             engine = get_unified_cron_engine()
             engine_ok = engine.unregister_job(params.name)
@@ -397,7 +396,9 @@ async def handle_manage_cron(
     elif act == "clear":
         cleared = _get_cron_registry().clear()
         try:
-            from monika.application.scheduler.unified_cron_engine import get_unified_cron_engine
+            from monika.core.container import invoke_runtime_hook
+
+            get_unified_cron_engine = invoke_runtime_hook("get_unified_cron_engine_fn")
 
             engine = get_unified_cron_engine()
             for j in engine.list_jobs():

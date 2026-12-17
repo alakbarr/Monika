@@ -149,7 +149,7 @@ class MacroToolHandlers:
                         return r_time <= curr_now
                     return False
 
-                from monika.application.scheduler.post_release_analyzer import CURRENCY_TO_SYMBOLS
+                from monika.domain.market.currency_utils import CURRENCY_TO_SYMBOLS
 
                 wib_tz = ZoneInfo("Asia/Jakarta")
 

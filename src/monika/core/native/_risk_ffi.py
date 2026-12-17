@@ -771,3 +771,6 @@ def risk_drawdown_breaker_f64(
         "current_drawdown_pct": current_dd_pct,
         "daily_drawdown_pct": daily_dd_pct,
     }
+
+
+_ffi_loader.register_signature_binder(register_signatures)

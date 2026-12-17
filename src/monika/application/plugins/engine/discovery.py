@@ -34,8 +34,9 @@ def _dispatch_domain_registration(self, plugin: TradingPlugin) -> None:
     # 1. Broker Plugins
     if cat == PluginCategory.BROKER or hasattr(plugin, "submit_order"):
         try:
-            from monika.application.execution.broker_registry import BrokerAdapterRegistry
+            from monika.core.container import invoke_runtime_hook
 
+            BrokerAdapterRegistry = invoke_runtime_hook("plugin_get_broker_registry")
             BrokerAdapterRegistry.register(plugin.metadata.id, plugin)
         except Exception as e:
             logger.debug(f"[PluginEngine] Broker domain dispatch note: {e}")
@@ -55,8 +56,10 @@ def _dispatch_domain_registration(self, plugin: TradingPlugin) -> None:
     # 3. Strategy Plugins
     if cat == PluginCategory.STRATEGY and hasattr(plugin, "get_strategy_class"):
         try:
-            from monika.application.analysis.strategies.base_strategy import EdgeStrategy
-            from monika.application.analysis.strategies.registry import StrategyRegistry
+            from monika.core.container import invoke_runtime_hook
+
+            EdgeStrategy = invoke_runtime_hook("plugin_get_strategy_base")
+            StrategyRegistry = invoke_runtime_hook("plugin_get_strategy_registry")
 
             strat_fn = getattr(plugin, "get_strategy_class")
             if callable(strat_fn):
@@ -94,8 +97,9 @@ def _dispatch_domain_registration(self, plugin: TradingPlugin) -> None:
     # 5. Tool Plugins
     if cat == PluginCategory.TOOL and hasattr(plugin, "get_handlers"):
         try:
-            from monika.application.analysis.tools.registry import ToolRegistry
+            from monika.core.container import invoke_runtime_hook
 
+            _, _, ToolRegistry = invoke_runtime_hook("plugin_get_tool_registry_bindings")
             tool_reg = ToolRegistry.get_instance()
             get_h = getattr(plugin, "get_handlers")
             if callable(get_h):

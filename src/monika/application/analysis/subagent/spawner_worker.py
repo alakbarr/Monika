@@ -108,10 +108,12 @@ class SubagentWorker:
         Executes the subagent task within an isolated UnifiedAgentLoop sandbox,
         governed by SubagentCoordinator (depth limits, deadlock-free slot handoff, WAL persistence).
         """
-        from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
         from monika.application.analysis.prompt.prompt_compiler import PromptCompiler, compile_four_block_prompt
         from monika.application.analysis.subagent.isolated_harness import TreeBudgetTracker, _subagent_depth
         from monika.application.analysis.tools.session_scope import bind_workspace_cwd, reset_workspace_cwd
+        from monika.core.container import invoke_runtime_hook
+
+        UnifiedAgentLoop = invoke_runtime_hook("get_unified_agent_loop_cls")
 
         start_t = time.monotonic()
         coordinator = self.spec.coordinator or TreeBudgetTracker.get_instance().coordinator
@@ -301,7 +303,7 @@ class SubagentWorker:
                             if hasattr(compiled_system_prompt, "apply_to_messages")
                             else [{"role": "user", "content": self.spec.query}]
                         )
-                    from monika.application.agent.harness.dynamic_tool_loader import DynamicToolLoader
+                    DynamicToolLoader = invoke_runtime_hook("get_dynamic_tool_loader_cls")
 
                     prepared_scoped_tools = DynamicToolLoader.ensure_deferred_dispatch_tool_if_caching(
                         list(scoped_tools),

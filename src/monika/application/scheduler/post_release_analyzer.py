@@ -19,30 +19,13 @@ from typing import Any, Optional
 
 import monika.core.primitives.clock as clock
 from monika.core.config.strategy_profiles import is_classic_stage2_disabled
-from monika.domain.market.currency_utils import SYMBOL_CURRENCIES
+from monika.domain.market.currency_utils import (
+    CURRENCY_TO_SYMBOLS,
+    SYMBOL_CURRENCIES,
+    _build_currency_to_symbols as _build_currency_to_symbols,
+)
 
 logger = logging.getLogger("TradingAgent.PostReleaseAnalyzer")
-
-
-def _build_currency_to_symbols() -> dict[str, list[str]]:
-    """Derive currency -> symbol map from canonical domain SYMBOL_CURRENCIES SSOT."""
-    mapping: dict[str, list[str]] = {}
-    for sym, currencies in SYMBOL_CURRENCIES.items():
-        for curr in currencies:
-            mapping.setdefault(curr, []).append(sym)
-    for extra_curr, extra_syms in (
-        ("XAU", ["XAUUSD"]),
-        ("XTI", ["XTIUSD", "XBRUSD"]),
-        ("XBR", ["XTIUSD", "XBRUSD"]),
-        ("BTC", ["BTCUSD"]),
-    ):
-        for s in extra_syms:
-            if s not in mapping.setdefault(extra_curr, []):
-                mapping[extra_curr].append(s)
-    return mapping
-
-
-CURRENCY_TO_SYMBOLS = _build_currency_to_symbols()
 
 
 class _AwaitableNone:

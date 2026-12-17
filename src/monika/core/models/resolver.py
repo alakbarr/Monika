@@ -13,7 +13,10 @@ from dataclasses import dataclass
 import os
 from typing import Optional
 
-from monika.core.config.antigravity_spec import PAID_ANTIGRAVITY_AUTH_METHODS, parse_antigravity_provider_spec
+from monika.core.config._antigravity_primitives import (
+    PAID_ANTIGRAVITY_AUTH_METHODS,
+    parse_antigravity_provider_spec,
+)
 from monika.core.models.schema import (
     CapabilitiesSpec,
     ModelSpec,
@@ -520,6 +523,29 @@ def query_models_by_tags(
     return out
 
 
+def canonical_gemini_model_name(model_name: str) -> str:
+    """Normalize Gemini model name to canonical form (strip provider prefixes, -high, resolve aliases)."""
+    if not model_name:
+        return ""
+    m = model_name.strip()
+    prefixes = ("models/", "gc/", "ag/", "google/", "gemini:")
+    changed = True
+    while changed:
+        changed = False
+        for prefix in prefixes:
+            if m.startswith(prefix):
+                m = m[len(prefix) :]
+                changed = True
+    if m.endswith("-high"):
+        m = m[:-5]
+    try:
+        snap = ModelCatalogStore.get_instance().get_snapshot()
+        resolved = resolve_wire_model("gemini", m, snap)
+        return resolved or m
+    except OSError, ValueError, RuntimeError:
+        return m
+
+
 def build_router_matrix(
     snapshot: Optional[ModelCatalogSnapshot] = None,
     *,
@@ -549,6 +575,7 @@ __all__ = [
     "DEFAULT_SAFE_REASONING",
     "ResolvedModelRoute",
     "build_router_matrix",
+    "canonical_gemini_model_name",
     "get_capabilities",
     "infer_opencode_dialect",
     "is_model_compatible_with_provider",

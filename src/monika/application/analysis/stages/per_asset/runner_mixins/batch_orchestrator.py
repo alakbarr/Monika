@@ -46,8 +46,7 @@ class BatchOrchestratorComponent(_RunnerComponentBase):
 
         from monika.application.analysis.scanner.decision_opportunity_triage import triage_scanner_candidates
         from monika.application.analysis.scanner.multitf_opportunity_scanner import load_and_scan_from_store
-        from monika.core.container import resolve_port
-        from monika.application.services.agent_runtime_service import AgentRuntimeFacade
+        from monika.core.container import invoke_runtime_hook, resolve_port
         from monika.domain.ports.broker_gateway_port import BrokerGatewayPort
         from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
 
@@ -87,6 +86,7 @@ class BatchOrchestratorComponent(_RunnerComponentBase):
         triage_client = None
         if bool(scanner_cfg.get("triage_enabled", True)):
             try:
+                AgentRuntimeFacade = invoke_runtime_hook("get_agent_runtime_facade_cls")
                 triage_client = AgentRuntimeFacade.resolve_llm_client("decision", self.settings)
             except Exception as cli_exc:
                 logger.debug(f"Decision client unavailable for scanner triage: {cli_exc}")

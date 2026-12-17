@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Optional
 
+from monika.core.models.resolver import canonical_gemini_model_name as canonical_gemini_model_name
 from monika.infrastructure.llm.rate_limiting.http_retry import RateLimitError
 
 logger = logging.getLogger("TradingAgent.GeminiRateLimiter")
@@ -100,32 +101,6 @@ def seconds_until_midnight_pt() -> float:
     now_pt = datetime.now(PT_TZ)
     next_midnight = (now_pt + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
     return max(60.0, (next_midnight - now_pt).total_seconds())
-
-
-def canonical_gemini_model_name(model_name: str) -> str:
-    """Normalize Gemini model name to canonical form (strip provider prefixes, -high, resolve aliases)."""
-    if not model_name:
-        return ""
-    m = model_name.strip()
-    prefixes = ("models/", "gc/", "ag/", "google/", "gemini:")
-    changed = True
-    while changed:
-        changed = False
-        for prefix in prefixes:
-            if m.startswith(prefix):
-                m = m[len(prefix) :]
-                changed = True
-    if m.endswith("-high"):
-        m = m[:-5]
-    try:
-        from monika.core.models.resolver import resolve_wire_model
-        from monika.core.models.store import ModelCatalogStore
-
-        snap = ModelCatalogStore.get_instance().get_snapshot()
-        resolved = resolve_wire_model("gemini", m, snap)
-        return resolved or m
-    except OSError, ValueError, RuntimeError:
-        return m
 
 
 def _read_secret_or_env(var_name: str) -> str:

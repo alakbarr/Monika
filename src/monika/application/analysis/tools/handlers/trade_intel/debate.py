@@ -456,8 +456,10 @@ async def handle_run_adhoc_symbol_debate(
     settings = getattr(executor, "settings", {}) or {}
     symbol = (args.get("symbol") or getattr(executor, "symbol", "EURUSD") or "EURUSD").upper().strip().replace("/", "")
 
-    from monika.application.graph.nodes.debate.subgraph import DebateOrchestrator
     from monika.application.analysis.prefetch.pipeline import prefetch_pipeline
+    from monika.core.container import invoke_runtime_hook
+
+    DebateOrchestrator = invoke_runtime_hook("get_debate_orchestrator_cls")
 
     async def _do_debate(sess: Any) -> dict:
         market_data = await prefetch_pipeline.get_market_context(symbol, session=sess)

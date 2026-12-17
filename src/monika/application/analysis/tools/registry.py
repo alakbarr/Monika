@@ -13,9 +13,11 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Set, Type, Union, cast
 
 from monika.application.analysis.tools.base_handler import ToolHandler
+from monika.application.analysis.tools.tool_catalog import ToolCatalog, default_tool_catalog
 from monika.core.container import (
     ContainerSingletonMeta,
     clear_container_singleton,
+    get_runtime_hook,
     resolve_container_singleton,
 )
 
@@ -192,14 +194,15 @@ class ToolRegistry(metaclass=ContainerSingletonMeta):
     _singleton_key = "singleton:tool_registry"
     _singleton_catalog = True
 
-    def __init__(self, parent: Optional["ToolRegistry"] = None):
+    def __init__(self, parent: Optional["ToolRegistry"] = None, catalog: Optional[ToolCatalog] = None):
         self.parent = parent
-        self._tools: Dict[str, ToolDefinition] = {}
-        self._toolsets: Dict[str, Set[str]] = {}
-        self._handlers: Dict[str, ToolHandler] = {}
-        self._handler_classes: Dict[str, Type[ToolHandler]] = {}
-        self._aliases: Dict[str, str] = {}
-        self._categories: Dict[str, List[str]] = {}
+        self._catalog = catalog if catalog is not None else ToolCatalog()
+        self._tools: Dict[str, ToolDefinition] = self._catalog.definitions
+        self._toolsets: Dict[str, Set[str]] = self._catalog.toolsets
+        self._handlers: Dict[str, ToolHandler] = self._catalog.handlers
+        self._handler_classes: Dict[str, Type[ToolHandler]] = self._catalog.handler_classes
+        self._aliases: Dict[str, str] = self._catalog.legacy_aliases
+        self._categories: Dict[str, List[str]] = self._catalog.categories
 
     def derive_child(self) -> "ToolRegistry":
         """Derive an isolated child registry that inherits and can shadow tools from this registry."""
@@ -207,7 +210,7 @@ class ToolRegistry(metaclass=ContainerSingletonMeta):
 
     @classmethod
     def get_instance(cls) -> "ToolRegistry":
-        return resolve_container_singleton(cls._singleton_key, cls, catalog=True)
+        return resolve_container_singleton(cls._singleton_key, lambda: cls(catalog=default_tool_catalog), catalog=True)
 
     @classmethod
     def reset_instance(cls) -> None:
@@ -477,81 +480,24 @@ class ToolRegistry(metaclass=ContainerSingletonMeta):
         Defaults to True for read-only analytical/data-fetching prefixes, and False (fail-closed)
         for mutating tools (order placement, position modification, terminal execution, file patches, submissions).
         """
+        from monika.core.security.tool_classification import (
+            CONCURRENCY_MUTATING_PREFIXES,
+            DATABASE_SERIALIZED_TOOLS,
+            STANDALONE_CONCURRENCY_SAFE_TOOLS,
+            resolve_default_concurrency_safety,
+        )
+
         instance = cls.get_instance()
         canonical = instance.resolve_name(tool_name) if instance else tool_name
 
-        # Mutating tools: fail closed to False
-        MUTATING_PREFIXES = (
-            "execute_order",
-            "modify_position",
-            "close_position",
-            "patch_",
-            "patch",
-            "write_",
-            "write",
-            "run_terminal",
-            "terminal",
-            "submit_",
-            "submit",
-            "create_",
-            "update_",
-            "delete_",
-            "execute_market_order",
-            "execute_order_guard",
-            "propose_action",
-        )
-        if any(canonical.startswith(p) for p in MUTATING_PREFIXES):
+        # Mutating prefixes and serialized DB tools fail closed before checking registered metadata.
+        if (
+            any(canonical.startswith(p) for p in CONCURRENCY_MUTATING_PREFIXES)
+            or canonical in DATABASE_SERIALIZED_TOOLS
+        ):
             return False
 
-        # Known tools that require database queries (must serialize under session_lock on shared AsyncSession)
-        DATABASE_TOOLS = frozenset(
-            {
-                "get_cot_report",
-                "get_forex_sentiment",
-                "get_funding_rate",
-                "get_stablecoin_liquidity",
-                "get_dxy",
-                "get_vix",
-                "get_treasury_yields",
-                "get_bond_yield_spreads",
-                "get_economic_calendar",
-                "get_economic_surprise",
-                "get_interest_rates",
-                "get_precomputed_cot_signals",
-                "get_surprise_summary",
-                "get_retail_sentiment",
-                "get_fxssi_sentiment",
-                "get_fear_greed_index",
-                "get_eia_oil_inventory",
-                "get_fedwatch_probabilities",
-                "get_central_bank_expectations",
-                "get_price_history",
-                "get_indicator_snapshot",
-                "get_open_positions",
-                "get_trade_history",
-                "get_active_triggers",
-                "get_system_health",
-                "get_fundamental_brief",
-                "get_smc_zones",
-                "get_structure_breaks",
-                "get_order_blocks",
-                "get_liquidity_pools",
-                "get_fair_value_gaps",
-                "get_swing_points",
-                "get_atr",
-                "get_fibonacci_levels",
-                "get_mt5_bars",
-                "get_macro_bias_score",
-                "get_daily_range_context",
-                "get_volatility_regime",
-                "get_sr_zones",
-            }
-        )
-        if canonical in DATABASE_TOOLS:
-            return False
-
-        # Purely standalone read and computational tools known to be concurrency safe
-        if canonical in {"get_market_quote", "calculate_position_size", "web_search", "scrape_url"}:
+        if canonical in STANDALONE_CONCURRENCY_SAFE_TOOLS:
             return True
 
         # If explicitly registered with concurrency flag, respect it
@@ -574,16 +520,8 @@ class ToolRegistry(metaclass=ContainerSingletonMeta):
             if handler is not None and getattr(handler, "requires_db", False):
                 return False
 
-        CONCURRENCY_SAFE_READ_PREFIXES = (
-            "read_",
-            "search_",
-            "calculate_",
-            "retrieve_",
-        )
-        if any(canonical.startswith(p) for p in CONCURRENCY_SAFE_READ_PREFIXES):
-            return True
-
-        return False
+        default_safe = resolve_default_concurrency_safety(canonical)
+        return bool(default_safe) if default_safe is not None else False
 
     def list_tools(self, *, include_unified: bool = True) -> List[str]:
         """Return all registered canonical tool names."""
@@ -638,10 +576,9 @@ class ToolRegistry(metaclass=ContainerSingletonMeta):
             return {"error": f"Unknown tool: {tool_name}", "is_error": True}
 
         # 1. Pre-tool Hook Interception with fail-closed safety
+        plugin_engine_hook = get_runtime_hook("get_plugin_engine")
         try:
-            from monika.application.plugins.engine.engine import get_plugin_engine
-
-            engine = get_plugin_engine()
+            engine = plugin_engine_hook() if callable(plugin_engine_hook) else None
             if engine:
                 hook_res = await engine.emit_hook(
                     "pre_tool_call",
@@ -694,9 +631,7 @@ class ToolRegistry(metaclass=ContainerSingletonMeta):
 
             # 2. Post-tool Hook Interception
             try:
-                from monika.application.plugins.engine.engine import get_plugin_engine
-
-                engine = get_plugin_engine()
+                engine = plugin_engine_hook() if callable(plugin_engine_hook) else None
                 if engine:
                     await engine.emit_hook(
                         "post_tool_call",
@@ -716,10 +651,17 @@ class ToolRegistry(metaclass=ContainerSingletonMeta):
             logger.error(f"Error executing tool {tool_name}: {e}", exc_info=True)
             return {"error": str(e)[:2048], "is_error": True}
 
-    def auto_discover(self, package_name: str = "monika.application.analysis.tools.handlers"):
-        """Dynamically import all handler submodules with AST pre-filtering (Phase 4.4)."""
-        if package_name == "analysis.tools.handlers":
-            package_name = "monika.application.analysis.tools.handlers"
+    def auto_discover(self, package_name: Optional[str] = None):
+        """Dynamically import handler submodules with AST pre-filtering resolved via composition root."""
+        if package_name is None or package_name == "analysis.tools.handlers":
+            pkg_hook = get_runtime_hook("get_default_tool_handler_package")
+            if callable(pkg_hook):
+                resolved_pkg = str(pkg_hook() or "").strip()
+                if resolved_pkg:
+                    package_name = resolved_pkg
+        if not package_name:
+            logger.debug("Default tool handler package hook unavailable; skipping auto_discover.")
+            return
         try:
             pkg = importlib.import_module(package_name)
             if hasattr(pkg, "__path__"):

@@ -28,6 +28,8 @@ from monika.application.analysis.tools.mixins import (
     _ToolExecutorBase,
 )
 from monika.application.analysis.tools.registry import ToolRegistry, default_tool_registry
+from monika.application.analysis.tools.tool_catalog import build_executor_tool_aliases
+import monika.core.container as _container
 from monika.core.primitives.async_session_lock import get_session_lock, has_active_tx_context_manager
 import monika.core.primitives.clock as clock
 from monika.domain.ports.tool_submission_runtime_port import ToolSubmissionRuntimePort
@@ -35,15 +37,11 @@ from monika.domain.ports.tool_submission_store_port import ToolSubmissionStorePo
 
 
 def _get_tool_submission_store() -> ToolSubmissionStorePort:
-    from monika.core.container import resolve_port
-
-    return resolve_port("tool_submission_store", ToolSubmissionStorePort)
+    return _container.resolve_port("tool_submission_store", ToolSubmissionStorePort)
 
 
 def _get_tool_submission_runtime() -> ToolSubmissionRuntimePort:
-    from monika.core.container import resolve_port
-
-    return resolve_port("tool_submission_runtime_port", ToolSubmissionRuntimePort)
+    return _container.resolve_port("tool_submission_runtime_port", ToolSubmissionRuntimePort)
 
 
 logger = logging.getLogger("TradingAgent.ToolExecutor")
@@ -134,7 +132,9 @@ class ToolExecutor(
             self.deduplicator = None
         self._session_lock = get_session_lock(session)
         try:
-            import monika.application.analysis.tools.handlers
+            load_hook = _container.get_runtime_hook("load_builtin_tools")
+            if callable(load_hook):
+                load_hook()
         except Exception as _e:
             logger.debug(f"Handlers auto-import notice: {_e}")
         self.registry = registry
@@ -148,17 +148,13 @@ class ToolExecutor(
         else:
             self.settings = settings
 
-        from monika.application.analysis.tools.domain.macro_handlers import MacroToolHandlers
-        from monika.application.analysis.tools.domain.position_handlers import PositionToolHandlers
-        from monika.application.analysis.tools.domain.pretrade_math_handlers import ExecutionToolHandlers
-        from monika.application.analysis.tools.domain.sentiment_handlers import SentimentToolHandlers
-        from monika.application.analysis.tools.domain.technical_handlers import TechnicalToolHandlers
-
-        self.execution_handlers = ExecutionToolHandlers(self.settings)
-        self.position_handlers = PositionToolHandlers(self.settings)
-        self.macro_handlers = MacroToolHandlers(self.settings)
-        self.sentiment_handlers = SentimentToolHandlers(self.settings)
-        self.technical_handlers = TechnicalToolHandlers(self.settings)
+        bundle_hook = _container.get_runtime_hook("build_executor_domain_handlers")
+        bundles = bundle_hook(self.settings) if callable(bundle_hook) else {}
+        self.execution_handlers = bundles.get("execution_handlers")
+        self.position_handlers = bundles.get("position_handlers")
+        self.macro_handlers = bundles.get("macro_handlers")
+        self.sentiment_handlers = bundles.get("sentiment_handlers")
+        self.technical_handlers = bundles.get("technical_handlers")
 
     def _resolve_symbol(self, inp: dict) -> str | None:
         """Extract, resolve alias, or fallback to current bound symbol, and normalize."""
@@ -340,75 +336,7 @@ class ToolExecutor(
         if deleted:
             logger.debug(f"Cleaned up {deleted} stale tool cache entries")
 
-    TOOL_ALIASES = {
-        "submit_fundamental": "submit_fundamental_brief",
-        "submit_fundamental_analysis": "submit_fundamental_brief",
-        "submit_fundamental_brief_schema": "submit_fundamental_brief",
-        "submit_asset": "submit_asset_analysis",
-        "submit_trade_analysis": "submit_asset_analysis",
-        "submit_asset_analysis_schema": "submit_asset_analysis",
-        "get_economic_calendars": "get_economic_calendar",
-        "get_calendar": "get_economic_calendar",
-        "get_open_position": "get_open_positions",
-        "get_positions": "get_open_positions",
-        "get_treasury_yield": "get_treasury_yields",
-        "get_interest_rate": "get_interest_rates",
-        "get_technical_indicator": "get_technical_indicators",
-        "get_market_sessions": "get_market_session",
-        "get_precomputed_cot_signal": "get_precomputed_cot_signals",
-        "get_cot_signals": "get_precomputed_cot_signals",
-        "cot_signals": "get_precomputed_cot_signals",
-        "precomputed_cot": "get_precomputed_cot_signals",
-        "surprise_summary": "get_surprise_summary",
-        "economic_surprise_summary": "get_surprise_summary",
-        "get_economic_surprise_summary": "get_surprise_summary",
-        "get_news_item": "get_news_items",
-        "get_news": "get_news_digest",
-        "search_web": "web_search",
-        "google_search": "web_search",
-        "academic_search": "search_academic",
-        "arxiv_search": "search_academic",
-        "fetch_url": "read_url",
-        "url_reader": "read_url",
-        "save_intelligence": "save_market_intelligence",
-        "save_intel": "save_market_intelligence",
-        "list_intelligence": "list_active_intelligence",
-        "list_intel": "list_active_intelligence",
-        "archive_intel": "archive_market_intelligence",
-        "get_quote": "get_market_quote",
-        "market_quote": "get_market_quote",
-        "fetch_quote": "get_market_quote",
-        "quote": "get_market_quote",
-        "analytical_query": "run_analytical_query",
-        "query_analytics": "run_analytical_query",
-        "get_inducement": "get_inducements",
-        "inducements": "get_inducements",
-        "get_breaker_block": "get_breaker_blocks",
-        "breaker_blocks": "get_breaker_blocks",
-        "get_equal_highs": "get_equal_highs_lows",
-        "get_equal_lows": "get_equal_highs_lows",
-        "equal_highs_lows": "get_equal_highs_lows",
-        "judas_swing": "get_judas_swing",
-        "wick_fvg": "get_wick_to_wick_fvg",
-        "wick_to_wick_fvg": "get_wick_to_wick_fvg",
-        "delegate_specialist": "delegate_specialist_analysis",
-        "manage_todo": "todo_write",
-        "todo": "todo_write",
-        "schedule_cron_job": "manage_cron",
-        "cron_manage": "manage_cron",
-        "web_fetch": "read_url",
-        "tool_search": "search_tools",
-        "get_conversation_history": "session_search",
-        "conversation_history": "session_search",
-        "get_account_balance": "get_account_info",
-        "get_market_data": "get_price_history",
-        "fetch_market_data": "get_price_history",
-        "calculate_technical_indicators": "get_technical_indicators",
-        "get_smc_levels": "get_smc_zones",
-        "propose_trade": "propose_action",
-        "close_positions": "close_position",
-        "modify_positions": "modify_position",
-    }
+    TOOL_ALIASES = build_executor_tool_aliases()
 
     def _normalize_tool_name(self, raw_name: str) -> str:
         """Normalisasi nama tool untuk menangani halusinasi LLM."""

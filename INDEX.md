@@ -530,15 +530,7 @@
 
 #### `antigravity_spec.py` - *Canonical Antigravity multi-profile configuration specs, parsers, and ToS policy validators.*
 - **Path**: [`src/monika/core/config/antigravity_spec.py`](src/monika/core/config/antigravity_spec.py)
-- **Classes**:
-  - `class AntigravityProfileConfig(BaseModel)`: Strict configuration schema for an isolated Antigravity ACP profile.
-    - `get(key: str, default: Any) -> Any`
 - **Top-Level Functions**:
-  - `validate_profile_id(raw: str) -> str`: Validate and normalize an Antigravity profile identifier.
-  - `parse_antigravity_provider_spec(raw: str) -> tuple[str, str | None]`: Parse provider string into `(base_provider, profile_id)` where `profile_id` is None for non-Antigravity.
-  - `base_provider_name(raw: str) -> str`: Return canonical base provider name (`antigravity` for any Antigravity profile spec).
-  - `is_antigravity_provider(raw: str) -> bool`: Return True if `raw` denotes Antigravity (`antigravity`, `agy`, or `@<profile>`).
-  - `canonical_antigravity_provider(profile_id: str | None) -> str`: Format canonical provider identifier for a given Antigravity profile ID.
   - `resolve_configured_antigravity_profiles(llm_cfg: Mapping[str, Any] | None) -> dict[str, AntigravityProfileConfig]`: Validate and resolve configured Antigravity profiles, always including `default` first.
   - `validate_antigravity_role_policies(llm_cfg: Mapping[str, Any]) -> None`: Enforce profile existence and forbid automated failover across distinct `oauth-personal` profiles.
 
@@ -748,12 +740,7 @@
 #### `strategy_profiles.py` - *Single Source of Truth (SSOT) for Monika Multi-Asset Quantitative Strategy Profiles.*
 - **Path**: [`src/monika/core/config/strategy_profiles.py`](src/monika/core/config/strategy_profiles.py)
 - **Classes**:
-  - `class StrategyProfileSpec`: Immutable specification of a selectable trading strategy profile.
-  - `class StrategyProfileService`: Unified Single Source of Truth helper for inspecting and switching active strategy profiles.
-    - `resolve_profile_id(name: str) -> str` - *Resolve a user-facing alias or profile ID into a canonical profile key.*
-    - `get_profile(name: str) -> StrategyProfileSpec` - *Return StrategyProfileSpec for a profile ID or alias.*
-    - `list_profiles() -> list[StrategyProfileSpec]` - *Return ordered list of all available strategy profiles.*
-    - `build_settings_patch(profile_name: str) -> dict[str, Any]` - *Construct the atomic configuration update dict for a given profile.*
+  - `class StrategyProfileService(StrategyProfileCatalogBase)`: Unified Single Source of Truth helper for inspecting and switching active strategy profiles.
     - `apply_profile(profile_name: str) -> Path` - *Persist selected strategy profile strictly to the active settings.yaml via AtomicConfigWriter.*
     - `rollback_previous_profile() -> tuple[str, Path]` - *Roll back to trading.previous_strategy_profile recorded before the last profile switch.*
 - **Top-Level Functions**:
@@ -966,6 +953,7 @@
   - `resolve_rate_limits(model_name: Optional[str], snapshot: Optional[ModelCatalogSnapshot]) -> RateLimitSpec`: Return model-level rate limits from catalog snapshot.
   - `resolve_cache_config(model_name: Optional[str], snapshot: Optional[ModelCatalogSnapshot]) -> tuple[bool, str, Optional[int], bool]`: Return `(supports_caching, prompt_cache_strategy, min_cache_tokens, is_zero_roi_free)`.
   - `query_models_by_tags(tags: set[str] | tuple[str, ...] | list[str], snapshot: Optional[ModelCatalogSnapshot]) -> list[ModelSpec]`: Query active catalog models containing ALL requested tags.
+  - `canonical_gemini_model_name(model_name: str) -> str`: Normalize Gemini model name to canonical form (strip provider prefixes, -high, resolve aliases).
   - `build_router_matrix(snapshot: Optional[ModelCatalogSnapshot]) -> dict[str, list[str]]`: Build deterministic tier -> active model list matrix purely from catalog tags.
 
 #### `schema.py` - *Strict Pydantic v2 schemas and fail-closed security validators for the*
@@ -1036,6 +1024,7 @@
   - `class CPerformanceSummaryMetrics(ctypes.Structure)`: C-ABI structure for backtest performance summary metrics.
   - `class CCircuitBreakerStatus(ctypes.Structure)`: C-ABI structure for drawdown circuit breaker evaluation.
 - **Top-Level Functions**:
+  - `register_signature_binder(binder: Callable[[ctypes.CDLL], None]) -> None`: Register a C-ABI ctypes signature binder, applying immediately if library is already loaded.
   - `is_rust_accelerator_available() -> bool`: Check if the native Rust accelerator is compiled, loadable, and enabled.
 
 #### `_indicators_ffi.py`
@@ -1518,6 +1507,8 @@
   - `is_tool_error_payload(res: Any) -> bool`: Determine if a tool return payload (dict or str) represents an error or block.
   - `resolve_tool_capability(name: str, category: Optional[str], explicit: Optional[ToolCapability]) -> ToolCapability`: Resolve a deterministic fail-closed ToolCapability for any tool lacking explicit metadata.
   - `is_external_mcp_safe(name: str, category: Optional[str], explicit: Optional[ToolCapability]) -> bool`: Fail-closed capability allowlist for tools exposed over external MCP servers/dispatchers.
+  - `is_file_write_tool(name: str) -> bool`: Return True if tool mutates workspace files.
+  - `resolve_default_concurrency_safety(canonical: str) -> Optional[bool]`: Resolve concurrency safety from centralized mutating, DB-serialized, and read allowlists.
 
 #### `_url_ip_rules.py` - *Pure stdlib URL scheme, hostname, and private/reserved IP validation helpers (no aiohttp dependency).*
 - **Path**: [`src/monika/core/security/_url_ip_rules.py`](src/monika/core/security/_url_ip_rules.py)
@@ -1654,7 +1645,6 @@
     - `format(record: logging.LogRecord) -> str`
 - **Top-Level Functions**:
   - `redact_sensitive_text(text: str) -> str`: Sanitize string by masking known secret patterns and registered vault secrets.
-  - `redact_value_with(value: Any, redact_fn: Callable[[str], str]) -> Any`: Recursively redact strings and sensitive dict entries using `redact_fn` while preserving numbers.
   - `mask_credential(key: str | None) -> str`: Mask a sensitive credential to its trailing 4 characters (...xxxx).
 
 #### `nt_guard.py` - *Windows NT-Namespace & Extended UNC Path Guard.*
@@ -7385,7 +7375,6 @@
   - `has_embedded_diagnostic(content: str) -> bool`: Return True if a serialized tool result already embeds a TurnFailureDiagnostic block.
   - `extract_error_message_from_outcome(content: str) -> str`: Extract concise human-readable error text from dict JSON or raw string tool output.
   - `is_security_denial_outcome(error_code: Optional[str], content: str) -> bool`: Return True strictly for security/RBAC/policy violations rather than routine debugging errors.
-  - `format_unknown_tool_error(tool_name: str, registered_names: Iterable[str]) -> Dict[str, Any]`: Build actionable UnknownToolError payload with top-3 fuzzy suggestions.
   - `classify_tool_error(tool_name: str, error_msg: str) -> Tuple[ToolErrorClass, str, str]`: Classify runtime tool errors into one of 10 deterministic remediation classes.
 
 #### `_session_surface_wal.py` - *Durable JSONL WAL serialization, secret redaction, and crash recovery helpers for SessionSurface.*
@@ -10417,7 +10406,7 @@
     - `is_available() -> bool` - *Check whether tool is currently available for LLM binding with 30s TTL and 60s grace.*
     - `async execute(arguments: dict, session, executor, ...) -> Any` - *Adapter method with cooperative deadline timeout.*
   - `class ToolRegistry`: Central registry for all agent tools with dynamic availability, routing, and legacy support.
-    - `__init__(parent: Optional['ToolRegistry'])`
+    - `__init__(parent: Optional['ToolRegistry'], catalog: Optional[ToolCatalog])`
     - `derive_child() -> 'ToolRegistry'` - *Derive an isolated child registry that inherits and can shadow tools from this registry.*
     - `get_instance() -> 'ToolRegistry'`
     - `reset_instance() -> None` - *Reset singleton (primarily for test isolation).*
@@ -10436,7 +10425,7 @@
     - `get_available_tools(toolsets: Optional[Set[str]]) -> List[ToolDefinition]` - *Get tools filtered by toolset and availability.*
     - `get_schemas(toolsets: Optional[Set[str]]) -> List[dict]` - *Get JSON schemas for available tools formatted for LLM function calling.*
     - `async dispatch(tool_name: str, arguments: dict) -> dict` - *Execute a tool by name with error boundary and output clamping.*
-    - `auto_discover(package_name: str)` - *Dynamically import all handler submodules with AST pre-filtering (Phase 4.4).*
+    - `auto_discover(package_name: Optional[str])` - *Dynamically import handler submodules with AST pre-filtering resolved via composition root.*
 - **Top-Level Functions**:
   - `filter_supported_kwargs(fn: Any, kwargs: Dict[str, Any]) -> Dict[str, Any]`: Filter keyword arguments to those accepted by callable `fn` (mock backward-compat).
   - `register_tool(name: str, aliases: Optional[List[str]], category: Optional[str], ...)`: Decorator to register tool handlers into the default_tool_registry.
@@ -10531,7 +10520,7 @@
 #### `tool_registry.py` - *Progressive Tool Disclosure Registry.*
 - **Path**: [`src/monika/application/analysis/tools/tool_registry.py`](src/monika/application/analysis/tools/tool_registry.py)
 - **Classes**:
-  - `class ProgressiveToolRegistry`: Manages progressive tool loading and dynamic tool disclosure.
+  - `class ProgressiveToolRegistry`: Manages progressive tool loading and dynamic tool disclosure over shared ToolCatalog SSOT.
     - `__init__(tools_list: Optional[List[Dict[str, Any]]])`
     - `get_tool(name: str) -> Optional[Dict[str, Any]]` - *Fetch tool schema definition by name, bridging to `unified_tool_registry` on miss.*
     - `search_tools(query: str, limit: int) -> List[Dict[str, Any]]` - *Discover tools across the entire registry by matching query terms against*
@@ -13034,7 +13023,7 @@
 - **Path**: [`src/monika/application/diagnostics/_doctor_db_probes.py`](src/monika/application/diagnostics/_doctor_db_probes.py)
 - **Top-Level Functions**:
   - `async check_database_migrations(doctor: Any) -> None`: Verify database connectivity, active DBA transaction locks, and schema migrations.
-  - `async check_startup_checker_suite(doctor: Any, settings: dict) -> None`: Execute unified 11-step StartupChecker from agent/startup_checks.py.
+  - `async check_startup_checker_suite(doctor: Any, settings: dict) -> None`: Execute unified 11-step StartupChecker resolved via composition root.
   - `check_wal_integrity_and_repair(doctor: Any) -> None`: Verify runtime WAL stores integrity via DiagnosticsRuntimePort.
   - `check_database_url_and_offline_integrity(doctor: Any, settings: Optional[dict]) -> None`: Validate DATABASE_URL formatting and perform offline file/integrity checks.
   - `async check_price_data_integrity(doctor: Any) -> None`: Verify that price_ohlcv has 0 duplicate bars and canonical timestamps.
@@ -15673,7 +15662,6 @@
 #### `loader.py` - *Skills Loader: Sistem manajemen prompt modular.*
 - **Path**: [`src/monika/application/skills/loader.py`](src/monika/application/skills/loader.py)
 - **Top-Level Functions**:
-  - `parse_skill_frontmatter(content: str) -> tuple[dict, str]`: Parse YAML frontmatter delimited by --- if present (Phase 4.5).
   - `verify_skill_lock_integrity(path: Path, raw_bytes: Optional[bytes]) -> bool`: Verify static skill file SHA-256 against skills/skills-lock.json (CRLF/LF normalized).
   - `get_skill_metadata(name: str) -> dict`: Retrieve frontmatter metadata dictionary for a skill (Phase 4.5).
   - `is_skill_active(skill_name: str, context: Optional[dict]) -> bool`: Check whether a skill should be activated given runtime context (Phase 4.5).
@@ -19595,8 +19583,6 @@
 #### `adaptive_thinking.py` - *Per-Symbol Adaptive Thinking Budget Allocator.*
 - **Path**: [`src/monika/infrastructure/llm/adaptive_thinking.py`](src/monika/infrastructure/llm/adaptive_thinking.py)
 - **Classes**:
-  - `class QuantizedThinkingAllocator`: Quantizes reasoning budgets into discrete stable buckets.
-    - `quantize(raw_budget: int) -> int` - *Maps any continuous token budget to the nearest discrete stable bucket.*
   - `class PerSymbolAdaptiveThinkingAllocator`: Computes per-symbol reasoning effort and thinking token budgets dynamically.
     - `compute_symbol_budget(symbol: str, context: Optional[Dict[str, Any]], base_budget: int, ...) -> int` - *Calculates exact thinking token budget (tokens) for a given symbol.*
     - `get_thinking_level(symbol: str, context: Optional[Dict[str, Any]]) -> str` - *Maps the adaptive computation to standardized thinking levels:*
@@ -19844,8 +19830,8 @@
   - `prune_key_windows_locked(rpm_win: deque[Any], tpm_map: dict[str, tuple[float, int]], daily_counts: dict[Any, dict[str, Any]], ...) -> None`: Prune expired RPM timestamps, TPM leases, and roll over PT-day counts.
   - `compute_payload_qps_and_pace_wait() -> tuple[float, float]`: Return `(fp_qps_wait, fp_pace_wait)` for the given model and payload fingerprint.
   - `record_payload_qps_cooldown() -> None`: Record per-payload QPS burst cooldown floor.
-  - `mirror_provider_cooldown(api_key: str, canon_model: str, until_wall: float) -> None`: Mirror key cooldown timestamps onto GeminiProvider shared dict.
-  - `provider_cooldown_remaining(api_key: str, canon_model: str, now_wall: float) -> tuple[bool, float]`: Return `(is_forbidden, remaining_seconds)` from GeminiProvider cooldown map.
+  - `mirror_provider_cooldown(api_key: str, canon_model: str, until_wall: float) -> None`: Mirror key cooldown timestamps onto shared GeminiProvider cooldown map.
+  - `provider_cooldown_remaining(api_key: str, canon_model: str, now_wall: float) -> tuple[bool, float]`: Return `(is_forbidden, remaining_seconds)` from shared GeminiProvider cooldown map.
 
 #### `claude_rate_limiter.py`
 - **Path**: [`src/monika/infrastructure/llm/rate_limiting/claude_rate_limiter.py`](src/monika/infrastructure/llm/rate_limiting/claude_rate_limiter.py)
@@ -19898,7 +19884,6 @@
 - **Top-Level Functions**:
   - `get_today_pt() -> str`: Return today's date string in US/Pacific (aligned with Google AI Studio RPD reset).
   - `seconds_until_midnight_pt() -> float`: Return seconds until next US/Pacific midnight.
-  - `canonical_gemini_model_name(model_name: str) -> str`: Normalize Gemini model name to canonical form (strip provider prefixes, -high, resolve aliases).
   - `get_model_quota(model_name: str) -> GeminiModelQuota`: Resolve effective per-key GeminiModelQuota with catalog and self-calibration overlays.
   - `get_rpd_alert_threshold_pct() -> float`: Return configured pool RPD warning threshold percentage (0 = disabled, default 85%).
   - `get_pool_key_counts(limiter_cls: Any) -> tuple[int, int, int, list[str]]`: Return (total_keys, healthy_keys, forbidden_keys, forbidden_key_ids) for configured Gemini keys.
@@ -20707,8 +20692,6 @@
 - **Top-Level Functions**:
   - `is_max_tokens_headroom_resolved() -> bool`: Return True when an outer call frame has already resolved thinking headroom on max_tokens.
   - `headroom_already_resolved(enabled: bool) -> Iterator[None]`: Scoped ContextVar guard preventing double/triple thinking headroom addition across call layers.
-  - `effort_to_thinking_budget(thinking_level: Optional[str]) -> int`: Resolve a qualitative thinking level to a token budget using the canonical SSoT table.
-  - `budget_to_thinking_level(budget: Optional[int | float]) -> str`: Map a numeric thinking token budget back to a qualitative effort level.
   - `resolve_effective_max_tokens(model_name: Optional[str], provider_name: Optional[str], requested_max_tokens: Optional[int], ...) -> int`: Multi-Tier Max Output Tokens Resolution Cascade:
   - `resolve_effective_role_params() -> EffectiveRoleParams`: Resolve canonical role thinking level, quantized budget, and single-pass effective max_tokens.
   - `validate_role_token_headroom(settings: Optional[Dict[str, Any]], default_min_output_reserve: int) -> Dict[str, Any]`: Validate task_roles token budgets against thinking_budget + min_output_reserve invariant.

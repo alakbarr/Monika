@@ -144,6 +144,15 @@ def acquire_single_instance_lock() -> bool:
         return False
 
 
+def _default_init_process_runtime() -> None:
+    from monika.application.bootstrap import bootstrap_runtime
+    from monika.core.paths import get_logs_dir
+    from monika.core.telemetry.activity_logger import setup_logging
+
+    bootstrap_runtime()
+    setup_logging(log_dir=str(get_logs_dir()), level=logging.INFO)
+
+
 async def _amain() -> None:
     """Async main — parse CLI args, harden process runtime, initialize DB, and launch agent."""
     # Parse CLI flags BEFORE lock/DB init so --help/invalid flags exit cleanly without DB leaks
@@ -153,10 +162,14 @@ async def _amain() -> None:
     args.action = getattr(args, "action", None) or "execute"
 
     from monika.application.bootstrap import bootstrap_application, get_registered_interface_overrides
-    from monika.application.main import init_process_runtime
+    from monika.core.container import get_runtime_hook
     from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
 
-    init_process_runtime()
+    init_runtime_fn = get_runtime_hook("init_process_runtime")
+    if callable(init_runtime_fn):
+        init_runtime_fn()
+    else:
+        _default_init_process_runtime()
 
     if not acquire_single_instance_lock():
         sys.exit(75)

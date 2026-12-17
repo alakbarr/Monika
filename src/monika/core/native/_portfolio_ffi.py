@@ -724,3 +724,6 @@ def correlation_rewiring_f64(
     if res != 0:
         return None
     return out
+
+
+_ffi_loader.register_signature_binder(register_signatures)

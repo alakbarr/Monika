@@ -553,7 +553,9 @@ async def evaluate_candidate_lessons(
     Promotes only candidate lessons with verified positive performance delta (N >= 30).
     """
     import monika.core.primitives.clock as clock
-    from monika.application.analysis.memory.lesson_consolidator import promote_lesson_to_playbook
+    from monika.core.container import invoke_runtime_hook
+
+    promote_lesson_to_playbook = invoke_runtime_hook("analytics_get_promote_lesson_fn")
 
     repo = _resolve_store(store)
     now = clock.now()

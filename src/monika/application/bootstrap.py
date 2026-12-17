@@ -15,6 +15,10 @@ import logging
 import os
 from typing import Any, Optional
 
+from monika.application._bootstrap_runtime_hooks import (
+    _LAZY_SYMBOL_HOOK_SPECS,
+    register_bootstrap_runtime_hooks,
+)
 from monika.application.bootstrap_resolvers import (
     _INTERFACE_OVERRIDES_BUILDER,
     _UNSET,
@@ -646,6 +650,17 @@ async def preseed_market_state(container: Any) -> None:
             logger.info("[Bootstrap] Market data pre-seeding completed.")
 
 
+def _resolve_lazy_runtime_hook(name: str) -> Any:
+    """Resolve configured module symbol(s) at call time to avoid eager imports and preserve monkeypatching."""
+    import importlib
+
+    mod_path, attr_names = _LAZY_SYMBOL_HOOK_SPECS[name]
+    mod = importlib.import_module(mod_path)
+    if len(attr_names) == 1:
+        return getattr(mod, attr_names[0])
+    return tuple(getattr(mod, attr) for attr in attr_names)
+
+
 def _register_container_hooks() -> None:
     """Expose bootstrap resolvers to `monika.core.container` without upward imports."""
     register_port_initializer(register_canonical_ports_in_container)
@@ -656,6 +671,7 @@ def _register_container_hooks() -> None:
     register_runtime_hook("resolve_risk_gate", resolve_shared_risk_gate)
     register_runtime_hook("resolve_execution_service", resolve_shared_execution_service)
     register_runtime_hook("bootstrap_application", bootstrap_application)
+    register_bootstrap_runtime_hooks(register_runtime_hook, _resolve_lazy_runtime_hook)
 
 
 _register_container_hooks()

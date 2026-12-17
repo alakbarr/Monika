@@ -98,15 +98,15 @@ class AtomicConfigWriter:
         temp[parts[-1]] = val
 
         if validate:
+            from monika.core.config._dict_utils import deep_merge
             from monika.core.config.schemas import TradingAgentConfig
-            from monika.core.config.settings import _deep_merge
 
             existing: dict[str, Any] = {}
             if target_path.exists():
                 raw_loaded = yaml.safe_load(target_path.read_text(encoding="utf-8"))
                 if isinstance(raw_loaded, dict):
                     existing = raw_loaded
-            TradingAgentConfig.model_validate(_deep_merge(existing, curr_delta))
+            TradingAgentConfig.model_validate(deep_merge(existing, curr_delta))
 
         self.update_in_place(target_path, curr_delta, create_backup=True)
         logger.info(f"[AtomicConfigWriter] Atomically updated {dot_key} = {val} in {target_path} (comments preserved)")

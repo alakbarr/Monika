@@ -231,7 +231,9 @@ class IsolatedSubagentRunner:
         else:
             active_messages = copy.deepcopy(messages)
 
-        from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
+        from monika.core.container import invoke_runtime_hook
+
+        UnifiedAgentLoop = invoke_runtime_hook("get_unified_agent_loop_cls")
 
         merged_guard_context = dict(kwargs.pop("guard_context", {}) or {})
         merged_guard_context["allow_broker_write"] = False
@@ -260,7 +262,7 @@ class IsolatedSubagentRunner:
             depth=current_depth + 1,
         )
 
-        from monika.application.agent.harness.dynamic_tool_loader import DynamicToolLoader
+        DynamicToolLoader = invoke_runtime_hook("get_dynamic_tool_loader_cls")
 
         prepared_isolated_tools = DynamicToolLoader.ensure_deferred_dispatch_tool_if_caching(
             list(isolated_tools),

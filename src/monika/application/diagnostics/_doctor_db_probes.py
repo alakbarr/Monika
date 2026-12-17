@@ -73,8 +73,10 @@ async def check_database_migrations(doctor: Any) -> None:
 
 
 async def check_startup_checker_suite(doctor: Any, settings: dict) -> None:
-    """Execute unified 11-step StartupChecker from agent/startup_checks.py."""
-    from monika.application.agent.startup_checks import StartupChecker
+    """Execute unified 11-step StartupChecker resolved via composition root."""
+    from monika.core.container import invoke_runtime_hook
+
+    StartupChecker = invoke_runtime_hook("get_startup_checker_cls")
 
     checker = StartupChecker(settings=settings, read_only=not doctor.fix)
     try:

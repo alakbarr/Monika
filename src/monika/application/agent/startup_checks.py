@@ -496,8 +496,10 @@ class StartupChecker:
             try:
                 import json
 
-                from monika.application.scheduler.strategy_synthesis_scheduler import StrategySynthesisScheduler
+                from monika.core.container import invoke_runtime_hook
                 from monika.core.paths import get_runtime_strategies_dir, get_static_strategies_dir
+
+                StrategySynthesisScheduler = invoke_runtime_hook("get_strategy_synthesis_scheduler_cls")
 
                 async with runtime_store.open_direct_tx() as startup_session:
                     await runtime_store.delete_system_configs_by_prefix(

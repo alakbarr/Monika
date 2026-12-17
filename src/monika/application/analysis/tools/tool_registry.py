@@ -12,6 +12,7 @@ from collections.abc import Iterable
 import logging
 from typing import Any, Dict, List, Optional
 
+from monika.application.analysis.tools.tool_catalog import DEFAULT_CATEGORY_MAP, ToolCatalog, default_tool_catalog
 from monika.application.analysis.tools.tools_definitions import (
     ALL_TOOLS,
     GET_MARKET_QUOTE,
@@ -93,138 +94,12 @@ CALCULATE_POSITION_SIZE_TOOL = _tool(
 
 
 class ProgressiveToolRegistry:
-    """Manages progressive tool loading and dynamic tool disclosure."""
+    """Manages progressive tool loading and dynamic tool disclosure over shared ToolCatalog SSOT."""
 
-    CATEGORY_MAP: Dict[str, List[str]] = {
-        "MACRO": [
-            "get_market_session",
-            "get_fundamental_brief",
-            "get_economic_calendar",
-            "get_weekly_macro_summary",
-            "get_vix",
-            "get_cot_report",
-            "get_bond_yield_spreads",
-            "get_dxy",
-            "get_interest_rates",
-            "get_treasury_yields",
-            "get_fedwatch_probabilities",
-            "get_eia_oil_inventory",
-            "diff_central_bank_documents",
-        ],
-        "TECHNICAL": [
-            "get_price_history",
-            "get_technical_indicators",
-            "get_comprehensive_asset_brief",
-            "get_multi_timeframe_summary",
-            "get_atr",
-            "get_swing_points",
-            "get_structure_breaks",
-            "get_smc_zones",
-            "get_fibonacci_levels",
-            "get_daily_range_context",
-            "get_optimal_intraday_levels",
-            "get_chart",
-            "inspect_user_chart",
-            "manage_chart_drawings",
-            "get_market_quote",
-            "get_timesfm_forecast",
-            "get_market_regime",
-            "get_volatility_regime",
-        ],
-        "SENTIMENT": [
-            "get_news_items",
-            "get_news_digest",
-            "get_fear_greed_index",
-            "get_funding_rate",
-            "get_stablecoin_liquidity",
-            "get_retail_sentiment",
-            "get_forex_sentiment",
-            "get_fxssi_sentiment",
-            "get_structured_sentiment",
-        ],
-        "EXECUTION": ["propose_action", "get_spread_snapshot", "get_active_triggers", "get_swap_rates"],
-        "POSITION": [
-            "get_open_positions",
-            "get_account_info",
-            "get_trade_history",
-            "get_trade_details",
-            "get_paper_trading_performance",
-            "get_risk_state",
-            "get_asset_analysis",
-            "get_edge_tracker_status",
-            "get_market_correlations",
-            "get_portfolio_exposure",
-            "get_debate_statistics",
-            "get_rejection_history",
-            "run_trade_counterfactual",
-            "run_monte_carlo_simulation",
-            "audit_mt5_execution_quality",
-            "run_behavioral_discipline_audit",
-            "evaluate_prop_firm_readiness",
-            "scan_watchlist_setups",
-        ],
-        "KNOWLEDGE": ["skills_list", "skill_view", "create_skill", "bind_skill_to_agents", "get_market_chronicle"],
-        "MEMORY": ["skills_list", "skill_view", "create_skill", "bind_skill_to_agents", "get_market_chronicle"],
-        "CORE": [
-            "search_tools",
-            "tool_search",
-            "describe_tool",
-            "load_tool_category",
-            "get_market_quote",
-            "calculate_position_size",
-        ],
-        "CODING": ["execute_code", "apply_file_patch", "patch", "lsp_query", "save_script", "run_saved_script"],
-        "SHELL": [
-            "terminal",
-            "process_manage",
-            "terminal_interactive_open",
-            "terminal_interactive_send",
-            "terminal_interactive_read",
-            "terminal_interactive_signal",
-            "terminal_interactive_close",
-        ],
-        "FILESYSTEM": ["read_file", "write_file", "patch", "search_files"],
-        "CUA": ["computer_use"],
-        "BROWSER": [
-            "browser",
-            "browser_session_navigate",
-            "browser_session_snapshot",
-            "browser_session_click",
-            "browser_session_type",
-            "browser_session_close",
-        ],
-        "WEB": ["web_search", "read_url"],
-        "MULTI_AGENT": ["delegate_task"],
-        "INTERACTIVE": ["clarify_with_user"],
-        "TASK_MANAGEMENT": ["manage_cron", "todo_write"],
-        "MISSIONS": [
-            "start_autonomous_mission",
-            "get_mission_status",
-            "list_missions",
-            "steer_mission",
-            "pause_mission",
-            "resume_mission",
-            "extend_mission_budget",
-            "cancel_mission",
-        ],
-        "STRATEGY_LAB": [
-            "inspect_historical_data_coverage",
-            "sync_historical_data_for_backtest",
-            "list_strategy_indicators",
-            "list_custom_strategies",
-            "create_or_update_custom_strategy",
-            "run_custom_strategy_backtest",
-            "evaluate_strategy_portfolio",
-            "audit_candidate_on_sealed_holdout",
-            "list_strategy_profiles",
-            "create_custom_strategy_profile",
-            "propose_activate_strategy_profile",
-            "rollback_strategy_profile",
-        ],
-        "MCP": [],
-    }
+    CATEGORY_MAP: Dict[str, List[str]] = DEFAULT_CATEGORY_MAP
 
-    def __init__(self, tools_list: Optional[List[Dict[str, Any]]] = None):
+    def __init__(self, tools_list: Optional[List[Dict[str, Any]]] = None, *, catalog: Optional[ToolCatalog] = None):
+        self._catalog: ToolCatalog = catalog if catalog is not None else default_tool_catalog
         source_tools = tools_list or ALL_TOOLS
         self._tool_by_name: Dict[str, Dict[str, Any]] = {t["name"]: t for t in source_tools if "name" in t}
 

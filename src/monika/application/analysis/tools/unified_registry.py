@@ -32,204 +32,22 @@ from monika.application.analysis.tools._registry_schema_views import (
     unregister_tool,
 )
 from monika.application.analysis.tools.kernel.output_spiller import truncate_and_spill_output
+from monika.application.analysis.tools.tool_catalog import (
+    BROKER_MUTATION_TOOLSET,
+    DEVELOPER_TOOLSET,
+    RESEARCH_TOOLSET,
+    TOOLSETS,
+    TRADING_TOOLSET,
+    ToolCatalog,
+    build_compat_tool_aliases,
+    default_tool_catalog,
+)
+from monika.core.container import get_runtime_hook
 from monika.core.security.tool_classification import ToolCapability, is_parallel_safe_capability
 
 logger = logging.getLogger("TradingAgent.Tools.UnifiedRegistry")
 
-# ==============================================================================
-# Standard Modular Toolset Definitions (Phase 4)
-# ==============================================================================
-TRADING_TOOLSET: Set[str] = {
-    "get_price_history",
-    "get_market_quote",
-    "get_economic_calendar",
-    "get_technical_indicators",
-    "get_atr",
-    "get_daily_range_context",
-    "get_optimal_intraday_levels",
-    "get_smc_zones",
-    "get_sr_zones",
-    "get_liquidity_zones",
-    "get_fvg_zones",
-    "get_order_blocks",
-    "get_structure_breaks",
-    "get_swing_points",
-    "get_fibonacci_levels",
-    "get_market_regime",
-    "get_volatility_regime",
-    "get_price_momentum",
-    "get_verified_market_snapshot",
-    "get_comprehensive_asset_brief",
-    "get_open_positions",
-    "get_pending_orders",
-    "get_account_info",
-    "get_spread_snapshot",
-    "get_swap_rates",
-    "get_slippage_summary",
-    "get_trade_history",
-    "get_mt5_deal_history",
-    "get_mt5_order_history",
-    "get_mt5_broker_logs",
-    "get_mt5_terminal_info",
-    "get_broker_expenses_summary",
-    "get_portfolio_exposure",
-    "calculate_position_size",
-    "calculate_margin",
-    "propose_action",
-    "get_risk_state",
-    "get_interest_rates",
-    "get_treasury_yields",
-    "get_bond_yield_spreads",
-    "get_central_bank_expectations",
-    "get_dxy",
-    "get_vix",
-    "get_fear_greed_index",
-    "get_retail_sentiment",
-    "get_forex_sentiment",
-    "get_fxssi_sentiment",
-    "get_structured_sentiment",
-    "get_news_digest",
-    "get_news_items",
-    "get_cot_report",
-    "get_precomputed_cot_signals",
-    "get_prediction_market_odds",
-    "submit_asset_analysis",
-    "submit_fundamental_brief",
-    "get_macro_rates",
-    "get_macro_sentiment",
-    "get_macro_events",
-    "get_crypto_context",
-    "get_portfolio_state",
-    "get_market_context",
-    "get_price_data",
-    "get_institutional_data",
-    "get_technical_analysis",
-}
-
-DEVELOPER_TOOLSET: Set[str] = {
-    "execute_code",
-    "save_script",
-    "list_saved_scripts",
-    "run_saved_script",
-    "terminal",
-    "terminal_interactive_open",
-    "terminal_interactive_read",
-    "terminal_interactive_send",
-    "terminal_interactive_signal",
-    "terminal_interactive_close",
-    "process_manage",
-    "read_file",
-    "write_file",
-    "patch",
-    "apply_file_patch",
-    "search_files",
-    "lsp_query",
-    "present_deliverables",
-    "manage_todo",
-    "manage_kanban_board",
-    "create_board_task",
-    "claim_board_task",
-    "complete_board_task",
-    "list_board_tasks",
-    "enter_plan_mode",
-    "exit_plan_mode",
-    "propose_plan",
-    "retrieve_spilled_context",
-}
-
-RESEARCH_TOOLSET: Set[str] = {
-    "web_search",
-    "read_url",
-    "web_fetch",
-    "search_academic",
-    "chart_vision_analyze",
-    "capture_mt5_chart_screenshot",
-    "inspect_user_chart",
-    "manage_chart_drawings",
-    "capture_terminal_screenshot",
-    "browser",
-    "browser_session_navigate",
-    "browser_session_snapshot",
-    "browser_session_click",
-    "browser_session_type",
-    "browser_session_close",
-    "skills_list",
-    "skill_view",
-    "create_skill",
-    "skill_manage",
-    "bind_skill_to_agents",
-    "clarify_with_user",
-    "retrieve_spilled_context",
-    "search_historical_memories",
-}
-
-BROKER_MUTATION_TOOLSET: Set[str] = {
-    "set_trailing_stop",
-    "close_positions_batch",
-}
-
-TOOLSETS: Dict[str, Set[str]] = {
-    "TRADING": TRADING_TOOLSET,
-    "DEVELOPER": DEVELOPER_TOOLSET,
-    "RESEARCH": RESEARCH_TOOLSET,
-    "BROKER_MUTATION": BROKER_MUTATION_TOOLSET,
-}
-
-_COMPAT_TOOL_ALIASES: Dict[str, str] = {
-    "skills_list_tool": "skills_list",
-    "skill_view_tool": "skill_view",
-    "search_skills": "skills_list",
-    "invoke_skill": "skill_view",
-    "ask_clarification": "clarify_with_user",
-    "clarify": "clarify_with_user",
-    "browse_web_page": "browser",
-    "describe_image": "chart_vision_analyze",
-    "inspect_chart_image": "chart_vision_analyze",
-    "search_academic_papers": "search_academic",
-    "summarize_document": "read_url",
-    "execute_python_code": "execute_code",
-    "execute_analysis_code": "execute_code",
-    "handle_terminal": "terminal",
-    "run_terminal_command": "terminal",
-    "patch_file": "patch",
-    "apply_patch": "apply_file_patch",
-    "list_directory": "search_files",
-    "grep_search": "search_files",
-    "search_code": "search_files",
-    "plan_enter": "enter_plan_mode",
-    "update_kanban_board": "manage_kanban_board",
-    "get_market_data": "get_price_history",
-    "fetch_market_data": "get_price_history",
-    "fetch_economic_calendar": "get_economic_calendar",
-    "calculate_technical_indicators": "get_technical_indicators",
-    "get_smc_levels": "get_smc_zones",
-    "get_account_balance": "get_account_info",
-    "search_web": "web_search",
-    "google_search": "web_search",
-    "academic_search": "search_academic",
-    "arxiv_search": "search_academic",
-    "fetch_url": "read_url",
-    "url_reader": "read_url",
-    "web_fetch": "read_url",
-    "submit_fundamental": "submit_fundamental_brief",
-    "submit_fundamental_analysis": "submit_fundamental_brief",
-    "submit_fundamental_brief_schema": "submit_fundamental_brief",
-    "submit_asset": "submit_asset_analysis",
-    "submit_trade_analysis": "submit_asset_analysis",
-    "submit_asset_analysis_schema": "submit_asset_analysis",
-    "propose_trade": "propose_action",
-    "modify_position": "propose_action",
-    "modify_positions": "propose_action",
-    "close_position": "close_positions_batch",
-    "close_positions": "close_positions_batch",
-    "cron_manage": "manage_cron",
-    "schedule_cron_job": "manage_cron",
-    "delegate_specialist": "delegate_specialist_analysis",
-    "todo": "todo_write",
-    "save_intelligence": "save_market_intelligence",
-    "save_intel": "save_market_intelligence",
-    "archive_intel": "archive_market_intelligence",
-}
+_COMPAT_TOOL_ALIASES: Dict[str, str] = build_compat_tool_aliases()
 
 _LIST_BRIDGE_TLS = threading.local()
 
@@ -408,21 +226,23 @@ def run_security_interceptors(name: str, arguments: Dict[str, Any]) -> None:
 class UnifiedToolRegistry:
     """Central registry and dispatcher for all trading analysis and general-purpose tools."""
 
-    def __init__(self, *, load_builtins_on_demand: bool = False):
-        self._tools: Dict[str, ToolEntry] = {}
-        self._aliases: Dict[str, str] = {}
-        self._lock = threading.RLock()
-        self._schema_version: int = 0
-        self._schema_cache: Dict[tuple[Any, ...], List[Dict[str, Any]]] = {}
+    def __init__(self, *, load_builtins_on_demand: bool = False, catalog: Optional[ToolCatalog] = None):
+        self._catalog = catalog if catalog is not None else ToolCatalog()
+        self._tools: Dict[str, ToolEntry] = self._catalog.entries
+        self._aliases: Dict[str, str] = self._catalog.unified_aliases
+        self._lock = self._catalog.lock
+        self._schema_cache: Dict[tuple[Any, ...], List[Dict[str, Any]]] = self._catalog.schema_cache
         self._load_builtins_on_demand = load_builtins_on_demand
         self._builtins_loaded = False
         self._loading_builtins = False
-        self._post_domain_hooks: List[Callable[[], Any]] = []
+        self._post_domain_hooks: List[Callable[[], Any]] = self._catalog.post_domain_hooks
+
+    @property
+    def _schema_version(self) -> int:
+        return self._catalog.schema_version
 
     def _invalidate_schema_cache(self) -> None:
-        with self._lock:
-            self._schema_version += 1
-            self._schema_cache.clear()
+        self._catalog.invalidate_schema_cache()
 
     def _get_cached_schemas(
         self,
@@ -458,7 +278,7 @@ class UnifiedToolRegistry:
             return [_clone_schema_value(item) for item in built]
 
     def _ensure_builtins_loaded(self) -> None:
-        """Lazily import built-in domain & handler tools once on the global singleton."""
+        """Lazily import built-in domain & handler tools once via composition-root loader hook."""
         if not self._load_builtins_on_demand or self._builtins_loaded or self._loading_builtins:
             return
         with self._lock:
@@ -466,14 +286,9 @@ class UnifiedToolRegistry:
                 return
             self._loading_builtins = True
         try:
-            import importlib
-
-            importlib.import_module("monika.application.analysis.tools.domain")
-            importlib.import_module("monika.application.analysis.tools.handlers")
-            from monika.application.analysis.tools.registry import default_tool_registry
-
-            if not default_tool_registry._tools and not default_tool_registry._handlers:
-                default_tool_registry.auto_discover()
+            hook = get_runtime_hook("load_builtin_tools")
+            if callable(hook):
+                hook()
             self._builtins_loaded = True
         except Exception as exc:
             logger.debug(f"[UnifiedToolRegistry] Lazy builtin load notice: {exc}")
@@ -482,16 +297,11 @@ class UnifiedToolRegistry:
 
     def register_post_domain_hook(self, hook: Callable[[], Any]) -> None:
         """Register an idempotent callback invoked once domain tool modules finish loading."""
-        with self._lock:
-            if hook not in self._post_domain_hooks:
-                self._post_domain_hooks.append(hook)
+        self._catalog.register_post_domain_hook(hook)
 
     def run_post_domain_hooks(self) -> None:
         """Run registered post-domain initialization callbacks."""
-        with self._lock:
-            hooks = list(self._post_domain_hooks)
-        for hook in hooks:
-            hook()
+        self._catalog.run_post_domain_hooks()
 
     def resolve_name(self, name: str) -> str:
         return resolve_registry_name(self, name)
@@ -640,8 +450,8 @@ class UnifiedToolRegistry:
         return await self.dispatch(name, arguments, **kwargs)
 
 
-# Global singleton instance
-unified_tool_registry = UnifiedToolRegistry(load_builtins_on_demand=True)
+# Global singleton instance backed by shared default_tool_catalog SSOT
+unified_tool_registry = UnifiedToolRegistry(load_builtins_on_demand=True, catalog=default_tool_catalog)
 
 __all__ = [
     "BROKER_MUTATION_TOOLSET",

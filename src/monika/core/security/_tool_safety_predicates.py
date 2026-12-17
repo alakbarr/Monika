@@ -554,11 +554,36 @@ def is_external_mcp_safe(
     return cap in PTC_ALLOWED_CAPABILITIES
 
 
+def is_file_write_tool(name: str) -> bool:
+    """Return True if tool mutates workspace files."""
+    clean = (name or "").strip().lower()
+    return clean in FILE_WRITE_TOOLS or clean in FILE_WRITE_EXTRA_TOOLS
+
+
+def resolve_default_concurrency_safety(canonical: str) -> Optional[bool]:
+    """Resolve concurrency safety from centralized mutating, DB-serialized, and read allowlists."""
+    clean = (canonical or "").strip()
+    if any(clean.startswith(p) for p in CONCURRENCY_MUTATING_PREFIXES):
+        return False
+    if clean in DATABASE_SERIALIZED_TOOLS:
+        return False
+    if clean in STANDALONE_CONCURRENCY_SAFE_TOOLS:
+        return True
+    if any(clean.startswith(p) for p in CONCURRENCY_SAFE_READ_PREFIXES):
+        return True
+    return None
+
+
 from monika.core.security._tool_classification_constants import (
     AUDITED_PARALLEL_SAFE_READ_TOOLS,
+    CONCURRENCY_MUTATING_PREFIXES,
+    CONCURRENCY_SAFE_READ_PREFIXES,
+    DATABASE_SERIALIZED_TOOLS,
+    FILE_WRITE_EXTRA_TOOLS,
     FILE_WRITE_TOOLS,
     MUTATING_ACTIONS_MAP,
     PTC_ALLOWED_CAPABILITIES,
+    STANDALONE_CONCURRENCY_SAFE_TOOLS,
     ToolCapability,
     ToolCategory,
     _DANGEROUS_PIPE_TARGETS,

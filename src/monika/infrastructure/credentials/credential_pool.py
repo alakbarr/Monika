@@ -46,7 +46,7 @@ def _tier_matches(key_tier: str, requested_tier: Optional[str]) -> bool:
 
 def _canonicalize_pool_model(provider: Optional[str], model: Optional[str]) -> Optional[str]:
     if model and provider and provider.lower() == "gemini":
-        from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import canonical_gemini_model_name
+        from monika.core.models.resolver import canonical_gemini_model_name
 
         return canonical_gemini_model_name(model)
     return model

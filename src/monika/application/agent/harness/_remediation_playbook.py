@@ -6,13 +6,13 @@
 
 from __future__ import annotations
 
-import difflib
 from enum import Enum
 import json
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from monika.core.errors.taxonomy.classifier import ErrorClassifier
 from monika.core.errors.taxonomy.reasons import FailoverReason
+from monika.core.primitives.tool_text_utils import format_unknown_tool_error
 
 _TRADING_SUBMISSION_TOOLS: frozenset[str] = frozenset(
     {
@@ -96,28 +96,6 @@ def is_security_denial_outcome(error_code: Optional[str], content: str) -> bool:
         return True
     low = str(content or "").lower()
     return any(tok in low for tok in _SECURITY_CONTENT_TOKENS)
-
-
-def format_unknown_tool_error(tool_name: str, registered_names: Iterable[str]) -> Dict[str, Any]:
-    """Build actionable UnknownToolError payload with top-3 fuzzy suggestions."""
-    clean_req = (tool_name or "").strip().lower()
-    candidates = sorted({str(n).strip() for n in registered_names if str(n).strip()})
-    matches: List[str] = difflib.get_close_matches(clean_req, candidates, n=3, cutoff=0.45)
-    hint_sugg = f" Closest tools: {matches}." if matches else ""
-    directive = (
-        f"[SELF-DIAGNOSIS | Class={ToolErrorClass.UNKNOWN_OR_UNMOUNTED_TOOL.value}] "
-        f"Tool '{tool_name}' is not mounted or unknown.{hint_sugg} "
-        "Call 'tool_search' or 'describe_tool' to load deferred tools, or 'monika_api(action=\"discover\")' "
-        "for REST endpoints."
-    )
-    return {
-        "error": f"Unknown tool: '{tool_name}'. Please call one of the valid registered tools.{hint_sugg}",
-        "tool": tool_name,
-        "error_type": "UnknownToolError",
-        "suggestions": matches,
-        "suggested_action": "Call tool_search / describe_tool / monika_api(action='discover').",
-        "diagnostic_directive": directive,
-    }
 
 
 def _detect_thinking_note(

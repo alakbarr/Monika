@@ -1079,6 +1079,142 @@ def test_position_sizer_sync_calculate_allowlist_contract():
     assert not violations, "PositionSizer sync calculate() contract violations:\n" + "\n".join(violations)
 
 
+def _tarjan_cycles(nodes: set[str], edges: dict[str, set[str]]) -> list[list[str]]:
+    """Compute strongly connected components with size > 1."""
+    old_limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(max(old_limit, len(nodes) + 500))
+    index = 0
+    indices: dict[str, int] = {}
+    lowlink: dict[str, int] = {}
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    comps: list[list[str]] = []
+
+    def _visit(v: str) -> None:
+        nonlocal index
+        indices[v] = lowlink[v] = index
+        index += 1
+        stack.append(v)
+        on_stack.add(v)
+        for w in sorted(edges.get(v, ())):
+            if w not in nodes:
+                continue
+            if w not in indices:
+                _visit(w)
+                lowlink[v] = min(lowlink[v], lowlink[w])
+            elif w in on_stack:
+                lowlink[v] = min(lowlink[v], indices[w])
+        if lowlink[v] == indices[v]:
+            comp: list[str] = []
+            while True:
+                w = stack.pop()
+                on_stack.discard(w)
+                comp.append(w)
+                if w == v:
+                    break
+            if len(comp) > 1:
+                comps.append(sorted(comp))
+
+    try:
+        for n in sorted(nodes):
+            if n not in indices:
+                _visit(n)
+    finally:
+        sys.setrecursionlimit(old_limit)
+    return sorted(comps, key=lambda c: (-len(c), c[0]))
+
+
+def test_zero_top_level_or_cross_subpackage_import_cycles():
+    """Enforce 0 top-level SCCs, 0 core cycles, and 0 cross-subpackage combined SCCs across src/monika."""
+    mods: dict[str, Path] = {}
+    for py_file in sorted(_SRC_ROOT.rglob("*.py")):
+        rel = py_file.relative_to(_SRC_ROOT.parent).with_suffix("")
+        parts = list(rel.parts)
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+        if parts:
+            mods[".".join(parts)] = py_file
+
+    def _map_target(cand: str | None) -> str | None:
+        if not cand:
+            return None
+        if cand in mods:
+            return cand
+        parts = cand.split(".")
+        while parts:
+            joined = ".".join(parts)
+            if joined in mods:
+                return joined
+            parts.pop()
+        return None
+
+    def _resolve(mod: str, is_pkg: bool, tgt: str | None, level: int) -> str | None:
+        if level == 0:
+            return tgt
+        pkg_parts = mod.split(".") if is_pkg else mod.split(".")[:-1]
+        up = level - 1
+        base = pkg_parts if up == 0 else pkg_parts[:-up]
+        return ".".join(base + ([tgt] if tgt else []))
+
+    top_edges: dict[str, set[str]] = {}
+    all_edges: dict[str, set[str]] = {}
+    for mod, path in mods.items():
+        top_edges[mod] = set()
+        all_edges[mod] = set()
+        is_pkg = path.name == "__init__.py"
+        tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
+
+        def _walk(node: ast.AST, in_local: bool) -> None:
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, ast.If) and (
+                    (isinstance(child.test, ast.Name) and child.test.id == "TYPE_CHECKING")
+                    or (isinstance(child.test, ast.Attribute) and child.test.attr == "TYPE_CHECKING")
+                ):
+                    for orelse_node in child.orelse:
+                        _walk(orelse_node, in_local)
+                    continue
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    _walk(child, True)
+                    continue
+                if isinstance(child, ast.Import):
+                    for alias in child.names:
+                        tgt = _map_target(alias.name)
+                        if tgt and tgt != mod:
+                            all_edges[mod].add(tgt)
+                            if not in_local:
+                                top_edges[mod].add(tgt)
+                elif isinstance(child, ast.ImportFrom):
+                    base = _resolve(mod, is_pkg, child.module, child.level)
+                    added_sub = False
+                    if base:
+                        for alias in child.names:
+                            sub_tgt = _map_target(f"{base}.{alias.name}")
+                            if sub_tgt and sub_tgt != mod and sub_tgt != base:
+                                added_sub = True
+                                all_edges[mod].add(sub_tgt)
+                                if not in_local:
+                                    top_edges[mod].add(sub_tgt)
+                    tgt = _map_target(base)
+                    if tgt and tgt != mod and not (added_sub and child.level == 0):
+                        all_edges[mod].add(tgt)
+                        if not in_local:
+                            top_edges[mod].add(tgt)
+                _walk(child, in_local)
+
+        _walk(tree, False)
+
+    all_nodes = set(mods)
+    top_sccs = _tarjan_cycles(all_nodes, top_edges)
+    assert not top_sccs, f"Top-level import cycles forbidden: {top_sccs[:5]}"
+
+    all_sccs = _tarjan_cycles(all_nodes, all_edges)
+    core_sccs = [c for c in all_sccs if any(m.startswith("monika.core.") for m in c)]
+    assert not core_sccs, f"Import cycles forbidden in monika.core: {core_sccs[:5]}"
+
+    cross_sccs = [c for c in all_sccs if len({".".join(m.split(".")[:3]) for m in c}) > 1]
+    assert not cross_sccs, f"Cross-subpackage combined import cycles forbidden: {cross_sccs[:5]}"
+
+
 def _run_ast_guards() -> int:
     """Standalone CLI entrypoint for fast CI lint job (no pytest required)."""
     _get_src_summaries()
@@ -1102,6 +1238,7 @@ def _run_ast_guards() -> int:
         test_alembic_single_head_invariant,
         test_e2e_test_files_have_tests_or_live_mark,
         test_position_sizer_sync_calculate_allowlist_contract,
+        test_zero_top_level_or_cross_subpackage_import_cycles,
     )
     failed = 0
     for check in checks:

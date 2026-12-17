@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from monika.core.container import (
     ContainerSingletonMeta,
     clear_container_singleton,
+    invoke_runtime_hook,
     resolve_container_singleton,
 )
 
@@ -278,7 +279,7 @@ class HookDispatcher(metaclass=ContainerSingletonMeta):
         Returns a disposer function that unregisters the tool when called.
         """
         try:
-            from monika.application.analysis.tools.unified_registry import ToolEntry, unified_tool_registry
+            ToolEntry, unified_tool_registry = invoke_runtime_hook("plugin_get_unified_registry_bindings")
 
             desc = description or (getattr(input_model, "__doc__", None) or getattr(handler, "__doc__", "")).strip()
             is_async = inspect.iscoroutinefunction(handler)
@@ -303,7 +304,7 @@ class HookDispatcher(metaclass=ContainerSingletonMeta):
     def unregister_tool(self, name: str) -> bool:
         """Unregister a previously registered custom tool."""
         try:
-            from monika.application.analysis.tools.unified_registry import unified_tool_registry
+            _, unified_tool_registry = invoke_runtime_hook("plugin_get_unified_registry_bindings")
 
             if name in unified_tool_registry._tools:
                 del unified_tool_registry._tools[name]
@@ -322,7 +323,7 @@ class HookDispatcher(metaclass=ContainerSingletonMeta):
     async def execute_tool(self, tool_name: str, **kwargs: Any) -> Any:
         """Execute a registered custom or unified tool."""
         try:
-            from monika.application.analysis.tools.unified_registry import unified_tool_registry
+            _, unified_tool_registry = invoke_runtime_hook("plugin_get_unified_registry_bindings")
 
             entry = unified_tool_registry._tools.get(tool_name)
             if entry:
@@ -333,7 +334,7 @@ class HookDispatcher(metaclass=ContainerSingletonMeta):
             logger.debug("Plugin async hook handler error skipped: %s", exc)
 
         try:
-            from monika.application.analysis.tools.registry import ToolRegistry
+            _, _, ToolRegistry = invoke_runtime_hook("plugin_get_tool_registry_bindings")
 
             tool = ToolRegistry.get_instance()._tools.get(tool_name)
             if tool:

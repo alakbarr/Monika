@@ -11,6 +11,7 @@ import logging
 from typing import Any, Dict, Optional, Union
 
 from monika.core.config.role_profiles import LEGACY_ROLE_ALIASES, resolve_canonical_task_role
+from monika.core.llm.thinking_budget import QuantizedThinkingAllocator, effort_to_thinking_budget
 
 __all__ = [
     "LEGACY_ROLE_ALIASES",
@@ -22,35 +23,6 @@ __all__ = [
 ]
 
 logger = logging.getLogger("TradingAgent.AdaptiveThinking")
-
-
-class QuantizedThinkingAllocator:
-    """
-    Quantizes reasoning budgets into discrete stable buckets.
-    Guarantees 100% Anthropic and Gemini prompt caching hit rate across all symbols in a cycle.
-    """
-
-    BUCKETS: Dict[str, int] = {
-        "LOW": 1024,  # Low volatility / orderly trend (EURUSD, AUDUSD, VIX < 20)
-        "MEDIUM": 4096,  # Standard baseline / moderate volatility
-        "HIGH": 10000,  # Borderline setups, elevated VIX (20-25), volatile pairs (Gold, Oil)
-        "XHIGH": 16000,  # Extra-high deep reasoning (crisis shifts, complex architecture)
-        "MAX": 32000,  # Maximum reasoning ceiling (strictly above XHIGH)
-    }
-
-    @classmethod
-    def quantize(cls, raw_budget: int) -> int:
-        """Maps any continuous token budget to the nearest discrete stable bucket."""
-        if raw_budget >= 24000:
-            return cls.BUCKETS["MAX"]
-        elif raw_budget >= 13000:
-            return cls.BUCKETS["XHIGH"]
-        elif raw_budget >= 7000:
-            return cls.BUCKETS["HIGH"]
-        elif raw_budget >= 2000:
-            return cls.BUCKETS["MEDIUM"]
-        else:
-            return cls.BUCKETS["LOW"]
 
 
 class PerSymbolAdaptiveThinkingAllocator:
@@ -321,8 +293,6 @@ def resolve_turn_thinking_budget(
         if isinstance(base_thinking, int) and not isinstance(base_thinking, bool):
             return base_thinking
         if isinstance(base_thinking, str):
-            from monika.infrastructure.providers.capabilities import effort_to_thinking_budget
-
             return effort_to_thinking_budget(base_thinking, quantized=True, default=4096)
         return 4096
 

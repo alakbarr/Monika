@@ -45,7 +45,9 @@ async def fetch_data_node(state: TradingState, config: Optional[RunnableConfig] 
     if scheduler is None:
         if is_ad_hoc:
             logger.info("Scheduler not found in config for ad-hoc pipeline, initializing AdHocSchedulerProxy fallback.")
-            from monika.application.scheduler.adhoc_proxy import AdHocSchedulerProxy
+            from monika.core.container import invoke_runtime_hook
+
+            AdHocSchedulerProxy = invoke_runtime_hook("get_adhoc_scheduler_proxy_cls")
 
             scheduler = AdHocSchedulerProxy(
                 settings=configurable.get("settings"),

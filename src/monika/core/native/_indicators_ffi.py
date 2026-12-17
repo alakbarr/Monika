@@ -780,3 +780,6 @@ def ts_resi_rsqr_2d_f64(arr: np.ndarray, window: int) -> Optional[tuple[np.ndarr
         out_rsqr.ctypes.data_as(_F64_P),
     )
     return (out_resi, out_rsqr) if res == 0 else None
+
+
+_ffi_loader.register_signature_binder(register_signatures)
