@@ -299,6 +299,24 @@ class PostReleaseAnalyzer:
                     target_banks.add(bank)
 
         if not target_banks:
+            from monika.core.primitives._decision_calendar import classify_calendar_events_batch_with_decision_model
+            from monika.domain.ports.runtime_ports import resolve_native_decision_client
+
+            dec_cli = resolve_native_decision_client(
+                settings=getattr(self, "settings", None),
+                gateway_role="news_classification",
+                task_role="news_classification",
+            )
+            if dec_cli is not None:
+                cats = await classify_calendar_events_batch_with_decision_model(events, client=dec_cli)
+                for idx_ev, cat in cats.items():
+                    if cat in ("CB_RATE_DECISION", "CB_COMMUNICATION"):
+                        ev_curr = str(getattr(events[idx_ev], "currency", "")).upper()
+                        bank = cb_map.get(ev_curr)
+                        if bank:
+                            target_banks.add(bank)
+
+        if not target_banks:
             return None
 
         from monika.application.analysis.calculators.universal_cb_differ import UniversalCentralBankDiffer
@@ -428,6 +446,29 @@ class PostReleaseAnalyzer:
                 )
                 for e in (events or [])
             )
+            if not is_tier1 and events:
+                from monika.core.primitives._decision_calendar import classify_calendar_events_batch_with_decision_model
+                from monika.domain.ports.runtime_ports import resolve_native_decision_client
+
+                dec_cli = resolve_native_decision_client(
+                    settings=self.settings,
+                    gateway_role="news_classification",
+                    task_role="news_classification",
+                )
+                if dec_cli is not None:
+                    cats = await classify_calendar_events_batch_with_decision_model(events, client=dec_cli)
+                    is_tier1 = any(
+                        c
+                        in (
+                            "US_INFLATION",
+                            "EU_INFLATION",
+                            "JP_INFLATION",
+                            "US_LABOR",
+                            "CB_RATE_DECISION",
+                            "ENERGY_INVENTORY",
+                        )
+                        for c in cats.values()
+                    )
             if is_tier1 and self._fundamental:
                 try:
                     logger.info(

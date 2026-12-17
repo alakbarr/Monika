@@ -17150,12 +17150,12 @@
 #### `__init__.py` - *Macro and central bank scrapers subpackage.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/macro/__init__.py`](src/monika/infrastructure/data_ingestion/scrapers/macro/__init__.py)
 
-#### `_cb_decision_scorer.py` - *Central bank statement negation-safe Decision Model scorer helper.*
+#### `_cb_decision_scorer.py` - *Decision Model scoring helpers for central bank documents with native PDF multimodal & footer injection guard.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/macro/_cb_decision_scorer.py`](src/monika/infrastructure/data_ingestion/scrapers/macro/_cb_decision_scorer.py)
 - **Top-Level Functions**:
-  - `is_cb_decision_scorer_enabled(settings: Mapping[str, Any] | None) -> bool`: Return whether Central Bank Decision Model tone scoring is enabled.
-  - `resolve_cb_decision_client(settings: Mapping[str, Any] | None) -> tuple[Any, Any]`: Resolve primary (`gemini-decision-1`) and secondary (`opencode/jev-1.13-free`) CB clients.
-  - `async score_central_bank_paragraphs_with_decision_model(paragraphs: Sequence[str]) -> tuple[float, List[str], Dict[str, Any]]`: Score CB statement polarity with negation awareness via Decision Model + deterministic fallback.
+  - `is_cb_decision_scorer_enabled(settings: Any) -> bool`: Resolve `scraping.cb_decision_scorer_enabled` / `news_classification.cb_decision_scorer_enabled`.
+  - `resolve_cb_decision_client(settings: Any) -> tuple[Any, Any]`: Resolve native primary and optional text-only secondary Decision Model clients cleanly.
+  - `async score_central_bank_paragraphs_with_decision_model(paragraphs: Sequence[str]) -> tuple[float, List[str], Dict[str, Any]]`: Score CB statement polarity with negation, multimodal PDF dot-plot, and footer injection guard.
 
 #### `bank_indonesia.py` - *Bank Indonesia (BI) Scraper & Emerging Markets Macro Fetcher.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/macro/bank_indonesia.py`](src/monika/infrastructure/data_ingestion/scrapers/macro/bank_indonesia.py)
@@ -17172,7 +17172,7 @@
     - `__init__(session: AsyncSession, settings: Optional[Dict[str, Any]])`
     - `async fetch_and_store_document(bank: str, doc_type: str, meeting_date: Optional[datetime], ...) -> Dict[str, Any]` - *Ingests, parses, splits into paragraphs, scores tone, and stores the document.*
     - `async fetch_live_document(bank: str, doc_type: str) -> Optional[Dict[str, Any]]` - *Attempts to scrape live central bank documents from official portals:*
-    - `async score_central_bank_document_with_decision_model(paragraphs: Sequence[str]) -> tuple[float, List[str], Dict[str, Any]]` - *Score CB statement polarity with negation awareness via Decision Model + deterministic fallback.*
+    - `async score_central_bank_document_with_decision_model(paragraphs: Sequence[str]) -> tuple[float, List[str], Dict[str, Any]]` - *Score CB statement polarity with negation & multimodal PDF support via Decision Model.*
     - `async purge_synthetic_benchmark_documents(session: AsyncSession) -> int` - *Safely purges duplicate fake benchmark records that were historically generated*
 
 #### `cme_fedwatch.py`
@@ -17195,7 +17195,7 @@
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/macro/macro_trigger_router.py`](src/monika/infrastructure/data_ingestion/scrapers/macro/macro_trigger_router.py)
 - **Classes**:
   - `class MacroTriggerRouter`: Central router managing automated and on-demand macro report fetching.
-    - `__init__(session: AsyncSession)`
+    - `__init__(session: AsyncSession, settings: Optional[Dict[str, Any]], decision_client: Any)`
     - `async ensure_report_available(report_type: str, period: Optional[str], country: str, ...) -> List[Dict[str, Any]]` - *Just-In-Time (JIT) on-demand fallback:*
     - `async ensure_cb_document_available(bank: str, doc_type: str) -> Optional[Dict[str, Any]]` - *Just-In-Time (JIT) fallback for central bank documents.*
     - `async ensure_liquidity_and_stress_available() -> Dict[str, Any]` - *Just-In-Time (JIT) fallback for liquidity and credit stress.*

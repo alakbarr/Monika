@@ -3843,6 +3843,7 @@ Monika/
 │   │   │   │   ├── test_decision_ensemble_and_calibrator.py
 │   │   │   │   ├── test_decision_schema_invariance.py
 │   │   │   │   ├── test_decision_v2_milestone1.py
+│   │   │   │   ├── test_decision_v2_milestone2.py
 │   │   │   │   ├── test_decision_verifiers_and_builders.py
 │   │   │   │   ├── test_event_bus.py
 │   │   │   │   ├── test_event_bus_enhancements.py
@@ -4671,4 +4672,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4172
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4173

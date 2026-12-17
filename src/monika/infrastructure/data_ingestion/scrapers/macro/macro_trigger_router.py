@@ -11,12 +11,15 @@ Coordinates automated ingestion across 3 trigger tiers:
 """
 
 import logging
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.core.primitives import clock
+from monika.core.primitives._decision_calendar import classify_calendar_events_batch_with_decision_model
+from monika.domain.ports.runtime_ports import resolve_native_decision_client
 from monika.infrastructure.data_ingestion.scrapers.macro.central_bank_doc_scraper import CentralBankDocScraper
 from monika.infrastructure.data_ingestion.scrapers.macro.generic_gov_stats_fetcher import GenericGovStatsFetcher
 from monika.infrastructure.data_ingestion.sources.fed_liquidity_h41_fetcher import FedLiquidityH41Fetcher
@@ -34,10 +37,17 @@ logger = logging.getLogger("TradingAgent.MacroTriggerRouter")
 class MacroTriggerRouter:
     """Central router managing automated and on-demand macro report fetching."""
 
-    def __init__(self, session: AsyncSession):
+    def __init__(
+        self,
+        session: AsyncSession,
+        settings: Optional[Dict[str, Any]] = None,
+        decision_client: Any = None,
+    ):
         self.session = session
+        self.settings: Dict[str, Any] = dict(settings or {})
+        self.decision_client = decision_client
         self.gov_fetcher = GenericGovStatsFetcher(session)
-        self.cb_scraper = CentralBankDocScraper(session)
+        self.cb_scraper = CentralBankDocScraper(session, settings=self.settings)
         self.liq_fetcher = FedLiquidityH41Fetcher(session)
         self.survey_fetcher = LeadingSurveyFetcher(session)
         self.auction_fetcher = MarketStressAuctionFetcher(session)
@@ -146,4 +156,27 @@ class MacroTriggerRouter:
         elif "fomc minutes" in title_lower or "meeting minutes" in title_lower:
             await self.cb_scraper.fetch_and_store_document("FED", "MINUTES")
             return True
+
+        dec_client = resolve_native_decision_client(
+            settings=self.settings if self.settings else None,
+            primary_client=self.decision_client,
+            gateway_role="news_classification",
+            task_role="news_classification",
+        )
+        if dec_client is not None:
+            cats = await classify_calendar_events_batch_with_decision_model(
+                [SimpleNamespace(event_name=event_title, currency=country)],
+                client=dec_client,
+            )
+            cat = cats.get(0, "")
+            if cat in ("US_INFLATION", "US_LABOR"):
+                rep = "CPI" if cat == "US_INFLATION" else "NFP"
+                await self.gov_fetcher.fetch_and_store_report(rep, country="US")
+                return True
+            if cat in ("CB_RATE_DECISION", "CB_COMMUNICATION"):
+                doc_t = "STATEMENT" if cat == "CB_RATE_DECISION" else "MINUTES"
+                bank_map = {"USD": "FED", "EUR": "ECB", "JPY": "BOJ", "GBP": "BOE"}
+                bank = bank_map.get(str(country or "USD").upper(), "FED")
+                await self.cb_scraper.fetch_and_store_document(bank, doc_t)
+                return True
         return False

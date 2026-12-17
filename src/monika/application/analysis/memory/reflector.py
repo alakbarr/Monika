@@ -1,11 +1,18 @@
+import asyncio
 import json
 import logging
 from types import SimpleNamespace
-from typing import Any, Optional
+from typing import Any, Mapping, Optional
 
 import monika.core.primitives.clock as clock
 from monika.core.llm.cache_breakpoint_manager import CacheBreakpointManager
 from monika.core.paths import resolve_config_path
+from monika.core.primitives.decision_primitives import (
+    Choice,
+    Noul,
+    extract_binary_prob,
+    normalize_decisions_questions,
+)
 from monika.domain.ports.analysis_repository import get_analysis_data_port
 from monika.domain.ports.macro_data_port import get_macro_data_port
 from monika.domain.ports.memory_store_port import get_memory_store_port
@@ -14,6 +21,7 @@ from monika.domain.ports.runtime_ports import (
     generate_gemini_embedding,
     get_client_for_task,
     get_trading_event_store,
+    resolve_native_decision_client,
 )
 
 logger = logging.getLogger("TradingAgent.TradeReflector")
@@ -488,6 +496,14 @@ class TradeReflector:
 
         # Self-Correcting Reflection Critique Loop
         is_valid, critique = self._verify_reflection_quality(data, reflection.was_profitable)
+        dec_audit = (
+            await self._audit_reflection_with_decision_model(reflection, enrichment, data)
+            if isinstance(data, dict)
+            else None
+        )
+        if dec_audit and dec_audit.get("p_sound") is not None and float(dec_audit["p_sound"]) < 0.50 and is_valid:
+            is_valid = False
+            critique = "Decision critique flagged generic/market-blaming or outcome-biased reflection."
         if not is_valid:
             logger.warning(
                 f"Reflection critique triggered for #{reflection_id}: {critique}. Requesting self-correction."
@@ -515,6 +531,10 @@ class TradeReflector:
                     )
                 data = self._parse_reflection_payload(resp)
                 is_valid, critique = self._verify_reflection_quality(data, reflection.was_profitable)
+                if isinstance(data, dict):
+                    dec_audit = (
+                        await self._audit_reflection_with_decision_model(reflection, enrichment, data) or dec_audit
+                    )
             except Exception as retry_err:
                 logger.warning(f"Reflection self-correction request failed: {retry_err}")
 
@@ -536,6 +556,12 @@ class TradeReflector:
             for k, v in fallback.items():
                 if not data.get(k):
                     data[k] = v
+
+        if dec_audit and isinstance(data, dict):
+            if dec_audit.get("classification"):
+                data["outcome_process_classification"] = dec_audit["classification"]
+            if dec_audit.get("process_was_sound") is not None:
+                data["process_was_sound"] = bool(dec_audit["process_was_sound"])
 
         try:
             reflection.reflection_text = data.get("reflection_text", "")
@@ -671,3 +697,90 @@ class TradeReflector:
                         )
                 except Exception as neg_err:
                     logger.debug(f"Negative constraint generation non-fatal error: {neg_err}")
+
+    async def _audit_reflection_with_decision_model(
+        self,
+        reflection: Any,
+        enrichment: Mapping[str, Any],
+        draft_data: Mapping[str, Any],
+    ) -> Optional[dict[str, Any]]:
+        """Impl #11: Unbiased process-vs-outcome quadrant & reflection concrete-critique audit."""
+        dec_client = resolve_native_decision_client(
+            settings=getattr(self, "settings", None),
+            gateway_role="decision_trigger_validator",
+            task_role="decision_trigger_validator",
+        )
+        if dec_client is None:
+            return None
+
+        questions = normalize_decisions_questions(
+            {
+                "process_outcome_quadrant": Choice(
+                    instructions=(
+                        "Classify this trade's true Process-vs-Outcome quadrant judging execution discipline "
+                        "(rule adherence, sizing, R:R >= 1.50, catalyst awareness) STRICTLY independently of PnL:"
+                    ),
+                    criteria={
+                        "GOOD_PROCESS_GOOD_OUTCOME": "Sound pre-trade rules/sizing/R:R AND profitable outcome.",
+                        "GOOD_PROCESS_BAD_OUTCOME": "Sound pre-trade rules/sizing/R:R BUT variance/stop-out loss.",
+                        "BAD_PROCESS_GOOD_OUTCOME": "Lucky win despite rule/sizing/stop/overtrading violation.",
+                        "BAD_PROCESS_BAD_OUTCOME": "Flawed process/discipline AND losing outcome.",
+                    },
+                ),
+                "reflection_is_concrete_and_unbiased": Noul(
+                    instructions="Is this post-mortem reflection concrete, causal, and free of market-blaming platitudes or outcome bias?",
+                    criteria={
+                        "true": "Names specific structural/macro/execution causes without praising lucky rule violations.",
+                        "false": "Generic market-blaming platitudes or praises bad-process lucky wins.",
+                    },
+                ),
+            },
+            allow_indeterminate=False,
+        )
+        state = {
+            "symbol": getattr(reflection, "symbol", "UNKNOWN"),
+            "decision": getattr(reflection, "decision", ""),
+            "was_profitable": bool(getattr(reflection, "was_profitable", False)),
+            "pnl_r": getattr(reflection, "pnl_r", None),
+            "rationale_summary": str(getattr(reflection, "rationale_summary", "") or "")[:500],
+            "enrichment": {
+                k: enrichment.get(k)
+                for k in ("adversarial_check_verdict", "rule_violations", "entry_rr", "sizing_anomaly")
+                if k in enrichment
+            },
+            "draft_reflection": {
+                "specific_lesson": str(draft_data.get("specific_lesson") or "")[:300],
+                "lesson_tags": draft_data.get("lesson_tags"),
+                "outcome_process_classification": draft_data.get("outcome_process_classification"),
+            },
+        }
+        try:
+            async with asyncio.timeout(8.0):
+                res = await dec_client.classify_json(
+                    prompt="",
+                    state=state,
+                    decision_questions=questions,
+                    task_role="decision_trigger_validator",
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.debug("[TradeReflector] Decision quadrant audit bypassed: %s", exc)
+            return None
+
+        if not isinstance(res, dict) or not res:
+            return None
+        quad = str(res.get("process_outcome_quadrant") or "").strip().upper()
+        quad_map: dict[str, tuple[str, bool]] = {
+            "GOOD_PROCESS_GOOD_OUTCOME": ("good_process_good_outcome", True),
+            "GOOD_PROCESS_BAD_OUTCOME": ("good_process_bad_outcome", True),
+            "BAD_PROCESS_GOOD_OUTCOME": ("bad_process_good_outcome_lucky", False),
+            "BAD_PROCESS_BAD_OUTCOME": ("bad_process_bad_outcome", False),
+        }
+        mapped = quad_map.get(quad)
+        p_sound = extract_binary_prob(res, "reflection_is_concrete_and_unbiased")
+        return {
+            "classification": mapped[0] if mapped else None,
+            "process_was_sound": mapped[1] if mapped else None,
+            "p_sound": p_sound,
+        }

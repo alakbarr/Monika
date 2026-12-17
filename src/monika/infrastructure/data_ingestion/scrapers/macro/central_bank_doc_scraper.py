@@ -514,6 +514,7 @@ class CentralBankDocScraper:
                         target_link = urllib.parse.urljoin(boj_url, target_link)
 
                     paragraphs: List[str] = []
+                    pdf_raw_bytes: Optional[bytes] = None
                     clean_target = target_link.lower().split("?", 1)[0].split("#", 1)[0]
                     if clean_target.endswith(".pdf"):
                         status, _, pdf_bytes = await HttpClientFactory.get_instance().fetch_public_url(
@@ -523,6 +524,7 @@ class CentralBankDocScraper:
                             timeout_seconds=15.0,
                         )
                         if status == 200 and pdf_bytes:
+                            pdf_raw_bytes = pdf_bytes
                             paragraphs = await asyncio.to_thread(_extract_boj_pdf_paragraphs, pdf_bytes)
                     else:
                         doc_html = await fetch_with_retry(
@@ -536,9 +538,9 @@ class CentralBankDocScraper:
                         if doc_html and isinstance(doc_html, str):
                             paragraphs = await asyncio.to_thread(_extract_boj_paragraphs, doc_html)
 
-                    if paragraphs:
+                    if paragraphs or pdf_raw_bytes:
                         tone_score, key_phrases = await self._score_paragraphs_tone(
-                            paragraphs, bank="BOJ", doc_type=doc_type
+                            paragraphs, bank="BOJ", doc_type=doc_type, pdf_bytes=pdf_raw_bytes
                         )
                         logger.info(f"Live scraped BOJ {doc_type}: {len(paragraphs)} paragraphs from {target_link}")
 
@@ -715,11 +717,13 @@ class CentralBankDocScraper:
         *,
         primary_client: Any = None,
         secondary_client: Any = None,
+        require_vision: bool = False,
     ) -> tuple[Any, Any]:
         return resolve_cb_decision_client(
             self.settings,
             primary_client=primary_client,
             secondary_client=secondary_client,
+            require_vision=require_vision,
         )
 
     async def score_central_bank_document_with_decision_model(
@@ -730,8 +734,9 @@ class CentralBankDocScraper:
         doc_type: str = "STATEMENT",
         primary_client: Any = None,
         secondary_client: Any = None,
+        pdf_bytes: Optional[bytes] = None,
     ) -> tuple[float, List[str], Dict[str, Any]]:
-        """Score CB statement polarity with negation awareness via Decision Model + deterministic fallback."""
+        """Score CB statement polarity with negation & multimodal PDF support via Decision Model."""
         return await score_central_bank_paragraphs_with_decision_model(
             paragraphs,
             settings=self.settings,
@@ -740,6 +745,7 @@ class CentralBankDocScraper:
             doc_type=doc_type,
             primary_client=primary_client,
             secondary_client=secondary_client,
+            pdf_bytes=pdf_bytes,
         )
 
     async def _score_paragraphs_tone(
@@ -748,11 +754,13 @@ class CentralBankDocScraper:
         *,
         bank: str,
         doc_type: str,
+        pdf_bytes: Optional[bytes] = None,
     ) -> tuple[float, List[str]]:
         score, phrases, _ = await self.score_central_bank_document_with_decision_model(
             paragraphs,
             bank=bank,
             doc_type=doc_type,
+            pdf_bytes=pdf_bytes,
         )
         return score, phrases
 

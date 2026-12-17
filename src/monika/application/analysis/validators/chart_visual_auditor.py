@@ -24,6 +24,7 @@ from monika.application.analytics._institutional_chart_renderer import (
 )
 from monika.core.primitives.decision_primitives import (
     Noul,
+    Score,
     normalize_decisions_questions,
     safe_finite_float as _finite_float,
 )
@@ -253,25 +254,70 @@ def render_zoma_chart_png(
     return b64, telemetry
 
 
-def _build_zoma_item_questions(prefix: str, symbol: str, direction: str, *, prefix_scope: str) -> dict[str, Noul]:
+def _build_zoma_item_questions(prefix: str, symbol: str, direction: str, *, prefix_scope: str) -> dict[str, Any]:
     return {
-        f"{prefix}sr_wall": Noul(
+        f"{prefix}sr_wall_blocking": Noul(
             instructions=(
-                f"{prefix_scope} ({symbol} {direction}): Is white ENTRY slamming directly into a yellow "
-                "MAJOR RESISTANCE/SUPPORT wall blocking the Green TP box?"
-            )
+                f"{prefix_scope} ({symbol} {direction}): Is a major blocking S/R resistance/support wall sitting "
+                "directly in front of entry (<35% of TP distance) with climax rejection wicks?"
+            ),
+            criteria={
+                "true": "Blocking S/R wall at <35% of TP distance OR parabolic exhaustion climax wick slamming into resistance.",
+                "false": "Clear runway toward TP (dist_to_sr_frac_tp >= 0.40) without climax rejection.",
+            },
         ),
-        f"{prefix}sl_wick": Noul(
+        f"{prefix}sl_wick_trap": Noul(
             instructions=(
-                f"{prefix_scope} ({symbol} {direction}): Are multiple recent wicks (magenta X markers) "
-                "piercing across the red dashed SL line?"
-            )
+                f"{prefix_scope} ({symbol} {direction}): Have multiple recent candle wicks pierced beyond the red "
+                "SL zone (recent_sl_pierces >= 2), indicating a fragile stop-hunt trap?"
+            ),
+            criteria={
+                "true": "2 or more recent candle wicks pierce beyond the SL level.",
+                "false": "0 or 1 isolated minor wick; SL rests outside structure.",
+            },
         ),
-        f"{prefix}chop": Noul(
+        f"{prefix}severe_chop_whipsaw": Noul(
             instructions=(
-                f"{prefix_scope} ({symbol} {direction}): Is price severe sideways alternating choppy whipsaw "
-                "with flat intertwined EMAs (not a clean trend pullback)?"
-            )
+                f"{prefix_scope} ({symbol} {direction}): Do the H4/H1/M15 panels show severe sideways choppy "
+                "whipsaw with flat intertwined EMAs and weak ADX (<18)?"
+            ),
+            criteria={
+                "true": "Sideways choppy whipsaw, intertwined EMAs, ADX <18, broken HTF alignment.",
+                "false": "Clear directional trend/coil structure aligned with D1/H4.",
+            },
+        ),
+        f"{prefix}htf_d1_h4_aligned": Noul(
+            instructions=(
+                f"{prefix_scope} ({symbol} {direction}): Are D1 and H4 structure and EMAs cleanly aligned in the "
+                "proposed trade direction?"
+            ),
+            criteria={
+                "true": "D1/H4 trend and EMAs point cleanly in the proposed trade direction.",
+                "false": "D1/H4 trend is flat, opposing, or broken.",
+            },
+        ),
+        f"{prefix}needs_system2_review": Noul(
+            instructions=(
+                f"{prefix_scope} ({symbol} {direction}): Is this breakout borderline/ambiguous (e.g., valid D1 trend "
+                "but moderately extended M15 >2.0 ATR, 1 minor SL wick, or intermediate resistance around 40-55% of TP) "
+                "warranting System-2 debate rather than instant fast-approve or fast-veto?"
+            ),
+            criteria={
+                "true": "Mixed/borderline telemetry (extended M15 >=2.0 ATR, intermediate S/R at 40-55% TP, or 1 SL pierce) needing deeper review.",
+                "false": "Either cleanly aligned textbook breakout (zero defects, dist_to_sr >= 0.8) OR unmistakable hard veto defect.",
+            },
+        ),
+        f"{prefix}breakout_quality": Score(
+            instructions=(
+                f"{prefix_scope} ({symbol} {direction}): Operational breakout quality rating "
+                "(0=hard veto defect, 1=borderline/escalate, 2=valid clean breakout ready for entry, 3=exceptional textbook breakout)."
+            ),
+            criteria=[
+                "0: Hard structural defect (S/R wall <35% TP, >=2 SL pierces, or severe chop) -> FAST_VETO",
+                "1: Borderline or extended setup with moderate caution -> ESCALATE_SYSTEM2",
+                "2: Valid clean D1+H4 aligned breakout with clear runway and zero defects -> FAST_APPROVE",
+                "3: Exceptional textbook coil breakout across all 4 timeframes -> FAST_APPROVE",
+            ],
         ),
     }
 
@@ -282,6 +328,8 @@ def _resolve_zoma_config(settings: Optional[Mapping[str, Any]]) -> dict[str, Any
     cfg = raw if isinstance(raw, Mapping) else {}
     mode_raw = str(cfg.get("visual_conviction_sizing_mode", "shadow_telemetry") or "shadow_telemetry").strip().lower()
     sizing_mode = "soft_sizing" if mode_raw == "soft_sizing" else "shadow_telemetry"
+    raw_res = str(cfg.get("image_resolution", "medium") or "medium").strip().lower()
+    img_resolution = raw_res if raw_res in ("low", "medium", "high") else "medium"
     raw_rpm = _finite_float(cfg.get("max_calls_per_minute"))
     max_rpm = raw_rpm if raw_rpm is not None and raw_rpm > 0.0 else None
     return {
@@ -292,6 +340,7 @@ def _resolve_zoma_config(settings: Optional[Mapping[str, Any]]) -> dict[str, Any
         "down_weight_multiplier": float(cfg.get("down_weight_multiplier", 0.50)),
         "single_chart_qps_seconds": max(0.0, float(cfg.get("single_chart_qps_seconds", 1.5))),
         "visual_conviction_sizing_mode": sizing_mode,
+        "image_resolution": img_resolution,
         "max_calls_per_minute": max_rpm,
     }
 
@@ -312,6 +361,27 @@ def _resolve_zoma_client(
     )
 
 
+def _no_response_zoma_result(
+    telemetry: Mapping[str, Any],
+    *,
+    visual_conviction_sizing_mode: str,
+) -> dict[str, Any]:
+    return {
+        "status": "no_response",
+        "audit_degraded": True,
+        "route": "ESCALATE_SYSTEM2",
+        "needs_system2": True,
+        "visual_defect_flagged": False,
+        "advisory_action": "pass",
+        "recommended_risk_multiplier": 1.0,
+        "shadow_visual_conviction_multiplier": 1.0,
+        "visual_conviction_sizing_mode": visual_conviction_sizing_mode,
+        "p_max": 1.0,
+        "scores": {},
+        "telemetry": dict(telemetry),
+    }
+
+
 def _score_chart_answers(
     raw: Optional[Mapping[str, Any]],
     *,
@@ -323,35 +393,77 @@ def _score_chart_answers(
     visual_conviction_sizing_mode: str = "shadow_telemetry",
 ) -> dict[str, Any]:
     if not isinstance(raw, Mapping):
-        return {
-            "status": "no_response",
-            "visual_defect_flagged": False,
-            "advisory_action": "pass",
-            "recommended_risk_multiplier": 1.0,
-            "shadow_visual_conviction_multiplier": 1.0,
-            "visual_conviction_sizing_mode": visual_conviction_sizing_mode,
-            "p_max": 0.0,
-            "scores": {},
-            "telemetry": dict(telemetry),
-        }
+        return _no_response_zoma_result(telemetry, visual_conviction_sizing_mode=visual_conviction_sizing_mode)
 
-    p_sr = extract_binary_prob(raw, f"{prefix}sr_wall") or 0.0
-    p_sl = extract_binary_prob(raw, f"{prefix}sl_wick") or 0.0
-    p_chop = extract_binary_prob(raw, f"{prefix}chop") or 0.0
-    p_max = max(p_sr, p_sl, p_chop)
+    p_sr = extract_binary_prob(raw, f"{prefix}sr_wall_blocking")
+    if p_sr is None:
+        p_sr = extract_binary_prob(raw, f"{prefix}sr_wall")
+    p_sl = extract_binary_prob(raw, f"{prefix}sl_wick_trap")
+    if p_sl is None:
+        p_sl = extract_binary_prob(raw, f"{prefix}sl_wick")
+    p_chop = extract_binary_prob(raw, f"{prefix}severe_chop_whipsaw")
+    if p_chop is None:
+        p_chop = extract_binary_prob(raw, f"{prefix}chop")
+
+    if p_sr is None and p_sl is None and p_chop is None:
+        return _no_response_zoma_result(telemetry, visual_conviction_sizing_mode=visual_conviction_sizing_mode)
+
+    eff_sr = p_sr if p_sr is not None else 1.0
+    eff_sl = p_sl if p_sl is not None else 1.0
+    eff_chop = p_chop if p_chop is not None else 1.0
+    p_max = max(eff_sr, eff_sl, eff_chop)
     flagged = p_max >= threshold
 
-    shadow_mult = 1.15 if p_max < 0.20 else (0.85 if p_max >= 0.45 else 1.0)
+    p_htf = extract_binary_prob(raw, f"{prefix}htf_d1_h4_aligned")
+    p_rev = extract_binary_prob(raw, f"{prefix}needs_system2_review")
+    qual_k = f"{prefix}breakout_quality"
+    q_sc = _finite_float(raw.get(qual_k))
+    spread_map = raw.get("_score_spread_confidences")
+    conf_map = raw.get("_confidences")
+    q_cf = (
+        _finite_float(spread_map.get(qual_k))
+        if isinstance(spread_map, Mapping) and qual_k in spread_map
+        else (_finite_float(conf_map.get(qual_k)) if isinstance(conf_map, Mapping) else None)
+    )
+    bimodal_raw = raw.get("_bimodal_questions")
+    is_bimodal = (
+        isinstance(bimodal_raw, Sequence) and not isinstance(bimodal_raw, (str, bytes)) and qual_k in bimodal_raw
+    )
+
+    fast_approve = (
+        not flagged
+        and p_max <= 0.25
+        and (p_htf is not None and p_htf >= 0.70)
+        and (p_rev is not None and p_rev <= 0.35)
+        and (q_sc is not None and q_sc >= 1.75)
+        and (q_cf is not None and q_cf >= 0.50)
+        and not is_bimodal
+    )
+    shadow_base = 1.15 if p_max < 0.20 else (0.85 if p_max >= 0.45 else 1.0)
     if flagged:
+        route = "FAST_VETO"
+        needs_sys2 = False
         advisory_action = "veto" if advisory_mode == "veto" else "down_weight"
         rec_mult = 0.0 if advisory_action == "veto" else min(1.0, max(0.0, down_weight_mult))
         shadow_mult = rec_mult
+    elif fast_approve:
+        route = "FAST_APPROVE"
+        needs_sys2 = False
+        shadow_mult = shadow_base
+        advisory_action = "pass"
+        rec_mult = shadow_mult if visual_conviction_sizing_mode == "soft_sizing" else 1.0
     else:
+        route = "ESCALATE_SYSTEM2"
+        needs_sys2 = True
+        shadow_mult = shadow_base
         advisory_action = "pass"
         rec_mult = shadow_mult if visual_conviction_sizing_mode == "soft_sizing" else 1.0
 
     return {
         "status": "audited",
+        "audit_degraded": False,
+        "route": route,
+        "needs_system2": needs_sys2,
         "visual_defect_flagged": flagged,
         "advisory_action": advisory_action,
         "recommended_risk_multiplier": rec_mult,
@@ -359,9 +471,12 @@ def _score_chart_answers(
         "visual_conviction_sizing_mode": visual_conviction_sizing_mode,
         "p_max": round(p_max, 4),
         "scores": {
-            "sr_wall": round(p_sr, 4),
-            "sl_wick": round(p_sl, 4),
-            "chop": round(p_chop, 4),
+            "sr_wall": round(eff_sr, 4),
+            "sl_wick": round(eff_sl, 4),
+            "chop": round(eff_chop, 4),
+            "htf_aligned": round(p_htf, 4) if p_htf is not None else None,
+            "needs_system2_review": round(p_rev, 4) if p_rev is not None else None,
+            "breakout_quality": q_sc,
         },
         "telemetry": dict(telemetry),
     }
@@ -384,32 +499,40 @@ async def audit_charts_batch(
 
     for item in candidates:
         sym = str(item.get("symbol") or "UNKNOWN")
-        raw_mtf = item.get("bars_by_tf")
-        if isinstance(raw_mtf, Mapping) and raw_mtf:
-            b64, meta = render_multi_tf_chart_png(
-                sym,
-                bars_by_tf=raw_mtf,
-                direction=str(item.get("direction") or ""),
-                entry_price=item.get("entry_price"),
-                stop_loss=item.get("stop_loss"),
-                take_profit=item.get("take_profit"),
-                blocking_sr_level=item.get("blocking_sr_level"),
+        pre_b64 = item.get("pre_rendered_b64")
+        if isinstance(pre_b64, str) and pre_b64:
+            b64: Optional[str] = pre_b64
+            pre_meta = item.get("pre_rendered_manifest")
+            meta: dict[str, Any] = (
+                dict(pre_meta) if isinstance(pre_meta, Mapping) else {"direction": item.get("direction", "")}
             )
         else:
-            raw_bars = item.get("bars")
-            bars_input: list[dict[str, Any]] | pd.DataFrame = (
-                raw_bars if isinstance(raw_bars, (list, pd.DataFrame)) else []
-            )
-            b64, meta = render_zoma_chart_png(
-                bars_input,
-                symbol=sym,
-                direction=str(item.get("direction") or ""),
-                entry_price=item.get("entry_price"),
-                stop_loss=item.get("stop_loss"),
-                take_profit=item.get("take_profit"),
-                blocking_sr_level=item.get("blocking_sr_level"),
-                timeframe=str(item.get("timeframe") or "H1"),
-            )
+            raw_mtf = item.get("bars_by_tf")
+            if isinstance(raw_mtf, Mapping) and raw_mtf:
+                b64, meta = render_multi_tf_chart_png(
+                    sym,
+                    bars_by_tf=raw_mtf,
+                    direction=str(item.get("direction") or ""),
+                    entry_price=item.get("entry_price"),
+                    stop_loss=item.get("stop_loss"),
+                    take_profit=item.get("take_profit"),
+                    blocking_sr_level=item.get("blocking_sr_level"),
+                )
+            else:
+                raw_bars = item.get("bars")
+                bars_input: list[dict[str, Any]] | pd.DataFrame = (
+                    raw_bars if isinstance(raw_bars, (list, pd.DataFrame)) else []
+                )
+                b64, meta = render_zoma_chart_png(
+                    bars_input,
+                    symbol=sym,
+                    direction=str(item.get("direction") or ""),
+                    entry_price=item.get("entry_price"),
+                    stop_loss=item.get("stop_loss"),
+                    take_profit=item.get("take_profit"),
+                    blocking_sr_level=item.get("blocking_sr_level"),
+                    timeframe=str(item.get("timeframe") or "H1"),
+                )
         if b64 is None:
             outcomes[sym] = {
                 "status": f"skipped_{meta.get('error', 'render_failed')}",
@@ -465,7 +588,9 @@ async def audit_charts_batch(
                     ),
                 }
             )
-            blocks.append({"type": "image", "data": b64, "mime_type": "image/png"})
+            blocks.append(
+                {"type": "image", "data": b64, "mime_type": "image/png", "resolution": cfg["image_resolution"]}
+            )
             questions.update(
                 _build_zoma_item_questions(
                     f"c{k}_",
@@ -493,7 +618,7 @@ async def audit_charts_batch(
         except Exception:
             batch_res = None
 
-        if batch_res is not None:
+        if batch_res is not None or len(batch) == 1:
             for k, (item, _b64, meta) in enumerate(batch, 1):
                 sym = str(item["symbol"])
                 outcomes[sym] = _score_chart_answers(
@@ -526,7 +651,7 @@ async def audit_charts_batch(
                         f"dist_to_blocking_sr_fraction_of_tp={meta['dist_to_blocking_sr_fraction_of_tp']}."
                     ),
                 },
-                {"type": "image", "data": b64, "mime_type": "image/png"},
+                {"type": "image", "data": b64, "mime_type": "image/png", "resolution": cfg["image_resolution"]},
             ]
             s_q = _build_zoma_item_questions(
                 f"s_{suffix}",

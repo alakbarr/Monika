@@ -260,7 +260,9 @@ def render_multi_tf_chart_png(
     sliced: dict[str, Optional[pd.DataFrame]] = {}
     tfs_available: list[str] = []
     for tf_name, max_bars, _ in _TF_PANEL_ORDER:
-        raw = bars_by_tf.get(tf_name) or bars_by_tf.get(tf_name.lower())
+        raw = bars_by_tf.get(tf_name)
+        if raw is None:
+            raw = bars_by_tf.get(tf_name.lower())
         df = _slice_causal_df(raw, max_bars=max(max_bars, _INDICATOR_WARMUP_BARS), as_of=as_of)
         sliced[tf_name] = df
         if df is not None:

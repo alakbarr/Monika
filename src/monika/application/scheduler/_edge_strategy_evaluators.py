@@ -351,6 +351,10 @@ async def materialize_and_route(
             as_of=_esr.clock.now(),
         )
         sig.meta["cognitive_audit"] = cognitive_audit_meta
+        _esr.logger.debug(
+            f"[{sig.strategy_id}] {sig.symbol} cognitive_audit status={cognitive_audit_meta.get('status')} "
+            f"approved={cognitive_audit_meta.get('approved', True)} track={cognitive_audit_meta.get('track')}"
+        )
         if not cognitive_audit_meta.get("approved", True):
             _esr.logger.info(
                 f"[{sig.strategy_id}] {sig.symbol} vetoed by cognitive auditor ({cognitive_audit_meta.get('track')}): "

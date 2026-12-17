@@ -21,12 +21,21 @@ from monika.application.analysis.stages.per_asset.context_builder import (
 from monika.application.analysis.stages.per_asset.specialist_council import (
     compute_specialist_consensus_summary,
 )
+from monika.core.primitives.decision_primitives import (
+    Noul,
+    Score,
+    extract_binary_prob,
+    is_score_uncertain,
+    normalize_decisions_questions,
+    safe_finite_float,
+)
 from monika.domain.ports.analysis_repository import get_analysis_data_port
 from monika.domain.ports.runtime_ports import (
     clamp_thinking_budget_to_answer_room,
     extract_and_parse_json,
     get_adaptive_thinking_allocator_cls,
     get_client_for_task,
+    resolve_native_decision_client,
 )
 
 logger = logging.getLogger("TradingAgent.PerAsset.SpecialistPipeline")
@@ -40,6 +49,98 @@ from monika.application.analysis.stages.per_asset.specialist_helpers import (
 class SpecialistPipelineComponent(_SpecialistPipelineHelpersComponent):
     """Mixin encapsulating the Stage 2 specialist debate pipeline."""
 
+    async def _pretriage_untradeable_wait(
+        self,
+        symbol: str,
+        raw_bundle_data: dict,
+    ) -> Optional[tuple[str, dict, dict, dict]]:
+        """Impl #12: Skip specialist panel cleanly on unmistakable dead chop/blackout with 0% false drops."""
+        trading_cfg = self.settings.get("trading") if isinstance(self.settings, dict) else None
+        if isinstance(trading_cfg, dict) and trading_cfg.get("specialist_decision_pretriage_enabled") is False:
+            return None
+        dec_client = resolve_native_decision_client(
+            settings=self.settings if isinstance(self.settings, dict) else None,
+            gateway_role="stage2_prescreen",
+            task_role="stage2_prescreen",
+        )
+        if dec_client is None:
+            return None
+        questions = normalize_decisions_questions(
+            {
+                "clearly_untradeable_wait": Noul(
+                    instructions=(
+                        f"Is {symbol} unmistakably UNTRADEABLE right now (must output WAIT regardless of technicals) "
+                        "due to dead sideways chop (ADX < 14 with zero triggers), toxic spread >= 2.5x or VPIN >= 0.80, "
+                        "imminent Tier-1 blackout (<= 30 min), weekend freeze, or exhausted priced-in extreme (>= 9 with zero triggers)?"
+                    ),
+                    criteria={
+                        "true": "Unmistakable structural deadlock (ADX<14 chop with no triggers, spread>=2.5x, VPIN>=0.80, Tier-1 <=30m blackout, or exhausted>=9 with no triggers).",
+                        "false": "Tradeable or ambiguous setup with valid volatility, acceptable spread, or active directional/pullback triggers.",
+                    },
+                ),
+                "setup_potential": Score(
+                    instructions=f"Immediate tradable setup potential for {symbol} (0=untradeable wait, 3=high-conviction catalyst/setup).",
+                    criteria=[
+                        "0: Clearly untradeable / dead chop / blackout -> SKIP_SPECIALISTS",
+                        "1: Weak/unconfirmed noise",
+                        "2: Tradeable setup warranting specialist debate",
+                        "3: Clean institutional confluence setup",
+                    ],
+                ),
+            },
+            allow_indeterminate=True,
+        )
+        state = {
+            "symbol": symbol,
+            "telemetry_snapshot": {
+                k: raw_bundle_data.get(k)
+                for k in (
+                    "adx",
+                    "spread_ratio",
+                    "vpin",
+                    "minutes_to_tier1_event",
+                    "priced_in_score",
+                    "regime",
+                    "triggers_detected",
+                    "weekend_freeze",
+                    "macro_regime",
+                )
+                if isinstance(raw_bundle_data, dict) and k in raw_bundle_data
+            },
+        }
+        try:
+            async with asyncio.timeout(8.0):
+                res = await dec_client.classify_json(
+                    prompt="",
+                    state=state,
+                    decision_questions=questions,
+                    task_role="stage2_prescreen",
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.debug("[SpecialistPreTriage] Bypassed fail-open to full debate (%s): %s", symbol, exc)
+            return None
+        if not isinstance(res, dict) or not res:
+            return None
+        p_wait = extract_binary_prob(res, "clearly_untradeable_wait")
+        pot = safe_finite_float(res.get("setup_potential"))
+        uncertain = is_score_uncertain(res, "setup_potential", min_spread_confidence=0.45)
+        if p_wait is not None and p_wait >= 0.85 and pot is not None and pot <= 1.0 and not uncertain:
+            logger.info(
+                "[SpecialistPreTriage] %s short-circuited cleanly as WAIT (p_wait=%.2f, potential=%.1f)",
+                symbol,
+                p_wait,
+                pot,
+            )
+            return (
+                "",
+                {"technical": "neutral", "sentiment": "neutral", "macro": "neutral"},
+                {"technical": "low", "sentiment": "low", "macro": "low"},
+                {"technical": 0.5, "sentiment": 0.5, "macro": 0.5},
+            )
+        return None
+
     async def _execute_specialist_debate_pipeline(
         self,
         session: Any,
@@ -47,6 +148,9 @@ class SpecialistPipelineComponent(_SpecialistPipelineHelpersComponent):
         raw_bundle_data: dict,
     ) -> tuple[str, dict, dict, dict]:
         """Mengeksekusi analisis spesialis (teknikal, sentimen, makro) dan menyusun sintesis adjudikasi."""
+        pre_skip = await self._pretriage_untradeable_wait(symbol, raw_bundle_data)
+        if pre_skip is not None:
+            return pre_skip
         specialist_biases: dict[str, str] = {}
         specialist_confidence: dict[str, str] = {}
         specialist_trust: dict[str, float] = {}
