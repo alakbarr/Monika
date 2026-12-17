@@ -12,15 +12,13 @@ All implementations have been refactored into `monika.application.orchestrator.*
 
 from __future__ import annotations
 
-import argparse
-import asyncio
-import datetime
+import asyncio as asyncio
+
 import logging
 import os
-import signal
+import signal as signal
 import sys
-import types
-from typing import Any, Optional
+from typing import Optional
 
 # Arm startup watchdog early before heavy application imports (skipped in test runner and child processes)
 import multiprocessing
@@ -95,11 +93,7 @@ from monika.application.agent.task_registry import (
     TaskDefinition,
     TaskRegistry,
     _run_with_restart,
-    _safe_notify_critical,
-    _safe_notify_warning,
-    get_emergency_exit_code,
-    mark_clean_shutdown,
-    set_emergency_exit_code,
+    mark_clean_shutdown as mark_clean_shutdown,
 )
 from monika.core.config.settings import load_all_config, load_settings
 from monika.core.telemetry.activity_logger import ActivityLogger
@@ -124,7 +118,6 @@ async def close_db() -> None:
 # ---------------------------------------------------------------------------
 # Modular orchestrator components
 # ---------------------------------------------------------------------------
-import monika.application.orchestrator as _orchestrator_pkg
 from monika.application.orchestrator import (
     BANNER,
     PID_FILE,
@@ -136,13 +129,7 @@ from monika.application.orchestrator import (
     TradingAgent,
     _amain,
     acquire_single_instance_lock,
-    agent as _agent_mod,
-    builder as _builder_mod,
-    entrypoints as _entrypoints_mod,
-    lifecycle as _lifecycle_mod,
     main,
-    monitors as _monitors_mod,
-    recovery as _recovery_mod,
     release_single_instance_lock,
     run_startup_checks,
 )

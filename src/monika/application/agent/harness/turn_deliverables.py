@@ -58,6 +58,28 @@ class TurnDeliverablesSnapshot:
         return asdict(self)
 
 
+def _split_batched_git_diff(raw_diff: str, fallback_paths: List[str]) -> Dict[str, str]:
+    """Split a batched `git diff` stdout string into per-file unified diff blocks."""
+    per_file: Dict[str, str] = {}
+    current_path: Optional[str] = None
+    current_lines: List[str] = []
+    for line in raw_diff.splitlines():
+        if line.startswith("diff --git "):
+            if current_path is not None:
+                per_file[current_path] = "\n".join(current_lines)
+            rest = line[len("diff --git ") :]
+            current_path = rest.split(" b/", 1)[-1].strip('"')
+            current_lines = [line]
+        elif current_path is not None:
+            current_lines.append(line)
+    if current_path is not None:
+        per_file[current_path] = "\n".join(current_lines)
+    elif raw_diff:
+        for fp in fallback_paths:
+            per_file[fp] = raw_diff
+    return per_file
+
+
 class TurnDeliverablesTracker:
     """Manages git working tree snapshots and diff calculations across turns."""
 
@@ -88,6 +110,62 @@ class TurnDeliverablesTracker:
                     self._initial_status[file_path] = status_code
         except Exception as e:
             logger.debug(f"[TurnDeliverablesTracker] Failed to capture git status: {e}")
+
+    def _collect_batched_diffs(self, tracked_files: List[str]) -> Dict[str, str]:
+        diffs_by_path: Dict[str, str] = {}
+        for start in range(0, len(tracked_files), 100):
+            chunk = tracked_files[start : start + 100]
+            diff_res = subprocess.run(
+                ["git", "diff", "--", *chunk],
+                cwd=str(self.workspace_root),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+                timeout=10.0,
+            )
+            diffs_by_path.update(_split_batched_git_diff(diff_res.stdout or "", chunk))
+        return diffs_by_path
+
+    def _build_file_diff_hunk(self, file_path: str, code: str, diffs_by_path: Dict[str, str]) -> FileDiffHunk:
+        status = "modified"
+        if "?" in code or "A" in code:
+            status = "created"
+        elif "D" in code:
+            status = "deleted"
+
+        diff_text = ""
+        ins = 0
+        dels = 0
+        if status == "created" and "?" in code:
+            abs_new = self.workspace_root / file_path
+            if abs_new.is_file():
+                try:
+                    new_lines = abs_new.read_text(encoding="utf-8", errors="replace").splitlines()
+                    ins = len(new_lines)
+                    diff_text = "\n".join(f"+{ln}" for ln in new_lines)
+                except OSError as exc:
+                    logger.debug("Deliverable new-file diff preview skipped for %s: %s", abs_new, exc)
+        else:
+            diff_text = diffs_by_path.get(file_path, "")
+            for d_line in diff_text.splitlines():
+                if d_line.startswith("+") and not d_line.startswith("+++"):
+                    ins += 1
+                elif d_line.startswith("-") and not d_line.startswith("---"):
+                    dels += 1
+
+        preview_lines = diff_text.splitlines()[:40]
+        preview = "\n".join(preview_lines)
+        if len(diff_text.splitlines()) > 40:
+            preview += f"\n... [{len(diff_text.splitlines()) - 40} more diff lines omitted]"
+
+        return FileDiffHunk(
+            path=file_path,
+            status=status,
+            insertions=ins,
+            deletions=dels,
+            hunks_preview=preview,
+        )
 
     def compute_turn_diff(self, target_files: Optional[List[str]] = None) -> List[FileDiffHunk]:
         """Calculates unified diffs and file statuses since turn start or for target files."""
@@ -123,60 +201,12 @@ class TurnDeliverablesTracker:
                     except ValueError:
                         candidates.add(tf.replace("\\", "/"))
 
-            for file_path in sorted(candidates):
-                code = current_status.get(file_path, "M")
-                status = "modified"
-                if "?" in code or "A" in code:
-                    status = "created"
-                elif "D" in code:
-                    status = "deleted"
+            sorted_candidates = sorted(candidates)
+            tracked_diff_files = [fp for fp in sorted_candidates if "?" not in current_status.get(fp, "M")]
+            diffs_by_path = self._collect_batched_diffs(tracked_diff_files)
 
-                # Extract diff statistics (count lines directly for untracked created files)
-                diff_text = ""
-                ins = 0
-                dels = 0
-                if status == "created" and "?" in code:
-                    abs_new = self.workspace_root / file_path
-                    if abs_new.is_file():
-                        try:
-                            new_lines = abs_new.read_text(encoding="utf-8", errors="replace").splitlines()
-                            ins = len(new_lines)
-                            diff_text = "\n".join(f"+{ln}" for ln in new_lines)
-                        except OSError as exc:
-                            logger.debug("Deliverable new-file diff preview skipped for %s: %s", abs_new, exc)
-                else:
-                    diff_cmd = ["git", "diff", "--", file_path]
-                    diff_res = subprocess.run(
-                        diff_cmd,
-                        cwd=str(self.workspace_root),
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.PIPE,
-                        text=True,
-                        check=False,
-                        timeout=5.0,
-                    )
-                    diff_text = diff_res.stdout
-                    for d_line in diff_text.splitlines():
-                        if d_line.startswith("+") and not d_line.startswith("+++"):
-                            ins += 1
-                        elif d_line.startswith("-") and not d_line.startswith("---"):
-                            dels += 1
-
-                # Truncate preview to 40 lines
-                preview_lines = diff_text.splitlines()[:40]
-                preview = "\n".join(preview_lines)
-                if len(diff_text.splitlines()) > 40:
-                    preview += f"\n... [{len(diff_text.splitlines()) - 40} more diff lines omitted]"
-
-                hunks.append(
-                    FileDiffHunk(
-                        path=file_path,
-                        status=status,
-                        insertions=ins,
-                        deletions=dels,
-                        hunks_preview=preview,
-                    )
-                )
+            for file_path in sorted_candidates:
+                hunks.append(self._build_file_diff_hunk(file_path, current_status.get(file_path, "M"), diffs_by_path))
         except Exception as e:
             logger.debug(f"[TurnDeliverablesTracker] Error computing turn diff: {e}")
 

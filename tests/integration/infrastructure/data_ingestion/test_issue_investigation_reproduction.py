@@ -1,17 +1,8 @@
-import asyncio
-import json
-import os
 import sqlite3
-import pytest
 from datetime import datetime, timezone, timedelta
-from unittest.mock import MagicMock, patch, AsyncMock
 
 from monika.core.primitives.clock import ensure_utc
-from monika.infrastructure.database.models import Base, SystemConfig, NewsItem
 from monika.application.scheduler.unified_cron_engine import UnifiedCronEngine
-from monika.infrastructure.data_ingestion.scrapers.sentiment.fxssi_sentiment import FXSSISentimentFetcher
-from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
-from sqlalchemy import select
 
 
 def test_ensure_utc_helper():
@@ -99,6 +90,11 @@ def test_unified_cron_engine_migrates_legacy_schema_without_pending_slot(tmp_pat
 
     assert len(executed_jobs) == 1
     assert executed_jobs[0] == "job_legacy_1"
+
+    from types import SimpleNamespace
+    from monika.infrastructure.database.repositories.cron_repository import _ensure_legacy_cron_columns
+
+    _ensure_legacy_cron_columns(SimpleNamespace(dialect=SimpleNamespace(name="postgresql")))
 
 
 def test_fxssi_sentiment_fetch_clean_read_phase_order():

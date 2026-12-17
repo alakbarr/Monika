@@ -75,7 +75,11 @@ def _orm_to_mission(row: Mission) -> MissionRecord:
 
 
 def _event_to_wave(row: MissionEvent) -> MissionWaveRecord:
-    payload = json.loads(str(row.payload_json or "{}"))
+    try:
+        parsed = json.loads(str(row.payload_json or "{}"))
+    except json.JSONDecodeError, TypeError, ValueError:
+        parsed = {}
+    payload = parsed if isinstance(parsed, dict) else {}
     raw_eval = payload.get("evaluation_json", {})
     eval_dict = dict(raw_eval) if isinstance(raw_eval, dict) else {}
     snap_raw = payload.get("snapshot_id")

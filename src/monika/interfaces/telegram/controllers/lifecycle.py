@@ -187,7 +187,7 @@ async def run_polling_lifecycle(bot: Any, bot_logger: logging.Logger) -> None:
 
                     def _error_cb(exc: Any) -> None:
                         if bot._app:
-                            bot._app.create_task(bot._app.process_error(error=exc, update=None))
+                            track_task(bot, bot._app.create_task(bot._app.process_error(error=exc, update=None)))
 
                     await updater.start_polling(
                         allowed_updates=["message", "callback_query"],

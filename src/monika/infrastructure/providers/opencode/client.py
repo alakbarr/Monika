@@ -9,13 +9,14 @@ import os
 from typing import Any, Optional
 from urllib.parse import urlparse
 
+from monika.core.security.credential_vault import vault as vault
+
 from monika.core.primitives.decision_primitives import (
     list_to_decision_questions,
     parse_decision_response_to_dict,
     schema_to_decision_questions,
 )
 from monika.core.primitives.liveness_context import advance_active_turn_generation
-from monika.core.security.credential_vault import vault
 from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError
 from monika.infrastructure.llm.rate_limiting.streaming import StreamConfig
 from monika.infrastructure.providers.base_provider import (

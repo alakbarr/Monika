@@ -75,42 +75,54 @@ class OpenCodeMCPBridge:
 
             def _send_json(self, status_code: int, payload: dict[str, Any]) -> None:
                 raw = json.dumps(payload).encode("utf-8")
+                self.close_connection = True
                 self.send_response(status_code)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Connection", "close")
                 self.end_headers()
                 self.wfile.write(raw)
+                self.wfile.flush()
+
+            def _reject_early(self, status_code: int, payload: dict[str, Any]) -> None:
+                raw_cl = self.headers.get("Content-Length", "0")
+                if raw_cl.isdigit() and 0 < int(raw_cl) <= 65536:
+                    self.rfile.read(int(raw_cl))
+                self._send_json(status_code, payload)
 
             def _send_empty(self, status_code: int) -> None:
+                self.close_connection = True
                 self.send_response(status_code)
                 self.send_header("Content-Length", "0")
+                self.send_header("Connection", "close")
                 self.end_headers()
+                self.wfile.flush()
 
             def do_POST(self) -> None:
                 clean_path = self.path.split("?", 1)[0]
                 if not clean_path.startswith("/mcp/"):
-                    self._send_json(404, {"error": "unknown_path"})
+                    self._reject_early(404, {"error": "unknown_path"})
                     return
                 turn_id = clean_path[len("/mcp/") :]
                 reg = bridge._get_turn(turn_id)
                 if reg is None:
-                    self._send_json(404, {"error": "unknown_turn"})
+                    self._reject_early(404, {"error": "unknown_turn"})
                     return
 
                 auth_hdr = self.headers.get("Authorization", "")
                 if not auth_hdr.startswith("Bearer ") or not hmac.compare_digest(
                     auth_hdr[len("Bearer ") :], reg.auth_token
                 ):
-                    self._send_json(401, {"error": "unauthorized"})
+                    self._reject_early(401, {"error": "unauthorized"})
                     return
 
                 try:
                     content_length = int(self.headers.get("Content-Length", "0"))
                 except ValueError:
-                    self._send_json(400, {"error": "invalid_content_length"})
+                    self._reject_early(400, {"error": "invalid_content_length"})
                     return
                 if content_length < 0 or content_length > _MAX_MCP_BODY_BYTES:
-                    self._send_json(413, {"error": "payload_too_large"})
+                    self._reject_early(413, {"error": "payload_too_large"})
                     return
 
                 body_bytes = self.rfile.read(content_length) if content_length > 0 else b""

@@ -13,7 +13,7 @@ from pathlib import Path
 import threading
 from typing import Callable, Iterator, Optional, Sequence, Union
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, func, inspect, or_, select, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -28,6 +28,25 @@ from monika.infrastructure.database.sync_engine import (
 logger = logging.getLogger("TradingAgent.Infrastructure.CronRepository")
 
 _CRON_TABLES = ("cron_jobs", "outbox_deliveries")
+_LEGACY_CRON_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("name", "VARCHAR(128) DEFAULT ''"),
+    ("target_destination", "VARCHAR(128)"),
+    ("last_output", "TEXT"),
+    ("pending_slot", "INTEGER DEFAULT 0"),
+    ("timeout_seconds", "FLOAT DEFAULT 300.0"),
+)
+
+
+def _ensure_legacy_cron_columns(eng: Engine) -> None:
+    if eng.dialect.name != "sqlite":
+        return
+    existing = {str(col["name"]) for col in inspect(eng).get_columns("cron_jobs")}
+    missing = [(name, ddl) for name, ddl in _LEGACY_CRON_COLUMNS if name not in existing]
+    if not missing:
+        return
+    with eng.begin() as conn:
+        for col_name, ddl in missing:
+            conn.exec_driver_sql(f"ALTER TABLE cron_jobs ADD COLUMN {col_name} {ddl}")
 
 
 def _orm_to_dto(row: CronJob) -> CronJobDTO:
@@ -70,6 +89,7 @@ class SqlAlchemyCronRepository(CronStorePort):
                 return eng, self._factories[key]
             eng = get_sync_engine(db_path, isolated=is_mem or db_path is not None)
             ensure_tables_sync(eng, _CRON_TABLES)
+            _ensure_legacy_cron_columns(eng)
             factory = create_sync_session_factory(eng)
             if db_path is not None:
                 self._isolated_engines[key] = eng
