@@ -45,6 +45,7 @@ from monika.application.evals.mast_telemetry import (
     MastFailureMode,
     MastTelemetryCollector,
     classify_harness_signal,
+    classify_harness_signals_batch_async,
 )
 from monika.application.plugins.engine.hooks import HookDispatcher, PluginHook
 from monika.application.plugins.project_hooks_loader import ProjectHookCommandRule, load_project_hooks
@@ -601,6 +602,11 @@ async def run_sandboxed_agent_evals() -> SandboxedEvalReport:
                 AuditResult(fn.__name__, "Sandboxed scenario raised exception", False, f"{type(exc).__name__}: {exc}")
             )
     mast_res = evaluate_mast_regression_gate()
+    sem_modes = await classify_harness_signals_batch_async(
+        ["agent looped executing duplicate invalid calls", "ungrounded fabricated win rate"]
+    )
+    if mast_res.passed and len(sem_modes) != 2:
+        mast_res = AuditResult("mast_14_regression_gate", mast_res.detail, False, "MAST batch mismatch")
     probe_res = run_empirical_probes_1_to_28()
     elapsed = round((time.monotonic() - started) * 1000.0, 2)
     return SandboxedEvalReport(

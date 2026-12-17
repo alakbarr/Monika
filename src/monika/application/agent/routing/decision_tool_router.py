@@ -15,12 +15,17 @@ Stage 2 is fast-skipped cleanly (`<= 904` tok/turn routing overhead).
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 import uuid
 
 from monika.application.agent.routing.capability_packs import CapabilityPackRegistry
+from monika.core.primitives._decision_parsing import (
+    remap_sanitized_decision_answers,
+    sanitize_decision_question_map,
+)
 from monika.core.primitives.decision_primitives import Choice, Noul
 
 if TYPE_CHECKING:
@@ -132,7 +137,7 @@ def build_stage2_tool_rerank_questions(
     query: str,
     candidates: Sequence[Dict[str, Any]],
 ) -> dict[str, Noul]:
-    """Build compact per-tool Noul scoring cards for Stage-2 Decision Model re-ranking."""
+    """Build compact per-tool Noul scoring cards with SQL-suppression criteria for Stage-2 re-ranking."""
     clean_q = str(query or "").strip()[:400]
     questions: dict[str, Noul] = {}
     for idx, schema in enumerate(candidates):
@@ -144,7 +149,17 @@ def build_stage2_tool_rerank_questions(
         raw_desc = str(schema.get("description") or schema.get("function", {}).get("description") or "").strip()
         short_desc = raw_desc.replace("\n", " ")[:120]
         questions[f"tool_{idx}__{name}"] = Noul(
-            instructions=f"Tool '{name}' ({short_desc}) directly needed for query: {clean_q}"
+            instructions=f"Should '{name}' ({short_desc}) be kept for `user_message`: {clean_q}",
+            criteria={
+                "true": (
+                    f"'{name}' is a dedicated domain tool directly answering `user_message`, OR raw SQL ONLY "
+                    "when user explicitly asks for raw SQL/DB schema or no dedicated domain tool exists in `available_tools`."
+                ),
+                "false": (
+                    f"'{name}' is unrelated to `user_message`, OR '{name}' is generic `execute_readonly_sql` when "
+                    "a dedicated domain tool in `available_tools` already answers `user_message`."
+                ),
+            },
         )
     return questions
 
@@ -275,21 +290,40 @@ async def invoke_stage2_rerank(
 
     questions = build_stage2_tool_rerank_questions(query, cand_list)
     if questions:
+        wire_questions, wire_to_orig = sanitize_decision_question_map(questions)
+        avail_summary = [
+            {
+                "name": str(c.get("name") or c.get("function", {}).get("name") or "").strip(),
+                "desc": str(c.get("description") or c.get("function", {}).get("description") or "")
+                .replace("\n", " ")
+                .strip()[:100],
+            }
+            for c in cand_list
+            if isinstance(c, dict)
+        ]
         req_nonce = uuid.uuid4().hex[:12]
         for client in decision_clients:
             classify_fn = getattr(client, "classify_json", None)
             if not callable(classify_fn):
                 continue
             try:
-                raw = classify_fn(
-                    prompt="",
-                    state={"user_message": str(query or "")[:1200], "request_nonce": req_nonce},
-                    decision_questions=questions,
-                    timeout=3.0,
-                )
-                res = await raw if inspect.isawaitable(raw) else raw
+                async with asyncio.timeout(3.5):
+                    raw = classify_fn(
+                        prompt="",
+                        state={
+                            "user_message": str(query or "")[:1200],
+                            "available_tools": avail_summary,
+                            "request_nonce": req_nonce,
+                        },
+                        decision_questions=wire_questions,
+                        timeout=3.0,
+                    )
+                    res = await raw if inspect.isawaitable(raw) else raw
                 if isinstance(res, dict) and res:
-                    return _apply_stage2_scores(cand_list, res, target_cap=target_cap)
+                    remapped = remap_sanitized_decision_answers(res, wire_to_orig)
+                    return _apply_stage2_scores(cand_list, remapped, target_cap=target_cap)
+            except asyncio.CancelledError:
+                raise
             except Exception as exc:
                 logging.getLogger(__name__).debug("Stage-2 decision classifier failed, trying next candidate: %s", exc)
                 continue
@@ -383,16 +417,23 @@ async def invoke_chat_decision_intent_classifier(
         classify_fn = getattr(decision_client, "classify_json", None)
         if not callable(classify_fn):
             continue
-        raw_res = classify_fn(
-            prompt="",
-            state={"user_message": clean_key[:3200], "context_envelope": envelope, "request_nonce": req_nonce},
-            decision_questions=questions,
-            timeout=4.0,
-        )
-        decision_res = await raw_res if inspect.isawaitable(raw_res) else raw_res
-        if isinstance(decision_res, dict) and decision_res:
-            host._last_intent_decision = (clean_key, decision_res)
-            return decision_res
+        try:
+            async with asyncio.timeout(4.5):
+                raw_res = classify_fn(
+                    prompt="",
+                    state={"user_message": clean_key[:3200], "context_envelope": envelope, "request_nonce": req_nonce},
+                    decision_questions=questions,
+                    timeout=4.0,
+                )
+                decision_res = await raw_res if inspect.isawaitable(raw_res) else raw_res
+            if isinstance(decision_res, dict) and decision_res:
+                host._last_intent_decision = (clean_key, decision_res)
+                return decision_res
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logging.getLogger(__name__).debug("Stage-1 decision intent classifier failed, trying fallback: %s", exc)
+            continue
     return None
 
 

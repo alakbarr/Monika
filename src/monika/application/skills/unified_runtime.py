@@ -12,6 +12,7 @@ and on-demand instruction disclosure with dynamic variable substitution (Tier 2)
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
@@ -443,6 +444,98 @@ class UnifiedSkillsRuntime(metaclass=ContainerSingletonMeta):
         if domain_profile is not None:
             return self.get_skill_catalog(domain_profile=domain_profile, category=category)
         return self.hub.list_skills(category=category)
+
+    async def amatch_skills_for_prompt(
+        self,
+        prompt: str,
+        *,
+        domain_profile: Optional[str] = None,
+        decision_client: Any = None,
+        settings: Optional[Dict[str, Any]] = None,
+        top_k: int = 3,
+        min_prob: float = 0.08,
+        timeout_seconds: float = 6.0,
+    ) -> List[str]:
+        """Single-Choice 64+ option full-catalog semantic skill matcher over Noul probabilities (#10)."""
+        clean_prompt = str(prompt or "").strip()
+        if not clean_prompt:
+            return []
+
+        det_matches = list(self.match_skills_for_prompt(clean_prompt, domain_profile=domain_profile))
+        catalog = self.get_skill_catalog(domain_profile=domain_profile)
+        if not catalog:
+            return det_matches[:top_k]
+
+        from monika.core.primitives.decision_primitives import Choice, normalize_decisions_questions
+        from monika.domain.ports.runtime_ports import resolve_native_decision_client
+
+        dec_client = resolve_native_decision_client(
+            settings=settings,
+            primary_client=decision_client,
+            gateway_role="decision_chat_intent",
+            task_role="decision_chat_intent",
+        )
+        if dec_client is None:
+            return det_matches[:top_k]
+
+        criteria: Dict[str, str] = {}
+        for item in catalog:
+            name = str(item.get("name") or "").strip()
+            if not name:
+                continue
+            desc = str(item.get("description") or "").replace("\n", " ").strip()
+            criteria[name] = desc[:120] or f"Procedural skill '{name}'"
+        if not criteria:
+            return det_matches[:top_k]
+
+        questions = normalize_decisions_questions(
+            {
+                "best_skill": Choice(
+                    instructions="Select the single best specialization skill matching the user's primary operational intent:",
+                    criteria=criteria,
+                )
+            },
+            allow_indeterminate=False,
+        )
+        try:
+            async with asyncio.timeout(timeout_seconds):
+                res = await dec_client.classify_json(
+                    prompt="",
+                    state={"user_prompt": clean_prompt[:1800], "domain_profile": domain_profile or "general"},
+                    decision_questions=questions,
+                    task_role="decision_chat_intent",
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return det_matches[:top_k]
+
+        if not isinstance(res, dict) or not res:
+            return det_matches[:top_k]
+
+        probs_raw = res.get("_probabilities")
+        prob_map = probs_raw.get("best_skill") if isinstance(probs_raw, dict) else None
+        ranked: List[str] = []
+        if isinstance(prob_map, dict):
+            scored_items: List[tuple[float, str]] = []
+            for name, raw_p in prob_map.items():
+                if name in criteria and isinstance(raw_p, (int, float)):
+                    scored_items.append((float(raw_p), name))
+            scored_items.sort(key=lambda pair: pair[0], reverse=True)
+            for idx, (prob_val, name) in enumerate(scored_items):
+                if prob_val >= min_prob or (idx == 0 and prob_val >= 0.25):
+                    ranked.append(name)
+                if len(ranked) >= top_k:
+                    break
+
+        top_choice = str(res.get("best_skill") or "").strip()
+        if top_choice in criteria and top_choice not in ranked:
+            ranked.insert(0, top_choice)
+
+        for d_name in det_matches:
+            if d_name not in ranked:
+                ranked.append(d_name)
+        return ranked[:top_k]
 
     @classmethod
     def get_instance(cls) -> "UnifiedSkillsRuntime":

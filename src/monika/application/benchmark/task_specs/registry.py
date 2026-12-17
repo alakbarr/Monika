@@ -57,13 +57,23 @@ from .news_cases import (
     _case_news_digest_verifier,
 )
 from .reflex_cases import (
+    _case_decision_calendar_canonical,
+    _case_decision_cb_policy_pdf,
+    _case_decision_cognitive_track1,
+    _case_decision_exit_prescreen,
+    _case_decision_injection_batch,
+    _case_decision_mast_and_error_cls,
+    _case_decision_mission_wave,
+    _case_decision_news_realtime,
+    _case_decision_position_guard,
+    _case_decision_skill_matcher,
+    _case_decision_trigger_validator,
+    _case_decision_turnstop_audit,
+    _case_decision_voice_safety,
+    _case_decision_zoma_visual_audit,
     _case_harness_context_efficiency,
     _case_harness_hallucination_detect,
     _case_harness_self_correction,
-    _case_decision_exit_prescreen,
-    _case_decision_news_realtime,
-    _case_decision_position_guard,
-    _case_decision_trigger_validator,
     _case_trade_reflection,
 )
 from .risk_cases import (
@@ -147,7 +157,33 @@ TASKS: dict[str, TaskSpec] = {
     "decision_exit_prescreen": TaskSpec(
         "decision_exit_prescreen", "risk", "decision_model", _case_decision_exit_prescreen
     ),
-    "decision_chat_intent": TaskSpec("decision_chat_intent", "chat", "json", _case_decision_chat_intent),
+    "decision_chat_intent": TaskSpec("decision_chat_intent", "chat", "decision_model", _case_decision_chat_intent),
+    "decision_cognitive_track1": TaskSpec(
+        "decision_cognitive_track1", "trade_decision", "decision_model", _case_decision_cognitive_track1
+    ),
+    "decision_zoma_visual_audit": TaskSpec(
+        "decision_zoma_visual_audit", "risk", "decision_model", _case_decision_zoma_visual_audit
+    ),
+    "decision_cb_policy_pdf": TaskSpec(
+        "decision_cb_policy_pdf", "macro", "decision_model", _case_decision_cb_policy_pdf
+    ),
+    "decision_injection_batch": TaskSpec(
+        "decision_injection_batch", "news", "decision_model", _case_decision_injection_batch
+    ),
+    "decision_calendar_canonical": TaskSpec(
+        "decision_calendar_canonical", "macro", "decision_model", _case_decision_calendar_canonical
+    ),
+    "decision_turnstop_audit": TaskSpec(
+        "decision_turnstop_audit", "trade_decision", "decision_model", _case_decision_turnstop_audit
+    ),
+    "decision_mission_wave": TaskSpec("decision_mission_wave", "coding", "decision_model", _case_decision_mission_wave),
+    "decision_voice_safety": TaskSpec("decision_voice_safety", "chat", "decision_model", _case_decision_voice_safety),
+    "decision_skill_matcher": TaskSpec(
+        "decision_skill_matcher", "chat", "decision_model", _case_decision_skill_matcher
+    ),
+    "decision_mast_and_error_cls": TaskSpec(
+        "decision_mast_and_error_cls", "coding", "decision_model", _case_decision_mast_and_error_cls
+    ),
     # 8. Interactive Assistants & Omnichannel (Unified 4-tier)
     "chat_fast": TaskSpec("chat_fast", "chat", "chat", _case_chat_fast),
     "chat_medium": TaskSpec("chat_medium", "chat", "chat", _case_chat_medium),

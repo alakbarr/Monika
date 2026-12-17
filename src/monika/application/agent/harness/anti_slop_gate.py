@@ -102,6 +102,7 @@ class AntiSlopVerdict:
     passed: bool
     violations: List[str] = field(default_factory=list)
     remediation_prompt: str = ""
+    semantic_slop_note: Optional[str] = None
 
     def __bool__(self) -> bool:
         return self.passed

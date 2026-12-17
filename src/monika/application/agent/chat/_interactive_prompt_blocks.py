@@ -15,7 +15,7 @@ import inspect
 import logging
 import os
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 _logger = logging.getLogger(__name__)
 
@@ -367,6 +367,69 @@ async def ensure_cached_intent_signals(
         return None
 
 
+async def resolve_matched_skill_hints_block(
+    user_prompt: str,
+    *,
+    domain_profile: str = "trading",
+    decision_client: Any = None,
+    settings: Optional[Mapping[str, Any]] = None,
+    max_skills: int = 3,
+) -> str:
+    """Resolve top semantic skills via Single-Choice 64-option matcher and format compact hint block."""
+    clean_p = str(user_prompt or "").strip()
+    if not clean_p:
+        return ""
+    try:
+        from monika.application.skills.unified_runtime import get_skills_runtime
+
+        rt = get_skills_runtime()
+        if callable(getattr(rt, "amatch_skills_for_prompt", None)):
+            matched = await rt.amatch_skills_for_prompt(
+                clean_p,
+                domain_profile=domain_profile,
+                decision_client=decision_client,
+                settings=dict(settings) if isinstance(settings, Mapping) else None,
+                top_k=max_skills,
+            )
+        else:
+            matched = list(rt.match_skills_for_prompt(clean_p))[:max_skills]
+    except Exception as exc:
+        _logger.debug("Semantic skill pre-matching skipped: %s", exc)
+        return ""
+    cleaned = [str(s).strip() for s in (matched or []) if str(s).strip()][:max_skills]
+    if not cleaned:
+        return ""
+    return (
+        "<matched_domain_skills>\n"
+        f"Relevant specialization skills for this request (call `skill_view(name)` if needed): {', '.join(cleaned)}\n"
+        "</matched_domain_skills>"
+    )
+
+
+def resolve_dm_complexity_override(
+    decision_res: Optional[Mapping[str, Any]],
+    *,
+    has_multistep: bool = False,
+) -> Optional[str]:
+    """Resolve complexity tier cleanly from Stage-1 Decision Model intent output."""
+    if not isinstance(decision_res, Mapping) or not decision_res:
+        return None
+    mode = decision_res.get("execution_mode")
+    mode_val = mode.get("choice") if isinstance(mode, Mapping) else mode
+    if str(mode_val or "").strip().lower() == "deep_research":
+        return "deep_research"
+    tier = decision_res.get("model_tier")
+    choice_val = tier.get("choice") if isinstance(tier, Mapping) else tier
+    tier_str = str(choice_val or "").strip().lower()
+    if tier_str in ("none", "light"):
+        return "medium" if has_multistep else "simple"
+    if tier_str == "medium":
+        return "medium"
+    if tier_str == "heavy":
+        return "complex"
+    return None
+
+
 def apply_free_tier_session_tag(
     *,
     session_id: str,
@@ -405,5 +468,24 @@ __all__ = [
     "ensure_cached_intent_signals",
     "invoke_and_cache_intent_signals",
     "is_interactive_chat_role",
+    "resolve_dm_complexity_override",
+    "resolve_matched_skill_hints_block",
     "sanitize_volatile_excerpt",
+    "build_lean_chat_directive",
 ]
+
+
+def build_lean_chat_directive() -> str:
+    return (
+        "You are Monika, an autonomous MT5 Trading Agent assistant.\n"
+        "Your role in this turn is to provide direct, grounded, and accurate answers to operator queries.\n"
+        "Use the provided tools to retrieve real-time facts whenever needed. Match depth to complexity: "
+        "be concise for simple status checks, and thorough with quantitative evidence, counter-thesis, "
+        "and invalidation levels for analytical questions.\n"
+        "ANTI-HALLUCINATION & EPISTEMIC VERIFICATION: Never invent facts, prices, PnL, economic events, "
+        "or market catalysts. If asked about market events, price movements, trade rationale, or account data, "
+        "you MUST call the appropriate tools before answering, or explicitly state if deeper verification is required.\n"
+        "INTENT DISAMBIGUATION: Never fabricate missing values or assume unverified claims. "
+        "Answer in the user's language (Indonesian or English).\n"
+        f"{AUTONOMOUS_MISSION_DIRECTIVE}"
+    )

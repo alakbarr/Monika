@@ -597,9 +597,18 @@ class TurnStopAuditor:
         called_tools: Set[str],
         tool_calls_made: int,
         timeout_seconds: float = 8.0,
+        stage_name: str = "turn",
+        stage_symbol: Optional[str] = None,
     ) -> Optional[str]:
         return await evaluate_multilingual_faithfulness_async(
-            harness, final_text, current_messages, called_tools, tool_calls_made, timeout_seconds=timeout_seconds
+            harness,
+            final_text,
+            current_messages,
+            called_tools,
+            tool_calls_made,
+            timeout_seconds=timeout_seconds,
+            stage_name=stage_name,
+            stage_symbol=stage_symbol,
         )
 
     @staticmethod
@@ -746,6 +755,8 @@ class TurnStopAuditor:
                 current_messages=current_messages,
                 called_tools=called_tools,
                 tool_calls_made=tool_calls_made,
+                stage_name=stage_name,
+                stage_symbol=stage_symbol,
             )
             if faith_msg:
                 harness._faithfulness_verify_retried = True

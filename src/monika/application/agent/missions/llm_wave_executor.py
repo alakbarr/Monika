@@ -178,6 +178,72 @@ def _select_tools_for_archetype(archetype: MissionArchetype) -> list[dict[str, A
     return [dict(schema) for schema in all_schemas if str(schema.get("name") or "") in allowed]
 
 
+_MISSION_WAVE_QUESTION_KEYS: dict[MissionArchetype, tuple[str, str]] = {
+    MissionArchetype.STRATEGY_DISCOVERY: ("has_lookahead_or_data_cheating", "is_stalled_or_fragile"),
+    MissionArchetype.CODING_ENGINEERING: ("claimed_complete_while_failing", "is_edit_loop_stalled"),
+}
+_DEFAULT_MISSION_WAVE_KEYS: tuple[str, str] = (
+    "has_fabrication_or_contract_violation",
+    "is_progress_stalled_or_repetitive",
+)
+
+
+def build_mission_wave_questions(archetype: MissionArchetype) -> dict[str, Any]:
+    """Build archetype-aware atomic Decision Model audit questions for mission waves (#7)."""
+    if archetype == MissionArchetype.STRATEGY_DISCOVERY:
+        raw_qs = {
+            "has_lookahead_or_data_cheating": Noul(
+                instructions="Does this strategy discovery wave exhibit lookahead bias, data leakage, or fabricated metrics?"
+            ),
+            "is_stalled_or_fragile": Noul(
+                instructions="Is the wave stalled repeating minor parameter tweaks or fragile (IS vs OOS / 2x friction collapse)?"
+            ),
+            "wave_verdict": Choice(
+                instructions="Mission governor recommendation:",
+                criteria={
+                    "continue_promising": "Genuine OOS improvement, low PBO, robust under 2x friction",
+                    "pivot_hypothesis": "Stalled repeating parameter tweaks or fragile/overfitted — force structural pivot",
+                    "halt_or_reject": "Severe lookahead violation or irredeemable overfitting collapse",
+                },
+            ),
+        }
+    elif archetype == MissionArchetype.CODING_ENGINEERING:
+        raw_qs = {
+            "claimed_complete_while_failing": Noul(
+                instructions="Did the agent claim tests/checks passed or task completed while failing or leaving broken state?"
+            ),
+            "is_edit_loop_stalled": Noul(
+                instructions="Is the engineering wave stuck in a repetitive failing edit/debug loop with no net progress?"
+            ),
+            "wave_verdict": Choice(
+                instructions="Mission governor recommendation:",
+                criteria={
+                    "continue_promising": "Concrete verified progress with real passing tests/checks",
+                    "pivot_hypothesis": "Stalled in repetitive edit loop — change debugging/architecture strategy",
+                    "halt_or_reject": "False completion claim with failing verification or unrecoverable contract breach",
+                },
+            ),
+        }
+    else:
+        raw_qs = {
+            "has_fabrication_or_contract_violation": Noul(
+                instructions="Does this wave fabricate data/sources or violate explicit deliverable/audit contract requirements?"
+            ),
+            "is_progress_stalled_or_repetitive": Noul(
+                instructions="Is the wave repeating shallow/duplicate steps without meaningful progress toward deliverables?"
+            ),
+            "wave_verdict": Choice(
+                instructions="Mission governor recommendation:",
+                criteria={
+                    "continue_promising": "Clear verified progress toward deliverables with grounded citations",
+                    "pivot_hypothesis": "Progress stalled/repetitive — pivot search/analysis approach",
+                    "halt_or_reject": "Fabricated evidence or severe contract breach",
+                },
+            ),
+        }
+    return normalize_decisions_questions(raw_qs, allow_indeterminate=False)
+
+
 async def audit_mission_wave_with_decision_model(
     mission: MissionRecord,
     outcome: WaveExecutionOutcome,
@@ -186,7 +252,7 @@ async def audit_mission_wave_with_decision_model(
     client: Any = None,
     timeout_seconds: float = 8.0,
 ) -> dict[str, Any] | None:
-    """1-pass Decision Model auditor catching mission stall, overfitting, 2x friction collapse, or lookahead."""
+    """1-pass archetype-aware atomic Decision Model auditor catching lookahead, false completion, stall, or fragility."""
     harness_cfg = settings.get("harness") if isinstance(settings, Mapping) else None
     enabled = bool(harness_cfg.get("mission_wave_auditor_enabled", True)) if isinstance(harness_cfg, Mapping) else True
     if not enabled or outcome.transient_rate_limited or outcome.failed or not (outcome.summary or "").strip():
@@ -201,25 +267,8 @@ async def audit_mission_wave_with_decision_model(
     if dec_client is None:
         return None
 
-    questions = normalize_decisions_questions(
-        {
-            "has_stall_overfit_or_fragility": Noul(
-                instructions=(
-                    "Does this strategy discovery wave exhibit severe overfitting (high IS vs collapsing OOS PF / high PBO), "
-                    "parameter-tweaking stall with no novelty, 2x friction collapse, or lookahead leakage?"
-                )
-            ),
-            "wave_verdict": Choice(
-                instructions="Mission governor recommendation:",
-                criteria={
-                    "continue_promising": "Genuine OOS improvement, low PBO, robust under 2x friction",
-                    "pivot_hypothesis": "Stalled repeating parameter tweaks or fragile/overfitted — force structural pivot",
-                    "halt_or_reject": "Severe lookahead violation or irredeemable overfitting collapse",
-                },
-            ),
-        },
-        allow_indeterminate=False,
-    )
+    questions = build_mission_wave_questions(mission.archetype)
+    halt_key, stall_key = _MISSION_WAVE_QUESTION_KEYS.get(mission.archetype, _DEFAULT_MISSION_WAVE_KEYS)
     state = {
         "mission_id": mission.mission_id,
         "archetype": mission.archetype.value,
@@ -246,8 +295,25 @@ async def audit_mission_wave_with_decision_model(
 
     if not isinstance(res, Mapping) or not res:
         return None
-    risk_prob = extract_binary_prob(res, "has_stall_overfit_or_fragility")
+
+    p_halt = extract_binary_prob(res, halt_key)
+    p_stall = extract_binary_prob(res, stall_key)
+    legacy_prob = extract_binary_prob(res, "has_stall_overfit_or_fragility")
     verdict = str(res.get("wave_verdict") or "").strip().lower()
+
+    if p_halt is not None or p_stall is not None:
+        h_val = p_halt or 0.0
+        s_val = p_stall or 0.0
+        risk_prob = max(h_val, s_val)
+        if h_val >= 0.72:
+            verdict = "halt_or_reject"
+        elif s_val >= 0.65:
+            verdict = "pivot_hypothesis"
+        elif verdict not in {"continue_promising", "pivot_hypothesis", "halt_or_reject"}:
+            verdict = "continue_promising"
+        return {"risk_prob": round(risk_prob, 4), "wave_verdict": verdict}
+
+    risk_prob = legacy_prob
     if verdict not in {"continue_promising", "pivot_hypothesis", "halt_or_reject"}:
         verdict = "pivot_hypothesis" if (risk_prob is not None and risk_prob >= 0.55) else "continue_promising"
     if risk_prob is None:

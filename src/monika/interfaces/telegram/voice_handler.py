@@ -81,7 +81,13 @@ class VoiceHandler:
             transcript = transcript.strip()
             from monika.interfaces.telegram.voice_safety_gate import VoiceSafetyGate
 
-            proposal = VoiceSafetyGate.extract_trade_intent(transcript, strict=True)
+            proposal = await VoiceSafetyGate.aextract_trade_intent(
+                transcript,
+                strict=True,
+                audio_bytes=bytes(audio_bytes),
+                mime_type=mime_type,
+                settings=getattr(self, "settings", None),
+            )
             if proposal.is_trade_command:
                 if proposal.error:
                     if status_msg:

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections import Counter, deque
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -164,6 +166,75 @@ def classify_harness_signal(signal_text: str) -> MastFailureMode:
     return MastFailureMode.FM_1_1
 
 
+def _has_explicit_signal_keyword(signal_text: str) -> bool:
+    low = str(signal_text or "").strip().lower()
+    return any(any(tok in low for tok in tokens) for tokens, _ in _SIGNAL_KEYWORDS)
+
+
+async def classify_harness_signals_batch_async(
+    signals: Sequence[str],
+    *,
+    client: Any = None,
+    settings: Mapping[str, Any] | None = None,
+    timeout_seconds: float = 10.0,
+) -> list[MastFailureMode]:
+    """Classify runtime harness failure signals onto 14 MAST modes, batching ambiguous strings via Decision Model (#13)."""
+    items = [str(s or "") for s in signals]
+    if not items:
+        return []
+    results: list[MastFailureMode] = [classify_harness_signal(s) for s in items]
+    ambiguous_indices = [idx for idx, s in enumerate(items) if not _has_explicit_signal_keyword(s)]
+    if not ambiguous_indices:
+        return results
+
+    from monika.core.primitives.decision_primitives import Choice, normalize_decisions_questions
+    from monika.domain.ports.runtime_ports import resolve_native_decision_client
+
+    dec_client = resolve_native_decision_client(
+        settings=settings,
+        primary_client=client,
+        gateway_role="decision_trigger_validator",
+        task_role="decision_trigger_validator",
+    )
+    if dec_client is None:
+        return results
+
+    mode_by_code = {m.value: m for m in MastFailureMode}
+    criteria = {
+        spec.code.value: f"{spec.title} ({spec.category.value}; defense: {spec.harness_defense})"
+        for spec in (MAST_TAXONOMY_SPECS[m] for m in MastFailureMode)
+    }
+    raw_qs = {
+        f"sig_{pos}": Choice(
+            instructions=f"Classify ambiguous harness failure signal #{pos + 1} onto the best matching MAST taxonomy mode:",
+            criteria=criteria,
+        )
+        for pos in range(len(ambiguous_indices))
+    }
+    questions = normalize_decisions_questions(raw_qs, allow_indeterminate=False)
+    state = {"signals": {f"sig_{pos}": items[idx][:400] for pos, idx in enumerate(ambiguous_indices)}}
+    try:
+        async with asyncio.timeout(timeout_seconds):
+            res = await dec_client.classify_json(
+                prompt="",
+                state=state,
+                decision_questions=questions,
+                task_role="decision_trigger_validator",
+            )
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        return results
+
+    if not isinstance(res, Mapping) or not res:
+        return results
+    for pos, idx in enumerate(ambiguous_indices):
+        raw_code = str(res.get(f"sig_{pos}") or "").strip().upper()
+        if raw_code in mode_by_code:
+            results[idx] = mode_by_code[raw_code]
+    return results
+
+
 @dataclass(frozen=True)
 class MastTelemetryEvent:
     """Single observed or prevented MAST failure-mode incident."""
@@ -239,6 +310,28 @@ class MastTelemetryCollector:
             metadata=metadata,
         )
 
+    async def arecord_signal(
+        self,
+        signal_text: str,
+        *,
+        source: str,
+        detail: str = "",
+        prevented: bool = True,
+        metadata: dict[str, Any] | None = None,
+        client: Any = None,
+        settings: Mapping[str, Any] | None = None,
+    ) -> MastTelemetryEvent:
+        """Async variant falling back to 14-mode Decision taxonomy when keyword heuristic misses."""
+        modes = await classify_harness_signals_batch_async([signal_text], client=client, settings=settings)
+        mode = modes[0] if modes else MastFailureMode.FM_1_1
+        return self.record(
+            mode,
+            source=source,
+            detail=detail or signal_text,
+            prevented=prevented,
+            metadata=metadata,
+        )
+
     def list_events(self, limit: int = 50) -> list[MastTelemetryEvent]:
         if limit <= 0:
             return []
@@ -293,6 +386,7 @@ __all__ = [
     "MastTelemetryCollector",
     "MastTelemetryEvent",
     "classify_harness_signal",
+    "classify_harness_signals_batch_async",
     "clear_mast_telemetry_collector",
     "get_mast_telemetry_collector",
 ]

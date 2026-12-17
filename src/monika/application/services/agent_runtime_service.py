@@ -244,12 +244,23 @@ class AgentRuntimeFacade:
             if inspect.isawaitable(sync_res):
                 await sync_res
 
+        dec_client = getattr(agent, "_client_intent", None)
+        dec_fallbacks = list(getattr(agent, "_client_intent_fallbacks", None) or ())
+        dec_clients = [c for c in (dec_client, *dec_fallbacks) if c is not None]
+        intent_signals: Optional[dict[str, Any]] = None
+        if dec_clients:
+            from monika.application.agent.chat._interactive_prompt_blocks import invoke_and_cache_intent_signals
+
+            try:
+                intent_signals = await invoke_and_cache_intent_signals(agent, user_text, domain_hint=domain_profile)
+            except Exception as exc:
+                logger.debug("AgentRuntimeService Stage-1 intent prefetch skipped: %s", exc)
+
         requested_tools = metadata.get("tools")
         if isinstance(requested_tools, list) and requested_tools:
             routed_tools = [dict(t) for t in requested_tools if isinstance(t, dict)]
         else:
             router = getattr(agent, "_tool_router", None) or ChatToolRouter(list(OPERATOR_INTERACTIVE_TOOLS))
-            dec_client = getattr(agent, "_client_intent", None)
             async_route = getattr(router, "route_tools_for_query_async", None)
             if callable(async_route):
                 maybe_routed = async_route(
@@ -258,7 +269,8 @@ class AgentRuntimeFacade:
                     model_name=model_str,
                     provider_name=prov_str,
                     is_admin=is_admin,
-                    decision_clients=[dec_client] if dec_client is not None else None,
+                    intent_signals=intent_signals,
+                    decision_clients=dec_clients or None,
                 )
                 raw_routed = await maybe_routed if inspect.isawaitable(maybe_routed) else maybe_routed
                 routed_tools = list(raw_routed) if isinstance(raw_routed, (list, tuple)) else []
@@ -270,14 +282,25 @@ class AgentRuntimeFacade:
                         model_name=model_str,
                         provider_name=prov_str,
                         is_admin=is_admin,
+                        intent_signals=intent_signals,
                     )
                 )
 
+        from monika.application.agent.chat._interactive_prompt_blocks import resolve_matched_skill_hints_block
+
+        skill_hint_block = await resolve_matched_skill_hints_block(
+            user_text,
+            domain_profile=domain_profile,
+            decision_client=dec_client,
+            settings=settings,
+        )
+        volatile_extra = [skill_hint_block] if skill_hint_block else []
         compiled = compile_four_block_prompt(
             task_role=resolved_role,
             domain_profile=domain_profile,
             task_prompt=user_text,
             extra_static_sections=tuple(system_notes),
+            extra_volatile=volatile_extra or None,
             settings=settings,
             model_name=model_str,
             provider_name=prov_str,

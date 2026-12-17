@@ -97,6 +97,19 @@ def _resolve_output_confidence(output: Mapping[str, Any], base_key: str) -> floa
     if isinstance(conf_map, Mapping) and base_key in conf_map:
         raw_conf = conf_map.get(base_key)
     if raw_conf is None:
+        noul_map = output.get("_noul_probs")
+        if isinstance(noul_map, Mapping) and base_key in noul_map:
+            p_true = safe_finite_float(noul_map.get(base_key))
+            if p_true is not None:
+                raw_conf = max(p_true, 1.0 - p_true)
+    if raw_conf is None:
+        prob_map = output.get("_probabilities")
+        dist = prob_map.get(base_key) if isinstance(prob_map, Mapping) else None
+        if isinstance(dist, Mapping) and dist:
+            vals = [v for v in (safe_finite_float(x) for x in dist.values()) if v is not None]
+            if vals:
+                raw_conf = max(vals)
+    if raw_conf is None:
         raw_conf = output.get(f"{base_key}_confidence", output.get("confidence", 1.0))
     parsed = safe_finite_float(raw_conf)
     if parsed is None:
@@ -170,20 +183,35 @@ def _compute_entropy_and_abstention(
     return mean_ent, abst_rate
 
 
+def _is_expected_match(out_val: Any, exp_val: Any) -> bool:
+    if isinstance(out_val, str) and isinstance(exp_val, str):
+        return out_val.strip().lower() == exp_val.strip().lower()
+    return out_val == exp_val
+
+
 def _calibration_pairs(output: Dict[str, Any], expected: Dict[str, Any]) -> list[tuple[float, float]]:
     pairs: list[tuple[float, float]] = []
     for key in expected:
         if not key.endswith("_confidence_min"):
             continue
         base_key = key.replace("_confidence_min", "")
-        out_conf = _resolve_output_confidence(output, base_key)
-        out_val = output.get(base_key)
-        exp_val = expected.get(base_key)
-        if isinstance(out_val, str) and isinstance(exp_val, str):
-            is_correct = out_val.strip().lower() == exp_val.strip().lower()
-        else:
-            is_correct = out_val == exp_val
-        pairs.append((out_conf, 1.0 if is_correct else 0.0))
+        pairs.append(
+            (
+                _resolve_output_confidence(output, base_key),
+                1.0 if _is_expected_match(output.get(base_key), expected.get(base_key)) else 0.0,
+            )
+        )
+    if not pairs:
+        for key, exp_val in expected.items():
+            if (
+                key in ("meta", "notes", "expected_answers")
+                or key.endswith("_confidence_min")
+                or key.endswith("_tolerance")
+            ):
+                continue
+            pairs.append(
+                (_resolve_output_confidence(output, key), 1.0 if _is_expected_match(output.get(key), exp_val) else 0.0)
+            )
     return pairs
 
 

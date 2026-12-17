@@ -455,15 +455,13 @@ class PromptBuilderComponent(_ChatAgentBase):
             else:
                 decision_res = await self._invoke_decision_intent_classifier(msg)
             if isinstance(decision_res, dict):
-                tier = decision_res.get("model_tier")
-                choice_val = tier.get("choice") if isinstance(tier, dict) else tier
-                tier_str = str(choice_val or "").lower()
-                if tier_str in ("none", "light"):
-                    return "medium" if (has_multistep_or_analytical and requested_symbols) else "simple"
-                elif tier_str == "medium":
-                    return "medium"
-                elif tier_str == "heavy":
-                    return "complex"
+                from monika.application.agent.chat._interactive_prompt_blocks import resolve_dm_complexity_override
+
+                dm_tier = resolve_dm_complexity_override(
+                    decision_res, has_multistep=bool(has_multistep_or_analytical and requested_symbols)
+                )
+                if dm_tier is not None:
+                    return dm_tier
         except Exception as decision_intent_err:
             logger.debug(f"[ChatAgent] Decision Model intent routing fallback to heuristics: {decision_intent_err}")
 
@@ -619,9 +617,16 @@ class PromptBuilderComponent(_ChatAgentBase):
             build_concise_runtime_snapshot,
             build_interactive_chat_role_directive,
             build_replied_message_block,
+            resolve_matched_skill_hints_block,
         )
 
         replied_block = build_replied_message_block(replied_message_text)
+        skill_hint_block = await resolve_matched_skill_hints_block(
+            task_prompt,
+            domain_profile=normalized_domain,
+            decision_client=getattr(self, "_client_intent", None),
+            settings=getattr(self, "settings", None),
+        )
 
         # Non-trading domains (coding, CUA, general research): crisp 4-block compilation
         # WITHOUT MT5 trading persona or portfolio snapshot bleed.
@@ -631,7 +636,7 @@ class PromptBuilderComponent(_ChatAgentBase):
                 "Respond in the operator's language (Bahasa Indonesia or English) with adaptive Markdown depth "
                 "(concise for simple checks, exhaustive for technical/architectural analysis)."
             )
-            volatile_parts = [replied_block, host_ctx] if replied_block else [host_ctx]
+            volatile_parts = [b for b in (replied_block, skill_hint_block, host_ctx) if b]
             compiled = compile_four_block_prompt(
                 task_role=resolved_role,
                 domain_profile=normalized_domain,
@@ -730,7 +735,9 @@ class PromptBuilderComponent(_ChatAgentBase):
             active_chat_models=self.settings,
             user_memory_notes=(),
         )
-        trading_volatile = [blk for blk in (replied_block, recent_outbound_block, dynamic_snapshot) if blk]
+        trading_volatile = [
+            blk for blk in (replied_block, recent_outbound_block, skill_hint_block, dynamic_snapshot) if blk
+        ]
         compiled = compile_four_block_prompt(
             task_role=resolved_role,
             domain_profile="trading",
@@ -762,27 +769,14 @@ class PromptBuilderComponent(_ChatAgentBase):
         client: Optional[Any] = None,
     ) -> str:
         """Construct a lightweight 4-block domain prompt for fast turn-around queries."""
-        from monika.application.agent.chat._interactive_prompt_blocks import AUTONOMOUS_MISSION_DIRECTIVE
+        from monika.application.agent.chat._interactive_prompt_blocks import build_lean_chat_directive
         from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
 
         model_name, provider_name = self._safe_client_model_provider(client)
-        directive = (
-            "You are Monika, an autonomous MT5 Trading Agent assistant.\n"
-            "Your role in this turn is to provide direct, grounded, and accurate answers to operator queries.\n"
-            "Use the provided tools to retrieve real-time facts whenever needed. Match depth to complexity: "
-            "be concise for simple status checks, and thorough with quantitative evidence, counter-thesis, "
-            "and invalidation levels for analytical questions.\n"
-            "ANTI-HALLUCINATION & EPISTEMIC VERIFICATION: Never invent facts, prices, PnL, economic events, "
-            "or market catalysts. If asked about market events, price movements, trade rationale, or account data, "
-            "you MUST call the appropriate tools before answering, or explicitly state if deeper verification is required.\n"
-            "INTENT DISAMBIGUATION: Never fabricate missing values or assume unverified claims. "
-            "Answer in the user's language (Indonesian or English).\n"
-            f"{AUTONOMOUS_MISSION_DIRECTIVE}"
-        )
         compiled = compile_four_block_prompt(
             task_role=task_role,
             domain_profile=domain_profile,
-            role_directive=directive,
+            role_directive=build_lean_chat_directive(),
             settings=getattr(self, "settings", {}),
             model_name=model_name,
             provider_name=provider_name,

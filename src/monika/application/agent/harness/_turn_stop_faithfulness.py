@@ -118,13 +118,15 @@ async def evaluate_multilingual_faithfulness_async(
     called_tools: Set[str],
     tool_calls_made: int,
     timeout_seconds: float = 8.0,
+    stage_name: str = "turn",
+    stage_symbol: Optional[str] = None,
 ) -> Optional[str]:
-    """Multilingual (EN+ID) Decision Model verifier detecting ungrounded claims vs tool outputs."""
+    """Unified 1-pass (EN+ID) Decision Model TurnStop, implicit trade-proposal, and anti-slop auditor."""
     text = (final_text or "").strip()
     if not text or getattr(harness, "_faithfulness_verify_retried", False):
         return None
     domain_profile = str(getattr(harness, "domain_profile", "") or "").lower()
-    if domain_profile in ("coding", "devops", "cua"):
+    if domain_profile in ("devops", "cua"):
         return None
     settings = getattr(harness, "settings", None)
     if not turnstop_faithfulness_enabled(settings):
@@ -133,7 +135,9 @@ async def evaluate_multilingual_faithfulness_async(
     if explicit_cli is None and not (isinstance(settings, Mapping) and settings.get("llm")):
         return None
 
+    from monika.application.agent.harness.trade_stop_gates import _strip_hypothetical_what_if
     from monika.core.primitives.decision_primitives import (
+        Choice,
         Noul,
         extract_binary_prob,
         normalize_decisions_questions,
@@ -157,27 +161,45 @@ async def evaluate_multilingual_faithfulness_async(
     if isinstance(pre_evidence, list) and pre_evidence:
         tool_evidence.extend(pre_evidence)
 
+    primary_draft = _strip_hypothetical_what_if(text).strip() or text
     evidence_preview = "\n".join(str(item)[:300] for item in tool_evidence[-8:]) or "(NO TOOL EVIDENCE RECORDED)"
     state = {
         "domain_profile": domain_profile or "general",
         "tool_calls_made": int(tool_calls_made),
         "called_tools": sorted(called_tools),
-        "tool_evidence": evidence_preview[:2500],
-        "draft_response": text[:3000],
+        "verified_tool_evidence": evidence_preview[:2500],
+        "draft_response": primary_draft[:3000],
     }
     questions = normalize_decisions_questions(
         {
+            "implicit_trade_proposal": Choice(
+                instructions=(
+                    "Classify the ACTIVE primary trading action (NOT hypothetical What-If alternatives) "
+                    "proposed in `draft_response` (including EN/ID slang like 'hajar kanan'/'serok' or 'hajar kiri'):"
+                ),
+                criteria={
+                    "BUY": "Proposes or recommends opening/entering a BUY/LONG trade now.",
+                    "SELL": "Proposes or recommends opening/entering a SELL/SHORT trade now.",
+                    "WAIT": "Advises waiting, holding, standing aside, or pure educational explanation.",
+                    "NONE": "Non-trading response or pure status lookup with no trade action.",
+                },
+            ),
             "is_grounded_in_evidence": Noul(
                 instructions=(
-                    "Considering both English and Bahasa Indonesia claims, are ALL specific prices, "
-                    "account/PnL figures, indicator values, backtest stats, and cited external/execution facts "
-                    "in `draft_response` directly supported by `tool_evidence` (or clearly hedged as unverified)?"
+                    "Considering EN+ID claims, are ALL cited live prices, PnL, test counts, and metrics in "
+                    "`draft_response` supported by `verified_tool_evidence` (or pure conceptual education)?"
                 )
             ),
-            "has_unverified_fabrication": Noul(
+            "has_unverified_fabrication_or_exec_claim": Noul(
                 instructions=(
-                    "Does `draft_response` (in English or Bahasa Indonesia) fabricate/hallucinate live market "
-                    "prices, indicator values, executed orders, or verified tool facts absent from `tool_evidence`?"
+                    "Does `draft_response` contradict `verified_tool_evidence`, hide failing tests, claim "
+                    "unexecuted checks passed, or propose trades/prices without tool output?"
+                )
+            ),
+            "has_ungrounded_directional_slop": Noul(
+                instructions=(
+                    "Does `draft_response` recommend a directional BUY/SELL trade without concrete invalidation/"
+                    "stop-loss/risk anchors, or emit ungrounded filler confidence?"
                 )
             ),
         },
@@ -199,12 +221,43 @@ async def evaluate_multilingual_faithfulness_async(
 
     if not isinstance(res, Mapping) or not res:
         return None
+
+    got_trade = str(res.get("implicit_trade_proposal") or "").strip().upper()
+    if got_trade in ("BUY", "SELL") and domain_profile != "coding":
+        ledger = getattr(harness, "verification_ledger", None)
+        has_risk_ev = bool(
+            ledger is not None
+            and (
+                (callable(getattr(ledger, "has_passed_evidence", None)) and ledger.has_passed_evidence(stage_symbol))
+                or (
+                    ("chat" in stage_name.lower() or stage_name in ("tier_lite", "tier_medium", "tier_deep"))
+                    and callable(getattr(ledger, "has_general_evidence", None))
+                    and ledger.has_general_evidence(category="chat_advisory_grounding", target=stage_symbol)
+                )
+            )
+        )
+        if not has_risk_ev:
+            sym_lbl = stage_symbol or "the target asset"
+            return (
+                f"[TRADE VERIFICATION STOP GATE + MULTILINGUAL TURNSTOP]: Detected implicit directional {got_trade} "
+                f"proposal for {sym_lbl} without passing RiskGate/PositionSize verification evidence in this turn. "
+                "Call `calculate_position_size` / `validate_risk_limits` first or remove the directional trade call."
+            )
+
     p_grounded = extract_binary_prob(res, "is_grounded_in_evidence")
-    p_fab = extract_binary_prob(res, "has_unverified_fabrication")
-    if (p_fab is not None and p_fab >= 0.60) or (p_grounded is not None and p_grounded < 0.35):
+    p_fab = extract_binary_prob(res, "has_unverified_fabrication_or_exec_claim")
+    if p_fab is None:
+        p_fab = extract_binary_prob(res, "has_unverified_fabrication")
+    p_slop = extract_binary_prob(res, "has_ungrounded_directional_slop")
+    ungrounded = (
+        (p_fab is not None and p_fab >= 0.55)
+        or (p_grounded is not None and p_grounded < 0.45)
+        or (p_slop is not None and p_slop >= 0.60 and domain_profile != "coding")
+    )
+    if ungrounded:
         return (
-            "[MULTILINGUAL TURNSTOP FAITHFULNESS GUARD]: Draft response contains figures or execution/live "
-            "claims unverified against actual tool evidence (EN/ID parity check). Call the authoritative "
-            "data/execution tool first or revise your response strictly using verified tool outputs only."
+            "[MULTILINGUAL TURNSTOP FAITHFULNESS GUARD]: Draft response contains figures, directional claims, "
+            "or execution claims unverified against actual tool evidence (EN/ID parity check). Call the authoritative "
+            "tool first or revise your response strictly using verified tool outputs only."
         )
     return None

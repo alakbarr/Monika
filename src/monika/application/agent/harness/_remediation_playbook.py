@@ -6,9 +6,12 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Mapping, Sequence
+from dataclasses import is_dataclass, replace
 from enum import Enum
 import json
-from typing import Optional, Tuple
+from typing import Any, Optional, Tuple
 
 from monika.core.errors.taxonomy.classifier import ErrorClassifier
 from monika.core.errors.taxonomy.reasons import FailoverReason
@@ -113,14 +116,14 @@ def _detect_thinking_note(
     return guidance if is_think else None
 
 
-def classify_tool_error(
+def _classify_explicit_tool_error(
     tool_name: str,
     error_msg: str,
     *,
     model_name: Optional[str] = None,
     elapsed_seconds: Optional[float] = None,
-) -> Tuple[ToolErrorClass, str, str]:
-    """Classify runtime tool errors into one of 10 deterministic remediation classes."""
+) -> Optional[Tuple[ToolErrorClass, str, str]]:
+    """Run deterministic 10-rule matcher; return None when no explicit rule matches."""
     tool_low = (tool_name or "").strip().lower()
     err_low = (error_msg or "").lower()
     thinking_note = _detect_thinking_note(error_msg, model_name, elapsed_seconds)
@@ -283,7 +286,24 @@ def classify_tool_error(
             "confluence). Never weaken or circumvent deterministic RiskGate limits.",
         )
 
-    # Fallback: parameter verification
+    return None
+
+
+def classify_tool_error(
+    tool_name: str,
+    error_msg: str,
+    *,
+    model_name: Optional[str] = None,
+    elapsed_seconds: Optional[float] = None,
+) -> Tuple[ToolErrorClass, str, str]:
+    """Classify runtime tool errors into one of 10 deterministic remediation classes."""
+    explicit = _classify_explicit_tool_error(
+        tool_name, error_msg, model_name=model_name, elapsed_seconds=elapsed_seconds
+    )
+    if explicit is not None:
+        return explicit
+    classified = ErrorClassifier.classify(RuntimeError(error_msg or "unknown"))
+    reason_val = classified.reason.value if classified.reason is not None else "unknown"
     return (
         ToolErrorClass.SCHEMA_OR_PARAMETER_ERROR,
         f"Execution error in '{tool_name}' ({reason_val}): {error_msg}",
@@ -291,9 +311,124 @@ def classify_tool_error(
     )
 
 
+_TOOL_ERROR_REMEDIATION_HINTS: dict[ToolErrorClass, str] = {
+    ToolErrorClass.UNKNOWN_OR_UNMOUNTED_TOOL: "Do not retry verbatim; call 'tool_search' or 'describe_tool' to verify mounted name.",
+    ToolErrorClass.INVALID_CONFIG_KEY_OR_PROTECTED_FILE: "Verify exact config path/file permissions and never touch protected secrets.",
+    ToolErrorClass.SCHEMA_OR_PARAMETER_ERROR: "Inspect tool schema parameter types, enums, and required constraints before retrying.",
+    ToolErrorClass.RBAC_SAFEMODE_OR_ADMIN_ONLY: "Do not bypass RBAC or safe-mode; request operator approval or admin privileges.",
+    ToolErrorClass.BROKER_MT5_EA_OR_DATA_STALE: "Check broker/MT5 EA connectivity or quote freshness before relying on state.",
+    ToolErrorClass.SANDBOX_RPC_DENIED: "Use only allowed read-only sandbox RPC functions or switch to permitted domain tools.",
+    ToolErrorClass.PROVIDER_QUOTA_OR_THINKING_TIMEOUT: "Reduce scope/thinking budget or allow failover to a healthy backup model.",
+    ToolErrorClass.WEB_SCRAPE_ANTIBOT_OR_PDF_LIMIT: "Respect anti-bot/size bounds; narrow fetch source or use alternative mirror.",
+    ToolErrorClass.SKILL_LINTER_OR_VALIDATION: "Fix skill frontmatter/schema validation errors reported by linter.",
+    ToolErrorClass.TRADING_DOMAIN_OR_RISKGATE_REJECTION: "Resolve the structural SL/TP/R:R/RiskGate violation; never bypass RiskGate.",
+}
+
+
+async def classify_tool_error_async(
+    tool_name: str,
+    error_text: str,
+    *,
+    model_name: Optional[str] = None,
+    elapsed_seconds: Optional[float] = None,
+    client: Any = None,
+    settings: Optional[Mapping[str, Any]] = None,
+    timeout_seconds: float = 5.0,
+) -> Tuple[ToolErrorClass, str, str]:
+    """Run deterministic rules first; invoke Decision Model fallback over all 10 ToolErrorClass values when ambiguous (#14)."""
+    explicit = _classify_explicit_tool_error(
+        tool_name, error_text, model_name=model_name, elapsed_seconds=elapsed_seconds
+    )
+    if explicit is not None:
+        return explicit
+
+    det_fallback = classify_tool_error(tool_name, error_text, model_name=model_name, elapsed_seconds=elapsed_seconds)
+    from monika.core.primitives.decision_primitives import Choice, normalize_decisions_questions
+    from monika.domain.ports.runtime_ports import resolve_native_decision_client
+
+    dec_client = resolve_native_decision_client(
+        settings=settings,
+        primary_client=client,
+        gateway_role="decision_trigger_validator",
+        task_role="decision_trigger_validator",
+    )
+    if dec_client is None:
+        return det_fallback
+
+    criteria = {cls_item.value: _TOOL_ERROR_REMEDIATION_HINTS[cls_item] for cls_item in ToolErrorClass}
+    questions = normalize_decisions_questions(
+        {
+            "error_class": Choice(
+                instructions=f"Classify the root-cause error category for tool '{tool_name}':",
+                criteria=criteria,
+            )
+        },
+        allow_indeterminate=False,
+    )
+    try:
+        async with asyncio.timeout(timeout_seconds):
+            res = await dec_client.classify_json(
+                prompt="",
+                state={"tool_name": tool_name, "error_text": str(error_text or "")[:1200]},
+                decision_questions=questions,
+                task_role="decision_trigger_validator",
+            )
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        return det_fallback
+
+    if not isinstance(res, Mapping) or not res:
+        return det_fallback
+    raw_cls = str(res.get("error_class") or "").strip().upper()
+    try:
+        cls_enum = ToolErrorClass(raw_cls)
+    except ValueError:
+        return det_fallback
+    hint = _TOOL_ERROR_REMEDIATION_HINTS[cls_enum]
+    return (cls_enum, f"Decision triage classified '{tool_name}' error as {cls_enum.value}: {error_text}", hint)
+
+
+async def enrich_unknown_tool_errors_async(outcomes: Sequence[Any], harness: Any) -> list[Any]:
+    """Enrich ambiguous unknown tool errors with Decision triage remediation cleanly (#14)."""
+    items = list(outcomes or ())
+    if not items or harness is None:
+        return items
+    settings = getattr(harness, "settings", None)
+    dec_cli = getattr(harness, "faithfulness_client", None)
+    model_name = getattr(getattr(harness, "llm_client", None), "model", None)
+    for idx, out in enumerate(items):
+        if not getattr(out, "is_error", False):
+            continue
+        raw_content = str(getattr(out, "content", "") or "")
+        if not raw_content or has_embedded_diagnostic(raw_content):
+            continue
+        tool_name = str(getattr(out, "name", "") or getattr(out, "tool_name", "") or "unknown_tool")
+        err_msg = extract_error_message_from_outcome(raw_content)
+        if _classify_explicit_tool_error(tool_name, err_msg, model_name=model_name) is not None:
+            continue
+        err_cls, _rc, rem = await classify_tool_error_async(
+            tool_name,
+            err_msg,
+            model_name=model_name,
+            client=dec_cli,
+            settings=settings if isinstance(settings, Mapping) else None,
+        )
+        new_content = f"[SELF-DIAGNOSIS | Class={err_cls.value}] {rem}\n{raw_content}"
+        if is_dataclass(out) and not isinstance(out, type):
+            items[idx] = replace(out, content=new_content)
+        else:
+            setattr(out, "content", new_content)
+        if isinstance(outcomes, list):
+            outcomes[idx] = items[idx]
+    return items
+
+
 __all__ = [
     "ToolErrorClass",
     "classify_tool_error",
+    "classify_tool_error_async",
+    "enrich_unknown_tool_errors_async",
     "extract_error_message_from_outcome",
     "format_unknown_tool_error",
     "has_embedded_diagnostic",

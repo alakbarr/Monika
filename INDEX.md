@@ -1219,6 +1219,11 @@
   - `build_trigger_validator_questions(symbol: str, trigger_type: str) -> dict[str, Union[Noul, Score]]`: Decision Model validation questions for trade triggers before execution.
   - `build_thinking_tier_questions(symbol: str) -> dict[str, Union[Choice, Score]]`: Evaluates required reasoning complexity ceiling (low, medium, high)
 
+#### `_decision_calendar.py` - *Canonical economic calendar taxonomy & batched Decision Model classification helper (Core SSOT).*
+- **Path**: [`src/monika/core/primitives/_decision_calendar.py`](src/monika/core/primitives/_decision_calendar.py)
+- **Top-Level Functions**:
+  - `async classify_calendar_events_batch_with_decision_model(events: Sequence[Any]) -> dict[int, str]`: Classify ambiguous economic calendar events into canonical 9-class taxons in one batched Decision pass.
+
 #### `_decision_parsing.py` - *Scalar/boolean parsing and uncertainty statistics for Decision Model primitives.*
 - **Path**: [`src/monika/core/primitives/_decision_parsing.py`](src/monika/core/primitives/_decision_parsing.py)
 - **Classes**:
@@ -7292,7 +7297,10 @@
   - `build_intent_cache_key(clean_key: str) -> tuple[str, bool, str, str]`: Compute context-isolated intent cache key separating text, image, reply, and domain.
   - `async invoke_and_cache_intent_signals(host: Any, msg: str) -> Optional[dict[str, Any]]`: Invoke Stage-1 Decision Model intent classifier and store context-keyed cache.
   - `async ensure_cached_intent_signals(host: Any, msg: str) -> Optional[dict[str, Any]]`: Return cached Decision Model intent signals for `msg`, invoking classifier at most once per context.
+  - `async resolve_matched_skill_hints_block(user_prompt: str) -> str`: Resolve top semantic skills via Single-Choice 64-option matcher and format compact hint block.
+  - `resolve_dm_complexity_override(decision_res: Optional[Mapping[str, Any]]) -> Optional[str]`: Resolve complexity tier cleanly from Stage-1 Decision Model intent output.
   - `apply_free_tier_session_tag() -> Any`: Scope zero-ROI free-tier requests in volatile user tail without breaking static system prefix.
+  - `build_lean_chat_directive() -> str`
 
 #### `_tier_deep_research.py` - *Coordinator-Worker Dynamic Deep Research tier runner for ChatAgent.*
 - **Path**: [`src/monika/application/agent/chat/_tier_deep_research.py`](src/monika/application/agent/chat/_tier_deep_research.py)
@@ -7461,6 +7469,8 @@
   - `extract_error_message_from_outcome(content: str) -> str`: Extract concise human-readable error text from dict JSON or raw string tool output.
   - `is_security_denial_outcome(error_code: Optional[str], content: str) -> bool`: Return True strictly for security/RBAC/policy violations rather than routine debugging errors.
   - `classify_tool_error(tool_name: str, error_msg: str) -> Tuple[ToolErrorClass, str, str]`: Classify runtime tool errors into one of 10 deterministic remediation classes.
+  - `async classify_tool_error_async(tool_name: str, error_text: str) -> Tuple[ToolErrorClass, str, str]`: Run deterministic rules first; invoke Decision Model fallback over all 10 ToolErrorClass values when ambiguous (#14).
+  - `async enrich_unknown_tool_errors_async(outcomes: Sequence[Any], harness: Any) -> list[Any]`: Enrich ambiguous unknown tool errors with Decision triage remediation cleanly (#14).
 
 #### `_session_surface_wal.py` - *Durable JSONL WAL serialization, secret redaction, and crash recovery helpers for SessionSurface.*
 - **Path**: [`src/monika/application/agent/harness/_session_surface_wal.py`](src/monika/application/agent/harness/_session_surface_wal.py)
@@ -7484,7 +7494,7 @@
 - **Top-Level Functions**:
   - `evaluate_compact_verification_guard(harness: Any, final_text: str, current_messages: List[dict], ...) -> Optional[str]`: Enforce empirical grounding on COMPACT models when claiming test/tool outcomes.
   - `turnstop_faithfulness_enabled(settings: Any) -> bool`: Return whether multilingual TurnStop faithfulness verification is enabled.
-  - `async evaluate_multilingual_faithfulness_async(harness: Any, final_text: str, current_messages: List[dict], ...) -> Optional[str]`: Multilingual (EN+ID) Decision Model verifier detecting ungrounded claims vs tool outputs.
+  - `async evaluate_multilingual_faithfulness_async(harness: Any, final_text: str, current_messages: List[dict], ...) -> Optional[str]`: Unified 1-pass (EN+ID) Decision Model TurnStop, implicit trade-proposal, and anti-slop auditor.
 
 #### `action_reviewer.py` - *Safety action reviewer prompt builder with prompt-injection-resistant history filtering.*
 - **Path**: [`src/monika/application/agent/harness/action_reviewer.py`](src/monika/application/agent/harness/action_reviewer.py)
@@ -8249,7 +8259,8 @@
   - `class LlmMissionWaveExecutor`: Bounded LLM wave executor wired into UnifiedAgentLoop + read/eval Mission tools.
     - `__init__() -> None`
 - **Top-Level Functions**:
-  - `async audit_mission_wave_with_decision_model(mission: MissionRecord, outcome: WaveExecutionOutcome) -> dict[str, Any] | None`: 1-pass Decision Model auditor catching mission stall, overfitting, 2x friction collapse, or lookahead.
+  - `build_mission_wave_questions(archetype: MissionArchetype) -> dict[str, Any]`: Build archetype-aware atomic Decision Model audit questions for mission waves (#7).
+  - `async audit_mission_wave_with_decision_model(mission: MissionRecord, outcome: WaveExecutionOutcome) -> dict[str, Any] | None`: 1-pass archetype-aware atomic Decision Model auditor catching lookahead, false completion, stall, or fragility.
 
 #### `mission_acceptance_verifier.py` - *Deterministic 8-Point Statistical Proof Gate and multi-archetype mission verifiers.*
 - **Path**: [`src/monika/application/agent/missions/mission_acceptance_verifier.py`](src/monika/application/agent/missions/mission_acceptance_verifier.py)
@@ -8431,7 +8442,7 @@
 - **Path**: [`src/monika/application/agent/routing/decision_tool_router.py`](src/monika/application/agent/routing/decision_tool_router.py)
 - **Top-Level Functions**:
   - `build_stage1_pack_questions() -> dict[str, Union[Choice, Noul]]`: Build Stage-1 Decision Model probe covering execution mode and all CapabilityPackRegistry packs.
-  - `build_stage2_tool_rerank_questions(query: str, candidates: Sequence[Dict[str, Any]]) -> dict[str, Noul]`: Build compact per-tool Noul scoring cards for Stage-2 Decision Model re-ranking.
+  - `build_stage2_tool_rerank_questions(query: str, candidates: Sequence[Dict[str, Any]]) -> dict[str, Noul]`: Build compact per-tool Noul scoring cards with SQL-suppression criteria for Stage-2 re-ranking.
   - `build_routing_context_envelope(user_message: str) -> str`: Assemble a bounded (<= 4,000 chars) multi-turn + UI/attachment context envelope.
   - `extract_pack_probabilities(intent_signals: Mapping[str, Any]) -> Dict[str, float]`: Normalize both new ``pack_*`` and legacy ``cap_*`` probability flags into pack weights.
   - `infer_effective_domain() -> str`: Resolve effective routing domain without force-overriding non-trading intents.
@@ -13201,11 +13212,13 @@
     - `__init__() -> None`
     - `record(mode: MastFailureMode) -> MastTelemetryEvent`
     - `record_signal(signal_text: str) -> MastTelemetryEvent`
+    - `async arecord_signal(signal_text: str) -> MastTelemetryEvent` - *Async variant falling back to 14-mode Decision taxonomy when keyword heuristic misses.*
     - `list_events(limit: int) -> list[MastTelemetryEvent]`
     - `clear() -> None`
     - `summarize() -> dict[str, Any]`
 - **Top-Level Functions**:
   - `classify_harness_signal(signal_text: str) -> MastFailureMode`: Deterministically map a harness failure signal string onto a MAST mode code.
+  - `async classify_harness_signals_batch_async(signals: Sequence[str]) -> list[MastFailureMode]`: Classify runtime harness failure signals onto 14 MAST modes, batching ambiguous strings via Decision Model (#13).
   - `get_mast_telemetry_collector() -> MastTelemetryCollector`: Resolve process-wide container singleton MastTelemetryCollector.
   - `clear_mast_telemetry_collector() -> None`: Clear MastTelemetryCollector singleton cleanly in tests.
 
@@ -15832,6 +15845,7 @@
     - `get_playbook_index(symbol: Optional[str], regime: Optional[str], max_playbooks: int) -> str` - *Return a bounded, symbol/regime-filtered Tier 1 micro-playbook index for on-demand skill_view.*
     - `get_usage_stats() -> Dict[str, int]` - *Return per-skill load counts observed during this runtime lifecycle.*
     - `list_skills(category: Optional[str], domain_profile: Optional[str]) -> List[Dict[str, Any]]`
+    - `async amatch_skills_for_prompt(prompt: str) -> List[str]` - *Single-Choice 64+ option full-catalog semantic skill matcher over Noul probabilities (#10).*
     - `get_instance() -> 'UnifiedSkillsRuntime'`
     - `reset() -> None`
 - **Top-Level Functions**:
@@ -23152,6 +23166,7 @@
   - `class VoiceTradeProposal`
   - `class VoiceSafetyGate`: Safely parses voice transcripts and converts trade requests into interactive approval cards.
     - `extract_trade_intent(transcript: str, strict: bool) -> VoiceTradeProposal`
+    - `async aextract_trade_intent(transcript: str) -> VoiceTradeProposal` - *Hybrid immutable deterministic CONTROL_BLOCKED + EN/ID semantic Decision VoiceSafetyGate (#8).*
 
 #### `voice_transcribe.py` - *Multi-Provider Audio Transcription Cascade for Telegram VoiceHandler.*
 - **Path**: [`src/monika/interfaces/telegram/voice_transcribe.py`](src/monika/interfaces/telegram/voice_transcribe.py)

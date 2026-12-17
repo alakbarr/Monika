@@ -1175,6 +1175,7 @@ Monika/
 │       │   │   ├── _decision_batch.py
 │       │   │   ├── _decision_builders_core.py
 │       │   │   ├── _decision_builders_risk.py
+│       │   │   ├── _decision_calendar.py
 │       │   │   ├── _decision_parsing.py
 │       │   │   ├── async_session_lock.py
 │       │   │   ├── async_tasks.py
@@ -3844,6 +3845,7 @@ Monika/
 │   │   │   │   ├── test_decision_schema_invariance.py
 │   │   │   │   ├── test_decision_v2_milestone1.py
 │   │   │   │   ├── test_decision_v2_milestone2.py
+│   │   │   │   ├── test_decision_v2_milestone3.py
 │   │   │   │   ├── test_decision_verifiers_and_builders.py
 │   │   │   │   ├── test_event_bus.py
 │   │   │   │   ├── test_event_bus_enhancements.py
@@ -4672,4 +4674,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4173
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4175

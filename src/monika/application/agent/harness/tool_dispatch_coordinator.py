@@ -715,6 +715,9 @@ class ToolDispatchCoordinator:
                 )
                 if not any_read_succeeded:
                     harness.guardrail_controller.record_denial()
+            from monika.application.agent.harness._remediation_playbook import enrich_unknown_tool_errors_async
+
+            outcomes = await enrich_unknown_tool_errors_async(outcomes, harness)
             call_args_by_id = {c.call_id: c.arguments for c in raw_planned}
             mandatory_tool = harness.get_mandatory_tool_for_stage(ctx.stage_name)
             ctx.tool_calls_made, ctx.escalation_steps = harness._process_and_append_tool_outcomes(

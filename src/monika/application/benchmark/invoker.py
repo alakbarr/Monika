@@ -385,9 +385,7 @@ async def invoke_decision_model(
     t0 = time.monotonic()
     try:
         if hasattr(client, "classify_json") and (
-            getattr(client, "supports_native_decisions", False) is True
-            or "typesafe" in client.__class__.__name__.lower()
-            or "jev" in model_name.lower()
+            getattr(client, "supports_native_decisions", False) is True or (bool(questions) and not schema)
         ):
             # Native Decision Model path
             out = await client.classify_json(

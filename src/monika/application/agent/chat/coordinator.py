@@ -39,6 +39,32 @@ def get_client_for_task(task_role: str, settings: Optional[dict[str, Any]] = Non
     return _get_chat_runtime().get_client_for_task(task_role, settings=settings)
 
 
+def _resolve_decision_fallbacks(settings: Optional[dict[str, Any]]) -> list[Any]:
+    if not isinstance(settings, dict):
+        return []
+    llm_cfg = settings.get("llm")
+    task_roles = llm_cfg.get("task_roles") if isinstance(llm_cfg, dict) else None
+    role_cfg = task_roles.get("decision_chat_intent") if isinstance(task_roles, dict) else None
+    fb_models = role_cfg.get("fallbacks") if isinstance(role_cfg, dict) else None
+    if not isinstance(fb_models, (list, tuple)) or not fb_models:
+        return []
+    from monika.domain.ports.runtime_ports import create_llm_client
+
+    out: list[Any] = []
+    for raw_mod in fb_models:
+        mod = str(raw_mod or "").strip()
+        if not mod:
+            continue
+        try:
+            cli = create_llm_client(mod, settings, {"task_role": "decision_chat_intent"})
+            if cli is not None:
+                out.append(cli)
+        except Exception as exc:
+            logger.debug("Decision intent fallback client '%s' skipped: %s", mod, exc)
+            continue
+    return out
+
+
 class ChatAgent(
     ActionStateComponent,
     ActionExecutionComponent,
@@ -91,6 +117,7 @@ class ChatAgent(
 
         # Fast-reflex intent tier router (<100ms) for Auto mode
         self._client_intent = get_client_for_task("decision_chat_intent", settings)
+        self._client_intent_fallbacks = self._resolve_intent_fallbacks(settings)
         self._turn_intent_signals: Optional[dict[str, Any]] = None
         self._domain_role_clients: dict[str, Any] = {}
 
@@ -337,6 +364,10 @@ class ChatAgent(
     def interrupt(self, redirect_message: str = "Turn interrupted by user") -> bool:
         """Backward compatibility: calls redirect."""
         return self.redirect(redirect_message)
+
+    @staticmethod
+    def _resolve_intent_fallbacks(settings: Optional[dict[str, Any]]) -> list[Any]:
+        return _resolve_decision_fallbacks(settings)
 
     def pop_pending_charts(self) -> list[Any]:
         """Ambil dan bersihkan chart PNG buffer yang tertunda dikirim."""
@@ -760,6 +791,7 @@ class ChatAgent(
         self._client_deep = get_client_for_task("chat_deep", new_settings)
         self._client_research = get_client_for_task("deep_research", new_settings)
         self._client_intent = get_client_for_task("decision_chat_intent", new_settings)
+        self._client_intent_fallbacks = self._resolve_intent_fallbacks(new_settings)
         self._domain_role_clients.clear()
         self._active_session_tier = None
         self._active_session_model = None

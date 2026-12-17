@@ -36,7 +36,7 @@ _WAIT_PATTERNS = [
 ]
 
 _WHAT_IF_SECTION_RE = re.compile(
-    r"(?:^|\n)\s*(?:#{1,4}\s*|\*{1,2})?(?:skenario\s+alternatif|what[- ]?if|counter[- ]?thesis|jika\s+gagal|risiko\s+berbalik)[^\n]*[\s\S]*?(?=\n#{1,4}\s|\Z)",
+    r"(?:^|\n)\s*(?:#{1,4}\s*|\*{1,2})?(?:skenario\s+alternatif|alternative\s+what[- ]?if|what[- ]?if|counter[- ]?thesis|jika\s+gagal|risiko\s+berbalik)[^\n]*[\s\S]*?(?=\n#{1,4}\s|\Z)",
     re.IGNORECASE,
 )
 

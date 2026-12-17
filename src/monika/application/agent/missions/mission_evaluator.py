@@ -26,7 +26,16 @@ from monika.domain.ports.mission_store_port import (
     MissionRecord,
     MissionWaveRecord,
 )
-from monika.domain.ports.runtime_ports import create_llm_client, resolve_task_client_or_fallback
+from monika.core.primitives.decision_primitives import (
+    Noul,
+    extract_binary_prob,
+    normalize_decisions_questions,
+)
+from monika.domain.ports.runtime_ports import (
+    create_llm_client,
+    resolve_native_decision_client,
+    resolve_task_client_or_fallback,
+)
 
 # Lazy-bound on demand to preserve cold-start import boundaries while supporting test patching
 ToolExecutor: Any = None
@@ -262,12 +271,14 @@ class MissionEvaluator:
         max_turns: int = 12,
         task_role: str = "plan_architect",
         default_auto_policy: bool = False,
+        decision_client: Any = None,
     ) -> None:
         self._explicit_settings = dict(settings) if settings is not None else None
         self._client_resolver = client_resolver
         self._max_turns = max(1, min(25, int(max_turns)))
         self._task_role = task_role
         self._default_auto_policy = bool(default_auto_policy)
+        self._decision_client = decision_client
 
     def _load_settings(self) -> dict[str, Any]:
         if self._explicit_settings is not None:
@@ -282,6 +293,86 @@ class MissionEvaluator:
             return dict(loaded) if isinstance(loaded, Mapping) else {}
         except Exception:
             return {}
+
+    async def _run_decision_pregate(
+        self,
+        *,
+        mission: MissionRecord,
+        generator_summary: str,
+        diff_summary: str,
+        recent_waves: Sequence[MissionWaveRecord],
+        settings: Mapping[str, Any],
+        deterministic_passed: bool,
+        timeout_seconds: float = 6.0,
+    ) -> MissionEvaluationVerdict | None:
+        """System-1 fast-reject pre-gate before spawning 12-turn Skeptic (only when p_fail >= 0.80)."""
+        harness_cfg = settings.get("harness") if isinstance(settings, Mapping) else None
+        if isinstance(harness_cfg, Mapping) and harness_cfg.get("mission_evaluator_pregate_enabled") is False:
+            return None
+        dec_client = resolve_native_decision_client(
+            settings=settings,
+            primary_client=self._decision_client,
+            gateway_role="decision_trigger_validator",
+            task_role="decision_trigger_validator",
+        )
+        if dec_client is None:
+            return None
+
+        contract_lines = [
+            f"- [{item.get('id', '?')}] {item.get('description', '')}" for item in mission.criteria.contract_items
+        ]
+        state = {
+            "goal": mission.goal[:800],
+            "archetype": mission.archetype.value,
+            "contract_items": "\n".join(contract_lines)[:1500],
+            "generator_summary": format_head_tail(generator_summary, max_chars=2500),
+            "diff_summary": diff_summary[:1200],
+            "recent_waves": [f"w{w.wave_number}[{w.status}]: {w.summary[:200]}" for w in recent_waves[-3:]],
+        }
+        questions = normalize_decisions_questions(
+            {
+                "obviously_fails_contract": Noul(
+                    instructions=(
+                        "Return YES ONLY when the generator summary/evidence blatantly violates explicit contract "
+                        "requirements, leaves obvious unimplemented stubs, or fabricates passing claims; return NO when valid "
+                        "or borderline requiring full read-only Skeptic inspection."
+                    )
+                )
+            },
+            allow_indeterminate=False,
+        )
+        try:
+            async with asyncio.timeout(timeout_seconds):
+                res = await dec_client.classify_json(
+                    prompt="",
+                    state=state,
+                    decision_questions=questions,
+                    task_role="decision_trigger_validator",
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.debug("MissionEvaluator Decision pre-gate bypassed to Skeptic: %s", exc)
+            return None
+
+        if not isinstance(res, Mapping) or not res:
+            return None
+        p_fail = extract_binary_prob(res, "obviously_fails_contract")
+        if p_fail is not None and p_fail >= 0.80:
+            return MissionEvaluationVerdict(
+                passed=False,
+                score=0.0,
+                passed_items=[],
+                failed_items=["DECISION_PREGATE_CONTRACT_BREACH"],
+                evidence=[f"decision_pregate p_fail={p_fail:.2f}"],
+                remediation_brief=(
+                    f"System-1 Decision pre-gate fast-rejected blatant contract failure (p_fail={p_fail:.2f})."
+                ),
+                diff_summary=diff_summary,
+                deterministic_passed=deterministic_passed,
+                evaluator_mode="decision_pregate_fail",
+            )
+        return None
 
     def _resolve_client(self, settings: dict[str, Any]) -> Any:
         if self._client_resolver is not None:
@@ -356,6 +447,17 @@ class MissionEvaluator:
             )
 
         settings = self._load_settings()
+        pregate_verdict = await self._run_decision_pregate(
+            mission=mission,
+            generator_summary=generator_summary,
+            diff_summary=eff_diff,
+            recent_waves=recent_waves,
+            settings=settings,
+            deterministic_passed=(det.passed if det is not None else True),
+        )
+        if pregate_verdict is not None:
+            return pregate_verdict
+
         try:
             client = self._resolve_client(settings)
         except Exception as exc:
