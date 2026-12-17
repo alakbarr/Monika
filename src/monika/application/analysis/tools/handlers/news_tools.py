@@ -184,16 +184,16 @@ async def handle_get_news_digest(args: dict, **ctx) -> dict:
             if slice_row.currency_sections:
                 try:
                     currency_impacts = json.loads(slice_row.currency_sections)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("News currency_sections JSON parse skipped: %s", exc)
             if slice_row.metadata_json:
                 try:
                     meta = json.loads(slice_row.metadata_json)
                     key_themes = meta.get("dominant_themes", [])
                     if not key_themes and "theme_counts" in meta:
                         key_themes = list(meta.get("theme_counts", {}).keys())
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("News slice metadata JSON parse skipped: %s", exc)
     except Exception as e:
         logger.debug(f"[NewsTools] Failed extracting slice metadata: {e}")
 
@@ -204,8 +204,8 @@ async def handle_get_news_digest(args: dict, **ctx) -> dict:
             end = raw_text.index("```", start)
             meta_block = json.loads(raw_text[start:end].strip())
             key_themes = meta_block.get("market_snapshot", {}).get("dominant_themes", [])
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("News raw_text metadata fence parse skipped: %s", exc)
 
     if not macro_narrative and raw_text:
         macro_narrative = raw_text[:500].strip()

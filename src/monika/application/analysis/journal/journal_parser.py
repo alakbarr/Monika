@@ -78,8 +78,7 @@ class JournalParser:
             "%Y-%m-%dT%H:%M:%SZ",
         ):
             try:
-                dt = datetime.strptime(norm, fmt)
-                return dt.replace(tzinfo=timezone.utc)
+                return datetime.strptime(norm, fmt).replace(tzinfo=timezone.utc)
             except ValueError:
                 continue
         return None

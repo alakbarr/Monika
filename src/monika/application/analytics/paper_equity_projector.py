@@ -177,8 +177,8 @@ class PaperEquityProjector:
             logger.warning(f"Win rate alert: {win_rate:.1f}% < {alert_threshold:.1f}%")
             try:
                 await self._get_notifier().send_critical(msg)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Paper win-rate alert notification failed: %s", exc)
 
     async def should_regenerate_performance_notes(self, session: object) -> tuple[bool, str]:
         """Return (should_regenerate, reason) based on win rate, autopsy patterns, new trades, or streak."""

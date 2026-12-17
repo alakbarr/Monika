@@ -410,8 +410,8 @@ class EventBus:
         if target_loop is None:
             try:
                 target_loop = asyncio.get_running_loop()
-            except RuntimeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except RuntimeError as exc:
+                logger.debug("[EventBus] Async emit skipped (no running loop): %s", exc)
         if target_loop and target_loop.is_running():
             return asyncio.run_coroutine_threadsafe(self.publish(event), target_loop)
         else:
@@ -547,8 +547,8 @@ class EventBus:
                     logger.warning(
                         f"[EventBus] Queue '{queue_name}' full, dropped oldest event (backpressure=drop_oldest)."
                     )
-                except asyncio.QueueEmpty:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except asyncio.QueueEmpty as exc:
+                    logger.debug("[EventBus] Queue %r already drained during backpressure drop: %s", queue_name, exc)
             try:
                 queue.put_nowait(event)
                 stats["queued_count"] += 1

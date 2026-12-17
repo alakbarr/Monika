@@ -17,6 +17,7 @@ import time
 from typing import Any, Dict, Iterable, List, Literal, Optional, Set, Union
 from urllib.parse import urlparse
 
+from monika.core.primitives.async_tasks import cancel_and_await_task
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 from monika.core.security.ssrf_guard import SSRFViolationError, async_validate_request_url, quiet_dns_warnings
 from monika.infrastructure.browser._browser_telemetry import (
@@ -383,8 +384,8 @@ class PlaywrightBrowserController:
                 if self._playwright is not None:
                     try:
                         await self._playwright.stop()
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("[Playwright] Stopping stale driver on launch retry skipped: %s", exc)
                     self._playwright = None
                 release_confined_processes(h_job, pids)
                 raise
@@ -416,14 +417,14 @@ class PlaywrightBrowserController:
         if self._browser is not None:
             try:
                 await self._browser.close()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("[Playwright] Browser close skipped: %s", exc)
             self._browser = None
         if self._playwright is not None:
             try:
                 await self._playwright.stop()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("[Playwright] Driver stop skipped: %s", exc)
             self._playwright = None
         if self._job_handle is not None or self._confined_pids:
             release_confined_processes(self._job_handle, self._confined_pids)
@@ -531,8 +532,8 @@ class PlaywrightBrowserController:
                 if hasattr(context, "clear_cookies"):
                     try:
                         await _maybe_await(context.clear_cookies())
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("[Playwright] Cookie clear on clear_cookies() skipped: %s", exc)
                 try:
                     await context.close()
                 except Exception as exc:
@@ -589,7 +590,7 @@ class PlaywrightBrowserController:
         finally:
             if prefs is not None and prev_block is not None:
                 prefs["block_heavy_assets"] = prev_block
-        resolved = str(Path(path).resolve())
+        resolved = await asyncio.to_thread(lambda: str(Path(path).resolve()))
         self._session_telemetry.setdefault(session_id, SessionTelemetryBuffer()).last_screenshot_path = resolved
         return resolved
 
@@ -635,12 +636,8 @@ class PlaywrightBrowserController:
         current = asyncio.current_task()
         reaper = self._reaper_task
         self._reaper_task = None
-        if reaper is not None and reaper is not current and not reaper.done():
-            reaper.cancel()
-            try:
-                await reaper
-            except BaseException:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+        if reaper is not current:
+            await cancel_and_await_task(reaper, name="playwright.reaper", logger=logger)
 
         for sid in list(self._pages.keys()):
             await self.close_session(sid)

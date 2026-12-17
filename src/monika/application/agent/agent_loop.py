@@ -91,8 +91,8 @@ class SystemAgentLoop:
                     await progress_callback(
                         f" Memulai analisis ad-hoc paralel untuk {len(cleaned_symbols)} instrumen: *{', '.join(cleaned_symbols)}*..."
                     )
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Ad-hoc parallel progress callback skipped: %s", exc)
 
             results: Dict[str, Any] = {}
             summaries: List[str] = []
@@ -194,8 +194,8 @@ class SystemAgentLoop:
                     await progress_callback(
                         f"[LAPORAN] Menjalankan pipeline multi-agent (Teknikal, Makro, Sentimen & Debat) untuk *{sym_clean}*..."
                     )
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Ad-hoc single-asset progress callback skipped for %s: %s", sym_clean, exc)
 
             async with asyncio.timeout(300.0):
                 final_state = await graph.ainvoke(initial_state, config=config)
@@ -260,8 +260,8 @@ class SystemAgentLoop:
                     reward_dist = abs(float(take_profit) - float(entry_price))
                     if risk_dist > 0:
                         rr_ratio = round(reward_dist / risk_dist, 2)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Ad-hoc R:R ratio preview calculation skipped: %s", exc)
 
             # Susun teks ringkasan eksekutif
             formatted_text = self._build_executive_summary(

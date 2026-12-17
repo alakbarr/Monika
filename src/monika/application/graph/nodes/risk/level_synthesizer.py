@@ -68,8 +68,8 @@ async def resolve_and_repair_levels(
                 ez = json.loads(ana.entry_zone) if isinstance(ana.entry_zone, str) else ana.entry_zone
                 if isinstance(ez, dict):
                     entry_p = _safe_num(ez.get("price"))
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("LevelSynthesizer entry_zone parse skipped for %s: %s", symbol, exc)
         if entry_p <= 0.0:
             entry_p = _safe_num(getattr(ana, "price_at_analysis", None))
 
@@ -83,8 +83,8 @@ async def resolve_and_repair_levels(
             info = await mt5_client.get_symbol_info(symbol)
             if isinstance(info, dict):
                 entry_p = _safe_num(info.get("ask" if dec_u == "BUY" else "bid") or info.get("price"))
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("LevelSynthesizer symbol quote lookup skipped for %s: %s", symbol, exc)
 
     if entry_p <= 0.0:
         try:
@@ -96,8 +96,8 @@ async def resolve_and_repair_levels(
             )
             if bar_close and float(bar_close) > 0.0:
                 entry_p = float(bar_close)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("LevelSynthesizer OHLCV close lookup skipped for %s: %s", symbol, exc)
 
     if entry_p > 0.0:
         r["entry_price"] = entry_p
@@ -174,8 +174,8 @@ async def resolve_and_repair_levels(
                     inds = json.loads(ana.indicators) if isinstance(ana.indicators, str) else ana.indicators
                     if isinstance(inds, dict):
                         atr_val = _safe_num(inds.get("atr_14") or inds.get("atr") or inds.get("ATR"))
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("LevelSynthesizer ATR indicator parse skipped for %s: %s", symbol, exc)
             if atr_val <= 0.0 and session is not None:
                 try:
                     bars = await _graph_store().list_recent_hlc_bars(
@@ -192,8 +192,8 @@ async def resolve_and_repair_levels(
                             tr = max(h - l, abs(h - prev_c), abs(l - prev_c))
                             tr_list.append(tr)
                         atr_val = sum(tr_list) / len(tr_list)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("LevelSynthesizer OHLCV ATR calculation skipped for %s: %s", symbol, exc)
 
             if atr_val <= 0.0:
                 allow_synthetic = False

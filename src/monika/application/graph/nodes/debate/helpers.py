@@ -65,8 +65,8 @@ async def _get_correlated_exposure_summary(session, symbol: str) -> List[str]:
             corr, source = await get_rolling_correlation(session, symbol, pos.symbol)
             if abs(corr) > 0.5:
                 summary.append(f"{pos.symbol} {pos.direction} (corr={corr:.2f}[{source}])")
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Debate helper correlation lookup skipped for %s/%s: %s", symbol, pos.symbol, exc)
     return summary
 
 

@@ -55,8 +55,8 @@ async def ensure_checkpointer_setup(scheduler: Any) -> None:
                 if conn is not None and hasattr(conn, "close"):
                     try:
                         await conn.close()
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Checkpointer close after setup timeout skipped: %s", exc)
             if attempt < MAX_RETRIES:
                 backoff = 5 * attempt
                 logger.info(f"Retrying in {backoff}s...")
@@ -70,8 +70,8 @@ async def ensure_checkpointer_setup(scheduler: Any) -> None:
                 if conn is not None and hasattr(conn, "close"):
                     try:
                         await conn.close()
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Checkpointer close after setup error skipped: %s", exc)
             if attempt < MAX_RETRIES:
                 backoff = 5 * attempt
                 logger.info(f"Retrying in {backoff}s...")
@@ -83,8 +83,8 @@ async def ensure_checkpointer_setup(scheduler: Any) -> None:
         if conn is not None and hasattr(conn, "close"):
             try:
                 await conn.close()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Checkpointer final close skipped: %s", exc)
     logger.warning(
         f"PostgreSQL checkpointer failed after {MAX_RETRIES} attempts. "
         f"Attempting fallback to local SqliteCheckpointSaver."
@@ -104,8 +104,8 @@ async def ensure_checkpointer_setup(scheduler: Any) -> None:
             from langgraph.checkpoint.memory import MemorySaver
 
             scheduler.graph.checkpointer = MemorySaver()
-        except ImportError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except ImportError as exc:
+            logger.debug("MemorySaver fallback unavailable on ImportError: %s", exc)
     scheduler._checkpointer_ready = True
 
     try:

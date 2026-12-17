@@ -35,7 +35,7 @@ async def run_margin_monitor(agent: Any, alert_threshold_pct: float = 200.0, pol
         try:
             await asyncio.wait_for(agent._recovery_complete.wait(), timeout=180.0)
         except asyncio.TimeoutError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+            logger.debug("MarginMonitor waited 180s for recovery_complete; proceeding.")
 
     logger.info(f"[MarginGuardian] Started monitoring margin level (Threshold: {alert_threshold_pct}%).")
 
@@ -48,7 +48,7 @@ async def run_margin_monitor(agent: Any, alert_threshold_pct: float = 200.0, pol
                 try:
                     await asyncio.wait_for(agent.shutdown_event.wait(), timeout=poll_interval)
                 except asyncio.TimeoutError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                    logger.debug("MarginMonitor idle sleep interval elapsed.")
                 continue
 
             account_info: Optional[dict] = None
@@ -56,14 +56,14 @@ async def run_margin_monitor(agent: Any, alert_threshold_pct: float = 200.0, pol
                 if getattr(agent.execution_service, "broker_adapter", None):
                     try:
                         account_info = await agent.execution_service.broker_adapter.get_account_info()
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("MarginMonitor broker_adapter equity probe skipped: %s", exc)
                 if not account_info and getattr(agent.execution_service, "mt5", None):
                     try:
                         if await agent.execution_service.mt5.is_connected():
                             account_info = await agent.execution_service.mt5.get_account_info()
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("MarginMonitor MT5 equity probe skipped: %s", exc)
 
             if account_info:
                 margin_level = account_info.get("margin_level")
@@ -98,4 +98,4 @@ async def run_margin_monitor(agent: Any, alert_threshold_pct: float = 200.0, pol
         try:
             await asyncio.wait_for(agent.shutdown_event.wait(), timeout=poll_interval)
         except asyncio.TimeoutError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+            logger.debug("MarginMonitor poll interval elapsed.")

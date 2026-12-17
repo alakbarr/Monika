@@ -85,8 +85,8 @@ class TuiNavigationController:
                 panels.add_class("stacked-panels")
             else:
                 panels.remove_class("stacked-panels")
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("TUI resize layout update skipped: %s", exc)
 
         if getattr(self.app, "_positions_narrow_mode", None) != new_narrow:
             self.app._positions_narrow_mode = new_narrow
@@ -102,8 +102,8 @@ class TuiNavigationController:
                     col.width = width_val
                 if self.app.is_running:
                     self.app._track_task(asyncio.create_task(self.app.refresh_data()))
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("TUI interval column resize skipped: %s", exc)
 
     def cycle_tab(self, step: int) -> None:
         if self.is_input_focused():
@@ -122,8 +122,8 @@ class TuiNavigationController:
                 self.app._track_task(asyncio.create_task(self.app.refresh_plugins_table()))
             elif tab_id == "tab_benchmark" and self.app.is_running:
                 self.app._track_task(asyncio.create_task(self.app.refresh_benchmark_table()))
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("TUI tab change refresh skipped (%s): %s", tab_id, exc)
 
     def handle_tab_activated(self, event: TabbedContent.TabActivated) -> None:
         if not getattr(self.app, "_tabs_mounted", False):
@@ -136,9 +136,9 @@ class TuiNavigationController:
             self.app._track_task(asyncio.create_task(self.app.refresh_benchmark_table()))
         if not getattr(self.app, "is_running", False):
             try:
-                self.app.notify(f"Switched to \\[{label.upper()}] workspace", title="MONIKA TUI", timeout=1.5)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                self.app.notify(f"Switched to [{label.upper()}] workspace", title="MONIKA TUI", timeout=1.5)
+            except Exception as exc:
+                logger.debug("TUI mode toggle notify skipped: %s", exc)
 
     def set_theme(self, theme_name: str, persist: bool = True) -> bool:
         norm_name = theme_name.strip().lower().replace("-", "_")
@@ -158,15 +158,15 @@ class TuiNavigationController:
             from monika.interfaces.cli.analysis_tree import AnalysisCycleTree
 
             self.app.query_one("#cycle_tree", AnalysisCycleTree).set_theme(self.app.theme_pack)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("TUI cycle_tree theme update skipped: %s", exc)
 
         try:
             self.app._refresh_status_bar()
             if self.app.is_running:
                 self.app._track_task(asyncio.create_task(self.app.refresh_data()))
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("TUI post-theme data refresh skipped: %s", exc)
 
         if persist:
             try:

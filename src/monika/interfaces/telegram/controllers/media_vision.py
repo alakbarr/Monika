@@ -66,8 +66,8 @@ async def handle_photo_message(bot: Any, update: Update, ctx: ContextTypes.DEFAU
             res = update.message.chat.send_action(ChatAction.TYPING)
             if asyncio.iscoroutine(res):
                 await res
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Typing action skipped during chart vision analysis: %s", exc)
 
     agent = media_ctrl.get_isolated_chat_agent(
         bot, user_id=user_id, session_scope=session_id, is_admin_user=is_admin_user
@@ -140,8 +140,8 @@ async def handle_document_message(bot: Any, update: Update, ctx: ContextTypes.DE
                 res = update.message.chat.send_action(ChatAction.TYPING)
                 if asyncio.iscoroutine(res):
                     await res
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Typing action skipped during document vision analysis: %s", exc)
 
         async with asyncio.timeout(25.0):
             doc_file = await doc.get_file()

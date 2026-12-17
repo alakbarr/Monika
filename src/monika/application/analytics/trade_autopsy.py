@@ -145,8 +145,8 @@ async def _update_factor_failure_stats(
     if raw_val:
         try:
             stats = json.loads(raw_val)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Corrupt trade autopsy stats JSON skipped: %s", exc)
 
     for factor in factors:
         composite_key = f"{symbol}_{factor}"
@@ -185,7 +185,8 @@ async def summarize_recent_patterns(
                     if p.get("severity") == "high":
                         has_critical = True
                         patterns_found.append(f"{p.get('pattern', 'UNKNOWN')}: {p.get('detail', '')[:100]}")
-            except Exception:
+            except Exception as exc:
+                logger.debug("Skipping malformed trade autopsy record: %s", exc)
                 continue
     except Exception as e:
         logger.debug(f"summarize_recent_patterns failed (non-fatal): {e}")

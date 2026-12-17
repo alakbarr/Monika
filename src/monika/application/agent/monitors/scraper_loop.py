@@ -45,8 +45,8 @@ async def run_scraper_loop(agent: Any) -> None:
                             f"Scraper loop: scrape terakhir {minutes_since:.0f}menit lalu "
                             f"(< {eff_min_interval}menit{' [weekend]' if is_weekend else ''}) — skip scraping pass ini."
                         )
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Scraper cooldown timestamp read skipped: %s", exc)
 
             scrape_results: dict[str, Any] = {}
             if not skip_scrape:
@@ -120,4 +120,4 @@ async def run_scraper_loop(agent: Any) -> None:
         try:
             await asyncio.wait_for(agent.shutdown_event.wait(), timeout=3600)
         except asyncio.TimeoutError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+            logger.debug("Scraper loop 3600s sleep interval elapsed.")

@@ -358,16 +358,16 @@ class SystemToolsComponent(_ToolExecutorBase):
             cond = {}
             try:
                 cond = json.loads(item.condition_json) if item.condition_json else {}
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Failed parsing monitor condition_json: %s", exc)
 
             price_distance = None
             target_level = cond.get("price") or cond.get("price_level") or item.invalidation_price
             if current_price and target_level:
                 try:
                     price_distance = round(abs(current_price - float(target_level)), 5)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Failed computing price distance to target %r: %s", target_level, exc)
 
             triggers.append(
                 {

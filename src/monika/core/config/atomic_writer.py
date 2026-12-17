@@ -32,8 +32,8 @@ try:
 
     yaml.add_representer(SingleQuotedScalarString, _single_quote_representer)
     yaml.add_representer(SingleQuotedScalarString, _single_quote_representer, Dumper=yaml.SafeDumper)
-except ImportError:
-    logging.getLogger("monika.suppressed").debug("suppressed")
+except ImportError as exc:
+    logger.debug("ruamel.yaml representer registration skipped; optional package missing: %s", exc)
 
 
 class AtomicConfigWriter:
@@ -93,8 +93,8 @@ class AtomicConfigWriter:
                 except ValueError:
                     try:
                         val = float(val)
-                    except ValueError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except ValueError as exc:
+                        logger.debug("Scalar YAML override value left as string for %r: %s", val, exc)
         temp[parts[-1]] = val
 
         if validate:
@@ -182,8 +182,8 @@ class AtomicConfigWriter:
                 for old in existing_backups[:-max_backups]:
                     try:
                         old.unlink(missing_ok=True)
-                    except OSError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except OSError as exc:
+                        logger.debug("Old config backup rotation unlink failed for %s: %s", old, exc)
             return backup_path
         except Exception as e:
             logger.warning(f"Failed to create config backup for {target}: {e}")
@@ -270,8 +270,8 @@ class AtomicConfigWriter:
                 if temp_name and os.path.exists(temp_name):
                     try:
                         os.remove(temp_name)
-                    except OSError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except OSError as exc:
+                        logger.debug("AtomicWriter temp cleanup failed for %s: %s", temp_name, exc)
 
         if not ruamel_success:
             fallback_temp = None
@@ -287,8 +287,8 @@ class AtomicConfigWriter:
                 if fallback_temp and os.path.exists(fallback_temp):
                     try:
                         os.remove(fallback_temp)
-                    except OSError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except OSError as exc:
+                        logger.debug("AtomicWriter fallback temp cleanup failed for %s: %s", fallback_temp, exc)
 
         logger.info(f"Atomically wrote config to {target}")
 
@@ -366,5 +366,5 @@ class AtomicConfigWriter:
             if temp_name and os.path.exists(temp_name):
                 try:
                     os.remove(temp_name)
-                except OSError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except OSError as exc:
+                    logger.debug("AtomicWriter update temp cleanup failed for %s: %s", temp_name, exc)

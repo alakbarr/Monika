@@ -2,12 +2,15 @@
 # File: logging_observability/tracing/exporters.py
 # ==============================================================================
 
+import asyncio
 import json
 import logging
 from collections import deque
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone, UTC
 from typing import Any, Dict, List, Optional
+
+from monika.core.primitives.async_tasks import drain_tracked_tasks, spawn_tracked_task
 
 logger = logging.getLogger("TradingAgent.Tracing.Exporters")
 
@@ -38,6 +41,7 @@ class InMemoryTraceStore:
         self._spans: deque[TraceRecord] = deque(maxlen=capacity)
         self._evicted_buffer: deque[TraceRecord] = deque(maxlen=1000)
         self._evicted_flush_batch = evicted_flush_batch
+        self._background_tasks: set[asyncio.Task[Any]] = set()
 
     def record_span(self, record: TraceRecord):
         if len(self._spans) >= self._capacity:
@@ -50,12 +54,20 @@ class InMemoryTraceStore:
     def _schedule_eviction_flush(self):
         """Schedule asynchronous flush to database if event loop is running."""
         try:
-            import asyncio
-
             loop = asyncio.get_running_loop()
-            loop.create_task(self.flush_evicted_to_db())
+            spawn_tracked_task(
+                self.flush_evicted_to_db(),
+                task_set=self._background_tasks,
+                name="trace_store.flush_evicted",
+                logger=logger,
+                loop=loop,
+            )
         except RuntimeError, AttributeError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+            logger.debug("[TraceStore] No running event loop; skipping background eviction flush.")
+
+    async def aclose(self, timeout: float = 5.0) -> None:
+        """Drain any pending background eviction flush tasks."""
+        await drain_tracked_tasks(self._background_tasks, timeout=timeout)
 
     async def flush_evicted_to_db(self) -> int:
         """Persist evicted spans to TradingEvent / ActivityLog in database."""

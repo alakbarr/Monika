@@ -426,8 +426,8 @@ async def run_one_model_for_case(
                             "error": inv.error,
                         },
                     )
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Benchmark failure audit event skipped: %s", exc)
 
                 return row
             except Exception as e:
@@ -436,8 +436,8 @@ async def run_one_model_for_case(
                 try:
                     if not mock_llm:
                         await _save_result_row(session, row)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Benchmark result row save skipped: %s", exc)
                 return row
 
 

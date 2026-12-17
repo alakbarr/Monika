@@ -93,4 +93,5 @@ async def test_event_broadcaster_noop_when_no_listeners_registered(monkeypatch: 
     monkeypatch.setattr(eb, "_event_listeners", set())
     eb.emit_analysis_event("noop_sync", {"k": 1})
     await eb.emit_analysis_event_async("noop_async", {"k": 2})
+    await eb.drain_event_broadcaster_tasks(timeout=0.5)
     assert eb._event_listeners == set()

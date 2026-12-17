@@ -53,8 +53,8 @@ async def generate_gemini_embedding(
                 k = pool.get_key("gemini")
                 if k:
                     candidate_keys = [k]
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("CredentialPool gemini key lookup skipped: %s", exc)
 
         if not candidate_keys:
             env_single = os.getenv("GEMINI_API_KEY", "").strip()
@@ -121,8 +121,8 @@ async def generate_gemini_embedding(
         if dim_val is not None:
             try:
                 effective_dim = int(dim_val)
-            except ValueError, TypeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (ValueError, TypeError) as exc:
+                logger.debug("Ignoring invalid embedding dimension %r: %s", dim_val, exc)
 
     if effective_dim is not None:
         payload["outputDimensionality"] = int(effective_dim)

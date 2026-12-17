@@ -59,8 +59,8 @@ class ConfigReloader:
             if os.path.exists(path):
                 try:
                     mtimes[path] = os.path.getmtime(path)
-                except OSError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except OSError as exc:
+                    logger.debug("HotReload mtime stat skipped for %s: %s", path, exc)
         return mtimes
 
     def subscribe(self, callback: Any) -> None:
@@ -175,23 +175,23 @@ class ConfigReloader:
             asyncio.get_running_loop()
             _schedule_on_loop()
             return
-        except RuntimeError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except RuntimeError as exc:
+            logger.debug("HotReload direct running loop unavailable, trying cached loop: %s", exc)
 
         if self._loop is not None and self._loop.is_running():
             try:
                 self._loop.call_soon_threadsafe(_schedule_on_loop)
                 return
-            except RuntimeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except RuntimeError as exc:
+                logger.debug("HotReload cached loop unavailable, closing unused notification coro: %s", exc)
 
         if not inspect.iscoroutinefunction(send_info_fn):
             try:
                 res = send_info_fn(message)
                 if asyncio.iscoroutine(res):
                     res.close()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("HotReload fallback send_info notification failed: %s", exc)
 
     async def watch_and_reload(self, shutdown_event: asyncio.Event | None = None) -> None:
         """Continuous background task watching config files."""

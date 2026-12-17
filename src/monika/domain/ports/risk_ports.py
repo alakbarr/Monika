@@ -683,8 +683,8 @@ def get_default_notifier() -> Any:
         if isinstance(notifier, type) or (callable(notifier) and not hasattr(notifier, "send_critical")):
             try:
                 return notifier()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Notifier factory instantiation failed: %s", exc)
         return notifier
     return None
 

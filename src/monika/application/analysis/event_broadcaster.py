@@ -24,9 +24,12 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List
 
+from monika.core.primitives.async_tasks import drain_tracked_tasks, spawn_tracked_task
+
 logger = logging.getLogger("Monika.Application.Analysis.EventBroadcaster")
 
 _event_listeners: List[Callable[[str, Dict[str, Any]], Any]] = []
+_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
 
 
 def register_event_listener(listener: Callable[[str, Dict[str, Any]], Any]) -> None:
@@ -60,7 +63,13 @@ def _dispatch_to_listener(
 
             if loop is not None and loop.is_running():
                 coro = listener(event_type, payload)
-                loop.create_task(_safe_await(coro))
+                spawn_tracked_task(
+                    _safe_await(coro),
+                    task_set=_BACKGROUND_TASKS,
+                    name="event_broadcaster.async_listener",
+                    logger=logger,
+                    loop=loop,
+                )
             else:
                 logger.debug(f"Cannot dispatch async listener {listener}: no active event loop running")
             return
@@ -69,7 +78,13 @@ def _dispatch_to_listener(
         if inspect.isawaitable(res):
             try:
                 loop = asyncio.get_running_loop()
-                loop.create_task(_safe_await(res))
+                spawn_tracked_task(
+                    _safe_await(res),
+                    task_set=_BACKGROUND_TASKS,
+                    name="event_broadcaster.awaitable_listener",
+                    logger=logger,
+                    loop=loop,
+                )
             except RuntimeError:
                 if inspect.iscoroutine(res):
                     res.close()
@@ -113,3 +128,8 @@ async def emit_analysis_event_async(event_type: str, payload: Dict[str, Any]) ->
 
     except Exception as exc:
         logger.debug(f"[EventBroadcaster Async] Failed emitting {event_type}: {exc}")
+
+
+async def drain_event_broadcaster_tasks(timeout: float = 5.0) -> None:
+    """Await or cancel any pending fire-and-forget event broadcaster tasks."""
+    await drain_tracked_tasks(_BACKGROUND_TASKS, timeout=timeout)

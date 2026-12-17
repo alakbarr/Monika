@@ -13,6 +13,7 @@ from typing import Any, Optional
 from fastapi import WebSocket, WebSocketDisconnect
 
 from monika.core.container import ServiceContainer
+from monika.core.primitives.async_tasks import cancel_and_await_task
 from monika.core.security.http_auth import (
     get_ws_ticket_manager,
     resolve_client_locality,
@@ -81,8 +82,8 @@ async def dispatch_ui_command_to_ws(
         try:
             await ws.send_json(payload)
             sent += 1
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("AgentChat broadcast frame skipped: %s", exc)
 
     if sent == 0:
         if ack_future is not None:
@@ -235,8 +236,8 @@ async def websocket_agent_chat(
         except asyncio.TimeoutError, fast_json.JSONDecodeError, PermissionError:
             try:
                 await websocket.close(code=1008, reason="Unauthorized: Authentication handshake failed")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Failed closing unauthorized AgentChat websocket: %s", exc)
             return
 
         ok_sid, session_id, sid_err = authorize_ws_chat_session(requested_sid_param, principal_uid)
@@ -279,8 +280,8 @@ async def websocket_agent_chat(
                 for ev in get_buffered_events_since(since_seq):
                     if ev.get("session_id") is None or ev.get("session_id") == session_id:
                         await websocket.send_text(fast_json.dumps(ev))
-            except ValueError, TypeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (ValueError, TypeError) as exc:
+                logger.debug("Ignoring invalid AgentChat replay since_seq %r: %s", since_raw, exc)
         merged_approvals: list[dict[str, Any]] = []
         seen_aids: set[str] = set()
         try:
@@ -302,8 +303,8 @@ async def websocket_agent_chat(
                     merged_approvals.append(serialize_open_approval_item(persisted))
             if merged_approvals:
                 await websocket.send_json({"type": "open_approvals", "requests": merged_approvals})
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("AgentChat open_approvals snapshot send skipped: %s", exc)
 
         raw_settings = raw_dep_settings or loaded_cfg
         settings: dict[str, Any] = dict(raw_settings) if isinstance(raw_settings, dict) else raw_settings.model_dump()
@@ -433,8 +434,8 @@ async def websocket_agent_chat(
                         await ApprovalHub.get_instance().reject(
                             action_id, operator=operator_tag, reason=str(msg.get("reason", ""))
                         )
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.warning("ApprovalHub state update skipped for %s (%s): %s", action_id, decision, exc)
 
                 if decision == "allow_once":
                     ok, res_text = await agent.confirm_action(action_id)
@@ -537,9 +538,4 @@ async def websocket_agent_chat(
         _active_websockets.discard(websocket)
         _active_chat_sessions.pop(websocket, None)
         _active_chat_agents.discard(active_agent)
-        if turn_task and not turn_task.done():
-            turn_task.cancel()
-            try:
-                await turn_task
-            except asyncio.CancelledError, Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+        await cancel_and_await_task(turn_task, name="agent_chat.turn", logger=logger)

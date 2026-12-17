@@ -651,8 +651,8 @@ class SqlAlchemyServiceDashboardIntelRepository:
                     data["deprecation_reason"] = reason
                     cfg.value = fast_json.dumps(data)
                     await session.commit()
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Deprecation metadata persistence skipped: %s", exc)
 
 
 __all__ = ["SqlAlchemyServiceDashboardIntelRepository"]

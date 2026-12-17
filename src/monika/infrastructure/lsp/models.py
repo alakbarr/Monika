@@ -131,10 +131,10 @@ def validate_workspace_file(
             candidate_resolved = candidate.resolve()
             if not candidate_resolved.is_relative_to(resolved_root) and candidate_resolved.is_relative_to(temp_root):
                 safe_root_str = str(temp_root)
-        except OSError:
+        except OSError as exc:
             import logging as _logging
 
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+            _logging.getLogger(__name__).debug("LSP temp root path resolution skipped: %s", exc)
 
     safe_str = assert_safe_read_path(str(candidate), safe_root=safe_root_str)
     resolved = Path(safe_str).resolve()

@@ -147,8 +147,8 @@ async def _resolve_trigger_symbol(trigger: Any, condition: dict, store: Any) -> 
                 )
                 if row:
                     symbol = row.symbol
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("TriggerEvaluator analysis symbol fallback lookup skipped: %s", exc)
     return symbol
 
 
@@ -171,14 +171,14 @@ async def check_price_level(checker: Any, trigger: Any, condition: dict) -> "boo
             try:
                 raw_price = float(above_m.group(1).replace(",", ""))
                 direction = "above"
-            except ValueError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except ValueError as exc:
+                logger.debug("TriggerEvaluator invalid price-above threshold: %s", exc)
         elif below_m and raw_price is None:
             try:
                 raw_price = float(below_m.group(1).replace(",", ""))
                 direction = "below"
-            except ValueError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except ValueError as exc:
+                logger.debug("TriggerEvaluator invalid price-below threshold: %s", exc)
 
     if raw_price is None or not direction or not symbol:
         return "invalid"
@@ -225,8 +225,8 @@ async def check_price_level(checker: Any, trigger: Any, condition: dict) -> "boo
                 q = await checker._mt5.get_current_price(symbol)
                 if q and isinstance(q, dict) and q.get("ask"):
                     current_price = float(q["ask"])
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("TriggerEvaluator MT5 ask price lookup skipped for %s: %s", symbol, exc)
 
         is_met = False
         if direction == "above":
@@ -243,8 +243,8 @@ async def check_price_level(checker: Any, trigger: Any, condition: dict) -> "boo
                 vol = float(getattr(last_bar, "volume", 0.0) or 0.0)
                 if vol < float(min_vol):
                     return False
-            except ValueError, TypeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (ValueError, TypeError) as exc:
+                logger.debug("TriggerEvaluator volume threshold parse skipped: %s", exc)
 
         return True
 
@@ -380,8 +380,8 @@ async def check_indicator(trigger: Any, condition: dict, *, checker: Any = None)
                 return numeric >= float(threshold)
             elif direction == "below":
                 return numeric <= float(threshold)
-        except TypeError, ValueError, StopIteration:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except (TypeError, ValueError, StopIteration) as exc:
+            logger.debug("TriggerEvaluator indicator comparison skipped: %s", exc)
 
     return False
 

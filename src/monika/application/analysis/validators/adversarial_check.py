@@ -205,8 +205,8 @@ async def run_adversarial_check(session: Any, analysis: Any, settings: dict) -> 
                 ez = json.loads(analysis.entry_zone) if isinstance(analysis.entry_zone, str) else analysis.entry_zone
                 if isinstance(ez, dict) and "price" in ez:
                     effective_entry = float(ez["price"])
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("AdversarialCheck entry_zone parse skipped: %s", exc)
         if effective_entry is None:
             effective_entry = analysis.price_at_analysis
 
@@ -241,8 +241,8 @@ async def run_adversarial_check(session: Any, analysis: Any, settings: dict) -> 
             recent = [r for r in all_closed if r.get("exit_reason") in ("sl_hit", "tp_hit")][:3]
             if len(recent) == 3 and all(r.get("exit_reason") == "sl_hit" for r in recent):
                 deterministic_flags.append(f"{analysis.symbol}: 3 consecutive SL hits historically — re-entry risk")
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("AdversarialCheck recent SL streak check skipped for %s: %s", analysis.symbol, exc)
 
         # --- NEW: Fix truncation logic to preserve STRESS TEST block ---
         full_rationale = analysis.rationale or ""
@@ -416,8 +416,8 @@ RAW FACT SHEET (ground truth from database — use to verify rationale claims):
                 )
                 _ADVERSARIAL_BG_TASKS.add(task)
                 task.add_done_callback(_ADVERSARIAL_BG_TASKS.discard)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("AdversarialCheck async persistence task schedule skipped: %s", exc)
 
         fail_closed = bool(settings.get("adversarial_check", {}).get("fail_closed", True))
         if fail_closed:

@@ -158,8 +158,8 @@ async def _tool_get_forex_sentiment(self: Any, inp: dict) -> dict:
         if fxssi_val:
             try:
                 return json.loads(fxssi_val)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("FXSSI JSON parse skipped: %s", exc)
         return {"error": "Forex sentiment data not available. Ensure cycle scheduler has run."}
     try:
         return json.loads(cfg_val)

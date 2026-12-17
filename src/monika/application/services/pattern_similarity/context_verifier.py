@@ -237,8 +237,8 @@ HISTORICAL MATCH ATTRIBUTES:
             )
             if rows:
                 return " | ".join(f"[{r['category']}] {r['headline']}" for r in rows)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Pattern context news verification skipped: %s", exc)
         return ""
 
     async def _search_and_cache_chronicle(self, session: Any, symbol: str, match_dt: datetime) -> str:

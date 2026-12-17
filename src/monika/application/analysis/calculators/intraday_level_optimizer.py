@@ -183,8 +183,8 @@ async def compute_optimal_levels(
                     "weight": ZONE_WEIGHTS.get("liquidity", 1.5) * 1.3,
                 }
             )
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Ignoring invalid liquidity sweep entry: %s", exc)
     risk_cfg = (settings or {}).get("trading", {}).get("risk") or (settings or {}).get("risk") or {}
     min_rr = float(risk_cfg.get("min_rr_ratio", min_rr))
     mult_map = risk_cfg.get("min_sl_atr_multiplier_by_symbol", {})
@@ -271,8 +271,8 @@ async def compute_optimal_levels(
                         "score": 10.0,
                     }
                 )
-        except ValueError, TypeError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except (ValueError, TypeError) as exc:
+            logger.debug("Ignoring non-numeric signal prescribed SL: %s", exc)
 
     # Priority candidate if caller provides prescribed TP
     if existing_tp is not None:
@@ -288,8 +288,8 @@ async def compute_optimal_levels(
                         "score": 10.0,
                     }
                 )
-        except ValueError, TypeError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except (ValueError, TypeError) as exc:
+            logger.debug("Ignoring non-numeric signal prescribed TP: %s", exc)
 
     for z in zones:
         # Conservative SMC target: take profit at zone boundary facing entry

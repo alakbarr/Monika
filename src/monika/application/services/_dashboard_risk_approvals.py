@@ -58,8 +58,8 @@ async def get_risk(
     if mt5_client and hasattr(mt5_client, "get_account_info"):
         try:
             account_info = await mt5_client.get_account_info()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Dashboard risk approval equity probe skipped: %s", exc)
 
     today_start = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
     raw = await store.fetch_risk_overview_records(

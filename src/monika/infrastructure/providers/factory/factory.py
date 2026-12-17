@@ -63,8 +63,8 @@ class LLMFactory:
             from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import GeminiRateLimiter
 
             GeminiRateLimiter.configure_from_settings(settings)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("GeminiRateLimiter settings reload skipped: %s", exc)
 
     def _log(self) -> logging.Logger:
         return _facade_attr("logger", logger)
@@ -440,8 +440,8 @@ class LLMFactory:
                     if val:
                         pooled_key = val
                         break
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("CredentialPool key resolution skipped: %s", exc)
 
         if provider_name == "typesafe":
             m_lower = model_name.lower()

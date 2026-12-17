@@ -44,13 +44,13 @@ def parse_fedwatch_meeting_date(raw_value: object) -> tuple[Optional[date], Opti
     normalized = _ORDINAL_SUFFIX_RE.sub(r"\1", raw_clean)
     for fmt in _EXACT_DATE_FORMATS:
         try:
-            parsed = datetime.strptime(normalized, fmt).date()
+            parsed = datetime.strptime(normalized, fmt).replace(tzinfo=timezone.utc).date()
             return parsed, parsed, parsed.isoformat()
         except ValueError:
             continue
     for fmt in _MONTH_YEAR_FORMATS:
         try:
-            parsed_month = datetime.strptime(normalized, fmt).date()
+            parsed_month = datetime.strptime(normalized, fmt).replace(tzinfo=timezone.utc).date()
             return None, parsed_month.replace(day=1), f"{parsed_month.year:04d}-{parsed_month.month:02d}"
         except ValueError:
             continue

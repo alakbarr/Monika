@@ -281,8 +281,8 @@ async def _record_cycle_performance(
                         f"Context drift events today: {len(drift_keys)} ({[k.split('_')[2] for k in drift_keys[:5]]})"
                     )
                     summary["context_drift_events_today"] = len(drift_keys)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Context drift daily summary skipped: %s", exc)
 
             store.add_cycle_performance(record=cycle_record_payload, tx=perf_session)
             try:
@@ -299,8 +299,8 @@ async def _record_cycle_performance(
                     actor="graph_cycle_scheduler",
                     tx=perf_session,
                 )
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Performance review audit event persist skipped: %s", exc)
             await store.commit_tx(tx=perf_session)
 
             skip_log = (
@@ -441,8 +441,8 @@ async def check_system_health_trend(scheduler: Any, session: Any) -> None:
                     "This suggests: (1) Haiku prescreen too aggressive, "
                     "(2) Market in ranging regime, or (3) Data quality issues."
                 )
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Full-WAIT notification skipped: %s", exc)
 
 
 async def cleanup_user_market_intel(cycle_id: str) -> dict:

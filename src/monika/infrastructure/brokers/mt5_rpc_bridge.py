@@ -197,8 +197,8 @@ def _deserialize_value(obj: Any) -> Any:
                 if dtype_spec and not records:
                     np_dtype = [(str(name), str(fmt)) for name, fmt in dtype_spec]
                     return np.empty(0, dtype=np_dtype)
-            except ImportError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except ImportError as exc:
+                logger.debug("NumPy unavailable in MT5 RPC bridge, returning SimpleNamespace list: %s", exc)
             return [SimpleNamespace(**rec) for rec in records]
         return {k: _deserialize_value(v) for k, v in obj.items()}
     return obj
@@ -358,8 +358,8 @@ class MT5AuthenticatedRpcClient:
         except Exception:
             try:
                 sock.close()
-            except OSError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except OSError as exc:
+                logger.debug("Closing failed MT5 RPC socket skipped: %s", exc)
             raise
 
     def call(self, method: str, *args: Any, **kwargs: Any) -> Any:
@@ -386,8 +386,8 @@ class MT5AuthenticatedRpcClient:
             if self._sock is not None:
                 try:
                     self._sock.close()
-                except OSError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except OSError as exc:
+                    logger.debug("MT5 RPC socket close skipped: %s", exc)
                 self._sock = None
 
     def __getattr__(self, name: str) -> Any:
@@ -413,7 +413,7 @@ def main() -> int:
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+        logger.info("Authenticated MT5 RPC server interrupted by user; shutting down.")
     finally:
         srv.server_close()
     return 0

@@ -186,8 +186,8 @@ class StallGuard:
                 res_str = f"{tool_name}:{json.dumps(tool_result, sort_keys=True, default=str)}"
                 h = hashlib.md5(res_str.encode("utf-8")).hexdigest()
                 self.seen_content_hashes.append(h)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("StallGuard result content digest hashing skipped for %s: %s", tool_name, exc)
 
     def record_call(
         self,

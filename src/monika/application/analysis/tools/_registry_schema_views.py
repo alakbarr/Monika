@@ -118,8 +118,8 @@ def _enrich_description_and_schema(
                     fn_doc = inspect.getdoc(fn) if fn is not None else None
                     if fn_doc:
                         clean_desc = fn_doc.splitlines()[0].strip()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Handler docstring fallback inspection skipped: %s", exc)
 
     if not clean_desc:
         clean_desc = f"Execute Monika tool '{canonical.replace('_', ' ')}'."
@@ -243,8 +243,8 @@ def resolve_registry_name(registry: UnifiedToolRegistry, name: str) -> str:
             if def_resolved and def_resolved != curr:
                 curr = def_resolved
                 continue
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Default alias resolution stopped at %s: %s", curr, exc)
         break
     return curr
 
@@ -444,8 +444,8 @@ def _build_entry_from_default_tool_obj(
     if inspect.isclass(raw_handler):
         try:
             raw_handler = raw_handler()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Handler class zero-arg instantiation skipped: %s", exc)
     exec_attr = getattr(raw_handler, "execute", None)
     is_async_handler = True
     if callable(exec_attr):

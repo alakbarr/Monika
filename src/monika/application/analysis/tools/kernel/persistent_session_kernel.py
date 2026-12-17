@@ -377,8 +377,8 @@ class PersistentSessionKernel:
                     chunk = self.proc.stderr.read(4096)
                     if not chunk:
                         break
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Persistent session stderr drain stopped: %s", exc)
 
         threading.Thread(target=_drain_stderr, daemon=True).start()
         logger.debug(f"[PersistentSessionKernel] Spawned runner PID {self.proc.pid} for session {self.session_id}")
@@ -499,8 +499,8 @@ class PersistentSessionKernel:
             if success:
                 return res
             raise res
-        except queue.Empty:
-            raise TimeoutError("Kernel response wait timeout")
+        except queue.Empty as exc:
+            raise TimeoutError("Kernel response wait timeout") from exc
 
     def terminate(self) -> None:
         """Kill the kernel subprocess and clean up temporary directory."""
@@ -509,22 +509,22 @@ class PersistentSessionKernel:
                 if self.proc.stdin:
                     try:
                         self.proc.stdin.close()
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Persistent session stdin close skipped: %s", exc)
                 if self.proc.stdout:
                     try:
                         self.proc.stdout.close()
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Persistent session stdout close skipped: %s", exc)
                 if self.proc.stderr:
                     try:
                         self.proc.stderr.close()
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Persistent session stderr close skipped: %s", exc)
                 self.proc.kill()
                 self.proc.wait(timeout=2.0)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Persistent session process kill/wait skipped: %s", exc)
             self.proc = None
         if hasattr(self, "_h_job") and self._h_job is not None:
             try:
@@ -532,20 +532,20 @@ class PersistentSessionKernel:
                 from monika.domain.ports.tool_runtime_port import ToolRuntimePort
 
                 resolve_port("tool_runtime_port", ToolRuntimePort).terminate_win32_job(self._h_job)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Persistent session Win32 job termination skipped: %s", exc)
             self._h_job = None
         if hasattr(self, "_death_w_fd") and self._death_w_fd is not None:
             try:
                 os.close(self._death_w_fd)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Persistent session death pipe close skipped: %s", exc)
             self._death_w_fd = None
         self._is_alive = False
 
         if self._temp_dir:
             try:
                 self._temp_dir.cleanup()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Persistent session tempdir cleanup skipped: %s", exc)
             self._temp_dir = None

@@ -409,14 +409,22 @@ class Stage2DataBundler(_Stage2FormattersComponent):
                     elif isinstance(chart_res, str):
                         png_path = chart_res
 
-                    if raw_bytes is None and png_path and Path(png_path).exists():
-                        raw_bytes = await asyncio.to_thread(Path(png_path).read_bytes)
+                    def _read_and_cleanup_chart_sync(
+                        path_str: Optional[str], current_bytes: Optional[bytes]
+                    ) -> Optional[bytes]:
+                        if not path_str:
+                            return current_bytes
+                        p = Path(path_str)
+                        if current_bytes is None and p.exists():
+                            current_bytes = p.read_bytes()
+                        if p.exists():
+                            try:
+                                p.unlink(missing_ok=True)
+                            except OSError as exc:
+                                logger.debug("Non-fatal temp chart unlink failed for %s: %s", path_str, exc)
+                        return current_bytes
 
-                    if png_path and Path(png_path).exists():
-                        try:
-                            Path(png_path).unlink(missing_ok=True)
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                    raw_bytes = await asyncio.to_thread(_read_and_cleanup_chart_sync, png_path, raw_bytes)
 
                     if raw_bytes:
                         clamped_bytes, mime_type = await asyncio.to_thread(

@@ -138,8 +138,8 @@ class SqlAlchemyServiceDashboardQueryRepository:
                         )
                     )
                     tok_cost = float(tok_res.one()[0] or 0.0)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Token cost query skipped in dashboard budget summary: %s", exc)
                 if tok_cost > 0.0:
                     api_cost = tok_cost
                 else:
@@ -147,8 +147,8 @@ class SqlAlchemyServiceDashboardQueryRepository:
                     cost_val = cost_res.scalar_one_or_none()
                     if cost_val:
                         api_cost = float(fast_json.loads(cost_val).get("total_usd_ytd", 0.0))
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("YTD cost summary fallback triggered: %s", exc)
 
         data_freshness: dict[str, object] = {}
         try:
@@ -190,8 +190,8 @@ class SqlAlchemyServiceDashboardQueryRepository:
                     for k, v in (all_usage.get("models") or {}).items()
                 }
                 llm_quota["pool"] = {"provider": "gemini", **dict(all_usage.get("pool") or {})}
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Gemini pool usage summary unavailable: %s", exc)
 
         dead_letter_count = 0
         try:

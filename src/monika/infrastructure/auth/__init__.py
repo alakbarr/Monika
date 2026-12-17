@@ -77,16 +77,16 @@ def detect_subscription_provider_flags(env: dict[str, str] | None = None) -> dic
             or shutil.which("opencode")
             or env_map.get("OPENCODE_CLI_PATH")
         )
-    except Exception:
+    except Exception as exc:
         import logging as _logging
 
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+        _logging.getLogger(__name__).debug("OpenCode auth provider detection skipped: %s", exc)
     try:
         flags["codex"] = flags["codex"] or bool(get_oauth_tokens("codex")) or Path(get_codex_cli_auth_path()).exists()
-    except Exception:
+    except Exception as exc:
         import logging as _logging
 
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+        _logging.getLogger(__name__).debug("Codex auth provider detection skipped: %s", exc)
     try:
         claude_creds_path = Path.home() / ".claude" / ".credentials.json"
         flags["claude_agent"] = bool(
@@ -95,10 +95,10 @@ def detect_subscription_provider_flags(env: dict[str, str] | None = None) -> dic
             or env_map.get("OPENCODE_CLAUDE_PATH")
             or claude_creds_path.exists()
         )
-    except Exception:
+    except Exception as exc:
         import logging as _logging
 
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+        _logging.getLogger(__name__).debug("Claude Agent auth provider detection skipped: %s", exc)
     return flags
 
 

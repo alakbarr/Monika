@@ -60,8 +60,8 @@ class ToolBatchPlanner:
                         canonical = resolved
                     elif asyncio.iscoroutine(resolved):
                         resolved.close()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("ToolBatchPlanner canonical tool resolution skipped: %s", exc)
 
         if canonical in self.BARRIER_TOOLS or tool_name in self.BARRIER_TOOLS:
             return False
@@ -74,8 +74,8 @@ class ToolBatchPlanner:
                         return safe
                     elif asyncio.iscoroutine(safe):
                         safe.close()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("ToolBatchPlanner read-only check skipped: %s", exc)
         return False
 
     def plan_segments(self, tool_calls: List[Dict[str, Any]]) -> List[Tuple[str, List[Dict[str, Any]]]]:

@@ -88,8 +88,8 @@ class DashboardQueryService:
             if ea_hb_file.exists():
                 ts = int(ea_hb_file.read_text().replace("\x00", "").strip().split("|", 1)[0])
                 mt5_connected = (int(time.time()) - ts) < 120
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("EA heartbeat probe skipped during status check: %s", exc)
 
         return {
             "status": "ok" if db_ok else "degraded",
@@ -117,8 +117,8 @@ class DashboardQueryService:
                 ts = int(ea_hb_file.read_text().replace("\x00", "").strip().split("|", 1)[0])
                 heartbeat_age = int(time.time()) - ts
                 mt5_connected = heartbeat_age < 120
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("EA heartbeat age probe skipped: %s", exc)
 
         api_cost_raw = diag.get("api_cost", 0.0)
         api_cost = float(api_cost_raw) if isinstance(api_cost_raw, (int, float)) else 0.0
@@ -338,8 +338,8 @@ class DashboardQueryService:
                 sb = float(risk["starting_balance"])
                 if sb > 0:
                     balance = sb
-            except ValueError, TypeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (ValueError, TypeError) as exc:
+                logger.debug("Ignoring invalid risk.starting_balance %r: %s", risk["starting_balance"], exc)
 
         live_equity: Optional[float] = None
         broker_status = "unconfigured"

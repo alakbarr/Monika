@@ -222,10 +222,10 @@ def _resolve_and_select(mt5: Any, symbol: str) -> str:
                 _SELECTED_SYMBOLS.add(resolved)
         else:
             _SELECTED_SYMBOLS.add(resolved)
-    except Exception:
+    except Exception as exc:
         import logging as _logging
 
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+        _logging.getLogger(__name__).debug("MT5 symbol selection cache update skipped for %s: %s", resolved, exc)
     return resolved
 
 

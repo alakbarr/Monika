@@ -315,8 +315,8 @@ async def reconcile_inflight_orders(synchronizer: Any) -> dict:
                         if isinstance(params, dict):
                             order_sl = order_sl or params.get("sl") or params.get("stop_loss")
                             order_tp = order_tp or params.get("tp") or params.get("take_profit")
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        _ps.logger.debug("Ignoring invalid params_json on reconciled order %s: %s", order.id, exc)
 
                 created_pos = await sync_store.ensure_reconciled_position(
                     {
@@ -352,8 +352,8 @@ async def reconcile_inflight_orders(synchronizer: Any) -> dict:
                         f"terbukti sudah dieksekusi di broker (Ticket: <code>{ticket}</code> @ {fill_price}).\n"
                         f"Status order disinkronkan ke FILLED."
                     )
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    _ps.logger.debug("Reconciled order notification failed for ticket %s: %s", ticket, exc)
             else:
                 matched_pending = None
                 for bo in broker_orders:
@@ -396,8 +396,8 @@ async def reconcile_inflight_orders(synchronizer: Any) -> dict:
                             f"berada dalam status in-flight saat crash/restart.\n"
                             f"Tidak ditemukan di broker. Diberi status INTERRUPTED (tidak di-re-execute)."
                         )
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        _ps.logger.debug("Interrupted order notification failed for %s: %s", order.client_order_id, exc)
 
         await order_store.commit_tx(tx=session)
 

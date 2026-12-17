@@ -114,10 +114,10 @@ class StreamWriterLeaseCoordinator:
 
         try:
             await asyncio.wait_for(surface_lock.acquire(), timeout=timeout_sec)
-        except TimeoutError:
+        except TimeoutError as exc:
             raise LeaseAcquisitionTimeoutError(
                 f"Timed out after {timeout_sec:.1f}s waiting for stream lease on surface '{surface_id}'."
-            )
+            ) from exc
 
         lease_id = str(uuid.uuid4())
         now = time.monotonic()

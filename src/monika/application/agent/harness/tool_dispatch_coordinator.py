@@ -478,8 +478,8 @@ class ToolDispatchCoordinator:
                         is_error=False,
                     )
                 scoped_history.append(format_scoped_tool_call(call.name, args_dict))
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Scoped history evidence recording skipped for %s: %s", call.name, exc)
 
         active_exec = loop_executor if loop_executor is not None else harness.tool_executor
         schema_block = await ToolShieldExecutor.validate_schema_and_repair(

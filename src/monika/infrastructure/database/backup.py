@@ -64,13 +64,13 @@ async def create_backup(settings: dict, force: bool = False) -> Dict[str, Any]:
 
     if "sqlite" in db_url:
         clean_url = db_url.replace("sqlite+aiosqlite:///", "").replace("sqlite:///", "")
-        sqlite_file = (
-            Path(clean_url).resolve() if clean_url and ":memory:" not in clean_url else get_canonical_db_path()
+        sqlite_file = await asyncio.to_thread(
+            lambda: Path(clean_url).resolve() if clean_url and ":memory:" not in clean_url else get_canonical_db_path()
         )
-        if not sqlite_file.exists():
+        if not await asyncio.to_thread(sqlite_file.exists):
             return {"error": f"SQLite database file not found at {sqlite_file}"}
 
-        backup_dir.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(backup_dir.mkdir, parents=True, exist_ok=True)
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         backup_file = backup_dir / f"trading_agent_{timestamp}.db.gz"
 
@@ -85,8 +85,8 @@ async def create_backup(settings: dict, force: bool = False) -> Dict[str, Any]:
             finally:
                 try:
                     tmp_path.unlink(missing_ok=True)
-                except OSError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except OSError as exc:
+                    logger.debug("Non-fatal SQLite backup temp unlink failed: %s", exc)
 
         try:
             async with asyncio.timeout(60.0):

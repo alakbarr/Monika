@@ -129,8 +129,8 @@ class InfrastructureDiagnosticsRuntimeAdapter(DiagnosticsRuntimePort):
                             )
                         )
                         blocked_count = len(lock_res.fetchall())
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("PostgreSQL blocked-locks count query unavailable: %s", exc)
 
                     try:
                         alembic_res = await session.execute(text("SELECT version_num FROM alembic_version;"))

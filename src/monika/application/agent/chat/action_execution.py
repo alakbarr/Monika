@@ -342,10 +342,8 @@ class ActionExecutionComponent(_ChatAgentBase):
                 else:
                     try:
                         duration_hours = float(s)
-                    except ValueError:
-                        import logging as _logging
-
-                        _logging.getLogger("monika.suppressed").debug("suppressed")
+                    except ValueError as exc:
+                        logger.debug("Ignoring invalid pause duration hours %r: %s", s, exc)
             elif "besok" in str(params.get("reason", "")).lower():
                 duration_hours = 12.0
 
@@ -439,10 +437,8 @@ class ActionExecutionComponent(_ChatAgentBase):
                     gate = getattr(svc, "risk_gate", None) or resolve_shared_risk_gate(self.settings)
                     if hasattr(gate, "update_parameters"):
                         gate.update_parameters({str(key): value})
-                except Exception:
-                    import logging as _logging
-
-                    _logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("RiskGate hot parameter update notification skipped for %s: %s", key, exc)
                 return f"[OK] Configuration '{key}' updated to '{value}'."
 
         elif action.action_type == "update_user_preference":

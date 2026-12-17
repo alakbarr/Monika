@@ -188,8 +188,8 @@ class SqlAlchemyAgentRuntimeRepository:
                 finally:
                     try:
                         await conn.rollback()
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as rb_exc:
+                        logger.debug("Agent runtime raw connection rollback skipped: %s", rb_exc)
 
             return DatabaseSchemaInspectionResult(
                 ok=ok,

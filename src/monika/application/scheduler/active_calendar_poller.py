@@ -98,7 +98,7 @@ class ActiveCalendarPoller:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=sleep_seconds)
                 break
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("ActiveCalendarPoller %ss sleep elapsed.", sleep_seconds)
             except asyncio.CancelledError:
                 break
 

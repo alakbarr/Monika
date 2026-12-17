@@ -152,8 +152,8 @@ class FailureClassifier:
         raw = text.strip().lower()
         try:
             return FailureCategory(raw)
-        except ValueError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except ValueError as exc:
+            logger.debug("Unknown FailureCategory %r; falling back to keyword taxonomy: %s", raw, exc)
 
         cleaned = raw.replace("_", " ")
         for category, keywords in cls.KEYWORD_MAPPING.items():

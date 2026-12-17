@@ -210,8 +210,8 @@ async def ai_portfolio_synthesis(
                         f"{sym1}({d1}) & {sym2}({d2}): Correlation={corr_f:.2f}[{source}] -> "
                         f"{'MULTIPLYING RISK' if aligned else 'HEDGING'}"
                     )
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Portfolio synthesis pairwise correlation check skipped for %s/%s: %s", sym1, sym2, exc)
 
     advisory_weights: Dict[str, float] = {}
     advisory_hrp_weights: Dict[str, float] = {}

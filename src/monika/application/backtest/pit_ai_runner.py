@@ -167,8 +167,8 @@ async def _pit_ai_runner__run_ai_confluence_step(
             regime_data = await classify_market_regime(session, symbol, cfg_settings, as_of=current_time)
             if regime_data.get("regime") == "VOLATILE_CHOP" or regime_data.get("volatility_chop", {}).get("chop_block"):
                 continue
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("PIT AI regime prescreen skipped for %s: %s", symbol, exc)
 
         if confluence_score < req_threshold:
             continue

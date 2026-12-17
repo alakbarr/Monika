@@ -390,8 +390,8 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
         try:
             if self.executor and hasattr(self.executor, "session") and self.executor.session:
                 await self.executor.session.rollback()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Stage2Report session rollback skipped (primary path): %s", exc)
 
     # Inject alpha lessons
     try:
@@ -423,8 +423,8 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
         try:
             if self.executor and hasattr(self.executor, "session") and self.executor.session:
                 await self.executor.session.rollback()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Stage2Report session rollback skipped (primary path): %s", exc)
 
     # Quantitative Playbook Signal Screener (Pillar 1: Institutional Screener)
     try:
@@ -602,7 +602,7 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
         if compressor_cls is not None:
             compressor = compressor_cls(self.executor.settings if hasattr(self, "executor") else self.settings)
             bundle = compressor.compress_stage2_bundle(bundle, symbol=symbol, max_tokens=16000)
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Stage2Report bundle compression skipped for %s: %s", symbol, exc)
     logger.info(f"[{symbol}] Stage2 bundle ready: {len(data)} datasets, {len(bundle)} chars")
     return bundle, data

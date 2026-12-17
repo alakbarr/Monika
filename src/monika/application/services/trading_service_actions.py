@@ -107,8 +107,8 @@ async def close_position(
                 if realized_pnl is None and "pnl" in res:
                     try:
                         realized_pnl = float(res["pnl"])
-                    except ValueError, TypeError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except (ValueError, TypeError) as exc:
+                        logger.debug("Ignoring invalid closed position PnL %r: %s", res["pnl"], exc)
             elif res is False:
                 logger.error(f"[TradingService] Failed to close live position {ticket}: broker returned False")
                 return False
@@ -268,8 +268,8 @@ async def close_positions_batch(
                     if "pnl" in res:
                         try:
                             realized_pnl = float(res["pnl"])
-                        except ValueError, TypeError:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except (ValueError, TypeError) as exc:
+                            logger.debug("Ignoring invalid batch closed position PnL %r: %s", res["pnl"], exc)
                 elif res is False:
                     failed_count += 1
                     continue

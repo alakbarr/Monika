@@ -221,8 +221,8 @@ class LayeredMemoryManager:
                     parts.append(
                         f"- {p['timestamp'][:10]} {stage_prefix}{p['decision']} (conf={p['confidence']:.2f}{pnl_str}): {p['content'][:85]}"
                     )
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("LayeredMemory episodic recall lookup skipped: %s", exc)
 
         if not session:
             # 6. Active crystallized playbook memory (W9) wrapped in untrusted heuristic tags
@@ -271,8 +271,8 @@ class LayeredMemoryManager:
                     wins = sum(1 for t in trades if (t.get("pnl_pct") or 0.0) > 0)
                     wr = wins / len(trades) * 100
                     parts.append(f"- Win rate: {wr:.0f}% ({len(trades)} trades)")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("LayeredMemory closed trade win-rate summary skipped: %s", exc)
 
             # 3b. Domain Experience Library lessons (regime-specific slug first, symbol fallback)
             try:
@@ -319,8 +319,8 @@ class LayeredMemoryManager:
                         f"- Pattern Consensus: {str(p_entry.get('overall_bias', '')).upper()} "
                         f"({str(p_entry['confidence']).upper()} confidence)"
                     )
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("LayeredMemory pattern similarity context skipped: %s", exc)
 
             # 6. Active crystallized playbook memory (W9) wrapped in untrusted heuristic tags
             pb_mem = await self.get_playbook_memory(symbol, regime=regime)
@@ -455,8 +455,8 @@ class LayeredMemoryManager:
                 from monika.application.analysis.memory.chronicle_writer import ChronicleWriter
 
                 geo_tag = await ChronicleWriter(self.settings).get_macro_state_summary(session)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("LayeredMemory chronicle macro summary skipped: %s", exc)
 
             regime_parts = [f"{macro_regime}", f"RISK_{risk_sent}", f"{dxy_trend}", f"{vix_str}"]
             if geo_tag:
@@ -545,6 +545,6 @@ class LayeredMemoryManager:
             for line in notes.split("\n"):
                 if "Accuracy" in line:
                     return line.strip()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("LayeredMemory calibrated threshold accuracy summary skipped: %s", exc)
         return "Baseline active"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 import json
 import logging
@@ -33,8 +34,8 @@ def record_mast_event(
             prevented=prevented,
             metadata=dict(metadata) if metadata else None,
         )
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("MAST hook telemetry recording skipped: %s", exc)
 
 
 def has_pending_steering(harness: Any, steering_queue: Any = None) -> bool:
@@ -67,11 +68,18 @@ async def maybe_capture_interactive_workspace_snapshot(
     meta = getattr(turn_state, "metadata", None)
     if isinstance(meta, dict) and meta.get("_interactive_snapshot_id"):
         return str(meta["_interactive_snapshot_id"])
-    ws_cwd = merged_guard_ctx.get("workspace_cwd")
+
+    def _resolve_ws_dir_sync(raw_cwd: Any) -> Optional[str]:
+        cwd = raw_cwd
+        if not cwd:
+            paths, _ = _extract_mutation_target_paths(eff_name, eff_args)
+            cwd = os.path.dirname(os.path.abspath(paths[0])) if paths else None
+        if not cwd or not os.path.isdir(str(cwd)):
+            return None
+        return str(cwd)
+
+    ws_cwd = await asyncio.to_thread(_resolve_ws_dir_sync, merged_guard_ctx.get("workspace_cwd"))
     if not ws_cwd:
-        paths, _ = _extract_mutation_target_paths(eff_name, eff_args)
-        ws_cwd = os.path.dirname(os.path.abspath(paths[0])) if paths else None
-    if not ws_cwd or not os.path.isdir(str(ws_cwd)):
         return None
     try:
         from monika.core.primitives.workspace_snapshot import WorkspaceSnapshot
@@ -177,6 +185,6 @@ def attach_outcome_hint_and_card(
             card = build_presentation_card(tool_name, args_dict, outcome.content)
             if card is not None:
                 outcome = replace(outcome, presentation_card=wrap_presentation_card(card))
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Tool presentation card build skipped for %s: %s", tool_name, exc)
     return apply_hook_context_notes(outcome, tool_name, notes or [])

@@ -357,8 +357,8 @@ async def _auto_fetch_h4_atr(
                 val = raw.get("atr", raw.get("value")) if isinstance(raw, dict) else raw
                 if isinstance(val, (int, float)) and not isinstance(val, bool) and float(val) > 0:
                     return float(val)
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("DailyRangeCalculator DB ATR lookup skipped: %s", exc)
 
     try:
         h4_scalars = await repo.get_ohlcv_bars_window(symbol, "H4", as_of=effective_as_of, limit=15, ascending=False)
@@ -391,8 +391,8 @@ async def _auto_fetch_h4_atr(
                         tr = h_val - l_val
                     trs.append(tr)
                 return sum(trs) / len(trs)
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("DailyRangeCalculator OHLCV TR fallback skipped: %s", exc)
     return None
 
 

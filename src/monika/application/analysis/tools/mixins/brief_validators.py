@@ -388,8 +388,8 @@ async def validate_key_data_points(
                     f"DATA_MISMATCH: Restated DXY trend='{kdp.get('dxy_trend_5d')}', but verified empirical tool "
                     f"output indicates trend_5d='{real_trend}'. Re-verify get_dxy() output before resubmission."
                 )
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Empirical DXY drift check skipped: %s", exc)
     try:
         real_vix = await executor.execute("get_vix", {"force_refresh": True})
         if not real_vix.get("error"):
@@ -404,10 +404,10 @@ async def validate_key_data_points(
                             f"DATA_MISMATCH: Claimed VIX={claimed_close}, but latest verified VIX "
                             f"close={real_close}. Re-verify reading from get_vix()."
                         )
-                except TypeError, ValueError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+                except (TypeError, ValueError) as exc:
+                    logger.debug("VIX numeric comparison skipped: %s", exc)
+    except Exception as exc:
+        logger.debug("Empirical VIX check skipped: %s", exc)
     try:
         if kdp.get("fedwatch_dominant_pct") is not None:
             real_fw = await executor.execute("get_fedwatch_probabilities", {"force_refresh": True})
@@ -440,8 +440,8 @@ async def validate_key_data_points(
                     fed_dom = fed_exp.get("dominant_probability_pct")
                     if fed_dom is not None:
                         all_meeting_dominant_probs.append(float(fed_dom))
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("FedWatch expectation probability parse skipped: %s", exc)
 
                 if all_meeting_dominant_probs:
                     claimed = float(kdp.get("fedwatch_dominant_pct"))
@@ -452,8 +452,8 @@ async def validate_key_data_points(
                             f"DATA_MISMATCH: Kamu menyatakan FedWatch dominant={claimed}% (Claimed FedWatch dominant={claimed}%), "
                             f"but nearest verified empirical probability terdekat={closest_prob}%. Re-verify get_fedwatch_probabilities() output."
                         )
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Empirical FedWatch check skipped: %s", exc)
     try:
         if kdp.get("fedwatch_repricing_delta_pct") is not None:
             real_fw_comp = await executor.execute(
@@ -465,16 +465,16 @@ async def validate_key_data_points(
                 for d_val in (c.get("deltas_pct") or {}).values():
                     try:
                         all_deltas.append(float(d_val))
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Skipping non-numeric deltas_pct entry: %s", exc)
                 for k in ("deltas", "deltas_pct", "prior_1d", "prior_1w", "prior_1m"):
                     val_dict = c.get(k)
                     if isinstance(val_dict, dict):
                         for v in val_dict.values():
                             try:
                                 all_deltas.append(float(v))
-                            except Exception:
-                                logging.getLogger("monika.suppressed").debug("suppressed")
+                            except Exception as exc:
+                                logger.debug("Skipping non-numeric fedwatch delta dict value: %s", exc)
                     elif isinstance(val_dict, (int, float)):
                         all_deltas.append(float(val_dict))
 
@@ -487,8 +487,8 @@ async def validate_key_data_points(
                         for v in val_dict.values():
                             try:
                                 all_deltas.append(float(v))
-                            except Exception:
-                                logging.getLogger("monika.suppressed").debug("suppressed")
+                            except Exception as exc:
+                                logger.debug("Skipping non-numeric fedwatch delta dict value: %s", exc)
                     elif isinstance(val_dict, (int, float)):
                         all_deltas.append(float(val_dict))
 
@@ -499,8 +499,8 @@ async def validate_key_data_points(
                     errors.append(
                         f"DATA_MISMATCH: Claimed fedwatch_repricing_delta_pct={claimed_delta}%, but nearest empirical delta={min(all_deltas, key=lambda d: abs(claimed_delta - d))}%. Re-verify output from fedwatch.comparisons."
                     )
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Empirical FedWatch repricing delta check skipped: %s", exc)
     try:
         tol_yield_bp = (
             executor.settings.get("data_quality", {}).get("key_data_tolerance", {}).get("treasury_10y_yield_bp", 15.0)
@@ -516,8 +516,8 @@ async def validate_key_data_points(
                         f"DATA_MISMATCH: Claimed 10Y yield={claimed_10y}%, but verified empirical yield={real_10y}%. "
                         f"Re-verify reading from get_treasury_yields()."
                     )
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Empirical 10Y yield check skipped: %s", exc)
     try:
         tol_cot_pct = executor.settings.get("data_quality", {}).get("key_data_tolerance", {}).get("cot_leveraged_pct")
         if tol_cot_pct is not None and kdp.get("cot_leveraged_long_pct") is not None:
@@ -568,8 +568,8 @@ async def validate_key_data_points(
                             f"(diff > tolerance {tol_cot_pct}%). Set 'cot_currency'/'cot_market_code' to match "
                             f"the quoted asset and use leveraged_long_pct (not percentile_rank)."
                         )
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Empirical COT positioning check skipped: %s", exc)
     return errors
 
 
@@ -590,8 +590,8 @@ async def cross_check_all_currencies_priced_in(
         try:
             probs = fedwatch_res["meetings"][0]["probabilities"].get("probabilities", {})
             fedwatch_prob = max((v.get("probability", 0) for v in probs.values() if isinstance(v, dict)), default=None)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("FedWatch dominant prob extract skipped: %s", exc)
         if fedwatch_res.get("comparisons"):
             try:
                 c0 = fedwatch_res["comparisons"][0]
@@ -599,8 +599,8 @@ async def cross_check_all_currencies_priced_in(
                 if deltas:
                     max_k = max(deltas.keys(), key=lambda k: abs(deltas[k]))
                     fedwatch_delta = deltas[max_k]
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("FedWatch comparison delta extract skipped: %s", exc)
 
     CURRENCY_COT_MAP = {"EUR": "099741", "GBP": "096742", "JPY": "097741", "AUD": "232741", "XAU": "088691"}
     CURRENCY_PROXY_SYMBOL = {"EUR": "EURUSD", "GBP": "GBPUSD", "JPY": "USDJPY", "AUD": "AUDUSD", "XAU": "XAUUSD"}

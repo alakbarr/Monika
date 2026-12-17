@@ -105,8 +105,8 @@ async def _execution_node_impl(state: TradingState, config: Optional[RunnableCon
                 )
                 if cfg_val:
                     min_confidence = float(cfg_val)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("ExecutionNode auto_execute_min_confidence_override lookup skipped: %s", exc)
 
         start_hr = trading_cfg.get("auto_execute_active_hours_utc_start", 6)
         end_hr = trading_cfg.get("auto_execute_active_hours_utc_end", 22)
@@ -206,8 +206,8 @@ async def _execution_node_impl(state: TradingState, config: Optional[RunnableCon
                         await _graph_runtime().send_warning(
                             "[PERINGATAN] <b>Auto-Execute BLOCKED</b>\nMT5 could not verify account equity."
                         )
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Equity missing block warning notification skipped: %s", exc)
                     summary["execution"] = {"status": "blocked_no_equity_data", "count": 0}
                     return {"summary": summary}
             except Exception as e:

@@ -163,10 +163,8 @@ async def run_tier_deep_research(
                 cb = status_callback(text)
                 if asyncio.iscoroutine(cb):
                     await cb
-            except Exception:
-                import logging as _logging
-
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Deep research status callback skipped: %s", exc)
 
     pool = DynamicSubagentPool(
         settings=agent.settings,

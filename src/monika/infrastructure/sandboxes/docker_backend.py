@@ -213,8 +213,8 @@ class DockerTerminalBackend(BaseTerminalBackend):
             if proc is not None and proc.returncode is None:
                 try:
                     proc.kill()
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("[DockerSandbox] Killing timed-out image pull proc skipped: %s", exc)
             return False
 
     def _hardened_run_flags(
@@ -381,7 +381,7 @@ class DockerTerminalBackend(BaseTerminalBackend):
         if cwd is not None:
             if self.workspace_mount_mode != "ephemeral_tmpfs" and self.workspace_host_dir:
                 host_real = Path(self.workspace_host_dir)
-                cwd_path = Path(os.path.realpath(cwd))
+                cwd_path = Path(await asyncio.to_thread(os.path.realpath, cwd))
                 if cwd_path == host_real:
                     safe_cwd = "/work"
                 elif cwd_path.is_relative_to(host_real):
@@ -452,8 +452,8 @@ class DockerTerminalBackend(BaseTerminalBackend):
             if proc is not None and proc.returncode is None:
                 try:
                     proc.kill()
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("[DockerSandbox] Killing timed-out exec proc skipped: %s", exc)
             # Destroy container unconditionally on timeout so orphan loop/fork bombs cannot survive
             await self._force_remove_container(container_name)
             if eff_session:
@@ -468,8 +468,8 @@ class DockerTerminalBackend(BaseTerminalBackend):
             if proc is not None and proc.returncode is None:
                 try:
                     proc.kill()
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as kill_exc:
+                    logger.debug("[DockerSandbox] Killing errored exec proc skipped: %s", kill_exc)
             return DockerExecResult(
                 stdout="",
                 stderr=f"Docker execution error: {exc}",
@@ -565,6 +565,6 @@ class DockerTerminalBackend(BaseTerminalBackend):
                     timeout=3.0,
                     check=False,
                 )
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("[DockerSandbox] Container cleanup rm -f skipped for %s: %s", sid, exc)
             self._active_containers.pop(sid, None)

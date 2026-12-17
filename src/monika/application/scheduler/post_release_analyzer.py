@@ -143,7 +143,7 @@ class PostReleaseAnalyzer:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=sleep_seconds)
                 break
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("PostReleaseAnalyzer %ss sleep elapsed.", sleep_seconds)
             except asyncio.CancelledError:
                 break
 
@@ -174,7 +174,7 @@ class PostReleaseAnalyzer:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=remaining_wait)
                 return
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("PostReleaseAnalyzer remaining %ss delay elapsed.", remaining_wait)
             except asyncio.CancelledError:
                 return
 
@@ -375,8 +375,8 @@ class PostReleaseAnalyzer:
                     direction = "ABOVE" if diff > 0 else "BELOW"
                     magnitude = abs(diff)
                     line += f" → [{direction} forecast by {magnitude:.2f}]"
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("PostReleaseAnalyzer forecast diff formatting skipped: %s", exc)
             lines.append(line)
 
         if cb_diff_summary:
@@ -563,8 +563,8 @@ class PostReleaseAnalyzer:
                         ),
                         timeout=10.0,
                     )
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("PostReleaseAnalyzer post-release notification skipped: %s", exc)
 
         except Exception as e:
             logger.error(f"[PostReleaseAnalyzer] Re-analysis failed: {e}")

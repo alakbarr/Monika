@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import ast
+import logging
 import os
 from pathlib import Path
 from typing import Any, Dict, List
@@ -42,6 +43,7 @@ def search_workspace_for_symbol(
             file_p = Path(root) / f
             if file_p.is_symlink():
                 continue
+            safe_p = file_p
             try:
                 safe_p = validate_workspace_file(file_p, workspace_root)
                 txt = read_bounded_text(safe_p)
@@ -60,7 +62,8 @@ def search_workspace_for_symbol(
                             )
                             if len(results) >= max_results:
                                 return results
-            except Exception:
+            except Exception as exc:
+                logging.getLogger(__name__).debug("Skipping AST symbol scan for %s: %s", safe_p, exc)
                 continue
     return results
 

@@ -19,6 +19,7 @@ from monika.application.agent.task_registry import TaskRegistry
 from monika.application.plugins.engine.contract import PluginState, TradingPlugin
 from monika.application.plugins.engine.hooks import PluginHook, get_plugin_manager
 from monika.application.plugins.project_hooks_loader import emit_lifecycle_hook_safe, load_project_hooks
+from monika.core.primitives.async_tasks import drain_tracked_tasks, spawn_tracked_task
 from monika.core.primitives.event_bus import (
     BarClosedEvent,
     CircuitBreakerEvent,
@@ -308,6 +309,7 @@ async def stop(self) -> None:
     self.contexts.clear()
 
     self._disposers.clear()
+    await drain_tracked_tasks(self._background_tasks)
     logger.info("[PluginEngine] All plugins stopped and resources disposed cleanly.")
 
 
@@ -315,7 +317,13 @@ def on_config_reloaded(self, new_config: dict) -> None:
     """Synchronous callback for ConfigReloader, scheduling async propagation."""
     try:
         loop = asyncio.get_running_loop()
-        loop.create_task(self.propagate_config_reload(new_config))
+        spawn_tracked_task(
+            self.propagate_config_reload(new_config),
+            task_set=self._background_tasks,
+            name="plugin_engine.propagate_config_reload",
+            logger=logger,
+            loop=loop,
+        )
     except RuntimeError:
         asyncio.run(self.propagate_config_reload(new_config))
 

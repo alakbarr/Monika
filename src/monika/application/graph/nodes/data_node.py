@@ -86,8 +86,8 @@ async def fetch_data_node(state: TradingState, config: Optional[RunnableConfig] 
                     if dt.tzinfo is None:
                         dt = dt.replace(tzinfo=timezone.utc)
                     latest_cal = dt
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Calendar latest date parse skipped: %s", exc)
             if latest_cal is None:
                 latest_cal = await store.get_latest_calendar_fetch_time(as_of=now_curr, tx=session)
 
@@ -480,8 +480,8 @@ async def fetch_data_node(state: TradingState, config: Optional[RunnableConfig] 
                     f"[DARURAT] <b>CRITICAL: Data Freshness Failure ({reason})!</b>\nStage 2 analysis SKIPPED this cycle.\n"
                     f"Errors: {', '.join(validation['errors'][:3])}\nCheck MT5 connection and data fetching."
                 )
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Data freshness failure alert skipped: %s", exc)
             summary["per_asset"] = {"skipped": True, "reason": reason}
             should_pause = True
         elif critical_stale_assets:
@@ -527,8 +527,8 @@ async def fetch_data_node(state: TradingState, config: Optional[RunnableConfig] 
                             f"Full analysis cycle skipped. Trading blocked.\n"
                             f"Will retry next scheduled cycle."
                         )
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Stale data block notification skipped: %s", exc)
                     return {"summary": summary, "should_pause": True, "stale_assets": list(scheduler.asset_universe)}
         except Exception as e:
             logger.error(f"VIX halt check failed (non-fatal, continuing): {e}")
@@ -609,8 +609,8 @@ async def fetch_data_node(state: TradingState, config: Optional[RunnableConfig] 
                 actor="data_node",
                 tx=session,
             )
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Cycle data preparation audit log skipped: %s", exc)
 
         await store.commit_tx(tx=session)
 

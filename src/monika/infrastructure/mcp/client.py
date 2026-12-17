@@ -24,6 +24,7 @@ from monika.core.container import (
     resolve_container_singleton,
 )
 from monika.core.paths import get_repo_root
+from monika.core.primitives.async_tasks import cancel_and_await_task
 from monika.domain.ports.mcp import McpToolRegistrarFn, get_mcp_bridge_registrar
 from monika.core.process_compat import (
     DEFAULT_MAX_LINE_BYTES,
@@ -190,7 +191,7 @@ class McpServerProcess:
                 elif line.startswith("data:"):
                     current_data.append(line[5:].lstrip())
         except asyncio.CancelledError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+            raise
         except Exception as e:
             logger.warning(f"[MCP SSE] Stream reader error for '{self.name}': {e}")
         finally:
@@ -480,7 +481,7 @@ class McpServerProcess:
                 except Exception as e:
                     logger.debug(f"MCP server '{self.name}' malformed response: {e}")
         except asyncio.CancelledError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+            raise
         except Exception as e:
             logger.debug(f"MCP server '{self.name}' reader stopped: {e}")
         finally:
@@ -503,27 +504,15 @@ class McpServerProcess:
                 line_str = line.decode("utf-8", errors="replace").strip()
                 if line_str:
                     logger.debug(f"[MCP {self.name} stderr] {line_str}")
-        except asyncio.CancelledError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug(f"[MCP {self.name} stderr] Drain exited: {exc}")
 
     async def stop(self) -> None:
         """Cleanly terminates the server process or HTTP/SSE session."""
-        if self._listen_task and not self._listen_task.done():
-            self._listen_task.cancel()
-            try:
-                await self._listen_task
-            except BaseException:
-                logging.getLogger("monika.suppressed").debug("suppressed")
-            self._listen_task = None
-        if self._stderr_task and not self._stderr_task.done():
-            self._stderr_task.cancel()
-            try:
-                await self._stderr_task
-            except BaseException:
-                logging.getLogger("monika.suppressed").debug("suppressed")
-            self._stderr_task = None
+        await cancel_and_await_task(self._listen_task, name=f"mcp.{self.name}.listen", logger=logger)
+        self._listen_task = None
+        await cancel_and_await_task(self._stderr_task, name=f"mcp.{self.name}.stderr", logger=logger)
+        self._stderr_task = None
         if self._http_session and not self._http_session.closed:
             await self._http_session.close()
             self._http_session = None
@@ -537,8 +526,8 @@ class McpServerProcess:
             except Exception:
                 try:
                     self.process.kill()
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug(f"[MCP {self.name}] Process kill cleanup note: {exc}")
             self.process = None
 
 
@@ -580,8 +569,8 @@ class McpClientManager(metaclass=ContainerSingletonMeta):
                         McpDeathSupervisor.unregister_process(pid)
                     try:
                         proc.kill()
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("[MCP] Reaped process kill skipped: %s", exc)
                     srv.process = None
             inst.servers.clear()
 

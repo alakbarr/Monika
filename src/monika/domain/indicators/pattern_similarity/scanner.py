@@ -167,10 +167,10 @@ class SimilarityScanner:
             rust_res = dtw_distance_f64(series_a, series_b, radius=sakoe_chiba_radius)
             if rust_res is not None:
                 return rust_res
-        except Exception:
+        except Exception as exc:
             import logging as _logging
 
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+            _logging.getLogger(__name__).debug("Rust DTW acceleration unavailable; falling back to NumPy: %s", exc)
 
         n = len(series_a)
         m = len(series_b)

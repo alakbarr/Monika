@@ -95,10 +95,10 @@ class ReplacementCoordinator:
         lock = await self._get_component_lock(plugin_id)
         try:
             await asyncio.wait_for(lock.acquire(), timeout=timeout_sec)
-        except asyncio.TimeoutError:
+        except asyncio.TimeoutError as exc:
             raise ReplacementTimeoutError(
                 f"Timed out waiting {timeout_sec:.1f}s to acquire replacement lease for '{plugin_id}'."
-            )
+            ) from exc
 
         lease_id = str(uuid.uuid4())
         lease = ReplacementLease(

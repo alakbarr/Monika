@@ -122,8 +122,8 @@ class UniversalCentralBankDiffer:
                     parsed = json.loads(p_json)
                     if isinstance(parsed, list):
                         return parsed
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("UniversalCentralBankDiffer structured paragraphs JSON parse skipped: %s", exc)
             full_text = doc.get("full_text") or doc.get("raw_text") or ""
             if full_text:
                 return full_text.split("\n\n")

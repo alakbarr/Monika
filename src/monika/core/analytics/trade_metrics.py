@@ -37,20 +37,20 @@ def is_trade_win(record: Any) -> bool:
             val = float(pnl)
             if not math.isnan(val) and val != 0:
                 return val > 0
-        except ValueError, TypeError:
+        except (ValueError, TypeError) as exc:
             import logging as _logging
 
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+            _logging.getLogger(__name__).debug("Skipping non-numeric pnl_pct %r: %s", pnl, exc)
 
     if isinstance(pnl_usd, (int, float, Decimal)):
         try:
             val_usd = float(pnl_usd)
             if not math.isnan(val_usd) and val_usd != 0:
                 return val_usd > 0
-        except ValueError, TypeError:
+        except (ValueError, TypeError) as exc:
             import logging as _logging
 
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+            _logging.getLogger(__name__).debug("Skipping non-numeric pnl_usd %r: %s", pnl_usd, exc)
 
     if isinstance(exit_reason, str):
         return exit_reason in ("tp_hit", "partial_tp")

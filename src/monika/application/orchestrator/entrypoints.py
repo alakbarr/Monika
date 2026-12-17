@@ -82,8 +82,8 @@ def release_single_instance_lock() -> None:
                     should_remove = True
             if should_remove and os.path.exists(PID_FILE):
                 os.remove(PID_FILE)
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Stale PID file cleanup skipped: %s", exc)
 
 
 def _is_active_monika_python_process(proc: Any, psutil_mod: Any) -> bool:
@@ -127,8 +127,8 @@ def acquire_single_instance_lock() -> bool:
                                     f"Aborting startup of PID {current_pid} to prevent port/MT5/Telegram conflicts."
                                 )
                                 return False
-                        except psutil.NoSuchProcess, psutil.AccessDenied:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except (psutil.NoSuchProcess, psutil.AccessDenied) as exc:
+                            logger.debug("PID %s inspection skipped during lock check: %s", existing_pid, exc)
         except Exception as e:
             logger.debug(f"[LOCK] Error inspecting PID file: {e}")
 

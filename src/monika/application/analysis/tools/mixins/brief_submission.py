@@ -507,8 +507,8 @@ class FundamentalBriefComponent(_ToolExecutorBase):
         except Exception as e:
             try:
                 await store.rollback_tx(tx=self.session)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as rollback_exc:
+                logger.debug("Rollback failed during anti-anchoring check cleanup: %s", rollback_exc)
             logger.debug(f"Anti-anchoring streak check failed (non-fatal): {e}")
 
         return {

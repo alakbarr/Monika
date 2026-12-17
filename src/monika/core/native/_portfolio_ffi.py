@@ -406,8 +406,8 @@ class NativeRingBufferHandle:
         if hasattr(self, "_ptr") and self._ptr and hasattr(self, "_lib"):
             try:
                 self._lib.monika_ring_buffer_free(self._ptr)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logging.getLogger(__name__).debug("Rust ring buffer release skipped: %s", exc)
             self._ptr = None
 
     def clear(self) -> None:

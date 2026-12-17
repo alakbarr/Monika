@@ -70,8 +70,8 @@ class TradeAuditLogger:
                     if ov_dict and "initial_sl" not in ov_dict:
                         ov_dict["initial_sl"] = float(raw_sl)
                         eff_trailing_override = json.dumps(ov_dict)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Ignoring invalid trailing_override JSON in audit logger: %s", exc)
             pos = Position(
                 order_id=order_id,
                 analysis_id=analysis.id,
@@ -143,8 +143,8 @@ class TradeAuditLogger:
                 logger.error(f"Failed to save position to DB: {e}")
             try:
                 await session.rollback()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as rb_exc:
+                logger.warning("DB session rollback failed after position save error: %s", rb_exc)
             if not auto_commit:
                 raise
             return None

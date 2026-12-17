@@ -9,6 +9,7 @@ Stage 2 per-asset analysis, prescreen, and session trigger benchmark task specs.
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from monika.application.analysis.calculators.unified_threshold_calculator import compute_unified_confluence_threshold
@@ -23,6 +24,8 @@ from ..fixture_loader import (
     get_synthetic_stage2_bundle,
 )
 from .base import BenchmarkCase, _sym
+
+logger = logging.getLogger("Benchmark.TaskSpecs")
 
 
 def _stage2_system_prompt(settings: dict[str, Any], symbol: str, cot_code: str, threshold: int) -> str:
@@ -185,10 +188,8 @@ async def _case_stage2_prescreen(session: Any, settings: dict[str, Any], ex: Any
             vix_val = (vix.get("latest") or {}).get("close", 16.70)
             risk_state = await ex.execute("get_risk_state", {})
             trading_paused = risk_state.get("trading_paused", False)
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Stage2 benchmark risk_state DB lookup fell back to synthetic fixture: %s", exc)
     prompt = (
         f"Quick trading opportunity check for {symbol}.\n"
         f"VIX: {vix_val}\nRisk paused: {trading_paused}\n"

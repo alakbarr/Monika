@@ -107,14 +107,14 @@ class PositionToolHandlers:
                                     if str(p.get("direction", "")).lower() == "buy"
                                     else price_info.get("ask")
                                 )
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Live quote lookup failed for open position %s: %s", sym, exc)
 
                 if not cur_p and session:
                     try:
                         cur_p = await _store().get_latest_price_close(tx=session, symbol=sym)
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("DB latest price close lookup failed for %s: %s", sym, exc)
 
                 if cur_p:
                     cur_p = float(cur_p)

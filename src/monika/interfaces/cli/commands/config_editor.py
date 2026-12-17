@@ -85,11 +85,17 @@ async def _cmd_config_edit(args: Any) -> int:
         console.print(f"{stamp_err('SECURITY')} Empty $EDITOR command.")
         return 2
 
-    resolved_exe = shutil.which(editor_cmd[0])
-    if resolved_exe is None and not Path(editor_cmd[0]).is_file():
+    def _resolve_editor_exe_sync(cmd_name: str) -> Optional[str]:
+        resolved = shutil.which(cmd_name)
+        if resolved is not None:
+            return resolved
+        cand_path = Path(cmd_name)
+        return str(cand_path.resolve()) if cand_path.is_file() else None
+
+    exe_path = await asyncio.to_thread(_resolve_editor_exe_sync, editor_cmd[0])
+    if exe_path is None:
         console.print(f"{stamp_err('SECURITY')} $EDITOR executable '{escape(editor_cmd[0])}' not found on PATH.")
         return 2
-    exe_path = resolved_exe or str(Path(editor_cmd[0]).resolve())
     exe_stem = Path(exe_path).stem.lower()
     if exe_stem not in _ALLOWED_EDITORS:
         console.print(f"{stamp_err('SECURITY')} Rejected non-allowlisted $EDITOR executable '{escape(exe_stem)}'.")
@@ -97,12 +103,26 @@ async def _cmd_config_edit(args: Any) -> int:
     editor_cmd[0] = exe_path
 
     console.print(f"{stamp_info('EDIT')} Opening {escape(edit_target)} with {escape(editor_cmd[0])}...")
-    backup_path: Optional[str] = None
-    if os.path.exists(edit_target):
+
+    def _backup_if_exists(target: str) -> Optional[str]:
+        if not os.path.exists(target):
+            return None
         try:
-            backup_path = str(AtomicConfigWriter.backup(edit_target))
+            return str(AtomicConfigWriter.backup(target))
         except Exception:
-            backup_path = None
+            return None
+
+    def _load_yaml_sync(target: str) -> Any:
+        with open(target, "r", encoding="utf-8") as f:
+            return yaml.safe_load(f)
+
+    def _restore_if_exists(b_path: Optional[str], target: str) -> bool:
+        if b_path and os.path.exists(b_path):
+            shutil.copy2(b_path, target)
+            return True
+        return False
+
+    backup_path = await asyncio.to_thread(_backup_if_exists, edit_target)
     try:
         res = await asyncio.to_thread(subprocess.run, [*editor_cmd, edit_target])
         if res.returncode != 0:
@@ -110,8 +130,7 @@ async def _cmd_config_edit(args: Any) -> int:
             return res.returncode
         if is_plugin:
             try:
-                with open(edit_target, "r", encoding="utf-8") as f:
-                    yaml.safe_load(f)
+                await asyncio.to_thread(_load_yaml_sync, edit_target)
                 console.print(f"{stamp_ok('VALIDATED')} Plugin configuration '{escape(str(plugin_id))}' is valid YAML.")
                 return 0
             except Exception as y_err:
@@ -124,8 +143,7 @@ async def _cmd_config_edit(args: Any) -> int:
             return 0
         except Exception as val_err:
             console.print(f"{stamp_err('INVALID')} Configuration error detected: {escape(str(val_err))}")
-            if backup_path and os.path.exists(backup_path):
-                shutil.copy2(backup_path, edit_target)
+            if await asyncio.to_thread(_restore_if_exists, backup_path, edit_target):
                 console.print(f"{stamp_warn('RESTORED')} Restored previous valid configuration from backup.")
             return 1
     except Exception as e:

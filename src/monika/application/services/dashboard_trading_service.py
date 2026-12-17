@@ -60,8 +60,8 @@ class DashboardTradingService:
                     quote = await mt5_client.get_current_price(sym)
                     if quote:
                         current_quotes[sym] = quote
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Live quote lookup skipped for %s: %s", sym, exc)
 
         results = []
         for p in positions:
@@ -335,8 +335,8 @@ class DashboardTradingService:
                             q = await mt5_client.get_current_price(sym)
                             if q:
                                 live_quotes[sym] = q
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except Exception as exc:
+                            logger.debug("MT5 live quote enrichment skipped for %s: %s", sym, exc)
 
                 def _resolve_pos_pnl(pos_obj: Any) -> Optional[float]:
                     raw_pnl = getattr(pos_obj, "pnl", None)

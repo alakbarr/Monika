@@ -223,8 +223,8 @@ class OrderReconciler:
             if t is not None:
                 try:
                     term_orders_by_ticket[int(t)] = o
-                except ValueError, TypeError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except (ValueError, TypeError) as exc:
+                    logger.debug("OrderReconciler skipping non-integer order ticket %r: %s", t, exc)
             cid = o.get("client_order_id")
             if cid:
                 term_orders_by_cid[str(cid)] = o
@@ -237,14 +237,14 @@ class OrderReconciler:
             if t is not None:
                 try:
                     term_positions_by_ticket[int(t)] = p
-                except ValueError, TypeError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except (ValueError, TypeError) as exc:
+                    logger.debug("OrderReconciler skipping non-integer position ticket %r: %s", t, exc)
             ident = p.get("identifier")
             if ident is not None:
                 try:
                     term_positions_by_identifier[int(ident)] = p
-                except ValueError, TypeError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except (ValueError, TypeError) as exc:
+                    logger.debug("OrderReconciler skipping non-integer position identifier %r: %s", ident, exc)
             comm = p.get("comment")
             if comm:
                 term_positions_by_comment[str(comm)] = p
@@ -478,7 +478,7 @@ class OrderReconciler:
             try:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=self.interval_seconds)
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("OrderReconciler %ss sleep interval elapsed.", self.interval_seconds)
 
     def stop(self) -> None:
         """Signal the reconciliation background loop to terminate gracefully."""

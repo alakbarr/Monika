@@ -7,10 +7,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import logging
 from typing import Any
 
 import numpy as np
 import pandas as pd
+
+logger = logging.getLogger(__name__)
 
 
 def _extract_unix_timestamps(df: pd.DataFrame) -> list[int]:
@@ -29,10 +32,8 @@ def _extract_unix_timestamps(df: pd.DataFrame) -> list[int]:
             try:
                 dt_series = pd.to_datetime(series, utc=True)
                 return [int(ts.timestamp()) for ts in dt_series]
-            except Exception:
-                import logging as _logging
-
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Pandas timestamp conversion fallback for column %s: %s", col, exc)
 
     now_ts = int(datetime.now(timezone.utc).timestamp())
     step = 3600

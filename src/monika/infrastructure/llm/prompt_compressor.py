@@ -208,8 +208,8 @@ def truncate_to_budget(text: str, max_tokens: int) -> str:
                     return res_str
                 curr_budget = int(curr_budget * 0.7)
             return res_str
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Adaptive budget compression fell back to key pruning: %s", exc)
 
     # 2. Embedded JSON inside text / prompt wrapper (e.g. "Prompt:\n{...}")
     import re
@@ -228,8 +228,8 @@ def truncate_to_budget(text: str, max_tokens: int) -> str:
                 assembled = prefix + json.dumps(pruned_json, default=str) + suffix
                 if len(assembled) <= max_chars:
                     return assembled
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Key pruning fallback skipped: %s", exc)
 
     # 3. Non-JSON text fallback: clean boundary cut at newline or sentence
     # SOTA Section Protection: Preserve critical tail blocks like [STRESS TEST], [INVALIDATION], and [ACTIVE MACRO CHRONICLE]
@@ -428,8 +428,8 @@ class PromptBundleCompressor:
             parsed = json.loads(bundle)
             if isinstance(parsed, dict):
                 return self.compress_stage1_dict(parsed, max_tokens=max_tokens)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Stage1 bundle JSON compression fell back to text pruning: %s", exc)
 
         current_tokens = estimate_tokens(bundle)
         if current_tokens <= max_tokens:
@@ -569,8 +569,8 @@ class PromptBundleCompressor:
                 try:
                     parsed = json.loads(trimmed)
                     return self.compress_stage2_dict(parsed, max_tokens=max_tokens)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Stage2 JSON compression fell back to text pruning: %s", exc)
             return self._prune_text_bundle_safely(bundle, max_tokens=max_tokens)
 
         return str(bundle)

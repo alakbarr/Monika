@@ -107,8 +107,8 @@ def generate_monika_tools_client_code(
                         "description": entry.description,
                         "parameters": entry.get_parameters_schema(),
                     }
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("PTC SDK tool schema collection skipped: %s", exc)
 
     type_mapping = {
         "string": "str",
@@ -571,7 +571,7 @@ class PTCExecutor:
             env = get_sanitized_environment()
             env["MONIKA_RPC_PORT"] = str(port)
             env["MONIKA_RPC_TOKEN"] = rpc_server.rpc_token
-            env["PYTHONPATH"] = str(Path(__file__).resolve().parents[4])
+            env["PYTHONPATH"] = await asyncio.to_thread(lambda: str(Path(__file__).resolve().parents[4]))
 
             def _run() -> subprocess.CompletedProcess[str]:
                 import signal
@@ -591,7 +591,7 @@ class PTCExecutor:
                 try:
                     out, err = child.communicate(timeout=30.0)
                     return subprocess.CompletedProcess(child.args, child.returncode, out, err)
-                except subprocess.TimeoutExpired:
+                except subprocess.TimeoutExpired as timeout_exc:
                     if sys.platform == "win32":
                         subprocess.run(
                             ["taskkill", "/F", "/T", "/PID", str(child.pid)],
@@ -605,15 +605,15 @@ class PTCExecutor:
                         except OSError:
                             child.kill()
                     out, err = child.communicate()
-                    raise subprocess.TimeoutExpired(child.args, 30.0, output=out, stderr=err)
+                    raise subprocess.TimeoutExpired(child.args, 30.0, output=out, stderr=err) from timeout_exc
 
             try:
                 proc = await asyncio.to_thread(_run)
             finally:
                 try:
                     os.remove(tmp_path)
-                except OSError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except OSError as exc:
+                    logger.debug("Temp PTC script cleanup failed for %s: %s", tmp_path, exc)
 
             return {
                 "status": "success" if proc.returncode == 0 else "error",

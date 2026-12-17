@@ -266,8 +266,8 @@ class ContextBuilderComponent:
                         )
                         self._bg_tasks.add(_t)
                         _t.add_done_callback(self._bg_tasks.discard)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Failed to enqueue critical skill load alert for %s: %s", symbol, exc)
                 failure_policy = self.settings.get("trading", {}).get("on_skill_load_failure", "abort")
                 if failure_policy == "abort":
                     abort_res = {

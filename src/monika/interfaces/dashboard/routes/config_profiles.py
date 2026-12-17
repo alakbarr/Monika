@@ -97,7 +97,7 @@ async def list_strategy_profiles_impl(
     try:
         settings = (
             await asyncio.to_thread(load_settings, settings_path)
-            if os.path.exists(settings_path)
+            if await asyncio.to_thread(os.path.exists, settings_path)
             else (resolve_container_dependency(eff_container, "settings", get_dashboard_dependency) or {})
         )
     except Exception:

@@ -14,6 +14,7 @@ Features:
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict, Optional
 
 from textual.app import ComposeResult
@@ -29,6 +30,8 @@ from monika.interfaces.cli.formatters import (
     rich_escape_brackets,
 )
 from monika.interfaces.cli.theme import ThemePack, get_theme
+
+logger = logging.getLogger("TradingAgent.TUI")
 
 
 class ApprovalModalScreen(ModalScreen[Optional[str]]):
@@ -141,10 +144,8 @@ class ApprovalModalScreen(ModalScreen[Optional[str]]):
         # Fail-closed default focus: focus Deny so accidental Enter never approves capital risk
         try:
             self.query_one("#btn_deny", Button).focus()
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Approval modal default deny button focus skipped: %s", exc)
         if self._expires_at_ts is not None:
             self._ttl_timer = self.set_interval(1.0, self._tick_ttl)
 
@@ -163,20 +164,16 @@ class ApprovalModalScreen(ModalScreen[Optional[str]]):
             warn = self.query_one("#approval_warning", Static)
             t = self._active_theme()
             warn.update(f"[bold {t.warn}]\\[WARNING] Expires in {remaining}s. Auto-deny on timeout.[/]")
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Approval modal expiry banner refresh skipped: %s", exc)
 
     def _active_theme(self) -> ThemePack:
         try:
             pack = getattr(self.app, "theme_pack", None)
             if isinstance(pack, ThemePack):
                 return pack
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Approval modal theme lookup fell back to default: %s", exc)
         return get_theme()
 
     def compose(self) -> ComposeResult:

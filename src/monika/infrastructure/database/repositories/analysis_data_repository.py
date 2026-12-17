@@ -95,10 +95,10 @@ class SqlAlchemyAnalysisDataRepository:
         if isinstance(val_json, str):
             try:
                 val_json = json.loads(val_json)
-            except Exception:
+            except Exception as exc:
                 import logging as _logging
 
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+                _logging.getLogger(__name__).debug("Ignoring invalid indicator value_json payload: %s", exc)
         return {
             "symbol": getattr(row, "symbol", ""),
             "timeframe": getattr(row, "timeframe", ""),

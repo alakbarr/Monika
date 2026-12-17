@@ -106,8 +106,8 @@ async def _close_stream_handle(stream: Any) -> None:
                 if inspect.isawaitable(res):
                     await res
                 return
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("OpenCode transport close error ignored: %s", exc)
 
 
 async def dispatch_chat_completions(
@@ -199,7 +199,7 @@ async def dispatch_chat_completions(
                 chunk = await asyncio.wait_for(stream_iter.__anext__(), timeout=effective_timeout)
             except StopAsyncIteration:
                 break
-            except asyncio.TimeoutError:
+            except asyncio.TimeoutError as exc:
                 now = time.monotonic()
                 timeout_type = "first chunk" if is_first_chunk else "idle"
                 raise StreamTimeoutError(
@@ -207,7 +207,7 @@ async def dispatch_chat_completions(
                     f"for {provider_obj.model} after {chunks_received} chunks",
                     idle_seconds=now - last_event_time,
                     chunks_received=chunks_received,
-                )
+                ) from exc
 
             now = time.monotonic()
             if (now - start_ts) > stream_cfg.safety_timeout:

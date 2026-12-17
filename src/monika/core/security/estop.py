@@ -46,8 +46,8 @@ def get_estop_file_path() -> Path:
 
     try:
         return get_repo_root() / "ESTOP"
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Repo root resolution unavailable for ESTOP, using base_dir: %s", exc)
 
     base_estop = get_base_dir() / "ESTOP"
     if base_estop.exists():

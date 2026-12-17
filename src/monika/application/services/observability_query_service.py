@@ -98,8 +98,8 @@ class ObservabilityQueryService:
                 try:
                     content = f.read_text(encoding="utf-8")
                     is_stale = "[STATUS: STALE]" in content
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Workspace brief staleness check skipped (%s): %s", f, exc)
                 symbols_map[sym]["children"].append(
                     {
                         "name": name,

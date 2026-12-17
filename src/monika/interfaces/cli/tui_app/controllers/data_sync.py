@@ -42,8 +42,8 @@ class TuiDataSyncController:
             loop = asyncio.get_running_loop()
             if not loop.is_closed():
                 self.app._track_task(asyncio.create_task(self.refresh_data()))
-        except RuntimeError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except RuntimeError as exc:
+            logger.debug("TUI initial refresh skipped outside running event loop: %s", exc)
 
     async def refresh_data(self) -> None:
         if self.app._refresh_lock.locked():
@@ -215,8 +215,8 @@ class TuiDataSyncController:
                 self.app._context_used = int(ctx_summary["used_tokens"])
                 self.app._context_max = int(ctx_summary["max_context_window"])
                 self.app._cache_hit_rate = float(ctx_summary["cache_hit_rate"])
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("TUI context summary probe skipped: %s", exc)
         self.app._budget_tier = (
             "T3 (CRIT 20%)"
             if self.app._cost_usd > 5.0
@@ -273,5 +273,5 @@ class TuiDataSyncController:
                 budget_tier=getattr(self.app, "_budget_tier", "T1 (100%)"),
                 terminal_width=getattr(self.app, "terminal_width", 100),
             )
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("TUI status bar render skipped: %s", exc)

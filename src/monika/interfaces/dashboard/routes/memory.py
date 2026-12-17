@@ -73,7 +73,7 @@ async def get_reflections(
         )
     except Exception as e:
         logger.error(f"Error fetching decision reflections: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch decision reflections.")
+        raise HTTPException(status_code=500, detail="Failed to fetch decision reflections.") from e
 
 
 @memory_router.get("/lessons", response_model=List[CandidateLessonItem])
@@ -87,7 +87,7 @@ async def get_lessons(
         return await MemoryQueryService.get_lessons(symbol=symbol, status=status, limit=limit)
     except Exception as e:
         logger.error(f"Error fetching candidate lessons: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch candidate lessons.")
+        raise HTTPException(status_code=500, detail="Failed to fetch candidate lessons.") from e
 
 
 @memory_router.get("/playbooks", response_model=List[PlaybookRuleItem])
@@ -117,7 +117,7 @@ async def search_memory(
         )
     except Exception as e:
         logger.error(f"Error during memory search: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Memory search failed.")
+        raise HTTPException(status_code=500, detail="Memory search failed.") from e
 
 
 class PlaybookRollbackRequest(BaseModel):

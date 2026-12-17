@@ -11,6 +11,7 @@ and toggling individual EdgeStrategy modules without altering paper/live executi
 from __future__ import annotations
 
 import argparse
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -195,12 +196,16 @@ class StrategySubcommand(Subcommand):
                 return 2
             enable_flag = action == "enable"
             target_path = Path(cfg_path_arg) if cfg_path_arg else Path(resolve_config_path())
-            existing: dict[str, Any] = {}
-            if target_path.exists():
-                with open(target_path, encoding="utf-8") as fh:
-                    loaded = yaml.safe_load(fh)
-                    if isinstance(loaded, dict):
-                        existing = loaded
+
+            def _read_existing_yaml(path: Path) -> dict[str, Any]:
+                if path.exists():
+                    with open(path, encoding="utf-8") as fh:
+                        loaded = yaml.safe_load(fh)
+                        if isinstance(loaded, dict):
+                            return loaded
+                return {}
+
+            existing = await asyncio.to_thread(_read_existing_yaml, target_path)
 
             merged = copy.deepcopy(existing)
             trading = merged.setdefault("trading", {})

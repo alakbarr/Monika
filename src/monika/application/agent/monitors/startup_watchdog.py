@@ -59,8 +59,8 @@ class StartupWatchdog:
 
         try:
             faulthandler.enable()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("StartupWatchdog faulthandler enable skipped: %s", exc)
 
         self._thread = threading.Thread(
             target=self._watch,
@@ -96,14 +96,14 @@ class StartupWatchdog:
             loop = None
             try:
                 loop = asyncio.get_running_loop()
-            except RuntimeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except RuntimeError as exc:
+                logger.debug("StartupWatchdog running loop unavailable: %s", exc)
 
             if loop is None:
                 try:
                     loop = asyncio.get_event_loop()
-                except RuntimeError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except RuntimeError as exc:
+                    logger.debug("StartupWatchdog default event loop unavailable: %s", exc)
 
             if loop and loop.is_running():
                 tasks = [t for t in asyncio.all_tasks(loop) if not t.done()]
@@ -163,8 +163,8 @@ class StartupWatchdog:
             sys.stderr.flush()
             try:
                 faulthandler.dump_traceback(file=sys.stderr, all_threads=True)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("StartupWatchdog faulthandler dump skipped: %s", exc)
             self._dump_asyncio_tasks_diagnostic()
 
             if self._enforce_exit:

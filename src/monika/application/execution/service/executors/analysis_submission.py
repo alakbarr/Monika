@@ -178,8 +178,8 @@ class AnalysisSubmissionComponent(_ExecutionServiceBase):
                 parsed_to = json.loads(str(t_override_json))
                 if isinstance(parsed_to, dict) and parsed_to.get("skip_trade_plan"):
                     skip_trade_plan = True
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("[%s] Ignoring invalid trailing override JSON: %s", symbol, exc)
 
         # Fase 2: Execution (dengan DB transactional advisory lock, singkat)
         async with transactional_advisory_lock(session, lock_key=f"exec_{symbol}") as is_locked:

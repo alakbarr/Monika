@@ -13,6 +13,7 @@ from monika.application.graph.state import merge_dicts
 from monika.application.graph.workflow import build_trading_graph
 from monika.application.scheduler import _graph_cycle_helpers, _graph_cycle_maintenance
 from monika.application.scheduler.cycle_scheduler import CycleScheduler
+from monika.core.primitives.async_tasks import drain_tracked_tasks, spawn_tracked_task
 from monika.core.primitives.turn_marker import TurnMarker, TurnMarkerManager
 from monika.domain.ports.llm_runtime_port import LlmRuntimePort
 from monika.domain.ports.notification_port import NotificationPort
@@ -97,9 +98,15 @@ class GraphCycleScheduler(CycleScheduler):
                     try:
                         loop = asyncio.get_running_loop()
                         if loop.is_running():
-                            loop.create_task(conn.close())
+                            spawn_tracked_task(
+                                conn.close(),
+                                task_set=self._background_tasks,
+                                name="graph_cycle_scheduler.close_checkpointer_conn",
+                                logger=logger,
+                                loop=loop,
+                            )
                     except RuntimeError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                        logger.debug("No running event loop to close checkpointer pool asynchronously.")
         except Exception as e:
             logger.debug(f"Checkpointer pool close error (non-fatal): {e}")
 
@@ -113,6 +120,7 @@ class GraphCycleScheduler(CycleScheduler):
                         await conn.close()
                     else:
                         conn.close()
+            await drain_tracked_tasks(self._background_tasks)
         except Exception as e:
             logger.debug(f"Checkpointer pool async close: {e}")
 
@@ -219,8 +227,8 @@ class GraphCycleScheduler(CycleScheduler):
                                 f"Win Rate: {edge_data['win_rate']}% (need >{edge_data['breakeven_win_rate_pct']}%)\n"
                                 f"95% CI: [{edge_data['ci_lower']}% - {edge_data['ci_upper']}%]\n\n{edge_data['action']}"
                             )
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except Exception as exc:
+                            logger.debug("GraphCycleScheduler edge warning notification skipped: %s", exc)
             except Exception as e:
                 logger.debug(f"Edge tracking failed (non-fatal): {e}")
 
@@ -312,8 +320,8 @@ class GraphCycleScheduler(CycleScheduler):
                             actor="graph_cycle_scheduler",
                             tx=start_session,
                         )
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("GraphCycleScheduler cycle-start audit persist skipped: %s", exc)
 
                 prior_insights = {}
                 try:
@@ -430,8 +438,8 @@ class GraphCycleScheduler(CycleScheduler):
                                 f"[SSVP] {len(high_cds_symbols)} symbols WAIT due to SSVP this cycle: {high_cds_symbols}. "
                                 f"Consider running Stage 1 re-analysis if this persists."
                             )
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("GraphCycleScheduler SSVP warning notification skipped: %s", exc)
 
                 elapsed = (datetime.now(timezone.utc) - start).total_seconds()
                 final_state["summary"]["elapsed_total_s"] = elapsed

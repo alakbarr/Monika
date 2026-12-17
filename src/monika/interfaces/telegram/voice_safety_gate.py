@@ -126,13 +126,14 @@ class VoiceSafetyGate:
             r"(?:volume\s*)?(\d+(?:[.,]\d+)?)\s*(?:lot|lots|volume)\b|(?:volume\s+)(\d+(?:[.,]\d+)?)", text
         )
         if lot_match:
+            val_str = ""
             try:
                 val_str = lot_match.group(1) or lot_match.group(2)
                 parsed = float(val_str.replace(",", "."))
                 if 0.01 <= parsed <= 100.0:
                     lots = parsed
-            except ValueError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except ValueError as exc:
+                logger.debug("Voice safety gate invalid lots %r: %s", val_str, exc)
 
         # Check SL and TP if mentioned
         sl = None
@@ -141,15 +142,15 @@ class VoiceSafetyGate:
         if sl_match:
             try:
                 sl = float(sl_match.group(1).replace(",", "."))
-            except ValueError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except ValueError as exc:
+                logger.debug("Voice safety gate invalid SL %r: %s", sl_match.group(1), exc)
 
         tp_match = re.search(r"(?:tp|take profit|target)\s*(?:di|at|pada)?\s*(\d+(?:[.,]\d+)?)", text)
         if tp_match:
             try:
                 tp = float(tp_match.group(1).replace(",", "."))
-            except ValueError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except ValueError as exc:
+                logger.debug("Voice safety gate invalid TP %r: %s", tp_match.group(1), exc)
 
         if not symbol:
             return VoiceTradeProposal(

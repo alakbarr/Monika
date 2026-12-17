@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+logger = logging.getLogger("TradingAgent.PromptAssembler")
 
 from monika.application.analysis.prompt.prompt_sections import _split_memory
 from monika.application.analysis.prompt.risk_contract import build_risk_contract
@@ -236,10 +239,8 @@ def _safe_positive_float(value: Any, fallback: float) -> float:
         parsed = float(value)
         if parsed > 0.0:
             return parsed
-    except TypeError, ValueError:
-        import logging as _logging
-
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+    except (TypeError, ValueError) as exc:
+        logger.debug("Using fallback positive float for %r: %s", value, exc)
     return fallback
 
 
@@ -248,10 +249,8 @@ def _safe_positive_int(value: Any, fallback: int) -> int:
         parsed = int(value)
         if parsed > 0:
             return parsed
-    except TypeError, ValueError:
-        import logging as _logging
-
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+    except (TypeError, ValueError) as exc:
+        logger.debug("Using fallback positive int for %r: %s", value, exc)
     return fallback
 
 

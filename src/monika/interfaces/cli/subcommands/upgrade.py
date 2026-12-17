@@ -251,7 +251,8 @@ class UpgradeSubcommand(Subcommand):
             )
         else:
             node_modules = os.path.join(frontend_dir, "node_modules")
-            should_install_npm = (not os.path.exists(node_modules)) or (
+            node_modules_exists = await asyncio.to_thread(os.path.exists, node_modules)
+            should_install_npm = (not node_modules_exists) or (
                 True if auto_yes else Confirm.ask("Install/update Web Dashboard npm dependencies?", default=True)
             )
             if should_install_npm:
@@ -300,7 +301,7 @@ class UpgradeSubcommand(Subcommand):
         skip_weights = getattr(args, "skip_weights", False)
         if not skip_weights:
             weights_script = os.path.join(base_dir, "scripts", "download_timesfm_weights.py")
-            if os.path.exists(weights_script):
+            if await asyncio.to_thread(os.path.exists, weights_script):
                 dl_weights = (
                     False
                     if auto_yes
@@ -357,9 +358,13 @@ class UpgradeSubcommand(Subcommand):
             root_dir = base_dir
             if os.path.basename(root_dir) == "trading-agent":
                 root_dir = os.path.dirname(root_dir)
+
+            def _write_tier_file_sync(path: str) -> None:
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write("full\n")
+
             tier_file = os.path.join(root_dir, ".monika_tier")
-            with open(tier_file, "w", encoding="utf-8") as f:
-                f.write("full\n")
+            await asyncio.to_thread(_write_tier_file_sync, tier_file)
         except Exception as tier_err:
             console.print(f"  {stamp_warn('TIER')} Could not write .monika_tier: {escape(str(tier_err))}")
 

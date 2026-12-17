@@ -30,8 +30,8 @@ async def compute_context_snapshot_id(
                 structured = json.loads(brief.structured_json)
                 components["currency_bias"] = structured.get("currency_bias", {})
                 components["risk_sentiment"] = structured.get("risk_sentiment", "mixed")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Macro brief structured_json parse skipped: %s", exc)
 
     vix = await repo.get_latest_vix_sample(tx=session)
     if vix is not None:

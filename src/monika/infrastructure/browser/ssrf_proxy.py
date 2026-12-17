@@ -146,13 +146,13 @@ class SSRFEnforcingProxy:
                     break
                 writer.write(data)
                 await writer.drain()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("[SSRFProxy] Pipe loop ended: %s", exc)
         finally:
             try:
                 writer.close()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("[SSRFProxy] Failed closing pipe writer: %s", exc)
 
     async def _read_bounded_chunked_body(self, client_reader: asyncio.StreamReader) -> bytes:
         buf = bytearray()
@@ -201,13 +201,13 @@ class SSRFEnforcingProxy:
         if self._conn_semaphore.locked():
             try:
                 await self._send_status(client_writer, "503 Service Unavailable", "Connection: close\r\n")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("[SSRFProxy] Failed sending 503 status: %s", exc)
             finally:
                 try:
                     client_writer.close()
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("[SSRFProxy] Failed closing rejected client writer: %s", exc)
             return
 
         async with self._conn_semaphore:
@@ -410,28 +410,28 @@ class SSRFEnforcingProxy:
             logger.warning(f"[SSRFProxy] {sec_err}")
             try:
                 await self._send_status(client_writer, "403 Forbidden")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("[SSRFProxy] Failed sending 403 status: %s", exc)
         except asyncio.LimitOverrunError:
             try:
                 await self._send_status(client_writer, "431 Request Header Fields Too Large")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("[SSRFProxy] Failed sending 431 status: %s", exc)
         except (asyncio.IncompleteReadError, ConnectionResetError, BrokenPipeError, ConnectionAbortedError) as exc:
             logger.debug(f"[SSRFProxy] Peer closed connection before request completed: {exc}")
         except Exception as exc:
             logger.warning(f"[SSRFProxy] Upstream proxy error: {exc}")
             try:
                 await self._send_status(client_writer, "502 Bad Gateway")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as send_exc:
+                logger.debug("[SSRFProxy] Failed sending 502 status: %s", send_exc)
         finally:
             if remote_writer is not None:
                 try:
                     remote_writer.close()
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("[SSRFProxy] Failed closing remote writer: %s", exc)
             try:
                 client_writer.close()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("[SSRFProxy] Failed closing client writer: %s", exc)

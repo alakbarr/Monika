@@ -382,8 +382,8 @@ class QuantTearsheetGenerator:
             elif isinstance(closed_at, str):
                 try:
                     dt_closed = datetime.fromisoformat(closed_at)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Could not parse trade closed_at ISO timestamp %r: %s", closed_at, exc)
 
             if dt_closed is not None and dt_closed.tzinfo is None:
                 dt_closed = dt_closed.replace(tzinfo=UTC)

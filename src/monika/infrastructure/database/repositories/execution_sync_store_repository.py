@@ -278,8 +278,8 @@ class SqlAlchemyExecutionSyncStoreRepository(ExecutionSyncStorePort):
             async with isolated_savepoint(session):
                 session.add(Position(**dict(fields)))
                 await session.flush()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logging.getLogger(__name__).debug("Savepoint reconciled position insert skipped: %s", exc)
         return True
 
     async def cancel_pending_orders_on_kill(

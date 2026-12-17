@@ -686,8 +686,8 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
         if existing_val:
             try:
                 data.update(json.loads(existing_val))
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("SkillCrystallizer negative constraint ledger merge skipped: %s", exc)
 
         data["times_triggered"] = int(data.get("times_triggered", 0)) + 1
         if was_profitable:

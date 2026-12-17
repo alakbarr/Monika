@@ -87,8 +87,8 @@ async def handle_get_system_health(
             if upd.tzinfo is None:
                 upd = upd.replace(tzinfo=timezone.utc)
             mt5_connected = (clock.now() - upd).total_seconds() < 180
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("MT5 bridge heartbeat timestamp parse skipped: %s", exc)
 
     # Live MT5 terminal ping & telemetry if module is initialized
     mt5_ping_ms = None
@@ -101,8 +101,8 @@ async def handle_get_system_health(
             raw_ping = getattr(t_info, "ping_last", None)
             if raw_ping is not None:
                 mt5_ping_ms = round(raw_ping / 1000.0, 2) if raw_ping > 1000 else float(raw_ping)
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("MT5 terminal ping info lookup skipped: %s", exc)
 
     ea_heartbeat = "active" if mt5_connected else ("terminal_online" if mt5_terminal_connected else "offline")
 
@@ -523,8 +523,8 @@ async def handle_get_server_telemetry(
                         "memory_pct": round(p.info["memory_percent"] or 0, 1),
                     }
                 )
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Process inspection entry skipped: %s", exc)
 
         return {
             "status": "success",
@@ -579,7 +579,7 @@ async def handle_capture_terminal_screenshot(
     from PIL import Image, ImageDraw
 
     out_dir = Path("data/screenshots")
-    out_dir.mkdir(parents=True, exist_ok=True)
+    await asyncio.to_thread(out_dir.mkdir, parents=True, exist_ok=True)
     ts = int(time.time())
     file_path = str(out_dir / f"terminal_screen_{ts}.png")
 
@@ -680,8 +680,8 @@ async def handle_get_latency_breakdown(
                 raw_ping = float(t_info.ping_last)
                 mt5_ping = round(raw_ping / 1000.0, 2) if raw_ping > 1000 else raw_ping
                 stage_latencies["mt5_broker_network_ping"] = {"current_ms": mt5_ping}
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("MT5 latency telemetry ping probe skipped: %s", exc)
 
         if not stage_latencies:
             return {

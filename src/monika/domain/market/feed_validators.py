@@ -55,8 +55,8 @@ def _parse_timestamp(ts: Union[datetime, str, int, float]) -> datetime:
             if dt.tzinfo is None:
                 return dt.replace(tzinfo=timezone.utc)
             return dt.astimezone(timezone.utc)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Timestamp ISO parsing failed for %r: %s", ts, exc)
     raise ValueError(f"Cannot parse timestamp: {ts}")
 
 

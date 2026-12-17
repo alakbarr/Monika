@@ -71,8 +71,8 @@ class ReadOnlyReplayCache(metaclass=ContainerSingletonMeta):
                 from monika.core.primitives.compaction import get_compaction_registry
 
                 get_compaction_registry().register(inst)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Compaction registry registration skipped for replay cache: %s", exc)
             return inst
 
         return resolve_container_singleton(cls._singleton_key, _create, lock=cls._lock)
@@ -87,8 +87,8 @@ class ReadOnlyReplayCache(metaclass=ContainerSingletonMeta):
                     from monika.core.primitives.compaction import get_compaction_registry
 
                     get_compaction_registry().unregister(inst)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Compaction registry unregister skipped for replay cache: %s", exc)
                 inst.clear()
             clear_container_singleton(cls._singleton_key)
 

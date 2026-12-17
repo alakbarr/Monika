@@ -347,7 +347,8 @@ class Stage1DataBundler:
                                 ev_dt = ev_dt.replace(tzinfo=timezone.utc)
                             if ev_dt <= now_utc:
                                 usd_past_events.append((ev_dt, ev))
-                        except Exception:
+                        except Exception as exc:
+                            logger.debug("Skipping unparseable calendar event time %r: %s", ev_time_str, exc)
                             continue
 
                 if usd_past_events:
@@ -540,8 +541,8 @@ class Stage1DataBundler:
                                         s_clean = s_key.upper().replace("/", "").strip()
                                         if s_clean not in retail_sentiment_map and isinstance(r_info, dict):
                                             retail_sentiment_map[s_clean] = r_info
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except Exception as exc:
+                            logger.debug("Stage1Prefetcher cached retail sentiment parse skipped: %s", exc)
             except Exception as ret_cfg_err:
                 logger.debug(f"Prefetch retail sentiment query non-fatal: {ret_cfg_err}")
 
@@ -747,6 +748,6 @@ class Stage1DataBundler:
                 if compressor_cls is not None:
                     compressor = compressor_cls(self.settings)
                     return compressor.compress_stage1_bundle(compressed, max_tokens=6000)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Stage1Prefetcher prompt compression fell back to raw JSON: %s", exc)
         return json.dumps(compressed, default=str)

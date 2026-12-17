@@ -80,8 +80,8 @@ async def _cmd_pause(args: Any) -> int:
                     console.print(f"{stamp_ok('FORWARD')} Signal forwarded to running Dashboard daemon API.")
                 elif resp.status >= 400:
                     console.print(f"{stamp_warn('API')} Dashboard API returned HTTP {resp.status} on pause.")
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Daemon pause signal forwarding skipped: %s", exc)
     console.print(f"{stamp_ok('PAUSE')} System trading paused successfully.")
     return 0
 
@@ -139,8 +139,8 @@ async def _cmd_resume(args: Any) -> int:
                     console.print(f"{stamp_ok('FORWARD')} Signal forwarded to running Dashboard daemon API.")
                 elif resp.status >= 400:
                     console.print(f"{stamp_warn('API')} Dashboard API returned HTTP {resp.status} on resume.")
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Daemon resume signal forwarding skipped: %s", exc)
     console.print(
         f"{stamp_ok('RESUME')} System trading resumed (all pause, kill-switch, and suspension flags cleared)."
     )
@@ -191,8 +191,8 @@ async def _cmd_unsuspend(args: Any) -> int:
             ) as resp:
                 if resp.status in (200, 201):
                     console.print(f"{stamp_ok('FORWARD')} Signal forwarded to running Dashboard daemon API.")
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Daemon reload signal forwarding skipped: %s", exc)
 
     if is_all:
         if cleared:
@@ -302,8 +302,8 @@ async def _cmd_stop(args: Any) -> int:
         from monika.application.agent.task_registry import mark_clean_shutdown
 
         mark_clean_shutdown()
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Clean shutdown mark write skipped during daemon stop: %s", exc)
 
     if not force:
         try:
@@ -315,8 +315,8 @@ async def _cmd_stop(args: Any) -> int:
             async with aiohttp.ClientSession(headers=headers, timeout=timeout) as session:
                 async with session.post(f"{url}/api/v1/actions/shutdown"):
                     pass
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Graceful daemon HTTP shutdown request skipped: %s", exc)
 
     stopped = False
     try:
@@ -328,14 +328,14 @@ async def _cmd_stop(args: Any) -> int:
                     await asyncio.to_thread(proc.wait, timeout=5.0)
                     stopped = True
                 except psutil.TimeoutExpired:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                    logger.debug("Timed out waiting for daemon PID %s process exit; checking escalation.", pid)
             if not stopped and psutil.pid_exists(pid):
                 proc.kill()
                 try:
                     await asyncio.to_thread(proc.wait, timeout=3.0)
                     stopped = True
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Graceful daemon terminate wait interrupted: %s", exc)
         else:
             stopped = True
     except psutil.NoSuchProcess:
@@ -343,12 +343,15 @@ async def _cmd_stop(args: Any) -> int:
     except Exception as e:
         console.print(f"{stamp_warn('STOP')} Termination notice: {e}")
 
+    def _cleanup_pid_file_sync(path: Optional[str]) -> None:
+        if stopped and path and os.path.exists(path):
+            try:
+                os.remove(path)
+            except OSError as exc:
+                logger.debug("Non-fatal PID file removal note: %s", exc)
+
     pid_file = cli_main.get_pid_file_path()
-    if stopped and pid_file and os.path.exists(pid_file):
-        try:
-            os.remove(pid_file)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+    await asyncio.to_thread(_cleanup_pid_file_sync, pid_file)
 
     if stopped:
         console.print(f"{stamp_ok('STOP')} Monika daemon (PID {pid}) stopped successfully.")

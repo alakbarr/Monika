@@ -149,8 +149,8 @@ def save_persistent_state(watcher: Any) -> None:
         if os.path.exists(tmp_path):
             try:
                 os.remove(tmp_path)
-            except OSError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except OSError as exc:
+                logger.debug("Failed deleting temporary news filter state file %s: %s", tmp_path, exc)
 
 
 async def fetch_new_news(watcher: Any, session: Any) -> list[Any]:

@@ -181,8 +181,8 @@ class MarketStructureService:
                     logger.error(f"Structure analysis failed for {key}: {e}")
                     try:
                         await store.rollback_tx(self.session)
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as rb_exc:
+                        logger.debug("MarketStructure session rollback failed for %s: %s", key, rb_exc)
                     results[key] = _zero_counts()
 
         total_swings = sum(r.get("swing_points", 0) for r in results.values())

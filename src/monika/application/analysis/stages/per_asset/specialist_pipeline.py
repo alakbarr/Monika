@@ -99,8 +99,8 @@ class SpecialistPipelineComponent(_SpecialistPipelineHelpersComponent):
                     )
                     if c_bullets:
                         raw_bundle_data["market_chronicle"] = c_bullets
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("SpecialistPipeline chronicle bullets preload skipped: %s", exc)
 
             data_port = get_analysis_data_port(session)
             if isinstance(raw_bundle_data, dict) and "user_market_intel" not in raw_bundle_data:
@@ -119,8 +119,8 @@ class SpecialistPipelineComponent(_SpecialistPipelineHelpersComponent):
                             )
                     if rel_bullets:
                         raw_bundle_data["user_market_intel"] = rel_bullets
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("SpecialistPipeline user market intel preload skipped: %s", exc)
 
             tech_data_view = self._build_structured_specialist_view(raw_bundle_data, "technical")
             sent_data_view = self._build_structured_specialist_view(raw_bundle_data, "sentiment")

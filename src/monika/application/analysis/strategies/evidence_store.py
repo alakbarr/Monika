@@ -304,8 +304,8 @@ class StrategyEvidenceStore:
             window_end_str = str(data_window_end)
             try:
                 window_end_dt = datetime.strptime(window_end_str[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
-            except Exception:
-                raise ValueError(f"Invalid data_window_end date format: {data_window_end}")
+            except Exception as exc:
+                raise ValueError(f"Invalid data_window_end date format: {data_window_end}") from exc
 
         be_bps = compute_sizing_corrected_breakeven_bps(
             gross_return=gross_return,

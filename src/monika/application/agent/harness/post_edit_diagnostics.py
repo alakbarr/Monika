@@ -315,7 +315,7 @@ async def _collect_single_file_diagnostics(
     workspace_root: Path | None,
 ) -> list[DiagnosticIssue]:
     ext = path.suffix.lower()
-    if ext in _TIER3_SKIP_EXTENSIONS or not path.is_file():
+    if ext in _TIER3_SKIP_EXTENSIONS or not await asyncio.to_thread(path.is_file):
         return []
     size = await asyncio.to_thread(lambda: path.stat().st_size)
     if size > _MAX_DIAGNOSTIC_FILE_BYTES:

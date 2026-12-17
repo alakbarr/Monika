@@ -78,8 +78,8 @@ def format_api_error_summary(status: int, body: str = "", url: str = "") -> str:
                 return f"HTTP {status}: {str(data['error_message']).strip()}"
             if "message" in data:
                 return f"HTTP {status}: {str(data['message']).strip()}"
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Non-JSON HTTP %s error body summary fallback: %s", status, exc)
 
     stripped_body = _HTML_STYLE_SCRIPT_RE.sub(" ", str(body))
     clean_body = re.sub(r"<[^>]+>", " ", stripped_body)

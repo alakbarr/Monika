@@ -150,8 +150,8 @@ class GroqRateLimiter:
                 if tmp_name and os.path.exists(tmp_name):
                     try:
                         os.remove(tmp_name)
-                    except OSError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except OSError as exc:
+                        logger.debug("Failed removing temp Groq rate limit file %s: %s", tmp_name, exc)
                 logger.debug(f"Could not save Groq rate limit state to disk: {e}")
 
     @classmethod

@@ -77,8 +77,8 @@ def inspect_choice_text(choice: Any) -> tuple[str, bool, int, int]:
                         if is_length_truncated:
                             return "", True, 0, len(r_str)
                         return r_str, False, 0, len(r_str)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("OpenAI JSON response envelope check skipped: %s", exc)
 
     return "", is_length_truncated, 0, 0
 

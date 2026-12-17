@@ -223,8 +223,8 @@ class PositionGuardian:
                             "macro_council_fixed_horizon",
                         ):
                             continue
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("PositionGuardian macro-horizon override check skipped: %s", exc)
                 try:
                     cur_px = None
                     if prefetched_positions:
@@ -245,8 +245,8 @@ class PositionGuardian:
                                 tick = await self.execution_service.get_current_price(pos.symbol)
                                 if tick and isinstance(tick, dict):
                                     cur_px = tick.get("bid") if pos.direction == "buy" else tick.get("ask")
-                            except Exception:
-                                logging.getLogger("monika.suppressed").debug("suppressed")
+                            except Exception as exc:
+                                logger.debug("PositionGuardian live quote lookup skipped for %s: %s", pos.symbol, exc)
                         elif hasattr(self.execution_service, "mt5") and hasattr(
                             self.execution_service.mt5, "get_current_price"
                         ):
@@ -254,8 +254,8 @@ class PositionGuardian:
                                 tick = await self.execution_service.mt5.get_current_price(pos.symbol)
                                 if tick and isinstance(tick, dict):
                                     cur_px = tick.get("bid") if pos.direction == "buy" else tick.get("ask")
-                            except Exception:
-                                logging.getLogger("monika.suppressed").debug("suppressed")
+                            except Exception as exc:
+                                logger.debug("PositionGuardian MT5 quote lookup skipped for %s: %s", pos.symbol, exc)
                     if cur_px is None:
                         try:
                             from monika.application.services.market_snapshot_service import MarketSnapshotService
@@ -263,8 +263,8 @@ class PositionGuardian:
                             snap = MarketSnapshotService.get_instance().get_snapshot(pos.symbol)
                             if snap is not None:
                                 cur_px = snap.close
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except Exception as exc:
+                            logger.debug("PositionGuardian snapshot price lookup skipped for %s: %s", pos.symbol, exc)
 
                     threat = await self.evaluate_position_threat_with_decision_model(pos, current_price=cur_px)
                     if threat and (
@@ -397,8 +397,8 @@ class PositionGuardian:
                         ticket_lock = raw_lock
                     elif asyncio.iscoroutine(raw_lock):
                         raw_lock.close()
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("PositionGuardian ticket lock acquisition skipped: %s", exc)
 
             async with ticket_lock if ticket_lock is not None else asyncio.Lock():
                 try:
@@ -529,8 +529,8 @@ class PositionGuardian:
                 actor="position_guardian",
                 tx=session,
             )
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("PositionGuardian audit persistence skipped: %s", exc)
         await session.commit()
 
         return {

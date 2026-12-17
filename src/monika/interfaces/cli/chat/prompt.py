@@ -8,6 +8,7 @@ Prompt session manager with multiline input handling (Shift+Enter/Alt+Enter),
 extended terminal keybinding normalization, dynamic status toolbar, and persistent history.
 """
 
+import logging
 import os
 import sys
 from typing import Callable, Optional
@@ -20,6 +21,8 @@ from prompt_toolkit.styles import Style
 
 from monika.interfaces.cli.chat.completer import ChatCommandCompleter
 from monika.interfaces.cli.chat.theme import GLYPH_USER, ChatPalette, get_chat_palette
+
+logger = logging.getLogger("TradingAgent.CLI.Chat")
 
 
 def _install_key_sequence_patches():
@@ -43,10 +46,8 @@ def _install_key_sequence_patches():
         }
         for seq, mapped in extended_keys.items():
             ANSI_SEQUENCES[seq] = mapped
-    except Exception:
-        import logging as _logging
-
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Optional prompt_toolkit key sequence registration skipped: %s", exc)
 
 
 _install_key_sequence_patches()
@@ -231,10 +232,8 @@ class ChatPromptManager:
                 return await self.session.prompt_async(FormattedText(prompt_message))
             except EOFError, KeyboardInterrupt:
                 return None
-            except Exception:
-                import logging as _logging
-
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Inline chat attachment prompt aborted/skipped: %s", exc)
 
         try:
             import asyncio

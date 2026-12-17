@@ -4,6 +4,7 @@ Secret & Credential Redaction Helpers for Dashboard Config Routes.
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any, Dict, Optional
 
@@ -14,6 +15,7 @@ from monika.core.config.security import (
 )
 
 NON_SENSITIVE_KEYS = set(_CORE_NON_SENSITIVE_KEYS)
+logger = logging.getLogger(__name__)
 
 
 def is_sensitive_key(key: str) -> bool:
@@ -25,18 +27,14 @@ def redact_string_secrets(text: str) -> str:
         from monika.core.security.log_redactor import redact_sensitive_text
 
         text = redact_sensitive_text(text)
-    except Exception:
-        import logging as _logging
-
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Log redactor text pass skipped: %s", exc)
     try:
         from monika.core.security.credential_vault import vault
 
         text = vault.redact(text)
-    except Exception:
-        import logging as _logging
-
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Vault text redaction pass skipped: %s", exc)
     return text
 
 

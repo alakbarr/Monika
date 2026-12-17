@@ -249,8 +249,8 @@ def summarize_mt5_close_deals(deals: Any) -> tuple[float | None, float | None, A
                 if math.isfinite(f_prof):
                     profit_total += Decimal(str(f_prof))
                     has_profit = True
-            except TypeError, ValueError, DecimalException:
-                logging.getLogger("monika.suppressed").debug("suppressed non-finite deal profit")
+            except (TypeError, ValueError, DecimalException) as exc:
+                logging.getLogger(__name__).debug("Skipping non-finite deal profit %r: %s", raw_profit, exc)
         raw_price = deal.get("price") if isinstance(deal, dict) else getattr(deal, "price", None)
         entry_flag = deal.get("entry") if isinstance(deal, dict) else getattr(deal, "entry", None)
         if raw_price is not None and not isinstance(raw_price, bool):
@@ -258,8 +258,8 @@ def summarize_mt5_close_deals(deals: Any) -> tuple[float | None, float | None, A
                 f_px = float(raw_price)
                 if math.isfinite(f_px) and f_px > 0.0 and (exit_price is None or entry_flag == 1):
                     exit_price = f_px
-            except TypeError, ValueError:
-                logging.getLogger("monika.suppressed").debug("suppressed non-finite deal price")
+            except (TypeError, ValueError) as exc:
+                logging.getLogger(__name__).debug("Skipping non-finite deal price %r: %s", raw_price, exc)
         raw_reason = deal.get("reason") if isinstance(deal, dict) else getattr(deal, "reason", None)
         if raw_reason is not None and (reason_code is None or entry_flag == 1):
             reason_code = raw_reason
@@ -297,8 +297,8 @@ def compute_paper_position_pnl_usd(
                 f_usd = float(usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
                 if math.isfinite(f_usd):
                     return f_usd
-        except TypeError, ValueError, DecimalException:
-            logging.getLogger("monika.suppressed").debug("suppressed non-finite paper pnl_pct")
+        except (TypeError, ValueError, DecimalException) as exc:
+            logging.getLogger(__name__).debug("Skipping non-finite paper pnl_pct %r: %s", pnl_pct, exc)
 
     if any(v is None or isinstance(v, bool) for v in (entry_price, exit_price, volume, pip_size, pip_value_per_lot)):
         return None

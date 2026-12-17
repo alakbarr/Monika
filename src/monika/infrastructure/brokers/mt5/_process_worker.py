@@ -315,8 +315,8 @@ class MT5ProcessWorker:
                     self._stderr_lines.append(line)
                     if line:
                         logger.debug(f"[MT5WorkerStderr] {line}")
-            except OSError, ValueError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (OSError, ValueError) as exc:
+                logger.debug("[MT5WorkerStderr] Stream drain closed: %s", exc)
 
         threading.Thread(target=_drain_stderr, args=(proc,), name="MT5WorkerStderr", daemon=True).start()
         return proc
@@ -325,14 +325,14 @@ class MT5ProcessWorker:
     def _close_pipes_and_wait_sync(proc: subprocess.Popen[bytes]) -> None:
         try:
             proc.wait(timeout=3.0)
-        except subprocess.TimeoutExpired, OSError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            logger.debug("[MT5Worker] Subprocess wait timed out or closed: %s", exc)
         for pipe in (proc.stdin, proc.stdout, proc.stderr):
             if pipe is not None:
                 try:
                     pipe.close()
-                except OSError, ValueError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except (OSError, ValueError) as exc:
+                    logger.debug("[MT5Worker] Pipe close skipped: %s", exc)
 
     async def _terminate_and_reap(
         self,
@@ -345,8 +345,8 @@ class MT5ProcessWorker:
         try:
             if proc.poll() is None:
                 proc.kill()
-        except OSError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except OSError as exc:
+            logger.debug("[MT5Worker] Force kill skipped: %s", exc)
         if io_fut is not None:
             io_fut.add_done_callback(_consume_future_exception)
             if not io_fut.done():
@@ -636,10 +636,10 @@ class MT5ProcessWorker:
                 self._critical_waiting_event.set()
         try:
             queue.put_nowait((priority, self._counter, op, args, kwargs, deadline_mono, eff_idempotent, fut))
-        except asyncio.QueueFull:
+        except asyncio.QueueFull as exc:
             self._release_critical_once(priority, fid)
             self._pending_meta.pop(fid, None)
-            raise BrokerConnectionError("MT5 worker queue full (256 items) — terminal IPC may be stalled")
+            raise BrokerConnectionError("MT5 worker queue full (256 items) — terminal IPC may be stalled") from exc
 
         disp_task = asyncio.create_task(dispatched_evt.wait())
         try:
@@ -691,12 +691,9 @@ class MT5ProcessWorker:
         queue = self._queue
         self._queue = None
 
-        if wt_task and not wt_task.done():
-            wt_task.cancel()
-            try:
-                await wt_task
-            except asyncio.CancelledError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+        from monika.core.primitives.async_tasks import cancel_and_await_task
+
+        await cancel_and_await_task(wt_task, name="mt5_process_worker.wait_task", logger=logger)
 
         active_io = self._active_io_fut
         self._active_io_fut = None
@@ -714,8 +711,8 @@ class MT5ProcessWorker:
                 )
                 await asyncio.wait({shut_fut}, timeout=1.0)
                 _consume_future_exception(shut_fut)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("[MT5Worker] Shutdown RPC skipped: %s", exc)
 
         drain_pending_queues_on_close(self, queue)
 

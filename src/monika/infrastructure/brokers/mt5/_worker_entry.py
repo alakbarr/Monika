@@ -187,8 +187,8 @@ def main() -> None:
         for stream in (in_stream, out_stream):
             try:
                 stream.close()
-            except OSError, ValueError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (OSError, ValueError) as exc:
+                logging.getLogger(__name__).debug("MT5 worker stream close skipped: %s", exc)
 
 
 if __name__ == "__main__":

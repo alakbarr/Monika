@@ -236,8 +236,8 @@ class SubmitFundamentalBriefSchema(BaseModel):
             if isinstance(data.get("priced_in_assessment"), str):
                 try:
                     data["priced_in_assessment"] = json.loads(data["priced_in_assessment"])
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("BriefSchema priced_in_assessment JSON parse skipped: %s", exc)
 
             # Auto-heal checklist if missing or stringified
             if not data.get("checklist"):

@@ -354,7 +354,8 @@ class PlaybookLifecycleFSM:
                         meta.stale_until_ts = now_ts + (self.STALE_COOLDOWN_HOURS * 3600.0)
                         changed.append(name)
                         logger.info(f"[PlaybookLifecycle] Playbook '{name}' marked STALE due to inactivity.")
-                except Exception:
+                except Exception as exc:
+                    logger.debug("[PlaybookLifecycle] Skipping invalid timestamp for '%s': %s", name, exc)
                     continue
             elif meta.state == PlaybookState.STALE:
                 # If cooldown expired, can auto-transition back to CANDIDATE

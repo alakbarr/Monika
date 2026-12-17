@@ -104,8 +104,8 @@ class TelegramCommandService:
                 if brier is not None:
                     ece_str = f", ECE={ece:.4f}" if ece is not None else ""
                     lines.append(f"\n<b>Confidence Calibration</b>\n• Brier={brier:.4f}{ece_str}")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Confidence calibration stats lookup skipped: %s", exc)
         return lines
 
     @staticmethod
@@ -360,8 +360,8 @@ class TelegramCommandService:
             session_wal: Any = store.get_session_wal_if_exists()
             if session_wal is not None:
                 await asyncio.to_thread(StateRewindManager(session_wal).rewind_session, user_id)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Telegram session WAL rewind skipped for %s: %s", user_id, exc)
         return deleted_count
 
     @staticmethod

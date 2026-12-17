@@ -154,8 +154,8 @@ class CommandRouter:
 
             if get_pairing_manager().is_user_paired("telegram", str(user_id)):
                 return True
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Telegram pairing authorization check skipped for user %s: %s", user_id, exc)
         return False
 
     def is_admin(self, user_id: int) -> bool:

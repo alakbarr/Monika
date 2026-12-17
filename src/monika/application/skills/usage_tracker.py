@@ -57,8 +57,8 @@ def _usage_file_lock(usage_file: Path) -> Iterator[None]:
                         import fcntl
 
                         fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
-                except OSError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except OSError as exc:
+                    logger.debug("Usage tracker flock release skipped: %s", exc)
             fh.close()
 
 

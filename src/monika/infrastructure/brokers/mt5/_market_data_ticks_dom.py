@@ -124,8 +124,8 @@ async def fetch_and_save_all(
                     from monika.infrastructure.database.safe_ops import _safe_expunge_all
 
                     await _safe_expunge_all(session)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logging.getLogger(__name__).debug("Tick DOM backfill session rollback skipped: %s", exc)
                 results[key] = 0
             finally:
                 _OHLCV_IPC_TIMEOUT_CTX.reset(tok)
@@ -404,8 +404,10 @@ def tick_poller_worker(
                                         for s in subs:
                                             if not inspect.iscoroutinefunction(s.handler):
                                                 s.handler(evt)
-                                    except Exception:
-                                        logging.getLogger("monika.suppressed").debug("suppressed")
+                                    except Exception as exc:
+                                        logging.getLogger(__name__).debug(
+                                            "Non-fatal sync tick event subscriber error: %s", exc
+                                        )
                     except Exception as sym_err:
                         _md.logger.debug(f"[MT5TickPoller] Error processing tick for {symbol}: {sym_err}")
         except Exception as loop_err:

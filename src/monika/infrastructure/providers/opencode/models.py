@@ -17,6 +17,8 @@ DEFAULT_OPENCODE_BASE_URL = "https://opencode.ai/inference/go/openai/v1"
 DEFAULT_OPENCODE_GO_ROOT = "https://opencode.ai/inference/go"
 DEFAULT_OPENCODE_ZEN_ROOT = "https://opencode.ai/inference"
 
+logger = logging.getLogger(__name__)
+
 
 def make_opencode_session_id() -> str:
     ts_hex = f"{int(time.time() * 1000) & 0xFFFFFFFFFFFF:012x}"
@@ -326,13 +328,13 @@ def compute_cost_telemetry(
     if billing_source == "balance" and raw_cost is not None:
         try:
             return True, float(raw_cost), "opencode_zen_balance"
-        except TypeError, ValueError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except (TypeError, ValueError) as exc:
+            logger.debug("Ignoring invalid OpenCode balance delta %r: %s", raw_cost, exc)
     if raw_cost is not None:
         try:
             return True, float(raw_cost), "opencode_zen_reported"
-        except TypeError, ValueError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except (TypeError, ValueError) as exc:
+            logger.debug("Ignoring invalid OpenCode reported cost %r: %s", raw_cost, exc)
     est = float(
         cost_usd(model, input_tokens=in_tok, output_tokens=out_tok, cached_tokens=cache_read, provider="opencode")
     )

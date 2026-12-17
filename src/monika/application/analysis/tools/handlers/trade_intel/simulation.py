@@ -183,8 +183,8 @@ async def handle_run_strategy_backtest(
         if raw_end:
             try:
                 end_date = datetime.fromisoformat(str(raw_end)).replace(tzinfo=timezone.utc)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Ignoring invalid simulation end_date %r: %s", raw_end, exc)
 
         if raw_start:
             try:
@@ -641,8 +641,8 @@ async def handle_trigger_market_scan(
     if latest_brief and latest_brief.structured_json:
         try:
             brief_data = json.loads(latest_brief.structured_json)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Latest brief structured_json parse skipped: %s", exc)
 
     recommendations = []
     for a in latest_analyses:

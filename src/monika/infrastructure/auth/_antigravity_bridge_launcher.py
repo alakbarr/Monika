@@ -29,8 +29,8 @@ def cleanup_ephemeral_session_artifacts(gemini_dir: Path, session_id: str | None
             for suffix in (".db", ".db-wal", ".db-shm"):
                 try:
                     (conv_dir / f"{clean_sid}{suffix}").unlink(missing_ok=True)
-                except OSError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except OSError as exc:
+                    _bridge.logger.debug("Failed removing ACP conversation artifact %s%s: %s", clean_sid, suffix, exc)
             shutil.rmtree(brain_dir / clean_sid, ignore_errors=True)
             continue
 
@@ -39,8 +39,8 @@ def cleanup_ephemeral_session_artifacts(gemini_dir: Path, session_id: str | None
                 try:
                     if db_path.is_file():
                         db_path.unlink(missing_ok=True)
-                except OSError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except OSError as exc:
+                    _bridge.logger.debug("Failed removing ACP conversation DB %s: %s", db_path, exc)
         if brain_dir.is_dir():
             for child in brain_dir.iterdir():
                 if child.is_dir():
@@ -48,8 +48,8 @@ def cleanup_ephemeral_session_artifacts(gemini_dir: Path, session_id: str | None
                 else:
                     try:
                         child.unlink(missing_ok=True)
-                    except OSError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except OSError as exc:
+                        _bridge.logger.debug("Failed removing ACP brain file %s: %s", child, exc)
 
 
 def ensure_isolated_gemini_dir(base_dir: Path | None = None, *, prune_existing: bool = False) -> Path:
@@ -85,8 +85,8 @@ def ensure_isolated_sandbox_dir(base_dir: Path | None = None) -> Path:
         for d in (sandbox_dir.parent, sandbox_dir):
             try:
                 os.chmod(d, 0o700)
-            except OSError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except OSError as exc:
+                _bridge.logger.debug("Failed chmod 0o700 on %s: %s", d, exc)
     for doc_name in ("AGENTS.md", "GEMINI.md"):
         (sandbox_dir / doc_name).unlink(missing_ok=True)
     return sandbox_dir
@@ -306,8 +306,8 @@ def probe_agy_cli_auth_status(
                     + "\n"
                 )
                 proc.stdin.flush()
-            except OSError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except OSError as exc:
+                _bridge.logger.debug("Failed flushing session/close notification: %s", exc)
         return {
             "installed": True,
             "authenticated": bool(sid),
@@ -330,8 +330,8 @@ def probe_agy_cli_auth_status(
             try:
                 if proc.stdin:
                     proc.stdin.close()
-            except OSError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except OSError as exc:
+                _bridge.logger.debug("Failed closing probe proc stdin: %s", exc)
             if sys.platform != "win32" and proc.poll() is None:
                 _bridge._terminate_pid_tree(proc.pid)
         if sid:
@@ -404,8 +404,8 @@ def ensure_antigravity_bridge_running(proxy_url: str | None = None, wait_seconds
             from monika.infrastructure.auth.antigravity_profiles import retire_stale_runtime_temp_dirs
 
             retire_stale_runtime_temp_dirs(_bridge.get_antigravity_run_dir())
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            _bridge.logger.debug("Failed retiring stale Antigravity runtime temp dirs: %s", exc)
 
         child_env = _bridge._build_bridge_process_env(port=port, agy_path=agy_binary)
         log_path = _bridge.get_antigravity_run_dir() / "bridge.log"

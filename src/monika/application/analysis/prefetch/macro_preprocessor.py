@@ -468,8 +468,8 @@ class MacroPreprocessor:
             if existing_val:
                 try:
                     existing_data = _parse_preprocessed_json(existing_val) or {}
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("MacroPreprocessor COT merge parse skipped: %s", exc)
             cot = existing_data.get("cot_signals", {})
             logger.info("COT signals reused (no COT data change since last precompute)")
 
@@ -489,8 +489,8 @@ class MacroPreprocessor:
             if existing_val:
                 try:
                     existing_data = _parse_preprocessed_json(existing_val) or {}
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("MacroPreprocessor surprise summary merge parse skipped: %s", exc)
             surprises = existing_data.get("surprise_summary", {})
             logger.info("Surprise summary reused (no new surprise scores)")
 

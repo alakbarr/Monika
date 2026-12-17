@@ -353,19 +353,19 @@ def assert_safe_write_path(target_path: str, safe_root: str | None = None) -> st
     try:
         target.relative_to(root_path)
         is_safe = True
-    except ValueError:
+    except ValueError as exc:
         import logging as _logging
 
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+        _logging.getLogger(__name__).debug("Path %s outside write root %s: %s", target, root_path, exc)
 
     if not is_safe and allow_temp:
         try:
             target.relative_to(temp_dir)
             is_safe = True
-        except ValueError:
+        except ValueError as exc:
             import logging as _logging
 
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+            _logging.getLogger(__name__).debug("Path %s outside temp dir %s: %s", target, temp_dir, exc)
 
     if not is_safe:
         raise SecurityViolationError(
@@ -464,19 +464,19 @@ def assert_safe_read_path(target_path: str, safe_root: str | None = None) -> str
     try:
         target.relative_to(root_path)
         is_safe = True
-    except ValueError:
+    except ValueError as exc:
         import logging as _logging
 
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+        _logging.getLogger(__name__).debug("Path %s outside read root %s: %s", target, root_path, exc)
 
     if not is_safe and allow_temp:
         try:
             target.relative_to(temp_dir)
             is_safe = True
-        except ValueError:
+        except ValueError as exc:
             import logging as _logging
 
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+            _logging.getLogger(__name__).debug("Path %s outside temp dir %s: %s", target, temp_dir, exc)
 
     if not is_safe:
         raise SecurityViolationError(

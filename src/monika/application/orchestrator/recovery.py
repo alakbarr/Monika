@@ -122,8 +122,8 @@ class AgentRecoveryComponent:
                         else:
                             time.sleep(0.1)
                     return
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Recovery stream wait probe skipped: %s", exc)
 
             import select
 
@@ -303,7 +303,7 @@ class AgentRecoveryComponent:
                         await asyncio.wait_for(shutdown_ev.wait(), timeout=wait_interval)
                         break
                     except asyncio.TimeoutError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                        logger.debug("MT5 recovery retry interval %ss elapsed.", wait_interval)
                 else:
                     await asyncio.sleep(min(wait_interval, 0.05))
                 elapsed += wait_interval
@@ -321,8 +321,8 @@ class AgentRecoveryComponent:
                             "Agent berjalan dalam mode degraded.\n"
                             "Position monitoring tetap berjalan; eksekusi baru ditunda."
                         )
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Degraded recovery notification skipped: %s", exc)
                 # Unblock position monitors to operate in degraded mode immediately
                 self._recovery_complete.set()
                 logger.warning("[Recovery] Degraded mode active: _recovery_complete event set.")
@@ -624,8 +624,8 @@ class AgentRecoveryComponent:
                         if self.execution_service and getattr(self.execution_service, "mt5", None):
                             positions = await self.execution_service.mt5.get_open_positions()
                             open_pos_count = len(positions) if positions else 0
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Startup open position count probe skipped: %s", exc)
 
                     await self.telegram_bot.send_notification(
                         f"[SYNC] *Agent Restarted Successfully*\n\n"

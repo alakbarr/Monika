@@ -292,8 +292,8 @@ class EntryCondition(BaseModel):
                         try:
                             data["price"] = float(data[k])
                             break
-                        except ValueError, TypeError:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except (ValueError, TypeError) as exc:
+                            logger.debug("Ignoring invalid condition price %r (%s): %s", data.get(k), k, exc)
             if "detail" not in data or not data.get("detail"):
                 data["detail"] = str(data.get("price") or data.get("type") or "Market entry")
             raw_type = str(data.get("type", "")).strip().lower()
@@ -381,14 +381,14 @@ class ReevaluationTrigger(BaseModel):
                     try:
                         self.price = float(above_m.group(1).replace(",", ""))
                         self.direction = "above"
-                    except ValueError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except ValueError as exc:
+                        logger.debug("Invalid condition threshold price above: %s", exc)
                 elif below_m and not self.price:
                     try:
                         self.price = float(below_m.group(1).replace(",", ""))
                         self.direction = "below"
-                    except ValueError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except ValueError as exc:
+                        logger.debug("Invalid condition threshold price below: %s", exc)
 
             # If price or direction is still missing after extraction, fallback to type='time'
             if self.price is None or not self.direction:

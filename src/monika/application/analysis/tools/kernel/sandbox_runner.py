@@ -541,7 +541,7 @@ class SandboxedKernel:
             if temp_file and temp_file.exists():
                 try:
                     temp_file.unlink()
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Sandbox temp file cleanup skipped for %s: %s", temp_file, exc)
             if sandbox_dir is not None:
                 shutil.rmtree(sandbox_dir, ignore_errors=True)

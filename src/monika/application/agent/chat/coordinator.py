@@ -14,6 +14,8 @@ import re
 from datetime import datetime, timezone
 from typing import Any, AsyncContextManager, Optional, Union
 
+from monika.core.primitives.async_tasks import cancel_and_await_task
+
 from monika.application.agent.chat_tool_router import ChatToolRouter
 from monika.application.analysis.tools.tools_definitions import (
     OPERATOR_INTERACTIVE_TOOLS,
@@ -616,14 +618,11 @@ class ChatAgent(
                             res = typing_callback()
                             if asyncio.iscoroutine(res):
                                 await res
-                        except Exception:
-                            import logging as _logging
-
-                            _logging.getLogger("monika.suppressed").debug("suppressed")
+                        except Exception as exc:
+                            logger.debug("Chat coordinator typing callback skipped: %s", exc)
                 except asyncio.CancelledError:
-                    import logging as _logging
-
-                    _logging.getLogger("monika.suppressed").debug("suppressed")
+                    logger.debug("Chat coordinator typing heartbeat cancelled")
+                    raise
 
             heartbeat_task = asyncio.create_task(_heartbeat_loop())
 
@@ -723,14 +722,7 @@ class ChatAgent(
                 if hasattr(executor, "pop_pending_files"):
                     self._pending_files.extend(executor.pop_pending_files())
         finally:
-            if heartbeat_task:
-                heartbeat_task.cancel()
-                try:
-                    await heartbeat_task
-                except asyncio.CancelledError:
-                    import logging as _logging
-
-                    _logging.getLogger("monika.suppressed").debug("suppressed")
+            await cancel_and_await_task(heartbeat_task, name="chat_coordinator.heartbeat", logger=logger)
 
         if isinstance(response, dict):
             ev_tools = [

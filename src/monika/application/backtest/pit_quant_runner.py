@@ -460,8 +460,8 @@ async def _pit_quant_runner__run_quant_profile_full_mode(self: "PointInTimeBackt
                                         strat_obj, "is_regime_compatible"
                                     ) and not strat_obj.is_regime_compatible(reg_name):
                                         continue
-                            except Exception:
-                                logging.getLogger("monika.suppressed").debug("suppressed")
+                            except Exception as exc:
+                                logger.debug("PIT quant strategy compatibility check skipped for %s: %s", symbol, exc)
 
                         sig_conf = float(sig.confidence or 0.0)
                         rank_score = float((sig.meta or {}).get("ranking_score", sig_conf))

@@ -123,8 +123,8 @@ def repair_tool_name(raw_name: str) -> str:
         if canonical != clean:
             logger.info(f"Registry resolved tool alias: '{clean}' -> '{canonical}'")
             return canonical
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Tool alias registry repair lookup skipped for %r: %s", clean, exc)
 
     return clean
 
@@ -207,8 +207,8 @@ def repair_tool_arguments(args: Any) -> Dict[str, Any]:
     try:
         parsed = json.loads(args_str)
         return _apply_xml_nested_values(parsed) if isinstance(parsed, dict) else parsed
-    except json.JSONDecodeError:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except json.JSONDecodeError as exc:
+        logger.debug("JSON tool argument direct parse failed; trying repair: %s", exc)
 
     cleaned = re.sub(r",\s*([}\]])", r"\1", args_str)
     cleaned = re.sub(r"\bNone\b", "null", cleaned)

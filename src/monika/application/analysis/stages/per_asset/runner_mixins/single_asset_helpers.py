@@ -233,24 +233,24 @@ def extract_entry_price_from_analysis(analysis: Optional[Any]) -> Optional[float
             ez = json.loads(analysis.entry_zone) if isinstance(analysis.entry_zone, str) else analysis.entry_zone
             if isinstance(ez, dict) and "price" in ez:
                 entry_price_val = float(ez["price"])
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("SingleAsset helpers entry_zone parse skipped: %s", exc)
     if entry_price_val is None and analysis:
         if getattr(analysis, "entry_price", None) is not None:
             try:
                 entry_price_val = float(analysis.entry_price)
-            except ValueError, TypeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (ValueError, TypeError) as exc:
+                logger.debug("SingleAsset helpers entry_price parse skipped: %s", exc)
         elif getattr(analysis, "price_at_analysis", None) is not None:
             try:
                 entry_price_val = float(getattr(analysis, "price_at_analysis"))
-            except ValueError, TypeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (ValueError, TypeError) as exc:
+                logger.debug("SingleAsset helpers price_at_analysis parse skipped: %s", exc)
         elif getattr(analysis, "current_price", None) is not None:
             try:
                 entry_price_val = float(getattr(analysis, "current_price"))
-            except ValueError, TypeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (ValueError, TypeError) as exc:
+                logger.debug("SingleAsset helpers current_price parse skipped: %s", exc)
     return entry_price_val
 
 
@@ -305,8 +305,8 @@ async def evaluate_debate_candidate_and_levels(
             if ti_row and ti_row.get("value_json"):
                 raw_atr = json.loads(ti_row["value_json"])
                 latest_atr = float(raw_atr.get("atr", 0) if isinstance(raw_atr, dict) else raw_atr)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("SingleAsset helpers ATR_14 DB lookup skipped for %s: %s", symbol, exc)
 
     b_opts: Optional[dict[str, Any]] = (
         dict(precomputed_brackets)
@@ -345,8 +345,8 @@ async def evaluate_debate_candidate_and_levels(
         if analysis is not None:
             try:
                 setattr(analysis, "bracket_options", b_opts)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("SingleAsset helpers bracket_options attribute attach skipped: %s", exc)
 
     is_candidate_for_debate = False
     if analysis:
@@ -513,8 +513,8 @@ async def finalize_single_asset_result(
         _biases_key = f"pending_specialist_biases_{symbol}"
         if data_port is not None:
             await data_port.delete_system_config(_biases_key)
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("SingleAsset helpers pending_specialist_biases cleanup skipped for %s: %s", symbol, exc)
 
     entry_price_val = extract_entry_price_from_analysis(analysis)
 

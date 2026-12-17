@@ -131,8 +131,8 @@ async def try_intercept_trading_command(
                     res = status_callback(f" Menjalankan {action_desc} untuk *{syms_label}*...")
                     if asyncio.iscoroutine(res):
                         await res
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Chat verifier ad-hoc analysis status callback skipped: %s", exc)
             adhoc_res = await agent_loop.execute_ad_hoc_analysis(
                 valid_syms if len(valid_syms) > 1 else valid_syms[0],
                 progress_callback=status_callback,

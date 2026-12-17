@@ -51,8 +51,8 @@ class ConfigManager(metaclass=ContainerSingletonMeta):
             if os.path.exists(p):
                 try:
                     self._last_mtimes[p] = os.path.getmtime(p)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Config init mtime stat skipped for %s: %s", p, exc)
 
     @classmethod
     def subscribe(cls, topic: str, callback: Callable[[dict[str, Any]], None]) -> None:
@@ -82,8 +82,8 @@ class ConfigManager(metaclass=ContainerSingletonMeta):
                     if current_mtime > self._last_mtimes.get(p, 0.0):
                         self._last_mtimes[p] = current_mtime
                         changed = True
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Config poll mtime stat skipped for %s: %s", p, exc)
 
         if not changed:
             return {}
@@ -156,9 +156,9 @@ class ConfigManager(metaclass=ContainerSingletonMeta):
                 try:
                     await asyncio.wait_for(self._stop_event.wait(), timeout=interval_seconds)
                 except TimeoutError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                    logger.debug("[ConfigManager] Watcher poll interval elapsed.")
         except asyncio.CancelledError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+            raise
         finally:
             self._is_watching = False
 

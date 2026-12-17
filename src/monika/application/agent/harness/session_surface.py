@@ -420,10 +420,8 @@ class SessionSurface:
                 await resolve_port("agent_runtime_store", AgentRuntimeStorePort).record_session_stream_index_batch(
                     entries
                 )
-            except Exception:
-                import logging as _logging
-
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("SessionSurface pair extraction skipped: %s", exc)
         return pairs
 
     def get_event(self, seq: int) -> SurfaceEvent | None:

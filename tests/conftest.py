@@ -22,16 +22,6 @@ if str(_src_dir) not in sys.path:
     sys.path.insert(0, str(_src_dir))
 
 
-def _configure_suppressed_logger_lightweight() -> None:
-    suppressed = logging.getLogger("monika.suppressed")
-    suppressed.propagate = False
-    if not suppressed.handlers:
-        suppressed.addHandler(logging.NullHandler())
-    suppressed.setLevel(logging.DEBUG if os.environ.get("MONIKA_TRACE_SUPPRESSED") == "1" else logging.CRITICAL)
-
-
-_configure_suppressed_logger_lightweight()
-
 _worker_id = os.environ.get("PYTEST_XDIST_WORKER", "master")
 os.environ.setdefault("PTB_TIMEDELTA", "1")
 os.environ.setdefault("MONIKA_ISOLATE_LOGS", "1")
@@ -456,8 +446,8 @@ def protect_external_boundaries(monkeypatch, request):
                     for t in pending:
                         t.cancel()
                     loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
-        except RuntimeError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except RuntimeError as exc:
+            logging.getLogger("monika.tests").debug("Event loop cleanup skipped: %s", exc)
 
 
 _SCHEMA_TEMPLATE_LOCK = threading.Lock()

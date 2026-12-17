@@ -188,8 +188,8 @@ async def confluence_filter_node(state: ReactiveState, config: Optional[Runnable
             cfg_val = await _graph_store().get_system_config_value("auto_execute_min_confidence_override", tx=session)
             if cfg_val:
                 min_confidence = float(cfg_val)
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("ReactiveGraph auto_execute_min_confidence_override lookup skipped: %s", exc)
 
     surviving: List[Tuple[str, dict]] = []
     filtered: List[Tuple[str, dict]] = []
@@ -420,8 +420,8 @@ async def reactive_execution_node(state: ReactiveState, config: Optional[Runnabl
         try:
             acc = await mt5_client.get_account_info()
             equity = acc.get("equity") if acc else None
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("ReactiveGraph equity lookup skipped: %s", exc)
 
     event_data = state.get("event_data") or {}
     pair_group_id = str(event_data.get("pair_group_id") or "")

@@ -153,13 +153,13 @@ class TelegramChatAgent(CoreChatAgent):
         if hasattr(update, "message") and update.message:
             try:
                 initial_msg = await update.message.reply_text("Thinking...")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Failed sending initial message reply placeholder: %s", exc)
         elif hasattr(update, "reply_text"):
             try:
                 initial_msg = await update.reply_text("Thinking...")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Failed sending initial reply_text placeholder: %s", exc)
 
         async def _send_next_bubble(txt: str) -> Any:
             display = sanitize_telegram_html(txt)

@@ -9,6 +9,7 @@ Macro analysis, escalation, verification, and synthesis benchmark task specs.
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from monika.application.analysis.prefetch.stage1_prefetcher import Stage1DataBundler
@@ -32,6 +33,8 @@ from ..fixture_loader import (
     get_synthetic_stage1_bundle,
 )
 from .base import BenchmarkCase
+
+logger = logging.getLogger("Benchmark.TaskSpecs")
 
 
 def _stage1_system_prompt(settings: dict[str, Any]) -> str:
@@ -102,10 +105,8 @@ async def _case_stage1_escalation(session: Any, settings: dict[str, Any], ex: An
     elif session:
         try:
             prior_json = (await latest_brief(session)).structured_json or "{}"
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Macro escalation prior brief DB lookup fell back to synthetic fixture: %s", exc)
         escalation_note = "\n\n--- ESCALATION REQUIRED ---\nPrior brief had low confidence. Re-evaluate exhaustively with maximum rigor, resolving all ambiguities explicitly."
     else:
         prior_json = json.dumps(get_synthetic_fundamental_brief())
@@ -155,10 +156,8 @@ async def _case_stage1_shadow_check(session: Any, settings: dict[str, Any], ex: 
     elif session:
         try:
             declared_bias = json.loads((await latest_brief(session)).structured_json or "{}").get("currency_bias", {})
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Macro verifier currency bias DB lookup fell back to synthetic fixture: %s", exc)
     if not declared_bias:
         declared_bias = get_synthetic_fundamental_brief().get("currency_bias", {})
     prompt = (
@@ -186,10 +185,8 @@ async def _case_fundamental_verifier(session: Any, settings: dict[str, Any], ex:
         try:
             brief = await latest_brief(session)
             st = json.loads(brief.structured_json or "{}")
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Macro brief structured_json DB lookup fell back to synthetic fixture: %s", exc)
     if not st:
         st = get_synthetic_fundamental_brief()
     prompt = f"""Narrative:

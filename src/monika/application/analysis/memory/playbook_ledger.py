@@ -326,7 +326,8 @@ class PlaybookLedger:
                     data = json.loads(line)
                     if playbook_name is None or data.get("playbook_name") == playbook_name:
                         entries.append(data)
-                except Exception:
+                except Exception as exc:
+                    logger.debug("Skipping malformed playbook ledger entry: %s", exc)
                     continue
         return entries
 

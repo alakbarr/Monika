@@ -329,8 +329,8 @@ class ReadBeforeMutateGuard:
             from monika.application.analysis.tools.file_patch_engine import record_file_observation
 
             record_file_observation(norm)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Record file observation skipped for guardrail: %s", exc)
 
     def evaluate(self, tool_name: str, args: Dict[str, Any]) -> GuardrailVerdict:
         if tool_name not in self.MUTATION_TOOLS:
@@ -621,8 +621,8 @@ def record_controller_tool_call(
                     for op in parsed_ops:
                         if op.path:
                             controller.read_before_mutate.record_read(str(op.path))
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Read-before-mutate patch tracking skipped: %s", exc)
         else:
             raw_path = (
                 eff_args.get("path")

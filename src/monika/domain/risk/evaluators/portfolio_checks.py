@@ -243,8 +243,12 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
                             px_val = float(q_px.get("bid") or q_px.get("last") or q_px.get("ask") or 0.0)
                             if px_val > 0:
                                 last_bar = px_val
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug(
+                            "Live quote lookup failed for paper mark-to-market (%s): %s",
+                            paper.get("symbol"),
+                            exc,
+                        )
                 if last_bar is None:
                     return False, (
                         f"Daily drawdown unverifiable: no price for open paper trade "

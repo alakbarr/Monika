@@ -139,7 +139,8 @@ def negotiate_filling_mode_order_check(
             probe_req["type_filling"] = mode
             try:
                 probe_res = mt5.order_check(probe_req)
-            except Exception:
+            except Exception as exc:
+                logger.debug("[%s] order_check probe failed for fill mode %s: %s", resolved_symbol, mode, exc)
                 continue
             if probe_res is None:
                 continue

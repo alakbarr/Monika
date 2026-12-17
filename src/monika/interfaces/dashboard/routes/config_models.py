@@ -97,6 +97,12 @@ _build_model_usage_index = build_model_usage_index
 _store_for_settings_path = store_for_settings_path
 
 
+async def _load_settings_if_file(settings_path: Path) -> Dict[str, Any]:
+    if await asyncio.to_thread(settings_path.is_file):
+        return await asyncio.to_thread(load_settings, str(settings_path))
+    return {}
+
+
 async def _reload_and_broadcast(
     *,
     settings_path: Path,
@@ -105,7 +111,7 @@ async def _reload_and_broadcast(
     reason: str,
     event_extra: Dict[str, Any],
 ) -> bool:
-    updated = await asyncio.to_thread(load_settings, str(settings_path)) if settings_path.is_file() else {}
+    updated = await _load_settings_if_file(settings_path)
     reloaded = config_mod.reload_runtime_components(updated, container=eff_container)
     refresh_active_chat_agents_settings(updated)
     await broadcast_live_event(
@@ -137,8 +143,9 @@ async def list_model_catalog(
     eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
     settings_path = config_mod._resolve_settings_path()
     s_path = Path(settings_path)
+    settings_exists = await asyncio.to_thread(os.path.exists, settings_path)
 
-    if os.path.exists(settings_path):
+    if settings_exists:
         settings = await asyncio.to_thread(load_settings, settings_path)
     else:
         dep_settings = resolve_container_dependency(eff_container, "settings", get_dashboard_dependency)
@@ -149,7 +156,7 @@ async def list_model_catalog(
     usage_index = build_model_usage_index(task_roles if isinstance(task_roles, dict) else {})
 
     items: List[ModelCatalogEntryItem] = []
-    if not os.path.exists(settings_path) and isinstance(llm_cfg, dict) and "model_catalog" in llm_cfg:
+    if not settings_exists and isinstance(llm_cfg, dict) and "model_catalog" in llm_cfg:
         catalog = llm_cfg.get("model_catalog") or {}
         providers_cfg = llm_cfg.get("providers") or {}
         if isinstance(catalog, dict):
@@ -358,7 +365,7 @@ async def _upsert_model_route_impl(
 
     try:
         async with _SETTINGS_FILE_LOCK:
-            if settings_path.is_file():
+            if await asyncio.to_thread(settings_path.is_file):
                 existing_cfg = await asyncio.to_thread(read_raw_yaml_sync, settings_path)
                 TradingAgentConfig.model_validate(existing_cfg)
             existing_spec = target_store.get_snapshot().document.models.get(model_id) if merge_existing else None
@@ -496,7 +503,7 @@ async def list_providers(
 
     settings_path = Path(config_mod._resolve_settings_path())
     target_store = store_for_settings_path(settings_path)
-    settings = await asyncio.to_thread(load_settings, str(settings_path)) if settings_path.is_file() else {}
+    settings = await _load_settings_if_file(settings_path)
     task_roles = settings.get("llm", {}).get("task_roles", {}) if isinstance(settings.get("llm"), dict) else {}
     model_usage = build_model_usage_index(task_roles if isinstance(task_roles, dict) else {})
     snap = target_store.get_snapshot()
@@ -523,7 +530,7 @@ async def get_provider_detail(
             status_code=404,
             content={"status": "not_found", "message": f"Unknown provider '{provider_id}'."},
         )
-    settings = await asyncio.to_thread(load_settings, str(settings_path)) if settings_path.is_file() else {}
+    settings = await _load_settings_if_file(settings_path)
     task_roles = settings.get("llm", {}).get("task_roles", {}) if isinstance(settings.get("llm"), dict) else {}
     model_usage = build_model_usage_index(task_roles if isinstance(task_roles, dict) else {})
     prov_usage = build_provider_usage_index(target_store.get_snapshot().document.models, model_usage)

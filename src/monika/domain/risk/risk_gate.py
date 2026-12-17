@@ -179,8 +179,8 @@ class RiskGate:
             try:
                 eff_session.__dict__["_risk_eval_task"] = current_task
                 is_top_level_task = True
-            except AttributeError, TypeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (AttributeError, TypeError) as exc:
+                logger.debug("Unable to cache _risk_eval_task on session: %s", exc)
 
         try:
             self._pending_auto_unpause = None
@@ -262,8 +262,8 @@ class RiskGate:
             try:
                 eff_session.__dict__["_risk_eval_task"] = current_task
                 is_top_level_task = True
-            except AttributeError, TypeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (AttributeError, TypeError) as exc:
+                logger.debug("Unable to cache _risk_eval_task on session: %s", exc)
 
         try:
             return await self._evaluate_proposal_internal(

@@ -126,8 +126,8 @@ class InfrastructureModelProviderAdapter(ModelProviderGatewayPort):
                 from monika.infrastructure.llm.rate_limiting.openrouter_rate_limiter import get_free_keys, get_paid_key
 
                 openrouter_key = get_paid_key() or (get_free_keys()[0] if get_free_keys() else None)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logging.getLogger(__name__).debug("OpenRouter key discovery skipped: %s", exc)
 
         groq_key = api_keys_map.get("groq") or os.getenv("GROQ_API_KEY")
         if not groq_key:
@@ -137,8 +137,8 @@ class InfrastructureModelProviderAdapter(ModelProviderGatewayPort):
                 g_keys = get_api_keys()
                 if g_keys:
                     groq_key = g_keys[0]
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logging.getLogger(__name__).debug("Groq key discovery skipped: %s", exc)
 
         async def _gemini_audio_leased(
             http_session: Any,

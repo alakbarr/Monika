@@ -198,6 +198,21 @@ class ExportTradesToExcelHandler(ToolHandler):
         return await handle_export_trades_to_excel(args, session=session, executor=executor, **kwargs)
 
 
+def _resolve_existing_abspath(path: str) -> Optional[str]:
+    return os.path.abspath(path) if os.path.exists(path) else None
+
+
+async def _deliver_pending_report_file(*, executor: Any, filepath: Any, caption: str) -> None:
+    if executor and hasattr(executor, "add_pending_file") and filepath:
+        abs_path = await asyncio.to_thread(_resolve_existing_abspath, str(filepath))
+        if abs_path:
+            executor.add_pending_file(
+                file_path=abs_path,
+                filename=os.path.basename(abs_path),
+                caption=caption,
+            )
+
+
 async def handle_generate_docx_report(args: dict, session: Optional[Any] = None, **kwargs) -> dict:
     """Generates an institutional Microsoft Word (.docx) portfolio performance report."""
     from monika.core.telemetry.reporting.docx_report_generator import DocxReportGenerator
@@ -253,12 +268,11 @@ async def handle_generate_docx_report(args: dict, session: Optional[Any] = None,
         filename=safe_name,
     )
     executor = kwargs.get("executor")
-    if executor and hasattr(executor, "add_pending_file") and filepath and os.path.exists(filepath):
-        executor.add_pending_file(
-            file_path=os.path.abspath(filepath),
-            filename=os.path.basename(filepath),
-            caption=args.get("title", "Portfolio Performance Report (.docx)"),
-        )
+    await _deliver_pending_report_file(
+        executor=executor,
+        filepath=filepath,
+        caption=args.get("title", "Portfolio Performance Report (.docx)"),
+    )
     return {
         "status": "success",
         "filepath": filepath,
@@ -322,12 +336,11 @@ async def handle_generate_pptx_deck(args: dict, session: Optional[Any] = None, *
         filename=safe_name,
     )
     executor = kwargs.get("executor")
-    if executor and hasattr(executor, "add_pending_file") and filepath and os.path.exists(filepath):
-        executor.add_pending_file(
-            file_path=os.path.abspath(filepath),
-            filename=os.path.basename(filepath),
-            caption=args.get("title", "Executive Pitch Deck (.pptx)"),
-        )
+    await _deliver_pending_report_file(
+        executor=executor,
+        filepath=filepath,
+        caption=args.get("title", "Executive Pitch Deck (.pptx)"),
+    )
     return {
         "status": "success",
         "filepath": filepath,

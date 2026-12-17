@@ -81,8 +81,8 @@ async def _fundamental_stage_finalize__finalize_stage1_brief(
         try:
             _bd_sc = json.loads(brief.structured_json)
             _quality_flag = bool(_bd_sc.get("_data_quality_degraded"))
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("FundamentalStage finalize quality flag check skipped: %s", exc)
 
     # IMP-15: Non-polluting in-memory self-consistency check (0 DB write) when escalation did not run
     if brief and not escalated and self.settings.get("trading", {}).get("stage1_self_consistency_enabled", True):
@@ -298,8 +298,8 @@ async def _fundamental_stage_finalize__finalize_stage1_brief(
                 b_data["confidence"] = brief.confidence
                 brief.structured_json = json.dumps(b_data)
                 await commit_session(session)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("FundamentalStage finalize confidence calibration sync skipped: %s", exc)
 
     if brief is not None and is_macro_regime_council_mode(self.settings):
         try:
@@ -371,7 +371,7 @@ async def _fundamental_stage_finalize__finalize_stage1_brief(
                 "output_tokens": result.get("output_tokens", 0),
             },
         )
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("FundamentalStage finalize event broadcast skipped: %s", exc)
 
     return result

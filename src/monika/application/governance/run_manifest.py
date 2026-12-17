@@ -72,8 +72,8 @@ class RunManifestGenerator:
             )
             if res.returncode == 0:
                 return res.stdout.strip()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Git SHA probe skipped for run manifest: %s", exc)
         return None
 
     @classmethod
@@ -124,8 +124,8 @@ class RunManifestGenerator:
                 for p in skills_dir.rglob("*.py"):
                     if not p.name.startswith("__") and not p.name.startswith("."):
                         skills.append(p.stem)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Run manifest active skills scan skipped: %s", exc)
         return sorted(list(set(skills)))
 
     @classmethod

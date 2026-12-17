@@ -260,10 +260,8 @@ def resolve_slot_provider_if_usable(
                     f"[{wrapper.task_role}] Skipping {slot_name} '{model}' — all '{provider}' credentials disabled"
                 )
                 return None, None
-    except Exception:
-        import logging as _logging
-
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Slot preflight credential check skipped: %s", exc)
 
     identity = wrapper._identity_for_slot(provider, model)
     should_skip_ident, skip_reason = wrapper._candidate_skipper.should_skip(identity)
@@ -422,10 +420,8 @@ def record_slot_success(
         task = asyncio.create_task(_record_fallback_log(msg))
         wrapper._background_tasks.add(task)
         task.add_done_callback(wrapper._background_tasks.discard)
-    except Exception:
-        import logging as _logging
-
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Failed scheduling background primary-restore task: %s", exc)
 
 
 __all__ = [

@@ -38,10 +38,10 @@ def _reset_terminal_modes() -> None:
             # Disable mouse tracking (1000, 1002, 1003, 1006), exit alt buffer (1049), disable bracketed paste (2004), show cursor (25h)
             sys.stdout.write("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1049l\x1b[?2004l\x1b[?25h")
             sys.stdout.flush()
-    except Exception:
+    except Exception as exc:
         import logging as _logging
 
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+        _logging.getLogger("TradingAgent.CLI").debug("Terminal mode reset skipped: %s", exc)
 
 
 atexit.register(_reset_terminal_modes)

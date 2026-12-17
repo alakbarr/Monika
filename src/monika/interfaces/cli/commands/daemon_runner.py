@@ -32,7 +32,7 @@ async def _acli_run(args: Any) -> None:
     seed_monika_home_configs()
 
     if getattr(args, "config", None):
-        if not os.path.exists(args.config):
+        if not await asyncio.to_thread(os.path.exists, args.config):
             logger.critical(f"Config file not found at: {args.config}")
             raise FileNotFoundError(f"Custom configuration file not found: {args.config}")
         settings = cli_main.load_all_config(settings_path=args.config)

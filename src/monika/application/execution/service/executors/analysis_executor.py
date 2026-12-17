@@ -259,8 +259,8 @@ class AnalysisOrderComponent(AnalysisPreflightComponent, AnalysisSubmissionCompo
                 metrics.inc_counter("trades_failed_total", 1.0, labels={"symbol": result.symbol})
             if result.elapsed_ms > 0:
                 metrics.record_histogram("execution_latency_ms", float(result.elapsed_ms))
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("[%s] Execution metrics update skipped: %s", result.symbol, exc)
 
 
 AnalysisOrderMixin = AnalysisOrderComponent

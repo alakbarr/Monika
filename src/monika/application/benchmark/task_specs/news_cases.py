@@ -9,6 +9,7 @@ News classification, digest synthesis, consistency verification, and COT precomp
 from __future__ import annotations
 
 import json
+import logging
 from collections import namedtuple
 from typing import Any
 
@@ -27,6 +28,8 @@ from ..fixture_loader import (
 )
 from .base import BenchmarkCase
 
+logger = logging.getLogger("Benchmark.TaskSpecs")
+
 
 async def _get_news_items_list(session: Any, settings: dict[str, Any], limit: int = 25) -> list[Any]:
     use_fixtures = settings.get("_use_fixtures", False)
@@ -36,10 +39,8 @@ async def _get_news_items_list(session: Any, settings: dict[str, Any], limit: in
             items = await recent_news(session, limit=bench_limit)
             if items and len(items) >= min(10, bench_limit):
                 return items
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("News benchmark DB recent_news lookup fell back to synthetic fixture: %s", exc)
     raw_fixtures = get_synthetic_news_items()
     NewsMock = namedtuple("NewsMock", ["title", "summary", "fetched_at", "impact"])
     items: list[Any] = []
@@ -227,10 +228,8 @@ async def _case_news_digest_verifier(session: Any, settings: dict[str, Any], ex:
             digest = await latest_digest(session)
             if digest and digest.digest_text:
                 digest_text = digest.digest_text
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("News digest DB lookup fell back to synthetic fixture: %s", exc)
     if not digest_text:
         digest_text = get_synthetic_news_digest()
     if not digest_text:

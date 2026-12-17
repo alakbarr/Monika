@@ -130,8 +130,8 @@ async def synthesize_specialist_reports(
                                     cur_p = float(raw_val)
                                     if cur_p > 0:
                                         break
-                                except ValueError, TypeError:
-                                    logging.getLogger("monika.suppressed").debug("suppressed")
+                                except (ValueError, TypeError) as exc:
+                                    logger.debug("Skipping non-numeric specialist synthesis price %s: %s", raw_val, exc)
                 if cur_p <= 0:
                     for hk in (
                         "get_price_history_H4",
@@ -159,8 +159,8 @@ async def synthesize_specialist_reports(
                 if atr_candidate is not None:
                     try:
                         cur_atr = float(atr_candidate)
-                    except ValueError, TypeError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except (ValueError, TypeError) as exc:
+                        logger.debug("Skipping non-numeric specialist synthesis ATR %s: %s", atr_candidate, exc)
                 for k in (
                     "get_technical_indicators_H4",
                     "get_technical_indicators_D1",
@@ -180,8 +180,8 @@ async def synthesize_specialist_reports(
                                         p_atr = float(raw_atr)
                                         if p_atr > 0:
                                             cur_atr = p_atr
-                                    except ValueError, TypeError:
-                                        logging.getLogger("monika.suppressed").debug("suppressed")
+                                    except (ValueError, TypeError) as exc:
+                                        logger.debug("Skipping non-numeric specialist synthesis indicator ATR: %s", exc)
                             if cur_rsi is None:
                                 raw_rsi = ind.get("RSI_14") or ind.get("RSI") or ind.get("rsi")
                                 if isinstance(raw_rsi, dict):
@@ -189,8 +189,8 @@ async def synthesize_specialist_reports(
                                 if raw_rsi is not None:
                                     try:
                                         cur_rsi = float(raw_rsi)
-                                    except ValueError, TypeError:
-                                        logging.getLogger("monika.suppressed").debug("suppressed")
+                                    except (ValueError, TypeError) as exc:
+                                        logger.debug("Skipping non-numeric specialist synthesis RSI: %s", exc)
 
                 confluence = 8
                 raw_c = raw_bundle_data.get("confluence_score") or (raw_bundle_data.get("prescreen_result") or {}).get(
@@ -199,16 +199,16 @@ async def synthesize_specialist_reports(
                 if raw_c is not None:
                     try:
                         confluence = int(raw_c)
-                    except ValueError, TypeError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except (ValueError, TypeError) as exc:
+                        logger.debug("Skipping non-integer specialist synthesis confluence: %s", exc)
 
                 drift = 1.0
                 raw_d = raw_bundle_data.get("spread_drift") or raw_bundle_data.get("spread_ratio")
                 if raw_d is not None:
                     try:
                         drift = float(raw_d)
-                    except ValueError, TypeError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except (ValueError, TypeError) as exc:
+                        logger.debug("Skipping non-numeric specialist synthesis drift: %s", exc)
 
                 tree = st_engine.create_deterministic_tree(
                     symbol=symbol,

@@ -20,8 +20,11 @@ from telegram.ext import (
     filters,
 )
 
+from monika.core.primitives.async_tasks import cancel_and_await_task
 from monika.interfaces.telegram.command_router import COMMAND_REGISTRY
 from monika.interfaces.telegram.controllers.common import track_task
+
+logger = logging.getLogger(__name__)
 
 
 class IgnoreNetworkErrorFilter(logging.Filter):
@@ -46,8 +49,8 @@ class _PollingBotProxy:
         if self._on_poll_success:
             try:
                 self._on_poll_success()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Telegram poll success callback failed: %s", exc)
         return updates
 
     def __getattr__(self, name: str) -> Any:
@@ -244,7 +247,7 @@ async def run_polling_lifecycle(bot: Any, bot_logger: logging.Logger) -> None:
                 try:
                     await asyncio.wait_for(bot._stop_event.wait(), timeout=backoff)
                 except asyncio.TimeoutError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                    bot_logger.debug("[TelegramBot] Retry backoff %ss elapsed; retrying startup.", backoff)
                 backoff = min(backoff * 1.5, 30.0)
     except asyncio.CancelledError:
         bot_logger.info("Stopping Telegram Bot...")
@@ -269,10 +272,5 @@ async def cleanup_app_resources(bot: Any, bot_logger: logging.Logger) -> None:
 
 async def cleanup_runtime(bot: Any, bot_logger: logging.Logger) -> None:
     bot._is_running = False
-    if bot._outbound_worker_task and not bot._outbound_worker_task.done():
-        bot._outbound_worker_task.cancel()
-        try:
-            await bot._outbound_worker_task
-        except asyncio.CancelledError, Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+    await cancel_and_await_task(bot._outbound_worker_task, name="telegram.outbound_worker", logger=bot_logger)
     await cleanup_app_resources(bot, bot_logger)

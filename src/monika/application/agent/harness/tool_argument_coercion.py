@@ -209,8 +209,8 @@ def _coerce_object_value(
         elif s.startswith("{") and s.endswith("}"):
             try:
                 parsed_obj = json.loads(s)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Tool argument JSON object coercion skipped: %s", exc)
 
         if not parsed_obj:
             if key == "reevaluation_trigger":
@@ -371,21 +371,21 @@ def coerce_tool_arguments(
                     f = float(val)
                     if f.is_integer():
                         args[key] = _clamp_integer_score_field(key, int(f))
-                except ValueError, TypeError, OverflowError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except (ValueError, TypeError, OverflowError) as exc:
+                    logger.debug("Numeric integer coercion skipped for %s=%r: %s", key, val, exc)
             elif isinstance(val, str):
                 try:
                     f = float(val.strip())
                     if f.is_integer():
                         args[key] = _clamp_integer_score_field(key, int(f))
-                except ValueError, TypeError, OverflowError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except (ValueError, TypeError, OverflowError) as exc:
+                    logger.debug("String integer coercion skipped for %s=%r: %s", key, val, exc)
         elif "number" in expected_types:
             if isinstance(val, str):
                 try:
                     args[key] = float(val.strip().replace("$", "").replace(",", ""))
-                except ValueError, TypeError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except (ValueError, TypeError) as exc:
+                    logger.debug("String number coercion skipped for %s=%r: %s", key, val, exc)
         elif "boolean" in expected_types:
             if isinstance(val, str):
                 s = val.strip().lower()

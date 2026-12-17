@@ -137,8 +137,8 @@ class TokenBudgetManager(metaclass=ContainerSingletonMeta):
                     float(total),
                     labels={"subsystem": norm, "model": model or "unknown"},
                 )
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Token budget telemetry metric update skipped: %s", exc)
 
             if not is_paid:
                 self._free_tokens_spent += total

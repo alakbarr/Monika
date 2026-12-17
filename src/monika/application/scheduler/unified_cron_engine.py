@@ -139,8 +139,8 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
 
             if _subagent_depth.get() > 0:
                 raise PermissionError("Subagents are not permitted to register cron jobs.")
-        except ImportError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except ImportError as exc:
+            logger.debug("Subagent depth guard skipped on ImportError: %s", exc)
 
         from monika.core.security.terminal_guard import is_hardline_blocked_command
 
@@ -237,7 +237,7 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
 
         logger.info(
             f"[UnifiedCronEngine] Registered job '{job_id}' ({desc}) -> Next run at "
-            f"{datetime.datetime.fromtimestamp(next_run).strftime('%Y-%m-%d %H:%M:%S UTC')}"
+            f"{datetime.datetime.fromtimestamp(next_run, tz=datetime.timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}"
         )
         self._wake_event.set()
         return job
@@ -294,8 +294,8 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
             elif self._loop is None:
                 try:
                     self._loop = asyncio.get_running_loop()
-                except RuntimeError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except RuntimeError as exc:
+                    logger.debug("UnifiedCronEngine started without running event loop: %s", exc)
             self._is_running = True
             if self._dispatch_executor is None or getattr(self._dispatch_executor, "_shutdown", False):
                 self._dispatch_executor = concurrent.futures.ThreadPoolExecutor(
@@ -329,8 +329,8 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
                 conn = sqlite3.connect(self.db_path, timeout=30.0)
                 conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
                 conn.close()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("UnifiedCronEngine SQLite WAL checkpoint skipped: %s", exc)
 
     def get_nearest_due_time(self) -> Optional[float]:
         with self._lock:

@@ -604,6 +604,20 @@ async def test_task_team_todo_tools_full(tmp_path):
             "success"
         ] is False
 
+        # Verify bounded OrderedDict LRU eviction (max 256 sessions) + move_to_end on reuse
+        todo_tool._session_trackers.clear()
+        for idx in range(todo_tool.MAX_SESSION_TRACKERS):
+            todo_tool._resolve_todo_tracker({"session_id": f"lru_{idx:03d}"})
+        assert len(todo_tool._session_trackers) == todo_tool.MAX_SESSION_TRACKERS
+        # Touch oldest session so lru_001 becomes the eviction victim
+        todo_tool._resolve_todo_tracker({"session_id": "lru_000"})
+        todo_tool._resolve_todo_tracker({"session_id": "lru_overflow"})
+        assert len(todo_tool._session_trackers) == todo_tool.MAX_SESSION_TRACKERS
+        assert "lru_000" in todo_tool._session_trackers
+        assert "lru_001" not in todo_tool._session_trackers
+        assert "lru_overflow" in todo_tool._session_trackers
+        todo_tool._session_trackers.clear()
+
 
 # ---------------------------------------------------------------------------
 # terminal_interactive_tool.py, terminal_tools.py, tool_search_tools.py

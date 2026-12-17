@@ -10,6 +10,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Deque, Dict, FrozenSet, List, Optional, Protocol
 
+from monika.core.primitives.async_tasks import cancel_and_await_task
 from monika.domain.market.instrument_identity import resolve_instrument_identity
 
 logger = logging.getLogger("TradingAgent.BackgroundReview")
@@ -101,12 +102,7 @@ class BackgroundReviewEngine:
     async def stop(self) -> None:
         """Stops the worker task cleanly."""
         self._running = False
-        if self._worker_task and not self._worker_task.done():
-            self._worker_task.cancel()
-            try:
-                await self._worker_task
-            except asyncio.CancelledError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+        await cancel_and_await_task(self._worker_task, name="background_review.worker", logger=logger)
         logger.info("BackgroundReviewEngine worker task stopped.")
 
     async def schedule_review(self, trade_outcome: Dict[str, Any]) -> bool:

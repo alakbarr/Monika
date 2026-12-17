@@ -8,6 +8,7 @@ Evolves trading system prompts offline using multi-objective Pareto optimization
 - Metric 4: Max Drawdown Penalty (Minimize)
 """
 
+import asyncio
 import json
 import logging
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -18,6 +19,17 @@ from monika.core.config.risk_defaults import DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT
 from monika.domain.ports.runtime_ports import estimate_tokens, get_llm_client_for_task
 
 logger = logging.getLogger("TradingAgent.GEPA")
+
+
+def _load_trajectories_sync(log_path: Any) -> list[Any]:
+    trajectories: list[Any] = []
+    if log_path.exists():
+        with open(log_path, "r", encoding="utf-8") as f:
+            for line in f:
+                stripped = line.strip()
+                if stripped:
+                    trajectories.append(json.loads(stripped))
+    return trajectories
 
 
 class GEPALiteEvolver:
@@ -173,8 +185,8 @@ class GEPALiteEvolver:
                 from monika.application.analysis.stages.per_asset import SYSTEM_PROMPT_TEMPLATE
 
                 return SYSTEM_PROMPT_TEMPLATE
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Per-asset prompt template import skipped: %s", exc)
 
         role_category = GEPAFullEvolver.resolve_role_category(comp)
         if role_category != "trading" or "plan_architect" in comp:
@@ -196,8 +208,8 @@ class GEPALiteEvolver:
                 )
                 if compiled.system_prompt and len(compiled.system_prompt.strip()) >= 80:
                     return compiled.system_prompt
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Compiled specialist system prompt lookup skipped: %s", exc)
 
             fallbacks = {
                 "coding_agent": (
@@ -522,15 +534,10 @@ class GEPAEvolutionRunner:
 
         traj_logger = TradeTrajectoryLogger()
         trajectories = []
-        if traj_logger.log_path.exists():
-            try:
-                with open(traj_logger.log_path, "r", encoding="utf-8") as f:
-                    for line in f:
-                        line = line.strip()
-                        if line:
-                            trajectories.append(json.loads(line))
-            except Exception as e:
-                logger.debug(f"[GEPA] Trajectory read error: {e}")
+        try:
+            trajectories = await asyncio.to_thread(_load_trajectories_sync, traj_logger.log_path)
+        except Exception as e:
+            logger.debug(f"[GEPA] Trajectory read error: {e}")
 
         closed_count = len(trajectories)
         rolling_dd = 0.0

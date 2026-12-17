@@ -569,8 +569,8 @@ def get_synthetic_compaction_payload() -> str:
             try:
                 with open(candidate, "r", encoding="utf-8") as f:
                     return f.read()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Benchmark fixture transcript candidate read skipped (%s): %s", candidate, exc)
 
     golden = get_golden_macro_stage1()
     news_items = get_golden_news_batch(20)
@@ -695,8 +695,8 @@ def get_synthetic_fomc_transcript_payload() -> str:
             try:
                 with open(candidate, "r", encoding="utf-8") as f:
                     return f.read()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Benchmark fixture transcript candidate read skipped (%s): %s", candidate, exc)
 
     return """FEDERAL OPEN MARKET COMMITTEE (FOMC) PRESS CONFERENCE TRANSCRIPT
 Washington, D.C. | Chair Policy Remarks & Q&A Session

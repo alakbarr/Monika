@@ -63,8 +63,8 @@ async def handle_get_swap_rates(args: dict, **ctx) -> dict:
         if mt5_client:
             try:
                 info = await mt5_client.get_symbol_info(sym_clean)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Live broker symbol info lookup skipped for %s: %s", sym_clean, exc)
         if info:
             res["swap_long"] = info.get("swap_long")
             res["swap_short"] = info.get("swap_short")

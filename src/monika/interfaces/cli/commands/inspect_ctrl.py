@@ -479,9 +479,12 @@ async def _cmd_sync_ea(
     if not watch_mode:
         return code
 
+    def _stat_mtime_ns(p: Path) -> int:
+        return p.stat().st_mtime_ns if p.is_file() else -1
+
     base_pkg = PACKAGE_ROOT if is_packaged_runtime() else (get_repo_root() / "src" / "monika")
-    watch_file = base_pkg / "infrastructure" / "brokers" / "ea_bridge" / "AIAgent_EA.mq5"
-    last_mtime = watch_file.stat().st_mtime_ns if Path(watch_file).is_file() else -1
+    watch_file = Path(base_pkg / "infrastructure" / "brokers" / "ea_bridge" / "AIAgent_EA.mq5")
+    last_mtime = await asyncio.to_thread(_stat_mtime_ns, watch_file)
     sleeper = sleep_fn if sleep_fn is not None else asyncio.sleep
     iterations = 0
     if not json_mode:
@@ -493,7 +496,7 @@ async def _cmd_sync_ea(
             break
         iterations += 1
         await sleeper(interval)
-        curr_mtime = watch_file.stat().st_mtime_ns if Path(watch_file).is_file() else -1
+        curr_mtime = await asyncio.to_thread(_stat_mtime_ns, watch_file)
         if curr_mtime != last_mtime:
             last_mtime = curr_mtime
             code, out = await _run_single_ea_sync(args)

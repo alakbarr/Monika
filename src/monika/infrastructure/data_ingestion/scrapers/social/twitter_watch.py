@@ -19,6 +19,7 @@ import lxml.html as lxml_html
 
 from monika.core.paths import DATA_DIR
 from monika.core.primitives import clock
+from monika.core.primitives.async_tasks import drain_tracked_tasks, spawn_tracked_task
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 from monika.core.serialization import fast_json
 from monika.infrastructure.browser.playwright_controller import (
@@ -232,6 +233,7 @@ class TwitterWatchScraper:
         self.last_fetch_status: str = "init"
         self.is_closed: bool = False
         self.browser_pid: Optional[int] = None
+        self._background_tasks: set[asyncio.Task[Any]] = set()
 
     def __enter__(self) -> TwitterWatchScraper:
         return self
@@ -241,6 +243,10 @@ class TwitterWatchScraper:
 
     def close(self) -> None:
         self.is_closed = True
+
+    async def aclose(self, timeout: float = 5.0) -> None:
+        self.close()
+        await drain_tracked_tasks(self._background_tasks, timeout=timeout)
 
     def _load_quarantined(self, *, ttl_seconds: Optional[float] = None) -> dict[str, str]:
         """Load non-expired (<configured TTL) quarantined session records."""
@@ -299,13 +305,19 @@ class TwitterWatchScraper:
                             "Please refresh cookies in <code>data/sessions/</code>. "
                             "Twitter-sourced news will be missing from analysis."
                         )
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Twitter quarantine alert dispatch skipped: %s", exc)
 
                 if running_loop.is_running():
-                    running_loop.create_task(_alert())
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                    spawn_tracked_task(
+                        _alert(),
+                        task_set=self._background_tasks,
+                        name="twitter_watch.quarantine_alert",
+                        logger=logger,
+                        loop=running_loop,
+                    )
+            except Exception as exc:
+                logger.debug("No running event loop for Twitter quarantine alert: %s", exc)
             return None
 
         rotation_state: dict[str, list[str]] = {"available": active.copy(), "used": []}
@@ -315,8 +327,8 @@ class TwitterWatchScraper:
                 if isinstance(saved, dict):
                     rotation_state["available"] = [s for s in saved.get("available", []) if s in active]
                     rotation_state["used"] = [s for s in saved.get("used", []) if s in active]
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Failed loading Twitter rotation state, resetting pool: %s", exc)
 
         if not rotation_state["available"]:
             logger.info("Session pool rotation complete. Resetting pool.")
@@ -364,8 +376,8 @@ class TwitterWatchScraper:
                 loc = page.locator("text=Sign in to X")
                 if await loc.count() > 0:
                     return True
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Twitter login wall locator check skipped: %s", exc)
         return False
 
     async def afetch_latest_tweets(self, max_age_minutes: int = 1440) -> List[ScrapedTweet]:
@@ -511,8 +523,8 @@ class TwitterWatchScraper:
                     if hasattr(context, "clear_cookies"):
                         try:
                             await context.clear_cookies()
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except Exception as exc:
+                            logger.debug("Failed clearing Twitter browser cookies: %s", exc)
                     try:
                         await context.close()
                     except Exception as close_err:

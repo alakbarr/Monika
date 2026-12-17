@@ -82,7 +82,7 @@ def _resolve_session_and_factory(ctx: dict[str, Any]) -> tuple[Any, Any]:
 
 async def _load_custom_screenshot_bytes(target: str) -> bytes:
     clean = target.strip()
-    if os.path.exists(clean):
+    if await asyncio.to_thread(os.path.exists, clean):
         return await asyncio.to_thread(Path(clean).read_bytes)
     if "," in clean and clean.lower().startswith("data:image/"):
         clean = clean.split(",", 1)[1]

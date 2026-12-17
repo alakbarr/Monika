@@ -251,8 +251,8 @@ class SummaryCompactor:
                     loaded = json.loads(raw_args)
                     if isinstance(loaded, dict):
                         parsed_args = loaded
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("SummaryCompactor tool arg JSON parse skipped for %s: %s", fn_name, exc)
             if fn_name:
                 extracted.append((fn_name, parsed_args))
         content = msg.get("content")

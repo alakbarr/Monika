@@ -182,8 +182,8 @@ class KeyHealth:
                 try:
                     rem_req = int(lower_headers[key])
                     break
-                except ValueError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except ValueError as exc:
+                    logger.debug("Ignoring non-int remaining-requests header %r: %s", key, exc)
 
         rem_tokens = None
         for key in ("x-ratelimit-remaining-tokens", "ratelimit-remaining-tokens"):
@@ -191,8 +191,8 @@ class KeyHealth:
                 try:
                     rem_tokens = int(lower_headers[key])
                     break
-                except ValueError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except ValueError as exc:
+                    logger.debug("Ignoring non-int remaining-tokens header %r: %s", key, exc)
 
         reset_sec = None
         for key in ("retry-after", "x-ratelimit-reset-requests", "x-ratelimit-reset-tokens", "ratelimit-reset"):
@@ -205,8 +205,8 @@ class KeyHealth:
                     else:
                         reset_sec = parsed_val
                     break
-                except ValueError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except ValueError as exc:
+                    logger.debug("Ignoring unparseable rate-limit reset header %r: %s", key, exc)
 
         if (rem_req is not None and rem_req == 0) or (rem_tokens is not None and rem_tokens < 100):
             cd = reset_sec if reset_sec and reset_sec > 0 else 10.0
@@ -374,8 +374,8 @@ class CredentialPool(metaclass=ContainerSingletonMeta):
                 from monika.core.security.credential_vault import vault
 
                 vault.register_secret(clean_key)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Vault secret registration skipped in credential pool: %s", exc)
 
             self._pools[prov].append(KeyHealth(key=clean_key, provider=prov, tier=tier))
             masked = mask_credential(clean_key)

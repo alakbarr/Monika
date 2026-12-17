@@ -135,8 +135,8 @@ def _read_secret_or_env(var_name: str) -> str:
         val = vault.get_secret(var_name)
         if val and val.strip():
             return val.strip()
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Vault lookup skipped for %s: %s", var_name, exc)
     return os.getenv(var_name, "").strip()
 
 

@@ -90,8 +90,8 @@ async def preview_manual_order(
             quote = await mt5_client.get_current_price(sym)
             if quote:
                 entry_price = quote.get("ask") if quote_dir == "buy" else quote.get("bid")
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Pre-submit quote lookup failed for %s: %s", sym, exc)
 
     if entry_price is None or not math.isfinite(float(entry_price)) or float(entry_price) <= 0.0:
         return JSONResponse(
@@ -188,8 +188,8 @@ async def submit_manual_order(
             tick = await mt5_client.get_current_price(sym)
             if tick:
                 entry_price = tick.get("ask") if direction == "buy" else tick.get("bid")
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Manual order entry price quote lookup failed for %s: %s", sym, exc)
     if not entry_price or not math.isfinite(float(entry_price)) or float(entry_price) <= 0.0:
         return JSONResponse(
             status_code=422,

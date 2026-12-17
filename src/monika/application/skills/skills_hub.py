@@ -236,8 +236,8 @@ class SkillsHub:
             meta = yaml.safe_load(raw_yaml)
             if isinstance(meta, dict):
                 return meta, body
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("YAML frontmatter parse skipped in skills_hub: %s", exc)
 
         meta = {}
         for line in raw_yaml.splitlines():

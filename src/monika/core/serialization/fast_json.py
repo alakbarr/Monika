@@ -79,11 +79,11 @@ def dumps_bytes(
             opt |= orjson.OPT_INDENT_2
         try:
             return orjson.dumps(obj, default=default, option=opt)
-        except Exception:
+        except Exception as exc:
             # Fall back to stdlib json if edge case unsupported by orjson occurs
             import logging as _logging
 
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+            _logging.getLogger(__name__).debug("orjson.dumps fallback to stdlib json: %s", exc)
 
     sanitized = _normalize_json_value(obj)
     return json.dumps(sanitized, default=default, sort_keys=sort_keys, indent=indent, allow_nan=False).encode("utf-8")
@@ -111,10 +111,10 @@ def loads(s: Union[str, bytes, bytearray]) -> Any:
     if orjson is not None:
         try:
             return orjson.loads(s)
-        except Exception:
+        except Exception as exc:
             import logging as _logging
 
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+            _logging.getLogger(__name__).debug("orjson.loads fallback to stdlib json: %s", exc)
     if isinstance(s, (bytes, bytearray)):
         return json.loads(s.decode("utf-8"))
     return json.loads(s)

@@ -54,8 +54,8 @@ class TuiWsClient:
             log_widget = target_screen.query_one("#activity_log", RichLog)
             while buf:
                 log_widget.write(buf.popleft())
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("TUI early activity buffer drain skipped: %s", exc)
 
     async def close(self) -> None:
         if self._session is not None and not self._session.closed:
@@ -100,8 +100,8 @@ class TuiWsClient:
                                 try:
                                     event = json.loads(msg.data)
                                     await self.handle_event(event)
-                                except Exception:
-                                    logging.getLogger("monika.suppressed").debug("suppressed")
+                                except Exception as exc:
+                                    logger.debug("TUI websocket frame handling skipped: %s", exc)
                             elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
                                 break
                         close_code = getattr(ws, "close_code", None)
@@ -158,8 +158,8 @@ class TuiWsClient:
                         vix_history=self.app._vix_history,
                         equity=self.app.equity,
                     )
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("TUI telemetry ticker widget update skipped: %s", exc)
         elif etype in (
             "order_state_change",
             "position_closed",
@@ -185,15 +185,15 @@ class TuiWsClient:
                     f"[bold {self.app.theme_pack.accent}]◉ ANALYSIS CYCLE #{cycle_id} INITIATED[/] — Symbol: {sym}",
                     selector="#analysis_detail_log",
                 )
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("TUI analysis cycle start log skipped: %s", exc)
         elif etype == "analysis_step_start":
             step = str(payload.get("step", ""))
             try:
                 self.app.query_one("#cycle_tree", AnalysisCycleTree).update_step(step, status="running")
                 self.safe_write_log(f"[cyan]▶ Executing Stage:[/] {step}...", selector="#analysis_detail_log")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("TUI analysis step start widget update skipped: %s", exc)
             if self.app.busy_buffer.steer_queue:
                 next_steer = self.app.busy_buffer.pop_steer()
                 if next_steer:
@@ -219,8 +219,8 @@ class TuiWsClient:
                     f"[green]\\[OK] Stage Completed:[/] {step} ({dur_s:.1f}s, ↑{inp} ↓{out} tokens)",
                     selector="#analysis_detail_log",
                 )
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("TUI analysis step finish log skipped: %s", exc)
             if self.app.busy_buffer.steer_queue:
                 next_steer = self.app.busy_buffer.pop_steer()
                 if next_steer:
@@ -237,8 +237,8 @@ class TuiWsClient:
                     f"[bold green] CYCLE COMPLETED:[/] Decision = [bold]{decision}[/] ({details})",
                     selector="#analysis_detail_log",
                 )
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("TUI analysis completion log skipped: %s", exc)
             while self.app.busy_buffer.followup_queue:
                 followup = self.app.busy_buffer.pop_followup()
                 if followup:

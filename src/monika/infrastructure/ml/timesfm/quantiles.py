@@ -94,10 +94,10 @@ def generate_statistical_quantiles(
                             ident = resolve_instrument_identity(symbol)
                             is_usd_base = ident.base_currency == "USD"
                             is_usd_quote = ident.quote_currency == "USD"
-                        except Exception:
+                        except Exception as exc:
                             import logging as _logging
 
-                            _logging.getLogger("monika.suppressed").debug("suppressed")
+                            _logging.getLogger(__name__).debug("Symbol quote currency resolution fallback: %s", exc)
                     if is_usd_base:
                         macro_bias_drift += cov_trend * 0.3
                     elif is_usd_quote:

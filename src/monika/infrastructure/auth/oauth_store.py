@@ -47,8 +47,8 @@ def _get_lock_file_path(name: str) -> Path:
     if sys.platform != "win32":
         try:
             os.chmod(lock_dir, 0o700)
-        except OSError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except OSError as exc:
+            logger.debug("POSIX chmod 0700 skipped on OAuth lock dir: %s", exc)
     return lock_dir / f"{safe_name}.lock"
 
 
@@ -83,8 +83,8 @@ def _release_file_lock(fh: Any) -> None:
             import fcntl
 
             fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
-    except OSError:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except OSError as exc:
+        logger.debug("POSIX flock unlock skipped on OAuth lock file: %s", exc)
 
 
 @contextmanager

@@ -208,8 +208,8 @@ def _build_node_payload_summary(node_name: str, res: Any, state: Any) -> Optiona
                 "count": sum_exec.get("count", len(executed_orders)),
                 "executed_orders": executed_orders,
             }
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Workflow execution summary parse skipped: %s", exc)
     return None
 
 
@@ -365,8 +365,8 @@ def _wrap_traced_node(node_name: str, node_fn: Any):
             try:
                 if inp or out:
                     _graph_runtime().record_context_usage(input_tokens=inp, output_tokens=out, step=node_name)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Sync node context usage telemetry skipped (%s): %s", node_name, exc)
             emit_analysis_event(
                 "analysis_step_complete",
                 {
@@ -432,8 +432,8 @@ def _wrap_traced_node(node_name: str, node_fn: Any):
             try:
                 if inp or out:
                     _graph_runtime().record_context_usage(input_tokens=inp, output_tokens=out, step=node_name)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Sync node context usage telemetry skipped (%s): %s", node_name, exc)
             emit_analysis_event(
                 "analysis_step_complete",
                 {

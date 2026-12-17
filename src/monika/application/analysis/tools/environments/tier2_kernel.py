@@ -140,8 +140,8 @@ class Tier2HostKernelEnvironment(BaseExecutionEnvironment):
                             child.kill()
                     try:
                         child.communicate(timeout=2.0)
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Tier2 kernel timeout cleanup communicate failed: %s", exc)
                 stdout_str = te.stdout.decode("utf-8", errors="replace") if te.stdout else ""
                 stderr_str = (
                     te.stderr.decode("utf-8", errors="replace")
@@ -186,11 +186,15 @@ class Tier2HostKernelEnvironment(BaseExecutionEnvironment):
             cmd = f'"{py_executable}" "{tmp_path}"'
             return await self.run_command(cmd, timeout_seconds=timeout_seconds)
         finally:
-            try:
-                if tmp_path.exists():
-                    tmp_path.unlink()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+
+            def _unlink_tmp_sync() -> None:
+                try:
+                    if tmp_path.exists():
+                        tmp_path.unlink()
+                except OSError as exc:
+                    logger.debug("Non-fatal Tier2 temp script cleanup skipped: %s", exc)
+
+            await asyncio.to_thread(_unlink_tmp_sync)
 
     def cleanup(self) -> None:
         pass

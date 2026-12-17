@@ -258,8 +258,8 @@ async def dispatch_post_eval_effects(
 
         counter_name = "risk_checks_approved_total" if verdict.approved else "risk_checks_rejected_total"
         metrics.inc_counter(counter_name, 1.0, labels={"symbol": symbol})
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Risk verdict metrics increment skipped: %s", exc)
 
 
 async def update_risk_state_pnl(
@@ -568,10 +568,10 @@ async def fetch_current_risk_state(session: Any | None = None, settings: dict | 
                         val = float(raw_eq)
                         if math.isfinite(val) and val > 0:
                             live_equity = val
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Live broker account payload probe failed during hydration: %s", exc)
+    except Exception as exc:
+        logger.debug("Broker account equity hydration fallback triggered: %s", exc)
 
     from monika.core.config.trading_mode import resolve_trading_mode
 

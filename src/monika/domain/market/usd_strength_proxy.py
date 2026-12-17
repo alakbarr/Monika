@@ -69,8 +69,8 @@ async def _get_pct_change(
                 old = float(bars[0].get("close", 0))
                 if old > 0:
                     return (recent - old) / old * 100
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("USD strength proxy bar query failed for %s: %s", symbol, exc)
     return None
 
 

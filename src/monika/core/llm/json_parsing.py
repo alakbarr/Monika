@@ -101,10 +101,10 @@ def extract_and_parse_json(text: str) -> Optional[dict]:
             return res
         if isinstance(res, list):
             return {"items": res}
-    except json.JSONDecodeError, ValueError:
+    except (json.JSONDecodeError, ValueError) as exc:
         import logging as _logging
 
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+        _logging.getLogger(__name__).debug("Direct JSON decode failed, falling back: %s", exc)
 
     md_matches = re.findall(r"```(?:json)?\s*([\s\S]*?)\s*```", clean, flags=re.IGNORECASE)
     for block in md_matches:
@@ -121,10 +121,10 @@ def extract_and_parse_json(text: str) -> Optional[dict]:
                 try:
                     obj, _ = json.JSONDecoder(strict=False).raw_decode(b_clean[sb:])
                     return obj
-                except Exception:
+                except Exception as exc:
                     import logging as _logging
 
-                    _logging.getLogger("monika.suppressed").debug("suppressed")
+                    _logging.getLogger(__name__).debug("Brace raw_decode fallback skipped: %s", exc)
             continue
 
     decoder = json.JSONDecoder(strict=False)
@@ -137,7 +137,7 @@ def extract_and_parse_json(text: str) -> Optional[dict]:
         except Exception:
             import logging as _logging
 
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+            _logging.getLogger(__name__).debug("Initial JSON repair attempt failed")
 
     start_bracket = clean.find("[")
     if start_bracket != -1:
@@ -147,7 +147,7 @@ def extract_and_parse_json(text: str) -> Optional[dict]:
         except Exception:
             import logging as _logging
 
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+            _logging.getLogger(__name__).debug("Initial JSON repair attempt failed")
 
     for candidate in (clean, _py_literal_safe(clean)):
         try:
@@ -159,7 +159,7 @@ def extract_and_parse_json(text: str) -> Optional[dict]:
         except json.JSONDecodeError, ValueError:
             import logging as _logging
 
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+            _logging.getLogger(__name__).debug("Initial JSON repair attempt failed")
         for opener, wrap in (("{", "dict"), ("[", "list")):
             idx = candidate.find(opener)
             if idx == -1:
@@ -169,7 +169,10 @@ def extract_and_parse_json(text: str) -> Optional[dict]:
                 if wrap == "dict":
                     return obj
                 return {"items": obj}
-            except Exception:
+            except Exception as exc:
+                import logging as _logging
+
+                _logging.getLogger(__name__).debug("JSON raw_decode fallback failed at opener %r: %s", opener, exc)
                 continue
 
     repaired = re.sub(r':\s*""', r': "', clean)
@@ -182,10 +185,10 @@ def extract_and_parse_json(text: str) -> Optional[dict]:
             return res
         if isinstance(res, list):
             return {"items": res}
-    except Exception:
+    except Exception as exc:
         import logging as _logging
 
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+        _logging.getLogger(__name__).debug("Repaired JSON parse fallback failed: %s", exc)
 
     sb = repaired.find("{")
     if sb != -1:
@@ -195,7 +198,7 @@ def extract_and_parse_json(text: str) -> Optional[dict]:
         except Exception:
             import logging as _logging
 
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+            _logging.getLogger(__name__).debug("Initial JSON repair attempt failed")
 
     clean_stripped = re.sub(r"^```(?:json)?\s*", "", clean, flags=re.IGNORECASE).strip()
     clean_stripped = re.sub(r"\s*```$", "", clean_stripped, flags=re.IGNORECASE).strip()

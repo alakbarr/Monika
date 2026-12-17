@@ -81,8 +81,8 @@ class PtySession:
         if self._pyte_stream is not None:
             try:
                 self._pyte_stream.feed(data)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("[PtyBridge] pyte stream feed skipped: %s", exc)
         return self.query_responder.process_output(data)
 
     def get_history(self) -> str:
@@ -101,8 +101,8 @@ class PtySession:
         if self._pyte_screen is not None:
             try:
                 self._pyte_screen.resize(self.rows, self.cols)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("[PtyBridge] pyte screen resize skipped: %s", exc)
 
         if self._h_pc is not None and sys.platform == "win32":
             try:
@@ -208,8 +208,8 @@ class PtySession:
                     task = asyncio.create_task(self._log_security_violation(candidate_line, reason))
                     self._bg_tasks.add(task)
                     task.add_done_callback(self._bg_tasks.discard)
-                except RuntimeError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except RuntimeError as exc:
+                    logger.debug("[PtyBridge] Security log task skipped (no running loop): %s", exc)
                 return
 
             try:
@@ -236,8 +236,8 @@ class PtySession:
                 import ctypes
 
                 ctypes.windll.kernel32.ClosePseudoConsole(self._h_pc)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("[PtyBridge] Async ClosePseudoConsole skipped: %s", exc)
             self._h_pc = None
 
         if self.process:
@@ -247,8 +247,8 @@ class PtySession:
             except Exception:
                 try:
                     self.process.kill()
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("[PtyBridge] Async PTY process kill skipped: %s", exc)
             self.process = None
 
     def close(self) -> None:
@@ -259,8 +259,8 @@ class PtySession:
                 import ctypes
 
                 ctypes.windll.kernel32.ClosePseudoConsole(self._h_pc)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("[PtyBridge] Sync ClosePseudoConsole skipped: %s", exc)
             self._h_pc = None
 
         if self.process:
@@ -269,8 +269,8 @@ class PtySession:
             except Exception:
                 try:
                     self.process.kill()
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("[PtyBridge] Sync PTY process kill skipped: %s", exc)
             self.process = None
 
 

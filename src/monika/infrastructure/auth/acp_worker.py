@@ -280,8 +280,8 @@ class AntigravityACPWorker:
                             self._state.authenticated = False
                         self._fail_waiters_for_epoch(epoch, auth_required=True)
                         return
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("ACP reader auth_required check skipped: %s", exc)
 
     def _handle_server_request(self, proc: subprocess.Popen[str], msg: dict[str, Any]) -> None:
         rpc_id = msg.get("id")
@@ -297,8 +297,8 @@ class AntigravityACPWorker:
             logger.warning("[ACP Security] Rejected permission request from worker (session=%s).", sid)
             try:
                 self._write_jsonrpc(proc, {"jsonrpc": "2.0", "id": rpc_id, "result": result})
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Failed writing permission denial RPC response: %s", exc)
             return
 
         sid = str(params.get("sessionId") or "")
@@ -317,8 +317,8 @@ class AntigravityACPWorker:
                     "error": {"code": -32601, "message": f"Unsupported client method: {method}"},
                 },
             )
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Failed writing unsupported-method RPC response: %s", exc)
 
     def _fail_waiters_for_epoch(self, epoch: int, *, auth_required: bool = False) -> None:
         with self._lifecycle_lock:
@@ -489,8 +489,8 @@ class AntigravityACPWorker:
             if sid:
                 try:
                     self._call_rpc(proc, "session/close", {"sessionId": sid}, timeout=5.0)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Closing timed-out ACP session %s skipped: %s", sid, exc)
             return {
                 "authenticated": bool(sid),
                 "tier": tier_name,
@@ -715,9 +715,9 @@ class AntigravityACPWorker:
 
             try:
                 evt_kind, evt_val = turn_q.get(timeout=min(0.20, remaining))
-            except queue.Empty:
+            except queue.Empty as exc:
                 if proc.poll() is not None:
-                    raise BridgeUpstreamError(502, "Antigravity ACP worker exited during turn.")
+                    raise BridgeUpstreamError(502, "Antigravity ACP worker exited during turn.") from exc
                 continue
 
             if evt_kind == "auth_required":
@@ -768,8 +768,8 @@ class AntigravityACPWorker:
                 proc,
                 {"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": sid}},
             )
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Sending ACP session/cancel skipped for %s: %s", sid, exc)
 
 
 __all__ = ["AntigravityACPWorker"]

@@ -15,8 +15,11 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 import inspect
 import json
+import logging
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -248,9 +251,7 @@ def extract_media_blocks_from_tool_result(
                             if clamped_mime and clamped_mime != "application/octet-stream":
                                 mime = clamped_mime
                         except Exception as exc:
-                            import logging as _logging
-
-                            _logging.getLogger("monika.suppressed").debug(f"Visual clamp skipped: {exc}")
+                            logger.debug("Visual clamp skipped: %s", exc)
                     media_blocks.append(
                         {
                             "type": "image",

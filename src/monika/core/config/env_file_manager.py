@@ -47,8 +47,8 @@ class EnvFileManager:
                         profile_env = marker.parent / profile_name / ".env"
                         if profile_env.exists() or (marker.parent / profile_name).is_dir():
                             return str(profile_env)
-                except OSError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except OSError as exc:
+                    logger.debug("Active profile marker lookup failed: %s", exc)
         return cls.get_default_env_path()
 
     @staticmethod
@@ -75,8 +75,8 @@ class EnvFileManager:
             from monika.core.security.credential_vault import _EncryptedFileVault
 
             _EncryptedFileVault._restrict_file_permissions(path)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("ACL restriction on .env skipped: %s", exc)
 
     @classmethod
     def update_env_values(
@@ -163,8 +163,8 @@ class EnvFileManager:
                 if tmp_path is not None and os.path.exists(tmp_path):
                     try:
                         os.remove(tmp_path)
-                    except OSError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except OSError as exc:
+                        logger.debug("Temp .env file cleanup failed: %s", exc)
                 return False
 
     @classmethod

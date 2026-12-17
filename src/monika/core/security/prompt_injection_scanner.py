@@ -443,7 +443,8 @@ class PromptInjectionScanner:
                 padded = tok + ("=" * (-len(tok) % 4))
                 try:
                     decoded = base64.b64decode(padded, validate=True).decode("utf-8")
-                except Exception:
+                except Exception as exc:
+                    logger.debug("Ignoring non-UTF8/non-base64 candidate token: %s", exc)
                     continue
                 if not decoded or sum(ch.isprintable() or ch.isspace() for ch in decoded) < 0.85 * len(decoded):
                     continue

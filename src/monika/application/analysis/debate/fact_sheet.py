@@ -31,11 +31,11 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
     eod_cutoff = clock.get_eod_cutoff(as_of_fact)
 
     entry_zone = {}
-    if analysis.entry_zone:
+    if entry_zone_str := analysis.entry_zone:
         try:
-            entry_zone = json.loads(analysis.entry_zone)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+            entry_zone = json.loads(entry_zone_str)
+        except Exception as exc:
+            logger.debug("FactSheet entry_zone JSON parse skipped: %s", exc)
 
     entry_price = entry_zone.get("price") or analysis.price_at_analysis or 0
     sl = analysis.stop_loss or 0
@@ -55,8 +55,8 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
             raw_val = atr_row.get("value_json")
             raw = json.loads(raw_val) if isinstance(raw_val, str) else raw_val
             atr = float((raw.get("atr", 0) if isinstance(raw, dict) else raw) or 0)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("FactSheet ATR value_json parse skipped: %s", exc)
 
     # Check FVG & OB proximity
     smc_zones = (
@@ -92,8 +92,8 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
         try:
             b_data = json.loads(brief["structured_json"])
             currency_bias_str = b_data.get("currency_bias") or "N/A"
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("FactSheet currency_bias parse skipped: %s", exc)
 
     macro = get_macro_data_port(session)
     dxy_rows = await macro.get_latest_dxy(limit=5, as_of=eod_cutoff) if macro is not None else []
@@ -130,8 +130,8 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
                     if (p.get("pnl_pct") or 0) > 0 or (p.get("pnl") or 0) > 0 or (p.get("realized_pnl") or 0) > 0
                 )
                 win_rate = winning_trades / total_trades
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("FactSheet trade history stats skipped: %s", exc)
 
     core_mem_str = None
     try:
@@ -139,16 +139,16 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
 
         mem_mgr = LayeredMemoryManager({})
         core_mem_str = await mem_mgr.get_core_memory(session)
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("FactSheet core memory load skipped: %s", exc)
 
     vix_val = None
     try:
         vix_row = await macro.get_latest_vix(as_of=eod_cutoff) if macro is not None else None
         if vix_row and vix_row.get("close") is not None:
             vix_val = round(float(vix_row["close"]), 1)
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("FactSheet VIX lookup skipped: %s", exc)
 
     chronicle_str = None
     sys_cfg: Dict[str, Any] = {}
@@ -240,8 +240,8 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
                         for k, v in parsed_spec.items()
                         if k in ("technical", "sentiment", "macro") and isinstance(v, str)
                     }
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("FactSheet specialist output parse skipped: %s", exc)
 
     from monika.application.analysis.stages.per_asset.specialist_council import (
         compute_specialist_consensus_summary,
@@ -370,8 +370,8 @@ async def build_fact_sheet(session: Any, analysis_id: Any) -> Dict[str, Any]:
             raw_pi = pi_scores.get(analysis.symbol) if isinstance(pi_scores, dict) else None
             if raw_pi is not None:
                 priced_in_val = int(raw_pi)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("FactSheet priced-in score parse skipped: %s", exc)
 
     distance_ema20_atr: Optional[float] = None
     causal_ssr: Dict[str, Any] = {}

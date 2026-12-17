@@ -208,8 +208,8 @@ def prune_browser_profile_caches(
                     for fname in files:
                         try:
                             subdir_bytes += os.path.getsize(os.path.join(root, fname))
-                        except OSError:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except OSError as exc:
+                            logger.debug("Chromium profile size stat skipped for %s: %s", fname, exc)
                 paths_to_prune.append((target, subdir_bytes))
                 profile_cache_bytes += subdir_bytes
 

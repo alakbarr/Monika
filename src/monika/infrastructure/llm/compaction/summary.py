@@ -533,8 +533,8 @@ async def run_compact_with_summary_model(
                             system_prompt=effective_system_prompt,
                         )
                         summary = _extract_summary_response_text(resp)
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Compaction summary via run_tool_agent failed: %s", exc)
 
                 if not summary and hasattr(client, "generate_content"):
                     try:
@@ -543,15 +543,15 @@ async def run_compact_with_summary_model(
                             user_message=compaction_user_msg,
                         )
                         summary = _extract_summary_response_text(resp)
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Compaction summary via generate_content failed: %s", exc)
 
                 if not summary and hasattr(client, "generate"):
                     try:
                         resp = await client.generate(prompt=f"{effective_system_prompt}\n\n{compaction_user_msg}")
                         summary = _extract_summary_response_text(resp)
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Compaction summary via generate failed: %s", exc)
 
                 if summary and len(summary.strip()) > 10:
                     clean_summary = summary.strip()

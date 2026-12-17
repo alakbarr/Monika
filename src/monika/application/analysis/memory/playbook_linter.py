@@ -5,11 +5,14 @@ Enforces declarative rule structures, empirical metadata, numeric invariants,
 and guards against narrative incident-log style entries.
 """
 
+import logging
 import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 import yaml
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -78,10 +81,8 @@ class PlaybookLinter:
                     meta = yaml.safe_load(raw_fm) or {}
                     if isinstance(meta, dict):
                         return meta, body
-                except Exception:
-                    import logging as _logging
-
-                    _logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Playbook frontmatter YAML parse failed: %s", exc)
         return {}, content
 
     def lint(self, content: str) -> PlaybookLintResult:

@@ -9,6 +9,7 @@ Risk gate, portfolio management, adversarial check, and risk audit task specs.
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from ..db_access import entry_context, latest_brief, pick_asset_analysis
@@ -19,6 +20,8 @@ from ..fixture_loader import (
     get_synthetic_risk_context,
 )
 from .base import BenchmarkCase, _sym
+
+logger = logging.getLogger("Benchmark.TaskSpecs")
 
 
 async def _build_strict_risk_context(
@@ -50,10 +53,8 @@ async def _build_strict_risk_context(
                 },
             }
             return strict_context, analysis
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Strict risk benchmark DB context lookup fell back to synthetic fixture: %s", exc)
     strict_context = get_synthetic_risk_context(symbol)
     return strict_context, None
 
@@ -186,10 +187,8 @@ async def _case_adversarial_check(session: Any, settings: dict[str, Any], ex: An
                 sl = analysis.stop_loss or sl
                 tp = analysis.take_profit or tp
                 rationale = analysis.rationale or rationale
-            except Exception:
-                import logging as _logging
-
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Risk benchmark analysis rationale DB lookup fell back to synthetic fixture: %s", exc)
     prompt = (
         f"Symbol: {symbol}\nDirection: {decision}\n"
         f"Confluence Score: {confluence}/20\nPriced-In Score: {priced_in}/10\n"

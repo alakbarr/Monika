@@ -672,8 +672,8 @@ class SingleAssetAnalysisComponent(_RunnerComponentBase):
             s_info = get_current_market_session(_get_clock().now())
             if isinstance(s_info, dict) and s_info.get("active_sessions"):
                 active_sess_str = "+".join(s_info["active_sessions"])
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("SingleAsset market session tag lookup skipped: %s", exc)
 
         ref_px_str = f"{float(curr_px):.5f}" if curr_px is not None else "N/A"
         user_message += f"\n\n[EXECUTION_METADATA]: Current date/time is {current_utc_str}. Active Trading Session: {active_sess_str}. Reference Spot Price: {ref_px_str}. Ground all price reasoning in these live coordinates."

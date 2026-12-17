@@ -1,5 +1,6 @@
 """Pure Core Primitives."""
 
+from .async_tasks import cancel_and_await_task, drain_tracked_tasks, spawn_tracked_task
 from .clock import (
     async_frozen_time,
     clock,
@@ -46,6 +47,9 @@ __all__ = [
     "ensure_utc",
     "frozen_time",
     "async_frozen_time",
+    "cancel_and_await_task",
+    "drain_tracked_tasks",
+    "spawn_tracked_task",
     "AppEvent",
     "EventBus",
     "get_event_bus",

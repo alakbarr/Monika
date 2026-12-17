@@ -102,7 +102,7 @@ async def load_effective_settings(
     fallback_settings: Optional[Mapping[str, object]] = None,
 ) -> Dict[str, Any]:
     path_str = str(settings_path)
-    if path_str and os.path.exists(path_str):
+    if path_str and await asyncio.to_thread(os.path.exists, path_str):
         return await asyncio.to_thread(load_settings, path_str)
     return dict(fallback_settings or {})
 

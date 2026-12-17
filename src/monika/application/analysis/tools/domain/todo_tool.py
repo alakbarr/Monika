@@ -10,12 +10,13 @@ workflows, code refactors, trading strategy research, and general problem solvin
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import inspect
 import json
 import logging
 import os
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -114,23 +115,36 @@ class TodoTracker:
         return len(to_delete)
 
 
-_tracker = TodoTracker()
-_session_trackers: Dict[str, TodoTracker] = {}
+MAX_SESSION_TRACKERS = 256
+_default_tracker: Optional[TodoTracker] = None
+_session_trackers: OrderedDict[str, TodoTracker] = OrderedDict()
+
+
+def _get_default_tracker() -> TodoTracker:
+    global _default_tracker
+    if _default_tracker is None:
+        _default_tracker = TodoTracker()
+    return _default_tracker
 
 
 def _resolve_todo_tracker(context: Optional[Any] = None) -> TodoTracker:
     if context is None:
-        return _tracker
+        return _get_default_tracker()
     sid = context.get("session_id") if isinstance(context, dict) else getattr(context, "session_id", None)
     if not sid or not str(sid).strip():
-        return _tracker
+        return _get_default_tracker()
     clean_sid = "".join(c if (c.isalnum() or c in "-_") else "_" for c in str(sid).strip())[:64]
-    if clean_sid not in _session_trackers:
-        from monika.core.paths import get_data_dir
+    if clean_sid in _session_trackers:
+        _session_trackers.move_to_end(clean_sid)
+        return _session_trackers[clean_sid]
+    from monika.core.paths import get_data_dir
 
-        file_path = str(get_data_dir() / f"todos_{clean_sid}.json")
-        _session_trackers[clean_sid] = TodoTracker(file_path=file_path)
-    return _session_trackers[clean_sid]
+    file_path = str(get_data_dir() / f"todos_{clean_sid}.json")
+    tracker = TodoTracker(file_path=file_path)
+    _session_trackers[clean_sid] = tracker
+    if len(_session_trackers) > MAX_SESSION_TRACKERS:
+        _session_trackers.popitem(last=False)
+    return tracker
 
 
 async def handle_todo_write(

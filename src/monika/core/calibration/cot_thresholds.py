@@ -22,10 +22,10 @@ def get_cot_extreme_thresholds(symbol: str, history_percentiles: list | None = N
                     fx = float(x)
                     if math.isfinite(fx):
                         valid_hist.append(fx)
-                except ValueError, TypeError:
+                except (ValueError, TypeError) as exc:
                     import logging as _logging
 
-                    _logging.getLogger("monika.suppressed").debug("suppressed")
+                    _logging.getLogger(__name__).debug("Skipping non-numeric COT percentile value %r: %s", x, exc)
 
     if len(valid_hist) >= 10:
         sorted_hist = sorted(valid_hist)

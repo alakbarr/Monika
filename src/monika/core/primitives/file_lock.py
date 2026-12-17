@@ -50,13 +50,13 @@ class FileLockGuard:
                     else:
                         fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 return self
-            except BlockingIOError, OSError:
+            except (BlockingIOError, OSError) as exc:
                 if time.monotonic() - start_time >= self.timeout:
                     try:
                         os.close(self._fd)
                     finally:
                         self._fd = None
-                    raise TimeoutError(f"Could not acquire lock on {self.lock_path} within {self.timeout}s")
+                    raise TimeoutError(f"Could not acquire lock on {self.lock_path} within {self.timeout}s") from exc
                 time.sleep(0.05)
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
@@ -68,10 +68,10 @@ class FileLockGuard:
                     try:
                         os.lseek(self._fd, 0, os.SEEK_SET)
                         msvcrt.locking(self._fd, msvcrt.LK_UNLCK, 1)
-                    except OSError:
+                    except OSError as exc:
                         import logging as _logging
 
-                        _logging.getLogger("monika.suppressed").debug("suppressed")
+                        _logging.getLogger(__name__).debug("msvcrt unlock failed on release: %s", exc)
                 else:
                     import fcntl
 
@@ -83,10 +83,10 @@ class FileLockGuard:
                             fcntl.fcntl(self._fd, fcntl.F_OFD_SETLK, unlockdata)
                         else:
                             fcntl.flock(self._fd, fcntl.LOCK_UN)
-                    except OSError:
+                    except OSError as exc:
                         import logging as _logging
 
-                        _logging.getLogger("monika.suppressed").debug("suppressed")
+                        _logging.getLogger(__name__).debug("msvcrt unlock failed on release: %s", exc)
             finally:
                 try:
                     os.close(self._fd)

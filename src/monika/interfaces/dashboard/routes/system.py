@@ -139,7 +139,7 @@ async def get_llm_quota():
     except Exception as e:
         err_id = uuid.uuid4().hex[:8]
         logger.error(f"Failed to get LLM quota [ErrorID: {err_id}]: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to get LLM quota (error_id={err_id})")
+        raise HTTPException(status_code=500, detail=f"Failed to get LLM quota (error_id={err_id})") from e
 
 
 @router.get(

@@ -71,8 +71,8 @@ def _parse_fred_series(obs: Any, *, scale: float, digits: int) -> list[tuple[Opt
             continue
         try:
             val = round(float(raw_v) * scale, digits)
-        except ValueError, TypeError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except (ValueError, TypeError) as exc:
+            logger.debug("Skipping invalid market stress metric %r: %s", raw_v, exc)
             continue
         parsed.append((_parse_fred_obs_date(row.get("date")), val))
     return parsed
@@ -134,13 +134,19 @@ class MarketStressAuctionFetcher:
                                 if h_yield is None and top.get("highYield"):
                                     try:
                                         h_yield = float(top["highYield"])
-                                    except ValueError, TypeError:
-                                        logging.getLogger("monika.suppressed").debug("suppressed")
+                                    except (ValueError, TypeError) as exc:
+                                        logger.debug(
+                                            "Invalid Treasury auction highYield %r: %s", top.get("highYield"), exc
+                                        )
                                 if b_cover is None and top.get("bidToCoverRatio"):
                                     try:
                                         b_cover = float(top["bidToCoverRatio"])
-                                    except ValueError, TypeError:
-                                        logging.getLogger("monika.suppressed").debug("suppressed")
+                                    except (ValueError, TypeError) as exc:
+                                        logger.debug(
+                                            "Invalid Treasury auction bidToCoverRatio %r: %s",
+                                            top.get("bidToCoverRatio"),
+                                            exc,
+                                        )
                                 if ind_pct is None:
                                     total_acc = float(top.get("totalAccepted") or 0)
                                     ind_acc = float(top.get("indirectBidderAccepted") or 0)
@@ -151,8 +157,10 @@ class MarketStressAuctionFetcher:
                                         dt_record = datetime.fromisoformat(top["issueDate"]).replace(
                                             tzinfo=timezone.utc
                                         )
-                                    except Exception:
-                                        logging.getLogger("monika.suppressed").debug("suppressed")
+                                    except Exception as exc:
+                                        logger.debug(
+                                            "Invalid Treasury auction issueDate %r: %s", top.get("issueDate"), exc
+                                        )
                                 ind_display = f"{ind_pct}%" if ind_pct is not None else "N/A"
                                 logger.info(
                                     f"Live TreasuryDirect fetched for {tenor_clean} ({target_term}): Yield={h_yield}%, BTC={b_cover}, Indirect={ind_display}"

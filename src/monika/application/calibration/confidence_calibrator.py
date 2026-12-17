@@ -460,8 +460,8 @@ async def get_calibrated_confidence(
                 glob_val = _evaluate_cal_entry(rc, params, default_space=space)
                 if glob_val is not None:
                     return glob_val
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Confidence calibration lookup skipped: %s", exc)
 
     if rc >= 0.65:
         return round(min(rc - 0.05, 0.70), 4)

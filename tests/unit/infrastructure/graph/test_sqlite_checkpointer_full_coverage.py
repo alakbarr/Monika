@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import sqlite3
 import sys
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -269,12 +271,35 @@ async def test_async_paths_aiosqlite_and_fallback(tmp_path: Path) -> None:
         await saver.aput(_make_config("t_fallback", "ns"), _make_checkpoint("cf1"), meta)
         await saver.aput_writes(_make_config("t_fallback", "ns", "cf1"), [("ch", "vf")], "tsk_f")
 
-    # aget_tuple cache miss (loads from SQLite) and cache hit
+    # aget_tuple cache miss (loads from SQLite), async cache hit, and sync get_tuple cache hit
     saver.storage.pop("t_fallback", None)
     res_miss = await saver.aget_tuple(_make_config("t_fallback", "ns", "cf1"))
     assert res_miss is not None
     res_hit = await saver.aget_tuple(_make_config("t_fallback", "ns", "cf1"))
     assert res_hit is not None
+    res_sync_hit = saver.get_tuple(_make_config("t_fallback", "ns", "cf1"))
+    assert res_sync_hit is not None
+
+
+@pytest.mark.asyncio
+async def test_sqlite_checkpointer_concurrent_coroutines_no_deadlock(tmp_path: Path) -> None:
+    """50 concurrent coroutines running aput/aput_writes/aget_tuple/aprune must complete without deadlock."""
+    saver = SqliteCheckpointSaver(db_path=str(tmp_path / "concurrent.sqlite"), load_limit=5)
+    meta = {"source": "loop", "step": 1, "writes": {}}
+
+    async def _worker(idx: int) -> Any:
+        tid = f"conc_{idx % 10}"
+        cid = f"cp_{idx:03d}"
+        cfg = _make_config(tid, "ns", cid)
+        await saver.aput(cfg, _make_checkpoint(cid, idx), meta)
+        await saver.aput_writes(cfg, [("ch", idx)], f"task_{idx}")
+        return await saver.aget_tuple(_make_config(tid, "ns", cid))
+
+    results = await asyncio.gather(*(_worker(i) for i in range(50)))
+    assert all(r is not None for r in results)
+    assert await saver.aget_tuple({"configurable": {"thread_id": ""}}) is None
+    pruned = await saver.aprune_disk_checkpoints(max_threads=50, retention_days=7)
+    assert pruned >= 0
 
     # Exercise ImportError fallback for aiosqlite at module import time
     with patch.dict(sys.modules, {"aiosqlite": None}):

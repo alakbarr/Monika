@@ -336,8 +336,8 @@ def ensure_timesfm_sidecar_running(
             if log_handle is not None:
                 try:
                     log_handle.close()
-                except OSError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except OSError as exc:
+                    logger.debug("[TimesFM] Sidecar log handle close skipped: %s", exc)
 
     return False
 

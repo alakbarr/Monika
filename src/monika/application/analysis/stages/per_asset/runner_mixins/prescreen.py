@@ -210,8 +210,8 @@ class PrescreenComponent(_RunnerComponentBase):
             risk_state = await executor.execute("get_risk_state", {})
             if risk_state.get("trading_paused"):
                 return False, f"Risk state: trading paused ({risk_state.get('pause_reason', 'unknown')})"
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Prescreen risk_state check skipped: %s", exc)
 
         # Get minimal context for AI decision
         now_utc = _get_clock().now()

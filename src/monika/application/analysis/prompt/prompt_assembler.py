@@ -143,8 +143,8 @@ class PromptAssembler:
                 from monika.domain.ports.runtime_ports import get_model_discipline
 
                 discipline = get_model_discipline(model_name)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("PromptAssembler discipline lookup skipped for %s: %s", model_name, exc)
         tier2_sections = [
             PromptSection(name="TOOL_STUBS", content=TIER2_TOOL_STUBS),
         ]

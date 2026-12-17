@@ -555,7 +555,7 @@ def check_submission_safety_gates(
             "is_error": True,
         }
 
-    prop_sl = prop_entry = prop_tp = prop_lot = None
+    prop_sl = prop_entry = prop_tp = prop_lot = raw_lot = None
     try:
         if "stop_loss" in c_input:
             prop_sl = float(c_input["stop_loss"])
@@ -570,8 +570,8 @@ def check_submission_safety_gates(
         raw_lot = c_input.get("lot_size") or c_input.get("lots") or c_input.get("volume")
         if raw_lot is not None:
             prop_lot = float(raw_lot)
-    except ValueError, TypeError:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except (ValueError, TypeError) as exc:
+        logger.debug("Ignoring invalid proposed lot size %r: %s", raw_lot, exc)
 
     is_intact, integrity_err = harness.verification_ledger.verify_proposal_integrity(
         target_sym, entry_price=prop_entry, stop_loss=prop_sl, take_profit=prop_tp, lot_size=prop_lot

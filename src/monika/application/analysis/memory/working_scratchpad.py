@@ -75,8 +75,8 @@ class WorkingScratchpad:
             if num_field in updates and updates[num_field] is not None:
                 try:
                     state[num_field] = float(updates[num_field])
-                except ValueError, TypeError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except (ValueError, TypeError) as exc:
+                    logger.debug("WorkingScratchpad ignoring invalid %s=%r: %s", num_field, updates[num_field], exc)
 
         # Textual & structured fields
         if "bias" in updates and updates["bias"]:

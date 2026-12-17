@@ -209,8 +209,8 @@ def engine_write_file(engine: Any, path: str, content: str, allow_overwrite: boo
                         "To prevent accidental truncation or loss of codebase context, please use 'patch' "
                         "for targeted edits, or explicitly pass allow_overwrite=True if replacing the entire file.",
                     )
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Overwrite size precheck skipped: %s", exc)
 
         lint_err = _fpe.SyntaxLinter.lint_content(path, content)
         if lint_err:
@@ -551,8 +551,8 @@ def engine_apply_multi_patch(
                     os.fsync(f.fileno())
                 try:
                     os.chmod(tmp_name, 0o600)
-                except OSError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except OSError as exc:
+                    logger.debug("chmod 0o600 skipped on temp patch file %s: %s", tmp_name, exc)
                 _fpe._replace_with_win32_backoff(tmp_name, file_path)
             except Exception:
                 if os.path.exists(tmp_name):
@@ -584,8 +584,8 @@ def engine_apply_multi_patch(
                     os.makedirs(os.path.dirname(path_key) or ".", exist_ok=True)
                     with open(path_key, "wb") as rf:
                         rf.write(orig_data)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as rollback_exc:
+                logger.debug("Rollback restore failed for %s: %s", path_key, rollback_exc)
         return False, f"Phase 2 Commit failed during disk write (rolled back): {exc}", op_summaries
 
 

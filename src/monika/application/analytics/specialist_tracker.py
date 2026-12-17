@@ -44,7 +44,8 @@ async def compute_specialist_reliability(
         try:
             data = json.loads(row.specialist_biases_json)
             biases = data.get("biases", {})
-        except Exception:
+        except Exception as exc:
+            logger.debug("Skipping invalid specialist biases JSON: %s", exc)
             continue
         was_win = is_trade_win(row.trade)
         final_direction = row.decision

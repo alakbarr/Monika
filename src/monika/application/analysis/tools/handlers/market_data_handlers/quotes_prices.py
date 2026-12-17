@@ -172,10 +172,8 @@ async def handle_get_synthetic_cross_rate(args: dict, **ctx) -> dict:
                 ),
                 "source": "live_broker_tick",
             }
-    except Exception:
-        import logging as _logging
-
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Fallback price history lookup skipped: %s", exc)
 
     # Synthetic triangular calculations
     try:
@@ -271,10 +269,8 @@ async def handle_export_historical_data_csv(args: dict, **ctx) -> dict:
                 mt5_candles = await client.get_ohlcv(symbol, timeframe, count=min(limit, 5000))
                 if mt5_candles is not None and len(mt5_candles) > 0:
                     rows = mt5_candles
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Live broker candles fallback skipped: %s", exc)
 
     if len(rows) == 0:
         return {"error": f"No historical data available for {symbol} ({timeframe}) in the last {days_back} days."}
@@ -334,10 +330,8 @@ async def handle_get_spread_snapshot(args: dict, **ctx) -> dict:
     mt5_client: Any = None
     try:
         mt5_client = _runtime_port().get_broker_client(settings)
-    except Exception:
-        import logging as _logging
-
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Broker client lookup skipped for spread info: %s", exc)
 
     store = _market_store() if session else None
     spreads = {}
@@ -355,10 +349,8 @@ async def handle_get_spread_snapshot(args: dict, **ctx) -> dict:
                     until=clock.now(),
                     tx=session,
                 )
-            except Exception:
-                import logging as _logging
-
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Live tick spread enrichment skipped: %s", exc)
 
         typical_spread_pips = {
             "EURUSD": 1.0,

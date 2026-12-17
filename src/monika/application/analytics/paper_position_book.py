@@ -186,8 +186,8 @@ class PaperPositionBook:
         if analysis.entry_zone:
             try:
                 entry_cond = json.loads(analysis.entry_zone)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Invalid paper position entry_zone JSON: %s", exc)
 
         entry_type = entry_cond.get("type", "market")
         stated_price = entry_cond.get("price")
@@ -318,8 +318,8 @@ class PaperPositionBook:
                     parsed_utc = _utc(parsed_ts)
                     if parsed_utc is not None and (not opened_utc or parsed_utc >= opened_utc):
                         sl_time = parsed_utc
-                except ValueError, TypeError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except (ValueError, TypeError) as exc:
+                    logger.debug("Invalid SL trigger timestamp ignored: %s", exc)
 
         now_dt = clock.now()
         start_time = sl_time or trade.filled_at or trade.opened_at

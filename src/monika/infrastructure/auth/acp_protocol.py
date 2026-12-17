@@ -41,6 +41,8 @@ from monika.infrastructure.auth.antigravity_bridge import (
     terminate_pid_tree,
 )
 
+logger = logging.getLogger(__name__)
+
 PORT = int(os.environ.get("ANTIGRAVITY_PORT", 8877))
 DEFAULT_TIMEOUT_SEC = max(10, int(os.environ.get("ANTIGRAVITY_TIMEOUT", 450)))
 MAX_CONCURRENT_SESSIONS = max(1, min(4, int(os.environ.get("ANTIGRAVITY_MAX_CONCURRENT", 2))))
@@ -97,8 +99,8 @@ def get_available_acp_models() -> list[str]:
                 ordered.append(candidate)
         if ordered:
             return ordered
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Dynamic ACP model catalog lookup skipped: %s", exc)
     return list(_FALLBACK_ACP_MODELS)
 
 
@@ -160,8 +162,8 @@ def resolve_model_with_effort(model: str, body: dict[str, Any] | None = None) ->
         wired = resolve_wire_model("antigravity", clean, snap)
         if wired:
             clean = wired
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Wire model resolution skipped for %s: %s", clean, exc)
 
     if clean.lower().endswith("-antigravity"):
         clean = clean[: -len("-antigravity")]

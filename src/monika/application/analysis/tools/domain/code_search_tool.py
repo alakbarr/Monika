@@ -209,7 +209,7 @@ class CodeSearchEngine:
             try:
                 regex = re.compile(pattern, flags)
             except re.error as exc:
-                raise ValueError(f"Invalid regular expression pattern: {exc}")
+                raise ValueError(f"Invalid regular expression pattern: {exc}") from exc
         else:
             regex = re.compile(re.escape(pattern), flags)
 
@@ -250,7 +250,8 @@ class CodeSearchEngine:
             try:
                 with open(fpath, "r", encoding="utf-8", errors="replace") as f:
                     lines = f.readlines()
-            except Exception:
+            except Exception as exc:
+                logger.debug("Skipping unreadable file %s during code search: %s", fpath, exc)
                 continue
 
             for idx, line in enumerate(lines):
@@ -356,7 +357,8 @@ async def _search_with_ripgrep(
             continue
         try:
             evt = json.loads(raw_line)
-        except Exception:
+        except Exception as exc:
+            logger.debug("Skipping malformed ripgrep JSON line: %s", exc)
             continue
         if evt.get("type") != "match":
             continue

@@ -359,8 +359,8 @@ class ToolRegistry(metaclass=ContainerSingletonMeta):
             from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
             unified_tool_registry.unregister(canonical)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Unified registry unregister skipped for %s: %s", canonical, exc)
 
     def register_handler(self, name: str, handler: Any) -> None:
         """Register a callable or handler instance directly by name."""
@@ -368,8 +368,8 @@ class ToolRegistry(metaclass=ContainerSingletonMeta):
         if hasattr(handler, "name") and not getattr(handler, "name"):
             try:
                 setattr(handler, "name", name)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Could not assign handler.name=%s: %s", name, exc)
 
     def has_tool(self, name: str) -> bool:
         """Check if a tool or handler is registered under the given name."""
@@ -408,8 +408,8 @@ class ToolRegistry(metaclass=ContainerSingletonMeta):
             u_entry = unified_tool_registry.get_tool(canonical)
             if u_entry is not None:
                 return u_entry
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Unified registry handler fallback skipped for %s: %s", canonical, exc)
         return None
 
     def resolve_name(self, name: str) -> str:
@@ -595,8 +595,8 @@ class ToolRegistry(metaclass=ContainerSingletonMeta):
                 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
                 names |= set(unified_tool_registry.list_tool_names(only_available=False))
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Unified registry name listing skipped: %s", exc)
         return sorted(list(names))
 
     def get_by_category(self, category: str) -> List[str]:

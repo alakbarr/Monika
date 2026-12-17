@@ -24,8 +24,8 @@ def get_symbol_decimals(symbol: str) -> int:
         ident = resolve_instrument_identity(symbol)
         pts = f"{ident.point_size:.8f}".rstrip("0")
         return len(pts.split(".")[1])
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Fallback decimals lookup for %s: %s", symbol, exc)
     sym_upper = symbol.upper()
     if "JPY" in sym_upper:
         return 3
@@ -253,8 +253,8 @@ class BracketOptimizer:
                     if eff_tp_max >= required_min_tp_dist:
                         target_tp_dist = eff_tp_max
                         adjustments.append(f"TP capped to ADR max target band {eff_tp_max:.{decimals}f}")
-            except TypeError, ValueError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (TypeError, ValueError) as exc:
+                logger.debug("Ignoring invalid ADR TP constraint bounds: %s", exc)
 
         aligned_tp = (entry_price + target_tp_dist) if is_buy else (entry_price - target_tp_dist)
         aligned_tp = round(aligned_tp, decimals)

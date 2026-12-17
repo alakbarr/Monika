@@ -313,8 +313,8 @@ class OpenCodeProvider(BaseLLMClient):
             if cli is not None and hasattr(cli, "close"):
                 try:
                     await cli.close()
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("OpenCode %s client close error ignored: %s", attr, exc)
                 setattr(self, attr, None)
 
     def set_api_key(self, api_key: str) -> None:
@@ -330,8 +330,8 @@ class OpenCodeProvider(BaseLLMClient):
                     self._bg_close_tasks.add(task)
                     task.add_done_callback(self._bg_close_tasks.discard)
                     task.add_done_callback(_close_task_done_cb)
-                except RuntimeError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except RuntimeError as exc:
+                    logger.debug("Skipping async OpenCode transport close without running loop: %s", exc)
 
     def _clamp_tool_choice(self, tool_choice: Any, has_tools: bool) -> Any:
         return clamp_tool_choice(self.model_spec, tool_choice, has_tools)

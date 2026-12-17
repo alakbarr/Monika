@@ -55,6 +55,7 @@ from monika.core.primitives.event_bus import (
     get_event_bus,
 )
 from monika.core.container import ServiceContainer, get_container
+from monika.core.primitives.async_tasks import drain_tracked_tasks, spawn_tracked_task
 
 logger = logging.getLogger("TradingAgent.Harness.Engine")
 
@@ -93,6 +94,7 @@ class FunctionalPluginAdapter(TradingPlugin):
         self.metadata = metadata
         self.register_fn = register_fn
         self.is_functional = True
+        self._background_tasks: set[asyncio.Task[Any]] = set()
 
     def on_context_ready(self, ctx: Any) -> None:
         self.context = ctx
@@ -101,9 +103,16 @@ class FunctionalPluginAdapter(TradingPlugin):
             if inspect.iscoroutine(res):
                 try:
                     loop = asyncio.get_running_loop()
-                    loop.create_task(res)
+                    spawn_tracked_task(
+                        res,
+                        task_set=self._background_tasks,
+                        name=f"functional_plugin.{self.metadata.id}.on_context_ready",
+                        logger=logger,
+                        loop=loop,
+                    )
                 except RuntimeError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                    res.close()
+                    logger.debug("No running event loop for %s.on_context_ready; closed coroutine.", self.metadata.id)
             elif inspect.isawaitable(res):
                 try:
                     loop = asyncio.get_running_loop()
@@ -111,15 +120,24 @@ class FunctionalPluginAdapter(TradingPlugin):
                     async def _wrap(aw: Any) -> None:
                         await aw
 
-                    loop.create_task(_wrap(res))
+                    spawn_tracked_task(
+                        _wrap(res),
+                        task_set=self._background_tasks,
+                        name=f"functional_plugin.{self.metadata.id}.awaitable_context_ready",
+                        logger=logger,
+                        loop=loop,
+                    )
                 except RuntimeError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                    logger.debug("No running event loop for %s.on_context_ready awaitable.", self.metadata.id)
 
     async def on_register(self, container: Any, event_bus: Any) -> None:
         if not self.context and callable(self.register_fn):
             res = self.register_fn(container)
             if inspect.isawaitable(res):
                 await res
+
+    async def on_stop(self) -> None:
+        await drain_tracked_tasks(self._background_tasks)
 
 
 # Standard lifecycle timeouts (in seconds)
@@ -220,6 +238,7 @@ class PluginEngine(metaclass=ContainerSingletonMeta):
         self._system_commands: Dict[str, Tuple[Callable, str, str]] = {}
         self._cli_commands: Dict[str, Dict[str, Any]] = {}
         self._is_started = False
+        self._background_tasks: set[asyncio.Task[Any]] = set()
         if self.container and hasattr(self.container, "register"):
             self.container.register("plugin_engine", self)
             self.container.register("singleton:plugin_engine", self)
@@ -440,7 +459,13 @@ class PluginEngine(metaclass=ContainerSingletonMeta):
                 if inspect.isawaitable(res):
                     try:
                         loop = asyncio.get_running_loop()
-                        loop.create_task(res)
+                        spawn_tracked_task(
+                            res,
+                            task_set=self._background_tasks,
+                            name=f"plugin.{p.metadata.id}.on_context_ready",
+                            logger=logger,
+                            loop=loop,
+                        )
                     except RuntimeError:
                         asyncio.run(res)
             except Exception as ex:

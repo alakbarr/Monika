@@ -430,8 +430,8 @@ class FlashCrashDetector:
                             actor="flash_crash_detector",
                             tx=session,
                         )
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Flash crash event record persistence skipped: %s", exc)
 
             except Exception as e:
                 logger.error(f"Error checking flash crash for {symbol}: {e}")
@@ -474,8 +474,8 @@ class FlashCrashDetector:
                                 current_price = p_val.get("bid" if direction == "buy" else "ask") or p_val.get("price")
                             else:
                                 current_price = p_val
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except Exception as exc:
+                            logger.debug("Flash crash primary quote lookup skipped for %s: %s", pos.symbol, exc)
                     if current_price is None and mt5_cli and hasattr(mt5_cli, "get_current_price"):
                         try:
                             tick = await asyncio.wait_for(mt5_cli.get_current_price(pos.symbol), timeout=5.0)
@@ -483,8 +483,8 @@ class FlashCrashDetector:
                                 current_price = tick.get("bid") if direction == "buy" else tick.get("ask")
                             else:
                                 current_price = tick
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except Exception as exc:
+                            logger.debug("Flash crash fallback MT5 tick lookup skipped for %s: %s", pos.symbol, exc)
                     pos_curr_price = getattr(pos, "current_price", None)
                     if current_price is None and pos_curr_price is not None:
                         current_price = pos_curr_price

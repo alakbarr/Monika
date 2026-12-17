@@ -298,7 +298,7 @@ class ReportGenerator:
                             dt = datetime.fromisoformat(ts.replace("Z", "+00:00")).date()
                         except Exception:
                             try:
-                                dt = datetime.strptime(ts[:10], "%Y-%m-%d").date()
+                                dt = datetime.strptime(ts[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc).date()
                             except Exception:
                                 dt = start_dt
                     else:

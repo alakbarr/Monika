@@ -182,12 +182,9 @@ class BatchedTelemetrySink(DbTelemetrySink):
     async def stop(self) -> None:
         """Gracefully stop and flush all queued telemetry."""
         self._running = False
-        if self._flusher_task and not self._flusher_task.done():
-            self._flusher_task.cancel()
-            try:
-                await self._flusher_task
-            except asyncio.CancelledError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+        from monika.core.primitives.async_tasks import cancel_and_await_task
+
+        await cancel_and_await_task(self._flusher_task, name="telemetry_sinks.flusher", logger=logger)
         await self.flush()
 
     async def persist_activity(
@@ -224,8 +221,8 @@ class BatchedTelemetrySink(DbTelemetrySink):
             try:
                 _ = self._queue.get_nowait()
                 self._queue.put_nowait(item)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("[TelemetrySinks] Dropping telemetry queue event on overflow: %s", exc)
         return None
 
     async def flush(self) -> int:

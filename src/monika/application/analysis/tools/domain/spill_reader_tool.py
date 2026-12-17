@@ -103,8 +103,8 @@ class RetrieveSpilledContextInput(BaseModel):
                         data["line_limit"] = lim
                     elif lim > 500 and data.get("max_chars") is None:
                         data["max_chars"] = min(15000, lim)
-                except ValueError, TypeError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except (ValueError, TypeError) as exc:
+                    logger.debug("Ignoring non-integer spill limit validator input: %s", exc)
         return data
 
 
@@ -229,7 +229,7 @@ async def _load_spilled_content(
         stem_id = os.path.splitext(name_id)[0]
         p_obj = Path(clean_id)
 
-        if p_obj.exists() and p_obj.is_file():
+        if await asyncio.to_thread(lambda p=p_obj: p.exists() and p.is_file()):
             if not _is_allowed_spill_file(p_obj, executor=executor):
                 logger.warning(f"[SpillReader] Denied arbitrary file read outside spill dirs: {clean_id!r}")
                 return None, "blocked"
@@ -442,8 +442,8 @@ async def handle_retrieve_spilled_context(
                 line_limit = lim
             else:
                 max_chars = min(15000, max(100, lim))
-        except ValueError, TypeError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except (ValueError, TypeError) as exc:
+            logger.debug("Ignoring non-integer spill limit arg: %s", exc)
 
     content, source = await _load_spilled_content(clean_id, effective_session=effective_session, executor=executor)
 

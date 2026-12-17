@@ -9,6 +9,7 @@ Handles config show, set, get, unset, edit, and onboarding wizard.
 
 import argparse
 import asyncio
+import logging
 import os
 import sys
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
@@ -23,6 +24,8 @@ from monika.interfaces.cli.theme import (
     stamp_ok,
     stamp_warn,
 )
+
+logger = logging.getLogger("TradingAgent.CLI")
 
 if TYPE_CHECKING:
     from monika.interfaces.cli.context import cli_main
@@ -265,15 +268,21 @@ async def _cmd_config_set(args: Any) -> int:
         from monika.application.services.cli_runtime_service import CliRuntimeService
         from monika.core.config.settings import _deep_merge, validate_config
 
+        def _first_existing(cands: tuple[str, ...]) -> Optional[str]:
+            for cand in cands:
+                if os.path.exists(cand):
+                    return cand
+            return None
+
         settings_path = getattr(args, "config", None)
         if not settings_path:
-            for cand in (
-                os.path.join(_parent_dir, "config", "settings.yaml"),
-                "config/settings.yaml",
-            ):
-                if os.path.exists(cand):
-                    settings_path = cand
-                    break
+            settings_path = await asyncio.to_thread(
+                _first_existing,
+                (
+                    os.path.join(_parent_dir, "config", "settings.yaml"),
+                    "config/settings.yaml",
+                ),
+            )
         if not settings_path:
             settings_path = "config/settings.yaml"
 
@@ -300,10 +309,8 @@ async def _cmd_config_set(args: Any) -> int:
                 f"Config updated via CLI: {assignments} ({reason})",
                 actor="cli_operator",
             )
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Runtime config live reload notification skipped: %s", exc)
 
         console.print(f"{stamp_ok('CONFIG')} Configuration updated and verified in {settings_path}! (Backup created)")
     return 0
@@ -370,13 +377,17 @@ async def _cmd_config_unset(args: Any) -> int:
     from monika.core.config.atomic_writer import AtomicConfigWriter
     from monika.core.config.settings import resolve_config_path, validate_config
 
+    def _load_yaml_if_exists(path: Any) -> Optional[dict[str, Any]]:
+        if not os.path.exists(path):
+            return None
+        with open(path, "r", encoding="utf-8") as fh:
+            return yaml.safe_load(fh) or {}
+
     settings_path = getattr(args, "config", None) or resolve_config_path()
-    if not os.path.exists(settings_path):
+    raw_settings = await asyncio.to_thread(_load_yaml_if_exists, settings_path)
+    if raw_settings is None:
         console.print(f"{stamp_err('NOT FOUND')} Config file not found: {escape(str(settings_path))}")
         return 1
-
-    with open(settings_path, "r", encoding="utf-8") as fh:
-        raw_settings = yaml.safe_load(fh) or {}
 
     parts = key_path.split(".")
     cur: Any = raw_settings

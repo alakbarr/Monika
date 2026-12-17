@@ -113,8 +113,8 @@ def _resolve_default_deployment_mode(explicit_mode: Optional[str] = None) -> Dep
             raw_mode = _DEPLOYMENT_MODE_MAP.get(marker_path.read_text(encoding="utf-8").strip().lower())
             if raw_mode is not None:
                 return raw_mode
-        except OSError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except OSError as exc:
+            logging.getLogger(__name__).debug("Failed reading deployment mode marker %s: %s", marker_path, exc)
     return "local"
 
 

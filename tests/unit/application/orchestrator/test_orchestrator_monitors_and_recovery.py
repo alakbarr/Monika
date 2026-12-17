@@ -471,14 +471,39 @@ async def test_lifecycle_signal_handlers_start_and_shutdown(tmp_path, monkeypatc
     agent6._tasks = [pending_t]
     agent6._background_tasks = {pending_t}
     agent6._tg_task = asyncio.create_task(asyncio.Event().wait())
-    monkeypatch.setattr(lifecycle_mod.asyncio, "wait_for", AsyncMock(side_effect=asyncio.TimeoutError()))
-    await agent6._shutdown()
+    with pytest.MonkeyPatch.context() as mp_wf:
+        mp_wf.setattr(lifecycle_mod.asyncio, "wait_for", AsyncMock(side_effect=asyncio.TimeoutError()))
+        await agent6._shutdown()
 
     agent6.telegram_bot = SimpleNamespace(stop=lambda: None, send_notification=AsyncMock())
     agent6._tasks = []
     agent6._background_tasks = set()
     agent6._tg_task = asyncio.create_task(asyncio.Event().wait())
     await agent6._shutdown()
+
+    # Outer cancellation during _tg_task shutdown propagates CancelledError
+    tg_started = asyncio.Event()
+    tg_entered_cleanup = asyncio.Event()
+    tg_release_cleanup = asyncio.Event()
+
+    async def _slow_tg_shutdown() -> None:
+        tg_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            tg_entered_cleanup.set()
+            await tg_release_cleanup.wait()
+            raise
+
+    agent6._tg_task = asyncio.create_task(_slow_tg_shutdown())
+    await asyncio.wait_for(tg_started.wait(), timeout=1.0)
+    shutdown_task = asyncio.create_task(agent6._shutdown())
+    await asyncio.wait_for(tg_entered_cleanup.wait(), timeout=2.0)
+    shutdown_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await shutdown_task
+    tg_release_cleanup.set()
+    await asyncio.gather(agent6._tg_task, return_exceptions=True)
 
     # Cover lifecycle.py:482-490 pending task cancellation after _shutdown
     agent_p = TradingAgent(_settings(), dry_run=True, container=ServiceContainer())

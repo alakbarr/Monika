@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 import monika.core.primitives.clock as clock
-from monika.application.analysis.tools.handlers.macro.base import _get_macro_context
+from monika.application.analysis.tools.handlers.macro.base import _get_macro_context, logger
 from monika.domain.ports.tool_market_runtime_port import ToolMarketRuntimePort
 from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
 
@@ -243,10 +243,8 @@ async def handle_get_central_bank_expectations(args: dict, **ctx) -> dict:
     if compare_hours_ago is not None:
         try:
             ref_time = clock.now() - timedelta(hours=float(compare_hours_ago))
-        except ValueError, TypeError:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except (ValueError, TypeError) as exc:
+            logger.debug("Invalid compare_hours_ago %r ignored: %s", compare_hours_ago, exc)
     elif event_time_arg:
         ref_time = _parse_iso_or_str_dt(event_time_arg)
 
@@ -426,10 +424,8 @@ async def handle_get_fedwatch_probabilities(args: dict, **ctx) -> dict:
     if compare_hours_ago is not None:
         try:
             ref_time = clock.now() - timedelta(hours=float(compare_hours_ago))
-        except ValueError, TypeError:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except (ValueError, TypeError) as exc:
+            logger.debug("Invalid compare_hours_ago %r ignored: %s", compare_hours_ago, exc)
     elif event_time_arg:
         ref_time = _parse_iso_or_str_dt(event_time_arg)
     else:

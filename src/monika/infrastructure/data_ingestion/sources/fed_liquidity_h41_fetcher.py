@@ -102,8 +102,10 @@ class FedLiquidityH41Fetcher:
                             if raw_v:
                                 try:
                                     parsed_pts.append((raw_d, float(raw_v)))
-                                except ValueError, TypeError:
-                                    logging.getLogger("monika.suppressed").debug("suppressed")
+                                except (ValueError, TypeError) as exc:
+                                    logger.debug(
+                                        "Skipping unparseable FRED H.4.1 observation %r=%r: %s", raw_d, raw_v, exc
+                                    )
                         if parsed_pts:
                             fetched_vals[key] = parsed_pts[0][1]
                             fetched_series[key] = parsed_pts

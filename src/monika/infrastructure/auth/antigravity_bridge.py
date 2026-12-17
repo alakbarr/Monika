@@ -113,8 +113,8 @@ def get_antigravity_run_dir() -> Path:
     if sys.platform != "win32":
         try:
             os.chmod(run_dir, 0o700)
-        except OSError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except OSError as exc:
+            logger.debug("POSIX chmod 0700 skipped on Antigravity run_dir: %s", exc)
     return run_dir
 
 
@@ -343,8 +343,8 @@ def check_antigravity_bridge_health(proxy_url: str | None = None, timeout: float
             parsed_err = json.loads(err_body)
             if isinstance(parsed_err, dict):
                 body_data = parsed_err
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as parse_exc:
+            logger.debug("Antigravity bridge error body JSON parse skipped: %s", parse_exc)
         return {
             "running": True,
             "healthy": False,
@@ -393,8 +393,8 @@ def terminate_pid_tree(pid: int | None, *, kill_process_group: bool = False) -> 
             try:
                 os.killpg(os.getpgid(pid), signal.SIGTERM)
                 return True
-            except OSError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except OSError as exc:
+                logger.debug("Process group SIGTERM skipped for pid %s: %s", pid, exc)
         os.kill(pid, signal.SIGTERM)
         return True
     except OSError as exc:
@@ -436,8 +436,8 @@ def _wait_pid_exit(pid: int, timeout_sec: float = 3.0) -> None:
     except OSError:
         try:
             os.kill(pid, signal.SIGKILL)
-        except OSError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except OSError as exc:
+            logger.debug("Fallback SIGKILL skipped for pid %s: %s", pid, exc)
 
 
 def safe_unlink_private_file(path: Path) -> None:

@@ -262,8 +262,8 @@ class OutboundDeliveryController:
                                 "is_critical": False,
                             }
                         )
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Deferred outbound queue item enqueue skipped: %s", exc)
             except Exception as flush_err:
                 logger.error(f"[TelegramOutbound] Error flushing offline queue: {flush_err}")
 

@@ -440,15 +440,15 @@ async def tighten_sl_on_breaking_news(watcher: Any, affected_symbols: list[str])
                 if hasattr(watcher._execution_service, "get_current_price"):
                     try:
                         current_price = await watcher._execution_service.get_current_price(pos.symbol)
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("NewsResponder live price probe skipped for %s: %s", pos.symbol, exc)
                 if current_price is None and hasattr(watcher._execution_service, "mt5"):
                     try:
                         tick = await watcher._execution_service.mt5.get_current_price(pos.symbol)
                         if isinstance(tick, dict):
                             current_price = tick.get("bid") if direction == "buy" else tick.get("ask")
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("NewsResponder MT5 quote probe skipped for %s: %s", pos.symbol, exc)
                 pos_curr_price = pos.current_price
                 if current_price is None and pos_curr_price is not None:
                     current_price = float(pos_curr_price)
@@ -467,8 +467,8 @@ async def tighten_sl_on_breaking_news(watcher: Any, affected_symbols: list[str])
                             p_point = float(s_info.get("point") or pip_size)
                             p_spread = float(s_info.get("spread") or 20)
                             spread_buffer = max(spread_buffer, p_point * p_spread * 1.5)
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("NewsResponder spread buffer calculation skipped for %s: %s", pos.symbol, exc)
 
                 should_tighten = False
                 new_sl: Optional[float] = None

@@ -9,6 +9,7 @@ Dialectical debate and adjudication benchmark task specs.
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from monika.application.analysis.debate.bear_analyst import generate_bear_dissent
@@ -24,7 +25,9 @@ from ..fixture_loader import (
     load_fixture_json,
 )
 from ..invoker import make_client
-from .base import BenchmarkCase, _sym, logger
+from .base import BenchmarkCase, _sym
+
+logger = logging.getLogger("Benchmark.TaskSpecs")
 
 
 async def _get_debate_context(
@@ -37,10 +40,8 @@ async def _get_debate_context(
             ctx = entry_context(analysis)
             fs = await build_fact_sheet(session, analysis.id)
             return ctx, fs
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Debate benchmark DB context lookup fell back to fixture: %s", exc)
 
     sym = (symbol or "EURUSD").upper()
     prod_fix = load_fixture_json(f"production_smc_snapshot_{sym.lower()}.json")
@@ -240,10 +241,8 @@ async def _case_stage2_adjudicator(session: Any, settings: dict[str, Any], ex: A
                 confidences = biases_row.get("confidence", confidences)
                 decision = analysis.decision or decision
                 rationale = analysis.rationale or rationale
-            except Exception:
-                import logging as _logging
-
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Debate rationale DB lookup fell back to fixture: %s", exc)
     prompt = (
         "Rules: IF Technical=BULLISH AND Macro=BULLISH -> HIGH conf BUY. IF Technical=BEARISH AND "
         "Macro=BEARISH -> HIGH conf SELL. IF Technical vs Macro conflict -> WAIT unless technical "

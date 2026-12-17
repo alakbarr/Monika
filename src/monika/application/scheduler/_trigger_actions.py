@@ -31,8 +31,8 @@ async def validate_non_exit_trigger_with_decision_model(checker: Any, trigger: A
                 snap_close = getattr(snap, "close", None) if snap else None
                 if snap_close is not None:
                     cur_px = float(snap_close)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("TriggerAction MarketSnapshot close probe skipped for %s: %s", resolved_sym, exc)
             if cur_px is None:
                 try:
                     from monika.domain.market.candle_ring_buffer import RingBufferHub
@@ -43,8 +43,8 @@ async def validate_non_exit_trigger_with_decision_model(checker: Any, trigger: A
                     )
                     if candles and "close" in candles[-1]:
                         cur_px = float(candles[-1]["close"])
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("TriggerAction MT5 M5 candle close probe skipped for %s: %s", resolved_sym, exc)
             if cur_px is None:
                 try:
                     async with _tc.get_session() as s_px:
@@ -54,8 +54,8 @@ async def validate_non_exit_trigger_with_decision_model(checker: Any, trigger: A
                         )
                         if lb and getattr(lb, "close", None) is not None:
                             cur_px = float(lb.close)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("TriggerAction DB OHLCV close probe skipped for %s: %s", resolved_sym, exc)
         macro_ctx = getattr(getattr(trigger, "analysis", None), "rationale", None) or ""
         decision_val = await checker.validate_trigger_with_decision_model(
             trigger, symbol=resolved_sym, current_price=cur_px, macro_context=macro_ctx
@@ -173,8 +173,8 @@ async def dispatch_fired_trigger_actions(
                         actor="trigger_checker",
                         tx=session,
                     )
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("TriggerAction execution audit log persist skipped: %s", exc)
         except Exception as exec_err:
             logger.error(f"Execution of preplanned order failed for {symbol}: {exec_err}")
         if symbol is not None:
@@ -369,16 +369,16 @@ async def check_invalidation_conditions(checker: Any) -> list[dict]:
                         if abs(level - current_price) / current_price < 0.20:
                             matched_price = level
                             matched_dir = "below"
-                    except ValueError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except ValueError as exc:
+                        logger.debug("TriggerAction invalid below invalidation float: %s", exc)
                 elif pos.direction == "sell" and above_match:
                     try:
                         level = float(above_match.group(1).replace(",", ""))
                         if abs(level - current_price) / current_price < 0.20:
                             matched_price = level
                             matched_dir = "above"
-                    except ValueError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except ValueError as exc:
+                        logger.debug("TriggerAction invalid above invalidation float: %s", exc)
 
                 if matched_price and matched_dir:
                     if matched_dir == "above" and current_price > matched_price:
@@ -705,8 +705,8 @@ async def fire_trigger(session: Any, trigger: Any) -> Optional[str]:
         try:
             cond_dict = json.loads(trigger.condition_json) if trigger.condition_json else {}
             symbol = cond_dict.get("symbol")
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("TriggerAction condition_json parse skipped: %s", exc)
 
     condition = {}
     try:

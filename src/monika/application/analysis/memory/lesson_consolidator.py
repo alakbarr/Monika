@@ -396,8 +396,8 @@ async def promote_lesson_to_playbook(content: str) -> None:
         from monika.application.skills.loader import invalidate_cache
 
         invalidate_cache()
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Skill cache invalidation skipped after lesson consolidation: %s", exc)
 
 
 async def auto_promote_high_confidence_rules(session, settings: Optional[Dict[str, Any]] = None) -> List[int]:

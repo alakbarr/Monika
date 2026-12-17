@@ -385,8 +385,8 @@ class PhysicalDeliverableGate:
                     rel = os.path.relpath(p, self.workspace_root).replace("/", os.sep)
                     if rel in git_changes or any(rel.endswith(gc) for gc in git_changes):
                         git_confirmed.append(p)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("PhysicalDeliverableGate git relpath check skipped for %s: %s", p, exc)
             verdict.git_confirmed_paths = git_confirmed
             if ledger is not None and hasattr(ledger, "record_general_evidence"):
                 for p in verdict.verified_paths:

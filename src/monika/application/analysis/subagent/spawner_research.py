@@ -285,8 +285,8 @@ def build_trading_research_specs(
         cot_skill_text = loaded_sections["cot"]
         ca_skill_text = loaded_sections["ca"]
         news_skill_text = loaded_sections["news"]
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Subagent research macro skill section preload skipped: %s", exc)
 
     # --- Base Specialist 1: Macro & Rates ---
     specs.append(

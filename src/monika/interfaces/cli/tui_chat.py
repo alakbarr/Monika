@@ -140,14 +140,14 @@ class ChatScreen(Screen):
         if self._ws and not self._ws.closed:
             try:
                 await self._ws.close()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("TUI chat websocket close skipped: %s", exc)
         self._ws = None
         if self._session and not self._session.closed:
             try:
                 await self._session.close()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("TUI chat HTTP session close skipped: %s", exc)
         self._session = None
 
     async def on_unmount(self) -> None:
@@ -169,8 +169,8 @@ class ChatScreen(Screen):
             # Consume initial connection_established greeting
             try:
                 await self._ws.receive(timeout=2.0)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("TUI chat initial greeting wait timed out/skipped: %s", exc)
             transcript = self.query_one("#transcript", RichLog)
             transcript.write("[dim green]\\[OK] Connected to live streaming Agent WebSocket engine.[/]\n")
             return True

@@ -179,8 +179,8 @@ class CFTCCOTFetcher:
                     logger.error(f"COT fetch failed for {market_name} ({market_code}): {e}")
                     try:
                         await self.session.rollback()
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as rb_exc:
+                        logger.debug("Session rollback failed during COT error handling: %s", rb_exc)
                     continue
         finally:
             self._active_http_session = None
@@ -326,8 +326,7 @@ class CFTCCOTFetcher:
         try:
             # Handle "2024-01-09T00:00:00.000" format
             clean = date_str.split("T")[0]
-            dt = datetime.strptime(clean, "%Y-%m-%d")
-            return dt.replace(tzinfo=timezone.utc)
+            return datetime.strptime(clean, "%Y-%m-%d").replace(tzinfo=timezone.utc)
         except ValueError:
             logger.warning(f"Cannot parse CFTC date: {date_str}")
             return None

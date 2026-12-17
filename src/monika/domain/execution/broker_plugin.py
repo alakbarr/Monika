@@ -58,10 +58,12 @@ class InstrumentSpec:
                     object.__setattr__(self, "contract_size", float(canonical.contract_size))
                     if self.max_lot == 50.0 and canonical.max_lot != 50.0:
                         object.__setattr__(self, "max_lot", float(canonical.max_lot))
-            except Exception:
+            except Exception as exc:
                 import logging as _logging
 
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+                _logging.getLogger(__name__).debug(
+                    "Falling back to default specs for instrument %s: %s", self.symbol, exc
+                )
 
 
 @dataclass(frozen=True)

@@ -153,8 +153,8 @@ class EdgeStrategyRunner:
                     else:
                         break
                 self._consecutive_stops[key] = stops
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("EdgeStrategyRunner consecutive stop tally skipped: %s", exc)
 
         if self._consecutive_stops.get(key, 0) >= 2:
             eff_cooldown = max(eff_cooldown * 2.0, 7200.0)

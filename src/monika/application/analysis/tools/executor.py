@@ -293,8 +293,8 @@ class ToolExecutor(
                     ttl_sec = actual_cache_hours * 3600
                     if not is_intraday_cache_expired(data["timestamp"], ttl_seconds=ttl_sec, now=clock.now()):
                         return data["result"]
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Ignoring invalid intraday tool cache entry: %s", exc)
         except Exception as e:
             logger.debug(f"Tool cache lookup failed (non-fatal): {e}")
         return None

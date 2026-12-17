@@ -156,8 +156,8 @@ def _build_reasoning_section(ana: Any) -> str:
                         d_dict = json.loads(debate_dissent)
                         if isinstance(d_dict, dict) and "bear_dissent" in d_dict:
                             clean_dissent = str(d_dict["bear_dissent"])
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Debate dissent JSON parse fell back to plain text: %s", exc)
                 d_parts.append(f"• <b>Dissenting Argument:</b> {html.escape(clean_dissent, quote=False)}")
             debate_block = "\n" + "\n".join(d_parts)
 
@@ -179,8 +179,8 @@ def _build_reasoning_section(ana: Any) -> str:
                 doc = (strat_cls.__doc__ or "").strip()
                 if doc:
                     strat_desc = f" ({html.escape(doc.splitlines()[0].strip(), quote=False)})"
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Proposal notifier strategy docstring lookup skipped: %s", exc)
 
         parts = clean_rationale.split(" | [Arbitrator:")
         primary_signal = html.escape(parts[0].strip(), quote=False)
@@ -193,8 +193,8 @@ def _build_reasoning_section(ana: Any) -> str:
                 if isinstance(factors, list) and factors:
                     escaped_factors = [html.escape(str(f), quote=False) for f in factors]
                     conf_factors_str = f"\n• <b>Indicator Confluence:</b> {', '.join(escaped_factors)}"
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Proposal notifier indicator factors format skipped: %s", exc)
 
         inval_str = ""
         inval = getattr(ana, "invalidation", None)
@@ -240,16 +240,16 @@ def _format_proposal_card(
     if price_at_ana is not None:
         try:
             entry_val = float(price_at_ana)
-        except ValueError, TypeError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except (ValueError, TypeError) as exc:
+            logger.debug("Invalid price_at_analysis %r: %s", price_at_ana, exc)
 
     if entry_val is None and isinstance(entry_raw, str) and "price" in entry_raw:
         try:
             ez_dict = json.loads(entry_raw)
             if isinstance(ez_dict, dict) and "price" in ez_dict:
                 entry_val = float(ez_dict["price"])
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Invalid entry_zone price JSON: %s", exc)
 
     sl_raw = getattr(ana, "stop_loss", None)
     tp_raw = getattr(ana, "take_profit", None)
@@ -334,8 +334,8 @@ def _format_execution_card(
         if price_at_ana is not None:
             try:
                 entry_val = float(price_at_ana)
-            except ValueError, TypeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (ValueError, TypeError) as exc:
+                logger.debug("Invalid approval notification price_at_analysis %r: %s", price_at_ana, exc)
 
     sl_raw = getattr(ana, "stop_loss", None)
     tp_raw = getattr(ana, "take_profit", None)

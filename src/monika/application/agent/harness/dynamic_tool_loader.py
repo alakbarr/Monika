@@ -69,8 +69,8 @@ class DynamicToolLoader:
                 return normalize_tool_category(entry.category, tool_name=entry.name)
             if t_clean.lower().startswith("mcp_") or (canon_name and canon_name.lower().startswith("mcp_")):
                 return "MCP"
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Dynamic tool registry category lookup skipped for %s: %s", t_clean, exc)
         if t_clean.lower().startswith("mcp_"):
             return "MCP"
         try:
@@ -80,8 +80,8 @@ class DynamicToolLoader:
             for cat_name, cat_tools in ProgressiveToolRegistry.CATEGORY_MAP.items():
                 if any(tn.lower() == t_lower for tn in cat_tools):
                     return normalize_tool_category(cat_name, tool_name=t_clean)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("ProgressiveToolRegistry category fallback lookup skipped for %s: %s", t_clean, exc)
         return None
 
     @classmethod

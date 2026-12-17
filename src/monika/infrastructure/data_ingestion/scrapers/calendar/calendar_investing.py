@@ -104,8 +104,8 @@ class InvestingCalendarScraper:
             if cls.CACHE_FILE.exists():
                 try:
                     cls.CACHE_FILE.unlink(missing_ok=True)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Failed clearing Investing cache file: %s", exc)
 
     @classmethod
     def get_cached_events(
@@ -180,8 +180,8 @@ class InvestingCalendarScraper:
                     await target.click(timeout=3000)
                     await asyncio.sleep(0.75)
                     return True
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Investing filter click skipped: %s", exc)
         return False
 
     async def _extract_calendar_table_html(self, page: Any) -> str:
@@ -200,8 +200,8 @@ class InvestingCalendarScraper:
                     html = await target.inner_html(timeout=3000)
                     if html:
                         return str(html)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Investing calendar table selector read skipped: %s", exc)
         if hasattr(page, "content"):
             return str((await page.content()) or "")
         return ""
@@ -258,8 +258,8 @@ class InvestingCalendarScraper:
                         target_pop = getattr(popup, "first", popup)
                         if await target_pop.count() > 0:
                             await target_pop.click(timeout=1500)
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Investing popup dismissal skipped: %s", exc)
 
                     browser_tz: Optional[str] = None
                     if hasattr(page, "evaluate"):
@@ -267,8 +267,8 @@ class InvestingCalendarScraper:
                             tz_res = await page.evaluate("() => Intl.DateTimeFormat().resolvedOptions().timeZone")
                             if isinstance(tz_res, str) and tz_res.strip():
                                 browser_tz = tz_res.strip()
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except Exception as exc:
+                            logger.debug("Investing browser timezone probe skipped: %s", exc)
 
                     if fast_mode:
                         table_html = await self._extract_calendar_table_html(page)
@@ -359,8 +359,8 @@ class InvestingCalendarScraper:
                 from zoneinfo import ZoneInfo
 
                 src_tz = ZoneInfo(browser_tz_str)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Invalid Investing browser timezone %r: %s", browser_tz_str, exc)
 
         def _cell_text(el: lxml_html.HtmlElement) -> str:
             return "".join(el.itertext()).strip()
@@ -381,14 +381,16 @@ class InvestingCalendarScraper:
                     from dateutil import parser as dateutil_parser
 
                     now_utc = datetime.now(timezone.utc)
-                    parsed_dt = dateutil_parser.parse(raw_date_text, fuzzy=True, default=datetime(now_utc.year, 1, 1))
+                    parsed_dt = dateutil_parser.parse(
+                        raw_date_text, fuzzy=True, default=datetime(now_utc.year, 1, 1, tzinfo=timezone.utc)
+                    )
                     if now_utc.month == 12 and parsed_dt.month == 1:
                         parsed_dt = parsed_dt.replace(year=now_utc.year + 1)
                     elif now_utc.month == 1 and parsed_dt.month == 12:
                         parsed_dt = parsed_dt.replace(year=now_utc.year - 1)
                     current_date_str = parsed_dt.strftime("%Y-%m-%d")
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("[InvestingCalendar] Date header parse skipped (%s): %s", raw_date_text, exc)
                 continue
 
             if len(row_tds) < 8:
@@ -428,8 +430,9 @@ class InvestingCalendarScraper:
 
             if time_str and len(time_str) <= 5 and ":" in time_str:
                 try:
-                    naive_dt = datetime.strptime(f"{current_date_str} {time_str}", "%Y-%m-%d %H:%M")
-                    local_dt = naive_dt.replace(tzinfo=src_tz)
+                    local_dt = datetime.strptime(f"{current_date_str} {time_str}", "%Y-%m-%d %H:%M").replace(
+                        tzinfo=src_tz
+                    )
                     full_time_str = local_dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                 except Exception:
                     full_time_str = f"{current_date_str} {time_str}"

@@ -15,6 +15,8 @@ from monika.domain.entities.payload_contracts import (
     ReconcilePassStats,
 )
 
+logger = logging.getLogger(__name__)
+
 
 async def reconcile_missing_terminal_order(
     reconciler: Any,
@@ -264,8 +266,8 @@ async def reconcile_positions(
         if t is not None:
             try:
                 term_positions_by_ticket[int(t)] = p
-            except ValueError, TypeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (ValueError, TypeError) as exc:
+                logger.debug("OrderReconciler helper skipping invalid ticket %r: %s", t, exc)
 
     store = _or_mod._trade_store()
     open_db_positions: list[Any] = await store.list_positions_by_status(
@@ -344,8 +346,8 @@ async def reconcile_positions(
                 elif reconciler.mt5_client and hasattr(reconciler.mt5_client, "get_account_info"):
                     acct = await reconciler.mt5_client.get_account_info()
                     equity = acct.get("equity") if acct else None
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("OrderReconciler helper equity lookup skipped: %s", exc)
 
             closing_active = hasattr(reconciler.execution_service, "_closing_tickets") and db_pos.mt5_ticket in getattr(
                 reconciler.execution_service, "_closing_tickets", set()

@@ -60,7 +60,8 @@ class SynthesizedStrategy_alpha_eurusd_6d622a(EdgeStrategy):
                     close = float(c.close) if hasattr(c, "close") else float(c["close"])
                     open_val = float(c.open) if hasattr(c, "open") else float(c["open"])
                     volume = float(c.volume) if hasattr(c, "volume") else float(c["volume"])
-                except Exception:
+                except Exception as exc:
+                    logging.getLogger(__name__).debug("Skipping unparseable candle in %s: %s", symbol, exc)
                     continue
                 data.append({"high": high, "low": low, "close": close, "open": open_val, "volume": volume})
 

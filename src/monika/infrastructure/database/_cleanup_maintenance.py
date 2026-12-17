@@ -427,8 +427,8 @@ async def reset_paper_trading_history(
                 try:
                     old_susp = json.loads(susp_cfg.value or "[]")
                     summary["symbols_unsuspended"] = [s.get("symbol") for s in old_susp if s.get("symbol")]
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("[DBCleanup] Ignoring invalid suspended symbols JSON during reset: %s", exc)
                 susp_cfg.value = "[]"
             else:
                 session.add(SystemConfig(key="suspended_symbols", value="[]"))

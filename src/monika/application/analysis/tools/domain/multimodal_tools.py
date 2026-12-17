@@ -184,7 +184,7 @@ async def handle_chart_vision_analyze(
     target = params.image_path_or_base64.strip()
     raw_bytes: bytes = b""
 
-    if os.path.exists(target):
+    if await asyncio.to_thread(os.path.exists, target):
         try:
             raw_bytes = await asyncio.to_thread(Path(target).read_bytes)
         except Exception as exc:

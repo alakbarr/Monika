@@ -1,6 +1,7 @@
 """Layer-1 deterministic rule-based micro-pruning helpers for raw tool outputs."""
 
 import json
+import logging
 
 from monika.infrastructure.llm.compaction.spill import spill_tool_output
 from monika.infrastructure.llm.prompt_compressor import (
@@ -10,6 +11,8 @@ from monika.infrastructure.llm.prompt_compressor import (
     lfsp_condense_ohlcv,
     truncate_to_budget,
 )
+
+logger = logging.getLogger("TradingAgent.ContextCompaction")
 
 
 def prune_order_response(text: str) -> str:
@@ -50,10 +53,8 @@ def prune_order_response(text: str) -> str:
                         }
                     )
             return json.dumps(compact_list)
-    except Exception:
-        import logging as _logging
-
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Order response pruning skipped: %s", exc)
     return text
 
 
@@ -80,10 +81,8 @@ def prune_ohlcv_output(text: str) -> str:
         )
         if condensed is not None:
             return condensed
-    except Exception:
-        import logging as _logging
-
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("OHLCV pruning skipped: %s", exc)
     return text
 
 
@@ -94,10 +93,8 @@ def prune_indicator_output(text: str) -> str:
         pruned = lfsp_condense_indicators(data, last_n=5, recurse_dicts=False)
         if pruned is not None:
             return json.dumps(pruned)
-    except Exception:
-        import logging as _logging
-
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Indicator pruning skipped: %s", exc)
     return text
 
 
@@ -108,10 +105,8 @@ def prune_news_output(text: str) -> str:
         condensed = lfsp_condense_news(data, limit=8, summary_chars=200, include_impact=False, wrap_envelope=False)
         if condensed is not None:
             return condensed
-    except Exception:
-        import logging as _logging
-
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("News pruning skipped: %s", exc)
     return text
 
 
@@ -203,10 +198,8 @@ def micro_prune_output(tool_output: str, tool_name: str = "") -> str:
                         compact_dict["_spill_blob_id"] = raw_blob_id
                     res = json.dumps(compact_dict, default=str)
                     condensed_json = True
-            except Exception:
-                import logging as _logging
-
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Dict tool output pruning skipped: %s", exc)
             if not condensed_json:
                 res = truncate_to_budget(tool_output, max_tokens=1800)
 

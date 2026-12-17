@@ -593,8 +593,8 @@ async def run_preflight_entry_and_sizing(
                     source_strategy_id=getattr(analysis, "source_strategy_id", None),
                 )
                 eff_min_conf = int(u_thresh)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("[%s] Unified confluence threshold lookup skipped: %s", symbol, exc)
         from monika.application.execution.service.executors import analysis_preflight as _ap_mod
 
         sc_kwargs: dict[str, Any] = {

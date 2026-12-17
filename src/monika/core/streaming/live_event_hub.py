@@ -116,5 +116,5 @@ async def broadcast_live_event(event_type: str, payload: dict[str, Any]) -> None
         _client_queues.pop(ws, None)
         try:
             await ws.close()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logging.getLogger(__name__).debug("WebSocket client close on unregister skipped: %s", exc)

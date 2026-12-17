@@ -129,7 +129,8 @@ async def _get_atr_series(
             val = data.get("atr", data.get("value", 0)) if isinstance(data, dict) else float(data)
             if val and val > 0:
                 out.append(float(val))
-        except Exception:
+        except Exception as exc:
+            logger.debug("Skipping malformed ATR history row for %s: %s", symbol, exc)
             continue
     if len(out) < 8:
         loaded = await _load_ohlcv_series(session, symbol, timeframe, limit=max(n + 20, 40), as_of=as_of)
@@ -299,7 +300,8 @@ async def compute_bollinger_donchian_chop(
             w = safe_float(parsed_v.get("width") if isinstance(parsed_v, dict) else None)
             if w is not None:
                 widths.append(w)
-        except Exception:
+        except Exception as exc:
+            logger.debug("Skipping malformed BB width row for %s: %s", symbol, exc)
             continue
     if len(widths) < 10:
         return {"chop_block": False, "reason": "insufficient_valid_samples"}

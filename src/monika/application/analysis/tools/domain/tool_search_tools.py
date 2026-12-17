@@ -267,8 +267,8 @@ async def handle_load_tool_category(
                     seen_names.add(sname)
                     if sname not in loaded:
                         loaded.append(sname)
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Failed inspecting loaded skill tools: %s", exc)
 
     for name in loaded:
         if name not in seen_names:

@@ -384,8 +384,8 @@ async def run_entry_evaluation(
             if inspect.iscoroutine(coro):
                 try:
                     coro.close()
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Cleanup of unawaited risk check coroutine failed: %s", exc)
 
     if hasattr(gate, "modular_risk_registry") and gate.modular_risk_registry:
         try:

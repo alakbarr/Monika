@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import logging
 import math
 from typing import Any, Optional
 
@@ -20,6 +21,8 @@ from monika.interfaces.telegram.controllers.common import (
     record_command_reply_outbound,
     store_nonce,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @authorized_admin_only
@@ -215,10 +218,8 @@ async def cmd_cancel(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -
                     return
                 await update.message.reply_text("No active pending orders at this time.")
                 return
-            except Exception:
-                import logging as _logging
-
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Pending order list fallback during /cancel usage check: %s", exc)
         await update.message.reply_text("Usage: <code>/cancel &lt;ticket&gt;</code>", parse_mode=ParseMode.HTML)
         return
 
@@ -313,10 +314,8 @@ async def cmd_approve(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) 
 
             user_id = update.effective_user.id if update.effective_user else "unknown"
             await ApprovalHub.get_instance().approve(str(analysis_id), operator=f"telegram:{user_id}")
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("ApprovalHub approve sync skipped for %s: %s", analysis_id, exc)
         await update.message.reply_text(result.summary() if hasattr(result, "summary") else str(result))
     except Exception as e:
         await update.message.reply_text(f"Execution failed: {e}")
@@ -337,10 +336,8 @@ async def cmd_reject(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -
         await ApprovalHub.get_instance().reject(
             str(analysis_id_str), operator=f"telegram:{user_id}", reason="Rejected via Telegram by admin"
         )
-    except Exception:
-        import logging as _logging
-
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("ApprovalHub reject sync skipped for %s: %s", analysis_id_str, exc)
 
     from monika.application.services.telegram_command_service import TelegramCommandService
 

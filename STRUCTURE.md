@@ -1065,7 +1065,8 @@ Monika/
 │       │   │   ├── schemas.py
 │       │   │   ├── security.py
 │       │   │   ├── settings.py
-│       │   │   └── strategy_profiles.py
+│       │   │   ├── strategy_profiles.py
+│       │   │   └── trading_mode.py
 │       │   ├── contracts/
 │       │   │   ├── __init__.py
 │       │   │   └── plugin.py
@@ -1210,6 +1211,7 @@ Monika/
 │       │   │   ├── env_sanitizer.py
 │       │   │   ├── estop.py
 │       │   │   ├── http_auth.py
+│       │   │   ├── kill_switch.py
 │       │   │   ├── log_redactor.py
 │       │   │   ├── nt_guard.py
 │       │   │   ├── owner_principal.py
@@ -3883,7 +3885,8 @@ Monika/
 │   │   │   │   ├── test_security_interceptors.py
 │   │   │   │   ├── test_supply_chain_and_win32.py
 │   │   │   │   ├── test_threat_detector.py
-│   │   │   │   └── test_threat_scanner.py
+│   │   │   │   ├── test_threat_scanner.py
+│   │   │   │   └── test_wave1_fail_closed_invariants.py
 │   │   │   ├── serialization/
 │   │   │   │   ├── test_fast_json.py
 │   │   │   │   ├── test_fast_json_full_coverage.py
@@ -4677,4 +4680,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4177
+**Total Tracked Directories**: 469 | **Total Tracked Files**: 4180

@@ -127,7 +127,7 @@ def assert_risk_gate_invariants(
                         f"R:R invariant breach: calculated R:R ({rr:.2f}) < required min ({min_rr_ratio:.2f})."
                     )
         except (ValueError, TypeError) as conv_err:
-            raise InvariantViolationError(f"Corrupt numerical parameters in proposal: {conv_err}")
+            raise InvariantViolationError(f"Corrupt numerical parameters in proposal: {conv_err}") from conv_err
 
 
 def check_risk_gate_invariant(context: dict[str, Any]) -> Any:

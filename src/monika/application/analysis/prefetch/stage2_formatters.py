@@ -108,8 +108,8 @@ class _Stage2FormattersComponent:
             spec = get_instrument_spec(sym)
             if spec is not None and spec.digits is not None:
                 return int(spec.digits)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Stage2 formatter symbol digits lookup skipped for %s: %s", sym, exc)
         return 5 if "USD" in sym and sym not in ("XAUUSD", "BTCUSD") else (3 if "JPY" in sym else 4)
 
     def _compress_history(self, history: Any, symbol: Optional[str] = None) -> str:
@@ -154,7 +154,8 @@ class _Stage2FormattersComponent:
                 c = float(b.get("close", 0.0))
                 v = int(b.get("tick_volume", b.get("volume", 0)))
                 lines.append(f"{t},{o:.{prec}f},{h:.{prec}f},{l:.{prec}f},{c:.{prec}f},{v}")
-            except Exception:
+            except Exception as exc:
+                logger.debug("Skipping malformed OHLCV bar in formatter: %s", exc)
                 continue
 
         return "\n".join(lines)
@@ -356,8 +357,8 @@ class _Stage2FormattersComponent:
             from monika.application.validation.data_validator import is_forex_market_closed
 
             is_forex_closed = is_forex_market_closed(now)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Stage2 formatter forex session check skipped: %s", exc)
 
         # Monday morning D1 tolerance: Friday close bar is ~72-84h old
         d1_max_age = 84.0 if now.weekday() == 0 else 36.0
@@ -389,8 +390,12 @@ class _Stage2FormattersComponent:
                                 f"[PERINGATAN] {check_tf} OHLCV last bar is {age_hours:.1f}h old "
                                 f"(limit={max_age_hours}h) — MT5 may be disconnected!"
                             )
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug(
+                            "Stage2 formatter candle freshness warning check skipped for %s: %s",
+                            check_tf,
+                            exc,
+                        )
         return warnings
 
 

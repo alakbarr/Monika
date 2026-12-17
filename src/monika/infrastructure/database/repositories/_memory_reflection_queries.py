@@ -313,10 +313,10 @@ async def query_symbol_precedents(
 
                 async with isolated_savepoint(repo._session):
                     rows.extend((await repo._session.execute(reg_stmt)).scalars().all())
-            except Exception:
+            except Exception as exc:
                 import logging as _logging
 
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+                _logging.getLogger(__name__).debug("Optional reflection union query skipped: %s", exc)
         if not rows:
             tokens = [
                 t.strip().lower() for t in raw_reg.replace("|", ",").replace(";", ",").split(",") if len(t.strip()) >= 3

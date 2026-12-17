@@ -10,8 +10,11 @@ Compiles role prompts across all task_role categories and domains with:
 from __future__ import annotations
 
 import hashlib
+import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+logger = logging.getLogger("TradingAgent.PromptAssembler")
 
 from monika.application.analysis.prompt.prompt_assembler import (
     _split_memory,
@@ -366,10 +369,8 @@ class PromptCompiler:
                 cand_prov = client._get_provider_name()
                 if isinstance(cand_prov, str):
                     raw_prov = cand_prov
-            except Exception:
-                import logging as _logging
-
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Client _get_provider_name lookup failed: %s", exc)
         return (raw_mod if isinstance(raw_mod, str) else "", raw_prov if isinstance(raw_prov, str) else "")
 
     _SELF_CHECK_DOMAINS = frozenset({"trading", "coding", "devops", "research", "os_cua", "general"})

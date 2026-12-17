@@ -411,5 +411,6 @@ class TestTwitterWatchScraper:
         ):
             caplog.clear()
             asyncio.run(scraper.afetch_latest_tweets())
+            asyncio.run(scraper.aclose(timeout=0.5))
         assert "aswandarauf" not in caplog.text
         assert "twitter_session_***rauf.json" in caplog.text

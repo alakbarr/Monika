@@ -338,8 +338,8 @@ class MarketDataScheduler:
                     store = _market_store()
                     try:
                         await store.safe_expunge_tx(sess)
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("MarketDataScheduler pre-indicator expunge skipped: %s", exc)
                     indicator_timeframes = list(self.timeframes)
                     calc = TechnicalIndicatorCalculator(sess, self.settings.get("trading", {}))
                     ind_results = await calc.compute_all_symbols(target_symbols, indicator_timeframes)
@@ -348,8 +348,8 @@ class MarketDataScheduler:
                     # 3. Analyze Market Structure (Swings, SR, FVG) for Tier-1 only
                     try:
                         await store.safe_expunge_tx(sess)
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("MarketDataScheduler pre-structure expunge skipped: %s", exc)
                     analyzer = MarketStructureAnalyzer(sess, self.settings)
                     analyzer._last_analyzed_candle = self._structure_candle_cache
                     analyzer._last_analysis_counts = self._structure_counts_cache
@@ -357,8 +357,8 @@ class MarketDataScheduler:
                     summary["structure"] = {k: sum(v.values()) for k, v in struct_results.items()}
                     try:
                         await store.safe_expunge_tx(sess)
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("MarketDataScheduler post-structure expunge skipped: %s", exc)
 
                     # 3b. Refresh cross-asset contagion regime detector for RiskGate
                     regime_info = await self._refresh_schmitt_regime(sess, self.asset_universe, now_utc)
@@ -659,7 +659,7 @@ class MarketDataScheduler:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=self.interval_seconds)
                 break
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("MarketDataScheduler %ss sleep elapsed.", self.interval_seconds)
             except asyncio.CancelledError:
                 break
 

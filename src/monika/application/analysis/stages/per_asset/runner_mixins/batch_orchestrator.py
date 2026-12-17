@@ -169,8 +169,8 @@ class BatchOrchestratorComponent(_RunnerComponentBase):
             from monika.application.analysis.event_broadcaster import emit_analysis_event
 
             emit_analysis_event("analysis_step_start", {"step": "prefetch_data", "symbols": targets})
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("BatchOrchestrator step_start event broadcast skipped: %s", exc)
 
         if self.run_parallel:
             # Limit concurrent API calls untuk menghindari rate limiting & provider congestion
@@ -260,8 +260,8 @@ class BatchOrchestratorComponent(_RunnerComponentBase):
                         "output_tokens": total_out,
                     },
                 )
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("BatchOrchestrator step_complete event broadcast skipped: %s", exc)
 
             await emit_lifecycle_hook_safe(PluginHook.POST_STAGE2, symbols=targets, results=results)
             return results

@@ -33,8 +33,8 @@ def extract_verified_anchors(data_bundle: dict[str, Any]) -> dict[str, Any]:
             try:
                 anchors["current_price"] = float(data_bundle[p_key])
                 break
-            except ValueError, TypeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (ValueError, TypeError) as exc:
+                logger.debug("Skipping non-numeric anchor price %s: %s", p_key, exc)
 
     # 2. Volatility / ATR anchors
     for a_key in ("atr", "atr_14", "h4_atr"):
@@ -42,8 +42,8 @@ def extract_verified_anchors(data_bundle: dict[str, Any]) -> dict[str, Any]:
             try:
                 anchors["atr_14"] = float(data_bundle[a_key])
                 break
-            except ValueError, TypeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (ValueError, TypeError) as exc:
+                logger.debug("Skipping non-numeric anchor ATR %s: %s", a_key, exc)
 
     # 3. User Chart Workspace Declared Figures
     ws = data_bundle.get("user_chart_workspace")
@@ -76,8 +76,8 @@ class InHarnessGroundingValidator:
         for m in matches:
             try:
                 res.append(float(m))
-            except ValueError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except ValueError as exc:
+                logger.debug("Ignoring non-float regex match %r: %s", m, exc)
         return res
 
     @classmethod
@@ -136,8 +136,8 @@ class InHarnessGroundingValidator:
                 try:
                     current_price = float(data_bundle[p_key])
                     break
-                except ValueError, TypeError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except (ValueError, TypeError) as exc:
+                    logger.debug("Skipping non-numeric bundle price %s: %s", p_key, exc)
 
         # If current price not at top level, search in namespaced price history keys
         if current_price is None:
@@ -157,22 +157,22 @@ class InHarnessGroundingValidator:
                         try:
                             current_price = float(ph["close"][-1])
                             break
-                        except ValueError, TypeError:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except (ValueError, TypeError) as exc:
+                            logger.debug("Skipping non-numeric price history close: %s", exc)
                     elif "candles" in ph and isinstance(ph["candles"], list) and ph["candles"]:
                         try:
                             current_price = float(ph["candles"][-1].get("close", 0))
                             break
-                        except ValueError, TypeError:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except (ValueError, TypeError) as exc:
+                            logger.debug("Skipping non-numeric candle close: %s", exc)
                 elif isinstance(ph, list) and ph:
                     last_bar = ph[-1]
                     if isinstance(last_bar, dict) and "close" in last_bar:
                         try:
                             current_price = float(last_bar["close"])
                             break
-                        except ValueError, TypeError:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except (ValueError, TypeError) as exc:
+                            logger.debug("Skipping non-numeric last_bar close: %s", exc)
 
         atr_val = None
         for a_key in ("atr", "atr_14", "h4_atr"):
@@ -180,8 +180,8 @@ class InHarnessGroundingValidator:
                 try:
                     atr_val = float(data_bundle[a_key])
                     break
-                except ValueError, TypeError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except (ValueError, TypeError) as exc:
+                    logger.debug("Skipping non-numeric bundle ATR %s: %s", a_key, exc)
 
         # If ATR not at top level, search in namespaced technical indicator bundles
         if atr_val is None:
@@ -198,8 +198,8 @@ class InHarnessGroundingValidator:
                         try:
                             atr_val = float(raw_atr)
                             break
-                        except ValueError, TypeError:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except (ValueError, TypeError) as exc:
+                            logger.debug("Skipping non-numeric indicator ATR: %s", exc)
             if atr_val is None:
                 for atr_key in ("get_atr_H4", "get_atr"):
                     atr_pkg = data_bundle.get(atr_key)
@@ -207,8 +207,8 @@ class InHarnessGroundingValidator:
                         try:
                             atr_val = float(atr_pkg["atr"])
                             break
-                        except ValueError, TypeError:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except (ValueError, TypeError) as exc:
+                            logger.debug("Skipping non-numeric atr_pkg atr: %s", exc)
 
         # 2. Verify Entry Price
         entry_price = decision_payload.get("entry_price", decision_payload.get("entry"))
@@ -241,15 +241,15 @@ class InHarnessGroundingValidator:
                     if isinstance(adr_pkg, dict) and "target_sl_max_distance" in adr_pkg:
                         try:
                             adr_ceiling = float(adr_pkg["target_sl_max_distance"])
-                        except ValueError, TypeError:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except (ValueError, TypeError) as exc:
+                            logger.debug("Skipping non-numeric target_sl_max_distance: %s", exc)
                     if adr_ceiling is None:
                         raw_adr = data_bundle.get("daily_adr") or data_bundle.get("adr")
                         if raw_adr is not None:
                             try:
                                 adr_ceiling = float(raw_adr) * 0.45
-                            except ValueError, TypeError:
-                                logging.getLogger("monika.suppressed").debug("suppressed")
+                            except (ValueError, TypeError) as exc:
+                                logger.debug("Skipping non-numeric adr_pips_or_price: %s", exc)
 
                     if adr_ceiling is not None and min_sl_dist > adr_ceiling:
                         min_sl_dist = min(min_sl_dist, adr_ceiling * 0.90)
@@ -308,8 +308,8 @@ class InHarnessGroundingValidator:
                         )
                     else:
                         metadata["verified_anchors"] += 1
-                except ValueError, TypeError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except (ValueError, TypeError) as exc:
+                    logger.debug("Skipping non-numeric grounding anchor check: %s", exc)
 
         # 5. Key Evidence Grounding Check
         key_evidence = decision_payload.get("key_evidence", [])

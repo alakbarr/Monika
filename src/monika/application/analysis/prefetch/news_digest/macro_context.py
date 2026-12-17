@@ -210,10 +210,8 @@ class MacroContextComponent(_NewsDigestBase):
 
             self._last_known_brief_id = latest_brief_id
             self._last_known_breaking_id = latest_breaking_id
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Ignoring failure updating last_known_breaking_id: %s", exc)
 
         # Check in-memory TTL (up to 60 minutes)
         if self._macro_context_cache and self._macro_context_cache_time:

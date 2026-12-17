@@ -324,8 +324,8 @@ class NewsWatcher:
                         f"(without standard multi-layer validation) until pipeline recovers.\n{str(e)[:150]}"
                     )
                 )
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as notify_exc:
+                logger.debug("NewsWatcher LLM degradation alert delivery skipped: %s", notify_exc)
             breaking_items = [
                 n for n in new_items if getattr(n, "impact", None) == "BREAKING" or await self._is_shock_only_strict(n)
             ]
@@ -374,8 +374,8 @@ class NewsWatcher:
                 from monika.application.analysis.prefetch.macro_preprocessor import clear_cache as clear_macro_cache
 
                 clear_macro_cache()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("NewsWatcher macro cache clear skipped: %s", exc)
 
             logger.info(
                 f"BREAKING NEWS DETECTED ({len(actionable_breaking_items)} items): "
@@ -421,8 +421,8 @@ class NewsWatcher:
                         actor="news_watcher",
                         tx=session,
                     )
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("NewsWatcher audit record persistence skipped: %s", exc)
 
             t = asyncio.create_task(
                 self._trigger_reanalysis(actionable_breaking_items, affected, fallback_mode=fallback_mode)
@@ -475,7 +475,7 @@ class NewsWatcher:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=self.check_interval_minutes * 60)
                 break
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("NewsWatcher %sm sleep interval elapsed.", self.check_interval_minutes)
             except asyncio.CancelledError:
                 break
 

@@ -185,8 +185,8 @@ async def close_ws_safely(websocket: WebSocket, code: int, reason: str) -> None:
     """Close a WebSocket best-effort while suppressing already-disconnected errors."""
     try:
         await websocket.close(code=code, reason=reason)
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Best-effort websocket close failed: %s", exc)
 
 
 async def resolve_ws_pre_accept_auth(
@@ -303,8 +303,8 @@ class TokenCoalescingBuffer:
                 if thought_str:
                     try:
                         await self.websocket.send_json({"type": "thought_delta", "text": thought_str})
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Websocket thought_delta send skipped: %s", exc)
             if not token:
                 return
         self.has_streamed = True
@@ -337,8 +337,8 @@ class TokenCoalescingBuffer:
         self._last_flush = asyncio.get_running_loop().time()
         try:
             await self.websocket.send_json({"type": "delta", "text": chunk})
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Websocket delta send skipped: %s", exc)
 
     async def stream_text(self, text: str) -> None:
         """Streams text smoothly through the coalescing buffer at ~30 FPS."""

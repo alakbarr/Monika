@@ -75,8 +75,8 @@ def file_lock(f):
                 import fcntl
 
                 fcntl.flock(f.fileno(), fcntl.LOCK_UN)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Trajectory file flock unlock skipped: %s", exc)
 
 
 class TradeTrajectoryLogger:
@@ -194,7 +194,8 @@ class TradeTrajectoryLogger:
                             elif ticket is None and symbol and rec.get("symbol") == symbol.upper():
                                 target_idx = i
                                 break
-                        except Exception:
+                        except Exception as exc:
+                            logger.debug("Skipping malformed trajectory log line: %s", exc)
                             continue
 
                     if target_idx is not None:

@@ -8,6 +8,7 @@ Price alert, trigger, batch close, risk verdict, and tick flow handlers.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -84,8 +85,8 @@ async def handle_get_active_triggers(
         if trigger.condition_json:
             try:
                 cond = json.loads(trigger.condition_json)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Trigger condition_json decode skipped: %s", exc)
         sym = (analysis.symbol if analysis else None) or cond.get("symbol", "UNKNOWN")
         direction = cond.get("direction") or (getattr(analysis, "decision", None) if analysis else None)
         triggers.append(
@@ -355,13 +356,13 @@ async def handle_get_asset_analysis(
     if target_date:
         try:
             before_dt = datetime.fromisoformat(str(target_date).replace("Z", "+00:00"))
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Invalid target_date format %r ignored: %s", target_date, exc)
     elif hours_back:
         try:
             since_dt = clock.now() - timedelta(hours=float(hours_back))
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Invalid hours_back value %r ignored: %s", hours_back, exc)
 
     raw_rows: list[Any] = list(
         await _store().list_asset_analyses(
@@ -725,15 +726,20 @@ async def handle_export_tick_data(
         import pandas as pd
 
         df = pd.DataFrame(ticks)
-        export_dir = Path("data/exports")
-        export_dir.mkdir(parents=True, exist_ok=True)
+
+        def _write_ticks_csv_sync() -> Path:
+            export_dir = Path("data/exports")
+            export_dir.mkdir(parents=True, exist_ok=True)
+            out_path = export_dir / filename
+            df.to_csv(out_path, index=False)
+            return out_path.resolve()
+
         filename = f"ticks_{symbol}_{int(now_dt.timestamp())}.csv"
-        filepath = export_dir / filename
-        df.to_csv(filepath, index=False)
+        resolved_path = await asyncio.to_thread(_write_ticks_csv_sync)
 
         return {
             "status": "success",
-            "file_path": str(filepath.resolve()),
+            "file_path": str(resolved_path),
             "file_name": filename,
             "symbol": symbol,
             "rows_exported": len(df),

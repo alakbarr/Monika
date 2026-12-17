@@ -97,8 +97,8 @@ async def build_pipeline_text(bot: Any) -> str:
             gen_at = await TelegramQueryService.get_latest_analysis_time()
             if gen_at:
                 last_run = gen_at.strftime("%Y-%m-%d %H:%M UTC")
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Latest analysis timestamp lookup skipped: %s", exc)
 
         return format_pipeline_slip(
             {

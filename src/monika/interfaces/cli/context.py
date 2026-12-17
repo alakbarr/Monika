@@ -107,8 +107,8 @@ def silence_cli_console_logs() -> None:
             for h in LoggingRuntime.queue_listener.handlers:
                 if isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler):
                     h.setLevel(logging.WARNING)
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logging.getLogger("TradingAgent.CLI.Context").debug("CLI console log silencing skipped: %s", exc)
 
 
 def _get_root_main() -> Any:
@@ -191,8 +191,8 @@ def get_daemon_pid() -> Optional[int]:
                                 cmdline = ""
                             if not cmdline or "monika" in cmdline:
                                 return pid
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Process PID scan fallback skipped: %s", exc)
     return None
 
 
@@ -218,8 +218,8 @@ def is_daemon_running(api_url: Optional[str] = None) -> bool:
         with urllib.request.urlopen(req, timeout=0.8) as resp:
             if resp.status == 200:
                 return True
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Dashboard HTTP readiness probe not ready: %s", exc)
 
     return False
 
@@ -281,8 +281,8 @@ def ensure_daemon_running(args: Any, console: Any = None) -> bool:
 
         if not EnvFileManager.is_configured():
             return False
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("EnvFileManager configuration probe skipped: %s", exc)
 
     if console is None:
         console = _theme_attr("get_console")()
@@ -340,8 +340,8 @@ def latch_disk_kill_switch(reason: str = "CLI emergency kill switch") -> bool:
         from monika.application.agent.estop import arm_estop
 
         arm_estop(reason)
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.warning("In-memory ESTOP arm failed before disk kill_switch.flag write: %s", exc)
 
     data_dir = core_paths.DATA_DIR
     flag_path = data_dir / "kill_switch.flag"
@@ -362,8 +362,8 @@ def latch_disk_kill_switch(reason: str = "CLI emergency kill switch") -> bool:
         if tmp_flag.exists():
             try:
                 tmp_flag.unlink()
-            except OSError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except OSError as exc:
+                logger.debug("Failed removing temporary kill_switch.flag.tmp: %s", exc)
 
 
 def resolve_api_headers(
@@ -402,10 +402,8 @@ class CliMainProxy:
             main_dict = getattr(main_mod, "__dict__", {})
             if name in main_dict:
                 return main_dict[name]
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("CLI main module attribute proxy lookup fell back: %s", exc)
         import monika.interfaces.cli.context as ctx
 
         ctx_dict = getattr(ctx, "__dict__", {})

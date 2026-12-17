@@ -338,16 +338,17 @@ def resolve_models_catalog_path() -> Path:
         marker_candidates.insert(0, Path("profiles/active_profile"))
     for marker in marker_candidates:
         if marker.exists():
+            cand_dir: Optional[Path] = None
             try:
                 p_name = marker.read_text(encoding="utf-8").strip()
                 if p_name and p_name != "default":
                     cand_dir = marker.parent / p_name
                     if (cand_dir / "models.yaml").is_file() or (cand_dir / "settings.yaml").is_file():
                         return (cand_dir / "models.yaml").resolve()
-            except OSError:
+            except OSError as exc:
                 import logging as _logging
 
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+                _logging.getLogger(__name__).debug("Skipping unreachable models.yaml candidate %s: %s", cand_dir, exc)
     return (get_config_dir() / "models.yaml").resolve()
 
 
@@ -406,10 +407,10 @@ def atomic_write_text(
         if tmp_path.exists():
             try:
                 tmp_path.unlink()
-            except OSError:
+            except OSError as exc:
                 import logging as _logging
 
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+                _logging.getLogger(__name__).debug("Atomic .env temp file unlink skipped: %s", exc)
 
 
 def resolve_data_path(rel_or_name: str) -> Path:

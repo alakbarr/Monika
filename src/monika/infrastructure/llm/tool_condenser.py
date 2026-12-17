@@ -190,8 +190,8 @@ class ToolObservationCondenser:
                     data["_spill_ref"] = spill_pointer
                     data["_spill_retrieval_hint"] = _format_spill_retrieval_hint(spill_pointer)
                     return json.dumps(data)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Unable to inject spill reference into JSON tool output: %s", exc)
             res_str += f"\n[Full payload preserved at {spill_pointer}. {_format_spill_retrieval_hint(spill_pointer)}]"
         return res_str
 

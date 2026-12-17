@@ -205,8 +205,8 @@ class GeneralToolPruner:
                     ultra_compact = json.dumps(minimal_subset, default=str)
                     if len(ultra_compact) <= max_chars:
                         return ultra_compact
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("GeneralToolPruner ultra-compact serialization skipped: %s", exc)
 
         # Safe valid JSON envelope fallback guaranteed <= max_chars
         empty_envelope = json.dumps({"_pruned_status": "truncated_json", "tool_name": tool_name, "raw_snippet": ""})
@@ -333,8 +333,8 @@ class GeneralToolPruner:
                 if len(text_str) <= max_chars:
                     return text_str
                 return cls.prune_json(parsed, max_chars=max_chars, tool_name=tool_name)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("GeneralToolPruner JSON parse fallback for %s: %s", tool_name, exc)
 
         tokens = {tok for tok in re.split(r"[^a-z0-9]+", t_lower) if tok}
         if tokens & {"read", "view", "source", "inspect", "file"}:

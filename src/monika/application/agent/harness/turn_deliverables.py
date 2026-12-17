@@ -142,8 +142,8 @@ class TurnDeliverablesTracker:
                             new_lines = abs_new.read_text(encoding="utf-8", errors="replace").splitlines()
                             ins = len(new_lines)
                             diff_text = "\n".join(f"+{ln}" for ln in new_lines)
-                        except OSError:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except OSError as exc:
+                            logger.debug("Deliverable new-file diff preview skipped for %s: %s", abs_new, exc)
                 else:
                     diff_cmd = ["git", "diff", "--", file_path]
                     diff_res = subprocess.run(

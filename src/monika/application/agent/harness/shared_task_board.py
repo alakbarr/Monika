@@ -627,8 +627,8 @@ class SharedTaskBoard:
             if self._conn:
                 try:
                     self._conn.close()
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("SharedTaskBoard SQLite close skipped: %s", exc)
                 self._conn = None
 
 

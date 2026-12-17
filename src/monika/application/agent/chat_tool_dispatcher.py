@@ -136,8 +136,8 @@ class ChatToolDispatcher:
             canonical = unified_tool_registry.resolve_name(name)
             if canonical and canonical in tool_map:
                 return tool_map[canonical]
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Canonical tool alias lookup skipped for %s: %s", name, exc)
         return None
 
     def get_tools_by_names(self, names: List[str]) -> List[Dict[str, Any]]:

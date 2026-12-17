@@ -396,8 +396,8 @@ class SkillManager:
             from monika.application.skills.loader import invalidate_cache
 
             invalidate_cache()
-        except ImportError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except ImportError as exc:
+            logger.debug("Skill loader cache invalidation skipped on ImportError: %s", exc)
 
         return {
             "status": "reloaded",

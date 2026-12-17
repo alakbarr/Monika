@@ -78,7 +78,7 @@ def _bind_lock(obj: object, lock: asyncio.Lock) -> None:
         try:
             _FALLBACK_SESSION_LOCKS[obj] = lock
         except TypeError as err:
-            logging.getLogger("monika.suppressed").debug("Cannot bind lock to %s: %s", type(obj).__name__, err)
+            logging.getLogger(__name__).debug("Cannot bind lock to %s: %s", type(obj).__name__, err)
 
 
 def _bind_canonical_lock(session: object, sync_sess: Optional[object], lock: asyncio.Lock) -> None:

@@ -603,7 +603,7 @@ class StrategySynthesisScheduler:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=startup_delay)
                 return
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("StrategySynthesisScheduler initial delay %ss elapsed.", startup_delay)
             except asyncio.CancelledError:
                 return
 
@@ -618,7 +618,7 @@ class StrategySynthesisScheduler:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=sleep_seconds)
                 break
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("StrategySynthesisScheduler %ss sleep elapsed.", sleep_seconds)
             except asyncio.CancelledError:
                 break
 

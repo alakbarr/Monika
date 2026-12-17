@@ -204,8 +204,8 @@ def cap_empirical_priced_in_scores(
                         f"(automated baseline={baseline_val})."
                     )
                 scores[sym] = capped
-            except ValueError, TypeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (ValueError, TypeError) as exc:
+                logger.debug("Skipping non-numeric baseline score for %s: %s", sym, exc)
     return scores
 
 

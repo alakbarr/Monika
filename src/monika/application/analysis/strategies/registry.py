@@ -349,7 +349,8 @@ class StrategyRegistry:
                     base_sharpe = float(s_data.get("sharpe_ratio", 0.0) or 0.0)
                     total_rank = health_score + base_sharpe
                     parsed_synths.append((total_rank, health_status, s_data))
-                except Exception:
+                except Exception as exc:
+                    logger.debug("Skipping unparseable synthesized strategy entry: %s", exc)
                     continue
             parsed_synths.sort(key=lambda x: x[0], reverse=True)
 

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Optional
 
 from textual.app import ComposeResult
@@ -22,6 +23,8 @@ from monika.application.plugins.engine.installer import (
     validate_package_spec,
 )
 from monika.interfaces.cli.theme import ThemePack, get_theme
+
+logger = logging.getLogger("TradingAgent.TUI")
 
 
 class PluginInstallModalScreen(ModalScreen[Optional[bool]]):
@@ -107,10 +110,8 @@ class PluginInstallModalScreen(ModalScreen[Optional[bool]]):
             pack = getattr(self.app, "theme_pack", None)
             if isinstance(pack, ThemePack):
                 return pack
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Plugin install modal theme lookup fell back to default: %s", exc)
         return get_theme()
 
     def compose(self) -> ComposeResult:

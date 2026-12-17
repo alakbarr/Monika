@@ -36,8 +36,8 @@ async def _safe_expunge_all(session: AsyncSession) -> None:
             res: Any = expunge_fn()
             if inspect.isawaitable(res):
                 await res
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Safe expunge skipped: %s", exc)
 
 
 def is_aborted_tx_error(exc: BaseException | str) -> bool:
@@ -98,7 +98,7 @@ async def _safe_rollback_and_expunge(session: Any, *, label: str, log_error: boo
             if log_error:
                 logger.error(f"safe_db_op [{label}] rollback failed: {rb_err}")
             else:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug(f"safe_db_op [{label}] rollback skipped: {rb_err}")
 
 
 def session_in_sync_transaction(session: Optional[AsyncSession]) -> bool:
@@ -228,8 +228,8 @@ async def safe_commit(session: AsyncSession, label: str = "commit") -> bool:
         try:
             await asyncio.shield(session.rollback())
             await _safe_expunge_all(session)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as rb_err:
+            logger.debug("db_tx rollback cleanup skipped: %s", rb_err)
         raise
     except Exception as e:
         logger.warning(f"safe_commit [{label}] failed: {e}. Rolling back transaction cleanly.")

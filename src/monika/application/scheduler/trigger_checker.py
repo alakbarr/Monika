@@ -211,7 +211,7 @@ class TriggerChecker:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=sleep_duration)
                 break
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("TriggerChecker %ss sleep elapsed.", sleep_duration)
 
     check_once = run_once
 

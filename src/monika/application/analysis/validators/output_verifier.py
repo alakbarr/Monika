@@ -546,8 +546,8 @@ class OutputVerifier:
                     val = float(item)
                     if val > 0:
                         levels.append(val)
-                except TypeError, ValueError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except (TypeError, ValueError) as exc:
+                    logger.debug("OutputVerifier skipping numeric level %r: %s", item, exc)
             elif isinstance(item, dict):
                 for pk in price_keys:
                     if pk in item and item[pk] is not None:
@@ -555,8 +555,8 @@ class OutputVerifier:
                             val = float(item[pk])
                             if val > 0:
                                 levels.append(val)
-                        except TypeError, ValueError:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except (TypeError, ValueError) as exc:
+                            logger.debug("OutputVerifier skipping dict level %r: %s", item.get(pk), exc)
 
         # FIX 6.4: Only snap to genuine structural levels (exclude noisy raw price_history bars)
         target_prefixes = [
@@ -616,8 +616,8 @@ class OutputVerifier:
                 f_h4 = float(direct_h4_atr)
                 if f_h4 > 0:
                     return f_h4
-            except ValueError, TypeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (ValueError, TypeError) as exc:
+                logger.debug("OutputVerifier direct_h4_atr parse skipped: %s", exc)
         for atr_key in ("get_atr_H4", "get_atr", "get_atr_H1", "atr", "atr_14", "ATR_14"):
             atr_data = context_data.get(atr_key)
             if isinstance(atr_data, (int, float)) and not isinstance(atr_data, bool):
@@ -633,8 +633,8 @@ class OutputVerifier:
                         f_val = float(val)
                         if f_val > 0:
                             return f_val
-                    except ValueError, TypeError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except (ValueError, TypeError) as exc:
+                        logger.debug("OutputVerifier top-level %s ATR parse skipped: %s", atr_key, exc)
         for nested_k in ("bundle_data", "raw_bundle_data"):
             nested_d = context_data.get(nested_k)
             if isinstance(nested_d, dict) and nested_d is not context_data:
@@ -650,8 +650,8 @@ class OutputVerifier:
                         f_val = float(val)
                         if f_val > 0:
                             return f_val
-                    except ValueError, TypeError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except (ValueError, TypeError) as exc:
+                        logger.debug("OutputVerifier nested %s ATR parse skipped: %s", nested_k, exc)
         for k in ("get_technical_indicators_H4", "get_technical_indicators", "get_technical_indicators_H1"):
             ti = context_data.get(k)
             if isinstance(ti, dict):
@@ -665,8 +665,8 @@ class OutputVerifier:
                         f_val = float(val)
                         if f_val > 0:
                             return f_val
-                    except ValueError, TypeError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except (ValueError, TypeError) as exc:
+                        logger.debug("OutputVerifier technical indicator %s ATR parse skipped: %s", k, exc)
         return None
 
     def _near_any_level(

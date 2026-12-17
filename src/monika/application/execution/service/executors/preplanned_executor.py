@@ -463,8 +463,8 @@ class PreplannedOrderComponent(_ExecutionServiceBase):
                 if sl_dist > 0 and pip_val > 0:
                     sizing.risk_amount_usd = round(sl_dist * pip_val * safe_lots, 4)
                     sizing.risk_percent = round((sizing.risk_amount_usd / account_equity) * 100.0, 4)
-            except TypeError, ValueError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (TypeError, ValueError) as exc:
+                logger.debug("[%s] Could not recalculate risk percent from explicit lot override: %s", symbol, exc)
 
         return await evaluate_gate_and_submit_preplanned(
             self,

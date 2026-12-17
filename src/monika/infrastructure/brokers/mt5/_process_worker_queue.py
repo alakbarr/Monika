@@ -122,8 +122,8 @@ def drain_pending_queues_on_close(worker: Any, queue: Optional[asyncio.PriorityQ
         if queue is not None:
             try:
                 queue.task_done()
-            except ValueError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except ValueError as exc:
+                logging.getLogger(__name__).debug("Staged queue.task_done skipped: %s", exc)
     worker._staged.clear()
 
     if queue is not None:
@@ -135,8 +135,8 @@ def drain_pending_queues_on_close(worker: Any, queue: Optional[asyncio.PriorityQ
                     pending_fut.set_exception(ConnectionError("MT5 disconnected"))
                 try:
                     queue.task_done()
-                except ValueError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except ValueError as exc:
+                    logging.getLogger(__name__).debug("Drain queue.task_done skipped: %s", exc)
             except asyncio.QueueEmpty:
                 break
 

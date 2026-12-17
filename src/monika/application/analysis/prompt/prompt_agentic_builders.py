@@ -142,8 +142,8 @@ def build_stage1_agentic_prompt(
         soul_id = LayeredMemoryManager(settings).get_identity()
         if soul_id:
             soul_prefix = soul_id.strip()
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Prompt agentic identity lookup skipped: %s", exc)
 
     user_task_prompt = (
         "Please perform a complete fundamental macro analysis for the current market session using your sequential 5-phase investigation workflow and full trading skills.\n"
@@ -336,8 +336,8 @@ When you complete Phase 5 and call `submit_asset_analysis`, provide your evidenc
         soul_id = LayeredMemoryManager(settings).get_identity()
         if soul_id:
             soul_prefix = soul_id.strip()
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Prompt agentic identity lookup skipped: %s", exc)
 
     from monika.application.analysis.prompt.prompt_compiler import (
         compile_four_block_prompt,

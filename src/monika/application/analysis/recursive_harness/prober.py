@@ -411,8 +411,8 @@ class ScenarioBasedProbeRunner:
                 return data[:10]
             if isinstance(data, Mapping):
                 return self._bundle_to_scenarios(data)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("HarnessProber bundle scenario decode skipped: %s", exc)
         return []
 
 

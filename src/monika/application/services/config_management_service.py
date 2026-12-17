@@ -186,8 +186,8 @@ def _rotate_backups_sync(settings_path: Path, max_backups: int = MAX_BACKUP_FILE
     for stale in backups[max_backups:]:
         try:
             stale.unlink(missing_ok=True)
-        except OSError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except OSError as exc:
+            logger.debug("Failed deleting stale settings backup %s: %s", stale, exc)
     return str(bak_path), str(timestamped_bak)
 
 
@@ -268,13 +268,13 @@ class ConfigManagementService:
             from monika.application.analysis.strategies.registry import StrategyRegistry
 
             StrategyRegistry.invalidate_tier_cache()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Strategy tier cache invalidation skipped after config save: %s", exc)
 
         try:
             resolve_port("service_operator_store", ServiceOperatorStorePort).invalidate_cost_tracker_cache()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Cost tracker cache invalidation skipped after config save: %s", exc)
 
         return reloaded
 

@@ -69,8 +69,8 @@ class VerifiersComponent:
                             f"{'; '.join(_bd.get('_degradation_reasons', [])[:3])}",
                         )
                     )
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("PerAsset Verifiers Stage 1 degraded brief alert skipped: %s", exc)
 
         MAX_BRIEF_AGE_FOR_STAGE2 = float(
             self.settings.get("data_quality", {}).get("max_stage2_brief_age_hours")

@@ -14,6 +14,8 @@ import uuid
 
 from monika.application.analysis.strategies.base_strategy import EdgeSignal
 
+logger = logging.getLogger(__name__)
+
 
 async def arbitrate_and_route_candidates(
     runner: Any,
@@ -328,8 +330,8 @@ async def materialize_and_route(
                         tf_rows = await ana_port.get_ohlcv_bars(sig.symbol, tf_n, limit=lim_n, as_of=_esr.clock.now())
                         if tf_rows:
                             bars_by_tf[tf_n] = tf_rows
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Edge strategy OHLCV bar load skipped for %s/%s: %s", sig.symbol, tf_n, exc)
 
         cognitive_audit_meta = await audit_edge_candidate(
             {
@@ -364,8 +366,8 @@ async def materialize_and_route(
         latest_vix = await store.get_latest_vix_close(tx=session)
         if latest_vix is not None:
             vix_val = float(latest_vix)
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Edge strategy VIX lookup skipped: %s", exc)
 
     if regime_dict is None:
         regime_dict = {}
@@ -373,8 +375,8 @@ async def materialize_and_route(
             from monika.application.analysis.calculators.technical_regime_calculator import classify_market_regime
 
             regime_dict = await classify_market_regime(session, sig.symbol, runner.settings)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Edge strategy regime classification skipped for %s: %s", sig.symbol, exc)
 
     recent_llm: Optional[dict[str, Any]] = None
     try:
@@ -391,8 +393,8 @@ async def materialize_and_route(
             try:
                 raw_ez = recent_llm.get("entry_zone")
                 ez = json.loads(raw_ez) if isinstance(raw_ez, str) and raw_ez else {}
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Edge strategy prior LLM entry_zone parse skipped: %s", exc)
             llm_dict = {
                 "decision": recent_llm.get("decision"),
                 "confidence": recent_llm.get("confidence"),
@@ -578,8 +580,8 @@ async def materialize_and_route(
         primary_analysis.execution_notes = f"Live execution blocked: unvalidated alpha (tier={tier.value})"
         try:
             await session.commit()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Edge strategy unvalidated-alpha block note commit skipped: %s", exc)
         return
 
     try:

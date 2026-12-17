@@ -113,7 +113,7 @@ async def dispatch_messages(
                     event = await asyncio.wait_for(stream_iter.__anext__(), timeout=effective_timeout)
                 except StopAsyncIteration:
                     break
-                except asyncio.TimeoutError:
+                except asyncio.TimeoutError as exc:
                     now = time.monotonic()
                     timeout_type = "first chunk" if is_first_chunk else "idle"
                     raise StreamTimeoutError(
@@ -121,7 +121,7 @@ async def dispatch_messages(
                         f"for {provider_obj.model} after {chunks_received} events",
                         idle_seconds=now - last_event_time,
                         chunks_received=chunks_received,
-                    )
+                    ) from exc
 
                 now = time.monotonic()
                 if (now - start_ts) > stream_cfg.safety_timeout:

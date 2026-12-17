@@ -161,8 +161,8 @@ class GuardianRequestHandler(http.server.BaseHTTPRequestHandler):
                 last_hb = float(hb_path.read_text(encoding="utf-8").strip())
                 age = round(time.time() - last_hb, 2)
                 is_fresh = age < threshold
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Guardian heartbeat age probe skipped: %s", exc)
 
         kill_active = _get_kill_flag_path().exists()
 
@@ -241,8 +241,8 @@ def _run_guardian_loop(
         from monika.application.agent.monitors.startup_watchdog import global_startup_watchdog
 
         global_startup_watchdog.mark_complete()
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Startup watchdog completion signal skipped: %s", exc)
 
     handler_class = GuardianRequestHandler
     handler_class.primary_pid = primary_pid
@@ -284,8 +284,8 @@ def _run_guardian_loop(
                 try:
                     # Re-stamp heartbeat to current time so primary loop has time to wake and continue
                     hb_path.write_text(str(time.time()), encoding="utf-8")
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Guardian grace heartbeat refresh skipped: %s", exc)
                 continue
 
             # Check primary process heartbeat
@@ -329,8 +329,8 @@ def _run_guardian_loop(
                     if not psutil.pid_exists(primary_pid):
                         logger.info(f"[GuardianProcess] Primary process PID {primary_pid} exited. Exiting guardian.")
                         break
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Guardian primary PID health check skipped: %s", exc)
     except KeyboardInterrupt:
         logger.info("[GuardianProcess] Interrupted by user (SIGINT/KeyboardInterrupt).")
     finally:
@@ -338,8 +338,8 @@ def _run_guardian_loop(
             try:
                 server.shutdown()
                 server.server_close()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Guardian RPC server close skipped: %s", exc)
         logger.info("[GuardianProcess] Shutdown complete.")
 
 
@@ -447,8 +447,8 @@ class GuardianSupervisor:
         except Exception:
             try:
                 hb_path.write_text(str(time.time()), encoding="utf-8")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Fallback guardian heartbeat write skipped: %s", exc)
 
     def _heartbeat_writer_loop(self) -> None:
         while self._running:
@@ -511,8 +511,8 @@ class GuardianSupervisor:
             hb = _get_heartbeat_path()
             if hb.exists():
                 hb.unlink(missing_ok=True)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Guardian supervisor heartbeat cleanup skipped: %s", exc)
         logger.info("[GuardianSupervisor] Stopped.")
 
 

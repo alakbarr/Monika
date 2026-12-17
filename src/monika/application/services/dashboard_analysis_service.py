@@ -26,6 +26,9 @@ def _safe_json(val: Optional[str]) -> Any:
     return safe_json_loads(val, None, fallback_raw_on_error=True)
 
 
+logger = logging.getLogger("TradingAgent.Application.DashboardAnalysisService")
+
+
 class DashboardAnalysisService:
     """Consolidates queries for Analysis, Dossier, Distribution, Debate, Signals, and Triggers."""
 
@@ -97,8 +100,8 @@ class DashboardAnalysisService:
         if isinstance(deb_verdict_obj, str):
             try:
                 deb_verdict_obj = json.loads(deb_verdict_obj)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Invalid debate verdict JSON string kept raw: %s", exc)
         deb_dict = deb_verdict_obj if isinstance(deb_verdict_obj, dict) else {}
         judge_v_str = (
             deb_dict.get("verdict")

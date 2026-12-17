@@ -55,7 +55,7 @@ async def _load_effective_settings(container: Optional[ServiceContainer]) -> dic
 
     eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
     settings_path = config_mod._resolve_settings_path()
-    if os.path.exists(settings_path):
+    if await asyncio.to_thread(os.path.exists, settings_path):
         return await asyncio.to_thread(load_settings, settings_path)
     dep_settings = resolve_container_dependency(eff_container, "settings", get_dashboard_dependency)
     return dep_settings if isinstance(dep_settings, dict) else {}

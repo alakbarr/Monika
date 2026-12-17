@@ -108,8 +108,8 @@ async def _read_sentiment_cache(
                 res = _extract_sentiment_from_cached_json(cached_data, target_symbol, default_source=default_source)
                 if res is not None:
                     return res
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Cached sentiment lookup skipped for %s: %s", target_symbol, exc)
     return None
 
 

@@ -87,8 +87,8 @@ def _resolve_run_dir() -> Path:
     if os.name != "nt":
         try:
             os.chmod(run_dir, 0o700)
-        except OSError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except OSError as exc:
+            logger.debug("[TimesFMSidecar] POSIX chmod 0700 skipped for run_dir: %s", exc)
     return run_dir
 
 
@@ -108,8 +108,8 @@ def _init_sidecar_auth_token(run_dir: Path) -> str:
     if os.name != "nt":
         try:
             os.chmod(token_path, 0o600)
-        except OSError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except OSError as exc:
+            logger.debug("[TimesFMSidecar] POSIX chmod 0600 skipped for token_path: %s", exc)
     return token
 
 
@@ -150,8 +150,8 @@ def init_timesfm_model(model_id: str, device: str) -> Any:
         torch_mod = importlib.import_module("torch")
         try:
             torch_mod.set_num_threads(8)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("[TimesFMSidecar] torch.set_num_threads skipped: %s", exc)
 
         has_cuda = getattr(torch_mod, "cuda", None) and torch_mod.cuda.is_available()
         actual_device = "cuda" if (device.lower() in ("cuda", "gpu") and has_cuda) else "cpu"
@@ -283,7 +283,7 @@ def predict(req: PredictRequest) -> PredictResponse:
         raise
     except Exception as e:
         logger.error(f"Inference error: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e)) from e
 
 
 def parent_watchdog(

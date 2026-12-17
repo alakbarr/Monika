@@ -415,8 +415,8 @@ async def preview_manual_order(
                     cfg_lev_f = float(cfg_lev)
                     if math.isfinite(cfg_lev_f) and cfg_lev_f > 0:
                         leverage_val = Decimal(str(cfg_lev_f))
-                except TypeError, ValueError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except (TypeError, ValueError) as exc:
+                    logger.debug("Ignoring invalid risk.account_leverage %r: %s", cfg_lev, exc)
     if leverage_val is None:
         spec_lev = getattr(spec, "leverage", None)
         if spec_lev is not None and float(spec_lev) > 0:

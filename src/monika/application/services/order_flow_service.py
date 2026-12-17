@@ -88,8 +88,8 @@ class OrderFlowService:
                     top_of_book_depth=data.get("top_of_book_depth", {}),
                     vpin=float(data["vpin"]) if data.get("vpin") is not None else None,
                 )
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Order flow snapshot persistence skipped: %s", exc)
 
         return await OrderFlowService.analyze_order_flow(session=session, symbol=symbol, as_of=as_of)
 

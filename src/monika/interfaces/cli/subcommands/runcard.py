@@ -8,6 +8,7 @@ Generates and verifies tamper-evident execution run cards.
 """
 
 import argparse
+import asyncio
 import json
 from pathlib import Path
 
@@ -59,7 +60,7 @@ class RunCardSubcommand(Subcommand):
         elif action == "verify":
             in_path = getattr(args, "input", "run_card.json")
             p = Path(in_path)
-            if not p.exists() or not p.is_file():
+            if not await asyncio.to_thread(lambda path=p: path.exists() and path.is_file()):
                 console.print(f"{stamp_err('ERROR')} File not found: `{escape(str(in_path))}`.")
                 return 1
 

@@ -74,10 +74,10 @@ def acquire_cli_session_lock(session_id: str) -> Optional[int]:
                         proc = psutil.Process(existing_pid)
                         if proc.is_running() and "python" in proc.name().lower():
                             return existing_pid
-                    except psutil.NoSuchProcess, psutil.AccessDenied:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+                    except (psutil.NoSuchProcess, psutil.AccessDenied) as exc:
+                        logger.debug("Stale CLI chat session PID %s check skipped: %s", existing_pid, exc)
+        except Exception as exc:
+            logger.debug("CLI chat session lock read skipped: %s", exc)
 
     try:
         lock_file.parent.mkdir(parents=True, exist_ok=True)
@@ -89,8 +89,8 @@ def acquire_cli_session_lock(session_id: str) -> Optional[int]:
                     c = lock_file.read_text(encoding="utf-8").strip()
                     if c == str(current_pid):
                         lock_file.unlink(missing_ok=True)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Failed removing stale CLI chat session lock: %s", exc)
 
         atexit.register(_cleanup)
         return None
@@ -109,8 +109,8 @@ def release_cli_session_lock(session_id: str) -> None:
             c = lock_file.read_text(encoding="utf-8").strip()
             if c == str(os.getpid()):
                 lock_file.unlink(missing_ok=True)
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Failed releasing owned CLI chat lock file: %s", exc)
 
 
 class ChatReplSession:
@@ -173,14 +173,14 @@ class ChatReplSession:
                     task = asyncio.create_task(self.ws.send_json({"type": "interrupt"}))
                     self._background_tasks.add(task)
                     task.add_done_callback(self._background_tasks.discard)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Failed sending websocket interrupt signal: %s", exc)
 
         if self.local_agent and hasattr(self.local_agent, "interrupt"):
             try:
                 self.local_agent.interrupt("Turn interrupted by CLI operator.")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Local chat agent interrupt notification skipped: %s", exc)
 
         # Cancel active turn task
         if self.current_turn_task and not self.current_turn_task.done():
@@ -454,15 +454,15 @@ class ChatReplSession:
         if self.ws and not self.ws.closed:
             try:
                 await self.ws.close()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("CLI chat websocket close error ignored: %s", exc)
         self.ws = None
 
         if self.http_session and not self.http_session.closed:
             try:
                 await self.http_session.close()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("CLI chat HTTP session close error ignored: %s", exc)
         self.http_session = None
 
         # Release session lockfile

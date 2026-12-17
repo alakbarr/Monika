@@ -135,8 +135,10 @@ class PositionSynchronizerComponent(_ExecutionServiceBase):
                             try:
                                 acct = await self.mt5.get_account_info()
                                 equity = acct.get("equity") if acct else None
-                            except Exception:
-                                logging.getLogger("monika.suppressed").debug("suppressed")
+                            except Exception as exc:
+                                logger.debug(
+                                    "Account equity lookup failed after natural close %s: %s", pos.mt5_ticket, exc
+                                )
                             if hasattr(self, "gate") and self.gate:
                                 await self.gate.update_risk_state(session, pnl_delta=pos.pnl, equity=equity)
                         except Exception as e:
@@ -282,8 +284,8 @@ class PositionSynchronizerComponent(_ExecutionServiceBase):
                                 f"EA heartbeat stale: {stale_seconds}s\n"
                                 f"Manual verification required immediately!"
                             )
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except Exception as exc:
+                            logger.debug("EA dead-man switch critical alert failed: %s", exc)
                 except Exception as e:
                     logger.debug(f"EA heartbeat check in sync failed (non-fatal): {e}")
 

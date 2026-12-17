@@ -247,8 +247,8 @@ Max 250 words. Be terse, factual, and strictly grounded in provided data."""
                         agg_weighted_scores[cur] = agg_weighted_scores.get(cur, 0) + score
                     for th, cnt in meta.get("theme_counts", {}).items():
                         agg_themes[th] = agg_themes.get(th, 0) + cnt
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("DigestSliceGenerator meta stats aggregation skipped: %s", exc)
 
         # Fetch market snapshot
         eod_cutoff = clock.get_eod_cutoff(now_utc)
@@ -372,8 +372,8 @@ Strictly ground all numeric claims. Max 700 words."""
                         ]
                         if highlights:
                             summary_text = "; ".join(highlights[:3])
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("DigestSliceGenerator highlights parse skipped: %s", exc)
                 if summary_text and not summary_text.startswith("("):
                     p_time = s.period_start.strftime("%H:%M")
                     synth_parts.append(f"- [{p_time} UTC]: {summary_text.strip()[:250]}")
@@ -405,8 +405,8 @@ Strictly ground all numeric claims. Max 700 words."""
                     for c_name, c_text in c_dict.items():
                         if c_text and not c_text.startswith("No high/medium"):
                             timeline_lines.append(f"**[{c_name}]**: {c_text.strip()}")
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("DigestSliceGenerator country digest parse skipped: %s", exc)
             timeline_lines.append("")
 
         digest_parts.append("\n".join(timeline_lines))

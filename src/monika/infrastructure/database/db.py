@@ -71,8 +71,8 @@ def get_database_url() -> str:
         cfg_url = (settings.get("database") or {}).get("url")
         if cfg_url and isinstance(cfg_url, str) and cfg_url.strip():
             return cfg_url.strip()
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Settings database.url lookup skipped: %s", exc)
 
     env_url = os.getenv("DATABASE_URL")
     if env_url and env_url.strip():
@@ -144,8 +144,8 @@ def is_running_under_test_suite() -> bool:
             name = p.name().lower()
             if "pytest" in name:
                 return True
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Parent pytest process detection fallback: %s", exc)
     return False
 
 
@@ -188,8 +188,8 @@ def get_tier() -> str:
                     t = cand.read_text(encoding="utf-8").strip().lower()
                     if t:
                         return t
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Reading tier marker %s failed: %s", cand, exc)
         return "trial"
 
 
@@ -255,8 +255,8 @@ def get_engine():
                 _async_session_factory = None
                 try:
                     old_engine.sync_engine.dispose(close=True)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Disposing replaced cached engine skipped: %s", exc)
 
         if engine is None:
             db_url = resolve_effective_database_url()
@@ -265,8 +265,8 @@ def get_engine():
                 from monika.core.config.settings import load_settings
 
                 cfg_db = load_settings().get("database") or {}
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Config database section load skipped: %s", exc)
 
             is_pg = "postgresql" in db_url
             low_ram_host = False
@@ -335,8 +335,8 @@ def get_engine():
                 def _set_sqlite_pragma(dbapi_connection, connection_record):
                     try:
                         dbapi_connection.isolation_level = None
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("SQLite isolation_level reset skipped: %s", exc)
                     cursor = dbapi_connection.cursor()
                     cursor.execute("PRAGMA busy_timeout=60000")
                     cursor.execute("PRAGMA foreign_keys=ON")
@@ -384,8 +384,8 @@ def get_sessionmaker():
             if old_engine is not None:
                 try:
                     old_engine.sync_engine.dispose(close=True)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Disposing stale engine in create_async_sessionmaker skipped: %s", exc)
 
         if _async_session_factory is None:
             eng = get_engine()
@@ -566,8 +566,8 @@ async def get_write_session() -> AsyncGenerator[AsyncSession, None]:
                 except Exception, asyncio.CancelledError:
                     try:
                         await asyncio.shield(session.rollback())
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as rb_exc:
+                        logger.debug("Async generator session rollback cleanup failed: %s", rb_exc)
                     raise
     else:
         async with get_session(immediate_write=True) as session:
@@ -577,8 +577,8 @@ async def get_write_session() -> AsyncGenerator[AsyncSession, None]:
             except Exception, asyncio.CancelledError:
                 try:
                     await asyncio.shield(session.rollback())
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as rb_exc:
+                    logger.debug("Contextmanager session rollback cleanup failed: %s", rb_exc)
                 raise
 
 
@@ -596,8 +596,8 @@ class _ExecutionLocksDict(dict):
                 loop = asyncio.get_running_loop()
                 if (loop, key) in self:
                     return True
-            except RuntimeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except RuntimeError as exc:
+                logger.debug("Event loop lookup skipped in _PerLoopKeyedLocks.__contains__: %s", exc)
             return any(k[1] == key for k in self.keys() if isinstance(k, tuple) and len(k) == 2)
         return False
 
@@ -609,8 +609,8 @@ class _ExecutionLocksDict(dict):
                 loop = asyncio.get_running_loop()
                 if (loop, key) in self:
                     return super().__getitem__((loop, key))
-            except RuntimeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except RuntimeError as exc:
+                logger.debug("Event loop lookup skipped in _PerLoopKeyedLocks.__getitem__: %s", exc)
             for k, v in self.items():
                 if isinstance(k, tuple) and len(k) == 2 and k[1] == key:
                     return v
@@ -724,8 +724,8 @@ async def close_db() -> None:
             if "Event loop is closed" in str(e):
                 try:
                     eng.sync_engine.pool.recreate()
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Sync pool recreate after closed loop skipped: %s", exc)
             else:
                 raise
         logger.info("Database engine disposed.")

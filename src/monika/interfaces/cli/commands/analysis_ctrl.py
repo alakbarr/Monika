@@ -8,6 +8,8 @@ Handles ask, analyze, backtest, stress-test, and backup commands.
 """
 
 import argparse
+import asyncio
+import json as _json
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -24,6 +26,12 @@ from monika.interfaces.cli.theme import (
     stamp_ok,
     stamp_warn,
 )
+
+
+def _export_query_json_sync(safe_out_path: Any, payload: Dict[str, Any]) -> None:
+    safe_out_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(safe_out_path, "w", encoding="utf-8") as f:
+        _json.dump(payload, f, indent=2)
 
 
 async def _cmd_ask(args: Any) -> None:
@@ -57,7 +65,6 @@ async def _cmd_ask(args: Any) -> None:
 
     out_json = getattr(args, "output_json", None)
     if out_json:
-        import json as _json
         from monika.interfaces.cli.context import validate_cli_export_path
 
         payload = {
@@ -68,9 +75,7 @@ async def _cmd_ask(args: Any) -> None:
         }
         try:
             safe_out_path = validate_cli_export_path(str(out_json))
-            safe_out_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(safe_out_path, "w", encoding="utf-8") as f:
-                _json.dump(payload, f, indent=2)
+            await asyncio.to_thread(_export_query_json_sync, safe_out_path, payload)
             if not is_raw:
                 console.print(f"{stamp_ok('EXPORT')} Saved query output to: {safe_out_path}")
         except Exception as e:

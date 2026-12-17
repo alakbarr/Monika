@@ -42,8 +42,8 @@ def update_positions_table(app: Any, positions: List[Dict[str, Any]], t: Any) ->
         if old_id not in new_keys:
             try:
                 table.remove_row(row_key)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("TUI table row removal skipped (%s): %s", row_key, exc)
 
     col_keys = list(table.columns.keys())
     for p in positions:
@@ -80,8 +80,8 @@ def update_positions_table(app: Any, positions: List[Dict[str, Any]], t: Any) ->
                 if c_idx < len(col_keys):
                     try:
                         table.update_cell(r_key, col_keys[c_idx], val)
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("TUI table cell update skipped (%s, col=%s): %s", r_key, c_idx, exc)
         else:
             current_row_map[row_key_str] = table.add_row(*row_vals, key=row_key_str)
 

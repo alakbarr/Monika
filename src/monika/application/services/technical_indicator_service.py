@@ -290,14 +290,14 @@ class TechnicalIndicatorService:
                     logger.error(f"Indicator computation failed for {key}: {e}")
                     try:
                         await store.rollback_and_expunge(self.session)
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as rb_exc:
+                        logger.debug("TechnicalIndicator rollback/expunge failed for %s: %s", key, rb_exc)
                     results[key] = 0
 
         try:
             await store.expunge_tx(self.session)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("TechnicalIndicator session expunge skipped: %s", exc)
 
         total_rows = sum(results.values())
         logger.info(f"Technical indicators complete: {len(results)} pairs ({total_rows} indicator rows computed)")

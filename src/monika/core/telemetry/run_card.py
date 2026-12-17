@@ -41,8 +41,8 @@ def _get_git_info(repo_dir: str) -> dict[str, Any]:
             timeout=5,
         ).strip()
         info["commit_hash"] = commit
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Git commit hash unavailable for run card: %s", exc)
 
     try:
         branch = subprocess.check_output(
@@ -53,8 +53,8 @@ def _get_git_info(repo_dir: str) -> dict[str, Any]:
             timeout=5,
         ).strip()
         info["branch"] = branch
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Git branch unavailable for run card: %s", exc)
 
     try:
         status = subprocess.check_output(
@@ -65,8 +65,8 @@ def _get_git_info(repo_dir: str) -> dict[str, Any]:
             timeout=5,
         ).strip()
         info["is_dirty"] = len(status) > 0
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Git dirty status check unavailable for run card: %s", exc)
 
     return info
 

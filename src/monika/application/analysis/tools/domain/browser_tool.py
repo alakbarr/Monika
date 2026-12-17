@@ -10,6 +10,7 @@ due to JavaScript rendering, Cloudflare Turnstile, complex SPAs, or interactive 
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 import time
@@ -40,8 +41,8 @@ class BrowserSessionManager:
     async def aclose(cls) -> None:
         try:
             await cls.get_controller().close_session(cls.session_id)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("BrowserTool session close skipped: %s", exc)
 
 
 class BrowserActionInput(BaseModel):
@@ -128,7 +129,7 @@ async def handle_browser_tool(params: BrowserActionInput, context: Optional[Any]
 
         if action == "screenshot":
             out_dir = Path("data/screenshots")
-            out_dir.mkdir(parents=True, exist_ok=True)
+            await asyncio.to_thread(out_dir.mkdir, parents=True, exist_ok=True)
             filename = f"browser_{int(time.time())}.png"
             filepath = out_dir / filename
             saved = await controller.screenshot(session_id, str(filepath))

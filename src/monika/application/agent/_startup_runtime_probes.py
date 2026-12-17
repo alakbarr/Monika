@@ -176,8 +176,8 @@ async def check_api_keys(checker: Any) -> Tuple[bool, List[str]]:
                 if prov_name in ("ninerouter", "9router", "nine_router"):
                     try:
                         runtime_ops.ensure_ninerouter_running()
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Startup NineRouter probe skipped: %s", exc)
 
                 if prov_name in ("antigravity", "agy", "antigravity_bridge"):
                     async with asyncio.timeout(ping_timeout):
@@ -250,8 +250,8 @@ async def check_api_keys(checker: Any) -> Tuple[bool, List[str]]:
                                     logger.info(f'  [OK] Groq alias "{alias}" -> "{groq_id}" validated')
                 except Exception as groq_val_err:
                     logger.warning(f"  [WARN] Groq model validation failed: {groq_val_err}")
-    except ImportError:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except ImportError as exc:
+        logger.debug("Groq model alias validation skipped on ImportError: %s", exc)
 
     return ok, warnings
 
@@ -361,8 +361,8 @@ async def check_tool_handlers(checker: Any) -> Tuple[bool, List[str]]:
                     return not getattr(getattr(u_entry, "handler", None), "_is_unbound_schema_handler", False)
                 if tool_name in unified_tool_registry._aliases:
                     return True
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("UnifiedToolRegistry startup probe fallback for %s: %s", tool_name, exc)
 
             def_entry = default_tool_registry.get(tool_name)
             if def_entry is not None:

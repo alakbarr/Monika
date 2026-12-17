@@ -193,7 +193,7 @@ async def dispatch_cli_command(args: Any, main_mod: Any) -> None:
             close_db_fn = getattr(main_mod, "close_db", None)
             if close_db_fn is not None:
                 await close_db_fn()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("CLI database cleanup skipped on shutdown: %s", exc)
     if exit_code != 0:
         sys.exit(exit_code)

@@ -71,8 +71,8 @@ def bootstrap_runtime() -> None:
 
         ProfileApplicator.register_credential_probe(detect_subscription_provider_flags)
         FactorRegistry.configure_catalog_port(FileAlphaCatalogAdapter())
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.warning("Bootstrap optional probe/alpha wiring failed: %s", exc)
 
     BootstrapRuntime.set_initialized(True)
     logger.debug("Runtime bootstrap initialized: UTF-8 hardened, RFC 8305 Happy Eyeballs active.")

@@ -87,8 +87,8 @@ def record_file_observation(path: str, *, truncated: bool = False, session_id: O
             observed = _get_observed_files_store(session_id=session_id)
             with _GLOBAL_FILE_LOCK:
                 observed[norm_path] = (st.st_mtime_ns, st.st_size, bool(truncated))
-        except OSError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except OSError as exc:
+            logger.debug("Could not stat observed file %s: %s", norm_path, exc)
 
 
 def check_file_observation(

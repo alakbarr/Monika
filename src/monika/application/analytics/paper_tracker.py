@@ -333,8 +333,8 @@ class PaperTracker:
                     logger.error(f"[PAPER] Trade {trade.id} ({trade.symbol}) check failed, skipping this cycle: {e}")
                     try:
                         await self._get_store().rollback_tx(tx=session)
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as rb_exc:
+                        logger.debug("PaperTracker rollback failed after trade %s error: %s", trade.id, rb_exc)
                     if current_closed_item and current_closed_item in closed:
                         closed.remove(current_closed_item)
                     continue

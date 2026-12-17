@@ -449,8 +449,8 @@ class TurnJournal:
             if self._conn is not None:
                 try:
                     self._conn.close()
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("TurnJournal SQLite close skipped: %s", exc)
                 self._conn = None
 
 

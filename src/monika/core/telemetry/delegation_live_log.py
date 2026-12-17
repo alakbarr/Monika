@@ -77,8 +77,8 @@ class LiveTranscriptWriter:
                     if line:
                         try:
                             events.append(json.loads(line))
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except Exception as exc:
+                            logger.debug("Skipping unparseable delegation live log event: %s", exc)
         except Exception as e:
             logger.warning(f"[LiveTranscriptWriter] Failed reading events from {self.log_path}: {e}")
         return events
@@ -90,8 +90,8 @@ class LiveTranscriptWriter:
                 try:
                     self._file.flush()
                     self._file.close()
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Delegation live log file close skipped: %s", exc)
 
     def __enter__(self) -> LiveTranscriptWriter:
         return self

@@ -9,6 +9,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Dict, List, Optional
 
+import logging
+
 from monika.application.bootstrap import resolve_port
 from monika.domain.ports.service_dashboard_store_port import ServiceDashboardQueryStorePort
 from monika.domain.ports.service_operator_store_port import ServiceOperatorStorePort
@@ -20,6 +22,9 @@ def _query_store() -> ServiceDashboardQueryStorePort:
 
 def _op_store() -> ServiceOperatorStorePort:
     return resolve_port("service_operator_store", ServiceOperatorStorePort)
+
+
+logger = logging.getLogger("TradingAgent.Application.MemoryQueryService")
 
 
 class MemoryQueryService:
@@ -97,8 +102,8 @@ class MemoryQueryService:
                     )
                     if hybrid_results:
                         reflections_out.extend(hybrid_results)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Memory hybrid search enrichment skipped: %s", exc)
 
             db_reflections, db_lessons = await _query_store().search_memory_db_records(
                 term=term,

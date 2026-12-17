@@ -537,16 +537,16 @@ async def record_post_execution_plan_and_trajectory(
                             f"Symbol: {symbol} Ticket: {mt5_result.get('ticket')}\n"
                             f"Issues: {'; '.join(issues)}"
                         )
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("[%s] Zero-Trust execution verification notification failed: %s", symbol, exc)
 
             spec_out = {}
             spec_biases = getattr(analysis, "specialist_biases_json", None)
             if isinstance(spec_biases, str):
                 try:
                     spec_out = json.loads(spec_biases)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("[%s] Ignoring invalid specialist_biases_json: %s", symbol, exc)
 
             fund_brief = {}
             if getattr(analysis, "brief_id", None):

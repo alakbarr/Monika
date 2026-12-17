@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import monika.core.primitives.clock as clock
-from monika.application.analysis.tools.handlers.macro.base import _get_macro_context
+from monika.application.analysis.tools.handlers.macro.base import _get_macro_context, logger
 from monika.domain.ports.macro_data_port import get_macro_data_port
 from monika.domain.ports.tool_market_store_port import ToolMarketStorePort
 
@@ -46,10 +46,8 @@ async def handle_get_treasury_yields(args: dict, **ctx) -> dict:
     if "2Y" in by_tenor and "10Y" in by_tenor:
         try:
             spread = round(by_tenor["10Y"][0]["yield_pct"] - by_tenor["2Y"][0]["yield_pct"], 3)
-        except IndexError, TypeError:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except (IndexError, TypeError) as exc:
+            logger.debug("2s10s spread calculation skipped: %s", exc)
 
     # Fed Net Liquidity calculation: prioritize MacroLiquidityCreditMetric via MacroDataPort (USD Billions),
     # then fall back to legacy TreasuryYield tenor rows when present.

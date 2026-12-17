@@ -148,8 +148,8 @@ async def cmd_monte_carlo(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TY
     if len(args) > 1:
         try:
             sims = int(args[1])
-        except ValueError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except ValueError as exc:
+            logger.debug("Ignoring invalid simulation count argument %r: %s", args[1], exc)
 
     from monika.application.analysis.tools.handlers.trade_intel import handle_run_monte_carlo_simulation
 

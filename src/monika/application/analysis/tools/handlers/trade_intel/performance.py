@@ -67,8 +67,8 @@ async def handle_get_trade_history(
     if days_back is not None:
         try:
             opened_since = datetime.now(timezone.utc) - timedelta(days=float(days_back))
-        except ValueError, TypeError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except (ValueError, TypeError) as exc:
+            logger.debug("Ignoring invalid days_back filter %r: %s", days_back, exc)
 
     store = _store()
     fetch_limit = limit + 1
@@ -192,8 +192,8 @@ async def handle_get_trade_details(
                 "alpha_lesson": ref_row.alpha_lesson,
                 "reflection_text": ref_row.reflection_text,
             }
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Linked trade reflection fetch skipped: %s", exc)
 
     debate_data = None
     try:
@@ -209,8 +209,8 @@ async def handle_get_trade_details(
                     "confidence": ana_row.confidence,
                     "rationale": ana_row.rationale,
                 }
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Linked analysis fetch skipped: %s", exc)
 
     entry_price = getattr(record, "entry_price", None) or getattr(record, "open_price", None)
     stop_loss = getattr(record, "stop_loss", None) or getattr(record, "sl", None)

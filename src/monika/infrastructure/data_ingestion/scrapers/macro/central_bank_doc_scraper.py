@@ -397,8 +397,8 @@ class CentralBankDocScraper:
         if date_match:
             try:
                 doc_date = datetime.strptime(date_match.group(1), "%Y%m%d").replace(tzinfo=timezone.utc)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Unable to parse central bank doc date: %s", exc)
 
         return await self._persist_document_record(
             bank="FED",
@@ -471,8 +471,8 @@ class CentralBankDocScraper:
             try:
                 ds = date_match.group(1).replace("-", "")
                 ecb_date = datetime.strptime(ds, "%Y%m%d").replace(tzinfo=timezone.utc)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Unable to parse ECB document date: %s", exc)
 
         return await self._persist_document_record(
             bank="ECB",
@@ -551,8 +551,8 @@ class CentralBankDocScraper:
                                     boj_date = datetime.strptime(ds, "%Y%m%d").replace(tzinfo=timezone.utc)
                                 else:
                                     boj_date = datetime.strptime(ds, "%y%m%d").replace(tzinfo=timezone.utc)
-                            except Exception:
-                                logging.getLogger("monika.suppressed").debug("suppressed")
+                            except Exception as exc:
+                                logger.debug("Unable to parse BOJ document date: %s", exc)
 
                         return await self._persist_document_record(
                             bank="BOJ",

@@ -336,8 +336,8 @@ async def _get_dynamic_atr_fallback(self, symbol: str) -> Optional[float]:
                     atr = v.get("atr", v.get("value")) if isinstance(v, dict) else float(v)
                     if atr and 0 < atr < 1000:  # Sanity check
                         values.append(float(atr))
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Ignoring invalid historical ATR entry: %s", exc)
 
             if values:
                 # Gunakan median, bukan mean, untuk robustness terhadap outlier

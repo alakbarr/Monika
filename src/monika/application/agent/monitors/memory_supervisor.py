@@ -130,8 +130,8 @@ class MemorySupervisor:
             max_items = 15 if tier >= 3 else (25 if tier >= 2 else 35)
             hot_cache_freed = TechnicalIndicatorService.trim_hot_cache(max_items=max_items)
             registry_freed += hot_cache_freed
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("MemorySupervisor hot cache trim skipped: %s", exc)
 
         # 0c. SQLite connection page-cache release (Tier 2 & 3) via PersistencePort
         if tier >= 2:
@@ -156,15 +156,15 @@ class MemorySupervisor:
 
                 if hasattr(torch, "cuda") and torch.cuda.is_available():
                     torch.cuda.empty_cache()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("MemorySupervisor CUDA empty_cache skipped: %s", exc)
 
         # 3. EventBus task prune
         pruned_tasks = 0
         try:
             pruned_tasks = get_event_bus().clean_finished_tasks()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("MemorySupervisor event bus task cleanup skipped: %s", exc)
 
         # 4. OS Working Set trimming (Windows CRT heap compaction in Tier 3)
         os_trimmed = False
@@ -211,7 +211,7 @@ class MemorySupervisor:
                         await asyncio.wait_for(stop_event.wait(), timeout=self.interval_seconds)
                         break
                     except asyncio.TimeoutError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                        logger.debug("MemorySupervisor %ss sleep interval elapsed.", self.interval_seconds)
                 else:
                     await asyncio.sleep(self.interval_seconds)
                 if not self._running:

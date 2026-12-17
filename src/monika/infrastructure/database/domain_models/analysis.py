@@ -163,10 +163,10 @@ class AssetAnalysis(Base):
             if isinstance(data, dict):
                 p = float(data.get("price", 0.0))
                 return p if p > 0 else None
-        except Exception:
+        except Exception as exc:
             import logging as _logging
 
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+            _logging.getLogger(__name__).debug("Ignoring invalid entry_zone price JSON: %s", exc)
         return None
 
     @entry_price.setter
@@ -188,10 +188,10 @@ class AssetAnalysis(Base):
         else:
             try:
                 ez["price"] = float(value)
-            except ValueError, TypeError:
+            except (ValueError, TypeError) as exc:
                 import logging as _logging
 
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+                _logging.getLogger(__name__).debug("Ignoring non-numeric entry_zone price %r: %s", value, exc)
         self.entry_zone = json.dumps(ez)
 
     @property

@@ -42,8 +42,8 @@ class TuiActionDispatcher:
             port = dash.get("port")
             if port:
                 return f"http://127.0.0.1:{int(port)}"
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Dashboard port settings lookup fell back to default URL: %s", exc)
         from monika.interfaces.cli.tui_app.constants import DEFAULT_API_URL
 
         return DEFAULT_API_URL.rstrip("/")
@@ -67,8 +67,8 @@ class TuiActionDispatcher:
             screen_stack = getattr(self.app, "screen_stack", None)
             target_screen = screen_stack[0] if screen_stack else self.app
             target_screen.query_one(selector, RichLog).write(message)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("TUI log widget write skipped (%s): %s", selector, exc)
 
     async def dispatch_steer(self, msg: str, mode: str = "steer") -> None:
         base_url = self._resolve_api_base_url()
@@ -87,8 +87,8 @@ class TuiActionDispatcher:
                 ) as res:
                     if res.status == 200:
                         dispatched = True
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("TUI remote dispatch failed: %s", exc)
         if not dispatched:
             try:
                 from monika.application.services.cli_runtime_service import CliRuntimeService
@@ -137,8 +137,8 @@ class TuiActionDispatcher:
         if not db_ok and not api_ok:
             try:
                 self.app.notify("PAUSE FAILED across DB and API!", severity="error")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("TUI notify skipped after pause failure: %s", exc)
         await self.app.refresh_data()
 
     def action_kill(self, force_hotkey: bool = False) -> None:
@@ -190,8 +190,8 @@ class TuiActionDispatcher:
             self.safe_write_log("[bold red]\\[CRITICAL] EMERGENCY KILL FAILED ACROSS ALL LAYERS![/]")
             try:
                 self.app.notify("EMERGENCY KILL FAILED! Check logs immediately.", severity="error")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("TUI notify skipped after emergency kill failure: %s", exc)
         await self.app.refresh_data()
 
     async def execute_palette_command(self, cmd: Optional[str]) -> None:
@@ -220,8 +220,8 @@ class TuiActionDispatcher:
                 inp = self.app.query_one("#cmd_input", Input)
                 inp.value = "theme "
                 inp.focus()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("TUI cmd_input theme prefix focus skipped: %s", exc)
 
     async def _resume_trading(self) -> None:
         self.safe_write_log("[bold green]▶ Resuming system trading...[/]")
@@ -241,8 +241,8 @@ class TuiActionDispatcher:
                     timeout=aiohttp.ClientTimeout(total=1.0),
                 ) as _resp:
                     pass
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("TUI analyze trigger HTTP request failed: %s", exc)
         await self.app.refresh_data()
 
     async def send_inline_chat(self, prompt: str) -> None:
@@ -308,8 +308,8 @@ class TuiActionDispatcher:
             if active_tab == "tab_chat" and cmd not in reserved:
                 self.app._track_task(asyncio.create_task(self.send_inline_chat(cmd_text)))
                 return
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("TUI active tab inline chat dispatch check skipped: %s", exc)
 
         if cmd in ("q", "quit", "exit"):
             self.app.exit()
@@ -332,8 +332,8 @@ class TuiActionDispatcher:
                 log = self.app.query_one("#activity_log", RichLog)
                 log.clear()
                 log.write("[dim]Activity log cleared.[/]")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("TUI activity_log widget clear skipped: %s", exc)
         elif cmd in ("status", "s"):
             self.safe_write_log(
                 f"[bold white]Status:[/] PnL=${self.app.daily_pnl:.2f}, "

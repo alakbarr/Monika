@@ -169,8 +169,8 @@ class CodeExecutionRpcServer:
         if self.server_sock:
             try:
                 self.server_sock.close()
-            except OSError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except OSError as exc:
+                logger.debug("CodeExecutionRpc server socket close skipped: %s", exc)
         with self._threads_lock:
             threads = list(self._client_threads)
         for t in threads:
@@ -351,8 +351,8 @@ class CodeExecutionRpcServer:
         finally:
             try:
                 conn.close()
-            except OSError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except OSError as exc:
+                logger.debug("CodeExecutionRpc client connection close skipped: %s", exc)
 
 
 __all__ = [

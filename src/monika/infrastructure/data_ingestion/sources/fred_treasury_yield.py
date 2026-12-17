@@ -234,8 +234,8 @@ class FREDDataFetcher:
                     logger.error(f"FRED fetch failed for {series_id}: {e}")
                     try:
                         await self.session.rollback()
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as rb_exc:
+                        logger.debug("Session rollback failed during FRED series %s cleanup: %s", series_id, rb_exc)
         finally:
             failed_series = sorted(self._run_failed_series)
             self._active_http_session = None
@@ -266,8 +266,8 @@ class FREDDataFetcher:
                         "failed_series_count": len(failed_series),
                     },
                 )
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("FRED fetch telemetry recording skipped: %s", exc)
         return {"treasury": treasury_saved, "interest_rates": rate_saved, "macro_metrics": macro_saved}
 
     # ------------------------------------------------------------------
@@ -487,8 +487,7 @@ class FREDDataFetcher:
         if not date_str:
             return None
         try:
-            dt = datetime.strptime(date_str.strip(), "%Y-%m-%d")
-            return dt.replace(tzinfo=timezone.utc)
+            return datetime.strptime(date_str.strip(), "%Y-%m-%d").replace(tzinfo=timezone.utc)
         except ValueError:
             logger.warning(f"Cannot parse FRED date: {date_str}")
             return None

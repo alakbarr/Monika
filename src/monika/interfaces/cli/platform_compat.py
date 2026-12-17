@@ -12,9 +12,10 @@ Features:
 - Windows Virtual Terminal (VT) processing enablement via kernel32.
 """
 
+from enum import Enum
+import logging
 import os
 import sys
-from enum import Enum
 from typing import Optional
 
 
@@ -23,6 +24,9 @@ class ColorDepth(str, Enum):
     BASIC_16 = "16"
     ANSI_256 = "256"
     TRUECOLOR = "truecolor"
+
+
+logger = logging.getLogger("TradingAgent.CLI.PlatformCompat")
 
 
 def ensure_utf8_streams() -> None:
@@ -42,10 +46,8 @@ def ensure_utf8_streams() -> None:
         if hasattr(stream, "reconfigure"):
             try:
                 stream.reconfigure(encoding="utf-8", errors="replace")
-            except Exception:
-                import logging as _logging
-
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Stream %s UTF-8 reconfigure skipped: %s", stream_name, exc)
         elif hasattr(stream, "buffer"):
             try:
                 wrapper = io.TextIOWrapper(
@@ -55,20 +57,16 @@ def ensure_utf8_streams() -> None:
                     line_buffering=getattr(stream, "line_buffering", False),
                 )
                 setattr(sys, stream_name, wrapper)
-            except Exception:
-                import logging as _logging
-
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Stream %s UTF-8 TextIOWrapper rebind skipped: %s", stream_name, exc)
 
     # For stdin, only call reconfigure if supported (do not wrap buffer to avoid pytest capture teardown issue)
     stdin_stream = getattr(sys, "stdin", None)
     if stdin_stream and hasattr(stdin_stream, "reconfigure"):
         try:
             stdin_stream.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("stdin UTF-8 reconfigure skipped: %s", exc)
 
 
 def detect_color_depth() -> ColorDepth:

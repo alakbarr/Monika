@@ -438,8 +438,8 @@ def _get_settings_path() -> str:
                     cand_cfg = f"profiles/{p_name}/settings.yaml"
                     if os.path.exists(cand_cfg):
                         return os.path.abspath(cand_cfg)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Active profile settings resolution skipped: %s", exc)
 
     candidates = [
         os.getenv("SETTINGS_PATH"),

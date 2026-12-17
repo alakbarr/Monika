@@ -129,8 +129,8 @@ async def handle_run_analytical_query(args: dict, **ctx) -> dict:
                 if dt_c.tzinfo is None:
                     dt_c = dt_c.replace(tzinfo=timezone.utc)
                 hour_val = f"{dt_c.astimezone(timezone(timedelta(hours=7))).hour:02d}:00 WIB"
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("AnalyticalQuery hour_val format skipped (query 1): %s", exc)
         trades.append(
             {
                 "id": o.id,
@@ -172,8 +172,8 @@ async def handle_run_analytical_query(args: dict, **ctx) -> dict:
                     if dt_c.tzinfo is None:
                         dt_c = dt_c.replace(tzinfo=timezone.utc)
                     hour_val = f"{dt_c.astimezone(timezone(timedelta(hours=7))).hour:02d}:00 WIB"
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("AnalyticalQuery hour_val format skipped (query 2): %s", exc)
             trades.append(
                 {
                     "id": p.id,

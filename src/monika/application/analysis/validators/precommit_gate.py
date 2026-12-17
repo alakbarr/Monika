@@ -75,8 +75,8 @@ class TradePreCommitGate:
                                 ez = json.loads(ez_raw) if isinstance(ez_raw, str) else ez_raw
                                 if isinstance(ez, dict) and "price" in ez:
                                     entry = float(ez["price"])
-                            except Exception:
-                                logging.getLogger("monika.suppressed").debug("suppressed")
+                            except Exception as exc:
+                                logger.debug("PreCommitGate entry_zone price parse skipped: %s", exc)
                         if entry <= 0.0 and ana.get("entry_price") is not None:
                             entry = float(ana["entry_price"])
                         if entry <= 0.0 and ana.get("price_at_analysis") is not None:

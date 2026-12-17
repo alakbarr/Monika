@@ -226,8 +226,8 @@ class AssetAnalysisValidationComponent(_ToolExecutorBase):
                             atr_raw_val = parsed_atr.get("atr", parsed_atr.get("value"))
                         elif isinstance(parsed_atr, (int, float)):
                             atr_raw_val = parsed_atr
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Failed to parse fallback ATR JSON: %s", exc)
                 atr_v = (
                     float(atr_raw_val)
                     if atr_raw_val is not None and float(atr_raw_val) > 0

@@ -135,8 +135,8 @@ class SSVPCoordinator:
                             )
                             daily_pct_used = (daily_usd_spent / daily_usd_cap) * 100.0
                             budget_remaining_pct = max(0.0, 100.0 - daily_pct_used)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("SSVP daily token budget calculation skipped: %s", exc)
 
         abort_ratio_threshold = 0.8 if budget_remaining_pct < 15.0 else 0.6
         if budget_remaining_pct < 15.0:

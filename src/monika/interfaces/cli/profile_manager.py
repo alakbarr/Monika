@@ -45,8 +45,8 @@ class ProfileManager:
                     name = f.read().strip()
                     if name:
                         return name
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Active profile file read skipped: %s", exc)
         return "default"
 
     @staticmethod

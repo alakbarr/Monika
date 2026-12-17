@@ -177,8 +177,8 @@ class PreFlightTurnGate:
                             res_offset = await mt5_client.get_broker_utc_offset_seconds()
                             if isinstance(res_offset, (int, float)):
                                 broker_offset = int(res_offset)
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except Exception as exc:
+                            logger.debug("PreFlightGate MT5 broker UTC offset lookup skipped: %s", exc)
                     elif hasattr(mt5_client, "_broker_utc_offset_seconds"):
                         broker_offset = int(getattr(mt5_client, "_broker_utc_offset_seconds", 0) or 0)
 

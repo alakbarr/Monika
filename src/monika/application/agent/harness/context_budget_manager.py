@@ -169,8 +169,8 @@ class ContextBudgetManager:
                             parsed = json.loads(raw)
                             if isinstance(parsed, dict):
                                 _ingest_dict(parsed)
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except Exception as exc:
+                            logger.debug("Context budget tool payload JSON parse skipped: %s", exc)
 
         section_parts = [f"{sec}: " + "; ".join(items) for sec, items in sections.items() if items]
         all_parts = facts + [p for p in section_parts if p not in facts]

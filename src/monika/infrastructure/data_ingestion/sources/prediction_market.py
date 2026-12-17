@@ -84,8 +84,8 @@ class PredictionMarketClient:
                     probs = {}
                     try:
                         probs = json.loads(r.probabilities_json) if r.probabilities_json else {}
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Invalid prediction market probabilities JSON: %s", exc)
                     mkts = []
                     for outcome, p in probs.items():
                         prob_val = round(float(p) / 100.0, 4) if float(p) > 1.0 else round(float(p), 4)
@@ -192,15 +192,15 @@ class PredictionMarketClient:
                 if len(prices) >= 2:
                     yes_prob = round(float(prices[0]), 4)
                     no_prob = round(float(prices[1]), 4)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Unable to parse outcomePrices in prediction market payload: %s", exc)
 
         if yes_prob is None and market.get("lastTradePrice") is not None:
             try:
                 yes_prob = round(float(market["lastTradePrice"]), 4)
                 no_prob = round(1.0 - yes_prob, 4)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Unable to parse lastTradePrice in prediction market payload: %s", exc)
 
         clob_token_ids = market.get("clobTokenIds")
         token_id = ""
@@ -212,8 +212,8 @@ class PredictionMarketClient:
                     parsed_tokens = list(clob_token_ids)
                 if parsed_tokens:
                     token_id = str(parsed_tokens[0])
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Unable to parse clobTokenIds in prediction market payload: %s", exc)
 
         return {
             "id": market.get("id"),

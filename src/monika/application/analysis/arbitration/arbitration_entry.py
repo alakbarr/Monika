@@ -90,8 +90,8 @@ async def _arbitration_entry_arbitrate(
                 elif 0.55 <= wfe_val <= 0.65:
                     is_borderline = True
                     borderline_reasons.append(f"WFE {wfe_val:.2f} in borderline band [0.55, 0.65]")
-            except ValueError, TypeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (ValueError, TypeError) as exc:
+                logger.debug("Arbitration invalid WFE %r: %s", wfe, exc)
         if sharpe is not None:
             try:
                 sharpe_val = float(sharpe)
@@ -100,8 +100,8 @@ async def _arbitration_entry_arbitrate(
                 elif 1.40 <= sharpe_val <= 1.60:
                     is_borderline = True
                     borderline_reasons.append(f"Sharpe {sharpe_val:.2f} in borderline band [1.40, 1.60]")
-            except ValueError, TypeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (ValueError, TypeError) as exc:
+                logger.debug("Arbitration invalid Sharpe %r: %s", sharpe, exc)
 
         if sub_baseline_reasons:
             old_mult = res.risk_multiplier
@@ -155,8 +155,8 @@ async def _arbitration_entry_arbitrate(
                     f" [Alpha Factor Divergence: {a_score:+.2f} -> risk damped 0.85x to {new_rm:.2f}]"
                 )
                 res.meta["alpha_factor_concordance"] = False
-        except ValueError, TypeError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except (ValueError, TypeError) as exc:
+            logger.debug("Arbitration alpha factor concordance check skipped: %s", exc)
 
     # Populate prices from kwargs into res if not already set on res
     if res.entry_price is None and kwargs.get("entry_price") is not None:

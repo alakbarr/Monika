@@ -20,6 +20,8 @@ from monika.core.risk.trailing_math import (
 from monika.domain.market.currency_utils import get_symbol_currencies
 from monika.domain.market.instrument_identity import symbol_query_aliases
 
+logger = logging.getLogger(__name__)
+
 
 async def check_position(
     manager: Any,
@@ -204,8 +206,8 @@ async def check_position(
                     effective_trail_mult = round(effective_trail_mult * 1.25, 2)
                 elif vr <= 0.75:
                     effective_trail_mult = round(effective_trail_mult * 0.80, 2)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("TrailingStop evaluator volatility regime adjustment skipped: %s", exc)
 
     profit_distance = 0.0
     if not custom_handled and static_pips is not None and static_pips > 0:
@@ -442,8 +444,8 @@ async def check_position(
         if hasattr(manager.order_emulator, "get_tracked_position"):
             try:
                 tracked = manager.order_emulator.get_tracked_position(pos.mt5_ticket)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("TrailingStop emulator tracked position lookup skipped for %s: %s", pos.mt5_ticket, exc)
         elif hasattr(manager.order_emulator, "tracked_positions"):
             tracked = getattr(manager.order_emulator, "tracked_positions", {}).get(pos.mt5_ticket)
 
@@ -463,8 +465,8 @@ async def check_position(
                     ticket_lock = raw_lock
                 elif asyncio.iscoroutine(raw_lock):
                     raw_lock.close()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("TrailingStop ticket lock acquisition skipped: %s", exc)
 
         emulator_lock = getattr(manager.order_emulator, "_lock", None)
         async with (

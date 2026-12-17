@@ -1,11 +1,14 @@
 """Decisive state extraction, tool family quotas, token counting, and boundary snapping."""
 
 import json
+import logging
 from typing import Any, Dict, List, Optional
 
 from monika.core.security.tool_classification import format_scoped_tool_call
 from monika.infrastructure.llm.compaction.spill import _estimate_image_block_tokens
 from monika.infrastructure.llm.prompt_compressor import estimate_tokens
+
+logger = logging.getLogger("TradingAgent.ContextCompaction")
 
 TOOL_FAMILIES = {
     "price_history": [
@@ -320,10 +323,8 @@ def extract_decisive_state(tool_name: str, raw_content: Any) -> str:
                 return f"verified [{', '.join(parts)}] and incorporated into working analysis"
         elif isinstance(data, list) and data:
             return f"verified array({len(data)} items) and incorporated into working analysis"
-    except Exception:
-        import logging as _logging
-
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Result digest JSON summary fallback: %s", exc)
     return "data verified and incorporated into working analysis"
 
 

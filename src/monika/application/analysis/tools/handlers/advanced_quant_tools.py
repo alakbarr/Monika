@@ -82,8 +82,8 @@ async def handle_simulate_portfolio_drawdown(args: dict, **ctx) -> dict:
                 if acc and isinstance(acc, dict) and not is_live_broker_account_payload(acc):
                     equity = float(acc.get("equity", 0.0))
                     margin_free = float(acc.get("margin_free", equity))
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Paper equity lookup fallback skipped: %s", exc)
 
     if equity <= 0 and settings:
         try:
@@ -98,8 +98,8 @@ async def handle_simulate_portfolio_drawdown(args: dict, **ctx) -> dict:
             if rg_eq is not None and float(rg_eq) > 0:
                 equity = float(rg_eq)
                 margin_free = equity
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("RiskGate account equity fallback skipped: %s", exc)
 
     if equity <= 0:
         return {
@@ -149,8 +149,8 @@ async def handle_simulate_portfolio_drawdown(args: dict, **ctx) -> dict:
                 acc = await client.get_account_info()
                 if acc and acc.get("leverage"):
                     leverage = float(acc["leverage"])
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Broker leverage lookup fallback skipped: %s", exc)
         margin_req = (entry * lots * contract_size) / leverage if entry > 0 else (lots * 1000.0)
 
         total_sl_loss_usd += loss_usd

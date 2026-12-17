@@ -64,8 +64,8 @@ def detect_mt5_path() -> Optional[str]:
                     cand = os.path.join(full_item, "terminal64.exe")
                     if os.path.exists(cand):
                         return cand
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("MT5 terminal search probe skipped: %s", exc)
     return None
 
 

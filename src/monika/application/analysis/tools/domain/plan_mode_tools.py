@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -95,23 +96,26 @@ async def handle_propose_plan(params: ProposePlanInput, context: Optional[Any] =
     elif context is not None:
         ws_raw = str(getattr(context, "workspace_cwd", "") or getattr(context, "workspace_root", "") or "").strip()
 
-    plan_path: Optional[Path] = None
-    if ws_raw and Path(ws_raw).is_dir():
-        plan_dir = Path(ws_raw) / ".monika" / "plans"
-    else:
-        from monika.core.paths import get_data_dir
+    def _persist_plan_sync() -> Optional[Path]:
+        if ws_raw and Path(ws_raw).is_dir():
+            plan_dir = Path(ws_raw) / ".monika" / "plans"
+        else:
+            from monika.core.paths import get_data_dir
 
-        plan_dir = get_data_dir() / "plans"
-    try:
-        plan_dir.mkdir(parents=True, exist_ok=True)
-        plan_path = plan_dir / f"{plan_id}.md"
-        lines = [f"# {params.title}", "", "## Steps", *[f"{i}. {s}" for i, s in enumerate(params.steps, start=1)]]
-        if params.risks:
-            lines.extend(["", "## Risks & Mitigations", *[f"- {r}" for r in params.risks]])
-        plan_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    except OSError as exc:
-        logger.debug("Non-fatal plan persistence failed for %s: %s", plan_id, exc)
-        plan_path = None
+            plan_dir = get_data_dir() / "plans"
+        try:
+            plan_dir.mkdir(parents=True, exist_ok=True)
+            out_path = plan_dir / f"{plan_id}.md"
+            lines = [f"# {params.title}", "", "## Steps", *[f"{i}. {s}" for i, s in enumerate(params.steps, start=1)]]
+            if params.risks:
+                lines.extend(["", "## Risks & Mitigations", *[f"- {r}" for r in params.risks]])
+            out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            return out_path
+        except OSError as exc:
+            logger.debug("Non-fatal plan persistence failed for %s: %s", plan_id, exc)
+            return None
+
+    plan_path = await asyncio.to_thread(_persist_plan_sync)
 
     return {
         "success": True,

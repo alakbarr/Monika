@@ -9,6 +9,8 @@ import sys
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Union
 
+logger = logging.getLogger("TradingAgent.PerAsset.ContextBuilder")
+
 if TYPE_CHECKING:
     from monika.application.analysis.stages.per_asset.context_builder import ContextBuilderComponent
 
@@ -197,8 +199,8 @@ async def _context_data_fetch__compute_final_threshold_note(
         for key, data in flagged.items():
             if key.startswith(symbol + "_"):
                 note += f"\n\n[STOP] SYSTEMATIC BIAS DETECTED: {data['recommendation']} (Win rate: {data['win_rate']}% over {data['trades']} trades)."
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Failed to fetch per-asset bias report for %s: %s", symbol, exc)
 
     note += (
         f"\n\n[PERINGATAN] MANDATORY THRESHOLD: "
@@ -328,8 +330,8 @@ async def _context_data_fetch__get_performance_context(
                         else 0.5
                     )
                     scale_pct = int((1.0 - cfg_scale) * 100)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Failed to resolve streak_risk_scale_factor for %s: %s", symbol, exc)
                 lines.append("")
                 lines.append(f"[STOP] CONSECUTIVE LOSS ALERT: Last {consecutive_losses} {symbol} trades all hit SL.")
                 lines.append(f"• Automatic Risk Mitigation: Position sizing scaled down by -{scale_pct}%.")

@@ -313,8 +313,8 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
                     if isinstance(res, str):
                         try:
                             res = json.loads(res)
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except Exception as exc:
+                            logger.debug("Tool async result JSON decode skipped: %s", exc)
                     return res
 
                 handler = _unified_wrapper
@@ -359,8 +359,8 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
                     if isinstance(res, str):
                         try:
                             res = json.loads(res)
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except Exception as exc:
+                            logger.debug("Tool async result JSON decode skipped: %s", exc)
                     return res
 
                 handler = _reg_wrapper

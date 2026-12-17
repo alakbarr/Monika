@@ -72,8 +72,8 @@ def spill_tool_output(
                 if os.path.exists(tmp_path):
                     try:
                         os.remove(tmp_path)
-                    except OSError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except OSError as exc:
+                        logger.debug("Failed cleaning temporary spill file %s: %s", tmp_path, exc)
                 if not os.path.exists(filepath):
                     raise
 
@@ -82,8 +82,8 @@ def spill_tool_output(
         try:
             parsed_json = json.loads(tool_output)
             is_json = True
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Spill payload not parsed as JSON (%s); treating as raw text.", exc)
 
         if is_json:
             preview_data: Any = {}

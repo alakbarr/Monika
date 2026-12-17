@@ -513,7 +513,7 @@ async def verify_coding_or_contract_mission_async(
 
     ws_root = str(criteria.workspace_root or "").strip()
     if criteria.verification_commands:
-        if not ws_root or not Path(ws_root).is_dir():
+        if not ws_root or not await asyncio.to_thread(Path(ws_root).is_dir):
             failed_gates.append("VERIFY_CMD_NO_WORKSPACE")
             scorecard.append(
                 "❌ Perintah Verifikasi: workspace_root tidak valid untuk menjalankan verification_commands."

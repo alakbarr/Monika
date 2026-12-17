@@ -260,8 +260,8 @@ class AnalysisPreflightComponent(_ExecutionServiceBase):
             if cached_adv_val:
                 try:
                     adv = json.loads(cached_adv_val)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("[%s] Ignoring corrupt cached adversarial outcome: %s", symbol, exc)
             if not adv:
                 from monika.application.analysis.validators.adversarial_check import run_adversarial_check
 
@@ -295,8 +295,8 @@ class AnalysisPreflightComponent(_ExecutionServiceBase):
                     await AgentNotifier().send_warning(
                         f"[PERINGATAN] Adversarial Check Blocked Trade — {symbol}\n{adv.get('strongest_counter_argument', '')[:200]}"
                     )
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("[%s] Adversarial block notification failed: %s", symbol, exc)
                 elapsed = int((clock.now() - start).total_seconds() * 1000)
                 return ExecutionResult(
                     symbol=symbol,

@@ -311,7 +311,11 @@ async def approve_mission_profile(
 
         from monika.core.config.trading_mode import resolve_trading_mode
 
-        current_settings = await asyncio.to_thread(load_settings, str(settings_path)) if settings_path.exists() else {}
+        current_settings = (
+            await asyncio.to_thread(load_settings, str(settings_path))
+            if await asyncio.to_thread(settings_path.exists)
+            else {}
+        )
         is_paper = resolve_trading_mode(current_settings).is_paper
         is_live = not is_paper
         if is_live:

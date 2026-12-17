@@ -208,8 +208,8 @@ async def check_and_suspend_poor_performers(
                         f"Suspended for {suspension_hours}h until {until[:16]} UTC.\n"
                         "Review recent analyses to identify systematic issues."
                     )
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Paper suspension alert notification skipped: %s", exc)
 
     if newly_suspended:
         await repo.upsert_config_value(
@@ -403,7 +403,7 @@ async def check_recent_streak(
 
             notif = resolve_port("notification_port", NotificationPort, notification_port)
             await notif.send_critical(msg)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Critical suspension alert delivery skipped: %s", exc)
 
     return result

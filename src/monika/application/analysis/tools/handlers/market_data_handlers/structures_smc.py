@@ -393,10 +393,8 @@ async def handle_get_fibonacci_levels(args: dict, **ctx) -> dict:
     if args.get("current_price"):
         try:
             current_price = float(args["current_price"])
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Invalid current_price arg ignored: %s", exc)
     if current_price is None and session:
         try:
             latest_bar: Any = await _market_store().get_latest_ohlcv_bar(
@@ -405,10 +403,8 @@ async def handle_get_fibonacci_levels(args: dict, **ctx) -> dict:
             )
             if latest_bar:
                 current_price = float(latest_bar.close)
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Latest bar close fallback skipped: %s", exc)
 
     eq_price = round(low + diff * 0.5, 5)
     ote_min = round(low + diff * 0.618, 5) if trend == "bullish" else round(high - diff * 0.786, 5)

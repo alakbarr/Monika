@@ -298,8 +298,8 @@ class ProfileApplicator:
                 from monika.core.security.credential_vault import vault
 
                 has_vault_opencode = bool(vault.get_secret("OPENCODE_API_KEY"))
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Vault OpenCode key probe skipped: %s", exc)
             probe_fn = credential_probe or cls._CREDENTIAL_PROBE
             if probe_fn is not None:
                 try:
@@ -307,8 +307,8 @@ class ProfileApplicator:
                     has_vault_opencode = has_vault_opencode or bool(probed.get("opencode", False))
                     has_codex = has_codex or bool(probed.get("codex", False))
                     has_claude_agent = has_claude_agent or bool(probed.get("claude_agent", False))
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Optional credential probe failed in profile applicability check: %s", exc)
 
         snap = ModelCatalogStore.get_instance().get_snapshot()
         detected: dict[str, bool] = {}

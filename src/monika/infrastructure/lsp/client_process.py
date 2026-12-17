@@ -368,16 +368,16 @@ class LspClientProcess:
             if self.process.stdin:
                 try:
                     self.process.stdin.close()
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("[LSP] Closing server stdin skipped: %s", exc)
             try:
                 self.process.terminate()
                 await asyncio.wait_for(self.process.wait(), timeout=1.5)
             except Exception:
                 try:
                     self.process.kill()
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("[LSP] Force killing server skipped: %s", exc)
             self.process = None
 
         self._initialized = False

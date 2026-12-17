@@ -52,8 +52,13 @@ class TokenFlushWorkerRuntime:
             try:
                 async with asyncio.timeout(timeout):
                     await task
-            except asyncio.CancelledError, TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except asyncio.CancelledError:
+                current = asyncio.current_task()
+                if current is not None and current.cancelling() > 0:
+                    raise
+                logger.debug("[TokenFlushWorker] Flush worker task cancelled during shutdown.")
+            except TimeoutError as exc:
+                logger.debug(f"[TokenFlushWorker] Timed out waiting for flush worker stop: {exc}")
 
         q = cls._queues.pop(loop, None)
         if cls._queue is q:

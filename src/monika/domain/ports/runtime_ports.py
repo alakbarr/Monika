@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from enum import Enum
 import inspect
+import logging
 from typing import Any, Callable, Dict, List, Optional
 
 
@@ -652,7 +653,10 @@ def resolve_native_decision_client(
                     candidate = resolver(gateway_role, settings=settings)
                     if _is_eligible(candidate):
                         return candidate
-                except Exception:
+                except Exception as exc:
+                    logging.getLogger(__name__).debug(
+                        "Model gateway %s failed for %s: %s", method_name, gateway_role, exc
+                    )
                     continue
     if isinstance(settings, Mapping) and isinstance(settings.get("llm"), Mapping):
         try:

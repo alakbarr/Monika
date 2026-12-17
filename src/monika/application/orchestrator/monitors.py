@@ -74,7 +74,7 @@ class AgentMonitorsComponent:
                     try:
                         await asyncio.wait_for(self.shutdown_event.wait(), timeout=interval)
                     except asyncio.TimeoutError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                        logger.debug("Main loop monitor sleep interval elapsed.")
                     continue
 
                 if self.mt5_client and await self.mt5_client.is_connected():
@@ -115,7 +115,7 @@ class AgentMonitorsComponent:
             try:
                 await asyncio.wait_for(self.shutdown_event.wait(), timeout=interval)
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("TickStream monitor sleep interval elapsed.")
 
     async def _run_flash_crash_detector(self) -> None:
         """Dedicated loop to monitor flash crashes and extreme volatility spikes."""
@@ -131,7 +131,7 @@ class AgentMonitorsComponent:
             try:
                 await asyncio.wait_for(self._recovery_complete.wait(), timeout=180.0)
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("FlashCrash monitor waited 180s for recovery_complete; proceeding.")
         while not self.shutdown_event.is_set():
             try:
                 async with orch_store.open_tx() as session:
@@ -143,7 +143,7 @@ class AgentMonitorsComponent:
             try:
                 await asyncio.wait_for(self.shutdown_event.wait(), timeout=interval)
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("Flash crash monitor sleep interval elapsed.")
 
     async def _run_whatif_resolver(self) -> None:
         """Dedicated loop to resolve paper what-ifs."""
@@ -169,7 +169,7 @@ class AgentMonitorsComponent:
                 await asyncio.wait_for(self.shutdown_event.wait(), timeout=check_interval_seconds)
                 break
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("Order reconciler monitor sleep interval elapsed.")
 
     async def _run_paper_trade_monitor(self) -> None:
         """Dedicated loop to monitor and close paper trades based on price action."""
@@ -204,7 +204,7 @@ class AgentMonitorsComponent:
             try:
                 await asyncio.wait_for(self.shutdown_event.wait(), timeout=check_interval_seconds)
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("MicroPlaybookCompiler sleep interval elapsed.")
 
     async def _run_skill_curator_loop(self) -> None:
         """
@@ -223,7 +223,7 @@ class AgentMonitorsComponent:
         try:
             await asyncio.wait_for(self.shutdown_event.wait(), timeout=300)
         except asyncio.TimeoutError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+            logger.debug("SkillCurator initial 300s stabilization delay elapsed.")
 
         while not self.shutdown_event.is_set():
             try:
@@ -236,7 +236,7 @@ class AgentMonitorsComponent:
             try:
                 await asyncio.wait_for(self.shutdown_event.wait(), timeout=check_interval_seconds)
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("SkillCurator sleep interval elapsed.")
 
     async def _run_dashboard(self) -> None:
         """Run the FastAPI dashboard server via injected DashboardServerPort (no interface import)."""
@@ -269,7 +269,7 @@ class AgentMonitorsComponent:
             try:
                 await asyncio.wait_for(self.shutdown_event.wait(), timeout=sync_interval)
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("Position sync sleep interval elapsed.")
 
     async def _run_scraper_loop(self) -> None:
         from monika.application.agent.monitors import run_scraper_loop
@@ -346,8 +346,8 @@ class AgentMonitorsComponent:
                             await resolve_port("notification_port", NotificationPort).send_info(
                                 "[OK] <b>MT5 Reconnected</b> — Market data auto-healing sync dispatched."
                             )
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except Exception as exc:
+                            logger.debug("MT5 reconnect notification skipped: %s", exc)
                     consecutive_failures = 0  # Reset on successful connection
             except Exception as e:
                 logger.debug(f"MT5 health monitor error (non-fatal): {e}")
@@ -358,7 +358,7 @@ class AgentMonitorsComponent:
             try:
                 await asyncio.wait_for(self._recovery_complete.wait(), timeout=180.0)
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("Friday close guardian waited 180s for recovery_complete; proceeding.")
         while not self.shutdown_event.is_set():
             now = datetime.now(timezone.utc)
             if now.weekday() == 4 and 20 <= now.hour <= 21:
@@ -367,7 +367,7 @@ class AgentMonitorsComponent:
             try:
                 await asyncio.wait_for(self.shutdown_event.wait(), timeout=1800)  # 30 menit
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("Friday close guardian 30m sleep elapsed.")
 
     async def _run_position_guardian_loop(self) -> None:
         """Independent position guardian loop (default 60s, configurable via trading.position_guardian_interval_seconds)."""
@@ -375,7 +375,7 @@ class AgentMonitorsComponent:
             try:
                 await asyncio.wait_for(self._recovery_complete.wait(), timeout=180.0)
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("PositionGuardian waited 180s for recovery_complete; proceeding.")
         guardian_cfg = self.settings.get("trading", {}).get("position_guardian", {})
         interval = int(
             guardian_cfg.get("check_interval_seconds")
@@ -390,7 +390,7 @@ class AgentMonitorsComponent:
             try:
                 await asyncio.wait_for(self.shutdown_event.wait(), timeout=interval)
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("PositionGuardian sleep interval elapsed.")
 
     async def _run_floating_drawdown_monitor(self) -> None:
         """Monitor floating drawdown."""
@@ -434,7 +434,7 @@ class AgentMonitorsComponent:
             try:
                 await asyncio.wait_for(self.shutdown_event.wait(), timeout=60.0)
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("Health/heartbeat loop 60s sleep elapsed.")
 
     async def _run_memory_supervisor(self) -> None:
         """24/7 Process RSS Memory Supervisor & Progressive Compactor."""

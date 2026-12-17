@@ -140,8 +140,8 @@ async def cmd_export_chat(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TY
     if ctx.args:
         try:
             limit = int(ctx.args[0])
-        except ValueError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except ValueError as exc:
+            logger.debug("Ignoring invalid log limit argument %r: %s", ctx.args[0], exc)
 
     msgs = await TelegramCommandService.export_user_chat(db_session_key, limit)
     if not msgs:
@@ -315,8 +315,8 @@ async def cmd_cron(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> 
                             }
                         )
                         seen_names.add(job_name)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Scheduler job registry introspection skipped: %s", exc)
             if not jobs_data:
                 await update.message.reply_text(
                     "<b>● UNIVERSAL CRON SCHEDULES</b>\n\nNo active cron schedules.",

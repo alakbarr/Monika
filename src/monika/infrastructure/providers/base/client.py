@@ -80,8 +80,8 @@ class BaseLLMClient(LlmPort, ABC):
                 if hasattr(underlying, attr):
                     try:
                         setattr(underlying, attr, api_key)
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Unable to rotate attribute %s on underlying client: %s", attr, exc)
 
     @staticmethod
     def _infer_subsystem(task_role: Optional[str], task_name: Optional[str]) -> str:
@@ -305,8 +305,8 @@ class BaseLLMClient(LlmPort, ABC):
                 init_kwargs["domain_profile"] = domain_profile
             if has_varkw or "task_role" in sig_params:
                 init_kwargs["task_role"] = task_role
-        except TypeError, ValueError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except (TypeError, ValueError) as exc:
+            logger.debug("Factory signature inspection skipped: %s", exc)
         return factory(**init_kwargs)
 
     async def run_agent(

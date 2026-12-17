@@ -174,6 +174,23 @@ class MT5ConnectionComponent(MT5ClientBase):
     # Connection lifecycle & Redundant Failover
     # ------------------------------------------------------------------
 
+    def _record_gateway_gauges(
+        self,
+        *,
+        primary_connected: float,
+        secondary_connected: float,
+        active_primary: Optional[float] = None,
+    ) -> None:
+        try:
+            from monika.core.telemetry.metrics_exporter import metrics
+
+            if active_primary is not None:
+                metrics.set_gauge("active_gateway_is_primary", active_primary)
+            metrics.set_gauge("mt5_primary_connected", primary_connected)
+            metrics.set_gauge("mt5_secondary_connected", secondary_connected)
+        except Exception as exc:
+            logger.debug("MT5 gateway telemetry gauge update skipped: %s", exc)
+
     async def connect(self, timeout: float = 15.0) -> bool:
         """Inisialisasi dan login ke MT5 (menggunakan gateway aktif). Mengembalikan True jika berhasil."""
         if not hasattr(self, "_executor") or self._executor is None or getattr(self._executor, "_shutdown", False):
@@ -197,66 +214,32 @@ class MT5ConnectionComponent(MT5ClientBase):
                 )
                 if last_mode is not None:
                     self._trade_mode = last_mode
-                try:
-                    from monika.core.telemetry.metrics_exporter import metrics
-
-                    metrics.set_gauge("active_gateway_is_primary", 1.0 if self.active_gateway == "primary" else 0.0)
-                    metrics.set_gauge("mt5_primary_connected", 1.0 if self.active_gateway == "primary" else 0.0)
-                    metrics.set_gauge("mt5_secondary_connected", 1.0 if self.active_gateway == "secondary" else 0.0)
-                except Exception:
-                    import logging as _logging
-
-                    _logging.getLogger("monika.suppressed").debug("suppressed")
+                self._record_gateway_gauges(
+                    active_primary=1.0 if self.active_gateway == "primary" else 0.0,
+                    primary_connected=1.0 if self.active_gateway == "primary" else 0.0,
+                    secondary_connected=1.0 if self.active_gateway == "secondary" else 0.0,
+                )
             else:
-                try:
-                    from monika.core.telemetry.metrics_exporter import metrics
-
-                    metrics.set_gauge("active_gateway_is_primary", 0.0)
-                    metrics.set_gauge("mt5_primary_connected", 0.0)
-                    metrics.set_gauge("mt5_secondary_connected", 0.0)
-                except Exception:
-                    import logging as _logging
-
-                    _logging.getLogger("monika.suppressed").debug("suppressed")
+                self._record_gateway_gauges(
+                    active_primary=0.0,
+                    primary_connected=0.0,
+                    secondary_connected=0.0,
+                )
             return success
         except MT5ProfileMismatchError as pe:
             logger.critical(f"MT5 [{self.active_gateway.upper()}] Profile Mismatch: {pe}")
             self._connected = False
-            try:
-                from monika.core.telemetry.metrics_exporter import metrics
-
-                metrics.set_gauge("mt5_primary_connected", 0.0)
-                metrics.set_gauge("mt5_secondary_connected", 0.0)
-            except Exception:
-                import logging as _logging
-
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+            self._record_gateway_gauges(primary_connected=0.0, secondary_connected=0.0)
             raise
         except (ConnectionError, TimeoutError) as ce:
             logger.error(f"MT5 [{self.active_gateway.upper()}] Connection failed or timed out: {ce}")
             self._connected = False
-            try:
-                from monika.core.telemetry.metrics_exporter import metrics
-
-                metrics.set_gauge("mt5_primary_connected", 0.0)
-                metrics.set_gauge("mt5_secondary_connected", 0.0)
-            except Exception:
-                import logging as _logging
-
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+            self._record_gateway_gauges(primary_connected=0.0, secondary_connected=0.0)
             return False
         except Exception as e:
             logger.error(f"MT5 [{self.active_gateway.upper()}] Init unexpectedly failed: {e}")
             self._connected = False
-            try:
-                from monika.core.telemetry.metrics_exporter import metrics
-
-                metrics.set_gauge("mt5_primary_connected", 0.0)
-                metrics.set_gauge("mt5_secondary_connected", 0.0)
-            except Exception:
-                import logging as _logging
-
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+            self._record_gateway_gauges(primary_connected=0.0, secondary_connected=0.0)
             return False
 
     async def failover_to_secondary(self) -> bool:
@@ -279,10 +262,8 @@ class MT5ConnectionComponent(MT5ClientBase):
                     )
                     self._background_tasks.add(t)
                     t.add_done_callback(self._background_tasks.discard)
-                except Exception:
-                    import logging as _logging
-
-                    _logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Scheduling MT5 failover alert skipped: %s", exc)
         else:
             logger.error("MT5 Failover FAILED: Could not establish connection to secondary MT5 gateway.")
         return success
@@ -302,10 +283,8 @@ class MT5ConnectionComponent(MT5ClientBase):
                     )
                     self._background_tasks.add(t)
                     t.add_done_callback(self._background_tasks.discard)
-                except Exception:
-                    import logging as _logging
-
-                    _logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Scheduling MT5 restore notification skipped: %s", exc)
         else:
             logger.warning("MT5 Fallback failed: Primary gateway still down, reverting to secondary.")
             self.active_gateway = "secondary"
@@ -328,10 +307,8 @@ class MT5ConnectionComponent(MT5ClientBase):
         try:
             if getattr(self, "_process_worker", None) is None or not self._uses_process_isolation():
                 await self._run(_disconnect, priority=PRIORITY_CRITICAL, timeout=3.0)
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("MT5 disconnect command skipped: %s", exc)
         finally:
             self._connected = False
             self._last_connected_ok_mono = 0.0
@@ -343,20 +320,13 @@ class MT5ConnectionComponent(MT5ClientBase):
             if pw is not None:
                 try:
                     await pw.close()
-                except Exception:
-                    import logging as _logging
-
-                    _logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("MT5 process worker close skipped: %s", exc)
             queue = self._priority_queue
             self._priority_queue = None
-            if self._worker_task and not self._worker_task.done():
-                self._worker_task.cancel()
-                try:
-                    await self._worker_task
-                except asyncio.CancelledError, Exception:
-                    import logging as _logging
+            from monika.core.primitives.async_tasks import cancel_and_await_task
 
-                    _logging.getLogger("monika.suppressed").debug("suppressed")
+            await cancel_and_await_task(self._worker_task, name="mt5_connection.worker", logger=logger)
             for bg_task in list(getattr(self, "_background_tasks", ())):
                 if not bg_task.done():
                     bg_task.cancel()
@@ -373,10 +343,8 @@ class MT5ConnectionComponent(MT5ClientBase):
             try:
                 if hasattr(self, "_executor") and self._executor:
                     self._executor.shutdown(wait=False, cancel_futures=True)
-            except Exception:
-                import logging as _logging
-
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("MT5 thread executor disconnect shutdown skipped: %s", exc)
         logger.info(f"MT5 ({self.active_gateway}) disconnected.")
 
     async def is_connected(self) -> bool:
@@ -410,10 +378,8 @@ class MT5ConnectionComponent(MT5ClientBase):
                     notifier = get_default_notifier()
                     if notifier is not None:
                         await notifier.send_info("[OK] <b>MT5 Reconnected</b>")
-                except Exception:
-                    import logging as _logging
-
-                    _logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("MT5 reconnect notification skipped: %s", exc)
             return True
 
         logger.info(f"MT5 ({self.active_gateway}) connection lost, attempting to reconnect...")
@@ -480,10 +446,8 @@ class MT5ConnectionComponent(MT5ClientBase):
         def _safe_task_done(q: Any) -> None:
             try:
                 q.task_done()
-            except Exception:
-                import logging as _logging
-
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Priority queue task_done skipped during worker reset: %s", exc)
 
         while True:
             queue = self._priority_queue
@@ -624,10 +588,8 @@ class MT5ConnectionComponent(MT5ClientBase):
                     fut.set_exception(TimeoutError("MT5 worker reset after consecutive timeouts"))
         try:
             self._executor.shutdown(wait=False, cancel_futures=True)
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("MT5 thread executor recycle shutdown skipped: %s", exc)
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="MT5Worker-Healed")
         return True
 
@@ -689,8 +651,8 @@ class MT5ConnectionComponent(MT5ClientBase):
 
         try:
             queue.put_nowait(work_item)
-        except asyncio.QueueFull:
-            raise BrokerConnectionError("MT5 worker queue full (256 items) — terminal IPC may be stalled")
+        except asyncio.QueueFull as exc:
+            raise BrokerConnectionError("MT5 worker queue full (256 items) — terminal IPC may be stalled") from exc
 
         gen = self._worker_generation
         try:
@@ -700,7 +662,7 @@ class MT5ConnectionComponent(MT5ClientBase):
         except asyncio.CancelledError:
             future.cancel()
             raise
-        except asyncio.TimeoutError:
+        except asyncio.TimeoutError as exc:
             future.cancel()
             self._last_connected_ok_mono = 0.0
             fn_name = getattr(op_fn, "__name__", str(op_fn))
@@ -716,7 +678,7 @@ class MT5ConnectionComponent(MT5ClientBase):
                 logger.warning(
                     f"[MT5Client] Operation {fn_name} timed out on superseded worker generation {gen}; future cancelled."
                 )
-            raise TimeoutError(f"MT5 operation {fn_name} timed out")
+            raise TimeoutError(f"MT5 operation {fn_name} timed out") from exc
 
     async def _run_in_executor(
         self,

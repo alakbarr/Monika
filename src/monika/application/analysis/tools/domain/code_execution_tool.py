@@ -36,15 +36,15 @@ def shutdown_all_kernels() -> None:
     for kernel in list(_ACTIVE_KERNELS.values()):
         try:
             kernel.terminate()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Kernel cleanup terminate skipped: %s", exc)
     _ACTIVE_KERNELS.clear()
 
     for rpc_server in list(_ACTIVE_RPC_SERVERS.values()):
         try:
             rpc_server.stop()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("RPC server cleanup stop skipped: %s", exc)
     _ACTIVE_RPC_SERVERS.clear()
 
 
@@ -245,8 +245,8 @@ async def handle_list_saved_scripts(params: Any = None, context: Optional[Any] =
                     "preview": first_line[:100],
                 }
             )
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Skipping unreadable script metadata during listing: %s", exc)
     return {"status": "success", "count": len(scripts), "scripts": scripts}
 
 

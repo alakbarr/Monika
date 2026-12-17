@@ -307,8 +307,8 @@ class ScraperRunner:
             self._active_scrapers.clear()
         try:
             self._executor.shutdown(wait=False, cancel_futures=True)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("ScraperRunner executor shutdown skipped: %s", exc)
         from concurrent.futures import ThreadPoolExecutor
 
         self._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="scraper_runner")

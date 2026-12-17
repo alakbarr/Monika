@@ -240,8 +240,8 @@ class MarketGroundingEngine:
                         pydt_val = pydt_fn()
                         if isinstance(pydt_val, datetime):
                             ref_ts = pydt_val
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("MarketGrounding to_pydatetime conversion skipped: %s", exc)
 
         if isinstance(ref_ts, datetime):
             if ref_ts.tzinfo is None:

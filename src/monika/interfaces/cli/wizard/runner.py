@@ -4,6 +4,7 @@ SetupWizard Orchestrator & Atomic Persistence Runner.
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 from typing import Any, Dict, Optional
@@ -22,6 +23,8 @@ from monika.interfaces.cli.wizard.probes import (
 from monika.interfaces.cli.wizard.steps_broker_db import step_broker, step_db
 from monika.interfaces.cli.wizard.steps_llm_risk import step_llm, step_risk
 from monika.interfaces.cli.wizard.steps_paper_telegram import step_paper, step_telegram
+
+logger = logging.getLogger("TradingAgent.CLI.SetupWizard")
 
 
 class SetupWizard:
@@ -262,10 +265,8 @@ class SetupWizard:
             tier_marker = os.path.join(str(get_repo_root()), ".monika_tier")
             with open(tier_marker, "w", encoding="utf-8") as f:
                 f.write(installed_tier.strip().lower() + "\n")
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("SetupWizard antigravity tier marker write skipped: %s", exc)
 
         console.print(f"\n[{PHOSPHOR_AMBER}]══════════════════════════════════════════════════════════════[/]")
         console.print(

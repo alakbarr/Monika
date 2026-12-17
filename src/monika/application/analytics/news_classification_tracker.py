@@ -105,14 +105,15 @@ def _resolve_candidate_symbols(currency_tags: str, active_universe: set[str]) ->
 def _parse_atr_json(atr_row: Optional[str]) -> Optional[float]:
     if not atr_row:
         return None
+    raw: Any = None
     try:
         data = json.loads(atr_row)
         raw = data.get("atr", data.get("value", 0)) if isinstance(data, dict) else float(data)
         val = float(raw) if raw is not None else None
         if val is not None and math.isfinite(val) and val > 0:
             return val
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Invalid numeric market metric %r skipped: %s", raw, exc)
     return None
 
 

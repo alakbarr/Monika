@@ -70,7 +70,7 @@ async def get_plugins(request: Request) -> Dict[str, Any]:
     except Exception as e:
         err_id = uuid.uuid4().hex[:8]
         logger.error(f"Error fetching plugins list [ErrorID: {err_id}]: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Failed to retrieve plugins (error_id={err_id})")
+        raise HTTPException(status_code=500, detail=f"Failed to retrieve plugins (error_id={err_id})") from e
 
 
 @router.get("/catalog", response_model=PluginCatalogResponse)
@@ -86,7 +86,7 @@ async def get_plugin_catalog(request: Request) -> Dict[str, Any]:
     except Exception as e:
         err_id = uuid.uuid4().hex[:8]
         logger.error(f"Error fetching plugin catalog [ErrorID: {err_id}]: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Failed to retrieve plugin catalog (error_id={err_id})")
+        raise HTTPException(status_code=500, detail=f"Failed to retrieve plugin catalog (error_id={err_id})") from e
 
 
 @router.post("/toggle", response_model=PluginToggleResponse)

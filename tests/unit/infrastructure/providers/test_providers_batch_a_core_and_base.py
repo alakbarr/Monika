@@ -702,6 +702,34 @@ async def test_token_flush_runtime_and_worker(monkeypatch: pytest.MonkeyPatch) -
     assert await TokenFlushWorkerRuntime.flush_and_stop(timeout=0.001) == 0
     TokenFlushWorkerRuntime.reset()
 
+    # Outer task cancellation must propagate out of flush_and_stop
+    entered_cancel_wait = asyncio.Event()
+
+    async def _slow_cleanup() -> None:
+        try:
+            await asyncio.sleep(5.0)
+        except asyncio.CancelledError:
+            entered_cancel_wait.set()
+            await asyncio.sleep(0.2)
+            raise
+
+    slow_worker = loop.create_task(_slow_cleanup())
+    await asyncio.sleep(0)
+    TokenFlushWorkerRuntime._flush_tasks[loop] = slow_worker
+
+    async def _caller() -> None:
+        await TokenFlushWorkerRuntime.flush_and_stop(timeout=2.0)
+
+    caller_task = loop.create_task(_caller())
+    await asyncio.wait_for(entered_cancel_wait.wait(), timeout=1.0)
+    caller_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller_task
+    if not slow_worker.done():
+        slow_worker.cancel()
+        await asyncio.gather(slow_worker, return_exceptions=True)
+    TokenFlushWorkerRuntime.reset()
+
 
 @pytest.mark.asyncio
 async def test_base_client_contract_and_telemetry(monkeypatch: pytest.MonkeyPatch) -> None:

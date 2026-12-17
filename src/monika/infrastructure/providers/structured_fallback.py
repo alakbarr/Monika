@@ -132,8 +132,8 @@ def parse_structured_output(
                     degradation_stage="native",
                     extracted_fields=list(raw_dict.keys()),
                 )
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Native structured JSON extraction skipped: %s", exc)
 
     # --- Pass 2: Repaired JSON extraction ---
     repaired_dict = extract_and_parse_json(clean_text)
@@ -149,9 +149,13 @@ def parse_structured_output(
                     extracted_fields=list(repaired_dict.keys()),
                     model_instance=instance,
                 )
-            except ValidationError:
+            except ValidationError as exc:
                 # Merge with defaults or attempt regex completion
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug(
+                    "Extracted dict failed %s validation; attempting heuristic repair: %s",
+                    pydantic_model.__name__,
+                    exc,
+                )
         else:
             return StructuredOutputResult(
                 data=repaired_dict,

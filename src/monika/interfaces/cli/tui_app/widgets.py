@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Dict, List, Optional
 
 from textual.app import ComposeResult
@@ -23,6 +24,8 @@ from monika.interfaces.cli.formatters import (
 from monika.interfaces.cli.sparklines import bar_gauge, braille_sparkline
 from monika.interfaces.cli.theme import ThemePack, get_theme
 
+logger = logging.getLogger("TradingAgent.TUI")
+
 
 def _resolve_widget_theme(widget: Static) -> ThemePack:
     """Resolve active ThemePack from parent Textual app, falling back to default theme."""
@@ -31,10 +34,8 @@ def _resolve_widget_theme(widget: Static) -> ThemePack:
         pack = getattr(app, "theme_pack", None)
         if isinstance(pack, ThemePack):
             return pack
-    except Exception:
-        import logging as _logging
-
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("TUI widget theme fallback: %s", exc)
     return get_theme()
 
 
@@ -260,10 +261,8 @@ class KillConfirmModalScreen(ModalScreen[bool]):
     def on_mount(self) -> None:
         try:
             self.query_one("#btn_confirm", Button).focus()
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("TUI modal btn_confirm focus skipped: %s", exc)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "btn_confirm":

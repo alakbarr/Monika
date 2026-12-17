@@ -210,8 +210,8 @@ class AgentLifecycleComponent:
         ):
             try:
                 reconfig(encoding="utf-8")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Orchestrator stream UTF-8 reconfigure skipped: %s", exc)
 
         logger.info("%s", BANNER)
         logger.info("=" * 62)
@@ -663,8 +663,8 @@ class AgentLifecycleComponent:
         try:
             if self.telegram_bot:
                 await self.telegram_bot.send_notification("[KRITIS] *Agent stopped.* Graceful shutdown complete.")
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Telegram graceful shutdown notification skipped: %s", exc)
 
         # Stop Telegram bot if active
         try:
@@ -694,8 +694,8 @@ class AgentLifecycleComponent:
                 "Agent stopped — graceful shutdown complete.",
                 actor="main",
             )
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Shutdown activity log persist skipped: %s", exc)
 
         # Disconnect MT5 with bounded timeout
         try:
@@ -771,8 +771,13 @@ class AgentLifecycleComponent:
             self._tg_task.cancel()
             try:
                 await asyncio.wait_for(self._tg_task, timeout=5.0)
-            except asyncio.CancelledError, asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except asyncio.CancelledError:
+                current = asyncio.current_task()
+                if current is not None and current.cancelling() > 0:
+                    raise
+                logger.debug("Telegram shutdown task cancelled cleanly.")
+            except asyncio.TimeoutError as exc:
+                logger.debug(f"Telegram shutdown wait timed out: {exc}")
 
         logger.info("Shutdown complete. Goodbye.")
         logger.info("=" * 62)

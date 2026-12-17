@@ -173,8 +173,8 @@ class RiskExecutionChecks(RiskEvaluatorBase):
                         if clock.now() >= exp_dt:
                             clear_manual_cfg = True
                             continue
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.warning("Malformed manual_trading_paused unpause_at %r: %s", val_parts[1], exc)
                 reason = val.split(":", 1)[1] if ":" in val else f"kill switch active ({key})"
                 return False, f"Trading is blocked by {key}: {reason}"
 

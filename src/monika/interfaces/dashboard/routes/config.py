@@ -74,8 +74,8 @@ def _resolve_settings_path() -> str:
     if api_mod is not None and hasattr(api_mod, "_get_settings_path"):
         try:
             return api_mod._get_settings_path()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Dashboard API settings path override lookup skipped: %s", exc)
     return default_get_settings_path()
 
 
@@ -134,8 +134,8 @@ def reload_runtime_components(
         from monika.application.analysis.strategies.registry import StrategyRegistry
 
         StrategyRegistry.invalidate_tier_cache()
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("StrategyRegistry tier cache invalidation skipped: %s", exc)
 
     return reloaded
 
@@ -148,7 +148,7 @@ async def get_config_settings(request: Request):
     settings_path = _resolve_settings_path()
     settings = await asyncio.to_thread(load_settings, settings_path)
     raw_yaml = ""
-    if os.path.exists(settings_path):
+    if await asyncio.to_thread(os.path.exists, settings_path):
         try:
             raw_yaml = await asyncio.to_thread(_read_text_sync, settings_path)
         except Exception as e:
@@ -191,8 +191,8 @@ async def get_all_plugin_config_schemas(request: Request):
                 try:
                     schemas[pid] = cfg_model.model_json_schema()
                     continue
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Plugin schema extraction skipped for %s: %s", pid, exc)
             schemas[pid] = {
                 "$schema": "http://json-schema.org/draft-07/schema#",
                 "title": f"{pid.capitalize()}Config",
@@ -214,8 +214,8 @@ async def get_plugin_config_schema(plugin_id: str, request: Request):
         if cfg_model is not None:
             try:
                 return cfg_model.model_json_schema()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Single plugin schema extraction skipped: %s", exc)
     return {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "title": f"{plugin_id.capitalize()}Config",

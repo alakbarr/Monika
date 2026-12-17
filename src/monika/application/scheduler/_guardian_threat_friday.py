@@ -8,6 +8,8 @@ import json
 import logging
 from typing import Any, Optional
 
+logger = logging.getLogger(__name__)
+
 
 async def check_friday_close_protection(guardian: Any) -> dict:
     """
@@ -63,8 +65,8 @@ async def check_friday_close_protection(guardian: Any) -> dict:
                         cutoff = ov.get("friday_close_utc")
                         if isinstance(cutoff, str) and cutoff and hhmm_now < cutoff:
                             continue
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Friday close override cutoff check skipped: %s", exc)
             at_risk.append(p)
 
         if not at_risk:

@@ -20,6 +20,7 @@ Guarantees:
 from __future__ import annotations
 
 import ast
+import logging
 import re
 import threading
 from pathlib import Path
@@ -473,6 +474,7 @@ class FactorRegistry:
                     for key in cls._alias_names(meta.name, py_path):
                         cls.register_manual(key, fn, meta)
                     loaded_count += 1
-            except Exception:
+            except Exception as exc:
+                logging.getLogger(__name__).debug("Skipping unloadable alpha factor %s: %s", py_path, exc)
                 continue
         return loaded_count

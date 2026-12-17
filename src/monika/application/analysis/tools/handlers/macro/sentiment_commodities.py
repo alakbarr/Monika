@@ -322,10 +322,8 @@ async def handle_get_funding_rate(args: dict, **ctx) -> dict:
                         if "average_funding_rate" in data and "funding_rate" not in data:
                             data["funding_rate"] = data["average_funding_rate"]
                         return data
-                except Exception:
-                    import logging as _logging
-
-                    _logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("COT cached JSON decode skipped: %s", exc)
 
     # 2. Live On-Demand Fallback via CoinglasFundingFetcher
     try:
@@ -429,10 +427,8 @@ async def handle_get_fear_greed_index(args: dict, **ctx) -> dict:
                         "snippet": snip[:120],
                         "status": "fallback_web_search",
                     }
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("FXSSI cached positioning decode skipped: %s", exc)
 
     if not session:
         return {"error": "Database session required for fear greed index"}
@@ -442,10 +438,8 @@ async def handle_get_fear_greed_index(args: dict, **ctx) -> dict:
     if cfg_val:
         try:
             return json.loads(cfg_val)
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Commodity gold sentiment cached JSON decode skipped: %s", exc)
 
     # On-demand fetch fallback
     try:

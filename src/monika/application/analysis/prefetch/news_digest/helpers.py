@@ -10,9 +10,12 @@ from __future__ import annotations
 
 from collections.abc import Set as AbstractSet
 from functools import lru_cache
+import logging
 import re as _re
 import string as _string
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+
+logger = logging.getLogger("TradingAgent.NewsDigest")
 
 from monika.core.native.rust_bridge import jaccard_matrix_u64
 from monika.domain.market.news_impact_keywords import (
@@ -199,10 +202,8 @@ def _normalize_num_variants(n_str: str) -> set[float]:
             # If value looks like percentage points (e.g. 5.0, 25.0, 50.0), also add decimal proportion
             if 1.0 < val <= 100.0:
                 variants.add(round(val / 100.0, 6))
-    except Exception:
-        import logging as _logging
-
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Failed to normalize numeric claim variant: %s", exc)
 
     return variants
 
@@ -481,13 +482,12 @@ def _is_zero_based_series(results: list, batch_len: int) -> bool:
     parsed_indices = []
     for r in results:
         if isinstance(r, dict) and "index" in r:
+            c_str = ""
             try:
                 c_str = str(r["index"]).strip().rstrip(".:)")
                 parsed_indices.append(int(c_str))
-            except ValueError, TypeError:
-                import logging as _logging
-
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+            except (ValueError, TypeError) as exc:
+                logger.debug("Ignoring non-integer digest batch index %r: %s", c_str, exc)
     return 0 in parsed_indices and batch_len not in parsed_indices
 
 
@@ -512,10 +512,8 @@ def _resolve_item_index(item_result: dict, batch: list, is_zero_based: bool = Fa
             for i, b_item in enumerate(batch):
                 if getattr(b_item, "id", None) == target_id:
                     return i
-        except ValueError, TypeError:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except (ValueError, TypeError) as exc:
+            logger.debug("Ignoring non-integer batch candidate index: %s", exc)
 
     # 2. Extract raw index
     raw_idx = item_result.get("index")

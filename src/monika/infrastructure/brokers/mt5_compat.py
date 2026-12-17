@@ -316,8 +316,8 @@ class MT5BridgeProxy:
         try:
             if ipaddress.ip_address(h).is_loopback:
                 return
-        except ValueError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except ValueError as exc:
+            logger.debug("Remote bridge host %r is not a literal IP: %s", h, exc)
         if os.getenv("MT5_RPC_ALLOW_REMOTE", "").strip().lower() in ("1", "true", "yes"):
             return
         if os.getenv("MT5_RPYC_ALLOW_REMOTE", "").strip().lower() in ("1", "true", "yes"):
@@ -404,8 +404,8 @@ class MT5BridgeProxy:
                 err = self._bridge_client.last_error()
                 if isinstance(err, (tuple, list)) and len(err) >= 2:
                     return (int(err[0]), str(err[1]))
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Remote bridge last_error lookup failed, using cached last_error: %s", exc)
         return self._last_error
 
     def account_info(self) -> Optional[Any]:
@@ -518,15 +518,15 @@ class MT5BridgeProxy:
         if self._bridge_client is not None:
             try:
                 return getattr(self._bridge_client, name)
-            except AttributeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except AttributeError as bridge_exc:
+                logger.debug("Bridge client missing attribute %r: %s", name, bridge_exc)
 
         # If client not initialized yet, try initializing and getting attribute
         try:
             client = self._ensure_client()
             return getattr(client, name)
-        except Exception:
-            raise AttributeError(f"MetaTrader5 object has no attribute '{name}'")
+        except Exception as exc:
+            raise AttributeError(f"MetaTrader5 object has no attribute '{name}'") from exc
 
 
 class MT5FallbackModule:

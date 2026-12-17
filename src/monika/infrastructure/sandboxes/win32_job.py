@@ -166,12 +166,12 @@ if _IS_WINDOWS:
         job_handle = wintypes.HANDLE(int(h_job))
         try:
             _kernel32.TerminateJobObject(job_handle, 1)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Win32 TerminateJobObject skipped: %s", exc)
         try:
             _kernel32.CloseHandle(job_handle)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Win32 CloseHandle(job) skipped: %s", exc)
 
     def assign_existing_pid_with_priority(
         pid: int,
@@ -203,8 +203,8 @@ if _IS_WINDOWS:
             if not ok:
                 try:
                     _kernel32.CloseHandle(wintypes.HANDLE(int(h_job)))
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Win32 CloseHandle(unassigned job) skipped: %s", exc)
                 return None
             return int(h_job)
         except Exception as exc:
@@ -214,8 +214,8 @@ if _IS_WINDOWS:
             if h_proc:
                 try:
                     _kernel32.CloseHandle(wintypes.HANDLE(int(h_proc)))
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Win32 CloseHandle(proc) skipped: %s", exc)
 
 else:
 
@@ -300,8 +300,8 @@ def spawn_in_confined_job(
         if not resume_process(proc):
             try:
                 proc.kill()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Win32 resume-failure process kill skipped: %s", exc)
             if h_job is not None:
                 terminate_and_close_job(h_job)
             raise RuntimeError("Failed to resume suspended confined child process.")
@@ -353,8 +353,8 @@ def kill_process_tree(pid: Optional[int]) -> bool:
     psutil_mod: Any = None
     try:
         import psutil as psutil_mod
-    except ImportError:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except ImportError as exc:
+        logger.debug("psutil unavailable for Win32 process-tree kill: %s", exc)
 
     if psutil_mod is not None:
         try:
@@ -363,8 +363,8 @@ def kill_process_tree(pid: Optional[int]) -> bool:
             for child in children:
                 try:
                     child.kill()
-                except psutil_mod.NoSuchProcess, psutil_mod.AccessDenied:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except (psutil_mod.NoSuchProcess, psutil_mod.AccessDenied) as exc:
+                    logger.debug("Child process kill skipped: %s", exc)
             parent.kill()
             psutil_mod.wait_procs(children + [parent], timeout=2)
             killed = True
@@ -417,8 +417,8 @@ def track_and_confine_new_children(before_pids: set[int]) -> tuple[Optional[int]
         for cpid in new_pids:
             try:
                 setprio(prio_proc, cpid, 10)
-            except OSError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except OSError as exc:
+                logger.debug("SetProcessAffinity/Priority skipped for pid %s: %s", cpid, exc)
     return None, new_pids
 
 

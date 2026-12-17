@@ -229,8 +229,8 @@ class SpillStore(metaclass=ContainerSingletonMeta):
                         if now - p.stat().st_mtime > max_age_seconds:
                             p.unlink()
                             deleted += 1
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("SpillStore prune skipped %s: %s", p, exc)
         except Exception as e:
             logger.warning("[SpillStore] Cleanup error: %s", e)
         return deleted
@@ -263,7 +263,8 @@ class SpillStore(metaclass=ContainerSingletonMeta):
                         continue
                     files_info.append((p, stat.st_mtime, stat.st_size))
                     total_size += stat.st_size
-                except Exception:
+                except Exception as exc:
+                    logger.debug("Skipping spill TTL eviction for %s: %s", p, exc)
                     continue
 
         if total_size > max_bytes:
@@ -275,7 +276,8 @@ class SpillStore(metaclass=ContainerSingletonMeta):
                     total_size -= sz
                     if total_size <= max_bytes:
                         break
-                except Exception:
+                except Exception as exc:
+                    logger.debug("Skipping spill LRU eviction for %s: %s", p, exc)
                     continue
 
         return evicted_count

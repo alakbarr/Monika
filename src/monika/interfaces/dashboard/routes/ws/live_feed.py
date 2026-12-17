@@ -11,6 +11,7 @@ from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
 
+from monika.core.primitives.async_tasks import cancel_and_await_task
 from monika.core.security.http_auth import (
     get_ws_ticket_manager,
     resolve_client_locality,
@@ -108,8 +109,8 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
             logger.warning(f"[Dashboard WS] Handshake auth failed from {client_host}: {err_detail}")
             try:
                 await websocket.close(code=1008, reason="Unauthorized: Authentication handshake failed")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("[Dashboard WS] Failed closing unauthenticated live_feed socket: %s", exc)
             return
 
     queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=1000)
@@ -132,8 +133,8 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
                 queue.task_done()
         except asyncio.CancelledError:
             raise
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("[LiveFeed] Sender queue worker stopped: %s", exc)
 
     sender_task = asyncio.create_task(_send_worker())
 
@@ -155,8 +156,8 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
                 since_seq = int(since_raw)
                 for ev in get_buffered_events_since(since_seq):
                     await queue.put(ev)
-            except ValueError, TypeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (ValueError, TypeError) as exc:
+                logger.debug("[LiveFeed] Ignoring invalid since_seq %r: %s", since_raw, exc)
 
         try:
             from monika.domain.risk.approval_hub import ApprovalHub
@@ -171,8 +172,8 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
                         "as_of_seq": get_current_stream_seq(),
                     }
                 )
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("[LiveFeed] Skipping initial snapshot state enqueue: %s", exc)
 
         while True:
             data = await websocket.receive_text()
@@ -223,24 +224,20 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
                         await queue.put(
                             {"type": "approval_result", "request_id": req_id, "success": ok, "message": res_str}
                         )
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("[LiveFeed] Failed sending message to websocket: %s", exc)
     except WebSocketDisconnect:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+        logger.debug("[LiveFeed] Client disconnected cleanly.")
     except asyncio.CancelledError:
         raise
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("[LiveFeed] Connection loop ended: %s", exc)
     finally:
         unregister_device_ws(websocket, device_id)
         _active_websockets.discard(websocket)
         _client_queues.pop(websocket, None)
         try:
             queue.put_nowait(None)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
-        sender_task.cancel()
-        try:
-            await sender_task
-        except asyncio.CancelledError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("[LiveFeed] Failed enqueueing shutdown sentinel: %s", exc)
+        await cancel_and_await_task(sender_task, name="live_feed.sender", logger=logger)

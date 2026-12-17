@@ -97,8 +97,8 @@ def _prompt_stage2_mixin_assemble_stage2_tiers(
             from monika.domain.ports.runtime_ports import get_model_discipline
 
             discipline = get_model_discipline(model_name)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("PromptStage2Mixin discipline lookup skipped for %s: %s", model_name, exc)
     tier2_sections = [
         PromptSection(name="TOOL_STUBS", content=STAGE2_TOOL_STUBS),
     ]

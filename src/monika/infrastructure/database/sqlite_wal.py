@@ -65,8 +65,8 @@ def migrate_legacy_sqlite_file(target: Path, legacy_candidates: Sequence[Path]) 
             with closing(sqlite3.connect(str(legacy_path), timeout=15.0)) as src:
                 try:
                     src.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-                except sqlite3.OperationalError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except sqlite3.OperationalError as exc:
+                    logger.debug("[SqliteWal] Pre-migration WAL checkpoint note: %s", exc)
                 with closing(sqlite3.connect(str(tmp_path), timeout=15.0)) as dst:
                     src.backup(dst)
                     dst.commit()
@@ -78,8 +78,8 @@ def migrate_legacy_sqlite_file(target: Path, legacy_candidates: Sequence[Path]) 
             if tmp_path.exists():
                 try:
                     tmp_path.unlink()
-                except OSError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except OSError as exc:
+                    logger.debug("[SqliteWal] Temp migration file unlink failed: %s", exc)
     return target_path
 
 

@@ -586,8 +586,8 @@ class TerminalProcessEngine:
                 try:
                     self._terminate_process_tree(proc, entry, propagate_errors=True)
                     proc.wait(timeout=2)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Terminal process tree terminate wait skipped: %s", exc)
                 with self._lock:
                     entry = self._processes.get(session_id)
                     output = entry.output_buffer if entry else ""
@@ -620,8 +620,8 @@ class TerminalProcessEngine:
                     if p != r"__FINISHED__":
                         try:
                             compiled_patterns.append(re.compile(p))
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except Exception as exc:
+                            logger.debug("Ignoring invalid wait pattern %r: %s", p, exc)
 
         try:
             for line in iter(proc.stdout.readline, ""):
@@ -631,8 +631,8 @@ class TerminalProcessEngine:
                     try:
                         proc.stdin.write(reply)
                         proc.stdin.flush()
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Terminal stdin auto-reply write skipped: %s", exc)
 
                 with self._lock:
                     entry = self._processes.get(session_id)
@@ -655,8 +655,8 @@ class TerminalProcessEngine:
                 if stream and not stream.closed:
                     try:
                         stream.close()
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Terminal stream close skipped: %s", exc)
             proc.wait()
             with self._lock:
                 entry = self._processes.get(session_id)

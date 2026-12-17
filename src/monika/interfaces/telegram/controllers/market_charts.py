@@ -249,8 +249,8 @@ async def cmd_backtest(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE)
         if len(ctx.args) > 2:
             try:
                 equity = float(ctx.args[2])
-            except ValueError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except ValueError as exc:
+                logger.debug("Ignoring invalid chart equity argument %r: %s", ctx.args[2], exc)
 
     await update.message.reply_text(
         f"<b>● POINT-IN-TIME BACKTEST STARTED ({days}D)</b>\n\n"

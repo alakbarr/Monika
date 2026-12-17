@@ -47,8 +47,8 @@ class DebateBlackboard:
             for x in raw_levels:
                 try:
                     levels.append(float(x))
-                except ValueError, TypeError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except (ValueError, TypeError) as exc:
+                    logger.debug("Skipping non-numeric key_level in blackboard claim: %s", exc)
 
         # Invalidation price / level
         inv_price = claim.get("invalidation_price") or claim.get("invalidation_level")
@@ -57,8 +57,8 @@ class DebateBlackboard:
                 f_inv = float(inv_price)
                 if f_inv not in levels:
                     levels.append(f_inv)
-            except ValueError, TypeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (ValueError, TypeError) as exc:
+                logger.debug("Skipping non-numeric invalidation price in blackboard claim: %s", exc)
 
         # Regex extract numbers from catalysts / risk factors / evidence if key_levels is empty
         if not levels:
@@ -189,15 +189,15 @@ class DebateBlackboard:
         for lvl in raw_bull_lvls:
             try:
                 bull_levels.append(float(lvl))
-            except ValueError, TypeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (ValueError, TypeError) as exc:
+                logger.debug("Skipping non-numeric bull level in blackboard: %s", exc)
 
         bear_levels = []
         for lvl in raw_bear_lvls:
             try:
                 bear_levels.append(float(lvl))
-            except ValueError, TypeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (ValueError, TypeError) as exc:
+                logger.debug("Skipping non-numeric bear level in blackboard: %s", exc)
 
         pip_size = 0.0001
         sym = self.symbol.upper()

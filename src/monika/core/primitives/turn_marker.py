@@ -54,8 +54,8 @@ class TurnMarkerManager:
             if temp_file.exists():
                 try:
                     temp_file.unlink()
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("TurnMarker temp file unlink failed: %s", exc)
 
     def clear(self) -> None:
         """Clears the marker upon clean task completion."""

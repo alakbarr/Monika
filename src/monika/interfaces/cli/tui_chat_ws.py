@@ -115,7 +115,8 @@ async def run_ws_chat_turn(screen: Any, text: str, transcript: Any, StaticCls: A
 
         try:
             data = json.loads(msg.data)
-        except Exception:
+        except Exception as exc:
+            logger.debug("Ignoring invalid JSON WebSocket frame in TUI chat: %s", exc)
             continue
 
         etype = data.get("type")
@@ -127,8 +128,8 @@ async def run_ws_chat_turn(screen: Any, text: str, transcript: Any, StaticCls: A
             accum = escape("".join(response_chunks))
             try:
                 screen.query_one("#streaming_output", StaticCls).update(f"[bold cyan]Agent:[/] {accum}▌")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("TUI streaming output widget update skipped: %s", exc)
         elif etype == "tool_start":
             tool = escape(str(data.get("tool", "")))
             transcript.write(f"[dim cyan]\\[TOOL] Invoking tool:[/] [white]{tool}[/]")
@@ -161,16 +162,16 @@ async def run_ws_chat_turn(screen: Any, text: str, transcript: Any, StaticCls: A
         elif etype == "complete":
             try:
                 screen.query_one("#streaming_output", StaticCls).update("")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("TUI streaming clear skipped on complete: %s", exc)
             full_reply = escape(str(data.get("text") or "".join(response_chunks)))
             transcript.write(f"[bold cyan]Agent:[/] {full_reply}\n")
             break
         elif etype in ("error", "interrupted"):
             try:
                 screen.query_one("#streaming_output", StaticCls).update("")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("TUI streaming clear skipped on %s: %s", etype, exc)
             if etype == "error":
                 transcript.write(f"[bold red]\\[ERROR] Error:[/] {escape(str(data.get('message', 'Unknown error')))}\n")
             else:

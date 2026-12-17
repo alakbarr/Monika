@@ -257,8 +257,8 @@ class SubmissionBracketValidator:
             if raw_ep is not None:
                 try:
                     entry_price = float(raw_ep)
-                except ValueError, TypeError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except (ValueError, TypeError) as exc:
+                    logger.debug("Ignoring non-numeric bracket entry price %r: %s", raw_ep, exc)
 
         if sl_price is not None and sl_price <= 0:
             errors.append("stop_loss MUST be greater than 0.")
@@ -540,8 +540,8 @@ class SubmissionBracketValidator:
                         f"Either use market order or specify a realistic limit price. "
                         f"Note: Current D1/H4 S/R zones must have a price within 3% of current market."
                     )
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Technical zone guard precheck skipped: %s", exc)
 
     async def _check_indicator_staleness(
         self, ctx: Any, store: ToolSubmissionStorePort, symbol: str, errors: list[str]

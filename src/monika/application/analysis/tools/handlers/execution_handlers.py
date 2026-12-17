@@ -149,9 +149,14 @@ async def handle_compile_mql5_ea(
         common_raw = str(exec_cfg.get("mt5_common_dir", "") or "").strip()
         mt5_path = os.getenv("MT5_PATH") or resolve_mt5_config(settings).get("path")
         ea_port = resolve_port("broker_ea_installer_port", BrokerEaInstallerPort)
+        resolved_src = (
+            await asyncio.to_thread(lambda p=str(args["source_path"]): Path(p).resolve())
+            if args.get("source_path")
+            else None
+        )
         sync_res = await asyncio.to_thread(
             ea_port.sync_and_deploy_ea,
-            source_path=Path(str(args["source_path"])).resolve() if args.get("source_path") else None,
+            source_path=resolved_src,
             compile_if_needed=True,
             force_compile=bool(args.get("force", True)),
             auto_restart=bool(args.get("auto_restart", False)),
@@ -171,19 +176,26 @@ async def handle_compile_mql5_ea(
         }
 
     source_path_raw = args.get("source_path")
-    if not source_path_raw or not Path(source_path_raw).exists():
+
+    def _resolve_compile_source_sync(raw_src: Any) -> tuple[Optional[Path], Optional[str]]:
+        if raw_src and Path(raw_src).exists():
+            p = Path(raw_src).resolve()
+            return p, (None if p.exists() else f"Source file not found: {p}")
         from monika.core.paths import PACKAGE_ROOT, get_repo_root, is_packaged_runtime
 
         base_pkg = PACKAGE_ROOT if is_packaged_runtime() else (get_repo_root() / "src" / "monika")
         default_ea = base_pkg / "infrastructure" / "brokers" / "ea_bridge" / "AIAgent_EA.mq5"
         if default_ea.exists():
-            source_path_raw = str(default_ea)
-        elif not source_path_raw:
-            return {"status": "error", "error": "Missing required parameter 'source_path'"}
+            p = default_ea.resolve()
+            return p, None
+        if not raw_src:
+            return None, "Missing required parameter 'source_path'"
+        p = Path(raw_src).resolve()
+        return p, (None if p.exists() else f"Source file not found: {p}")
 
-    source_path = Path(source_path_raw).resolve()
-    if not source_path.exists():
-        return {"status": "error", "error": f"Source file not found: {source_path}"}
+    source_path, err_msg = await asyncio.to_thread(_resolve_compile_source_sync, source_path_raw)
+    if err_msg is not None or source_path is None:
+        return {"status": "error", "error": err_msg or "Missing required parameter 'source_path'"}
     if source_path.suffix.lower() != ".mq5":
         return {"status": "error", "error": f"File must be an MQL5 source file (.mq5): {source_path.name}"}
 

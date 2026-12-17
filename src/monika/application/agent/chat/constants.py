@@ -8,7 +8,10 @@ Constants, limits, and Markdown sanitization utilities for chat interactions.
 
 from __future__ import annotations
 
+import logging
 import re
+
+logger = logging.getLogger("TradingAgent.ChatAgent")
 
 # Telegram message character limit
 TELEGRAM_MAX_CHARS = 4096
@@ -38,10 +41,8 @@ def _sanitize_telegram_format_impl(text: str, *, interface: str = "telegram") ->
 
         scrubber = StatefulStreamScrubber()
         text = scrubber.process_delta(text) + scrubber.flush()
-    except Exception:
-        import logging as _logging
-
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Chat streaming think scrubber sanitize skipped: %s", exc)
 
     # 1. Lindungi blok kode fenced & inline backticks sebelum transformasi emoji/heading
     code_blocks: list[str] = []
@@ -65,10 +66,8 @@ def _sanitize_telegram_format_impl(text: str, *, interface: str = "telegram") ->
 
         text = strip_emojis_and_emoticons(text)
         text = AntiSlopQualityGate.sanitize_surface_slop(text)
-    except Exception:
-        import logging as _logging
-
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Chat surface anti-slop sanitize skipped: %s", exc)
 
     # 3. Konversi heading markdown (#, ##, ###) menjadi *Judul* (Bold) hanya untuk Telegram
     if interface == "telegram":

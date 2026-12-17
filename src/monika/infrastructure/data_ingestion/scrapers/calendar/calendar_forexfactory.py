@@ -67,8 +67,8 @@ def _write_cache_atomic(cache_path: Path, raw_items: List[dict]) -> None:
         if temp_name and os.path.exists(temp_name):
             try:
                 os.unlink(temp_name)
-            except OSError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except OSError as exc:
+                logger.debug("Failed deleting temporary ForexFactory cache file %s: %s", temp_name, exc)
 
 
 def _read_cache_file(cache_path: Path, max_age_seconds: int) -> Optional[List[dict]]:
@@ -424,14 +424,12 @@ def _parse_forexfactory_table_html(
 
         try:
             now_ny = datetime.now(eastern_tz)
-            default_dt = datetime(now_ny.year, 1, 1, 0, 0, 0)
+            default_dt = datetime(now_ny.year, 1, 1, 0, 0, 0, tzinfo=eastern_tz)
             parsed_dt = dateutil_parser.parse(full_time_str, default=default_dt)
             if now_ny.month == 12 and parsed_dt.month == 1:
                 parsed_dt = parsed_dt.replace(year=now_ny.year + 1)
             elif now_ny.month == 1 and parsed_dt.month == 12:
                 parsed_dt = parsed_dt.replace(year=now_ny.year - 1)
-            if parsed_dt.tzinfo is None:
-                parsed_dt = parsed_dt.replace(tzinfo=eastern_tz)
             iso_utc_time = parsed_dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         except Exception:
             if current_date_str:

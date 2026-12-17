@@ -329,8 +329,8 @@ class HookDispatcher(metaclass=ContainerSingletonMeta):
                 if entry.is_async:
                     return await entry.handler(**kwargs)
                 return entry.handler(**kwargs)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Plugin async hook handler error skipped: %s", exc)
 
         try:
             from monika.application.analysis.tools.registry import ToolRegistry
@@ -352,8 +352,8 @@ class HookDispatcher(metaclass=ContainerSingletonMeta):
                 if inspect.isawaitable(res):
                     return await res
                 return res
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Plugin sync/awaitable hook handler error skipped: %s", exc)
 
         raise KeyError(f"Tool '{tool_name}' not found in registry.")
 

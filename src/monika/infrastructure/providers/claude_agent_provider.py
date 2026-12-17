@@ -139,8 +139,8 @@ def _build_isolated_env(oauth_token: Optional[str] = None) -> dict[str, str]:
             vtok = vault.get_secret("CLAUDE_CODE_OAUTH_TOKEN")
             if isinstance(vtok, str) and vtok.strip():
                 token = vtok.strip()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Vault CLAUDE_CODE_OAUTH_TOKEN lookup skipped: %s", exc)
     if token:
         env["CLAUDE_CODE_OAUTH_TOKEN"] = token
     return env
@@ -177,8 +177,8 @@ async def _kill_process_tree(pid: int) -> None:
                     os.kill(pid, sig)
                 except ProcessLookupError:
                     return
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Signal %s delivery to Claude subprocess pid=%s skipped: %s", sig, pid, exc)
             await asyncio.sleep(0.1)
 
 
@@ -191,8 +191,8 @@ def _extract_transport_pid(client: Any, transport: Any) -> Optional[int]:
             if proc is not None and getattr(proc, "pid", None):
                 try:
                     return int(proc.pid)
-                except TypeError, ValueError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except (TypeError, ValueError) as exc:
+                    logger.debug("Invalid subprocess pid %r: %s", proc.pid, exc)
     return None
 
 

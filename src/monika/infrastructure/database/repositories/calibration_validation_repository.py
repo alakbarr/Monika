@@ -284,8 +284,8 @@ class SqlAlchemyCalibrationValidationRepository(CalibrationValidationStorePort):
                     ).scalar_one_or_none()
                     if price_row and float(price_row) > 0:
                         return (atr_val / float(price_row)) * 100.0
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("ATR calibration baseline query fallback: %s", exc)
 
         try:
             async with _savepoint(session):
@@ -307,8 +307,8 @@ class SqlAlchemyCalibrationValidationRepository(CalibrationValidationStorePort):
                 ref_close = float(recent_bars[0].close)
                 if ref_close > 0:
                     return (avg_range / ref_close) * 100.0
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("OHLCV range calibration fallback query skipped: %s", exc)
 
         return 0.5
 

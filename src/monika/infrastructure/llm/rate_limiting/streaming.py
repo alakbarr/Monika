@@ -27,6 +27,7 @@ from typing import Any, Callable, Optional
 
 import aiohttp
 
+from monika.core.primitives.async_tasks import cancel_and_await_task
 from monika.infrastructure.network.http_client_factory import HttpClientFactory
 
 logger = logging.getLogger("TradingAgent.Streaming")
@@ -154,16 +155,8 @@ class StreamingHeartbeatMonitor:
         """Stop heartbeat task and cleanly await cancellation."""
         task = self._task
         self._stopped = True
-        if task is not None:
-            if not task.done():
-                task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
-            self._task = None
+        await cancel_and_await_task(task, name="streaming.heartbeat", logger=logger)
+        self._task = None
 
 
 async def consume_sse_stream(
@@ -209,7 +202,7 @@ async def consume_sse_stream(
             # Read chunk with per-chunk timeout
             try:
                 raw_bytes = await asyncio.wait_for(response.content.read(4096), timeout=effective_timeout)
-            except asyncio.TimeoutError:
+            except asyncio.TimeoutError as exc:
                 now = time.monotonic()
                 timeout_type = "first chunk" if is_first_chunk else "idle"
                 raise StreamTimeoutError(
@@ -218,7 +211,7 @@ async def consume_sse_stream(
                     idle_seconds=now - last_chunk_time,
                     chunks_received=result.chunks_received,
                     partial_text=result.text[:500],
-                )
+                ) from exc
 
             if not raw_bytes:
                 # EOF reached: flush remaining bytes from decoder
@@ -302,8 +295,8 @@ async def consume_sse_stream(
                         if touch_callback:
                             try:
                                 touch_callback()
-                            except Exception:
-                                logging.getLogger("monika.suppressed").debug("suppressed")
+                            except Exception as exc:
+                                logger.debug("Stream heartbeat touch callback skipped: %s", exc)
 
                         # Let provider-specific parser process chunk
                         is_done = parser(chunk_json, result)
@@ -404,8 +397,8 @@ async def streaming_request(
                 if raw_ra:
                     try:
                         retry_after = float(raw_ra)
-                    except ValueError, TypeError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except (ValueError, TypeError) as exc:
+                        logger.debug("Invalid Retry-After header %r on 429 response: %s", raw_ra, exc)
                 clean_msg = format_api_error_summary(429, body, clean_url)
                 raise RateLimitError(clean_msg, body=body, retry_after=retry_after, status=429)
 
@@ -418,8 +411,10 @@ async def streaming_request(
                 if raw_ra:
                     try:
                         retry_after = float(raw_ra)
-                    except ValueError, TypeError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except (ValueError, TypeError) as exc:
+                        logger.debug(
+                            "Invalid Retry-After header %r on HTTP %s response: %s", raw_ra, response.status, exc
+                        )
                 clean_msg = format_api_error_summary(response.status, body, clean_url)
                 raise APIStatusError(
                     status=response.status, message=clean_msg, body=body, retry_after=retry_after, url=clean_url

@@ -94,8 +94,8 @@ async def run_macro_judge(
         )
         if adj_skill:
             adj_skill_text = f"\n\n[AUTHORITATIVE ADJUDICATION SKILL]\n{adj_skill[:6500]}\n"
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("MacroJudge skill preload skipped: %s", exc)
 
     judge_directive = (
         f"{adj_skill_text}\n"

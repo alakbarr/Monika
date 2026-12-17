@@ -158,8 +158,8 @@ class CostTracker:
         if cfg and cfg.value:
             try:
                 history = json.loads(cfg.value)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Ignoring malformed api_cost_tracking history JSON: %s", exc)
 
         history.append(entry)
         history = history[-100:]  # Keep last 100 cycles
@@ -272,15 +272,15 @@ class CostTracker:
                         v: Any = res.scalar_one()
                         if isinstance(v, (int, float, Decimal)) and not isinstance(v, bool):
                             return float(v)
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Skipping scalar_one conversion on cost metric: %s", exc)
                 if hasattr(res, "scalar") and callable(res.scalar):
                     try:
                         v: Any = res.scalar()
                         if isinstance(v, (int, float, Decimal)) and not isinstance(v, bool):
                             return float(v)
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Skipping scalar conversion on cost metric: %s", exc)
                 return default
 
             general_roles = get_general_budget_roles()
@@ -349,8 +349,8 @@ class CostTracker:
                             if isinstance(row, (list, tuple, Row)) and len(row) >= 2 and isinstance(row[0], str):
                                 try:
                                     token_map[str(row[0])] = int(row[1])
-                                except ValueError, TypeError:
-                                    logging.getLogger("monika.suppressed").debug("suppressed")
+                                except (ValueError, TypeError) as exc:
+                                    logger.debug("Skipping non-integer token count in provider usage: %s", exc)
                     daily_anthropic = token_map.get("anthropic", 0)
                     daily_gemini = token_map.get("gemini", 0)
 
@@ -777,8 +777,8 @@ class CostTracker:
             if cfg and cfg.value:
                 try:
                     history = json.loads(cfg.value)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Ignoring malformed api_cost_tracking JSON history: %s", exc)
 
             recent = []
             for entry in history:
@@ -786,7 +786,8 @@ class CostTracker:
                     dt = datetime.fromisoformat(entry["cycle_date"])
                     if dt >= seven_days_ago:
                         recent.append(entry)
-                except Exception:
+                except Exception as exc:
+                    logger.debug("Skipping malformed 7d cost history entry: %s", exc)
                     continue
 
             total_7d = sum(float(e.get("total_cost_usd", 0.0) or 0.0) for e in recent)

@@ -241,8 +241,8 @@ class ToolOutcomeProcessor:
                     surface_op="append",
                 )
             return json.dumps(loaded_payload)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("ToolOutcomeProcessor JSON payload condensation skipped: %s", exc)
             return None
 
     @staticmethod

@@ -17,6 +17,7 @@ strategies, indicators, and risk guards:
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import logging
 import math
 import threading
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple, Union
@@ -162,7 +163,8 @@ class CandleRingBuffer:
 
             try:
                 ts_sec = self._normalize_timestamp(ts)
-            except Exception:
+            except Exception as exc:
+                logging.getLogger(__name__).debug("Skipping candle with invalid timestamp: %s", exc)
                 continue
 
             o = float(getattr(r, "open", 0.0) if hasattr(r, "open") else r.get("open", 0.0))

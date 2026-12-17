@@ -76,10 +76,10 @@ def patch_proactor_connection_lost() -> bool:
             if hasattr(self._sock, "shutdown") and self._sock.fileno() != -1:
                 try:
                     self._sock.shutdown(socket.SHUT_RDWR)
-                except OSError:
+                except OSError as exc:
                     import logging as _logging
 
-                    _logging.getLogger("monika.suppressed").debug("suppressed")
+                    _logging.getLogger(__name__).debug("Single-instance socket shutdown skipped: %s", exc)
             if self._sock is not None:
                 self._sock.close()
                 self._sock = None
@@ -113,10 +113,10 @@ def configure_event_loop() -> Dict[str, Any]:
         if IS_WINDOWS:
             try:
                 asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
-            except Exception:
+            except Exception as exc:
                 import logging as _logging
 
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+                _logging.getLogger(__name__).debug("WindowsProactorEventLoopPolicy setup skipped: %s", exc)
         return {}
 
     if IS_WINDOWS:
@@ -150,10 +150,10 @@ def run_async(coroutine: Any, **kwargs: Any) -> Any:
         if IS_WINDOWS:
             try:
                 asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
-            except Exception:
+            except Exception as exc:
                 import logging as _logging
 
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+                _logging.getLogger(__name__).debug("WindowsProactorEventLoopPolicy runner setup skipped: %s", exc)
     return asyncio.run(coroutine, **merged_kwargs)
 
 

@@ -13,6 +13,7 @@ import uuid
 
 from fastapi import WebSocket, WebSocketDisconnect
 
+from monika.core.primitives.async_tasks import cancel_and_await_task
 from monika.core.security.http_auth import (
     LOCAL_SESSION_COOKIE_NAME,
     get_ws_ticket_manager,
@@ -47,8 +48,8 @@ async def websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str]
                 code=1008,
                 reason="Forbidden: Web PTY terminal is disabled by default (set MONIKA_ENABLE_WEB_PTY=true to enable)",
             )
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Failed closing disabled PTY websocket: %s", exc)
         return
 
     if not is_origin_allowed(websocket, is_localhost):
@@ -128,8 +129,8 @@ async def websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str]
                                 continue
                             elif msg.get("type") == "input":
                                 data = str(msg.get("data", ""))
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except Exception as exc:
+                            logger.debug("Non-JSON PTY frame forwarded as raw input: %s", exc)
                     await pty_session.write_input(data)
                     if not pty_session.process:
                         for resp in pty_session.append_output(data):
@@ -181,14 +182,9 @@ async def websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str]
         unregister_device_ws(websocket, device_id)
         _active_pty_sockets.pop(websocket, None)
         for task in (recv_task, flush_task):
-            if task is not None and not task.done():
-                task.cancel()
-                try:
-                    await task
-                except asyncio.CancelledError, Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+            await cancel_and_await_task(task, name="terminal_pty.ws_task", logger=logger)
         await manager.close_session(sid)
         try:
             await websocket.close()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("PTY websocket close skipped: %s", exc)

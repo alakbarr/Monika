@@ -95,8 +95,8 @@ def race_dual_stack_socket(
                         for pending in in_flight_socks:
                             try:
                                 pending.close()
-                            except Exception:
-                                logging.getLogger("monika.suppressed").debug("suppressed")
+                            except Exception as exc:
+                                logger.debug("Pending dual-stack probe socket close skipped: %s", exc)
                         return s
                     if err in (errno.EINPROGRESS, errno.EWOULDBLOCK, 10035):
                         selector.register(s, selectors.EVENT_WRITE, data=sa)
@@ -134,18 +134,18 @@ def race_dual_stack_socket(
                     for loser in in_flight_socks:
                         try:
                             selector.unregister(loser)
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except Exception as exc:
+                            logger.debug("Dual-stack selector unregister skipped: %s", exc)
                         try:
                             loser.close()
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except Exception as exc:
+                            logger.debug("Dual-stack loser socket close skipped: %s", exc)
                     return sock
                 last_err = OSError(err, os.strerror(err) if hasattr(os, "strerror") else f"Socket error {err}")
                 try:
                     sock.close()
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Dual-stack errored socket close skipped: %s", exc)
 
         if last_err:
             raise last_err
@@ -155,8 +155,8 @@ def race_dual_stack_socket(
         for remaining in in_flight_socks:
             try:
                 remaining.close()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Remaining dual-stack socket close skipped: %s", exc)
 
 
 def _install_happy_eyeballs() -> None:
@@ -208,14 +208,14 @@ def _install_console_guards() -> None:
         if stream and hasattr(stream, "reconfigure"):
             try:
                 stream.reconfigure(encoding="utf-8", errors="replace")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Runtime stream UTF-8 reconfigure skipped: %s", exc)
 
     if hasattr(platform, "_syscmd_ver"):
         try:
             setattr(platform, "_syscmd_ver", lambda *a, **k: ("Windows", "10.0.0", "", ""))
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Platform _syscmd_ver WMI hang workaround skipped: %s", exc)
 
 
 def default_is_kill_switch_active() -> bool:

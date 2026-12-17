@@ -24,6 +24,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 import uvicorn
 
 from monika.core.container import get_container as get_global_container
+from monika.core.primitives.async_tasks import cancel_and_await_task
 from monika.core.security.http_auth import NATIVE_TRUSTED_ORIGINS
 from monika.core.serialization import fast_json
 from monika.interfaces.dashboard.middleware import (
@@ -320,8 +321,8 @@ def _close_sockets_quietly(sockets: list[socket.socket]) -> None:
     for s in sockets:
         try:
             s.close()
-        except OSError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except OSError as exc:
+            logger.debug("Socket close failed during dashboard port cleanup: %s", exc)
 
 
 def _build_dual_bind_sockets(primary_host: str, port: int) -> list[socket.socket]:
@@ -394,12 +395,7 @@ async def run_dashboard_async(
             try:
                 await _serve_target()
             finally:
-                if not exit_task.done():
-                    exit_task.cancel()
-                    try:
-                        await exit_task
-                    except asyncio.CancelledError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                await cancel_and_await_task(exit_task, name="dashboard.uvicorn_exit_sync", logger=logger)
         else:
             await _serve_target()
     except (SystemExit, OSError, Exception) as e:

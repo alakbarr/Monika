@@ -418,10 +418,12 @@ async def test_engine_async_discovery_and_lifecycle_full_coverage(
 
             return _run().__await__()
 
-    FunctionalPluginAdapter(register_fn=_async_ctx, plugin_id="loop_fa1").on_context_ready(SimpleNamespace())
+    fa1 = FunctionalPluginAdapter(register_fn=_async_ctx, plugin_id="loop_fa1")
+    fa1.on_context_ready(SimpleNamespace())
     FunctionalPluginAdapter(register_fn=lambda _c: _AwaitableObj(), plugin_id="loop_fa2").on_context_ready(
         SimpleNamespace()
     )
+    await fa1.on_stop()
     await asyncio.sleep(0.02)
     await FunctionalPluginAdapter(register_fn=_async_ctx, plugin_id="loop_reg").on_register(
         SimpleNamespace(), SimpleNamespace()
@@ -1670,4 +1672,25 @@ def test_discovery_builtin_trust_boundary_quarantine_days_and_missing_symbol(
         settings={"security": {"quarantine_days": 30}},
     )
     assert ok_q30 is False and "30-day quarantine" in err_q30
+    PluginEngine.reset()
+
+
+@pytest.mark.asyncio
+async def test_initialize_handles_invalid_project_hooks(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    PluginEngine.reset()
+    eng = PluginEngine(container=ServiceContainer())
+    monkeypatch.setattr(eng, "discover_entrypoints", lambda: [])
+    monkeypatch.setattr(
+        engine_lifecycle,
+        "load_project_hooks",
+        lambda *_a, **_kw: (_ for _ in ()).throw(ValueError("malformed hooks.yaml")),
+    )
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="TradingAgent.Harness.Engine"):
+        ok = await eng.initialize({"plugins": {"directories": []}})
+    assert ok is True
+    assert any("Skipping invalid .monika/hooks.yaml" in r.message for r in caplog.records)
+    await eng.stop()
     PluginEngine.reset()

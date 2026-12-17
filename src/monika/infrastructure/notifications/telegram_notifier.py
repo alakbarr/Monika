@@ -407,8 +407,8 @@ class AgentNotifier(NotifierPort):
             if ledger_registered and ledger is not None:
                 try:
                     await ledger.mark_delivered(idem_key)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Delivery ledger mark_delivered failed for %s: %s", idem_key, exc)
 
             try:
                 clean_msg = redact_sensitive_text(re.sub(r"<[^>]+>", "", clamped_raw))
@@ -424,8 +424,8 @@ class AgentNotifier(NotifierPort):
             if ledger_registered and ledger is not None:
                 try:
                     await ledger.mark_flood_delayed(idem_key, wait_s)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Delivery ledger mark_flood_delayed failed for %s: %s", idem_key, exc)
             logger.warning(f"Telegram flood control RetryAfter({wait_s}s); enqueuing to outbox.")
             self._enqueue_outbox_item(clamped_raw, prefix=prefix, critical=critical)
             await asyncio.to_thread(self._save_outbox_to_disk)
@@ -433,16 +433,16 @@ class AgentNotifier(NotifierPort):
             if ledger_registered and ledger is not None:
                 try:
                     await ledger.mark_failed(idem_key, str(client_err))
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Delivery ledger mark_failed(client_err) failed for %s: %s", idem_key, exc)
             logger.error(f"Dropping rejected Telegram notification (non-retryable {client_err})")
         except Exception as e:
             err_desc = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
             if ledger_registered and ledger is not None:
                 try:
                     await ledger.mark_failed(idem_key, err_desc)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Delivery ledger mark_failed failed for %s: %s", idem_key, exc)
             logger.error(f"Failed to send Telegram notification: {err_desc}. Enqueuing to outbox.")
             self._enqueue_outbox_item(clamped_raw, prefix=prefix, critical=critical)
             await asyncio.to_thread(self._save_outbox_to_disk)

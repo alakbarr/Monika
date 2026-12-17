@@ -65,8 +65,8 @@ class TelegramQueryService:
                         equity_str = f"${acc.get('equity', 0.0):,.2f}"
                         ml = acc.get("margin_level", 0.0)
                         margin_level_str = f"{ml:.1f}%" if ml else "N/A"
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Telegram status MT5 account probe skipped: %s", exc)
 
             return {
                 "status_text": "DIJEDA" if (risk and risk.trading_paused) else "AKTIF",
@@ -151,8 +151,8 @@ class TelegramQueryService:
                     "expectancy": f"{stats.get('expectancy_per_trade_R', 0):+.2f}R",
                     "win_rate": f"{stats.get('win_rate_pct', 0):.1f}%",
                 }
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Telegram edge stats summary lookup skipped: %s", exc)
 
         token_budget = None
         try:
@@ -162,8 +162,8 @@ class TelegramQueryService:
                 "tier": "NORMAL" if used_pct < 70 else ("COMPRESSED" if used_pct < 90 else "DEGRADED"),
                 "capacity_pct": max(0, 100 - used_pct),
             }
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Telegram context status summary lookup skipped: %s", exc)
 
         return {"scorecard": scorecard, "edge_summary": edge_summary, "token_budget": token_budget}
 

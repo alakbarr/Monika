@@ -5,6 +5,8 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Callable, Dict, Optional
 
+logger = logging.getLogger("TradingAgent.FundamentalStage")
+
 if TYPE_CHECKING:
     from monika.application.analysis.stages.fundamental_stage import FundamentalStage
 
@@ -115,8 +117,8 @@ async def _fundamental_stage_setup__assemble_stage1_prompt_and_prefetch(
             soul_identity = LayeredMemoryManager(self.settings).get_identity()
             if soul_identity:
                 system_prompt = f"{soul_identity}\n\n---\n\n{system_prompt}"
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Failed to load LayeredMemoryManager identity: %s", exc)
 
         try:
             cbm_cls = get_cache_breakpoint_manager_cls()
@@ -125,8 +127,8 @@ async def _fundamental_stage_setup__assemble_stage1_prompt_and_prefetch(
                 min_cache_chars = cbm_cls.get_min_cacheable_chars(model_name)
                 if len(system_prompt) < min_cache_chars:
                     system_prompt = f"{system_prompt}\n\n{cbm_cls.CANONICAL_INVARIANT_RULES.strip()}"
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Failed to append cache breakpoint invariant rules: %s", exc)
 
         effective_system_prompt = (system_prompt, dynamic_system_notes) if dynamic_system_notes else system_prompt
 

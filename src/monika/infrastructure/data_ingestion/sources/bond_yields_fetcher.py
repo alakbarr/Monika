@@ -284,7 +284,8 @@ class BondYieldFetcher:
                     existing_pairs.add((tenor, date_str))
                     saved += 1
                     counts[tenor] = counts.get(tenor, 0) + 1
-                except Exception:
+                except Exception as exc:
+                    logger.debug("Skipping malformed ECB yield row for %s: %s", label, exc)
                     continue
 
             self._last_ecb_counts = counts

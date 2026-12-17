@@ -130,8 +130,8 @@ def _parse_fedwatch_meeting_html(
             if "-" in raw_target:
                 try:
                     current_rate = _normalize_rate_pct(float(raw_target.split("-")[1]))
-                except ValueError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except ValueError as exc:
+                    logger.debug("Unable to parse Fed target rate upper bound %r: %s", raw_target, exc)
             break
 
     if current_rate is None and fallback_policy_rate is not None:
@@ -269,16 +269,16 @@ class FedWatchScraper:
                 if isinstance(cfg_rate, (int, float)):
                     rate = float(cfg_rate)
                     return rate / 100.0 if rate > 1.0 else rate
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Config target rate lookup skipped: %s", exc)
 
         env_rate = os.getenv("DEFAULT_FED_FUNDS_RATE") or os.getenv("FED_FUNDS_RATE") or os.getenv("POLICY_RATE_FED")
         if env_rate:
             try:
                 rate = float(env_rate)
                 return rate / 100.0 if rate > 1.0 else rate
-            except ValueError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except ValueError as exc:
+                logger.debug("Invalid FED_TARGET_RATE env override %r: %s", env_rate, exc)
         return None
 
     async def _ensure_quikstrike_iframe(self, page: Any) -> None:
@@ -287,8 +287,8 @@ class FedWatchScraper:
             first_btn = getattr(consent, "first", consent)
             if await first_btn.count() > 0:
                 await first_btn.click(timeout=1500)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("CME cookie consent click skipped: %s", exc)
         try:
             await page.evaluate(_ENSURE_QUIKSTRIKE_JS)
         except Exception as e:
@@ -308,8 +308,8 @@ class FedWatchScraper:
                     first_tab = getattr(tab0, "first", tab0)
                     if await first_tab.count() > 0:
                         return frame
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("CME FedWatch frame tab inspection failed: %s", exc)
             else:
                 await self._ensure_quikstrike_iframe(page)
             await asyncio.sleep(0.5)

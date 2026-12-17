@@ -199,8 +199,8 @@ class MediaController:
                 res = update.message.chat.send_action(ChatAction.TYPING)
                 if asyncio.iscoroutine(res):
                     await res
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Typing chat action skipped during media handling: %s", exc)
 
         agent = MediaController.get_isolated_chat_agent(
             bot, user_id=user_id, session_scope=session_id, is_admin_user=is_admin_user
@@ -275,8 +275,8 @@ class MediaController:
             if status_msg:
                 try:
                     await status_msg.delete()
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Failed deleting temporary media status message: %s", exc)
 
         was_streamed = getattr(agent, "was_last_turn_streamed", False) is True
         await MediaController.send_agent_outputs(bot, update, agent, "" if was_streamed else reply, pending, user_id)

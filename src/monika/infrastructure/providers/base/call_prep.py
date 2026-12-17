@@ -1,6 +1,7 @@
 """Provider call preparation, Retry-After extraction, and budget configuration."""
 
 from dataclasses import dataclass
+import logging
 import math
 import re
 import sys
@@ -19,6 +20,7 @@ from monika.infrastructure.providers.capabilities import (
 )
 
 _FACADE_MODULE = "monika.infrastructure.providers.base_provider"
+logger = logging.getLogger("TradingAgent.LLMClient")
 
 
 def _facade_attr(name: str, default: Any) -> Any:
@@ -158,19 +160,15 @@ def extract_retry_after(error_or_headers: Any) -> Optional[float]:
             if val is not None:
                 try:
                     return float(val)
-                except ValueError, TypeError:
-                    import logging as _logging
-
-                    _logging.getLogger("monika.suppressed").debug("suppressed")
+                except (ValueError, TypeError) as exc:
+                    logger.debug("Ignoring invalid Retry-After header %r: %s", val, exc)
         for key in ("retry-after-ms", "Retry-After-Ms", "x-retry-after-ms"):
             val = headers.get(key)
             if val is not None:
                 try:
                     return float(val) / 1000.0
-                except ValueError, TypeError:
-                    import logging as _logging
-
-                    _logging.getLogger("monika.suppressed").debug("suppressed")
+                except (ValueError, TypeError) as exc:
+                    logger.debug("Ignoring invalid %s header %r: %s", key, val, exc)
 
     if isinstance(error_or_headers, dict):
         resets_in = error_or_headers.get("resets_in_seconds")

@@ -4,6 +4,7 @@ Dashboard API Authentication Middleware & Static Frontend Mount Helpers.
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import logging
 import os
@@ -116,7 +117,8 @@ async def verify_api_key_request(request: Request, call_next: Callable[[Request]
                     elif client_host == allowed:
                         ip_matched = True
                         break
-                except Exception:
+                except ValueError as exc:
+                    logger.debug("Skipping malformed allowed IP entry %r: %s", allowed, exc)
                     continue
         except Exception:
             ip_matched = client_host in allowed_ips
@@ -241,6 +243,7 @@ def mount_frontend_spa(app: FastAPI, frontend_dist: Path) -> None:
         return
 
     app.mount("/assets", StaticFiles(directory=str(frontend_dist / "assets")), name="assets")
+    dist_resolved = frontend_dist.resolve()
 
     @app.get("/", include_in_schema=False)
     async def serve_index():
@@ -250,10 +253,14 @@ def mount_frontend_spa(app: FastAPI, frontend_dist: Path) -> None:
     async def serve_spa(full_path: str):
         if full_path.startswith("api/"):
             raise HTTPException(status_code=404)
-        file_path = (frontend_dist / full_path).resolve()
-        dist_resolved = frontend_dist.resolve()
-        if file_path.is_file() and file_path.is_relative_to(dist_resolved):
-            return FileResponse(str(file_path))
-        return FileResponse(str(frontend_dist / "index.html"))
+
+        def _resolve_spa_file() -> tuple[str, bool]:
+            candidate = (frontend_dist / full_path).resolve()
+            if candidate.is_file() and candidate.is_relative_to(dist_resolved):
+                return str(candidate), True
+            return str(frontend_dist / "index.html"), False
+
+        target_file, _ = await asyncio.to_thread(_resolve_spa_file)
+        return FileResponse(target_file)
 
     logger.info(f"React frontend served from {frontend_dist}")

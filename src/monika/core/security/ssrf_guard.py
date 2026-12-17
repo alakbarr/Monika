@@ -171,8 +171,8 @@ def resolve_and_validate_ips(hostname: str, port: int = 0, family: int = socket.
                 flags=socket.AI_NUMERICHOST,
             )
         ]
-    except ValueError:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except ValueError as exc:
+        logger.debug("Host %r is not a literal IP address; using DNS validation: %s", clean, exc)
 
     try:
         resolved_addrs = socket.getaddrinfo(clean, port, family=family, proto=socket.IPPROTO_TCP)

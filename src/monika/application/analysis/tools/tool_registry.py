@@ -240,6 +240,7 @@ class ProgressiveToolRegistry:
         direct = self._tool_by_name.get(name)
         if direct is not None:
             return direct
+        resolved = name
         try:
             from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
@@ -249,8 +250,8 @@ class ProgressiveToolRegistry:
             entry = unified_tool_registry.get_tool(resolved)
             if entry is not None:
                 return entry.get_anthropic_schema()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Unified registry schema lookup skipped for %s: %s", resolved, exc)
         return None
 
     def search_tools(self, query: str, limit: int = 5) -> List[Dict[str, Any]]:
@@ -288,8 +289,8 @@ class ProgressiveToolRegistry:
                         entry.name,
                         normalize_tool_category(entry.category or "GENERAL", tool_name=entry.name),
                     )
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Unified registry lazy category sync skipped: %s", exc)
 
         for name, tool in candidates.items():
             score = 0
@@ -454,8 +455,8 @@ class ProgressiveToolRegistry:
                 ) and entry.name not in seen:
                     schemas.append(entry.get_anthropic_schema())
                     seen.add(entry.name)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Unified registry schema collection skipped: %s", exc)
         return schemas
 
     get_tools_for_category = load_category

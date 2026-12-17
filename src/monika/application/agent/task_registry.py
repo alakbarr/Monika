@@ -100,8 +100,8 @@ class EmergencyExitCoordinator:
             if main_mod is not None:
                 try:
                     setattr(main_mod, "_EMERGENCY_EXIT_CODE", code)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Failed syncing _EMERGENCY_EXIT_CODE to main module: %s", exc)
 
     @classmethod
     def reset(cls) -> None:
@@ -217,7 +217,8 @@ def _extract_task_owner(func: Any) -> Optional[Any]:
                 val = cell.cell_contents
                 if hasattr(val, "_running") or hasattr(val, "is_running") or hasattr(val, "status"):
                     return val
-            except Exception:
+            except Exception as exc:
+                logger.debug("Skipping unreadable closure cell in %s: %s", func, exc)
                 continue
     return None
 
@@ -297,7 +298,7 @@ async def _run_with_restart(
                     try:
                         await asyncio.wait_for(shutdown_event.wait(), timeout=auxiliary_cooldown)
                     except asyncio.TimeoutError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                        logger.debug("%s clean-exit cooldown %ss elapsed; restarting.", name, auxiliary_cooldown)
                     continue
 
             delay = min(base_delay * (2 ** (restarts - 1)), max_delay)
@@ -305,7 +306,7 @@ async def _run_with_restart(
             try:
                 await asyncio.wait_for(shutdown_event.wait(), timeout=delay)
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("%s clean-exit restart delay %ss elapsed.", name, delay)
         except asyncio.CancelledError:
             logger.info(f"{name} task cancelled.")
             break
@@ -340,7 +341,7 @@ async def _run_with_restart(
                     try:
                         await asyncio.wait_for(shutdown_event.wait(), timeout=auxiliary_cooldown)
                     except asyncio.TimeoutError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                        logger.debug("%s permanent-error cooldown %ss elapsed; restarting.", name, auxiliary_cooldown)
                     continue
 
             now_mono = _time.monotonic()
@@ -371,7 +372,7 @@ async def _run_with_restart(
                     try:
                         await asyncio.wait_for(shutdown_event.wait(), timeout=auxiliary_cooldown)
                     except asyncio.TimeoutError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                        logger.debug("%s max-restarts cooldown %ss elapsed; restarting.", name, auxiliary_cooldown)
                     continue
 
             is_long_retry = any(lre in error_str for lre in LONG_RETRY_ERRORS)
@@ -384,7 +385,7 @@ async def _run_with_restart(
             try:
                 await asyncio.wait_for(shutdown_event.wait(), timeout=delay)
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("%s failure restart delay %ss elapsed.", name, delay)
 
 
 @dataclass

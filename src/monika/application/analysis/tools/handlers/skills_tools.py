@@ -46,8 +46,8 @@ def _extract_summary(skill_name: str) -> str:
                 return clean[:120]
             if not line.startswith("---") and not line.startswith("```") and len(line) > 10:
                 return line[:120]
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Skill summary extract skipped for %s: %s", skill_name, exc)
     return f"Playbook for {skill_name.replace('_', ' ').title()}"
 
 

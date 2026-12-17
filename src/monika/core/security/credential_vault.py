@@ -246,8 +246,8 @@ class _EncryptedFileVault:
                     check=False,
                     timeout=5,
                 )
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Windows icacls ACL restriction failed for vault file %s: %s", path, exc)
 
     def _init_backend(self) -> None:
         try:
@@ -256,8 +256,8 @@ class _EncryptedFileVault:
             if sys.platform != "win32":
                 try:
                     os.chmod(self.vault_path.parent, 0o700)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("POSIX chmod 0700 failed on vault parent directory: %s", exc)
 
             # Resolve key from env or keyfile
             env_key = os.environ.get("MONIKA_VAULT_KEY")
@@ -360,8 +360,8 @@ class _EncryptedFileVault:
         if self._fernet is not None:
             try:
                 return self._fernet.decrypt(ciphertext).decode("utf-8")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Fernet decryption failed; attempting legacy cipher check: %s", exc)
 
         # Legacy non-Fernet CTR-Mode Keystream Decrypt (backward compatibility)
         if len(ciphertext) < 48:
@@ -440,8 +440,8 @@ class _EncryptedFileVault:
             if tmp_path is not None and tmp_path.exists():
                 try:
                     tmp_path.unlink()
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Non-fatal temp vault file unlink failed: %s", exc)
             logger.error(f"Failed to save vault file: {e}")
             return False
 

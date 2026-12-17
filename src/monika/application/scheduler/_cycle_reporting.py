@@ -342,8 +342,8 @@ async def send_daily_report(scheduler: Any) -> None:
                 )
                 if _cs._to_float(rolling.get("projected_monthly", 0.0)) > budget:
                     health_score -= 2
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Cycle report token budget health check skipped: %s", exc)
 
             last_7d = now - timedelta(days=7)
             paper_7d: list[Any] = await store.list_closed_paper_trades(since=last_7d, tx=session)
@@ -411,8 +411,8 @@ async def send_daily_report(scheduler: Any) -> None:
                             f"<b>▲ Calibration Alert:</b> threshold {calib['current_threshold']} → "
                             f"{calib['optimal_threshold_from_data']} ({html.escape(str(rec))})",
                         )
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Cycle report calibration alert check skipped: %s", exc)
 
             if open_pos:
                 pos_rows = [
@@ -608,8 +608,8 @@ async def send_daily_report(scheduler: Any) -> None:
                 elif isinstance(raw_providers, list) and raw_providers:
                     prov_str = ", ".join(html.escape(str(p).title()) for p in raw_providers)
                     health_lines.append(f"• LLM Providers: <code>{prov_str}</code> (active)")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Cycle report provider status probe skipped: %s", exc)
 
             if health_lines:
                 lines.append("\n<b>System Telemetry</b>\n" + "\n".join(health_lines))

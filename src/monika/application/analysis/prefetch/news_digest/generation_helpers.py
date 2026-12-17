@@ -172,10 +172,8 @@ class _NewsDigestGenerationHelpersComponent(_NewsDigestBase):
             if "```digest_metadata" in text:
                 block = text.split("```digest_metadata")[1].split("```")[0]
                 return json.loads(block)
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Digest verifier JSON block parse failed: %s", exc)
         return {}
 
     def _build_structured_delta(self, curr_meta: dict, prev_meta: dict) -> str:

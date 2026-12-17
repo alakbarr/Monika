@@ -130,8 +130,8 @@ async def cmd_override(bot: Any, update: Update, ctx: ContextTypes.DEFAULT_TYPE)
             "risk_override_updated",
             {"updated_fields": current_cfg, "timestamp": datetime.now(timezone.utc).isoformat()},
         )
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Audit log write skipped for risk override update: %s", exc)
     await update.message.reply_text(
         f"<b>● RISK OVERRIDE APPLIED</b>\n<pre>{html.escape(json.dumps(current_cfg, indent=2))}</pre>",
         parse_mode=ParseMode.HTML,

@@ -237,6 +237,7 @@ class VerificationEvidenceLedger:
         sl = None
         tp = None
         lot_size = None
+        raw_lots = None
         if isinstance(tool_input, dict):
             try:
                 raw_entry = tool_input.get("entry") or tool_input.get("entry_price")
@@ -253,8 +254,8 @@ class VerificationEvidenceLedger:
                     raw_lots = result.get("lot_size") or result.get("calculated_lot_size")
                 if raw_lots is not None:
                     lot_size = float(raw_lots)
-            except ValueError, TypeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (ValueError, TypeError) as exc:
+                logger.debug("Ignoring invalid evidence lot_size %r: %s", raw_lots, exc)
 
         ev_hash = None
         if symbol and entry is not None and sl is not None:

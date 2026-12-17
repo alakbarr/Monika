@@ -591,7 +591,8 @@ def validate_literal_task_roles_in_src(src_root: Optional[Path | str] = None) ->
             ):
                 continue
             tree = ast.parse(src_text)
-        except Exception:
+        except Exception as exc:
+            logging.getLogger(__name__).debug("Skipping unparseable file %s in task role scan: %s", py_file, exc)
             continue
         rel_path = py_file.as_posix()
         for node in ast.walk(tree):

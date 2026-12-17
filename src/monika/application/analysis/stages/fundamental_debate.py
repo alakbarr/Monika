@@ -45,8 +45,8 @@ async def run_macro_debate(stage_instance, session: Any, brief, prefetched_data:
 
             c_writer = ChronicleWriter(stage_instance.settings)
             chronicle_bullets = await c_writer.get_condensed_chronicle_bullets(session, limit=4)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("FundamentalDebate chronicle bullets load skipped: %s", exc)
         context = "BRIEF SO FAR:\n" + (brief.structured_json or brief.content_markdown or "")
         if chronicle_bullets:
             context = f"ACTIVE MACRO CHRONICLE (Ongoing Structural Regimes):\n{chronicle_bullets}\n\n{context}"

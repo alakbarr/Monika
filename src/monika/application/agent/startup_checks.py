@@ -138,7 +138,8 @@ class StartupChecker:
                 for py_file in target_files:
                     try:
                         tree = ast.parse(py_file.read_text(encoding="utf-8"))
-                    except Exception:
+                    except Exception as exc:
+                        logger.debug("Skipping unparseable Python file %s during role parity check: %s", py_file, exc)
                         continue
                     for node in ast.walk(tree):
                         if isinstance(node, ast.Call) and getattr(node.func, "attr", getattr(node.func, "id", "")) in (
@@ -335,7 +336,8 @@ class StartupChecker:
 
         if not (is_dry_run or is_paper_trading):
             mt5_path = _get_env("MT5_PATH", "")
-            if not mt5_path or not os.path.exists(mt5_path):
+            mt5_exists = bool(mt5_path) and await asyncio.to_thread(os.path.exists, mt5_path)
+            if not mt5_exists:
                 logger.warning(f"[WARN] MT5_PATH not found: {mt5_path}. Live execution will fail.")
                 warnings.append(f"MT5_PATH not found: {mt5_path}")
 
@@ -540,8 +542,8 @@ class StartupChecker:
                                     if StrategySynthesisScheduler._lint_check_code(d_sanitized)[0]:
                                         sdata["python_code"] = dcode
                                         healed_updates[key] = json.dumps(sdata)
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except Exception as exc:
+                            logger.debug("Startup synthesized strategy lint heal skipped: %s", exc)
 
                     healed_boot_count = await runtime_store.update_system_config_values(
                         healed_updates,

@@ -119,8 +119,8 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(encoded)
             self.wfile.flush()
-        except BrokenPipeError, ConnectionResetError, OSError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except (BrokenPipeError, ConnectionResetError, OSError) as exc:
+            logger.debug("ACP HTTP response write closed by client: %s", exc)
 
     def _send_error_json(
         self,
@@ -139,8 +139,8 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
                 length = int(raw_len)
                 if 0 < length <= MAX_BODY_BYTES:
                     self.rfile.read(length)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("ACP request body drain skipped: %s", exc)
 
     def _check_bearer_auth(self) -> bool:
         expected = _BRIDGE_AUTH_TOKEN
@@ -343,8 +343,8 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
                 parsed_wait = float(raw_hdr_wait.strip())
                 if 0.5 <= parsed_wait <= BUSY_WAIT_SEC:
                     wait_budget = parsed_wait
-            except ValueError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except ValueError as exc:
+                logger.debug("Ignoring invalid X-Monika-Busy-Wait-Sec header %r: %s", raw_hdr_wait, exc)
         return wait_budget
 
     def _acquire_execution_slot(self, wait_budget: float, state: BridgeState | None = None) -> bool:
@@ -421,8 +421,8 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
         try:
             self._write_sse_event({"error": err_payload})
             self._write_sse_event("[DONE]")
-        except OSError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except OSError as write_exc:
+            logger.debug("ACP SSE error write closed by client: %s", write_exc)
 
     def _emit_sse_delta(
         self,
@@ -473,8 +473,8 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
                 }
             )
             self._write_sse_event("[DONE]")
-        except BrokenPipeError, ConnectionResetError, OSError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except (BrokenPipeError, ConnectionResetError, OSError) as exc:
+            logger.debug("ACP SSE finish write closed by client: %s", exc)
 
     def _execute_streaming_turn(
         self,
@@ -639,8 +639,8 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
                     finish_reason=finish_reason,
                     usage=turn.usage,
                 )
-            except BrokenPipeError, ConnectionResetError, OSError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except (BrokenPipeError, ConnectionResetError, OSError) as exc:
+                logger.debug("ACP SSE turn finish write closed by client: %s", exc)
             return
 
         message: dict[str, Any] = {
@@ -715,7 +715,7 @@ def main() -> int:
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+        logger.debug("ACP bridge server interrupted via KeyboardInterrupt")
     finally:
         server.server_close()
         _cleanup()

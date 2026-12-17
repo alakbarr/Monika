@@ -145,8 +145,8 @@ class TeamMessagingRouter:
                             try:
                                 inbox.get_nowait()
                                 inbox.task_done()
-                            except asyncio.QueueEmpty, ValueError:
-                                logging.getLogger("monika.suppressed").debug("suppressed")
+                            except (asyncio.QueueEmpty, ValueError) as exc:
+                                logger.debug("Agent team direct queue drop-oldest skipped: %s", exc)
                         await inbox.put(msg)
                         self._forward_to_steering_queue(a_id, msg)
                         delivered += 1
@@ -161,8 +161,8 @@ class TeamMessagingRouter:
                 try:
                     inbox.get_nowait()
                     inbox.task_done()
-                except asyncio.QueueEmpty, ValueError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except (asyncio.QueueEmpty, ValueError) as exc:
+                    logger.debug("Agent team broadcast queue drop-oldest skipped: %s", exc)
             await inbox.put(msg)
             self._forward_to_steering_queue(recipient_agent_id.strip(), msg)
             logger.info(

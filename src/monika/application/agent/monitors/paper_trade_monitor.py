@@ -90,4 +90,4 @@ async def run_paper_trade_monitor(agent: Any) -> None:
         try:
             await asyncio.wait_for(agent.shutdown_event.wait(), timeout=check_interval_seconds)
         except asyncio.TimeoutError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+            logger.debug("PaperTradeMonitor %ss sleep interval elapsed.", check_interval_seconds)

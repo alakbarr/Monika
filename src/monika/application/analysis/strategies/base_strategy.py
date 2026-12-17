@@ -1,3 +1,4 @@
+import logging
 import math
 from abc import ABC, abstractmethod
 from bisect import bisect_left, bisect_right
@@ -5,6 +6,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any, Optional
+
+logger = logging.getLogger(__name__)
 
 
 import monika.core.primitives.clock as clock
@@ -57,8 +60,8 @@ class CandleDict(dict):
     def __getattr__(self, name: str) -> Any:
         try:
             return self[name]
-        except KeyError:
-            raise AttributeError(f"'CandleDict' object has no attribute '{name}'")
+        except KeyError as exc:
+            raise AttributeError(f"'CandleDict' object has no attribute '{name}'") from exc
 
     def __setattr__(self, name: str, value: Any) -> None:
         self[name] = value
@@ -328,10 +331,8 @@ class EdgeStrategy(ABC):
                     filtered_hub = _filter_closed(hub_candles)
                     if len(filtered_hub) >= min(limit, 20):
                         return filtered_hub
-            except Exception:
-                import logging as _logging
-
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("RingBufferHub lookup failed for %s %s: %s", symbol, norm_tf, exc)
 
         from monika.domain.ports.analysis_repository import get_analysis_data_port
 

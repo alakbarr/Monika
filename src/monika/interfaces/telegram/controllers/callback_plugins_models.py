@@ -12,6 +12,8 @@ from typing import Any
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 
+logger = logging.getLogger(__name__)
+
 
 async def handle_plugin_callback(bot: Any, update: Update, query: Any, data: str) -> None:
     from monika.application.plugins.engine.installer import (
@@ -28,10 +30,8 @@ async def handle_plugin_callback(bot: Any, update: Update, query: Any, data: str
         markup = bot._build_plugins_keyboard(plugins)
         try:
             await query.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=markup)
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Plugin list message edit skipped: %s", exc)
         return
 
     if data == "plg:cat":
@@ -49,10 +49,8 @@ async def handle_plugin_callback(bot: Any, update: Update, query: Any, data: str
             await query.edit_message_text(
                 "\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(kb)
             )
-        except Exception:
-            import logging as _logging
-
-            _logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Plugin catalog message edit skipped: %s", exc)
         return
 
     if data.startswith("plg:t:"):
@@ -76,10 +74,8 @@ async def handle_plugin_callback(bot: Any, update: Update, query: Any, data: str
                     parse_mode=ParseMode.HTML,
                     reply_markup=bot._build_plugins_keyboard(new_plugins),
                 )
-            except Exception:
-                import logging as _logging
-
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Plugin toggle message refresh skipped for %s: %s", plugin_id, exc)
         else:
             await query.answer(f"Plugin {plugin_id} not found.")
         return

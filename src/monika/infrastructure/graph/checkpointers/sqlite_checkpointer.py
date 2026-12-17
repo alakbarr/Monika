@@ -5,6 +5,7 @@ from pathlib import Path
 import sqlite3
 import threading
 from typing import Any, Dict, Optional, Sequence
+from weakref import WeakKeyDictionary
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import ChannelVersions, Checkpoint, CheckpointMetadata
@@ -36,6 +37,7 @@ class SqliteCheckpointSaver(InMemorySaver):
         self._put_counter: int = 0
         self.load_limit: int = max(1, int(load_limit))
         self._state_lock = threading.RLock()
+        self._async_locks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKeyDictionary()
         if db_path is None:
             canonical = get_checkpoints_db_path()
             migrated = migrate_legacy_sqlite_file(
@@ -99,12 +101,12 @@ class SqliteCheckpointSaver(InMemorySaver):
             """)
             try:
                 conn.execute("ALTER TABLE checkpoints ADD COLUMN created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("[SqliteCheckpointer] checkpoints.created_at column migration note: %s", exc)
             try:
                 conn.execute("ALTER TABLE writes ADD COLUMN created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("[SqliteCheckpointer] writes.created_at column migration note: %s", exc)
             conn.commit()
         finally:
             conn.close()
@@ -149,8 +151,8 @@ class SqliteCheckpointSaver(InMemorySaver):
 
             try:
                 conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("[SqliteCheckpointer] Pre-prune WAL checkpoint note: %s", exc)
 
             if deleted_count > 0:
                 logger.info(f"[SqliteCheckpointer] Pruned {deleted_count} stale checkpoint/write entries from disk.")
@@ -160,9 +162,19 @@ class SqliteCheckpointSaver(InMemorySaver):
             conn.close()
         return deleted_count
 
+    def _get_async_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        with self._state_lock:
+            lock = self._async_locks.get(loop)
+            if lock is None:
+                lock = asyncio.Lock()
+                self._async_locks[loop] = lock
+            return lock
+
     async def aprune_disk_checkpoints(self, max_threads: int = 50, retention_days: Optional[int] = 3) -> int:
         """Asynchronously prune checkpoints and writes from SQLite disk database."""
-        return await asyncio.to_thread(self.prune_disk_checkpoints, max_threads, retention_days)
+        async with self._get_async_lock():
+            return await asyncio.to_thread(self.prune_disk_checkpoints, max_threads, retention_days)
 
     def _prune_memory_cache(self, max_threads: int = 3) -> None:
         """Limit in-memory cache to the most recent active threads to prevent memory leak."""
@@ -347,46 +359,47 @@ class SqliteCheckpointSaver(InMemorySaver):
         type_chk, c_blob, type_meta, m_blob = self._serialize_checkpoint(checkpoint, metadata)
 
         # Persist durably BEFORE mutating in-memory storage
-        if aiosqlite is not None:
-            async with aiosqlite.connect(self.db_path, timeout=30.0) as conn:
-                await apply_sqlite_pragmas_async(conn, busy_timeout_ms=30000)
-                await conn.execute(
-                    """
-                    INSERT OR REPLACE INTO checkpoints
-                    (thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, checkpoint_type, checkpoint_blob, metadata_type, metadata_blob)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        thread_id,
-                        checkpoint_ns,
-                        checkpoint_id,
-                        parent_checkpoint_id,
-                        type_chk,
-                        c_blob,
-                        type_meta,
-                        m_blob,
-                    ),
+        async with self._get_async_lock():
+            if aiosqlite is not None:
+                async with aiosqlite.connect(self.db_path, timeout=30.0) as conn:
+                    await apply_sqlite_pragmas_async(conn, busy_timeout_ms=30000)
+                    await conn.execute(
+                        """
+                        INSERT OR REPLACE INTO checkpoints
+                        (thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, checkpoint_type, checkpoint_blob, metadata_type, metadata_blob)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            thread_id,
+                            checkpoint_ns,
+                            checkpoint_id,
+                            parent_checkpoint_id,
+                            type_chk,
+                            c_blob,
+                            type_meta,
+                            m_blob,
+                        ),
+                    )
+                    await conn.commit()
+            else:
+                await asyncio.to_thread(
+                    self._persist_checkpoint_sync,
+                    thread_id,
+                    checkpoint_ns,
+                    checkpoint_id,
+                    parent_checkpoint_id,
+                    type_chk,
+                    c_blob,
+                    type_meta,
+                    m_blob,
                 )
-                await conn.commit()
-        else:
-            await asyncio.to_thread(
-                self._persist_checkpoint_sync,
-                thread_id,
-                checkpoint_ns,
-                checkpoint_id,
-                parent_checkpoint_id,
-                type_chk,
-                c_blob,
-                type_meta,
-                m_blob,
-            )
 
-        versions: ChannelVersions = new_versions or {}
-        with self._state_lock:
-            res = super().put(config, checkpoint, metadata, new_versions=versions)
-            self._prune_memory_cache(3)
-            self._put_counter += 1
-            should_prune_disk = self._put_counter % 100 == 0
+            versions: ChannelVersions = new_versions or {}
+            with self._state_lock:
+                res = super().put(config, checkpoint, metadata, new_versions=versions)
+                self._prune_memory_cache(3)
+                self._put_counter += 1
+                should_prune_disk = self._put_counter % 100 == 0
 
         if should_prune_disk:
             try:
@@ -459,25 +472,26 @@ class SqliteCheckpointSaver(InMemorySaver):
         checkpoint_id = str(cfg.get("checkpoint_id", ""))
         rows = self._serialize_writes(thread_id, checkpoint_ns, checkpoint_id, writes, task_id)
 
-        if aiosqlite is not None:
-            async with aiosqlite.connect(self.db_path, timeout=30.0) as conn:
-                await apply_sqlite_pragmas_async(conn, busy_timeout_ms=30000)
-                await conn.executemany(
-                    """
-                    INSERT OR REPLACE INTO writes
-                    (thread_id, checkpoint_ns, checkpoint_id, task_id, idx, channel, value_type, value_blob)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    rows,
-                )
-                await conn.commit()
-        else:
-            await asyncio.to_thread(self._persist_writes_sync, rows)
+        async with self._get_async_lock():
+            if aiosqlite is not None:
+                async with aiosqlite.connect(self.db_path, timeout=30.0) as conn:
+                    await apply_sqlite_pragmas_async(conn, busy_timeout_ms=30000)
+                    await conn.executemany(
+                        """
+                        INSERT OR REPLACE INTO writes
+                        (thread_id, checkpoint_ns, checkpoint_id, task_id, idx, channel, value_type, value_blob)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        rows,
+                    )
+                    await conn.commit()
+            else:
+                await asyncio.to_thread(self._persist_writes_sync, rows)
 
-        with self._state_lock:
-            super().put_writes(config, writes, task_id, task_path=task_path)
-            if len(self.writes) > 200:
-                self._prune_memory_cache(3)
+            with self._state_lock:
+                super().put_writes(config, writes, task_id, task_path=task_path)
+                if len(self.writes) > 200:
+                    self._prune_memory_cache(3)
 
     def _load_thread_from_sqlite(self, thread_id: str) -> None:
         """Load a specific thread's checkpoints and writes from SQLite into memory on cache miss."""
@@ -534,21 +548,42 @@ class SqliteCheckpointSaver(InMemorySaver):
         except Exception as e:
             logger.warning(f"[SqliteCheckpointer] Failed loading thread {thread_id} from SQLite: {e}")
 
+    def _needs_sqlite_load_unlocked(
+        self,
+        thread_id: str,
+        checkpoint_ns: str = "",
+        checkpoint_id: Optional[str] = None,
+    ) -> bool:
+        if not thread_id:
+            return False
+        thread_buckets = self.storage.get(thread_id)
+        if thread_buckets is None:
+            return True
+        return bool(checkpoint_id and checkpoint_id not in thread_buckets.get(checkpoint_ns, {}))
+
     def get_tuple(self, config: RunnableConfig) -> Optional[Any]:
         cfg = getattr(config, "get", lambda k, d=None: {})("configurable", {}) or {}
-        thread_id = cfg.get("thread_id", "")
+        thread_id = str(cfg.get("thread_id", ""))
+        checkpoint_ns = str(cfg.get("checkpoint_ns", ""))
+        checkpoint_id = cfg.get("checkpoint_id")
         with self._state_lock:
-            if thread_id and thread_id not in self.storage:
+            if self._needs_sqlite_load_unlocked(
+                thread_id, checkpoint_ns, str(checkpoint_id) if checkpoint_id else None
+            ):
                 self._load_thread_from_sqlite(thread_id)
             return super().get_tuple(config)
 
     async def aget_tuple(self, config: RunnableConfig) -> Optional[Any]:
         cfg = getattr(config, "get", lambda k, d=None: {})("configurable", {}) or {}
-        thread_id = cfg.get("thread_id", "")
-        needs_load = False
-        with self._state_lock:
-            needs_load = bool(thread_id and thread_id not in self.storage)
-        if needs_load:
-            await asyncio.to_thread(self._load_thread_from_sqlite, thread_id)
-        with self._state_lock:
-            return await super().aget_tuple(config)
+        thread_id = str(cfg.get("thread_id", ""))
+        checkpoint_ns = str(cfg.get("checkpoint_ns", ""))
+        checkpoint_id = cfg.get("checkpoint_id")
+        async with self._get_async_lock():
+            with self._state_lock:
+                needs_load = self._needs_sqlite_load_unlocked(
+                    thread_id, checkpoint_ns, str(checkpoint_id) if checkpoint_id else None
+                )
+            if needs_load:
+                await asyncio.to_thread(self._load_thread_from_sqlite, thread_id)
+            with self._state_lock:
+                return super().get_tuple(config)

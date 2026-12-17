@@ -52,8 +52,8 @@ def resolve_config_path() -> str:
                     if cand_cfg.is_file():
                         active_profile_path = str(cand_cfg)
                         break
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Active profile path probe skipped: %s", exc)
 
     if active_profile_path and os.path.isfile(active_profile_path):
         return active_profile_path
@@ -161,8 +161,8 @@ def save_lkg_good_backup(path: str, raw_content: str | None = None) -> None:
             if os.path.exists(tmp_path):
                 try:
                     os.remove(tmp_path)
-                except OSError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except OSError as exc:
+                    logger.debug("Temp atomic config cleanup failed for %s: %s", tmp_path, exc)
 
 
 _write_lkg_good_backup = save_lkg_good_backup
@@ -369,8 +369,8 @@ def load_settings(
                 if os.path.exists(path):
                     shutil.copy2(path, corrupt_path)
                     logger.warning(f"Corrupt configuration archived to {corrupt_path}")
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Corrupt configuration archival skipped: %s", exc)
             if os.path.exists(good_backup_path):
                 logger.warning(f"Recovering from last-known-good disk backup: {good_backup_path}")
                 with open(good_backup_path, encoding="utf-8") as gf:
@@ -687,8 +687,8 @@ def get_installation_tier(settings_or_path: Union[dict[str, Any], str, None] = N
             val = cfg.get("installation_tier")
             if val is not None and str(val).strip().lower() in ("trial", "full", "unconfigured"):
                 return str(val).strip().lower()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Tier YAML override lookup skipped: %s", exc)
 
     env_tier = os.getenv("MONIKA_TIER")
     if env_tier and env_tier.strip().lower() in ("trial", "full", "unconfigured"):
@@ -711,16 +711,16 @@ def get_installation_tier(settings_or_path: Union[dict[str, Any], str, None] = N
                 t = cand.read_text(encoding="utf-8").strip().lower()
                 if t in ("trial", "full", "unconfigured"):
                     return t
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("Tier marker read skipped for %s: %s", cand, exc)
 
     try:
         cfg = load_settings()
         val = cfg.get("installation_tier")
         if val is not None and str(val).strip().lower() in ("trial", "full", "unconfigured"):
             return str(val).strip().lower()
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Settings fallback installation_tier lookup skipped: %s", exc)
 
     return "trial"
 

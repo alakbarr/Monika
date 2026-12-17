@@ -138,8 +138,8 @@ async def handle_calculate_position_size(
                 tick = await client.get_current_price(clean_sym)
                 if tick and tick.get("bid"):
                     entry_price = float(tick["bid"])
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Pre-sizing current price lookup skipped for %s: %s", clean_sym, exc)
 
     # Fail-Closed invariant: stop loss is strictly required for risk-bounded position sizing
     if stop_loss <= 0:

@@ -253,8 +253,8 @@ async def per_asset_analysis_node(state: TradingState, config: Optional[Runnable
                         ]
                     )
                 )
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("PerAssetNode audit record skipped: %s", exc)
 
     # Store failed analyses untuk potential retry next cycle
     if error_symbols:
@@ -265,8 +265,8 @@ async def per_asset_analysis_node(state: TradingState, config: Optional[Runnable
                 failed_key = "last_cycle_failed_analyses"
                 failed_data = _j.dumps({"cycle_at": clock.now().isoformat(), "failed": error_symbols})
                 await _graph_store().upsert_system_config(failed_key, failed_data, tx=cfg_session, commit=True)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("PerAssetNode failed analysis summary persist skipped: %s", exc)
 
     summary["per_asset"] = {
         sym: {
@@ -321,8 +321,8 @@ async def per_asset_analysis_node(state: TradingState, config: Optional[Runnable
                         f"Actionable trades this cycle: {[sym for sym, _ in actionable]}\n"
                         f"Recommend manual review before execution."
                     )
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Actionable trade summary notification skipped: %s", exc)
     except Exception as e:
         logger.debug(f"Context split detection failed (non-fatal): {e}")
 

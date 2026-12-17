@@ -478,8 +478,8 @@ def is_model_paid(
                 )
                 if has_paid and not has_free:
                     is_direct_free_tier = False
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("OpenRouter model pricing tier check skipped: %s", exc)
 
     ag_auth_method: Optional[str] = None
     if resolved_prov and is_antigravity_provider(resolved_prov):

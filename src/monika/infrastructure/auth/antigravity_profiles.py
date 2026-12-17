@@ -102,8 +102,8 @@ def harden_private_path(path: Path, *, is_dir: bool = False) -> None:
     if os.name != "nt":
         try:
             os.chmod(path, 0o700 if is_dir else 0o600)
-        except OSError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except OSError as exc:
+            logger.debug("Unable to chmod profile path %s: %s", path, exc)
         return
 
     if not is_dir:
@@ -120,8 +120,8 @@ def harden_private_path(path: Path, *, is_dir: bool = False) -> None:
                 timeout=3.0,
                 check=False,
             )
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("icacls hardening skipped for %s: %s", path, exc)
 
 
 def verify_profile_hygiene(paths: ProfilePaths) -> None:
@@ -410,15 +410,15 @@ def terminate_acp_subprocess(
         try:
             if proc.stdin:
                 proc.stdin.close()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Error closing ACP worker stdin: %s", exc)
         if proc.poll() is None:
             if sys.platform != "win32":
                 kill_fn(pid)
             try:
                 proc.wait(timeout=3)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("ACP worker wait interrupted after termination: %s", exc)
     if runtime_temp is not None:
         shutil.rmtree(runtime_temp, ignore_errors=True)
 

@@ -481,7 +481,7 @@ class MT5ExecutionComponent(MT5ClientBase):
 
         if not filepath:
             out_dir = Path("results/charts/mt5_screenshots")
-            out_dir.mkdir(parents=True, exist_ok=True)
+            await asyncio.to_thread(out_dir.mkdir, parents=True, exist_ok=True)
             ts_str = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
             filepath = str(out_dir / f"{symbol}_{timeframe}_{ts_str}.png")
 

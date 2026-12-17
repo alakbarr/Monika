@@ -21,6 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
+from monika.core.primitives.async_tasks import cancel_and_await_task
 from monika.core.security.http_auth import resolve_client_locality, verify_owner_credential
 from monika.core.streaming.bot_loop_guard import BotLoopGuard
 from monika.core.streaming.session_keys import SessionSource, build_session_key
@@ -199,12 +200,7 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
                     async for sse_line in _generate_live_sse_stream(req_id, req.model, delta_queue):
                         yield sse_line
                 finally:
-                    if not driver_task.done():
-                        driver_task.cancel()
-                    try:
-                        await driver_task
-                    except asyncio.CancelledError, Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    await cancel_and_await_task(driver_task, name="gateway.sse_driver", logger=logger)
 
             return StreamingResponse(_stream_with_task(), media_type="text/event-stream")
 
@@ -287,7 +283,7 @@ async def tradingview_webhook(request: Request):
     try:
         raw_body = await request.body()
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Failed to read request body: {e}")
+        raise HTTPException(status_code=400, detail=f"Failed to read request body: {e}") from e
 
     router = get_webhook_router()
     if router.enforce_signature and router.verifier is None:
@@ -310,7 +306,7 @@ async def tradingview_webhook(request: Request):
         )
     except PermissionError as auth_err:
         logger.warning("[ApiServer] TradingView webhook rejected: invalid passphrase.")
-        raise HTTPException(status_code=403, detail=str(auth_err))
+        raise HTTPException(status_code=403, detail=str(auth_err)) from auth_err
 
     if not result.is_success and result.status != WebhookIngressStatus.UNHANDLED_EVENT:
         return JSONResponse(
@@ -352,7 +348,7 @@ async def general_webhook_ingress(request: Request):
     try:
         raw_body = await request.body()
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Failed to read request body: {e}")
+        raise HTTPException(status_code=400, detail=f"Failed to read request body: {e}") from e
 
     router = get_webhook_router()
     if router.enforce_signature and router.verifier is None:

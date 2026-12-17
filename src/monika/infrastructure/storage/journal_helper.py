@@ -140,8 +140,8 @@ def _atomic_save_workbook(wb: Any, excel_path: Path) -> None:
         if tmp_path.exists():
             try:
                 tmp_path.unlink()
-            except OSError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except OSError as exc:
+                logger.debug("JournalHelper atomic write temp unlink failed: %s", exc)
 
 
 def record_trade_to_workspace(settings: Optional[Dict[str, Any]], trade_data: Dict[str, Any]) -> Dict[str, Any]:
@@ -224,8 +224,8 @@ def record_trade_to_workspace(settings: Optional[Dict[str, Any]], trade_data: Di
                         if tmp_path.exists():
                             try:
                                 tmp_path.unlink()
-                            except OSError:
-                                logging.getLogger("monika.suppressed").debug("suppressed")
+                            except OSError as exc:
+                                logger.debug("JournalHelper atomic append temp unlink failed: %s", exc)
                 else:
                     import openpyxl
 

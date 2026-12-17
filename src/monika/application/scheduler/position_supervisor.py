@@ -10,6 +10,8 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from monika.core.primitives.async_tasks import cancel_and_await_task
+
 logger = logging.getLogger("TradingAgent.Scheduler.PositionSupervisor")
 
 
@@ -128,16 +130,11 @@ class PositionSupervisor:
             try:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=self.poll_interval)
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("[PositionSupervisor] Poll wait interval elapsed.")
 
     async def stop(self) -> None:
         """Gracefully stop background loop."""
         self._running = False
         self._stop_event.set()
-        if self._task and not self._task.done():
-            self._task.cancel()
-            try:
-                await self._task
-            except asyncio.CancelledError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+        await cancel_and_await_task(self._task, name="position_supervisor.loop", logger=logger)
         logger.info("[PositionSupervisor] Supervisor stopped.")

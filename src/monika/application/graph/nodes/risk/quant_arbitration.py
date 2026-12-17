@@ -189,8 +189,8 @@ async def run_quant_arbitration(
             vix_close = await store.get_latest_vix_close(tx=session)
             if vix_close:
                 vix_val = float(vix_close)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("QuantArbitration VIX lookup skipped: %s", exc)
 
         for sym, (r, is_actionable_originally) in candidate_map.items():
             if r.get("arbitrated_by"):

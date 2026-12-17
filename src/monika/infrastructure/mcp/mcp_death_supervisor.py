@@ -64,15 +64,15 @@ class McpDeathSupervisor:
             cls._previous_sigint = signal.getsignal(signal.SIGINT)
             if cls._previous_sigint is not signal.SIG_IGN:
                 signal.signal(signal.SIGINT, cls._signal_handler)
-        except ValueError, AttributeError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except (ValueError, AttributeError) as exc:
+            logger.debug("[McpDeathSupervisor] SIGINT hook registration skipped: %s", exc)
 
         try:
             cls._previous_sigterm = signal.getsignal(signal.SIGTERM)
             if cls._previous_sigterm is not signal.SIG_IGN:
                 signal.signal(signal.SIGTERM, cls._signal_handler)
-        except ValueError, AttributeError:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except (ValueError, AttributeError) as exc:
+            logger.debug("[McpDeathSupervisor] SIGTERM hook registration skipped: %s", exc)
 
     @classmethod
     def _terminate_pid_nosync(cls, pid: int) -> None:
@@ -88,8 +88,8 @@ class McpDeathSupervisor:
             else:
                 sig_kill = getattr(signal, "SIGKILL", signal.SIGTERM)
                 os.kill(pid, sig_kill)
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("[McpDeathSupervisor] Process kill skipped for pid %s: %s", pid, exc)
 
     @classmethod
     def _signal_handler(cls, signum: int, frame: Any) -> None:
@@ -109,8 +109,8 @@ class McpDeathSupervisor:
         if prev == signal.SIG_DFL:
             try:
                 signal.signal(signum, signal.SIG_DFL)
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("[McpDeathSupervisor] Restoring SIG_DFL failed: %s", exc)
             if sys.platform != "win32":
                 os.kill(os.getpid(), signum)
                 return

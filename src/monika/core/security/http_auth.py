@@ -94,8 +94,8 @@ def _restrict_file_permissions(path: Path) -> None:
     """Restrict token file permissions to current user only (POSIX 0600 / Windows ACL)."""
     try:
         os.chmod(path, 0o600)
-    except OSError:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except OSError as exc:
+        logger.debug("POSIX chmod failed on token path %s: %s", path, exc)
     if os.name == "nt":
         username = os.environ.get("USERNAME") or os.environ.get("USER") or ""
         if username:
@@ -113,8 +113,8 @@ def _restrict_file_permissions(path: Path) -> None:
                     timeout=3.0,
                     check=False,
                 )
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.warning("Windows icacls ACL hardening failed for %s: %s", path, exc)
 
 
 class LocalAdminTokenManager:
@@ -158,8 +158,8 @@ class LocalAdminTokenManager:
                 if tmp_path.exists():
                     try:
                         tmp_path.unlink()
-                    except OSError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except OSError as exc:
+                        logger.debug("Non-fatal temp token unlink failed for %s: %s", tmp_path, exc)
             cls._boot_token = token
             cls._boot_path = token_path
             return token

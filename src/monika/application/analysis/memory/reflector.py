@@ -150,8 +150,8 @@ class TradeReflector:
                     sb_json = ana.get("specialist_biases_json")
                     if sb_json:
                         enrichment["specialist_biases"] = json.loads(sb_json)
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("TradeReflector specialist_biases_json parse skipped: %s", exc)
                 enrichment["priced_in_score"] = ana.get("priced_in_score")
                 enrichment["entry_zone"] = ana.get("entry_zone")
                 enrichment["stop_loss"] = ana.get("stop_loss")
@@ -599,8 +599,8 @@ class TradeReflector:
                     correlation_id=f"reflection_{reflection_id}",
                     actor="trade_reflector",
                 )
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("TradeReflector episodic memory save skipped: %s", exc)
 
         # Subsystem 6: Dual-Branch Closed-Loop Memory (Win -> Playbook Promotion, Loss -> Negative Constraint)
         if reflection.status == "resolved":
@@ -664,8 +664,8 @@ class TradeReflector:
                                     correlation_id=f"neg_constraint_{reflection.symbol}_{now_ts}",
                                     actor="trade_reflector",
                                 )
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except Exception as exc:
+                            logger.debug("TradeReflector negative constraint memory save skipped: %s", exc)
 
                         logger.info(
                             f"[TradeReflector] Generated and stored Negative Constraint for {reflection.symbol}: {constraint_text}"

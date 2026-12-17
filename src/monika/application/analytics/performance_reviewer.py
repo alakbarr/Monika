@@ -102,8 +102,8 @@ async def generate_fundamental_performance_review(session: object) -> str | None
             from monika.application.skills.loader import invalidate_cache
 
             invalidate_cache()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Skill loader cache invalidation skipped: %s", exc)
         return content
     except Exception as e:
         logger.error(f"Failed to write fundamental performance notes: {e}")
@@ -531,8 +531,8 @@ async def should_regenerate_fundamental_notes(
             last_time = datetime.fromisoformat(cfg_val)
             last_time = last_time.replace(tzinfo=UTC) if last_time.tzinfo is None else last_time.astimezone(UTC)
             hours_since = (clock.now() - last_time).total_seconds() / 3600
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Invalid performance review timestamp %r ignored: %s", cfg_val, exc)
     if accuracy < 45 and hours_since >= 12:
         return (True, f"stage1_accuracy_{accuracy:.0f}pct_below_random")
     if brier > 0.3 and hours_since >= 24:

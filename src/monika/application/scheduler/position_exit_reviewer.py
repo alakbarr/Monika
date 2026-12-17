@@ -127,8 +127,8 @@ class PositionExitReviewer:
                         "action": "skipped_deterministic_exit",
                         "reason": f"mechanical_exit_mode:{ov.get('mode') or 'exempt'}",
                     }
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("PositionExitReviewer mechanical exit override check skipped: %s", exc)
         if getattr(position, "source_strategy_id", None) in (
             "connors_rsi2_equity",
             "equity_intraday_gap_fade",
@@ -371,7 +371,7 @@ class PositionExitReviewer:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=poll_seconds)
                 break
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("PositionExitReviewer %ss poll interval elapsed.", poll_seconds)
             except asyncio.CancelledError:
                 break
 

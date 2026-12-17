@@ -741,6 +741,14 @@
   - `is_macro_regime_council_mode(settings: Mapping[str, Any] | None) -> bool`: Return True when `ai_engine` is configured as `macro_regime_council`.
   - `is_classic_stage2_disabled(settings: Mapping[str, Any] | None) -> bool`: Return True when classic PerAssetStage LLM reanalysis is replaced or disabled.
 
+#### `trading_mode.py` - *Single source of truth (SSOT) for fail-closed paper/live trading mode resolution.*
+- **Path**: [`src/monika/core/config/trading_mode.py`](src/monika/core/config/trading_mode.py)
+- **Classes**:
+  - `class TradingModeSpec`: Resolved paper/live execution mode and normalized paper-trading settings.
+    - `to_config_dict() -> dict[str, Any]` - *Return legacy-compatible normalized `paper_trading` configuration dictionary.*
+- **Top-Level Functions**:
+  - `resolve_trading_mode(settings: Any) -> TradingModeSpec`: Resolve canonical fail-closed paper/live mode from settings.
+
 ### Folder: `src/monika/core/contracts` <a id="folder-srcmonikacorecontracts"></a>
 
 #### `__init__.py` - *Core architectural contracts, protocols, and plugin definitions.*
@@ -1582,6 +1590,16 @@
   - `async verify_owner_credential_async(candidate_token: Optional[str]) -> OwnerAuthResult`: Async variant of binary owner auth supporting DB-backed `mkd_*` device verification.
   - `get_ws_ticket_manager() -> WsTicketManager`
 
+#### `kill_switch.py` - *Single source of truth (SSOT) for fail-closed local kill-switch sentinels (ESTOP + kill_switch.flag).*
+- **Path**: [`src/monika/core/security/kill_switch.py`](src/monika/core/security/kill_switch.py)
+- **Classes**:
+  - `class KillSwitchSnapshot`: Fail-closed state snapshot across ESTOP and kill_switch.flag sentinels.
+  - `class DisarmResult`: Verification outcome after attempting to clear local kill-switch sentinels.
+  - `class KillSwitchCoordinator`: Coordinates durable fsync-backed arming, probing, and post-commit disarming of local sentinels.
+    - `arm_local_sentinels(reason: str, actor: str) -> tuple[bool, bool]` - *Atomically arm ESTOP and `kill_switch.flag` with `fsync=True` by default.*
+    - `is_local_kill_active() -> KillSwitchSnapshot` - *Return fail-closed local kill-switch state across ESTOP and `kill_switch.flag`.*
+    - `disarm_local_sentinels() -> DisarmResult` - *Clear `kill_switch.flag` and ESTOP sentinels and verify both are absent.*
+
 #### `log_redactor.py` - *Log Redaction Utility (H7).*
 - **Path**: [`src/monika/core/security/log_redactor.py`](src/monika/core/security/log_redactor.py)
 - **Classes**:
@@ -1881,7 +1899,6 @@
     - `async log_fallback_event(task_role: str, from_slot: str, from_model: str, ...) -> int | None` - *Catat peristiwa failover/fallback LLM ke ActivityLog DB dan file logger.*
     - `async bulk(entries: list[dict], session) -> int` - *Catat banyak entri sekaligus dalam 1 transaksi (batch).*
 - **Top-Level Functions**:
-  - `configure_suppressed_logger() -> logging.Logger`: Attach a NullHandler and honor MONIKA_TRACE_SUPPRESSED without importing logging from monika.__init__.
   - `shutdown_logging() -> None`: Stop the background QueueListener worker thread cleanly.
   - `setup_logging(log_dir: str, level: int, max_bytes: int, ...) -> logging.Logger`: Setup root logger with non-blocking QueueHandler and RedactingFormatter.
   - `get_activity_logger() -> ActivityLogger`: Mendapatkan singleton instance `ActivityLogger`.
@@ -2060,6 +2077,7 @@
   - `class InMemoryTraceStore`: Thread-safe ring buffer storing recent distributed traces for audit & dashboard with DB eviction persistence.
     - `__init__(capacity: int, evicted_flush_batch: int)`
     - `record_span(record: TraceRecord)`
+    - `async aclose(timeout: float) -> None` - *Drain any pending background eviction flush tasks.*
     - `async flush_evicted_to_db() -> int` - *Persist evicted spans to TradingEvent / ActivityLog in database.*
     - `search_spans(kind: str | None, min_duration_ms: float | None, status: str | None, ...) -> list[TraceRecord]` - *Search in-memory spans with performance and error filters (newest first).*
     - `get_spans(limit: int, trace_id: str | None, cycle_id: str | None, ...) -> list[dict]` - *Filter spans by criteria and return as dicts (newest first).*
@@ -8303,6 +8321,7 @@
   - `unregister_event_listener(listener: Callable[[str, Dict[str, Any]], Any]) -> None`: Unregister an observer callback.
   - `emit_analysis_event(event_type: str, payload: Dict[str, Any]) -> None`: Broadcast an analysis pipeline event asynchronously to active listeners.
   - `async emit_analysis_event_async(event_type: str, payload: Dict[str, Any]) -> None`: Coroutine version for explicit awaiting inside async nodes.
+  - `async drain_event_broadcaster_tasks(timeout: float) -> None`: Await or cancel any pending fire-and-forget event broadcaster tasks.
 
 #### `pipeline_plugin.py` - *Analysis Pipeline Plugin Base Interface.*
 - **Path**: [`src/monika/application/analysis/pipeline_plugin.py`](src/monika/application/analysis/pipeline_plugin.py)
@@ -13884,6 +13903,7 @@
     - `__init__(metadata: Optional[PluginMetadata], register_fn: Optional[Callable[[Any], Any]], config: Optional[dict])`
     - `on_context_ready(ctx: Any) -> None`
     - `async on_register(container: Any, event_bus: Any) -> None`
+    - `async on_stop() -> None`
   - `class PluginDependencyError(Exception)`: Base error for plugin dependency failures.
   - `class MissingDependencyError(PluginDependencyError)`: Raised when a required plugin dependency is missing.
   - `class CircularDependencyError(PluginDependencyError)`: Raised when circular dependencies exist between plugins.
@@ -17253,6 +17273,7 @@
   - `class TwitterWatchScraper`: X/Twitter list timeline scraper powered by stealth Playwright, clear_cookies, and 6h TTL quarantine.
     - `__init__(headless: bool, list_url: Optional[str], quarantine_ttl_hours: Optional[int])`
     - `close() -> None`
+    - `async aclose(timeout: float) -> None`
     - `async afetch_latest_tweets(max_age_minutes: int) -> List[ScrapedTweet]` - *Fetch latest English timeline tweets via stealth Playwright with isolated cookies.*
     - `fetch_latest_tweets(max_age_minutes: int) -> List[ScrapedTweet]`
 - **Top-Level Functions**:

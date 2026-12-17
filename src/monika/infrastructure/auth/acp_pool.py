@@ -282,8 +282,8 @@ class ProfileWorkerPool:
         for rt in runtimes:
             try:
                 rt.worker.shutdown()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("ACP worker pool shutdown skipped: %s", exc)
 
 
 __all__ = ["ProfileRuntime", "ProfileWorkerPool"]

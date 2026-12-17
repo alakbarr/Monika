@@ -323,7 +323,7 @@ class TrailingStopManager:
                     await asyncio.wait_for(self._stop_event.wait(), timeout=3600)
                     break
                 except asyncio.TimeoutError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                    logger.debug("TrailingStopManager market-closed 1h sleep elapsed.")
                 except asyncio.CancelledError:
                     break
             return
@@ -351,7 +351,7 @@ class TrailingStopManager:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=sleep_duration)
                 break
             except asyncio.TimeoutError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+                logger.debug("TrailingStopManager %ss sleep elapsed.", sleep_duration)
 
     # Backwards compatibility alias
     check_once = run_once
@@ -489,7 +489,7 @@ class TrailingStopManager:
                                 pair_group_id=pos.pair_group_id,
                                 metadata=emu_meta,
                             )
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except Exception as exc:
+                            logger.debug("TrailingStopManager emulated SL audit skipped: %s", exc)
         except Exception as e:
             logger.debug(f"[TrailingStopManager] on_tick failed for {sym_clean}: {e}")

@@ -139,10 +139,8 @@ class OpenAIProvider(OpenAIChatComponent):
                         t.exception()
 
                 task.add_done_callback(_on_close_done)
-            except RuntimeError:
-                import logging as _logging
-
-                _logging.getLogger("monika.suppressed").debug("suppressed")
+            except RuntimeError as exc:
+                logger.debug("Skipping async OpenAI client close without active loop: %s", exc)
         try:
             from openai import AsyncOpenAI
 

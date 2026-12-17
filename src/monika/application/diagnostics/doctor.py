@@ -156,12 +156,12 @@ class SystemDoctor:
             os.path.join(base_dir, "data", "cache", "spillover"),
         ]
         for d in req_dirs:
-            if os.path.exists(d):
+            if await asyncio.to_thread(os.path.exists, d):
                 self._record("Filesystem", f"dir:{os.path.basename(d)}", "OK", f"Directory exists: {d}")
             else:
                 if self.fix:
                     try:
-                        os.makedirs(d, exist_ok=True)
+                        await asyncio.to_thread(os.makedirs, d, exist_ok=True)
                         self._record("Filesystem", f"dir:{os.path.basename(d)}", "FIXED", f"Created directory: {d}")
                     except Exception as e:
                         self._record("Filesystem", f"dir:{os.path.basename(d)}", "FAIL", f"Failed to create: {e}")
@@ -443,10 +443,10 @@ class SystemDoctor:
                             "INFO",
                             f"Claude CLI ({ver.stdout.strip()}) found; run 'claude auth login' if using claude_agent.",
                         )
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Claude CLI version probe skipped: %s", exc)
+        except Exception as exc:
+            logger.debug("Claude CLI discovery probe skipped: %s", exc)
 
         if active_count == 0:
             self._record(

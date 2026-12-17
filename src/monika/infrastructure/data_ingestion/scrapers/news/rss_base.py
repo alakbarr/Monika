@@ -434,7 +434,7 @@ class RssBaseScraper:
                         )
                     except ScraperFetchError as fb_exc:
                         last_exc = fb_exc
-                raise last_exc
+                raise last_exc from primary_exc
 
         per_feed_limit = max(5, limit // len(urls))
         all_news: List[ScrapedNews] = []

@@ -35,8 +35,8 @@ class _PopenStdin:
         if self._pipe is not None:
             try:
                 self._pipe.close()
-            except OSError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except OSError as exc:
+                logger.debug("Pipe stream close skipped: %s", exc)
 
     async def drain(self) -> None:
         async with self._lock:
@@ -96,8 +96,8 @@ class _PopenStreamReader:
         except Exception:
             try:
                 self._loop.call_soon_threadsafe(self._safe_put, b"")
-            except RuntimeError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except RuntimeError as exc:
+                logger.debug("Event loop closed while signaling line EOF: %s", exc)
 
     async def read(self, n: int = -1) -> bytes:
         if self._remainder:

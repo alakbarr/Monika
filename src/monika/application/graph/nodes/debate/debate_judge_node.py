@@ -264,8 +264,8 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                                 actor="debate_judge",
                                 tx=session,
                             )
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except Exception as exc:
+                            logger.debug("DebateJudge memory lesson lookup skipped: %s", exc)
 
                         final_dec = str(verdict.get("final_decision", "")).strip().lower()
                         orig_decision = (

@@ -16,6 +16,7 @@ Stage 2 is fast-skipped cleanly (`<= 904` tok/turn routing overhead).
 from __future__ import annotations
 
 import inspect
+import logging
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 import uuid
 
@@ -289,7 +290,8 @@ async def invoke_stage2_rerank(
                 res = await raw if inspect.isawaitable(raw) else raw
                 if isinstance(res, dict) and res:
                     return _apply_stage2_scores(cand_list, res, target_cap=target_cap)
-            except Exception:
+            except Exception as exc:
+                logging.getLogger(__name__).debug("Stage-2 decision classifier failed, trying next candidate: %s", exc)
                 continue
 
     if fallback_scorer is not None:

@@ -136,8 +136,8 @@ class SessionDbReadPool:
         if conn is None:
             try:
                 conn = self._pool.get(timeout=timeout)
-            except queue.Empty:
-                raise TimeoutError(f"Timed out waiting for reader connection after {timeout}s")
+            except queue.Empty as exc:
+                raise TimeoutError(f"Timed out waiting for reader connection after {timeout}s") from exc
 
         try:
             yield conn
@@ -160,8 +160,8 @@ class SessionDbReadPool:
             self._allocated = max(0, self._allocated - 1)
         try:
             conn.close()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("[SessionDbReadPool] Reader connection close skipped: %s", exc)
         with _PROCESS_ACTIVE_READERS_LOCK:
             _PROCESS_ACTIVE_READERS = max(0, _PROCESS_ACTIVE_READERS - 1)
 
@@ -224,12 +224,12 @@ class SessionDbWal:
             if sys.platform == "darwin":
                 try:
                     conn.execute("PRAGMA fullfsync = ON;")
-                except sqlite3.OperationalError:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except sqlite3.OperationalError as exc:
+                    logger.debug("[SessionDbWal] PRAGMA fullfsync unsupported on darwin: %s", exc)
             try:
                 conn.execute("PRAGMA mmap_size = 0;")  # Disable 256MB mmap bloat
-            except sqlite3.OperationalError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except sqlite3.OperationalError as exc:
+                logger.debug("[SessionDbWal] PRAGMA mmap_size=0 skipped: %s", exc)
             self._local.conn = conn
             with self._conns_lock:
                 self._all_conns.add(conn)
@@ -298,8 +298,8 @@ class SessionDbWal:
             # Schema evolution: ensure active column exists in legacy databases
             try:
                 conn.execute("ALTER TABLE session_messages ADD COLUMN active INTEGER DEFAULT 1;")
-            except sqlite3.OperationalError:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except sqlite3.OperationalError as exc:
+                logger.debug("[SessionDbWal] Legacy active column check: %s", exc)
 
     def touch_session(self, session_id: str) -> None:
         """Update session updated_at timestamp without altering existing title or metadata_json."""
@@ -557,8 +557,8 @@ class SessionDbWal:
                 if tmp_dest.exists():
                     try:
                         tmp_dest.unlink()
-                    except OSError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except OSError as exc:
+                        logger.debug("[SessionDbWal] Temp export file unlink failed: %s", exc)
 
     def close(self) -> None:
         """Close connection and connection pool."""
@@ -570,8 +570,8 @@ class SessionDbWal:
             for conn in list(self._all_conns):
                 try:
                     conn.close()
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("[SessionDbWal] Shutdown connection close skipped: %s", exc)
             self._all_conns.clear()
 
         if hasattr(self._local, "conn"):

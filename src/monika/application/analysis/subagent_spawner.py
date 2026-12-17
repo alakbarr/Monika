@@ -149,8 +149,8 @@ class DynamicSubagentPool:
                     cb = progress_callback(f"[PROSES] Subagent aktif: {effective_spec.role}...")
                     if asyncio.iscoroutine(cb):
                         await cb
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Subagent start progress callback skipped: %s", exc)
 
             worker = SubagentWorker(spec=effective_spec, client=client, settings=self.settings)
             res = await active_coord.wait_subagent(worker.run()) if active_coord is not None else await worker.run()
@@ -162,8 +162,8 @@ class DynamicSubagentPool:
                     cb = progress_callback(f"{status_icon} Subagent selesai: {effective_spec.role}")
                     if asyncio.iscoroutine(cb):
                         await cb
-                except Exception:
-                    logging.getLogger("monika.suppressed").debug("suppressed")
+                except Exception as exc:
+                    logger.debug("Subagent completion progress callback skipped: %s", exc)
 
             return res
 

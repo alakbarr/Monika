@@ -248,8 +248,8 @@ class ContextScorer:
                     return "pause", "db"
                 if len(rows) == 1:
                     return "pause", "db"
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("Pattern similarity drawdown gate DB check skipped: %s", exc)
         return "unknown", "missing"
 
     def _compute_regime_from_bars(self, bars: Optional[np.ndarray]) -> str:

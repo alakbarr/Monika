@@ -327,8 +327,8 @@ class PendingActionManager:
                     if (now - action.updated_at) > max_age_seconds:
                         p.unlink(missing_ok=True)
                         cleaned += 1
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("PendingAction expired cleanup skipped for %s: %s", p, exc)
         return cleaned
 
     async def reconcile_at_boot(self, mt5_client: Any) -> list[dict[str, Any]]:

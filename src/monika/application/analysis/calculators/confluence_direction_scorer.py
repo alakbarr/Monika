@@ -483,8 +483,8 @@ def build_direction_confluence_scorer(
                         elif net_diff <= -1:
                             score += 2
                             has_directional_anchor = True
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("ConfluenceScorer brief currency bias parsing skipped: %s", exc)
 
         # DXY confirms
         is_usd_base = symbol.startswith("USD")

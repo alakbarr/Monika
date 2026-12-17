@@ -60,8 +60,8 @@ class PostProcessVerificationComponent(_RunnerComponentBase):
                 ):
                     try:
                         entry_payload["price"] = float(analysis.entry_price)
-                    except TypeError, ValueError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except (TypeError, ValueError) as exc:
+                        logger.debug("PostVerification entry_price float coercion skipped: %s", exc)
                 adopted_bracket = entry_payload.get("adopted_bracket") if isinstance(entry_payload, dict) else None
                 raw_payload = {
                     "decision": analysis.decision,
@@ -115,8 +115,8 @@ class PostProcessVerificationComponent(_RunnerComponentBase):
                             if isinstance(ez_dict, dict):
                                 ez_dict["price"] = float(verified_entry)
                                 analysis.entry_zone = _j_ent.dumps(ez_dict)
-                        except Exception:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except Exception as exc:
+                            logger.debug("PostVerification entry_zone price update skipped: %s", exc)
 
                 if corrections:
                     logger.info(f"[{symbol}] Post-decision self-correction applied: {corrections}")
@@ -177,8 +177,8 @@ class PostProcessVerificationComponent(_RunnerComponentBase):
                         if acc and isinstance(acc, dict):
                             acc_equity = float(acc.get("equity", 0.0)) or None
                             free_margin = float(acc.get("margin_free", 0.0)) or None
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("PostVerification MT5 equity lookup skipped: %s", exc)
                 if acc_equity is None:
                     from monika.core.config.trading_mode import resolve_trading_mode
 
@@ -290,13 +290,13 @@ class PostProcessVerificationComponent(_RunnerComponentBase):
                     if "dealing_range_pos" in inv_dict:
                         try:
                             dr_pos = float(inv_dict["dealing_range_pos"])
-                        except TypeError, ValueError:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except (TypeError, ValueError) as exc:
+                            logger.debug("PostVerification inv dealing_range_pos parse skipped: %s", exc)
                     elif "dealing_range_pos" in bundle_dict:
                         try:
                             dr_pos = float(bundle_dict["dealing_range_pos"])
-                        except TypeError, ValueError:
-                            logging.getLogger("monika.suppressed").debug("suppressed")
+                        except (TypeError, ValueError) as exc:
+                            logger.debug("PostVerification bundle dealing_range_pos parse skipped: %s", exc)
                     reg_name = bundle_dict.get("regime_classification") or inv_dict.get("regime_classification")
                     dec_lower = str(analysis.decision or "").strip().lower()
                     sweep_ctx = bundle_dict.get("get_liquidity_sweep_context") or bundle_dict.get("liquidity_sweep")
@@ -359,8 +359,8 @@ class PostProcessVerificationComponent(_RunnerComponentBase):
                         if existing_val:
                             try:
                                 count = json.loads(existing_val).get("count", 0) + 1
-                            except Exception:
-                                logging.getLogger("monika.suppressed").debug("suppressed")
+                            except Exception as exc:
+                                logger.debug("PostVerification context drift counter parse skipped: %s", exc)
                         data = json.dumps(
                             {"count": count, "last_seen": _get_clock().now().isoformat(), "fields": missing_fields}
                         )
@@ -385,8 +385,8 @@ class PostProcessVerificationComponent(_RunnerComponentBase):
                         target_biases = _b_data.get("biases", {})
                         target_confidence = _b_data.get("confidence", {})
                         target_trust_weights = _b_data.get("trust_weights_used", {})
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("PostVerification persisted specialist biases parse skipped: %s", exc)
 
                 if not target_biases:
                     try:
@@ -404,14 +404,14 @@ class PostProcessVerificationComponent(_RunnerComponentBase):
                                         c_dt = c_dt.replace(tzinfo=timezone.utc)
                                     if (_get_clock().now() - c_dt).total_seconds() > 900:  # >15m old is stale
                                         is_fresh = False
-                                except Exception:
-                                    logging.getLogger("monika.suppressed").debug("suppressed")
+                                except Exception as exc:
+                                    logger.debug("PostVerification cached bias timestamp parse skipped: %s", exc)
                             if is_fresh:
                                 target_biases = _b_data.get("biases", {})
                                 target_confidence = _b_data.get("confidence", {})
                                 target_trust_weights = _b_data.get("trust_weights_used", {})
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("PostVerification pending specialist bias JSON parse skipped: %s", exc)
 
                 if target_biases:
                     parsed_trigger = None
@@ -529,8 +529,8 @@ class PostProcessVerificationComponent(_RunnerComponentBase):
                             significant_disagreement_flag = True
                     except Exception:
                         significant_disagreement_flag = False
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
+            except Exception as exc:
+                logger.debug("PostVerification arbitration weight disagreement check skipped: %s", exc)
 
             recent_sl_streak = await self._get_symbol_sl_streak(session, symbol)
 

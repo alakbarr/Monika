@@ -104,8 +104,8 @@ async def get_baseline_atr(
                 return float(data)
             if isinstance(data, dict):
                 return float(data.get("atr", data.get("value", 0.0)))
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("[TimesFM] ATR normalization fallback skipped: %s", exc)
     return 0.0
 
 

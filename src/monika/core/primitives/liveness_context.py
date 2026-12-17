@@ -45,8 +45,8 @@ def advance_active_turn_generation(fallback_owner: Optional[Any] = None, count: 
     try:
         adv_fn(count)
         return True
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logging.getLogger(__name__).debug("Optional liveness callback failed: %s", exc)
         return False
 
 

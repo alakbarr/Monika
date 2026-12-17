@@ -11,6 +11,7 @@ Dual functionality:
 """
 
 import asyncio
+from contextlib import suppress
 import logging
 import logging.handlers
 import os
@@ -44,32 +45,14 @@ DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 from monika.core.security.log_redactor import RedactingFormatter
 
 
-def configure_suppressed_logger() -> logging.Logger:
-    """Attach a NullHandler and honor MONIKA_TRACE_SUPPRESSED without importing logging from monika.__init__."""
-    suppressed = logging.getLogger("monika.suppressed")
-    suppressed.propagate = False
-    if not suppressed.handlers:
-        suppressed.addHandler(logging.NullHandler())
-    if os.environ.get("MONIKA_TRACE_SUPPRESSED") != "1":
-        suppressed.setLevel(logging.CRITICAL)
-    else:
-        suppressed.setLevel(logging.DEBUG)
-    return suppressed
-
-
-configure_suppressed_logger()
-
-
 def _close_and_clear_handlers(logger: logging.Logger) -> None:
     retained: list[logging.Handler] = []
     for h in list(logger.handlers):
         if type(h).__module__.startswith("_pytest"):
             retained.append(h)
             continue
-        try:
+        with suppress(Exception):
             h.close()
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
     logger.handlers[:] = retained
 
 
@@ -81,10 +64,8 @@ class LoggingRuntime:
     @classmethod
     def stop_listener(cls) -> None:
         if cls.queue_listener is not None:
-            try:
+            with suppress(Exception):
                 cls.queue_listener.stop()
-            except Exception:
-                logging.getLogger("monika.suppressed").debug("suppressed")
             cls.queue_listener = None
 
 
@@ -99,12 +80,9 @@ class _SafeRotatingFileHandler(logging.handlers.RotatingFileHandler):
     """Windows-safe rotating file handler that gracefully handles WinError 32 PermissionError during rotation."""
 
     def doRollover(self):
-        try:
+        # Another process holds an open file handle on Windows; keep writing cleanly until handle frees.
+        with suppress(PermissionError, OSError):
             super().doRollover()
-        except PermissionError, OSError:
-            # Another process holds an open file handle on Windows.
-            # Continue writing to active file stream without crashing until handle is freed.
-            logging.getLogger("monika.suppressed").debug("suppressed")
 
 
 def setup_logging(

@@ -65,8 +65,8 @@ async def _fetch_timesfm_cone(session: Any, symbol: str, timeframe: str) -> Opti
                 "horizon_steps": fc.get("horizon_steps", 12),
                 "drift": fc.get("drift", 0.0),
             }
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("TimesFM prior forecast lookup fallback for %s: %s", symbol, exc)
     return None
 
 
@@ -538,8 +538,8 @@ class SqlAlchemyServiceMarketStoreRepository(ServiceMarketStorePort):
                         b_val = float(bal_cfg)
                         if b_val > 0:
                             ref_equity = b_val
-                    except ValueError, TypeError:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except (ValueError, TypeError) as exc:
+                        logger.debug("Ignoring non-numeric initial paper balance %r: %s", bal_cfg, exc)
                 if ref_equity is None and risk_row and getattr(risk_row, "starting_equity", None):
                     sb_val = float(risk_row.starting_equity)
                     if sb_val > 0:
@@ -608,8 +608,8 @@ class SqlAlchemyServiceMarketStoreRepository(ServiceMarketStorePort):
                         ez = json.loads(str(latest_row.entry_zone))
                         if isinstance(ez, dict) and isinstance(ez.get("price"), (int, float)):
                             entry_val = float(ez["price"])
-                    except Exception:
-                        logging.getLogger("monika.suppressed").debug("suppressed")
+                    except Exception as exc:
+                        logger.debug("Ignoring malformed entry_zone JSON on latest analysis: %s", exc)
                 raw_paa = getattr(latest_row, "price_at_analysis", None)
                 if entry_val is None and isinstance(raw_paa, (int, float)):
                     entry_val = float(raw_paa)

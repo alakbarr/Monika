@@ -26,10 +26,10 @@ def _get_cli_version() -> str:
 
         if __version__:
             return __version__
-    except Exception:
+    except Exception as exc:
         import logging as _logging
 
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+        _logging.getLogger("TradingAgent.CLI").debug("CLI __version__ module lookup skipped: %s", exc)
     try:
         from importlib.metadata import version
 
@@ -140,10 +140,10 @@ def parse_args(args_list: Optional[List[str]] = None) -> argparse.Namespace:
         for sc in AVAILABLE_SUBCOMMANDS:
             if sc.name and sc.name not in subparsers.choices:
                 sc.register_subparser(subparsers)
-    except Exception:
+    except Exception as exc:
         import logging as _logging
 
-        _logging.getLogger("monika.suppressed").debug("suppressed")
+        _logging.getLogger("TradingAgent.CLI").debug("Optional plugin CLI subparser registration skipped: %s", exc)
 
     parser.add_argument("-q", "--query", type=str, default=None, help="Execute single one-shot query and exit")
     parser.add_argument("-r", "--raw", action="store_true", default=False, help="Print raw response without formatting")

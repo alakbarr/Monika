@@ -9,6 +9,7 @@ Trendlines, Rectangles, Indicators) and capture live MT5 chart screenshots
 for multimodal visual inference.
 """
 
+import asyncio
 import logging
 import os
 from typing import Any, Dict, Optional, Protocol, runtime_checkable
@@ -121,7 +122,7 @@ async def handle_capture_mt5_chart_screenshot(args: dict, **ctx) -> dict:
                 fallback_res.get("status") == "success" or "file_path" in fallback_res
             ):
                 filepath = str(fallback_res.get("file_path") or "")
-                if filepath and os.path.exists(filepath):
+                if filepath and await asyncio.to_thread(os.path.exists, filepath):
                     from monika.application.analysis.tools.domain.multimodal_tools import (
                         ChartVisionInput,
                         handle_chart_vision_analyze,

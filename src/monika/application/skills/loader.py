@@ -326,8 +326,8 @@ def is_playbook_eligible(skill_name: str, context: Optional[dict] = None) -> boo
                 f"[ProgressiveDisclosure] Skipping ineligible/demoted playbook: {skill_name} (status={meta.status})"
             )
             return False
-    except Exception:
-        logging.getLogger("monika.suppressed").debug("suppressed")
+    except Exception as exc:
+        logger.debug("Skill eligibility status check skipped for %s: %s", skill_name, exc)
     return True
 
 

@@ -146,8 +146,8 @@ class FundamentalStage:
             from monika.application.analysis.event_broadcaster import emit_analysis_event
 
             emit_analysis_event("analysis_step_start", {"step": "fundamental_brief", "stage": 1})
-        except Exception:
-            logging.getLogger("monika.suppressed").debug("suppressed")
+        except Exception as exc:
+            logger.debug("FundamentalStage event broadcast skipped: %s", exc)
 
         # Inject Anti-Anchoring / Flip-Flop streak if available as dynamic component
         dynamic_system_notes = ""

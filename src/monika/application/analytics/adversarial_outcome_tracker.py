@@ -44,7 +44,8 @@ async def compute_adversarial_check_correlation(
             else:
                 clean_total += 1
                 clean_wins += int(win)
-        except Exception:
+        except Exception as exc:
+            logger.debug("Skipping unparseable adversarial outcome row: %s", exc)
             continue
 
     if flagged_total < 5 or clean_total < 5:
