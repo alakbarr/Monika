@@ -15,7 +15,7 @@ from sqlalchemy import delete, or_, select
 
 from monika.core.primitives import clock
 from monika.core.primitives.async_session_lock import has_active_tx_context_manager
-from monika.domain.indicators.structure import (
+from monika.domain.indicators.smc.models import (
     FVGData,
     LiquidityZoneData,
     OrderBlockData,

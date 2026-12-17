@@ -4,14 +4,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from monika.infrastructure.llm.context_compaction import (
+from monika.infrastructure.llm.compaction import (
     ContextCompactionEngine,
     find_tool_pairing_balanced_cut,
     prune_session_tool_results,
     prune_tool_result_text,
 )
 from monika.infrastructure.llm.rate_limiting.streaming import StreamResult
-from monika.infrastructure.providers.anthropic_provider import AnthropicProvider
+from monika.infrastructure.providers.anthropic import AnthropicProvider
 from monika.infrastructure.providers.base_provider import MockBlock
 from monika.infrastructure.providers.deepseek_provider import DeepSeekProvider
 from monika.infrastructure.providers.gemini_provider import GeminiProvider, _gemini_stream_parser

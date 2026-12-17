@@ -1,6 +1,6 @@
 from typing import Any, Dict, List
 import pytest
-from monika.infrastructure.llm.caveman_compressor import compress_tool_payload
+from monika.core.llm.caveman_compressor import compress_tool_payload
 
 
 def test_compress_tool_payload_basic():

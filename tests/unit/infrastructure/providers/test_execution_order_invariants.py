@@ -276,9 +276,9 @@ async def test_provider_max_tokens_and_kwargs_signatures(monkeypatch, db_session
     monkeypatch.delenv("OPENAI_API_KEYS", raising=False)
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-key")
     monkeypatch.delenv("OPENROUTER_API_KEYS", raising=False)
-    from monika.infrastructure.providers.anthropic_provider import AnthropicProvider
+    from monika.infrastructure.providers.anthropic import AnthropicProvider
     from monika.infrastructure.providers.openai_provider import OpenAIProvider
-    from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
+    from monika.infrastructure.providers.openrouter import OpenRouterProvider
     from monika.infrastructure.providers.groq_provider import GroqProvider
     from monika.infrastructure.providers.ollama_provider import OllamaProvider
 

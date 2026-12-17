@@ -421,7 +421,7 @@ class TerminalProcessEngine:
                 "session_id": session_id,
             }
 
-        from monika.application.analysis.tools.kernel.env_sanitizer import get_sanitized_environment
+        from monika.core.security.env_sanitizer import get_sanitized_environment
 
         clean_env = get_sanitized_environment()
 

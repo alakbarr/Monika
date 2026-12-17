@@ -2,7 +2,7 @@ import pytest
 import json
 from unittest.mock import AsyncMock, patch, MagicMock
 from tests.conftest import create_mock_async_session
-from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
+from monika.infrastructure.providers.openrouter import OpenRouterProvider
 from monika.infrastructure.providers.llm_factory import LLMFactory, create_client, get_client_for_task
 
 
@@ -502,7 +502,7 @@ def test_openrouter_handle_rate_limit_classification():
 
 def test_openrouter_logger_name():
     """Memverifikasi namespace logger adalah TradingAgent.OpenRouterProvider."""
-    from monika.infrastructure.providers.openrouter_provider import logger
+    from monika.infrastructure.providers.openrouter import logger
 
     assert logger.name == "TradingAgent.OpenRouterProvider"
 

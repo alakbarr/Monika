@@ -15,7 +15,7 @@ from monika.infrastructure.browser.playwright_controller import (
     PlaywrightBrowserController,
     PlaywrightUnavailableError,
 )
-from monika.interfaces.gateway.acp_server import AcpServer
+from monika.application.services.acp_service import AcpServer
 
 
 class _FakePlaywrightPage:

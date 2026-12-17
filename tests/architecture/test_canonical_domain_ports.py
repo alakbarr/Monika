@@ -211,14 +211,3 @@ def test_relocated_pure_stateless_utilities_in_core_and_domain():
         validate_ohlcv_freshness(bars, "EURUSD", reference_date=datetime(2026, 11, 23, 1, 0, tzinfo=timezone.utc))
         == bars
     )
-
-    # Backward-compatible re-export shims still match canonical identity
-    from monika.infrastructure.credentials.error_taxonomy import ErrorClassifier as InfraErrorClassifier
-    from monika.infrastructure.data_ingestion.sources.validators import (
-        validate_ohlcv_freshness as infra_validate_ohlcv_freshness,
-    )
-    from monika.infrastructure.providers.base.json_parsing import extract_and_parse_json as infra_extract_json
-
-    assert InfraErrorClassifier is ErrorClassifier
-    assert infra_validate_ohlcv_freshness is validate_ohlcv_freshness
-    assert infra_extract_json is extract_and_parse_json

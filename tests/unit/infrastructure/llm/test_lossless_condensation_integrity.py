@@ -1,5 +1,5 @@
 import json
-from monika.infrastructure.llm.context_compaction import ContextCompactionEngine
+from monika.infrastructure.llm.compaction import ContextCompactionEngine
 from monika.application.analysis.tools.tools_definitions import minify_tool_definitions, make_strict_tool_definitions
 
 

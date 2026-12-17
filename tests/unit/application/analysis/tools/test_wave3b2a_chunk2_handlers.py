@@ -409,7 +409,9 @@ async def test_advanced_quant_and_regime_tools(monkeypatch: pytest.MonkeyPatch) 
 async def test_smc_and_structural_tools(monkeypatch: pytest.MonkeyPatch) -> None:
     import monika.application.analysis.calculators.liquidity_sweep_detector as lsd_mod
     import monika.application.analysis.calculators.volume_profile as vp_mod
-    import monika.domain.indicators.smc_advanced as smca_mod
+    import monika.domain.indicators.smc.advanced as smc_adv_mod
+    import monika.domain.indicators.smc.fvg as smc_fvg_mod
+    import monika.domain.indicators.smc.order_blocks as smc_ob_mod
 
     now = datetime.now(timezone.utc)
     bars_5 = [
@@ -503,7 +505,7 @@ async def test_smc_and_structural_tools(monkeypatch: pytest.MonkeyPatch) -> None
 
     # Structural handlers
     monkeypatch.setattr(
-        smca_mod,
+        smc_adv_mod,
         "detect_inducement",
         lambda df, swings, trend="bullish": SimpleNamespace(
             idm_detected=True,
@@ -517,7 +519,7 @@ async def test_smc_and_structural_tools(monkeypatch: pytest.MonkeyPatch) -> None
         ),
     )
     monkeypatch.setattr(
-        smca_mod,
+        smc_ob_mod,
         "detect_breaker_blocks",
         lambda df, obs: [
             SimpleNamespace(
@@ -533,7 +535,7 @@ async def test_smc_and_structural_tools(monkeypatch: pytest.MonkeyPatch) -> None
         ],
     )
     monkeypatch.setattr(
-        smca_mod,
+        smc_fvg_mod,
         "detect_inverted_fvg",
         lambda df, fvgs: [
             SimpleNamespace(
@@ -555,7 +557,7 @@ async def test_smc_and_structural_tools(monkeypatch: pytest.MonkeyPatch) -> None
 
     monkeypatch.setattr(lsd_mod, "_get_asian_session_range", fake_asian)
     monkeypatch.setattr(
-        smca_mod,
+        smc_adv_mod,
         "detect_judas_swing",
         lambda df_m15, asian_high, asian_low: SimpleNamespace(
             judas_detected=True,
@@ -569,7 +571,7 @@ async def test_smc_and_structural_tools(monkeypatch: pytest.MonkeyPatch) -> None
         ),
     )
     monkeypatch.setattr(
-        smca_mod,
+        smc_adv_mod,
         "detect_equal_highs_lows",
         lambda df, tolerance_pips=3.0: [
             SimpleNamespace(
@@ -577,8 +579,8 @@ async def test_smc_and_structural_tools(monkeypatch: pytest.MonkeyPatch) -> None
             )
         ],
     )
-    monkeypatch.setattr(smca_mod, "find_wick_to_wick_fvg", lambda df: [{"high": 105.0}])
-    monkeypatch.setattr(smca_mod, "detect_smt_divergence", lambda **kw: {"smt_detected": True})
+    monkeypatch.setattr(smc_fvg_mod, "find_wick_to_wick_fvg", lambda df: [{"high": 105.0}])
+    monkeypatch.setattr(smc_adv_mod, "detect_smt_divergence", lambda **kw: {"smt_detected": True})
 
     assert (await _smc_structural_tools.handle_get_inducements({}, executor=ex_res))["idm_detected"] is True
     assert (await _smc_structural_tools.handle_get_breaker_blocks({}, executor=ex_res))["count"] == 1

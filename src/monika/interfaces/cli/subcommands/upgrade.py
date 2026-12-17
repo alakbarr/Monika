@@ -138,7 +138,7 @@ class UpgradeSubcommand(Subcommand):
             env_updates["DATABASE_URL"] = pg_url
 
             # Test connection
-            from monika.interfaces.cli.setup_wizard import SetupWizard
+            from monika.interfaces.cli.wizard.runner import SetupWizard
 
             wizard = SetupWizard()
             pg_ok = await asyncio.to_thread(wizard._test_db_connection, pg_url)

@@ -13,11 +13,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from aiohttp import web
 
-from monika.infrastructure.providers.opencode_provider import (
-    OpenCodeProvider,
-    get_opencode_model_specs,
-    resolve_opencode_model,
-)
+from monika.infrastructure.providers.opencode.client import OpenCodeProvider
+from monika.infrastructure.providers.opencode.models import get_opencode_model_specs, resolve_opencode_model
 
 
 class _OpenCodeFourDialectMockServer:

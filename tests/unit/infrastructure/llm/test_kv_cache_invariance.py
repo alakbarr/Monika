@@ -8,7 +8,7 @@ import copy
 import pytest
 from unittest.mock import MagicMock
 
-from monika.infrastructure.llm.context_compaction import ContextCompactionEngine
+from monika.infrastructure.llm.compaction import ContextCompactionEngine
 from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
 from monika.infrastructure.llm.cache_warmer import (
     CacheWarmer,

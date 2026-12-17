@@ -17196,7 +17196,7 @@
       "StrategyProfileSelectResponse": {
         "properties": {
           "ai_engine": {
-            "default": "classic_confluence",
+            "default": "macro_regime_council",
             "title": "Ai Engine",
             "type": "string"
           },
@@ -17239,7 +17239,7 @@
       "StrategyProfileSpec": {
         "properties": {
           "ai_engine": {
-            "default": "classic_confluence",
+            "default": "macro_regime_council",
             "title": "Ai Engine",
             "type": "string"
           },
@@ -17360,7 +17360,7 @@
             "type": "string"
           },
           "ai_engine": {
-            "default": "classic_confluence",
+            "default": "macro_regime_council",
             "title": "Ai Engine",
             "type": "string"
           },

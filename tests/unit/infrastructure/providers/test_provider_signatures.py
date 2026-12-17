@@ -1,15 +1,15 @@
 import inspect
 from monika.infrastructure.providers.base_provider import BaseLLMClient
-from monika.infrastructure.providers.anthropic_provider import AnthropicProvider
+from monika.infrastructure.providers.anthropic import AnthropicProvider
 from monika.infrastructure.providers.gemini_provider import GeminiProvider
 from monika.infrastructure.providers.openai_provider import OpenAIProvider
-from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
+from monika.infrastructure.providers.openrouter import OpenRouterProvider
 from monika.infrastructure.providers.deepseek_provider import DeepSeekProvider
 from monika.infrastructure.providers.groq_provider import GroqProvider
 
 from monika.infrastructure.providers.ollama_provider import OllamaProvider
 from monika.infrastructure.providers.codex_provider import CodexProvider
-from monika.infrastructure.providers.opencode_provider import OpenCodeProvider
+from monika.infrastructure.providers.opencode.client import OpenCodeProvider
 from monika.infrastructure.providers.claude_agent_provider import ClaudeAgentProvider
 from monika.infrastructure.providers.llm_factory import FallbackClientWrapper
 

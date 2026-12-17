@@ -24,8 +24,8 @@ from monika.infrastructure.brokers.simulated_broker_adapter import SimulatedBrok
 from monika.infrastructure.brokers.idempotency_guard import IdempotencyGuard
 from monika.infrastructure.brokers.mt5.market_data import MT5MarketDataMixin
 from monika.infrastructure.credentials.credential_pool import CredentialPool
-from monika.infrastructure.credentials.taxonomy.classifier import ErrorClassifier
-from monika.infrastructure.credentials.taxonomy.reasons import FailoverReason
+from monika.core.errors.taxonomy.classifier import ErrorClassifier
+from monika.core.errors.taxonomy.reasons import FailoverReason
 from monika.infrastructure.data_ingestion.sources.bond_yields_fetcher import BondYieldFetcher
 from monika.infrastructure.data_ingestion.sources.dxy_yfinance import DXYFetcher
 from monika.infrastructure.data_ingestion.sources.fear_greed import FearGreedFetcher

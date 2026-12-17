@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.infrastructure.database.models import ContextSpillBlob
-from monika.infrastructure.llm.context_compaction import ContextCompactionEngine
+from monika.infrastructure.llm.compaction import ContextCompactionEngine
 from monika.infrastructure.llm.prompt_compressor import estimate_tokens
 
 logger = logging.getLogger("TradingAgent.PostgresSpillSubsystem")

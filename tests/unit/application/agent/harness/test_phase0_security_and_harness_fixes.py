@@ -37,7 +37,6 @@ from monika.application.analysis.tools.domain.spill_reader_tool import handle_re
 from monika.application.analysis.tools.file_patch_engine import FilePatchEngine
 from monika.application.analysis.tools.session_scope import bind_workspace_cwd, reset_workspace_cwd
 from monika.application.analysis.tools.terminal_process_engine import TerminalProcessEngine
-from monika.application.analysis.tools.tool_result_storage import ToolResultStorage
 from monika.application.services.agent_runtime_service import AgentRuntimeFacade
 from monika.core import platform as platform_mod
 from monika.core.config.role_profiles import get_role_capability_profile
@@ -631,8 +630,6 @@ async def test_session_isolated_kanban_taskboard_and_portable_data_dir(
     assert listed_other["count"] == 0
     assert (tmp_path / "portable_data" / "monika.db").exists()
 
-    storage = ToolResultStorage()
-    assert storage.storage_dir == (tmp_path / "portable_data" / "spill").resolve()
     proc_engine = TerminalProcessEngine()
     assert proc_engine.checkpoint_path == str((tmp_path / "portable_data" / "processes.json").resolve())
     tracker = todo_tool.TodoTracker()

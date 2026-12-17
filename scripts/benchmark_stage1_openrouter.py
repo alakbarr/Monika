@@ -44,7 +44,7 @@ from monika.application.analysis.prefetch.stage1_prefetcher import (
     prune_stage1_tools,
 )
 from monika.application.benchmark.db_access import guarded_tool_executor
-from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
+from monika.infrastructure.providers.openrouter import OpenRouterProvider
 from monika.core.analytics.pricing import cost_usd
 
 MODELS_TO_BENCHMARK = [

@@ -770,7 +770,11 @@ async def test_batch3b_remaining_branches(tmp_path, monkeypatch):
 
     with (
         monkeypatch.context() as mp,
-        patch.object(ex_lock.macro_handlers, "get_treasury_yields", AsyncMock(return_value={"y": 1})),
+        patch.object(
+            ex_lock.macro_handlers,
+            "get_treasury_yields",
+            AsyncMock(return_value={"yields_by_tenor": {"10Y": []}}),
+        ),
     ):
         mp.setattr(ex_lock, "_get_cached_tool_result", AsyncMock(side_effect=[None, RuntimeError("cache fail")]))
         mp.setattr(ex_lock, "_save_tool_cache", AsyncMock(side_effect=RuntimeError("save fail")))

@@ -14,9 +14,9 @@ from monika.core.telemetry.token_budgeter import TokenBudgetManager
 from monika.infrastructure.llm.adaptive_thinking import PerSymbolAdaptiveThinkingAllocator
 from monika.infrastructure.providers.base_provider import BaseLLMClient, prepare_provider_call
 from monika.infrastructure.providers.capabilities import resolve_effective_max_tokens
-from monika.infrastructure.providers.fallback_wrapper import FallbackClientWrapper
+from monika.infrastructure.providers.failover import FallbackClientWrapper
 from monika.infrastructure.providers.llm_factory import LLMFactory
-from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
+from monika.infrastructure.providers.openrouter import OpenRouterProvider
 
 REPO_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
 
@@ -312,7 +312,7 @@ class _DummyTokenClient(BaseLLMClient):
 
 def test_max_vs_xhigh_propagation_across_providers() -> None:
     """Ensure every provider keeps max strictly above xhigh without invalid downgrades."""
-    from monika.infrastructure.providers.anthropic_provider import AnthropicProvider
+    from monika.infrastructure.providers.anthropic import AnthropicProvider
     from monika.infrastructure.providers.capabilities import map_effort_for_model
     from monika.infrastructure.providers.gemini_provider import GeminiProvider
     from monika.infrastructure.providers.openai_provider import OpenAIProvider

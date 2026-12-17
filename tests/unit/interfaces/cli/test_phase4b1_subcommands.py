@@ -336,7 +336,7 @@ async def test_upgrade_subcommand_all_branches(monkeypatch: pytest.MonkeyPatch, 
 
     import monika.interfaces.cli.context as ctx_mod
     import monika.interfaces.cli.doctor as doc_mod
-    import monika.interfaces.cli.setup_wizard as sw_mod
+    import monika.interfaces.cli.wizard.runner as sw_mod
     from monika.core.config import settings as settings_mod
 
     # daemon active -> 1

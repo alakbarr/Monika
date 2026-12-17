@@ -350,16 +350,16 @@ def get_infra_runtime_bindings() -> dict[str, Any]:
         clamp_thinking_budget_to_answer_room,
     )
     from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
-    from monika.infrastructure.llm.caveman_compressor import compress_tool_payload
+    from monika.core.llm.caveman_compressor import compress_tool_payload
     from monika.infrastructure.llm.embedding import generate_gemini_embedding
     from monika.infrastructure.llm.instruction_budgeter import InstructionBudgeter
-    from monika.infrastructure.llm.model_discipline import get_model_discipline
+    from monika.core.llm.prompt_disciplines import get_model_discipline
     from monika.infrastructure.llm.prompt_compressor import (
         PromptBundleCompressor,
         estimate_tokens,
         truncate_to_budget,
     )
-    from monika.infrastructure.llm.prompt_disciplines import get_universal_execution_discipline
+    from monika.core.llm.prompt_disciplines import get_universal_execution_discipline
     from monika.infrastructure.llm.prompt_tiers import (
         TieredSystemPrompt,
         build_tiered_prompt,

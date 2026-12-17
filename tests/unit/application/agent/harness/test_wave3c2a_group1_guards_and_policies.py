@@ -498,7 +498,7 @@ def test_tool_batch_planner_all_branches(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def test_error_classifier_reexports() -> None:
-    from monika.application.agent.harness import error_classifier
+    from monika.core.errors import taxonomy as error_classifier
 
     assert "ErrorClassifier" in error_classifier.__all__
     classified = error_classifier.ErrorClassifier.classify(RuntimeError("rate limit 429"))

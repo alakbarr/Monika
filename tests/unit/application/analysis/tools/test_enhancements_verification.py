@@ -11,7 +11,7 @@ sys.path.insert(0, str(next(p for p in Path(__file__).resolve().parents if (p / 
 
 from monika.application.agent.chat_tool_router import ChatToolRouter
 from monika.domain.indicators.technical import detect_rsi_divergence
-from monika.domain.indicators.smc_advanced import detect_smt_divergence
+from monika.domain.indicators.smc.advanced import detect_smt_divergence
 from monika.application.analysis.tools.handlers.system_info import (
     handle_get_server_telemetry,
     handle_capture_terminal_screenshot,

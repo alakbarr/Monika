@@ -23,7 +23,7 @@ from monika.infrastructure.providers.capabilities import (
     DEFAULT_CAPABILITIES,
     get_model_capabilities,
 )
-from monika.infrastructure.providers.fallback_wrapper import FallbackClientWrapper
+from monika.infrastructure.providers.failover import FallbackClientWrapper
 from monika.interfaces.cli.commands.parser import parse_args
 
 

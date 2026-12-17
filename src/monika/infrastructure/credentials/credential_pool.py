@@ -21,7 +21,7 @@ from monika.core.container import (
     resolve_container_singleton,
 )
 from monika.core.security.log_redactor import mask_credential
-from monika.infrastructure.credentials.error_taxonomy import FailoverReason
+from monika.core.errors.taxonomy import FailoverReason
 
 logger = logging.getLogger(__name__)
 

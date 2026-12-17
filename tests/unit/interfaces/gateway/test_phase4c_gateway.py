@@ -19,10 +19,17 @@ from monika.interfaces.gateway import agent_runtime, api_server, webhook_ingress
 from monika.interfaces.gateway.webhook_normalizer import normalize_tradingview_payload
 
 
-def test_acp_server_main_entrypoint(monkeypatch: pytest.MonkeyPatch) -> None:
-    import monika.interfaces.gateway.acp_server as acp_mod
+def test_acp_server_main_entrypoint(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import io
+    import monika.application.services.acp_service as acp_mod
 
-    monkeypatch.setattr("monika.application.services.acp_service.run_acp_stdio", lambda: 0)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("monika.core.config.settings.load_settings", lambda: {})
+    monkeypatch.setattr(
+        "monika.application.services.agent_runtime_service.AgentRuntimeFacade.create_acp_default_loop",
+        staticmethod(lambda _s: MagicMock()),
+    )
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
     with pytest.raises(SystemExit) as exc:
         runpy.run_path(str(Path(acp_mod.__file__).resolve()), run_name="__main__")
     assert exc.value.code == 0

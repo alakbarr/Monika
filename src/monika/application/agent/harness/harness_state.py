@@ -345,7 +345,7 @@ def evaluate_response_phase(
     reasoning_content: Optional[str] = None,
 ) -> PhaseVerdict:
     """Post-LLM phase: Check truncation, safety refusals, and response quality."""
-    from monika.application.agent.harness.error_classifier import ErrorClassifier, RecoveryAction
+    from monika.core.errors.taxonomy import ErrorClassifier, RecoveryAction
 
     # 1. Truncation guard
     if _check_truncation(response, stop_reason):
@@ -392,7 +392,7 @@ def evaluate_response_phase(
 
 def handle_error_phase(state: HarnessState, exc: Exception) -> PhaseVerdict:
     """Error handling phase: Classify exception and assign recovery verdict."""
-    from monika.application.agent.harness.error_classifier import ErrorClassifier, RecoveryAction
+    from monika.core.errors.taxonomy import ErrorClassifier, RecoveryAction
 
     state.record_error()
     classified = ErrorClassifier.classify(exc)
@@ -492,7 +492,7 @@ def init_loop_run_state(
 ) -> LoopRunState:
     """Initialize LoopRunState, surface events, guard context, and turn state cleanly."""
     from monika.application.agent.harness.session_surface import SessionSurface
-    from monika.application.agent.turn_phase_machine import TurnState
+    from monika.application.agent.harness.turn_state import TurnState
     from monika.application.analysis.tools.tool_guardrails import DATA_READ_TOOLS, TERMINAL_ACTION_TOOLS
 
     effective_max_turns = max_turns or harness.max_tool_turns

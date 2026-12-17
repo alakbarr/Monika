@@ -17,7 +17,7 @@ from monika.application.agent.harness.stall_guard import StallGuard
 from monika.application.agent.harness.tool_repair import repair_tool_name
 from monika.application.agent.harness.turn_stop_auditor import TurnStopAuditor
 from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
-from monika.application.agent.turn_phase_machine import TurnState
+from monika.application.agent.harness.turn_state import TurnState
 from monika.application.analysis.tools.domain.computer_use_tool import (
     _SNAPSHOT_METADATA,
     get_snapshot_metadata_store,

@@ -13,7 +13,7 @@ from monika.application.agent.chat.prompt_builder import PromptBuilderMixin
 from monika.application.agent.chat.streaming import _FILE_WRITE_TOOLS
 from monika.application.agent.harness.turn_stop_auditor import TurnStopAuditor
 from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
-from monika.application.agent.turn_phase_machine import TurnState
+from monika.application.agent.harness.turn_state import TurnState
 from monika.application.analysis.tools.domain.plan_mode_tools import (
     ExitPlanModeInput,
     handle_exit_plan_mode,
@@ -23,7 +23,7 @@ from monika.application.analysis.tools.tool_guardrails import PlanModeGuard
 from monika.application.analysis.tools.unified_registry import run_security_interceptors
 from monika.core.security.nt_guard import SecurityViolationError
 from monika.core.security.tool_classification import FILE_WRITE_TOOLS, is_in_plan_mode, is_tool_error_payload
-from monika.interfaces.gateway.acp_server import AcpServer
+from monika.application.services.acp_service import AcpServer
 
 
 class _DummyCompactFallbackClient:

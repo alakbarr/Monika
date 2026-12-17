@@ -1,12 +1,7 @@
 """Unit tests for structured error classification pipeline (Phase 3)."""
 
 import pytest
-from monika.application.agent.harness.error_classifier import (
-    ErrorCategory,
-    RecoveryAction,
-    ClassifiedError,
-    ErrorClassifier,
-)
+from monika.core.errors.taxonomy import ErrorCategory, RecoveryAction, ClassifiedError, ErrorClassifier
 
 
 class DummyExceptionWithStatus(Exception):
@@ -152,7 +147,7 @@ def test_classify_response_clean():
 
 
 def test_sanitize_unicode_surrogates():
-    from monika.application.agent.harness.error_classifier import sanitize_unicode_surrogates
+    from monika.core.errors.taxonomy import sanitize_unicode_surrogates
 
     dirty = "EURUSD \ud83d\ude00 price \ud800\udc00 valid text"
     clean = sanitize_unicode_surrogates(dirty)
@@ -169,7 +164,7 @@ def test_sanitize_unicode_surrogates():
 
 
 def test_fallback_multimodal_to_text():
-    from monika.application.agent.harness.error_classifier import fallback_multimodal_to_text
+    from monika.core.errors.taxonomy import fallback_multimodal_to_text
 
     messages = [
         {"role": "user", "content": "Check chart below"},

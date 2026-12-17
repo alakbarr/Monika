@@ -2,7 +2,7 @@
 Unit tests for prompt quality gates (model-gated discipline and stop-as-truncated heuristic).
 """
 
-from monika.infrastructure.llm.model_discipline import get_model_discipline
+from monika.core.llm.prompt_disciplines import get_model_discipline
 from monika.application.analysis.prompt.prompt_assembler import PromptAssembler
 from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
 

@@ -721,11 +721,9 @@ async def test_harness_state_all_branches() -> None:
 
     assert HS.evaluate_response_phase(st, None, "MAX_TOKENS", assistant_content=[]).action == HS.PhaseAction.CONTINUE
     orig_classify = __import__(
-        "monika.application.agent.harness.error_classifier", fromlist=["ErrorClassifier"]
+        "monika.core.errors.taxonomy", fromlist=["ErrorClassifier"]
     ).ErrorClassifier.classify_response
-    err_mod = __import__(
-        "monika.application.agent.harness.error_classifier", fromlist=["ErrorClassifier", "RecoveryAction"]
-    )
+    err_mod = __import__("monika.core.errors.taxonomy", fromlist=["ErrorClassifier", "RecoveryAction"])
     try:
         err_mod.ErrorClassifier.classify_response = staticmethod(
             lambda _d: SimpleNamespace(recovery=err_mod.RecoveryAction.INJECT_NUDGE, nudge_text="keep going")

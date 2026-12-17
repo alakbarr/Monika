@@ -14,7 +14,6 @@ import pytest
 from monika.application.agent.harness import (
     pseudo_tool_parser,
     tool_argument_coercion,
-    tool_batch_executor,
     tool_deep_repair,
     tool_outcome_processor,
     tool_repair,
@@ -645,105 +644,6 @@ def test_tool_repair_and_coercion_and_deep_repair(monkeypatch: pytest.MonkeyPatc
     tool_deep_repair._replace_enum_value(list_enum_args["items"], "bull", "bullish")
     tool_deep_repair._replace_enum_value("scalar", "bull", "bullish")
     assert list_enum_args["items"][0] == "bullish" and list_enum_args["items"][2][0] == "bullish"
-
-
-# ---------------------------------------------------------------------------
-# tool_batch_executor.py
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_tool_batch_executor_all_branches(monkeypatch: pytest.MonkeyPatch) -> None:
-    PBE = tool_batch_executor.PersistBeforeExecuteBarrier
-    assert await PBE.persist_or_abort(None, []) == (True, None)
-
-    async def _fail_persist(_p: List[Dict[str, Any]]) -> bool:
-        return False
-
-    async def _err_persist(_p: List[Dict[str, Any]]) -> bool:
-        raise RuntimeError("disk full")
-
-    assert (await PBE.persist_or_abort(_fail_persist, []))[0] is False
-    assert (await PBE.persist_or_abort(_err_persist, []))[0] is False
-
-    # ESTOP active before round
-    monkeypatch.setattr(tool_batch_executor, "is_estop_active", lambda: True)
-    monkeypatch.setattr(tool_batch_executor, "get_estop_details", lambda: {"reason": "manual halt"})
-    coord = tool_batch_executor.TurnToolRoundCoordinator(valid_tool_names={"get_price", "place_order", "custom_op"})
-    v_estop = await coord.execute_tool_round([], lambda _n, _a: asyncio.sleep(0))
-    assert v_estop.action == "break" and "manual halt" in (v_estop.halt_reason or "")
-
-    # Clear ESTOP; test invalid-only batch (dup, unknown, bad JSON)
-    monkeypatch.setattr(tool_batch_executor, "is_estop_active", lambda: False)
-    v_inv = await coord.execute_tool_round(
-        [
-            {"id": "1", "function": {"name": "get_price", "arguments": "{}"}},
-            {"id": "2", "function": {"name": "get_price", "arguments": "{}"}},  # duplicate if valid; wait 1st is valid!
-        ],
-        lambda _n, _a: asyncio.sleep(0, result={"ok": True}),
-    )
-    assert v_inv.action == "continue"
-
-    v_only_inv = await coord.execute_tool_round(
-        [
-            {"id": "1", "function": {"name": "bogus", "arguments": "{}"}},
-            {"id": "2", "function": {"name": "get_price", "arguments": "{bad"}},
-        ],
-        lambda _n, _a: asyncio.sleep(0),
-    )
-    assert v_only_inv.action == "continue" and len(v_only_inv.tool_results) == 2
-
-    # Persist failure
-    coord_fail_p = tool_batch_executor.TurnToolRoundCoordinator(persist_callback=_fail_persist)
-    v_pf = await coord_fail_p.execute_tool_round(
-        [{"id": "1", "function": {"name": "get_price", "arguments": {"s": "EURUSD"}}}],
-        lambda _n, _a: asyncio.sleep(0),
-    )
-    assert v_pf.persistence_failed is True
-
-    # Read + mutation + trade_ + error + media_blocks + mid-batch ESTOP
-    calls_made = 0
-
-    async def _exec(name: str, _args: Dict[str, Any]) -> Any:
-        nonlocal calls_made
-        calls_made += 1
-        if name == "custom_op":
-            raise RuntimeError("tool boom")
-        if name == "get_price":
-            return {"content_blocks": [{"type": "image", "source": {"data": "abc"}}], "ok": True}
-        return "ok"
-
-    async def _ok_persist(_p: List[Dict[str, Any]]) -> bool:
-        return True
-
-    coord_ok = tool_batch_executor.TurnToolRoundCoordinator(
-        persist_callback=_ok_persist,
-        valid_tool_names={"get_price", "place_order", "trade_check", "custom_op"},
-    )
-    estop_seq = iter([False, False, True])
-    monkeypatch.setattr(tool_batch_executor, "is_estop_active", lambda: next(estop_seq, True))
-    v_mix = await coord_ok.execute_tool_round(
-        [
-            {"id": "r1", "function": {"name": "get_price", "arguments": "{}"}},
-            {"id": "m1", "function": {"name": "custom_op", "arguments": "{}"}},
-            {"id": "m2", "function": {"name": "trade_check", "arguments": "{}"}},
-        ],
-        _exec,
-    )
-    assert any("media_blocks" in r for r in v_mix.tool_results)
-    assert any("ESTOP" in r["content"] for r in v_mix.tool_results)
-
-    # Empty string raw_arguments, mutation-only batch with mutation verb (no read calls)
-    coord_mut = tool_batch_executor.TurnToolRoundCoordinator(
-        persist_callback=_ok_persist,
-        valid_tool_names={"execute_trade_step"},
-    )
-    monkeypatch.setattr(tool_batch_executor, "is_estop_active", lambda: False)
-    v_mut_only = await coord_mut.execute_tool_round(
-        [{"id": "e1", "function": {"name": "execute_trade_step", "arguments": ""}}],
-        _exec,
-    )
-    assert v_mut_only.action == "continue" and len(v_mut_only.tool_results) == 1
 
 
 # ---------------------------------------------------------------------------

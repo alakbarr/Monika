@@ -48,7 +48,7 @@ async def handle_get_inducements(args: dict, **ctx) -> dict:
     trend = args.get("trend", "bullish")
 
     try:
-        from monika.domain.indicators.smc_advanced import detect_inducement
+        from monika.domain.indicators.smc.advanced import detect_inducement
 
         store = _market_store()
 
@@ -115,7 +115,7 @@ async def handle_get_breaker_blocks(args: dict, **ctx) -> dict:
     timeframe = args.get("timeframe", "H4")
 
     try:
-        from monika.domain.indicators.smc_advanced import detect_breaker_blocks
+        from monika.domain.indicators.smc.order_blocks import detect_breaker_blocks
 
         store = _market_store()
         bars: Any = await store.list_ohlcv_bars(
@@ -196,7 +196,7 @@ async def handle_get_inverted_fvg(args: dict, **ctx) -> dict:
     lookback = int(args.get("lookback", 150))
 
     try:
-        from monika.domain.indicators.smc_advanced import detect_inverted_fvg
+        from monika.domain.indicators.smc.fvg import detect_inverted_fvg
 
         store = _market_store()
         bars: Any = await store.list_ohlcv_bars(
@@ -302,7 +302,7 @@ async def handle_get_judas_swing(args: dict, **ctx) -> dict:
 
     try:
         from monika.application.analysis.calculators.liquidity_sweep_detector import _get_asian_session_range
-        from monika.domain.indicators.smc_advanced import detect_judas_swing
+        from monika.domain.indicators.smc.advanced import detect_judas_swing
 
         asian_range = await _get_asian_session_range(session, symbol, settings)
         if not asian_range:
@@ -370,7 +370,7 @@ async def handle_get_equal_highs_lows(args: dict, **ctx) -> dict:
     tolerance_pips = float(args.get("tolerance_pips", 3.0))
 
     try:
-        from monika.domain.indicators.smc_advanced import detect_equal_highs_lows
+        from monika.domain.indicators.smc.advanced import detect_equal_highs_lows
 
         bars: Any = await _market_store().list_ohlcv_bars(
             symbol=symbol,
@@ -428,7 +428,7 @@ async def handle_get_wick_to_wick_fvg(args: dict, **ctx) -> dict:
     timeframe = args.get("timeframe", "H4")
 
     try:
-        from monika.domain.indicators.smc_advanced import find_wick_to_wick_fvg
+        from monika.domain.indicators.smc.fvg import find_wick_to_wick_fvg
 
         bars: Any = await _market_store().list_ohlcv_bars(
             symbol=symbol,
@@ -486,7 +486,7 @@ async def handle_get_smt_divergence(
         return {"status": "unavailable", "message": "Database session required for get_smt_divergence"}
 
     try:
-        from monika.domain.indicators.smc_advanced import detect_smt_divergence
+        from monika.domain.indicators.smc.advanced import detect_smt_divergence
 
         store = _market_store()
 

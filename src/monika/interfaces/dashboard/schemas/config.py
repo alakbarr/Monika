@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import Field, field_validator
 
+from monika.core.config.strategy_profiles import DEFAULT_AI_ENGINE
 from monika.core.serialization import coerce_str_list
 from monika.interfaces.dashboard.schemas.system import BaseSchema, ResponseSchema
 
@@ -39,7 +40,7 @@ class StrategyProfileSpec(ResponseSchema):
     short_name: str
     description: str
     decision_mode: str
-    ai_engine: str = "classic_confluence"
+    ai_engine: str = DEFAULT_AI_ENGINE
     expected_trades_per_year: str
     expected_win_rate_pct: str
     expected_cagr_pct: str
@@ -59,7 +60,7 @@ class StrategyProfilesResponse(ResponseSchema):
     active_profile: str
     previous_strategy_profile: Optional[str] = None
     decision_mode: str
-    ai_engine: str = "classic_confluence"
+    ai_engine: str = DEFAULT_AI_ENGINE
     paper_trading_enabled: bool = True
     risk_percent_per_trade: float = 1.25
     max_risk_amount_usd: Optional[float] = None
@@ -73,7 +74,7 @@ class StrategyProfileSelectResponse(ResponseSchema):
     status: str = "success"
     strategy_profile: str
     decision_mode: str
-    ai_engine: str = "classic_confluence"
+    ai_engine: str = DEFAULT_AI_ENGINE
     paper_trading_enabled: bool = True
     reloaded: bool = False
     message: str = ""

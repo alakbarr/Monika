@@ -26,7 +26,7 @@ from monika.application.analysis.tools.handlers.news_tools import handle_get_new
 from monika.application.analysis.tools.handlers.market_data_tools import handle_get_price_history
 from monika.application.agent.chat_tool_router import ChatToolRouter
 from monika.application.analysis.tools.tools_definitions import OPERATOR_INTERACTIVE_TOOLS
-from monika.infrastructure.llm.caveman_compressor import compress_tool_payload
+from monika.core.llm.caveman_compressor import compress_tool_payload
 
 
 class MockFedRow:

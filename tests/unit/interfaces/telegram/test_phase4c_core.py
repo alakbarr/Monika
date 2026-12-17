@@ -21,7 +21,7 @@ from monika.interfaces.telegram import (
     voice_transcribe,
 )
 from monika.interfaces.telegram.chat_agent import TelegramChatAgent
-from monika.interfaces.telegram.command_specs import CommandSpec, CommandType
+from monika.core.config.operator_commands import CommandSpec, CommandType
 from monika.interfaces.telegram.formatters import report_builders
 from monika.interfaces.telegram.formatters.text_builders import TelegramFormatter
 from monika.interfaces.telegram.handlers import trading_commands

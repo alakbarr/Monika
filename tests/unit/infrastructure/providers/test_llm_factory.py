@@ -39,7 +39,7 @@ def test_resolve_provider(mock_settings):
 
 
 def test_create_client_instance_anthropic(mock_settings):
-    from monika.infrastructure.providers.anthropic_provider import AnthropicProvider
+    from monika.infrastructure.providers.anthropic import AnthropicProvider
 
     with (
         patch.dict("os.environ", {"ANTHROPIC_API_KEY": "sk-ant-test"}),
@@ -627,7 +627,7 @@ def test_role_provider_override_gemini_3_8_flash_and_openrouter_coexistence():
     import copy
     from monika.core.config.settings import load_settings
     from monika.infrastructure.providers.gemini_provider import GeminiProvider
-    from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
+    from monika.infrastructure.providers.openrouter import OpenRouterProvider
 
     settings = copy.deepcopy(load_settings())
     settings["llm"].setdefault("model_catalog", {})["gemini-3.8-flash"] = {"provider": "openrouter"}
@@ -679,7 +679,7 @@ def test_role_provider_override_gemini_3_8_flash_and_openrouter_coexistence():
 
 
 def test_role_provider_override_across_all_direct_vendors():
-    from monika.infrastructure.providers.anthropic_provider import AnthropicProvider
+    from monika.infrastructure.providers.anthropic import AnthropicProvider
     from monika.infrastructure.providers.deepseek_provider import DeepSeekProvider
     from monika.infrastructure.providers.openai_provider import OpenAIProvider
     from monika.infrastructure.providers.zai_provider import ZAIProvider
@@ -783,7 +783,7 @@ def test_cross_vendor_fallback_chain_preserves_incompatible_fallback_provider():
 
 
 def test_explicit_provider_prefix_preserves_catalog_thinking_and_strips_prefix():
-    from monika.infrastructure.providers.anthropic_provider import AnthropicProvider
+    from monika.infrastructure.providers.anthropic import AnthropicProvider
 
     settings = {
         "llm": {
@@ -819,7 +819,7 @@ def test_explicit_provider_prefix_preserves_catalog_thinking_and_strips_prefix()
 
 def test_same_model_cross_provider_fallback_chain():
     from monika.infrastructure.providers.gemini_provider import GeminiProvider
-    from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
+    from monika.infrastructure.providers.openrouter import OpenRouterProvider
 
     settings = {
         "llm": {

@@ -18,11 +18,9 @@ from monika.core.config.operator_commands import (
     format_quick_operator_commands,
 )
 from monika.core.security.tool_classification import CORE_META_TOOLS, ToolCategory, normalize_tool_category
-from monika.interfaces.telegram.command_specs import DEFAULT_COMMAND_SPECS as TG_COMMAND_SPECS
 
 
 def test_operator_commands_ssot_eliminates_ghost_commands() -> None:
-    assert DEFAULT_COMMAND_SPECS is TG_COMMAND_SPECS
     tg_names = {spec.name for spec in DEFAULT_COMMAND_SPECS}
     cli_names = {spec.name for spec in CLI_COMMAND_SPECS}
 

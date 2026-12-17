@@ -144,7 +144,6 @@ def test_r43_unified_plugin_engine_and_singletons_in_container():
         get_timed_question_wait,
     )
     from monika.application.analysis.tools.registry import ToolRegistry
-    from monika.application.analysis.tools.tool_result_storage import ToolResultStorage
     from monika.application.plugins.engine.engine import PluginEngine
     from monika.application.plugins.engine.hooks import HookDispatcher, get_plugin_manager
     from monika.application.scheduler.unified_cron_engine import UnifiedCronEngine
@@ -206,7 +205,6 @@ def test_r43_unified_plugin_engine_and_singletons_in_container():
         (lambda: StrategyDecayMonitor.get_instance(), StrategyDecayMonitor),
         (lambda: AdHocSubagentManager.get_instance(), AdHocSubagentManager),
         (lambda: TreeBudgetTracker.get_instance(), TreeBudgetTracker),
-        (lambda: ToolResultStorage.get_instance(), ToolResultStorage),
         (lambda: MarketSnapshotService.get_instance(), MarketSnapshotService),
         (lambda: PairingManager.get_instance(), PairingManager),
         (lambda: UnifiedCronEngine.get_instance(), UnifiedCronEngine),

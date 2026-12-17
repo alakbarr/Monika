@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from sqlalchemy.ext.asyncio import AsyncSession
 from monika.application.analysis.tools.executor import ToolExecutor
 from monika.infrastructure.providers.base_provider import BaseLLMClient
-from monika.infrastructure.providers.anthropic_provider import AnthropicProvider
+from monika.infrastructure.providers.anthropic import AnthropicProvider
 
 
 @pytest.mark.asyncio

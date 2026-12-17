@@ -16,12 +16,7 @@ from typing import AsyncContextManager, Mapping, Optional, Protocol, Sequence, r
 
 import pandas as pd
 
-from monika.domain.indicators.structure import (
-    FVGData,
-    LiquidityZoneData,
-    OrderBlockData,
-    StructureBreakData,
-)
+from monika.domain.indicators.smc.models import FVGData, LiquidityZoneData, OrderBlockData, StructureBreakData
 
 
 @runtime_checkable

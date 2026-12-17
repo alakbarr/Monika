@@ -34,7 +34,7 @@ if sys.stdout.encoding != "utf-8":
 
 from monika.core.config.settings import load_all_config
 from monika.interfaces.cli.platform_compat import ensure_utf8_streams
-from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
+from monika.infrastructure.providers.openrouter import OpenRouterProvider
 
 ensure_utf8_streams()
 from monika.infrastructure.llm.rate_limiting.openrouter_rate_limiter import get_paid_key

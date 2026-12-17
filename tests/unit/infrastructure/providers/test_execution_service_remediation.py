@@ -74,7 +74,7 @@ def test_gemini_provider_generate_accepts_kwargs():
 
 
 def test_openrouter_provider_generate_content_accepts_kwargs():
-    from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
+    from monika.infrastructure.providers.openrouter import OpenRouterProvider
     import inspect
 
     sig = inspect.signature(OpenRouterProvider.generate_content)

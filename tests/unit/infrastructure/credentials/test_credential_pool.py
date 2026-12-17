@@ -12,7 +12,7 @@ from monika.infrastructure.credentials.credential_pool import (
     KeyHealth,
     get_credential_pool,
 )
-from monika.infrastructure.credentials.error_taxonomy import FailoverReason
+from monika.core.errors.taxonomy import FailoverReason
 
 
 def test_credential_pool_exponential_backoff():

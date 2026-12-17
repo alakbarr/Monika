@@ -8,7 +8,7 @@ Market Structure Application Service.
 
 Orchestrates market structure primitive detection (Swing Points, S/R Zones,
 Liquidity Pools, FVGs, Order Blocks, BOS/CHoCH) by composing pure domain
-algorithms in `monika.domain.indicators.structure` with an injected
+algorithms in `monika.domain.indicators.smc` with an injected
 `MarketStructureStorePort` (F6-CRIT-23: composition + savepoint isolation).
 """
 
@@ -23,19 +23,15 @@ from typing import Any, Mapping, Optional, Sequence, Union
 import pandas as pd
 
 from monika.core.container import get_container
-from monika.domain.indicators.structure import (
-    FVGData,
-    LiquidityZoneData,
+from monika.domain.indicators.smc.models import FVGData, LiquidityZoneData, OrderBlockData, StructureBreakData
+from monika.domain.indicators.smc.structure_breaks import (
     MarketStructureAnalyzer as DomainMarketStructureAnalyzer,
-    OrderBlockData,
-    StructureBreakData,
     detect_structure_breaks,
-    find_fvg,
     find_liquidity_zones,
-    find_order_blocks,
-    find_sr_zones,
-    find_swings,
 )
+from monika.domain.indicators.smc.fvg import find_fvg
+from monika.domain.indicators.smc.order_blocks import find_order_blocks
+from monika.domain.indicators.smc.swings import find_sr_zones, find_swings
 from monika.domain.ports.indicator_store_port import MarketStructureStorePort
 
 logger = logging.getLogger("TradingAgent.Services.MarketStructure")

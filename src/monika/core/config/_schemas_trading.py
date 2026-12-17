@@ -10,6 +10,7 @@ from typing import Any, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
+from monika.core.config._strategy_profile_catalog import DEFAULT_AI_ENGINE
 from monika.core.config.risk_defaults import (
     DEFAULT_AI_RISK_MULTIPLIER,
     DEFAULT_ALLOW_HEDGING,
@@ -677,7 +678,7 @@ class TradingConfig(SubscriptableConfig):
     strategy_profile: str | None = Field(default="penta_multi_asset")
     previous_strategy_profile: str | None = Field(default=None)
     decision_mode: Literal["ai_only", "hybrid", "quant_profile"] | None = Field(default="hybrid")
-    ai_engine: Literal["classic_confluence", "macro_regime_council"] | None = Field(default="macro_regime_council")
+    ai_engine: Literal["classic_confluence", "macro_regime_council"] | None = Field(default=DEFAULT_AI_ENGINE)
     allow_hedging: bool | None = Field(default=DEFAULT_ALLOW_HEDGING)
     cost_mode: str | None = "standard"
     stage1_self_consistency_enabled: bool | None = True

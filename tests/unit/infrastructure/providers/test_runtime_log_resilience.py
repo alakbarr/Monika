@@ -11,7 +11,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from monika.application.agent.monitors.memory_supervisor import MemorySupervisor
-from monika.application.analysis.council.macro_council_runner import MacroCouncilRunner
 from monika.application.analysis.recursive_harness.prober import ScenarioBasedProbeRunner
 from monika.application.scheduler.scraper_runner import ScraperRunner
 from monika.application.scheduler.strategy_synthesis_scheduler import StrategySynthesisScheduler
@@ -514,41 +513,8 @@ async def test_decision_batch_pacing_and_item_discriminator() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Cluster 10 & 11: MacroCouncil _per_model_timeout & StrategySynthesis pre-filter
+# Cluster 11: StrategySynthesis pre-filter
 # ---------------------------------------------------------------------------
-@pytest.mark.asyncio
-async def test_macro_council_passes_bounded_per_model_timeout() -> None:
-    seen_kwargs: list[dict] = []
-
-    async def _fake_gen_json(**kwargs):
-        seen_kwargs.append(dict(kwargs))
-        return {"ok": True}
-
-    fake_client = SimpleNamespace(generate_json=_fake_gen_json)
-    gateway = SimpleNamespace(resolve_client_with_fallback=lambda *_a, **_kw: fake_client)
-
-    runner = MacroCouncilRunner(
-        settings={"llm": {"task_roles": {"specialist_sentiment": {"thinking": "medium"}}}},
-        model_gateway=gateway,
-        analysis_data=MagicMock(),
-        macro_data=MagicMock(),
-    )
-    out = await runner._invoke_role_json("specialist_sentiment", "sys", "usr", {})
-    assert out == {"ok": True}
-    assert seen_kwargs[0]["_per_model_timeout"] == pytest.approx(40.5)
-
-    # Short explicit timeout (<=25s) passes eff_timeout directly
-    runner_short = MacroCouncilRunner(
-        settings={},
-        model_gateway=gateway,
-        analysis_data=MagicMock(),
-        macro_data=MagicMock(),
-        per_call_timeout_seconds=10.0,
-    )
-    await runner_short._invoke_role_json("specialist_sentiment", "sys", "usr", {})
-    assert seen_kwargs[1]["_per_model_timeout"] == pytest.approx(10.0)
-
-
 @pytest.mark.asyncio
 async def test_strategy_synthesis_prefilters_rejected_concepts_once(caplog) -> None:
     sss = StrategySynthesisScheduler(

@@ -12,8 +12,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from httpx import ASGITransport, AsyncClient
 import pytest
 
-from monika.application.analysis.council.macro_council_dispatch import dispatch_macro_council_cycle
-from monika.application.analysis.council.macro_council_runner import MacroCouncilRunner
 from monika.application.analysis.prefetch.council_macro_context import (
     COUNCIL_PILLAR_REPRESENTATIVES,
     build_council_macro_and_timesfm_context,
@@ -76,6 +74,10 @@ def test_trailing_math_and_strategy_profile_flags() -> None:
     assert is_macro_regime_council_mode({"trading": {"ai_engine": "macro_regime_council"}}) is True
     assert is_classic_stage2_disabled({"trading": {"decision_mode": "quant_profile"}}) is True
     assert (
+        is_classic_stage2_disabled({"trading": {"ai_engine": "macro_regime_council", "decision_mode": "hybrid"}})
+        is False
+    )
+    assert (
         is_classic_stage2_disabled({"trading": {"ai_engine": "classic_confluence", "decision_mode": "ai_only"}})
         is False
     )
@@ -137,7 +139,13 @@ async def test_news_responder_noul_parsing_exemptions_and_stage2_suppression(mon
 
     exec_svc = SimpleNamespace(modify_position_sl_tp=AsyncMock(), get_current_price=AsyncMock(return_value=5930.0))
     watcher = SimpleNamespace(
-        settings={"trading": {"ai_engine": "macro_regime_council", "news_watcher": {"breaking_tighten_sl": True}}},
+        settings={
+            "trading": {
+                "ai_engine": "macro_regime_council",
+                "decision_mode": "quant_profile",
+                "news_watcher": {"breaking_tighten_sl": True},
+            }
+        },
         _execution_service=exec_svc,
         _position_guardian=SimpleNamespace(check_and_protect=AsyncMock()),
         _per_asset_stage=SimpleNamespace(run_all=AsyncMock()),
@@ -184,6 +192,32 @@ async def test_news_responder_noul_parsing_exemptions_and_stage2_suppression(mon
     assert watcher2._tighten_sl_on_breaking_news.await_count == 2
     watcher2._per_asset_stage.run_all.assert_not_called()
 
+    # Penta hybrid mode (ai_engine=macro_regime_council, decision_mode=hybrid) keeps Stage-2 reanalysis active
+    old_news_item = SimpleNamespace(
+        title="CPI Beat", summary="Hot CPI print", published_at=datetime.now(UTC) - timedelta(hours=1)
+    )
+    watcher_hybrid = SimpleNamespace(
+        **{
+            **watcher.__dict__,
+            "settings": {
+                "trading": {
+                    "ai_engine": "macro_regime_council",
+                    "decision_mode": "hybrid",
+                    "news_watcher": {"breaking_tighten_sl": True},
+                }
+            },
+            "_last_reanalysis": {},
+            "_targeted_reruns_today": 0,
+            "_per_asset_stage": SimpleNamespace(run_all=AsyncMock()),
+            "_fundamental_stage": SimpleNamespace(patch_brief=AsyncMock()),
+            "_position_guardian": SimpleNamespace(check_and_protect=AsyncMock()),
+            "_tighten_sl_on_breaking_news": AsyncMock(),
+            "_run_targeted_reanalysis_and_route": AsyncMock(),
+        }
+    )
+    await _news_responder.trigger_reanalysis(watcher_hybrid, [old_news_item], ["EURUSD"])
+    watcher_hybrid._run_targeted_reanalysis_and_route.assert_awaited_once()
+
 
 @pytest.mark.asyncio
 async def test_post_release_trigger_friday_and_preflight_council_guards(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -195,29 +229,37 @@ async def test_post_release_trigger_friday_and_preflight_council_guards(monkeypa
 
     fund = SimpleNamespace(patch_brief=AsyncMock(return_value=True))
     pa = PostReleaseAnalyzer(
-        settings={"trading": {"ai_engine": "macro_regime_council"}},
+        settings={"trading": {"ai_engine": "macro_regime_council", "decision_mode": "quant_profile"}},
         per_asset_stage=None,
         fundamental_stage=fund,
     )
     await pa._do_targeted_reanalysis(["XAUUSD"], "US CPI", [SimpleNamespace(event_name="CPI YoY", currency="USD")])
     fund.patch_brief.assert_awaited_once()
 
-    # 2. TriggerChecker._background_reanalysis & _trigger_actions Stage-2 suppression
+    # 2. TriggerChecker._background_reanalysis & _trigger_actions Stage-2 suppression (quant_profile only)
     tc = TriggerChecker(
-        settings={"trading": {"ai_engine": "macro_regime_council"}},
+        settings={"trading": {"ai_engine": "macro_regime_council", "decision_mode": "quant_profile"}},
         per_asset_stage=SimpleNamespace(run_one=AsyncMock()),
     )
     await tc._background_reanalysis("EURUSD")
     tc._per_asset.run_one.assert_not_called()
 
-    # _trigger_actions non-validation branch with is_classic_stage2_disabled=True
+    # _trigger_actions non-validation branch with is_classic_stage2_disabled=True (quant_profile)
     from monika.application.scheduler import trigger_checker as tc_mod
+
+    monkeypatch.setattr(tc_mod, "get_session", lambda **_kw: _FakeTx(object()))
+    tc_hybrid = TriggerChecker(
+        settings={"trading": {"ai_engine": "macro_regime_council", "decision_mode": "hybrid"}},
+        per_asset_stage=SimpleNamespace(run_one=AsyncMock()),
+    )
+    await tc_hybrid._background_reanalysis("EURUSD")
+    tc_hybrid._per_asset.run_one.assert_awaited_once()
 
     monkeypatch.setattr(_trigger_actions, "validate_non_exit_trigger_with_decision_model", AsyncMock(return_value=True))
     monkeypatch.setattr(tc_mod, "send_trigger_notification", AsyncMock(), raising=False)
     trig = SimpleNamespace(id=7, trigger_type="price_level", condition_json=json.dumps({"target_price": 1.1}))
     action_checker = SimpleNamespace(
-        settings={"trading": {"ai_engine": "macro_regime_council"}},
+        settings={"trading": {"ai_engine": "macro_regime_council", "decision_mode": "quant_profile"}},
         _per_asset=SimpleNamespace(run_one=AsyncMock()),
         _dry_run=True,
         _exec_svc=None,
@@ -864,29 +906,10 @@ async def test_audit_trail_brief_history_routes_and_telegram(
     assert len(await repo.list_briefs(limit=5, tx_opener=_SessCtx)) == 3
     assert (await DashboardQueryService.get_brief_history(limit=5, session_factory=_SessCtx))["total"] == 3
 
-    # 2. MacroCouncilRunner build_rejected_analysis_payload & dispatch rejected persistence
-    rej_item = {
-        "symbol": "GBPUSD",
-        "approved": False,
-        "reason": "judge_rejected",
-        "direction": "sell",
-        "asset_class": "FX_Crosses",
-        "archetype_id": "A4_24H_SWEEP_SELL",
-        "entry_price": 1.25,
-        "stop_loss": 1.26,
-        "take_profit": 1.24,
-        "confidence": 0.61,
-        "trailing_override": {},
-        "grounding": {"macro_regime": "RISK_OFF"},
-        "audit_trace": {
-            "specialists": {"specialist_macro": {"stance": "bearish"}},
-            "debate": {"judge": {"rationale": "Weak R:R"}},
-        },
+    audit_trace_sample = {
+        "specialists": {"specialist_macro": {"stance": "bearish"}},
+        "debate": {"judge": {"rationale": "Weak R:R"}},
     }
-    rej_payload = MacroCouncilRunner.build_rejected_analysis_payload(rej_item, generated_at=datetime.now(UTC))
-    assert rej_payload["decision"] == "avoid"
-    assert rej_payload["_audit_fields"]["execution_status"] == "rejected"
-    assert rej_payload["_audit_fields"]["debate_verdict"] == "REJECT"
 
     # 3. DashboardAnalysisService get_decision_dossier macro_council_scorecard surfacing
     sc = build_macro_council_scorecard(
@@ -911,7 +934,7 @@ async def test_audit_trail_brief_history_routes_and_telegram(
         decision="buy",
         confidence=0.83,
         confluence_factors_json=json.dumps({MACRO_COUNCIL_SCORECARD_KEY: sc, "key_evidence": ["E1", "E2"]}),
-        specialist_biases_json=json.dumps(rej_item["audit_trace"]),
+        specialist_biases_json=json.dumps(audit_trace_sample),
         decision_source=MACRO_COUNCIL_SLOT,
         source_strategy_id=MACRO_COUNCIL_SLOT,
         brief_id=b1.id,
@@ -1059,258 +1082,12 @@ async def test_audit_trail_brief_history_routes_and_telegram(
         txt_min = await fmt._build_brief_text()
         assert "SENTIMENT:" not in txt_min and "PILLARS:" not in txt_min and "FX BIAS:" not in txt_min
 
-    # Dispatch rejected persistence, obs_brief formats & MacroCouncilRunner sub_cluster_skips
-    from monika.application.analysis.council import macro_council_dispatch as disp_mod
-    from monika.application.analysis.council import macro_council_runner as run_mod
-    from monika.application.scheduler import graph_cycle_scheduler as gcs_mod
-
-    monkeypatch.setattr(
-        run_mod,
-        "build_grounding_packet",
-        AsyncMock(
-            side_effect=[
-                {
-                    "symbol": "US100",
-                    "macro_tailwind_score": 3,
-                    "macro_risk_score": 0,
-                    "p_cal": 0.85,
-                    "hard_veto": False,
-                    "asset_class": "Indices",
-                    "archetype_id": "A1",
-                    "direction": "BUY",
-                    "entry_price": 20000.0,
-                    "stop_loss": 19800.0,
-                    "take_profit": 20140.0,
-                    "ev_positive": True,
-                    "trailing_override": {},
-                },
-                {
-                    "symbol": "US500",
-                    "macro_tailwind_score": 2,
-                    "macro_risk_score": 0,
-                    "p_cal": 0.82,
-                    "hard_veto": True,
-                    "asset_class": "Indices",
-                    "archetype_id": "A1",
-                    "direction": "BUY",
-                    "entry_price": 5900.0,
-                    "stop_loss": 5850.0,
-                    "take_profit": 5935.0,
-                    "ev_positive": True,
-                    "trailing_override": {},
-                },
-            ]
-        ),
-    )
-    runner_skip = MacroCouncilRunner(
-        settings={"trading": {"risk": {"ai_council_max_concurrent": 8}}},
-        model_gateway=MagicMock(),
-        analysis_data=MagicMock(),
-        macro_data=MagicMock(),
-    )
-    setattr(
-        runner_skip,
-        "evaluate_candidate",
-        AsyncMock(return_value={"symbol": "US500", "approved": False, "reason": "hard_veto_macro_news"}),
-    )
-    cyc_skip = await runner_skip.run_cycle(
-        symbols=["US100", "US500"],
-        decision_time_utc=datetime(2026, 4, 15, 12, 0, tzinfo=UTC),
-        open_symbols=["US30"],
-    )
-    assert cyc_skip["sub_cluster_skips"] == 2 and cyc_skip["candidates_deliberated"] == 0
-
-    monkeypatch.setattr(gcs_mod, "get_session", lambda: _SessCtx())
-    monkeypatch.setattr(disp_mod, "get_macro_data_port", lambda _s: MagicMock())
-    monkeypatch.setattr(disp_mod, "get_memory_store_port", lambda _s: None)
-    monkeypatch.setattr(disp_mod, "fetch_open_exposure_positions", AsyncMock(return_value=[]))
-    monkeypatch.setattr(
-        disp_mod,
-        "resolve_port",
-        lambda name, _cls: (
-            SimpleNamespace(build_edge_asset_analysis=lambda **kw: SimpleNamespace(**kw))
-            if name == "scheduler_risk_store"
-            else (
-                SimpleNamespace(add_cycle_performance=MagicMock(), commit_tx=AsyncMock())
-                if name == "scheduler_cycle_store"
-                else MagicMock()
-            )
-        ),
-    )
-    fake_ap = SimpleNamespace(
-        get_latest_fundamental_brief=AsyncMock(
-            side_effect=[
-                {"id": b1.id, "generated_at": (datetime.now(UTC) - timedelta(hours=3)).replace(tzinfo=None)},
-                "not_dict",
-                RuntimeError("brief err"),
-            ]
-        )
-    )
-    monkeypatch.setattr(disp_mod, "get_analysis_data_port", lambda _s: fake_ap)
-    assert (await disp_mod._resolve_observational_brief(SimpleNamespace(), datetime.now(UTC))) == (None, None)
-    assert (await disp_mod._resolve_observational_brief(fake_ap, datetime.now(UTC)))[0] == b1.id
-    assert (await disp_mod._resolve_observational_brief(fake_ap, datetime.now(UTC))) == (None, None)
-    assert (await disp_mod._resolve_observational_brief(fake_ap, datetime.now(UTC))) == (None, None)
-
-    monkeypatch.setattr(
-        disp_mod,
-        "get_analysis_data_port",
-        lambda _s: SimpleNamespace(
-            get_latest_fundamental_brief=AsyncMock(
-                return_value={"id": b1.id, "generated_at": b1.generated_at.isoformat()}
-            )
-        ),
-    )
-    approved_item = {
-        "symbol": "DE30",
-        "direction": "buy",
-        "asset_class": "Indices",
-        "archetype_id": "A1",
-        "entry_price": 20000.0,
-        "stop_loss": 19800.0,
-        "take_profit": 20140.0,
-        "confidence": 0.82,
-        "judge_tier_mult": 1.0,
-        "scorecard": sc,
-        "key_evidence": ["E1", "E2"],
-        "rationale": "OK",
-        "trailing_override": {},
-        "audit_trace": rej_item["audit_trace"],
-    }
-    monkeypatch.setattr(
-        MacroCouncilRunner,
-        "run_cycle",
-        AsyncMock(
-            return_value={
-                "status": "completed",
-                "candidates_scanned": 2,
-                "candidates_deliberated": 2,
-                "sub_cluster_skips": 1,
-                "approved": [approved_item],
-                "rejected": [rej_item],
-            }
-        ),
-    )
-    sess_dispatch = SimpleNamespace(add=MagicMock(), flush=AsyncMock())
-    monkeypatch.setattr(gcs_mod, "get_session", lambda: _FakeTx(sess_dispatch))
-    sched_disp = SimpleNamespace(
-        settings={"trading": {"auto_execute": True, "paper_trading": {"enabled": True}}},
-        dry_run=True,
-        _execution_service=SimpleNamespace(
-            execute_analysis=AsyncMock(
-                return_value=SimpleNamespace(executed=False, risk_approved=False, reason="blocked_by_cap")
-            )
-        ),
-    )
-    res_disp = await dispatch_macro_council_cycle(
-        sched_disp, active_symbols=["DE30", "GBPUSD"], start=datetime.now(UTC), summary={}, cycle_id="c_disp"
-    )
-    assert res_disp["macro_council"]["rejected_count"] == 1
-    assert sess_dispatch.add.call_count == 2
-
 
 @pytest.mark.asyncio
 async def test_council_branch_closure_and_stage2_exemptions(monkeypatch: pytest.MonkeyPatch) -> None:
-    from monika.application.analysis.council import macro_council_dispatch as disp_mod
-    from monika.application.analysis.council import macro_council_runner as run_mod
     from monika.application.analysis.memory import chronicle_writer as cw_mod
     from monika.application.analysis.prefetch import stage1_prefetcher as sp_mod
-    from monika.application.scheduler import graph_cycle_scheduler as gcs_mod
     from monika.application.scheduler import news_watcher as nw_mod
-
-    # 1. MacroCouncilRunner: stale cache eviction (L241), non-cluster open_symbols & approved (432->430, 477->462), top_k break (464)
-    runner_cov = MacroCouncilRunner(
-        settings={"trading": {"risk": {"ai_council_max_concurrent": 1}}},
-        model_gateway=MagicMock(),
-        analysis_data=MagicMock(),
-        macro_data=MagicMock(),
-        stage1_cache={"stale_bucket": {"macro_regime": "RISK_ON"}},
-    )
-    monkeypatch.setattr(run_mod, "build_stage1_macro_prompt", lambda _g: ("sys", "usr"))
-    monkeypatch.setattr(runner_cov, "_invoke_role_json", AsyncMock(return_value={"macro_regime": "RISK_ON"}))
-    monkeypatch.setattr(run_mod, "validate_zero_hallucination_payload", lambda *_a, **_kw: (True, None, None, "ok"))
-    s1_fresh = await runner_cov._get_or_compute_stage1({}, datetime(2026, 4, 15, 12, 0, tzinfo=UTC))
-    assert s1_fresh == {"macro_regime": "RISK_ON"} and "stale_bucket" not in runner_cov._stage1_cache
-
-    monkeypatch.setattr(
-        run_mod,
-        "build_grounding_packet",
-        AsyncMock(
-            side_effect=[
-                {
-                    "symbol": "NONCLUSTER_A",
-                    "macro_tailwind_score": 3,
-                    "macro_risk_score": 0,
-                    "p_cal": 0.9,
-                    "hard_veto": False,
-                    "asset_class": "Custom",
-                    "archetype_id": "A1",
-                    "direction": "BUY",
-                    "entry_price": 100.0,
-                    "stop_loss": 95.0,
-                    "take_profit": 107.0,
-                    "ev_positive": True,
-                    "trailing_override": {},
-                },
-                {
-                    "symbol": "NONCLUSTER_B",
-                    "macro_tailwind_score": 2,
-                    "macro_risk_score": 0,
-                    "p_cal": 0.85,
-                    "hard_veto": False,
-                    "asset_class": "Custom",
-                    "archetype_id": "A1",
-                    "direction": "BUY",
-                    "entry_price": 100.0,
-                    "stop_loss": 95.0,
-                    "take_profit": 107.0,
-                    "ev_positive": True,
-                    "trailing_override": {},
-                },
-            ]
-        ),
-    )
-    monkeypatch.setattr(
-        runner_cov, "evaluate_candidate", AsyncMock(return_value={"symbol": "NONCLUSTER_A", "approved": True})
-    )
-    cyc_topk = await runner_cov.run_cycle(
-        symbols=["NONCLUSTER_A", "NONCLUSTER_B"],
-        decision_time_utc=datetime(2026, 4, 15, 12, 0, tzinfo=UTC),
-        open_symbols=["UNKNOWN_NON_CLUSTER"],
-    )
-    assert len(cyc_topk["approved"]) == 1 and cyc_topk["candidates_deliberated"] == 1
-
-    # 2. macro_council_dispatch: generated_at=None, audit_fields=None, existing _macro_council_stage1_cache
-    fake_ap_none_dt = SimpleNamespace(
-        get_latest_fundamental_brief=AsyncMock(return_value={"id": 99, "generated_at": None})
-    )
-    assert await disp_mod._resolve_observational_brief(fake_ap_none_dt, datetime.now(UTC)) == (99, None)
-    ana_stub = SimpleNamespace()
-    disp_mod._apply_audit_fields(ana_stub, None, obs_brief_id=None, obs_brief_age_h=None, cycle_id="c_none")
-    assert ana_stub.context_snapshot_id == "c_none"
-
-    monkeypatch.setattr(gcs_mod, "get_session", lambda: _FakeTx(SimpleNamespace(add=MagicMock(), flush=AsyncMock())))
-    monkeypatch.setattr(disp_mod, "get_analysis_data_port", lambda _s: fake_ap_none_dt)
-    monkeypatch.setattr(disp_mod, "get_macro_data_port", lambda _s: MagicMock())
-    monkeypatch.setattr(disp_mod, "get_memory_store_port", lambda _s: None)
-    monkeypatch.setattr(disp_mod, "fetch_open_exposure_positions", AsyncMock(return_value=[]))
-    monkeypatch.setattr(
-        disp_mod,
-        "resolve_port",
-        lambda *_a, **_kw: SimpleNamespace(add_cycle_performance=MagicMock(), commit_tx=AsyncMock()),
-    )
-    monkeypatch.setattr(
-        MacroCouncilRunner,
-        "run_cycle",
-        AsyncMock(return_value={"status": "cap_reached", "candidates_scanned": 0, "approved": [], "rejected": []}),
-    )
-    sched_cached = SimpleNamespace(
-        settings={"trading": {"paper_trading": {"enabled": True}}}, dry_run=True, _macro_council_stage1_cache={"k": {}}
-    )
-    res_cached = await dispatch_macro_council_cycle(
-        sched_cached, active_symbols=["EURUSD"], start=datetime.now(UTC), summary={}, cycle_id="c_cached"
-    )
-    assert res_cached["macro_council"]["status"] == "cap_reached"
 
     # 3. fundamental_stage_setup empty chronicle_ctx (188->194) & stage1_prefetcher.prefetch_all_data (304-311, 523)
     setup_stage = SimpleNamespace(
@@ -1381,7 +1158,13 @@ async def test_council_branch_closure_and_stage2_exemptions(monkeypatch: pytest.
     monkeypatch.setattr(nw_mod, "get_session", lambda **_kw: _FakeTx(object()))
     patch_mock = AsyncMock(return_value=True)
     watcher_s1 = SimpleNamespace(
-        settings={"trading": {"ai_engine": "macro_regime_council", "risk": {"max_daily_trades": 5}}},
+        settings={
+            "trading": {
+                "ai_engine": "macro_regime_council",
+                "decision_mode": "quant_profile",
+                "risk": {"max_daily_trades": 5},
+            }
+        },
         _check_day_rollover=MagicMock(),
         _post_release_analyzer=None,
         _position_guardian=None,
@@ -1406,7 +1189,7 @@ async def test_council_branch_closure_and_stage2_exemptions(monkeypatch: pytest.
         bs_mod, "resolve_port", lambda *_a, **_kw: SimpleNamespace(open_tx=lambda **_kw2: _FakeTx(object()))
     )
     pra = PostReleaseAnalyzer.__new__(PostReleaseAnalyzer)
-    pra.settings = {"trading": {"ai_engine": "macro_regime_council"}}
+    pra.settings = {"trading": {"ai_engine": "macro_regime_council", "decision_mode": "quant_profile"}}
     pra._per_asset = None
     pra._fundamental = SimpleNamespace(patch_brief=AsyncMock(return_value=True))
     await pra._do_targeted_reanalysis(["EURUSD"], "CPI Release", [SimpleNamespace(event_name="US CPI", currency="USD")])

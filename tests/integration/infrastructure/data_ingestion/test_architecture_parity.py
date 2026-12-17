@@ -277,8 +277,8 @@ def test_infrastructure_layer_identity_and_parity():
 
     assert shim_cp.CredentialPool is canon_cp.CredentialPool
 
-    import monika.infrastructure.credentials.error_taxonomy as shim_et
-    import monika.infrastructure.credentials.error_taxonomy as canon_et
+    import monika.core.errors.taxonomy as shim_et
+    import monika.core.errors.taxonomy as canon_et
 
     assert shim_et.FailoverReason is canon_et.FailoverReason
     assert shim_et.ErrorClassifier is canon_et.ErrorClassifier
@@ -718,8 +718,8 @@ def test_pr7d_identity_and_parity():
     assert shim_ic.ServiceContainer is canon_ic.ServiceContainer
 
     # 8. Infrastructure LLM
-    import monika.infrastructure.llm.caveman_compressor as shim_cmc
-    import monika.infrastructure.llm.caveman_compressor as canon_cmc
+    import monika.core.llm.caveman_compressor as shim_cmc
+    import monika.core.llm.caveman_compressor as canon_cmc
 
     assert shim_cmc.compress_tool_payload is canon_cmc.compress_tool_payload
 

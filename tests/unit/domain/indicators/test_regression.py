@@ -35,12 +35,9 @@ from monika.domain.indicators.microstructure import (
     compute_amihud_illiquidity,
     compute_vpin,
 )
-from monika.domain.indicators.smc_advanced import (
-    detect_breaker_blocks,
-    detect_inverted_fvg,
-    find_wick_to_wick_fvg,
-)
-from monika.domain.indicators.structure import MarketStructureAnalyzer
+from monika.domain.indicators.smc.order_blocks import detect_breaker_blocks
+from monika.domain.indicators.smc.fvg import detect_inverted_fvg, find_wick_to_wick_fvg
+from monika.domain.indicators.smc.structure_breaks import MarketStructureAnalyzer
 from monika.domain.market.swap_estimator import estimate_swap_cost
 
 

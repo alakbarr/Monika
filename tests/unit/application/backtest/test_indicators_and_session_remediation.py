@@ -140,7 +140,8 @@ class TestIndicatorsRemediation:
 
     def test_structure_fvg_max_distance_and_div_zero_guard(self):
         """Verify FVG_MAX_DISTANCE includes XBRUSD and XTIUSD."""
-        from monika.domain.indicators.structure import MarketStructureAnalyzer, FVG_MAX_DISTANCE
+        from monika.domain.indicators.smc.structure_breaks import MarketStructureAnalyzer
+        from monika.domain.indicators.smc.models import FVG_MAX_DISTANCE
 
         assert "XBRUSD" in FVG_MAX_DISTANCE
         assert FVG_MAX_DISTANCE["XBRUSD"] == 0.10
@@ -262,7 +263,7 @@ class TestDataSourcesRemediation:
 
     def test_validators_intraday_cache_expired_string_parsing(self):
         """Verify is_intraday_cache_expired handles ISO string timestamps."""
-        from monika.infrastructure.data_ingestion.sources.validators import is_intraday_cache_expired
+        from monika.domain.market.feed_validators import is_intraday_cache_expired
 
         now = datetime.now(timezone.utc)
         iso_str = now.isoformat()

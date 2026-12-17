@@ -34,7 +34,7 @@ from monika.infrastructure.mcp.client import _scrub_inherited_secrets
 from monika.infrastructure.mcp.dispatcher import MonikaMcpDispatcher
 from monika.core.security.http_auth import verify_owner_credential
 from monika.infrastructure.mcp.servers.filesystem_server import FilesystemMcpServer
-from monika.interfaces.gateway.acp_server import AcpServer
+from monika.application.services.acp_service import AcpServer
 from monika.interfaces.gateway.api_server import GatewayAgentRuntime
 from monika.interfaces.gateway.webhook_ingress import (
     WebhookIngressRouter,

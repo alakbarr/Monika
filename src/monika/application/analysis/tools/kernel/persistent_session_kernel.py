@@ -36,7 +36,7 @@ from monika.application.analysis.tools.kernel.code_execution_rpc import (
     CodeExecutionRpcServer,
     generate_monika_tools_client_code,
 )
-from monika.application.analysis.tools.kernel.env_sanitizer import get_sanitized_environment
+from monika.core.security.env_sanitizer import get_sanitized_environment
 from monika.application.analysis.tools.kernel.output_spiller import truncate_and_spill_output
 from monika.application.analysis.tools.kernel.sandbox_runner import (
     ALLOWED_SANDBOX_MODULES,

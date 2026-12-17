@@ -51,7 +51,7 @@ from monika.infrastructure.providers.base_provider import (
 )
 
 logger = logging.getLogger("TradingAgent.LLM")
-_FACADE_MODULE = "monika.infrastructure.providers.anthropic_provider"
+_FACADE_MODULE = "monika.infrastructure.providers.anthropic"
 
 
 def _facade_attr(name: str, default: Any) -> Any:

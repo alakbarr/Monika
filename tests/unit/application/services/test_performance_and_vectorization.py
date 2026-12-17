@@ -15,18 +15,11 @@ import pytest
 
 from monika.application.services.market_structure_service import MarketStructureService
 from monika.application.services.technical_indicator_service import TechnicalIndicatorService
-from monika.domain.indicators.structure import (
-    FVGData,
-    LiquidityZoneData,
-    OrderBlockData,
-    StructureBreakData,
-    detect_structure_breaks,
-    find_fvg,
-    find_liquidity_zones,
-    find_order_blocks,
-    find_sr_zones,
-    find_swings,
-)
+from monika.domain.indicators.smc.models import FVGData, LiquidityZoneData, OrderBlockData, StructureBreakData
+from monika.domain.indicators.smc.structure_breaks import detect_structure_breaks, find_liquidity_zones
+from monika.domain.indicators.smc.fvg import find_fvg
+from monika.domain.indicators.smc.order_blocks import find_order_blocks
+from monika.domain.indicators.smc.swings import find_sr_zones, find_swings
 from tests.conftest import create_mock_async_session
 
 

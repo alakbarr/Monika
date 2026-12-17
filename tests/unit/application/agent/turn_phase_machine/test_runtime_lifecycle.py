@@ -4,7 +4,7 @@
 
 import socket
 import pytest
-from monika.application.agent.turn_phase_machine import (
+from monika.application.agent.harness.turn_state import (
     TurnPhaseMachine,
     TurnState,
     TurnVerdict,

@@ -6,7 +6,7 @@
 import pytest
 from pydantic import BaseModel, Field
 from monika.application.analysis.tools.unified_registry import UnifiedToolRegistry, ToolEntry
-from monika.application.analysis.tools.kernel.env_sanitizer import sanitize_environment
+from monika.core.security.env_sanitizer import sanitize_environment
 from monika.application.analysis.tools.kernel.output_spiller import truncate_and_spill_output
 
 

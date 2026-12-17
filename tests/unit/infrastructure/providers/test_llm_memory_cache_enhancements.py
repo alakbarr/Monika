@@ -156,7 +156,7 @@ class TestLLMMemoryCacheEnhancements(unittest.IsolatedAsyncioTestCase):
 
     async def test_anthropic_generate_builds_system_blocks_and_adaptive_efforts(self):
         """Pastikan Anthropic generate() memanggil _build_system_blocks dan mendukung level xhigh/max."""
-        from monika.infrastructure.providers.anthropic_provider import AnthropicProvider
+        from monika.infrastructure.providers.anthropic import AnthropicProvider
 
         provider = AnthropicProvider(model="claude-sonnet-4-6", settings=self.settings, thinking_level="xhigh")
         captured_kwargs: list[dict] = []

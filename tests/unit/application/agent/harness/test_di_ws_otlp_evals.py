@@ -8,8 +8,8 @@ import pytest
 from monika.application.evals.runner import ABEvalRunner
 from monika.core.telemetry.tracing.otlp_exporter import OTLPSpanExporter
 from monika.interfaces.dashboard.routes.common import StreamSequenceManager, get_buffered_events_since
-from monika.interfaces.dashboard.routes.websocket import websocket_router
-from monika.interfaces.gateway.acp_server import AcpServer
+from monika.interfaces.dashboard.routes.ws import websocket_router
+from monika.application.services.acp_service import AcpServer
 
 
 def test_ws_ticket_and_since_seq_buffer() -> None:

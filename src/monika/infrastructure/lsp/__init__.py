@@ -8,14 +8,8 @@ Language Server Protocol (LSP) Service Package.
 Provides background stdio language server management and semantic code navigation.
 """
 
-from monika.infrastructure.lsp.lsp_service import (
-    LspLocation,
-    LspPosition,
-    LspQueryResult,
-    LspRange,
-    LspService,
-    get_lsp_service,
-)
+from monika.infrastructure.lsp.models import LspLocation, LspPosition, LspQueryResult, LspRange
+from monika.infrastructure.lsp.coordinator import LspService, get_lsp_service
 
 __all__ = [
     "LspLocation",

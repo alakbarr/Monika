@@ -27,8 +27,8 @@ from monika.infrastructure.llm.adaptive_thinking import (
     resolve_turn_thinking_budget,
 )
 from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
-from monika.infrastructure.llm.model_discipline import get_model_discipline
-from monika.infrastructure.llm.prompt_disciplines import get_universal_execution_discipline
+from monika.core.llm.prompt_disciplines import get_model_discipline
+from monika.core.llm.prompt_disciplines import get_universal_execution_discipline
 from monika.infrastructure.llm.prompt_tiers import PromptCapacityTier, compile_system_prompt_for_capacity
 from monika.infrastructure.providers.capabilities import validate_role_token_headroom
 

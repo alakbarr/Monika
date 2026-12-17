@@ -12,7 +12,7 @@ import pytest
 from monika.application.agent.chat.tiers import ExecutionTiersMixin
 from monika.application.agent.harness.turn_stop_auditor import TurnStopAuditor
 from monika.application.agent.harness.verification_evidence_ledger import VerificationEvidenceLedger
-from monika.application.agent.turn_phase_machine import TurnState
+from monika.application.agent.harness.turn_state import TurnState
 from monika.application.analysis.prompt.prompt_compiler import (
     PromptSSoTParameters,
     _build_compact_execution_scaffold,
@@ -26,8 +26,8 @@ from monika.infrastructure.llm.prompt_tiers import (
 from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError
 from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
 from monika.infrastructure.providers.openai_provider import OpenAIProvider
-from monika.infrastructure.providers.opencode_provider import OpenCodeProvider
-from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
+from monika.infrastructure.providers.opencode.client import OpenCodeProvider
+from monika.infrastructure.providers.openrouter import OpenRouterProvider
 
 
 def test_semantic_p0_p3_compaction_avoids_mid_header_chopping() -> None:

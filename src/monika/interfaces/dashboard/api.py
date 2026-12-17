@@ -112,7 +112,7 @@ from monika.interfaces.dashboard.routes.trading import (
     get_ssvp_health,
     get_trade_triggers,
 )
-from monika.interfaces.dashboard.routes.websocket import (
+from monika.interfaces.dashboard.routes.ws import (
     get_session_messages,
     list_sessions,
     websocket_agent_chat,

@@ -15,7 +15,7 @@ from monika.infrastructure.providers.capabilities import (
 from monika.infrastructure.llm.adaptive_thinking import (
     clamp_thinking_budget_to_answer_room,
 )
-from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
+from monika.infrastructure.providers.openrouter import OpenRouterProvider
 from monika.infrastructure.providers.openai_provider import OpenAIProvider
 
 

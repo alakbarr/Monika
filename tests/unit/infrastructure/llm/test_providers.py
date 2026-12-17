@@ -2,7 +2,7 @@ import pytest
 import json
 from unittest.mock import AsyncMock, patch, MagicMock
 from tests.conftest import create_mock_async_session
-from monika.infrastructure.providers.anthropic_provider import AnthropicProvider
+from monika.infrastructure.providers.anthropic import AnthropicProvider
 from monika.infrastructure.providers.gemini_provider import GeminiProvider
 from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
 
@@ -304,10 +304,10 @@ async def test_gemini_run_tool_agent_max_tokens_stop_reason(mock_limiter, mock_f
 
 
 @pytest.mark.asyncio
-@patch("monika.infrastructure.providers.anthropic_provider.ClaudeRateLimiter.acquire_session_slot")
+@patch("monika.infrastructure.llm.rate_limiting.claude_rate_limiter.ClaudeRateLimiter.acquire_session_slot")
 async def test_anthropic_thinking_and_64k_tokens(mock_limiter):
     """Memverifikasi bahwa AnthropicProvider menyetel max_tokens 64000 dan thinking config yang tepat."""
-    from monika.infrastructure.providers.anthropic_provider import AnthropicProvider
+    from monika.infrastructure.providers.anthropic import AnthropicProvider
 
     mock_limiter.return_value = True
 
@@ -338,7 +338,7 @@ async def test_anthropic_thinking_and_64k_tokens(mock_limiter):
 async def test_groq_and_openrouter_token_floors():
     """Memverifikasi token ceiling untuk Groq (32768) dan OpenRouter floor (65536)."""
     from monika.infrastructure.providers.groq_provider import GroqProvider
-    from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
+    from monika.infrastructure.providers.openrouter import OpenRouterProvider
 
     # 1. GroqProvider reasoning params (honors smaller request headroom and clamps >ceiling down to 32768)
     groq_provider = GroqProvider(

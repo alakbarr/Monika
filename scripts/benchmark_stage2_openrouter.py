@@ -39,7 +39,7 @@ from monika.application.benchmark.task_specs import _stage2_system_prompt
 from monika.application.benchmark.fixture_loader import get_synthetic_stage2_bundle
 from monika.application.analysis.tools.tools_definitions import PER_ASSET_ANALYSIS_TOOLS, minify_tool_definitions
 from monika.application.benchmark.db_access import guarded_tool_executor
-from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
+from monika.infrastructure.providers.openrouter import OpenRouterProvider
 from monika.core.analytics.pricing import cost_usd
 
 # Evaluated models

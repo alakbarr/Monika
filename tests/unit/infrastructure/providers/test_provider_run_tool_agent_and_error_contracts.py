@@ -10,19 +10,19 @@ import pytest
 
 from monika.infrastructure.database.models import TokenUsageLog
 from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError, RateLimitError
-from monika.infrastructure.providers.anthropic_provider import AnthropicProvider
+from monika.infrastructure.providers.anthropic import AnthropicProvider
 from monika.infrastructure.providers.base.token_flush import TokenFlushWorkerRuntime
 from monika.infrastructure.providers.base_provider import BaseLLMClient
 from monika.infrastructure.providers.claude_agent_provider import ClaudeAgentProvider
 from monika.infrastructure.providers.codex_provider import CodexProvider
-from monika.infrastructure.providers.fallback_wrapper import FallbackClientWrapper
+from monika.infrastructure.providers.failover import FallbackClientWrapper
 from monika.infrastructure.providers.gemini_provider import GeminiProvider
 from monika.infrastructure.providers.groq_provider import GroqProvider
 from monika.infrastructure.providers.ollama_provider import OllamaProvider
 from monika.infrastructure.providers.openai_chat import OpenAIChatMixin
 from monika.infrastructure.providers.openai_provider import OpenAIProvider
-from monika.infrastructure.providers.opencode_provider import OpenCodeProvider
-from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
+from monika.infrastructure.providers.opencode.client import OpenCodeProvider
+from monika.infrastructure.providers.openrouter import OpenRouterProvider
 from monika.infrastructure.providers.typesafe_provider import TypeSafeProvider
 
 
@@ -185,7 +185,8 @@ async def test_anthropic_and_gemini_run_tool_agent_apply_kwargs() -> None:
     anth.client.messages.create = AsyncMock(return_value=anth_msg)
 
     with patch(
-        "monika.infrastructure.providers.anthropic_provider.ClaudeRateLimiter.acquire_session_slot", new=AsyncMock()
+        "monika.infrastructure.llm.rate_limiting.claude_rate_limiter.ClaudeRateLimiter.acquire_session_slot",
+        new=AsyncMock(),
     ):
         await anth.run_tool_agent(
             messages=[{"role": "user", "content": "hi"}],

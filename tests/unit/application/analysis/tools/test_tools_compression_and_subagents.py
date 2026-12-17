@@ -49,10 +49,7 @@ from monika.application.analysis.tools.unified_registry import (
     UnifiedToolRegistry,
     unified_tool_registry,
 )
-from monika.infrastructure.llm.context_compaction import (
-    CODING_RESEARCH_COMPACTION_SYSTEM_PROMPT,
-    ContextCompactionEngine,
-)
+from monika.infrastructure.llm.compaction import CODING_RESEARCH_COMPACTION_SYSTEM_PROMPT, ContextCompactionEngine
 
 
 class _ScriptedSubagentClient:

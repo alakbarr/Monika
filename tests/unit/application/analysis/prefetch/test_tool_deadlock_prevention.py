@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from monika.application.analysis.prefetch.stage2_prefetcher import Stage2DataBundler
 from monika.application.analysis.tools.executor import ToolExecutor
-from monika.infrastructure.llm.caveman_compressor import compress_tool_payload
+from monika.core.llm.caveman_compressor import compress_tool_payload
 
 
 @pytest.mark.asyncio

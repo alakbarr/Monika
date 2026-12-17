@@ -11,12 +11,7 @@ from monika.application.agent.turn_stop_gates import (
     CodeVerifyStopGate,
     apply_stop_gates,
 )
-from monika.application.agent.turn_phase_machine import (
-    IterationBudget,
-    TurnPhaseMachine,
-    TurnState,
-    TurnVerdict,
-)
+from monika.application.agent.harness.turn_state import IterationBudget, TurnPhaseMachine, TurnState, TurnVerdict
 
 
 class MockSuspectBackend:

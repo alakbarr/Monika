@@ -6,14 +6,8 @@ import asyncio
 from pathlib import Path
 import pytest
 
-from monika.infrastructure.lsp.lsp_service import (
-    LspPosition,
-    LspQueryResult,
-    LspRange,
-    LspService,
-    path_to_uri,
-    uri_to_path,
-)
+from monika.infrastructure.lsp.models import LspPosition, LspQueryResult, LspRange, path_to_uri, uri_to_path
+from monika.infrastructure.lsp.coordinator import LspService
 
 
 def test_uri_path_bidirectional_conversion(tmp_path: Path):

@@ -15,10 +15,10 @@ from monika.infrastructure.credentials import (
     get_credential_pool,
 )
 from monika.infrastructure.credentials.credential_pool import CredentialStatus
-from monika.infrastructure.credentials.taxonomy import ErrorClassifier, RecoveryAction
-from monika.infrastructure.credentials.taxonomy import classifier as tax_classifier
-from monika.infrastructure.credentials.taxonomy import models as tax_models
-from monika.infrastructure.credentials.taxonomy import reasons as tax_reasons
+from monika.core.errors.taxonomy import ErrorClassifier, RecoveryAction
+from monika.core.errors.taxonomy import classifier as tax_classifier
+from monika.core.errors.taxonomy import models as tax_models
+from monika.core.errors.taxonomy import reasons as tax_reasons
 
 
 def test_key_health_status_headers_and_failures() -> None:
@@ -238,7 +238,7 @@ async def test_llm_credential_pool_and_taxonomy_reexports(monkeypatch: pytest.Mo
     await pool.report_success("ka")
     await pool.report_success("nonexistent")
 
-    # Verify taxonomy facade exports work cleanly
+    # Verify taxonomy canonical module exports work cleanly
     assert tax_classifier.ErrorClassifier is ErrorClassifier
     assert tax_models.RecoveryAction is RecoveryAction
     assert tax_reasons.FailoverReason is FailoverReason

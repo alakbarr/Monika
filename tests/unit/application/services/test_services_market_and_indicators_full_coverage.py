@@ -44,7 +44,7 @@ from monika.application.services.workspace_chart import (
 from monika.core.container import ServiceContainer, get_container
 from monika.domain.entities.order import OrderEntity
 from monika.domain.entities.position import PositionEntity
-from monika.domain.indicators.structure import FVGData, LiquidityZoneData, OrderBlockData, StructureBreakData
+from monika.domain.indicators.smc.models import FVGData, LiquidityZoneData, OrderBlockData, StructureBreakData
 from monika.domain.market.market_data_bus import MarketDataBus
 from monika.domain.ports.auth_mcp_port import AlphaCatalogPort
 from monika.domain.ports.indicator_store_port import MarketStructureStorePort, TechnicalIndicatorStorePort

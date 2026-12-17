@@ -1160,7 +1160,7 @@ async def test_upgrade_subcommand_delegates_to_tier_migration_engine(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import monika.interfaces.cli.doctor as doc_mod
-    import monika.interfaces.cli.setup_wizard as sw_mod
+    import monika.interfaces.cli.wizard.runner as sw_mod
     import monika.interfaces.cli.subcommands.upgrade as sub_upgrade
 
     mhome = tmp_path / "mhome_cli_upg"

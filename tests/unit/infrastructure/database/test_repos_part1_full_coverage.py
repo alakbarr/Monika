@@ -15,12 +15,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
-from monika.domain.indicators.structure import (
-    FVGData,
-    LiquidityZoneData,
-    OrderBlockData,
-    StructureBreakData,
-)
+from monika.domain.indicators.smc.models import FVGData, LiquidityZoneData, OrderBlockData, StructureBreakData
 from monika.domain.market.market_data_bus import MarketDataBus
 from monika.domain.ports.backtest_port import BacktestRunRecord, BacktestTradeRecord
 from monika.domain.ports.delivery_ledger_port import DeliveryStatus

@@ -185,7 +185,7 @@ def test_normalize_shell_command_for_platform():
 def test_tool_spill_notice_guidance(tmp_path):
     """Verify spilled tool output notice instructs LLM to use read_file rather than terminal."""
     import json
-    from monika.infrastructure.llm.context_compaction import spill_tool_output
+    from monika.infrastructure.llm.compaction import spill_tool_output
 
     spill_dir = tmp_path / "spills"
     large_data = {"key": "x" * 20000}

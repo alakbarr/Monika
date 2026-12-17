@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 import yaml
 
 from monika.core.config.file_lock import config_file_lock
+from monika.core.config.strategy_profiles import DEFAULT_AI_ENGINE
 from monika.core.config.trading_mode import resolve_trading_mode
 from monika.core.container import ServiceContainer
 from monika.interfaces.dashboard.routes.common import (
@@ -121,7 +122,7 @@ async def list_strategy_profiles_impl(
                 "short_name": p.short_name,
                 "description": p.description,
                 "decision_mode": p.decision_mode,
-                "ai_engine": getattr(p, "ai_engine", "classic_confluence"),
+                "ai_engine": getattr(p, "ai_engine", DEFAULT_AI_ENGINE),
                 "expected_trades_per_year": p.expected_trades_per_year,
                 "expected_win_rate_pct": p.expected_win_rate_pct,
                 "expected_cagr_pct": p.expected_cagr_pct,
@@ -144,7 +145,7 @@ async def list_strategy_profiles_impl(
         "active_profile": trading_cfg.get("strategy_profile", "penta_multi_asset"),
         "previous_strategy_profile": trading_cfg.get("previous_strategy_profile"),
         "decision_mode": trading_cfg.get("decision_mode", "hybrid"),
-        "ai_engine": trading_cfg.get("ai_engine", "macro_regime_council"),
+        "ai_engine": trading_cfg.get("ai_engine", DEFAULT_AI_ENGINE),
         "paper_trading_enabled": is_paper,
         "risk_percent_per_trade": risk_cfg.get("risk_percent_per_trade", 1.25),
         "max_risk_amount_usd": risk_cfg.get("max_risk_amount_usd"),
@@ -230,7 +231,7 @@ async def select_strategy_profile_impl(
         "status": "success",
         "strategy_profile": spec.profile_id,
         "decision_mode": dm_override or spec.decision_mode,
-        "ai_engine": getattr(spec, "ai_engine", "classic_confluence"),
+        "ai_engine": getattr(spec, "ai_engine", DEFAULT_AI_ENGINE),
         "paper_trading_enabled": resolve_trading_mode(updated_settings).is_paper,
         "reloaded": reloaded,
         "message": f"Profile '{spec.profile_id}' applied and hot-reloaded.",

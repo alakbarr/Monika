@@ -24,7 +24,7 @@ from monika.infrastructure.providers.factory.provider_resolver import (
     resolve_thinking_level,
     split_provider_prefix,
 )
-from monika.infrastructure.providers.fallback_wrapper import FallbackClientWrapper, _safe_clone
+from monika.infrastructure.providers.failover import FallbackClientWrapper, _safe_clone
 
 logger = logging.getLogger("TradingAgent.LLMFactory")
 _FACADE_MODULE = "monika.infrastructure.providers.llm_factory"

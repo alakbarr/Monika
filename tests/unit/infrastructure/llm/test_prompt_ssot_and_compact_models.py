@@ -26,7 +26,7 @@ from monika.infrastructure.llm.prompt_tiers import (
     filter_tool_schemas_for_capacity,
     resolve_prompt_capacity_tier,
 )
-from monika.infrastructure.providers.fallback_wrapper import FallbackClientWrapper
+from monika.infrastructure.providers.failover import FallbackClientWrapper
 
 
 def test_resolve_turn_thinking_budget_low_and_minimal_respected() -> None:

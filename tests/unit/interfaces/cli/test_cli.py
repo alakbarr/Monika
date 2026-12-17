@@ -982,7 +982,7 @@ async def test_tui_chat_handle_approval_decision_via_ws():
 
 def test_clean_terminal_input():
     """Verify clean_terminal_input strips bracketed-paste sequences."""
-    from monika.interfaces.cli.setup_wizard import clean_terminal_input
+    from monika.interfaces.cli.wizard.probes import clean_terminal_input
 
     assert clean_terminal_input("\x1b[200~my_secret_key\x1b[201~") == "my_secret_key"
     assert clean_terminal_input("  normal_text  ") == "normal_text"

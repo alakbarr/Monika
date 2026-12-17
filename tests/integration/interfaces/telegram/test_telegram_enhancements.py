@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, Asyn
 
 from monika.infrastructure.database.models import Base, TelegramConversation, TelegramTopicBinding
 from monika.interfaces.telegram.chat_agent import ChatAgent
-from monika.interfaces.telegram.topic_manager import TopicManager
+from monika.application.services.topic_binding_service import TopicManager
 from monika.interfaces.telegram.voice_handler import VoiceHandler
 from monika.interfaces.telegram.bot import TelegramBot
 

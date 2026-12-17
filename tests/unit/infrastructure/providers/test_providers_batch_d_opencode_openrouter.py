@@ -18,7 +18,7 @@ from monika.infrastructure.llm.rate_limiting.streaming import (
     StreamSafetyTimeoutError,
     StreamTimeoutError,
 )
-from monika.infrastructure.providers import openrouter_provider as or_facade
+from monika.infrastructure.providers import openrouter as or_facade
 from monika.infrastructure.providers import schema_normalizer as sn
 from monika.infrastructure.providers import structured_fallback as sf
 from monika.infrastructure.providers.base_provider import MockBlock, MockResponse

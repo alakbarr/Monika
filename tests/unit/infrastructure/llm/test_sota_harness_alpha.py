@@ -5,7 +5,7 @@ from monika.application.analysis.schemas import (
     make_openai_strict_schema,
 )
 from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
-from monika.infrastructure.llm.context_compaction import ContextCompactionEngine
+from monika.infrastructure.llm.compaction import ContextCompactionEngine
 from monika.infrastructure.llm.adaptive_thinking import PerSymbolAdaptiveThinkingAllocator
 
 

@@ -65,7 +65,7 @@ class InfrastructureToolMarketRuntimeAdapter(ToolMarketRuntimePort):
         reference_date: datetime,
         max_stale_days: int = 5,
     ) -> None:
-        from monika.infrastructure.data_ingestion.sources import validators as validators_mod
+        from monika.domain.market import feed_validators as validators_mod
 
         validators_mod.validate_ohlcv_freshness(
             [dict(b) for b in bars],

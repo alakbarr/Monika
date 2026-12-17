@@ -10,7 +10,7 @@ from monika.core.config.profile_applicator import ALL_TASK_ROLES
 from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
 from monika.infrastructure.providers.capabilities import get_model_capabilities
 from monika.infrastructure.providers.openai_provider import OpenAIProvider
-from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
+from monika.infrastructure.providers.openrouter import OpenRouterProvider
 
 
 def test_breakpoint_constants() -> None:

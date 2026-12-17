@@ -38,10 +38,6 @@ from monika.application.analysis.tools.tool_presentation import (
     serialize_card_json,
     wrap_presentation_card,
 )
-from monika.application.analysis.tools.tool_result_storage import (
-    ToolResultStorage,
-    get_tool_result_storage,
-)
 from monika.application.analysis.tools.tool_search_engine import ToolSearchEngine
 from monika.core.security.terminal_guard import CommandSecurityViolationError
 
@@ -305,11 +301,11 @@ def test_session_scope_full():
 
 
 # ---------------------------------------------------------------------------
-# tool_presentation.py & tool_result_storage.py
+# tool_presentation.py
 # ---------------------------------------------------------------------------
 
 
-def test_tool_presentation_and_storage(tmp_path):
+def test_tool_presentation():
     card = TerminalCard(title="t", command="echo hi", output="hi", exit_code=0)
     serialized = serialize_card_json(card)
     assert '"card_type": "terminal"' in serialized
@@ -324,30 +320,6 @@ def test_tool_presentation_and_storage(tmp_path):
     assert build_presentation_card("grep_search", {"query": "foo"}, "a\nb").total_matches == 2
     assert build_presentation_card("web_search", {"query": "usd"}, "summary").status_code == 200
     assert build_presentation_card("unknown_tool", {}, "res") is None
-
-    # ToolResultStorage: dir creation failure, below threshold, composite threshold, spill, write error, singleton
-    with patch.object(Path, "mkdir", side_effect=OSError("no perms")):
-        s_bad = ToolResultStorage(storage_dir=tmp_path / "fail_dir")
-    assert s_bad.storage_dir == tmp_path / "fail_dir"
-
-    storage = ToolResultStorage(storage_dir=tmp_path / "spill", threshold_bytes=100)
-    assert storage.maybe_persist("some_tool", {}, "short") == ("short", False)
-    assert storage.maybe_persist("get_macro_rates", {}, {"k": "v" * 200})[1] is False
-
-    spilled, did_spill = storage.maybe_persist("my_tool", {}, "X" * 300)
-    assert did_spill is True
-    assert spilled["status"] == "spilled_to_disk"
-
-    with patch("builtins.open", side_effect=OSError("disk full")):
-        raw, did = storage.maybe_persist("my_tool", {}, "Y" * 300)
-    assert did is False
-    assert raw == "Y" * 300
-
-    ToolResultStorage.reset()
-    with patch.object(ToolResultStorage, "DEFAULT_STORAGE_DIR", tmp_path / "singleton_dir"):
-        inst = get_tool_result_storage()
-        assert inst is ToolResultStorage.get_instance()
-        ToolResultStorage.reset()
 
 
 # ---------------------------------------------------------------------------

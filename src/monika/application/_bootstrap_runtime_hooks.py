@@ -76,6 +76,7 @@ def load_builtin_tools_hook() -> None:
     """Import built-in tool domains/handlers and trigger discovery once if empty."""
     from monika.application.analysis.tools import registry as _reg_mod
 
+    importlib.import_module("monika.application.agent.harness.turn_deliverables")
     importlib.import_module("monika.application.analysis.tools.domain")
     importlib.import_module("monika.application.analysis.tools.handlers")
     dtr = _reg_mod.default_tool_registry

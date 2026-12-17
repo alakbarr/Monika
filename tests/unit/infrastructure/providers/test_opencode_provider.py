@@ -6,10 +6,8 @@
 
 from unittest.mock import patch
 
-from monika.infrastructure.providers.opencode_provider import (
-    DEFAULT_OPENCODE_BASE_URL,
-    OpenCodeProvider,
-)
+from monika.infrastructure.providers.opencode.models import DEFAULT_OPENCODE_BASE_URL
+from monika.infrastructure.providers.opencode.client import OpenCodeProvider
 from monika.infrastructure.providers.provider_registry import ProviderRegistry
 
 

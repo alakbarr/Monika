@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 
 if TYPE_CHECKING:
     from typesafe_sdk import AsyncTypeSafeClient
-    from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
+    from monika.infrastructure.providers.openrouter import OpenRouterProvider
 
 from monika.core.primitives.decision_primitives import (
     list_to_decision_questions,
@@ -121,7 +121,7 @@ class TypeSafeProvider(BaseLLMClient):
         if self._or_client is None:
             if self._client is not None:
                 return self._client
-            from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
+            from monika.infrastructure.providers.openrouter import OpenRouterProvider
 
             or_model = normalize_decision_model_alias(self.model, route_typesafe_to_openrouter=True)
 

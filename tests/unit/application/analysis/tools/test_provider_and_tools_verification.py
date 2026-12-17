@@ -7,7 +7,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from pydantic import BaseModel, Field
 
-from monika.infrastructure.credentials.error_taxonomy import FailoverReason as CanonicalFailoverReason
+from monika.core.errors.taxonomy import FailoverReason as CanonicalFailoverReason
 from monika.infrastructure.providers.provider_failover_classifier import FailoverReason as AnalysisFailoverReason
 from monika.application.agent.error_classifier import FailoverReason as AgentFailoverReason
 

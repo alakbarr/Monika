@@ -15,7 +15,7 @@ from monika.application.agent.missions.llm_wave_executor import (
     audit_mission_wave_with_decision_model,
 )
 from monika.application.agent.missions.mission_runner import WaveExecutionOutcome
-from monika.application.agent.turn_phase_machine import TurnState
+from monika.application.agent.harness.turn_state import TurnState
 from monika.application.benchmark.decision_model_scorer import (
     _compute_ece_and_bss,
     _resolve_output_confidence,

@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from monika.application.services.market_structure_service import MarketStructureService
 from monika.application.services.technical_indicator_service import TechnicalIndicatorService
 from monika.core.primitives.async_session_lock import has_active_tx_context_manager
-from monika.domain.indicators.structure import MarketStructureAnalyzer as DomainMarketStructureAnalyzer
+from monika.domain.indicators.smc.structure_breaks import MarketStructureAnalyzer as DomainMarketStructureAnalyzer
 from monika.domain.indicators.technical import TechnicalIndicatorCalculator as DomainTechnicalIndicatorCalculator
 from monika.domain.market.market_data_bus import MarketDataBus
 from monika.infrastructure.database.models import Base, PriceOHLCV, TechnicalIndicator

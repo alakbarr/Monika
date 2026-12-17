@@ -17,11 +17,7 @@ from typing import Any, Optional
 from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import CommandHandler, ContextTypes
 
-from monika.interfaces.telegram.command_specs import (
-    DEFAULT_COMMAND_SPECS,
-    CommandSpec,
-    CommandType,
-)
+from monika.core.config.operator_commands import DEFAULT_COMMAND_SPECS, CommandSpec, CommandType
 
 logger = logging.getLogger("TradingAgent.CommandRouter")
 

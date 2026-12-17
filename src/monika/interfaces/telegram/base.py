@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
     from monika.interfaces.telegram.chat_agent import ChatAgent
     from monika.interfaces.telegram.command_router import CommandRouter
-    from monika.interfaces.telegram.topic_manager import TopicManager
+    from monika.application.services.topic_binding_service import TopicManager
     from monika.interfaces.telegram.voice_handler import VoiceHandler
 
 

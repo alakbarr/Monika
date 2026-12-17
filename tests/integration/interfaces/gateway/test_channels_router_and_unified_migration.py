@@ -31,7 +31,7 @@ from monika.core.security.tool_classification import (
     is_mutating_mcp_tool,
 )
 from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
-from monika.interfaces.gateway.acp_server import AcpServer
+from monika.application.services.acp_service import AcpServer
 from monika.interfaces.gateway.api_server import GatewayAgentRuntime
 from monika.interfaces.gateway.api_server import app as api_server_app
 

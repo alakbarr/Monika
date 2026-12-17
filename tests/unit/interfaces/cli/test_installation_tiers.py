@@ -7,7 +7,7 @@ import os
 from monika.core.config.settings import get_installation_tier
 from monika.core.config.schemas import TradingAgentConfig
 from monika.interfaces.cli.subcommands.upgrade import UpgradeSubcommand
-from monika.interfaces.cli.setup_wizard import SetupWizard
+from monika.interfaces.cli.wizard.runner import SetupWizard
 from monika.interfaces.cli.doctor import SystemDoctor
 
 

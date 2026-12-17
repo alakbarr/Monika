@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 # 1. Compaction Threshold Tests
 def test_compaction_thresholds():
-    from monika.infrastructure.llm.context_compaction import ContextCompactionEngine
+    from monika.infrastructure.llm.compaction import ContextCompactionEngine
 
     engine = ContextCompactionEngine()
     assert hasattr(engine, "SYNTHESIS_THRESHOLD_ABSOLUTE")
@@ -212,7 +212,7 @@ def test_openrouter_claude_cache_control():
 
 # 11. OpenRouter Provider Sticky Routing Tests
 def test_openrouter_sticky_routing():
-    from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
+    from monika.infrastructure.providers.openrouter import OpenRouterProvider
 
     provider = OpenRouterProvider(model="deepseek/deepseek-chat", api_key="sk-or-test")
     kwargs = {}

@@ -1,6 +1,6 @@
 import pytest
 from datetime import datetime, timezone, timedelta
-from monika.infrastructure.data_ingestion.sources.validators import (
+from monika.domain.market.feed_validators import (
     validate_ohlcv_freshness,
     is_intraday_cache_expired,
     NoMarketDataError,

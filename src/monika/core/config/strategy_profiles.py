@@ -20,6 +20,7 @@ import yaml
 from monika.core.config._strategy_profile_catalog import (
     AIEngineMode,
     CLASSIC_ASSET_UNIVERSE,
+    DEFAULT_AI_ENGINE,
     DEFAULT_QUANT_SLOT_DECAY_10,
     DEFAULT_QUANT_SLOT_DECAY_12,
     DETERMINISTIC_QUANT_PROFILE_STRATEGIES,
@@ -224,14 +225,15 @@ def is_macro_regime_council_mode(settings: Mapping[str, Any] | None) -> bool:
 
 
 def is_classic_stage2_disabled(settings: Mapping[str, Any] | None) -> bool:
-    """Return True when classic PerAssetStage LLM reanalysis is replaced or disabled."""
-    ai_engine, decision_mode = _trading_mode_flags(settings)
-    return ai_engine == "macro_regime_council" or decision_mode == "quant_profile"
+    """Return True only when classic PerAssetStage LLM reanalysis is disabled (pure quant_profile mode)."""
+    _, decision_mode = _trading_mode_flags(settings)
+    return decision_mode == "quant_profile"
 
 
 __all__ = [
     "AIEngineMode",
     "DecisionMode",
+    "DEFAULT_AI_ENGINE",
     "StrategyProfileSpec",
     "DETERMINISTIC_QUANT_PROFILE_STRATEGIES",
     "KNOWN_BUILTIN_STRATEGY_IDS",

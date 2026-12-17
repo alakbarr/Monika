@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from monika.application.analysis.tools._registry_schema_views import ToolArgumentValidationError
 from monika.core.primitives.async_session_lock import get_session_lock, safe_locked_rollback, session_lock_scope
+from monika.core.validation.tool_response_validator import ToolResponseValidator
 
 if TYPE_CHECKING:
     from monika.application.analysis.tools.executor import ToolExecutor
@@ -574,6 +575,38 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
         break
 
     try:
+        if result is not None and not (
+            isinstance(result, dict) and ("error" in result or result.get("validation_error"))
+        ):
+            if normalized_name in ToolResponseValidator.SANITY_CHECKS:
+                is_graceful_unavail = isinstance(result, dict) and (
+                    result.get("status") in {"unavailable", "no_data", "no_session"} or "fallback_tool" in result
+                )
+                validated_res, val_ok, val_err = ToolResponseValidator.validate_and_sanitize(normalized_name, result)
+                if val_ok:
+                    result = validated_res
+                elif is_graceful_unavail:
+                    result["_data_quality_note"] = val_err
+                else:
+                    logger.warning(f"[ToolResponseValidator] {normalized_name} failed sanity check: {val_err}")
+                    return {
+                        "error": val_err,
+                        "tool": normalized_name,
+                        "validation_failed": True,
+                        "data_quality_warning": ToolResponseValidator.build_error_context(normalized_name, val_err),
+                    }
+            else:
+                non_finite_path = ToolResponseValidator.find_non_finite_path(result)
+                if non_finite_path is not None:
+                    err_msg = f"Tool {normalized_name} returned non-finite numeric value at {non_finite_path}"
+                    logger.warning(f"[ToolResponseValidator] {err_msg}")
+                    return {
+                        "error": err_msg,
+                        "tool": normalized_name,
+                        "validation_failed": True,
+                        "data_quality_warning": ToolResponseValidator.build_error_context(normalized_name, err_msg),
+                    }
+
         if isinstance(result, dict) and (result.get("risk_denied") or result.get("kill_switch_active")):
             executor.monotonic_restrictions.add("risk_denied")
 
@@ -604,7 +637,12 @@ async def execute_tool_dispatch(executor: ToolExecutor, tool_name: str, tool_inp
 
             result = compress_tool_payload(result)
 
-        if normalized_name in cacheable_tools and isinstance(result, dict) and "error" not in result:
+        if (
+            normalized_name in cacheable_tools
+            and isinstance(result, dict)
+            and "error" not in result
+            and "_data_quality_note" not in result
+        ):
             try:
                 async with session_lock_scope(executor.session, fallback_lock=session_lock):
                     await executor._save_tool_cache(normalized_name, tool_input, result)

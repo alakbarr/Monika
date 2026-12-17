@@ -237,7 +237,7 @@ def test_deep_research_system_prompt_exceeds_threshold():
 @pytest.mark.asyncio
 async def test_context_compaction_uses_isolated_padded_system_prompt():
     """Verify compaction uses its own isolated static system prompt with anchor when offloading."""
-    from monika.infrastructure.llm.context_compaction import ContextCompactionEngine
+    from monika.infrastructure.llm.compaction import ContextCompactionEngine
 
     compactor = ContextCompactionEngine({})
     messages = [

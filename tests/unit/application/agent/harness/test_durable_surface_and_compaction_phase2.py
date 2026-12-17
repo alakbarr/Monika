@@ -20,7 +20,6 @@ from monika.application.agent.harness.session_surface import SessionSurface, _re
 from monika.application.agent.harness.stream_relay import StreamRelay
 from monika.application.agent.harness.tool_outcome_processor import ToolOutcomeProcessor
 from monika.application.agent.harness.tool_scheduler import ToolCallOutcome
-from monika.application.analysis.tools.tool_result_storage import ToolResultStorage
 from monika.domain.ports.sandbox_storage_port import SpillArtifactRecord
 from monika.infrastructure.adapters.agent_runtime_ops_adapter import InfrastructureAgentRuntimeOpsAdapter
 from monika.infrastructure.llm.cache_miss_detector import global_cache_miss_detector
@@ -203,15 +202,6 @@ async def test_unified_auto_spill_covers_medium_outputs_str_and_safety_net(
     fb_path = csr_mod.save_spill_safety_net("s1", "bash", "secret api_key=sk-1234567890abcdef1234567890abcdef " * 20)
     assert Path(fb_path).exists()
     assert "sk-1234567890" not in Path(fb_path).read_text(encoding="utf-8")
-
-    # 4. ToolResultStorage default dir routes through SandboxAndStoragePort when registered
-    monkeypatch.setattr(
-        "monika.core.container.resolve_port",
-        lambda name, _proto: fake_port,
-    )
-    trs = ToolResultStorage(threshold_bytes=50)
-    payload_trs, spilled_trs = trs.maybe_persist("analyze", {}, {"items": [{"x": i} for i in range(40)]})
-    assert spilled_trs is True and payload_trs["file_path"].endswith("canonical_spill.txt")
 
 
 @pytest.mark.asyncio
@@ -771,17 +761,6 @@ async def test_executor_dispatch_rbac_validation_and_spill_edge_branches(
     res_inact = await te.execute("tool_inactive_err", {})
     assert res_inact["error_type"] == "RuntimeError"
     te.session.rollback.assert_awaited()
-
-    # ToolResultStorage port fallback to local storage_dir when port raises
-    monkeypatch.setattr(
-        "monika.core.container.resolve_port",
-        lambda *_a: (_ for _ in ()).throw(RuntimeError("port err")),
-    )
-    trs = ToolResultStorage(threshold_bytes=10)
-    trs.storage_dir = tmp_path / "trs_local"
-    trs.storage_dir.mkdir(parents=True, exist_ok=True)
-    p_trs, did_spill = trs.maybe_persist("custom_tool", {}, {"data": "X" * 100})
-    assert did_spill is True and (tmp_path / "trs_local").exists() and "trs_local" in p_trs["file_path"]
 
 
 def test_tool_outcome_vision_catalog_and_plan_sync_edge_branches(monkeypatch: pytest.MonkeyPatch) -> None:

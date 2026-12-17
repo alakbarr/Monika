@@ -152,7 +152,7 @@ def _register_builtins():
     """Register Monika's built-in LLM providers."""
 
     def _create_anthropic(model_name, settings, role_config, task_role="default", **kwargs):
-        from monika.infrastructure.providers.anthropic_provider import AnthropicProvider
+        from monika.infrastructure.providers.anthropic import AnthropicProvider
 
         max_tokens = role_config.get("max_tokens", 8192)
         max_tool_turns = role_config.get("max_tool_turns", 15)
@@ -311,7 +311,7 @@ def _register_builtins():
         )
 
     def _create_openrouter(model_name, settings, role_config, task_role="default", **kwargs):
-        from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
+        from monika.infrastructure.providers.openrouter import OpenRouterProvider
 
         max_tokens = role_config.get("max_tokens", 8192)
         max_tool_turns = role_config.get("max_tool_turns", 15)
@@ -516,7 +516,7 @@ def _register_builtins():
         )
 
     def _create_opencode(model_name, settings, role_config, task_role="default", **kwargs):
-        from monika.infrastructure.providers.opencode_provider import OpenCodeProvider
+        from monika.infrastructure.providers.opencode.client import OpenCodeProvider
 
         max_tokens = role_config.get("max_tokens", 8192)
         max_tool_turns = role_config.get("max_tool_turns", 15)

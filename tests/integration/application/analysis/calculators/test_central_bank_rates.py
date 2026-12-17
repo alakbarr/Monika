@@ -251,7 +251,7 @@ async def test_handle_get_central_bank_expectations_empty_fallback():
 async def test_handle_get_central_bank_expectations_with_comparison_no_circular_ref():
     """Verify handle_get_central_bank_expectations with temporal comparison returns serializable non-circular result."""
     import json
-    from monika.infrastructure.llm.caveman_compressor import compress_tool_payload
+    from monika.core.llm.caveman_compressor import compress_tool_payload
 
     mock_session = create_mock_async_session()
 

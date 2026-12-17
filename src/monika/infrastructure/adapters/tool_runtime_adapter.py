@@ -118,7 +118,7 @@ class InfrastructureToolRuntimeAdapter(ToolRuntimePort):
         return pty_mod.get_pty_bridge_manager()
 
     def get_lsp_service(self) -> object:
-        from monika.infrastructure.lsp import lsp_service as lsp_mod
+        from monika.infrastructure.lsp import coordinator as lsp_mod
 
         return lsp_mod.get_lsp_service()
 

@@ -27,7 +27,7 @@ from monika.infrastructure.auth.oauth_store import (
     list_authenticated_providers,
 )
 from monika.infrastructure.catalogs.alpha_catalog_loader import AlphaCatalogLoader
-from monika.infrastructure.lsp.lsp_service import get_lsp_service
+from monika.infrastructure.lsp.coordinator import get_lsp_service
 from monika.infrastructure.mcp.client import McpClientManager
 from monika.infrastructure.network.http_client_factory import HttpClientFactory
 

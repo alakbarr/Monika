@@ -17,7 +17,6 @@ from monika.application.agent import (
     empty_response_guard,
     error_classifier,
     estop,
-    moa_trace,
     readonly_replay_cache,
     repetition_guard,
     scratchpad_guard,
@@ -211,63 +210,6 @@ def test_error_classifier_all_branches() -> None:
         == FailoverReason.SSL_CERT_VERIFICATION
     )
     assert error_classifier.classify_api_error(RuntimeError("weird unknown glitch")).reason == FailoverReason.UNKNOWN
-
-
-# ---------------------------------------------------------------------------
-# moa_trace.py
-# ---------------------------------------------------------------------------
-
-
-def test_moa_trace_all_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(moa_trace, "DEFAULT_MOA_TRACE_DIR", tmp_path / "default_moa")
-    assert moa_trace._sanitize_session_id(None) == "default_session"
-    assert moa_trace.get_moa_trace_dir(None) == tmp_path / "default_moa"
-
-    assert moa_trace.get_trace_history("missing_sess", trace_dir=tmp_path) == []
-
-    p = moa_trace.save_moa_turn(
-        session_id="sess:1",
-        preset_name="fast",
-        proposer_traces=[{"cost_usd": None}, {"cost_usd": 0.01}],
-        aggregator_trace={"cost_usd": None},
-        user_prompt="hi",
-        total_latency_ms=12.3,
-        trace_dir=tmp_path,
-    )
-    assert p is not None and p.exists()
-    # Add blank line + another valid record to test `if line:` false branch
-    with open(p, "a", encoding="utf-8") as fh:
-        fh.write("\n")
-    moa_trace.save_moa_turn(
-        session_id="sess:1",
-        preset_name="fast",
-        proposer_traces=[],
-        aggregator_trace={"cost_usd": 0.02},
-        user_prompt="hi2",
-        total_latency_ms=10.0,
-        trace_dir=tmp_path,
-    )
-    hist = moa_trace.get_trace_history("sess:1", trace_dir=tmp_path)
-    assert len(hist) == 2
-
-    # Save I/O failure branch
-    monkeypatch.setattr(moa_trace, "get_moa_trace_dir", lambda *_a: (_ for _ in ()).throw(OSError("ro")))
-    assert (
-        moa_trace.save_moa_turn(
-            session_id="s",
-            preset_name="p",
-            proposer_traces=[],
-            aggregator_trace={},
-            user_prompt="u",
-            total_latency_ms=1.0,
-        )
-        is None
-    )
-
-    # Read I/O / JSON failure branch
-    monkeypatch.setattr(moa_trace, "get_moa_trace_dir", lambda *_a: tmp_path)
-    p.write_text("{bad json\n", encoding="utf-8")
-    assert moa_trace.get_trace_history("sess:1", trace_dir=tmp_path) == []
 
 
 # ---------------------------------------------------------------------------

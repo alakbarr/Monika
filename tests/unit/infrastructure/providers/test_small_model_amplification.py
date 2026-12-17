@@ -32,7 +32,7 @@ from monika.infrastructure.llm.prompt_tiers import (
     filter_tool_schemas_for_capacity,
     resolve_adaptive_compact_tool_budget,
 )
-from monika.infrastructure.providers.anthropic_provider import AnthropicProvider
+from monika.infrastructure.providers.anthropic import AnthropicProvider
 from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
 from monika.infrastructure.providers.ollama_provider import OllamaProvider
 from monika.infrastructure.providers.openai_provider import OpenAIProvider

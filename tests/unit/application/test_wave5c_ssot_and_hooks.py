@@ -239,3 +239,41 @@ def test_tool_and_strategy_registry_hook_fallbacks(monkeypatch: pytest.MonkeyPat
         assert StrategyRegistry._registry == {}
     finally:
         StrategyRegistry._registry.update(orig_strategies)
+
+
+def test_bootstrap_runtime_hooks_direct_coverage(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify every bootstrap runtime hook executes cleanly including empty auto-discover and deliverables load."""
+    from monika.application import _bootstrap_runtime_hooks as hooks_mod
+    from monika.application.analysis.tools import registry as reg_mod
+    from monika.application.analysis.tools.unified_registry import unified_tool_registry
+
+    from monika.application.plugins.engine.engine import get_plugin_engine
+
+    assert hooks_mod.get_plugin_engine_hook() is get_plugin_engine()
+    assert hooks_mod.get_default_tool_handler_package_hook() == "monika.application.analysis.tools.handlers"
+
+    hooks_mod.load_builtin_tools_hook()
+    assert unified_tool_registry.get_tool("present_deliverables") is not None
+
+    discover_calls: list[bool] = []
+    fake_dtr = SimpleNamespace(_tools={}, _handlers={}, auto_discover=lambda: discover_calls.append(True))
+    monkeypatch.setattr(reg_mod, "default_tool_registry", fake_dtr)
+    hooks_mod.load_builtin_tools_hook()
+    assert discover_calls == [True]
+
+    handlers = hooks_mod.build_executor_domain_handlers_hook(None)
+    assert set(handlers) == {
+        "execution_handlers",
+        "position_handlers",
+        "macro_handlers",
+        "sentiment_handlers",
+        "technical_handlers",
+    }
+
+    strat_calls: list[bool] = []
+    monkeypatch.setattr("monika.application.analysis.strategies.is_loading_strategies", lambda: False)
+    monkeypatch.setattr("monika.application.analysis.strategies.load_all_strategies", lambda: strat_calls.append(True))
+    hooks_mod.ensure_strategies_loaded_hook()
+    monkeypatch.setattr("monika.application.analysis.strategies.is_loading_strategies", lambda: True)
+    hooks_mod.ensure_strategies_loaded_hook()
+    assert strat_calls == [True]

@@ -18,7 +18,6 @@ from monika.application.analysis.council.cognitive_strategy_auditor import (
     audit_edge_candidate,
     resolve_cognitive_track,
 )
-from monika.application.analysis.council.macro_council_runner import MacroCouncilRunner
 from monika.application.analysis.validators.chart_visual_auditor import (
     _derive_blocking_sr_level,
     _score_chart_answers,
@@ -250,61 +249,6 @@ async def test_zoma_sr_derivation_soft_sizing_multi_tf_and_rpm_pacing() -> None:
     )
     assert out["XAUUSD"]["recommended_risk_multiplier"] == 1.15
     assert "D1+H4" in out["XAUUSD"]["telemetry"]["timeframe"]
-
-
-@pytest.mark.asyncio
-async def test_macro_council_stage1_cache_per_asset_class_and_subcluster_skip_before_zoma() -> None:
-    dt = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
-    assert MacroCouncilRunner._stage1_bucket_key(dt, "Metals") == "2026-11-20:B2:METALS"
-    assert MacroCouncilRunner._stage1_bucket_key(dt, "Indices") == "2026-11-20:B2:INDICES"
-
-    gw = MagicMock()
-    cli = SimpleNamespace(
-        generate_json=AsyncMock(
-            return_value={
-                "macro_regime": "RISK_ON",
-                "cited_tw_tags": [],
-                "cited_rk_tags": [],
-                "macro_tailwind_score": 1,
-                "macro_risk_score": 0,
-                "summary": "ok",
-            }
-        )
-    )
-    gw.resolve_client_with_fallback = MagicMock(return_value=cli)
-    runner = MacroCouncilRunner(
-        settings={"analysis": {"zoma_visual_auditor": {"enabled": True}}},
-        model_gateway=gw,
-        analysis_data=MagicMock(get_ohlcv_bars=AsyncMock(return_value=[])),
-        macro_data=MagicMock(),
-        stage1_cache={"2026-11-19:B0:INDICES": {"macro_regime": "OLD"}},
-    )
-    res_ind = await runner._get_or_compute_stage1(
-        {
-            "macro_regime": "RISK_ON",
-            "asset_class": "Indices",
-            "allowed_tw_tags": [],
-            "allowed_rk_tags": [],
-            "macro_tailwind_score": 1,
-            "macro_risk_score": 0,
-        },
-        dt,
-    )
-    res_met = await runner._get_or_compute_stage1(
-        {
-            "macro_regime": "RISK_ON",
-            "asset_class": "Metals",
-            "allowed_tw_tags": [],
-            "allowed_rk_tags": [],
-            "macro_tailwind_score": 1,
-            "macro_risk_score": 0,
-        },
-        dt,
-    )
-    assert res_ind is not None and res_met is not None
-    assert "2026-11-20:B2:INDICES" in runner._stage1_cache
-    assert "2026-11-20:B2:METALS" in runner._stage1_cache
-    assert "2026-11-19:B0:INDICES" not in runner._stage1_cache
 
 
 @pytest.mark.asyncio

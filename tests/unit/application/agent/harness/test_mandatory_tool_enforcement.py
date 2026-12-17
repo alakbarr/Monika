@@ -5,10 +5,10 @@ from unittest.mock import AsyncMock, MagicMock
 from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
 from monika.application.agent.harness.pseudo_tool_parser import extract_pseudo_tool_calls
 from monika.application.agent.harness.turn_stop_auditor import TurnStopAuditor
-from monika.application.agent.turn_phase_machine import TurnPhase, TurnState
+from monika.application.agent.harness.turn_state import TurnPhase, TurnState
 from monika.infrastructure.providers.openai_provider import OpenAIProvider
 from monika.infrastructure.providers.gemini_provider import GeminiProvider
-from monika.infrastructure.providers.anthropic_provider import AnthropicProvider
+from monika.infrastructure.providers.anthropic import AnthropicProvider
 
 
 class TestMandatoryToolEnforcement:

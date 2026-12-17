@@ -40,7 +40,6 @@ Monika/
 │       │   │   │   ├── context_compressor.py
 │       │   │   │   ├── dag_swarm_driver.py
 │       │   │   │   ├── dynamic_tool_loader.py
-│       │   │   │   ├── error_classifier.py
 │       │   │   │   ├── fs_observation_policy.py
 │       │   │   │   ├── general_tool_pruner.py
 │       │   │   │   ├── harness_state.py
@@ -63,7 +62,6 @@ Monika/
 │       │   │   │   ├── summary_compactor.py
 │       │   │   │   ├── symbol_segment_planner.py
 │       │   │   │   ├── tool_argument_coercion.py
-│       │   │   │   ├── tool_batch_executor.py
 │       │   │   │   ├── tool_batch_planner.py
 │       │   │   │   ├── tool_deep_repair.py
 │       │   │   │   ├── tool_dispatch_coordinator.py
@@ -126,8 +124,6 @@ Monika/
 │       │   │   ├── empty_response_guard.py
 │       │   │   ├── error_classifier.py
 │       │   │   ├── estop.py
-│       │   │   ├── moa_alternation.py
-│       │   │   ├── moa_trace.py
 │       │   │   ├── readonly_replay_cache.py
 │       │   │   ├── repetition_guard.py
 │       │   │   ├── scratchpad_guard.py
@@ -135,7 +131,6 @@ Monika/
 │       │   │   ├── state_rewind.py
 │       │   │   ├── task_registry.py
 │       │   │   ├── turn_lease_manager.py
-│       │   │   ├── turn_phase_machine.py
 │       │   │   └── turn_stop_gates.py
 │       │   ├── analysis/
 │       │   │   ├── arbitration/
@@ -175,9 +170,7 @@ Monika/
 │       │   │   │   └── volume_profile.py
 │       │   │   ├── council/
 │       │   │   │   ├── __init__.py
-│       │   │   │   ├── cognitive_strategy_auditor.py
-│       │   │   │   ├── macro_council_dispatch.py
-│       │   │   │   └── macro_council_runner.py
+│       │   │   │   └── cognitive_strategy_auditor.py
 │       │   │   ├── debate/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── adjustment_validator.py
@@ -404,7 +397,6 @@ Monika/
 │       │   │   │   │   ├── custom_indicator_manager_tool.py
 │       │   │   │   │   ├── custom_indicator_tool.py
 │       │   │   │   │   ├── delegate_tool.py
-│       │   │   │   │   ├── deliverables_tool.py
 │       │   │   │   │   ├── doc_index_tool.py
 │       │   │   │   │   ├── document_parser.py
 │       │   │   │   │   ├── file_tools.py
@@ -508,7 +500,6 @@ Monika/
 │       │   │   │   │   ├── __init__.py
 │       │   │   │   │   ├── _ptc_sdk_executor.py
 │       │   │   │   │   ├── code_execution_rpc.py
-│       │   │   │   │   ├── env_sanitizer.py
 │       │   │   │   │   ├── output_spiller.py
 │       │   │   │   │   ├── persistent_kernel.py
 │       │   │   │   │   ├── persistent_session_kernel.py
@@ -541,11 +532,11 @@ Monika/
 │       │   │   │   ├── registry.py
 │       │   │   │   ├── session_scope.py
 │       │   │   │   ├── terminal_process_engine.py
+│       │   │   │   ├── tool_catalog.py
 │       │   │   │   ├── tool_executor.py
 │       │   │   │   ├── tool_guardrails.py
 │       │   │   │   ├── tool_presentation.py
 │       │   │   │   ├── tool_registry.py
-│       │   │   │   ├── tool_result_storage.py
 │       │   │   │   ├── tool_search_engine.py
 │       │   │   │   ├── tools_definitions.py
 │       │   │   │   └── unified_registry.py
@@ -1009,6 +1000,7 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   ├── consumer_cache.py
 │       │   │   ├── crystallized_registry.py
+│       │   │   ├── frontmatter.py
 │       │   │   ├── instruction_loader.py
 │       │   │   ├── loader.py
 │       │   │   ├── skill_manager.py
@@ -1022,6 +1014,7 @@ Monika/
 │       │   │   ├── data_temporal_validator.py
 │       │   │   └── data_validator.py
 │       │   ├── __init__.py
+│       │   ├── _bootstrap_runtime_hooks.py
 │       │   ├── bootstrap.py
 │       │   ├── bootstrap_resolvers.py
 │       │   ├── bootstrap_runtime_net.py
@@ -1038,11 +1031,14 @@ Monika/
 │       │   │   └── cot_thresholds.py
 │       │   ├── config/
 │       │   │   ├── __init__.py
+│       │   │   ├── _antigravity_primitives.py
 │       │   │   ├── _custom_profile_bridge.py
+│       │   │   ├── _dict_utils.py
 │       │   │   ├── _operator_surfaces.py
 │       │   │   ├── _schemas_platform.py
 │       │   │   ├── _schemas_trading.py
 │       │   │   ├── _section_resolvers.py
+│       │   │   ├── _strategy_profile_catalog.py
 │       │   │   ├── antigravity_spec.py
 │       │   │   ├── atomic_writer.py
 │       │   │   ├── catalog_materializer.py
@@ -1087,6 +1083,7 @@ Monika/
 │       │   │   ├── data_dedup.py
 │       │   │   ├── json_parsing.py
 │       │   │   ├── prompt_disciplines.py
+│       │   │   ├── thinking_budget.py
 │       │   │   └── upstream_banner_guard.py
 │       │   ├── models/
 │       │   │   ├── __init__.py
@@ -1194,6 +1191,7 @@ Monika/
 │       │   │   ├── prompt_primitives.py
 │       │   │   ├── retry.py
 │       │   │   ├── tick_coalescer.py
+│       │   │   ├── tool_text_utils.py
 │       │   │   ├── turn_marker.py
 │       │   │   ├── workspace_snapshot.py
 │       │   │   └── worktree.py
@@ -1204,6 +1202,7 @@ Monika/
 │       │   │   └── trailing_math.py
 │       │   ├── security/
 │       │   │   ├── __init__.py
+│       │   │   ├── _redaction_utils.py
 │       │   │   ├── _tool_classification_constants.py
 │       │   │   ├── _tool_safety_predicates.py
 │       │   │   ├── _url_ip_rules.py
@@ -1621,8 +1620,6 @@ Monika/
 │       │   │   ├── order_flow.py
 │       │   │   ├── polars_indicators.py
 │       │   │   ├── regime_detector.py
-│       │   │   ├── smc_advanced.py
-│       │   │   ├── structure.py
 │       │   │   └── technical.py
 │       │   ├── macro/
 │       │   │   ├── __init__.py
@@ -1849,14 +1846,8 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   └── alpha_catalog_loader.py
 │       │   ├── credentials/
-│       │   │   ├── taxonomy/
-│       │   │   │   ├── __init__.py
-│       │   │   │   ├── classifier.py
-│       │   │   │   ├── models.py
-│       │   │   │   └── reasons.py
 │       │   │   ├── __init__.py
-│       │   │   ├── credential_pool.py
-│       │   │   └── error_taxonomy.py
+│       │   │   └── credential_pool.py
 │       │   ├── data_ingestion/
 │       │   │   ├── scrapers/
 │       │   │   │   ├── calendar/
@@ -1937,7 +1928,6 @@ Monika/
 │       │   │   │   ├── prediction_market.py
 │       │   │   │   ├── sovereign_yield_spreads.py
 │       │   │   │   ├── stablecoin_liquidity.py
-│       │   │   │   ├── validators.py
 │       │   │   │   ├── vix_mt5.py
 │       │   │   │   ├── vix_yfinance.py
 │       │   │   │   ├── web_reader.py
@@ -2116,18 +2106,13 @@ Monika/
 │       │   │   ├── cache_breakpoint_manager.py
 │       │   │   ├── cache_miss_detector.py
 │       │   │   ├── cache_warmer.py
-│       │   │   ├── caveman_compressor.py
 │       │   │   ├── constrained_sampling.py
-│       │   │   ├── context_compaction.py
 │       │   │   ├── context_tracker.py
 │       │   │   ├── cycle_budget_guard.py
-│       │   │   ├── data_dedup.py
 │       │   │   ├── embedding.py
 │       │   │   ├── instruction_budgeter.py
 │       │   │   ├── llmlingua_compressor.py
-│       │   │   ├── model_discipline.py
 │       │   │   ├── prompt_compressor.py
-│       │   │   ├── prompt_disciplines.py
 │       │   │   ├── prompt_tiers.py
 │       │   │   ├── spill_subsystem.py
 │       │   │   └── tool_condenser.py
@@ -2136,7 +2121,6 @@ Monika/
 │       │   │   ├── ast_fallback.py
 │       │   │   ├── client_process.py
 │       │   │   ├── coordinator.py
-│       │   │   ├── lsp_service.py
 │       │   │   └── models.py
 │       │   ├── mcp/
 │       │   │   ├── servers/
@@ -2184,7 +2168,6 @@ Monika/
 │       │   │   │   ├── call_prep.py
 │       │   │   │   ├── client.py
 │       │   │   │   ├── config_resolver.py
-│       │   │   │   ├── json_parsing.py
 │       │   │   │   ├── mock_models.py
 │       │   │   │   ├── telemetry.py
 │       │   │   │   └── token_flush.py
@@ -2237,7 +2220,6 @@ Monika/
 │       │   │   │   ├── client.py
 │       │   │   │   └── routing.py
 │       │   │   ├── __init__.py
-│       │   │   ├── anthropic_provider.py
 │       │   │   ├── antigravity_provider.py
 │       │   │   ├── backend_identity.py
 │       │   │   ├── base_provider.py
@@ -2246,7 +2228,6 @@ Monika/
 │       │   │   ├── claude_agent_provider.py
 │       │   │   ├── codex_provider.py
 │       │   │   ├── deepseek_provider.py
-│       │   │   ├── fallback_wrapper.py
 │       │   │   ├── gemini_protocol.py
 │       │   │   ├── gemini_provider.py
 │       │   │   ├── groq_provider.py
@@ -2256,8 +2237,6 @@ Monika/
 │       │   │   ├── openai_chat.py
 │       │   │   ├── openai_protocol.py
 │       │   │   ├── openai_provider.py
-│       │   │   ├── opencode_provider.py
-│       │   │   ├── openrouter_provider.py
 │       │   │   ├── provider_failover_classifier.py
 │       │   │   ├── provider_registry.py
 │       │   │   ├── responses_protocol.py
@@ -2371,7 +2350,6 @@ Monika/
 │       │   │   ├── platform_compat.py
 │       │   │   ├── plugins.py
 │       │   │   ├── profile_manager.py
-│       │   │   ├── setup_wizard.py
 │       │   │   ├── sparklines.py
 │       │   │   ├── theme.py
 │       │   │   ├── theme_css.py
@@ -2427,8 +2405,7 @@ Monika/
 │       │   │   │   ├── tokens.py
 │       │   │   │   ├── trace_search.py
 │       │   │   │   ├── trading.py
-│       │   │   │   ├── uploads.py
-│       │   │   │   └── websocket.py
+│       │   │   │   └── uploads.py
 │       │   │   ├── schemas/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── agents.py
@@ -2453,7 +2430,6 @@ Monika/
 │       │   │   └── ui_bridge_adapter.py
 │       │   ├── gateway/
 │       │   │   ├── __init__.py
-│       │   │   ├── acp_server.py
 │       │   │   ├── agent_runtime.py
 │       │   │   ├── api_server.py
 │       │   │   ├── schemas.py
@@ -2494,11 +2470,9 @@ Monika/
 │       │   │   ├── bot.py
 │       │   │   ├── chat_agent.py
 │       │   │   ├── command_router.py
-│       │   │   ├── command_specs.py
 │       │   │   ├── fuzzy_router.py
 │       │   │   ├── message_formatter.py
 │       │   │   ├── message_slips.py
-│       │   │   ├── topic_manager.py
 │       │   │   ├── voice_handler.py
 │       │   │   ├── voice_safety_gate.py
 │       │   │   └── voice_transcribe.py
@@ -3795,7 +3769,8 @@ Monika/
 │   │   │   ├── test_wave0_cold_start_and_caching.py
 │   │   │   ├── test_wave1_optimizations.py
 │   │   │   ├── test_wave2_async_db_and_ws.py
-│   │   │   └── test_wave3_copula_and_ffi.py
+│   │   │   ├── test_wave3_copula_and_ffi.py
+│   │   │   └── test_wave5c_ssot_and_hooks.py
 │   │   ├── core/
 │   │   │   ├── analytics/
 │   │   │   │   ├── test_analytics_full_coverage.py
@@ -4697,4 +4672,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 469 | **Total Tracked Files**: 4197
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4173

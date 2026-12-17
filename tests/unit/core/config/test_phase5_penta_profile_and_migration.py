@@ -16,6 +16,7 @@ from monika.core.config.custom_strategy_profiles import BUILTIN_RESERVED_PROFILE
 from monika.core.config.migrations import CURRENT_CONFIG_VERSION, migrate_config, migrate_settings
 from monika.core.config.schemas import TradingAgentConfig
 from monika.core.config.strategy_profiles import (
+    DEFAULT_AI_ENGINE,
     PENTA_MULTI_ASSET_UNIVERSE,
     STRATEGY_PROFILES,
     StrategyProfileService,
@@ -268,10 +269,15 @@ async def test_phase5_cli_wizard_and_dashboard_defaults(tmp_path: Path) -> None:
     assert resp["ai_engine"] == "macro_regime_council"
 
     # Full StrategyProfileService branch parity (list_profiles, overrides, restricted_assets, extra_sid, reload, flags)
+    assert DEFAULT_AI_ENGINE == "macro_regime_council"
     assert is_macro_regime_council_mode(None) is False
     assert is_macro_regime_council_mode({"trading": "bad"}) is False
     assert is_macro_regime_council_mode({"trading": {"ai_engine": "macro_regime_council"}}) is True
     assert is_classic_stage2_disabled({"trading": {"decision_mode": "quant_profile"}}) is True
+    assert (
+        is_classic_stage2_disabled({"trading": {"ai_engine": "macro_regime_council", "decision_mode": "hybrid"}})
+        is False
+    )
     assert (
         is_classic_stage2_disabled({"trading": {"ai_engine": "classic_confluence", "decision_mode": "hybrid"}}) is False
     )

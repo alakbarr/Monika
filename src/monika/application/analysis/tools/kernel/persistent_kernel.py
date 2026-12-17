@@ -16,7 +16,7 @@ import time
 import traceback
 from typing import Any, Dict, Tuple
 
-from monika.application.analysis.tools.kernel.env_sanitizer import get_sanitized_environment
+from monika.core.security.env_sanitizer import get_sanitized_environment
 from monika.application.analysis.tools.kernel.output_spiller import truncate_and_spill_output
 from monika.application.analysis.tools.kernel.sandbox_runner import SandboxedKernel
 

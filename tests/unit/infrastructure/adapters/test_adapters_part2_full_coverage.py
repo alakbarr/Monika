@@ -417,7 +417,7 @@ async def test_scheduler_and_tool_adapters_full_coverage(db_session) -> None:
         ),
         patch("monika.infrastructure.brokers.mt5_compat.is_native_mt5_available", return_value=False),
         patch("monika.infrastructure.brokers.mt5_compat.is_mt5linux_available", return_value=False),
-        patch("monika.infrastructure.data_ingestion.sources.validators.validate_ohlcv_freshness") as mock_val,
+        patch("monika.domain.market.feed_validators.validate_ohlcv_freshness") as mock_val,
     ):
         assert tmr.get_broker_client() == "cli"
         assert tmr.get_broker_client({"a": 1}) == "cli"
@@ -520,7 +520,7 @@ async def test_scheduler_and_tool_adapters_full_coverage(db_session) -> None:
         patch("monika.infrastructure.sandboxes.win32_job.terminate_and_close_job") as mock_tj,
         patch("monika.infrastructure.sandboxes.pty_query_responder.PtyQueryResponder.scan_and_reply", return_value="r"),
         patch("monika.infrastructure.sandboxes.pty_bridge.get_pty_bridge_manager", return_value="pty"),
-        patch("monika.infrastructure.lsp.lsp_service.get_lsp_service", return_value="lsp"),
+        patch("monika.infrastructure.lsp.coordinator.get_lsp_service", return_value="lsp"),
         patch(
             "monika.infrastructure.browser.playwright_controller.get_playwright_browser_controller", return_value="pw"
         ),

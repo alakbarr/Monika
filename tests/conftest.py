@@ -83,14 +83,9 @@ def _conftest_get_plugin_engine():
 
 
 def _conftest_load_builtin_tools() -> None:
-    import importlib
-    from monika.application.analysis.tools import registry as _reg_mod
+    from monika.application._bootstrap_runtime_hooks import load_builtin_tools_hook
 
-    importlib.import_module("monika.application.analysis.tools.domain")
-    importlib.import_module("monika.application.analysis.tools.handlers")
-    dtr = _reg_mod.default_tool_registry
-    if not dtr._tools and not dtr._handlers:
-        dtr.auto_discover()
+    load_builtin_tools_hook()
 
 
 def _conftest_build_executor_domain_handlers(settings=None):
@@ -443,8 +438,8 @@ def isolate_runtime_environment_and_state(monkeypatch, request):
 
 
 def _clear_provider_pools() -> None:
-    if "monika.infrastructure.providers.openrouter_provider" in sys.modules:
-        from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
+    if "monika.infrastructure.providers.openrouter" in sys.modules:
+        from monika.infrastructure.providers.openrouter import OpenRouterProvider
 
         OpenRouterProvider._client_pool.clear()
     if "monika.infrastructure.providers.llm_factory" in sys.modules:

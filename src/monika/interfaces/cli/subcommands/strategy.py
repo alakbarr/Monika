@@ -17,6 +17,7 @@ from typing import Any
 
 from rich.table import Table
 
+from monika.core.config.strategy_profiles import DEFAULT_AI_ENGINE
 from monika.interfaces.cli.subcommands.base import Subcommand
 from monika.interfaces.cli.theme import get_console, get_ledger_box
 
@@ -91,7 +92,7 @@ class StrategySubcommand(Subcommand):
 
             active_profile = str(trading_cfg.get("strategy_profile") or "penta_multi_asset")
             decision_mode = str(trading_cfg.get("decision_mode") or "hybrid")
-            ai_engine = str(trading_cfg.get("ai_engine") or "macro_regime_council")
+            ai_engine = str(trading_cfg.get("ai_engine") or DEFAULT_AI_ENGINE)
             is_paper = resolve_trading_mode(settings).is_paper
 
             console.print(
@@ -119,7 +120,7 @@ class StrategySubcommand(Subcommand):
                     mark,
                     prof.profile_id,
                     prof.decision_mode,
-                    str(getattr(prof, "ai_engine", "classic_confluence")),
+                    str(getattr(prof, "ai_engine", DEFAULT_AI_ENGINE)),
                     prof.expected_trades_per_year,
                     prof.expected_win_rate_pct,
                     prof.expected_cagr_pct,

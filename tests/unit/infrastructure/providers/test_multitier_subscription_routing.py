@@ -19,7 +19,7 @@ from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import get_quot
 from monika.infrastructure.providers.gemini_provider import GeminiProvider
 from monika.infrastructure.providers.llm_factory import LLMFactory
 from monika.infrastructure.providers.openai_provider import OpenAIProvider
-from monika.infrastructure.providers.opencode_provider import OpenCodeProvider
+from monika.infrastructure.providers.opencode.client import OpenCodeProvider
 from monika.infrastructure.providers.provider_registry import ProviderRegistry
 
 
@@ -231,7 +231,7 @@ def test_antigravity_model_compatibility_and_hydrogen_effort():
 async def test_antigravity_provider_classify_json_propagates_429_and_403_for_failover():
     from monika.infrastructure.providers.antigravity_provider import AntigravityProvider
     from monika.infrastructure.providers.circuit_breaker import ProviderCircuitBreaker
-    from monika.infrastructure.providers.fallback_wrapper import FallbackClientWrapper
+    from monika.infrastructure.providers.failover import FallbackClientWrapper
     from monika.infrastructure.providers.provider_failover_classifier import FailoverReason, classify_error
 
     err_429 = RuntimeError("429 model rate limit: Antigravity bridge busy serving another role")

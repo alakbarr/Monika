@@ -114,7 +114,7 @@ class InfrastructureAgentRuntimeOpsAdapter(AgentRuntimeOpsPort):
         settings: Mapping[str, object],
         domain_profile: str,
     ) -> object:
-        from monika.infrastructure.llm import context_compaction as cc_mod
+        from monika.infrastructure.llm import compaction as cc_mod
 
         cfg = settings if isinstance(settings, dict) else dict(settings)
         return cc_mod.ContextCompactionEngine(cfg, domain_profile=domain_profile)

@@ -12,7 +12,7 @@ from monika.core.streaming.session_keys import (
     SessionSource,
     build_session_key,
 )
-from monika.interfaces.gateway.acp_server import AcpServer
+from monika.application.services.acp_service import AcpServer
 from monika.core.streaming.omnichannel_streamer import balance_code_fences
 
 

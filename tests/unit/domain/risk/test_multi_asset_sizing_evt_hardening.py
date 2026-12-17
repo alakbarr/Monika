@@ -12,7 +12,6 @@ import numpy as np
 import pytest
 
 from monika.application.analysis.calculators.evt_tail_calculator import fit_evt_peaks_over_threshold
-from monika.application.analysis.council.macro_council_runner import MacroCouncilRunner
 from monika.application.execution.service.executors._analysis_order_builder import (
     build_final_execution_result_and_notify,
     record_post_execution_plan_and_trajectory,
@@ -635,119 +634,6 @@ async def test_ws4_order_builder_skips_reconciliation_on_dry_run_and_labels_pape
 
 # ---------------------------------------------------------------------------
 # WS-5: MacroCouncilRunner Smart Sub-Cluster Filtering
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_ws5_macro_council_runner_sub_cluster_filtering_and_rejection_fallback() -> None:
-    now = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
-    runner = MacroCouncilRunner(
-        settings={"trading": {"risk": {"ai_council_max_concurrent": 8}}},
-        model_gateway=MagicMock(),
-        analysis_data=MagicMock(),
-        macro_data=MagicMock(),
-    )
-
-    def _pkt(sym: str, tw: int, rk: int) -> dict[str, Any]:
-        return {
-            "symbol": sym,
-            "asset_class": "Indices" if sym.startswith(("US", "DE")) else "Metals",
-            "archetype_id": "A5_SESS_DRIFT_BUY",
-            "direction": "BUY",
-            "entry_price": 100.0,
-            "stop_loss": 90.0,
-            "take_profit": 102.2,
-            "p_cal": 0.82,
-            "macro_tailwind_score": tw,
-            "macro_risk_score": rk,
-        }
-
-    pkts = {
-        "US500": _pkt("US500", 5, 1),
-        "US30": _pkt("US30", 4, 1),
-        "US100": _pkt("US100", 3, 1),
-        "XAUUSD": _pkt("XAUUSD", 2, 1),
-        "DE30": _pkt("DE30", 2, 2),
-        "XTIUSD": _pkt("XTIUSD", 1, 1),
-        "BTCUSD": _pkt("BTCUSD", 1, 2),
-        "EURJPY": _pkt("EURJPY", 0, 1),
-    }
-
-    async def _fake_grounding(**kw: Any) -> dict[str, Any] | None:
-        return pkts.get(kw["symbol"])
-
-    # Case A: US500 already open -> US30 & US100 skipped; XAUUSD deliberated
-    delib_a: list[str] = []
-
-    async def _eval_approve(pkt: dict[str, Any], **_kw: Any) -> dict[str, Any]:
-        delib_a.append(pkt["symbol"])
-        return {"symbol": pkt["symbol"], "approved": True}
-
-    with (
-        patch("monika.application.analysis.council.macro_council_runner.build_grounding_packet", _fake_grounding),
-        patch.object(runner, "evaluate_candidate", side_effect=_eval_approve),
-    ):
-        res_a = await runner.run_cycle(
-            symbols=["US30", "US100", "XAUUSD", "DE30", "XTIUSD", "BTCUSD", "EURJPY"],
-            decision_time_utc=now,
-            open_council_positions=1,
-            open_symbols=["US500", "UNKNOWN_SYM"],
-        )
-    assert "US30" not in delib_a and "US100" not in delib_a
-    assert delib_a == ["XAUUSD", "XTIUSD", "DE30", "EURJPY"]  # stops at top_k=4 in exact rank order
-    assert res_a["candidates_deliberated"] == 4 and len(res_a["approved"]) == 4
-
-    # Case B: No open US_EQ; US500 APPROVED -> US30 skipped
-    delib_b: list[str] = []
-
-    async def _eval_b(pkt: dict[str, Any], **_kw: Any) -> dict[str, Any]:
-        delib_b.append(pkt["symbol"])
-        return {"symbol": pkt["symbol"], "approved": True}
-
-    with (
-        patch("monika.application.analysis.council.macro_council_runner.build_grounding_packet", _fake_grounding),
-        patch.object(runner, "evaluate_candidate", side_effect=_eval_b),
-    ):
-        res_b = await runner.run_cycle(
-            symbols=["US500", "US30", "XAUUSD"],
-            decision_time_utc=now,
-            open_council_positions=0,
-            open_symbols=[],
-        )
-    assert delib_b == ["US500", "XAUUSD"]
-    assert res_b["candidates_deliberated"] == 2
-
-    # Case C: US500 REJECTED by Judge -> US30 STILL gets deliberated in same cycle
-    delib_c: list[str] = []
-
-    async def _eval_c(pkt: dict[str, Any], **_kw: Any) -> dict[str, Any]:
-        delib_c.append(pkt["symbol"])
-        return {"symbol": pkt["symbol"], "approved": pkt["symbol"] != "US500"}
-
-    with (
-        patch("monika.application.analysis.council.macro_council_runner.build_grounding_packet", _fake_grounding),
-        patch.object(runner, "evaluate_candidate", side_effect=_eval_c),
-    ):
-        res_c = await runner.run_cycle(
-            symbols=["US500", "US30"],
-            decision_time_utc=now,
-            open_council_positions=0,
-        )
-    assert delib_c == ["US500", "US30"]
-    assert len(res_c["approved"]) == 1 and res_c["approved"][0]["symbol"] == "US30"
-
-    # Case D: Unmapped symbol (no sub_cluster) approved without cluster tracking error
-    pkts["CUSTOM_UNMAPPED"] = _pkt("CUSTOM_UNMAPPED", 5, 0)
-    with (
-        patch("monika.application.analysis.council.macro_council_runner.build_grounding_packet", _fake_grounding),
-        patch.object(
-            runner, "evaluate_candidate", AsyncMock(return_value={"symbol": "CUSTOM_UNMAPPED", "approved": True})
-        ),
-    ):
-        res_d = await runner.run_cycle(symbols=["CUSTOM_UNMAPPED"], decision_time_utc=now)
-    assert len(res_d["approved"]) == 1
-
-
 # ---------------------------------------------------------------------------
 # WS-6: TimesFM Horizon-Calibrated Volatility Expansion Ratio & Commit
 # ---------------------------------------------------------------------------

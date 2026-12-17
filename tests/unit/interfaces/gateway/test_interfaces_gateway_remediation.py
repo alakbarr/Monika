@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from monika.interfaces.gateway.acp_server import AcpServer
+from monika.application.services.acp_service import AcpServer
 from monika.interfaces.gateway.webhook_ingress import normalize_tradingview_payload
 from monika.interfaces.telegram.voice_safety_gate import VoiceSafetyGate
 

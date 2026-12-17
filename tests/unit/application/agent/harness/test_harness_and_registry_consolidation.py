@@ -574,7 +574,7 @@ async def test_fail_closed_max_turns_with_unverified_edits_and_open_todo(tmp_pat
 
 @pytest.mark.asyncio
 async def test_turn_stop_auditor_runs_anti_slop_once() -> None:
-    from monika.application.agent.turn_phase_machine import TurnState
+    from monika.application.agent.harness.turn_state import TurnState
 
     loop = UnifiedAgentLoop(llm_client=_ScriptedLLMClient(outcomes=[]), domain_profile="trading")
     turn_state = TurnState(turn_id="t1", session_id="s1", user_prompt="Analyze EURUSD")

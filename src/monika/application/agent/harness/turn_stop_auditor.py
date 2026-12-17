@@ -35,7 +35,7 @@ from monika.application.agent.harness.turn_budget import resolve_domain_quality_
 from monika.application.agent.harness.turn_failure_diagnostics import TurnFailureDiagnosticBuilder
 from monika.application.plugins.engine.hooks import PluginHook
 from monika.application.plugins.project_hooks_loader import emit_lifecycle_hook_safe
-from monika.application.agent.turn_phase_machine import TurnPhase, TurnState
+from monika.application.agent.harness.turn_state import TurnPhase, TurnState
 from monika.application.agent.turn_stop_gates import (
     apply_stop_gates,
     get_active_todo_state,

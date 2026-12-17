@@ -106,7 +106,7 @@ def test_agent_runtime_ops_adapter_full_coverage() -> None:
             {"name": "x"}
         ]
 
-    with patch("monika.infrastructure.llm.context_compaction.ContextCompactionEngine", return_value="cce"):
+    with patch("monika.infrastructure.llm.compaction.ContextCompactionEngine", return_value="cce"):
         assert ops.create_context_compaction_engine(settings={"a": 1}, domain_profile="trading") == "cce"
 
     roles_base, roles_zero = ops.get_adaptive_thinking_role_sets()

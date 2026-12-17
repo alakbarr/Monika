@@ -15,7 +15,7 @@ from monika.infrastructure.providers.base.config_resolver import (
     resolve_streaming_enabled,
     schedule_async_client_close,
 )
-from monika.infrastructure.providers.base.json_parsing import extract_and_parse_json
+from monika.core.llm.json_parsing import extract_and_parse_json
 from monika.infrastructure.providers.base.mock_models import MockBlock, MockResponse
 from monika.infrastructure.providers.base.token_flush import (
     TokenFlushWorkerRuntime,

@@ -475,3 +475,7 @@ def run_acp_stdio(*, workspace_root: Optional[str | Path] = None, require_auth: 
         server.is_authenticated = True
     server.run_stdio_loop()
     return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_acp_stdio())

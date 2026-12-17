@@ -15,6 +15,7 @@ from monika.core.config.risk_defaults import (
 
 DecisionMode = Literal["ai_only", "hybrid", "quant_profile"]
 AIEngineMode = Literal["classic_confluence", "macro_regime_council"]
+DEFAULT_AI_ENGINE: AIEngineMode = "macro_regime_council"
 
 
 class _UnsetSentinel:
@@ -43,7 +44,7 @@ class StrategyProfileSpec:
     quant_universe_file: str | None = None
     aliases: tuple[str, ...] = field(default_factory=tuple)
     auto_execute_min_confluence: int | None = None
-    ai_engine: AIEngineMode = "classic_confluence"
+    ai_engine: AIEngineMode = DEFAULT_AI_ENGINE
     is_custom: bool = False
     custom_strategy_ids: tuple[str, ...] = field(default_factory=tuple)
     custom_profile_certification_hmac: str | None = None
@@ -419,6 +420,7 @@ class StrategyProfileCatalogBase:
 __all__ = [
     "AIEngineMode",
     "CLASSIC_ASSET_UNIVERSE",
+    "DEFAULT_AI_ENGINE",
     "DEFAULT_QUANT_SLOT_DECAY_10",
     "DEFAULT_QUANT_SLOT_DECAY_12",
     "DETERMINISTIC_QUANT_PROFILE_STRATEGIES",

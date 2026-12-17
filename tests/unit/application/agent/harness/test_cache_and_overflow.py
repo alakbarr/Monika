@@ -17,7 +17,7 @@ from monika.application.skills.instruction_loader import (
     clear_instruction_cache,
     load_workspace_instructions,
 )
-from monika.infrastructure.llm.context_compaction import ContextCompactionEngine
+from monika.infrastructure.llm.compaction import ContextCompactionEngine
 
 
 def test_instruction_loader_hierarchical_and_cached(tmp_path: Path) -> None:

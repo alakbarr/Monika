@@ -16,7 +16,7 @@ import re
 from typing import Tuple
 
 from monika.core.security.log_redactor import redact_sensitive_text
-from monika.infrastructure.credentials.error_taxonomy import FailoverReason
+from monika.core.errors.taxonomy import FailoverReason
 
 logger = logging.getLogger(__name__)
 

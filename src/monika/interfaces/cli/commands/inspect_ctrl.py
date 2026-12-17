@@ -246,7 +246,7 @@ async def _cmd_doctor(args: Any) -> int:
 
 
 async def _cmd_setup(args: Any) -> int:
-    from monika.interfaces.cli.setup_wizard import SetupWizard
+    from monika.interfaces.cli.wizard.runner import SetupWizard
 
     wizard = SetupWizard(settings_path=getattr(args, "config", None))
     section = getattr(args, "section", "all")

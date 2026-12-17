@@ -71,12 +71,13 @@ from monika.application.backtest.isolated_strategy_harness import CandleDict, re
 from monika.domain.indicators.classic import compute_adx
 from monika.domain.indicators.pattern_similarity.scanner import SimilarityScanner
 from monika.domain.indicators.regime_detector import SchmittRegimeDetector
-from monika.domain.indicators.smc_advanced import find_wick_to_wick_fvg
+from monika.domain.indicators.smc.fvg import find_wick_to_wick_fvg
 from monika.domain.risk.portfolio_optimizer import PortfolioOptimizer
 from monika.domain.indicators.chart_patterns import find_swing_pivots
 from monika.domain.indicators.microstructure import compute_kyle_lambda, compute_vpin
 from monika.domain.indicators.order_flow import OrderFlowEngine
-from monika.domain.indicators.structure import find_fvg, find_swings
+from monika.domain.indicators.smc.fvg import find_fvg
+from monika.domain.indicators.smc.swings import find_swings
 from monika.domain.indicators.technical import (
     compute_atr,
     compute_bollinger_bands,
@@ -532,7 +533,7 @@ class TestRustNumericalParity:
 
     def test_order_blocks_parity(self, monkeypatch):
         """Verify order blocks parity between Rust accelerator and fallback."""
-        from monika.domain.indicators.structure import find_order_blocks
+        from monika.domain.indicators.smc.order_blocks import find_order_blocks
 
         base_open = [10.0] * 12
         base_high = [11.0] * 12
@@ -572,7 +573,7 @@ class TestRustNumericalParity:
 
     def test_sr_zones_parity(self, monkeypatch):
         """Verify S/R zones clustering parity between Rust accelerator and fallback."""
-        from monika.domain.indicators.structure import find_sr_zones
+        from monika.domain.indicators.smc.swings import find_sr_zones
 
         highs = pd.DataFrame(
             [

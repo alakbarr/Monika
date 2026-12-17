@@ -11,7 +11,7 @@ import pytest
 
 from monika.infrastructure.database.models import TokenUsageLog
 from monika.infrastructure.llm.context_tracker import ContextTracker
-from monika.infrastructure.providers.anthropic_provider import AnthropicProvider
+from monika.infrastructure.providers.anthropic import AnthropicProvider
 from monika.infrastructure.providers.base.token_flush import TokenFlushWorkerRuntime
 from monika.infrastructure.providers.base_provider import BaseLLMClient
 from monika.infrastructure.providers.openai_provider import OpenAIProvider
@@ -139,7 +139,10 @@ async def test_anthropic_cache_creation_accounting():
     TokenFlushWorkerRuntime.reset()
     with (
         patch("monika.infrastructure.database.db.get_session", fake_get_session),
-        patch("monika.infrastructure.providers.anthropic_provider.ClaudeRateLimiter.acquire_session_slot", AsyncMock()),
+        patch(
+            "monika.infrastructure.llm.rate_limiting.claude_rate_limiter.ClaudeRateLimiter.acquire_session_slot",
+            AsyncMock(),
+        ),
     ):
         parsed = await provider.classify_json("test prompt", schema={"type": "object"})
         await TokenFlushWorkerRuntime.flush_and_stop()

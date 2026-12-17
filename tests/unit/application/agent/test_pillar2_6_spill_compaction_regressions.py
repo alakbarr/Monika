@@ -18,7 +18,6 @@ from collections import deque
 from monika.application.agent.harness.session_surface import SessionSurface
 from monika.application.agent.harness.tool_outcome_processor import ToolOutcomeProcessor
 from monika.application.agent.harness.tool_scheduler import ToolCallOutcome
-from monika.application.analysis.tools.tool_result_storage import ToolResultStorage
 from monika.infrastructure.llm.compaction.pruning import micro_prune_output
 from monika.infrastructure.llm.compaction.spill import spill_tool_output
 from monika.infrastructure.llm.compaction.summary import run_emergency_compact
@@ -26,32 +25,13 @@ from monika.application.agent.chat.tiers import TIER_LITE_TOOL_NAMES, TIER_MEDIU
 from monika.infrastructure.llm.tool_condenser import ToolObservationCondenser
 
 
-def test_tool_result_storage_and_spill_tool_output_canonical_schema(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Verify ToolResultStorage and spill_tool_output emit consistent retrieval metadata and preserve 100% payload."""
+def test_spill_tool_output_canonical_schema(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify spill_tool_output emits canonical retrieval metadata and preserves 100% payload."""
     monkeypatch.setattr("monika.core.paths.get_data_dir", lambda: tmp_path)
     monkeypatch.setattr("monika.infrastructure.llm.compaction.spill.get_data_dir", lambda: tmp_path)
 
-    storage = ToolResultStorage(storage_dir=tmp_path / "tool_results", threshold_bytes=200)
     trades = [{"ticket": 1000 + i, "symbol": "JP225", "pnl": float(i - 5)} for i in range(40)]
     raw_dict = {"status": "success", "total_count": 40, "trades": trades}
-
-    summary_payload, did_spill = storage.maybe_persist("get_trade_history", {"limit": 50}, raw_dict)
-    assert did_spill is True
-    assert summary_payload["status"] == "spilled_to_disk"
-    assert summary_payload["_spill_status"] == "truncated"
-    assert summary_payload["total_items"] == 40
-    assert summary_payload["omitted_items"] == 37
-    assert "retrieve_spilled_context" in summary_payload["notice"]
-    assert Path(summary_payload["file_path"]).exists()
-    persisted = json.loads(Path(summary_payload["file_path"]).read_text(encoding="utf-8"))
-    assert len(persisted["trades"]) == 40
-
-    # Re-entering already-spilled receipt is idempotent
-    same_payload, did_respy = storage.maybe_persist("get_trade_history", {}, summary_payload)
-    assert did_respy is False
-    assert same_payload is summary_payload
 
     # Direct spill_tool_output parity check
     raw_str = json.dumps(raw_dict)
@@ -341,14 +321,6 @@ async def test_spill_and_compaction_additional_branch_parity(tmp_path: Path, mon
 
     monkeypatch.setattr("monika.core.paths.get_data_dir", lambda: tmp_path)
     monkeypatch.setattr("monika.infrastructure.llm.compaction.spill.get_data_dir", lambda: tmp_path)
-
-    storage = ToolResultStorage(storage_dir=tmp_path / "tool_results2", threshold_bytes=120)
-    # 1. Raw list spillover
-    list_res, did_list = storage.maybe_persist("get_logs", {}, [{"idx": i, "txt": "z" * 40} for i in range(10)])
-    assert did_list is True and list_res["total_items"] == 10
-    # 2. Dict with non-matching key name
-    dict_res, did_dict = storage.maybe_persist("get_custom", {}, {"alpha": "k" * 300, "beta": [1, 2]})
-    assert did_dict is True and dict_res["total_items"] is None
 
     # 3. GeneralToolPruner tiny max_chars triggering ultra-compact list truncation
     tiny_list_pruned = GeneralToolPruner.prune_json(

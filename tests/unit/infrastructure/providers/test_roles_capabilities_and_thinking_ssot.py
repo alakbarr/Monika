@@ -33,7 +33,7 @@ from monika.infrastructure.llm.adaptive_thinking import (
 )
 from monika.infrastructure.providers.base_provider import prepare_provider_call
 from monika.infrastructure.providers.capabilities import validate_role_token_headroom
-from monika.infrastructure.providers.fallback_wrapper import FallbackClientWrapper
+from monika.infrastructure.providers.failover import FallbackClientWrapper
 from monika.infrastructure.providers.llm_factory import ROLE_ALIASES, LLMFactory
 
 

@@ -11,7 +11,9 @@ from monika.application.analysis.tools.kernel.code_execution_rpc import (
     CodeExecutionRpcServer,
     _parse_rpc_json_strict,
 )
-from monika.infrastructure.lsp.lsp_service import _MAX_CONTENT_LENGTH_BYTES, LspClientProcess, LspService
+from monika.infrastructure.lsp.models import _MAX_CONTENT_LENGTH_BYTES
+from monika.infrastructure.lsp.client_process import LspClientProcess
+from monika.infrastructure.lsp.coordinator import LspService
 from monika.infrastructure.sandboxes.pty_bridge import PtySession
 
 

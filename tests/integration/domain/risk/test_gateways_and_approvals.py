@@ -32,7 +32,7 @@ from monika.infrastructure.database.models import Base
 from monika.infrastructure.database.repositories.delivery_ledger_repo import (
     SqlAlchemyDeliveryLedgerRepository,
 )
-from monika.interfaces.gateway.acp_server import AcpServer
+from monika.application.services.acp_service import AcpServer
 from monika.interfaces.gateway.webhook_ingress import (
     WebhookIngressRouter,
     WebhookIngressStatus,

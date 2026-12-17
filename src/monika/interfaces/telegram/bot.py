@@ -87,7 +87,7 @@ class TelegramBot:
             self.allowed_user_ids.add(self.admin_chat_id)
 
         from monika.interfaces.telegram.chat_agent import ChatAgent
-        from monika.interfaces.telegram.topic_manager import TopicManager
+        from monika.application.services.topic_binding_service import TopicManager
         from monika.interfaces.telegram.voice_handler import VoiceHandler
 
         self._chat_agents: dict[Any, ChatAgent] = _BoundedChatAgentsDict(maxsize=100)

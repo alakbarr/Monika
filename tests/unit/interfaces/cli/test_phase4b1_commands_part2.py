@@ -866,7 +866,7 @@ async def test_inspect_ctrl_all_branches(
     assert await inspect_ctrl_mod._cmd_doctor(SimpleNamespace(offline=True)) == 0
 
     # _cmd_setup
-    import monika.interfaces.cli.setup_wizard as sw_mod
+    import monika.interfaces.cli.wizard.runner as sw_mod
 
     monkeypatch.setattr(sw_mod, "SetupWizard", lambda settings_path=None: SimpleNamespace(run_wizard=lambda **kw: True))
     assert await inspect_ctrl_mod._cmd_setup(SimpleNamespace()) == 0

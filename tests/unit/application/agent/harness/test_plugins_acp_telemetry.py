@@ -7,7 +7,7 @@ import pytest
 from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
 from monika.application.plugins.engine.engine import PluginEngine
 from monika.core.analytics.pricing import CanonicalUsage, cost_from_canonical
-from monika.interfaces.gateway.acp_server import AcpServer
+from monika.application.services.acp_service import AcpServer
 
 
 @pytest.mark.asyncio

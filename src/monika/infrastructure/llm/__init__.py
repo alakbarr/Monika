@@ -2,7 +2,7 @@
 LLM Utilities and Provider Abstractions for Monika Trading Agent.
 """
 
-from monika.infrastructure.credentials.error_taxonomy import (
+from monika.core.errors.taxonomy import (
     ClassifiedError,
     ErrorCategory,
     ErrorClassifier,

@@ -11,7 +11,7 @@ from monika.infrastructure.credentials.credential_pool import (
     LLMCredentialPool,
     get_credential_pool,
 )
-from monika.infrastructure.credentials.error_taxonomy import (
+from monika.core.errors.taxonomy import (
     ClassifiedError,
     ErrorCategory,
     ErrorClassifier,

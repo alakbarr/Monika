@@ -51,7 +51,7 @@ from monika.interfaces.dashboard.routes.tokens import tokens_router
 from monika.interfaces.dashboard.routes.trace_search import trace_search_router
 from monika.interfaces.dashboard.routes.trading import trading_router
 from monika.interfaces.dashboard.routes.uploads import uploads_router
-from monika.interfaces.dashboard.routes.websocket import websocket_router
+from monika.interfaces.dashboard.routes.ws import websocket_router
 
 all_routers = [
     system_router,

@@ -6,7 +6,7 @@ from tests.conftest import create_mock_async_session
 from monika.application.analysis.tools.tool_executor import ToolExecutor
 from monika.application.analysis.prefetch.stage1_prefetcher import Stage1DataBundler
 from monika.infrastructure.llm.prompt_compressor import ContextCompressor
-from monika.infrastructure.llm.caveman_compressor import compress_tool_payload
+from monika.core.llm.caveman_compressor import compress_tool_payload
 from monika.infrastructure.database.models import DXYData
 
 

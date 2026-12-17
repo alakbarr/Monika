@@ -34,7 +34,7 @@ from monika.infrastructure.providers.openrouter.routing import (
 
 logger = logging.getLogger("TradingAgent.OpenRouterProvider")
 _openrouter_limiter = OpenRouterRateLimiter()
-_FACADE_MODULE = "monika.infrastructure.providers.openrouter_provider"
+_FACADE_MODULE = "monika.infrastructure.providers.openrouter"
 _T = TypeVar("_T")
 
 

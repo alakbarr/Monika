@@ -31,7 +31,7 @@ from typing import Any, Dict
 logging.basicConfig(level=logging.WARNING)
 
 from monika.core.config.settings import load_settings
-from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
+from monika.infrastructure.providers.openrouter import OpenRouterProvider
 
 PROBE_MODELS = [
     ("Claude Sonnet 5.5", "anthropic/claude-sonnet-5.5"),

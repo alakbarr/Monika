@@ -1,6 +1,6 @@
 import json
 import pytest
-from monika.infrastructure.llm.context_compaction import ContextCompactionEngine
+from monika.infrastructure.llm.compaction import ContextCompactionEngine
 from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
 
 
@@ -178,7 +178,7 @@ def test_truncate_to_budget_embedded_json_preservation():
 
 def test_extract_decisive_state_extended_coverage():
     import json
-    from monika.infrastructure.llm.context_compaction import ContextCompactionEngine
+    from monika.infrastructure.llm.compaction import ContextCompactionEngine
 
     engine = ContextCompactionEngine()
 
