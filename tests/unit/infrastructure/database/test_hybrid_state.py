@@ -52,7 +52,7 @@ def test_session_db_read_pool_bounded():
             gen = wal_db.acquire_reader()
             conn = gen.__enter__()
             readers.append((gen, conn))
-            cursor = conn.execute("SELECT COUNT(*) FROM session_messages;")
+            cursor = conn.execute("SELECT COUNT(*) FROM session_wal_entries WHERE entry_kind = 'message';")
             assert cursor.fetchone()[0] == 1
 
         # Release readers
@@ -99,7 +99,7 @@ def test_wal_pragmas_checkpoint_and_vacuum():
 
         # Verify backup integrity
         backup_conn = sqlite3.connect(str(backup_path))
-        cur = backup_conn.execute("SELECT COUNT(*) FROM session_messages;")
+        cur = backup_conn.execute("SELECT COUNT(*) FROM session_wal_entries WHERE entry_kind = 'message';")
         assert cur.fetchone()[0] == 10
         backup_conn.close()
 

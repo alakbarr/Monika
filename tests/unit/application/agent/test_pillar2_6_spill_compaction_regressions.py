@@ -95,7 +95,7 @@ def test_micro_prune_output_persists_lossless_raw_before_condensing(
     parsed = json.loads(pruned)
 
     # Full 19 trades must NOT be dropped silently without disk spill recovery pointer
-    spill_files = list((tmp_path / "tool_spill").glob("get_trade_history_*.json"))
+    spill_files = list((tmp_path / "spill").glob("get_trade_history_*.json"))
     assert len(spill_files) == 1
     disk_raw = json.loads(spill_files[0].read_text(encoding="utf-8"))
     assert len(disk_raw["trades"]) == 19
@@ -181,7 +181,7 @@ async def test_tool_observation_condenser_spills_to_disk_when_session_none(
         session=None,
     )
     assert "Full raw output preserved at" in condensed or len(condensed) < len(large_prose)
-    spill_files = list((tmp_path / "tool_spill").glob("analyze_report_*.json"))
+    spill_files = list((tmp_path / "spill").glob("analyze_report_*.json"))
     assert len(spill_files) == 1
     assert spill_files[0].read_text(encoding="utf-8") == large_prose
 

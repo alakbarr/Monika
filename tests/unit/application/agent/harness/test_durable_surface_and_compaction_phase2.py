@@ -111,8 +111,8 @@ async def test_unified_auto_spill_covers_medium_outputs_str_and_safety_net(
         tool_output=medium_payload,
         session=None,
     )
-    assert "tool_spill" in condensed or "spilled to disk" in condensed
-    spill_files = list((tmp_path / "tool_spill").glob("terminal_*.json"))
+    assert "spill" in condensed or "spilled to disk" in condensed
+    spill_files = list((tmp_path / "spill").glob("terminal_*.json"))
     assert len(spill_files) == 1
     assert "important diagnostic output payload" in spill_files[0].read_text(encoding="utf-8")
 

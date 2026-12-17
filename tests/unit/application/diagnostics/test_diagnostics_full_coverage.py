@@ -18,8 +18,11 @@ from monika.core.security.credential_vault import vault
 from monika.domain.ports.diagnostics_runtime_port import (
     AuthCliDiagnosticsSnapshot,
     DatabaseDiagnosticsResult,
+    MissionCronHealthDTO,
+    OfflineSqliteCheckDTO,
     PriceIntegrityDiagnosticsResult,
     TerminalSdkProbeResult,
+    WalIntegrityItemDTO,
 )
 
 
@@ -50,6 +53,14 @@ class _StubDiagPort:
         self.price_exc: Optional[Exception] = None
         self.dead_letters: int = 0
         self.dead_exc: Optional[Exception] = None
+        self.mission_cron = MissionCronHealthDTO(initialized=True, running_missions=0, active_cron_jobs=1)
+        self.mission_cron_exc: Optional[Exception] = None
+        self.wal_items: list[WalIntegrityItemDTO] = [
+            WalIntegrityItemDTO(name="wal:canonical", status="OK", detail="Integrity ok"),
+        ]
+        self.wal_exc: Optional[Exception] = None
+        self.offline_sqlite = OfflineSqliteCheckDTO(status="OK", detail="Offline SQLite integrity verified.")
+        self.offline_sqlite_exc: Optional[Exception] = None
 
     def probe_broker_terminal_sdk(self) -> TerminalSdkProbeResult:
         if self.sdk_exc:
@@ -80,6 +91,23 @@ class _StubDiagPort:
         if self.dead_exc:
             raise self.dead_exc
         return self.dead_letters
+
+    def probe_mission_and_cron_health(self, data_dir: Optional[Path] = None) -> MissionCronHealthDTO:
+        del data_dir
+        if self.mission_cron_exc:
+            raise self.mission_cron_exc
+        return self.mission_cron
+
+    def probe_wal_stores_health(self) -> list[WalIntegrityItemDTO]:
+        if self.wal_exc:
+            raise self.wal_exc
+        return list(self.wal_items)
+
+    def probe_offline_sqlite_file(self, file_path: Path) -> OfflineSqliteCheckDTO:
+        del file_path
+        if self.offline_sqlite_exc:
+            raise self.offline_sqlite_exc
+        return self.offline_sqlite
 
 
 @pytest.mark.asyncio
@@ -333,33 +361,16 @@ async def test_doctor_db_probes_and_run_diagnostics_full_coverage(
     monkeypatch.setattr("monika.application.agent.startup_checks.StartupChecker", _FakeCheckerErr)
     await doc_no.check_startup_checker_suite({})
 
-    # 3. check_wal_integrity_and_repair
-    good_wal = tmp_path / "sess.db"
-    c = sqlite3.connect(str(good_wal))
-    c.execute("CREATE TABLE t (x INT);")
-    c.close()
-    bad_wal = tmp_path / "corrupt.db"
-    bad_wal.write_text("not sqlite", encoding="utf-8")
-    err_wal = tmp_path / "err.db"
-    err_wal.write_text("x", encoding="utf-8")
-    miss_wal = tmp_path / "miss.db"
-
-    monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path)
-    monkeypatch.setattr("monika.core.paths.get_session_db_path", lambda: good_wal)
-    monkeypatch.setattr("monika.core.paths.get_checkpoints_db_path", lambda: bad_wal)
-    monkeypatch.setattr("monika.core.paths.get_harness_state_db_path", lambda: miss_wal)
+    # 3. check_wal_integrity_and_repair (via DiagnosticsRuntimePort)
+    port.wal_items = [
+        WalIntegrityItemDTO(name="wal:session", status="OK", detail="Integrity verified."),
+        WalIntegrityItemDTO(name="wal:checkpoints", status="WARN", detail="Corruption detected."),
+    ]
     doc_no.check_wal_integrity_and_repair()
 
-    with monkeypatch.context() as mp:
-        mp.setattr(
-            sqlite3,
-            "connect",
-            lambda *a, **k: SimpleNamespace(
-                cursor=lambda: SimpleNamespace(execute=lambda *_: None, fetchone=lambda: ("corrupt row",)),
-                close=lambda: None,
-            ),
-        )
-        doc_no.check_wal_integrity_and_repair()
+    port.wal_exc = RuntimeError("wal probe boom")
+    doc_no.check_wal_integrity_and_repair()
+    port.wal_exc = None
 
     # 4. check_database_url_and_offline_integrity
     with monkeypatch.context() as mp:
@@ -367,28 +378,18 @@ async def test_doctor_db_probes_and_run_diagnostics_full_coverage(
         doc_no.check_database_url_and_offline_integrity({"database": "not_dict"})
         doc_no.check_database_url_and_offline_integrity({"database": {"url": "mysql://localhost/db"}})
 
-        # sqlite existing ok, sqlite PRAGMA non-ok, sqlite connect error, sqlite missing writable parent, sqlite missing unwritable parent, nt /C:/... branch
         monkeypatch.setattr("monika.core.paths.get_repo_root", lambda: tmp_path / "no_alembic")
+        good_wal = tmp_path / "sess.db"
+        good_wal.write_text("", encoding="utf-8")
+        port.offline_sqlite = OfflineSqliteCheckDTO(status="OK", detail="Offline SQLite integrity verified.")
         doc_no.check_database_url_and_offline_integrity({"database": {"url": f"sqlite:///{good_wal.as_posix()}"}})
-        doc_no.check_database_url_and_offline_integrity({"database": {"url": f"sqlite:///{bad_wal.as_posix()}"}})
-
-        rel_missing = tmp_path / "future.db"
-        doc_no.check_database_url_and_offline_integrity({"database": {"url": f"sqlite:///{rel_missing.as_posix()}"}})
-        doc_no.check_database_url_and_offline_integrity({"database": {"url": "sqlite://///missing_abs_xyz_123/x.db"}})
+        port.offline_sqlite = OfflineSqliteCheckDTO(status="WARN", detail="Corrupt file")
         doc_no.check_database_url_and_offline_integrity(
             {"database": {"url": "sqlite:///C:/missing_parent_xyz_123/x.db"}}
         )
-        doc_no.check_database_url_and_offline_integrity({"database": {"url": "sqlite:///rel_parent_xyz_123/x.db"}})
+        doc_no.check_database_url_and_offline_integrity({"database": {"url": "sqlite://///missing_abs_xyz_123/x.db"}})
         doc_no.check_database_url_and_offline_integrity({"database": {"url": "sqlite:rel_only.db"}})
-
-        mp.setattr(
-            sqlite3,
-            "connect",
-            lambda *a, **k: SimpleNamespace(
-                cursor=lambda: SimpleNamespace(execute=lambda *_: None, fetchone=lambda: ("bad",)), close=lambda: None
-            ),
-        )
-        doc_no.check_database_url_and_offline_integrity({"database": {"url": f"sqlite:///{good_wal.as_posix()}"}})
+        port.offline_sqlite = OfflineSqliteCheckDTO(status="OK", detail="Offline SQLite integrity verified.")
 
     # postgresql + alembic.ini present vs script error vs relative path
     monkeypatch.setenv("DATABASE_URL", "postgresql:///nodb")

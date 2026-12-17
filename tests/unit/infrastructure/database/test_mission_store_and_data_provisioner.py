@@ -85,7 +85,7 @@ async def test_mission_store_default_path_and_wal(tmp_path: Path, monkeypatch: p
     monkeypatch.setenv("MONIKA_DATA_DIR", str(tmp_path))
     repo = SQLiteMissionStoreRepo()
     assert isinstance(repo, MissionStorePort)
-    expected_db = tmp_path / "missions" / "missions.db"
+    expected_db = tmp_path / "monika.db"
     assert expected_db.exists()
 
     conn = sqlite3.connect(str(expected_db))

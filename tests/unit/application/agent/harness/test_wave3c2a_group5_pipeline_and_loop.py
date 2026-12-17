@@ -321,9 +321,7 @@ async def test_physical_deliverable_gate_all_branches(tmp_path: Path, monkeypatc
 
 def test_turn_journal_all_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     db_file = tmp_path / "journal.db"
-    assert turn_journal._default_journal_path().name == "turn_journal.db"
     monkeypatch.setattr(turn_journal, "_GLOBAL_JOURNAL", None)
-    monkeypatch.setattr(turn_journal, "_default_journal_path", lambda: db_file)
 
     assert turn_journal.get_turn_journal(db_file) is turn_journal.get_turn_journal(db_file)
     turn_journal.close_turn_journal()
@@ -359,28 +357,48 @@ def test_turn_journal_all_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         mem_j.close()
         mem_j.close()
 
-    # Extra TurnJournal branches: default path (db_path=None), _next_sequence without conn, corrupt JSON/missing call_id recovery, close error, singleton swap
-    monkeypatch.setattr(turn_journal, "get_data_dir", lambda: tmp_path)
+    # Extra TurnJournal branches: default path (db_path=None), corrupt JSON/missing call_id recovery, close error, singleton swap
+    monkeypatch.setenv("MONIKA_DATA_DIR", str(tmp_path))
     def_j = turn_journal.TurnJournal(db_path=None)
     try:
-        assert def_j._next_sequence("t_direct") == 1
-        with def_j._connection_scope() as conn:
-            conn.execute(
-                "INSERT INTO journal_entries (turn_id, session_id, event_type, payload, created_at, sequence_num) VALUES (?, ?, ?, ?, ?, ?)",
-                ("t_corrupt", "s_cor", "TURN_STARTED", "{bad", 1.0, 1),
-            )
-            conn.execute(
-                "INSERT INTO journal_entries (turn_id, session_id, event_type, payload, created_at, sequence_num) VALUES (?, ?, ?, ?, ?, ?)",
-                ("t_corrupt", "s_cor", "TOOL_DISPATCHED", "{}", 1.0, 2),
-            )
-            conn.execute(
-                "INSERT INTO journal_entries (turn_id, session_id, event_type, payload, created_at, sequence_num) VALUES (?, ?, ?, ?, ?, ?)",
-                ("t_corrupt", "s_cor", "TOOL_COMPLETED", "{}", 1.0, 3),
-            )
-            conn.commit()
+        assert def_j.db_path is None
+        with def_j._lock:
+            assert def_j._next_sequence("t_direct") == 1
+        store = def_j._get_store()
+        store.append_event(
+            turn_id="t_corrupt",
+            session_id="s_cor",
+            sequence_num=1,
+            event_type="TURN_STARTED",
+            payload_json="{bad",
+            created_at=1.0,
+            db_path=def_j.db_path,
+        )
+        store.append_event(
+            turn_id="t_corrupt",
+            session_id="s_cor",
+            sequence_num=2,
+            event_type="TOOL_DISPATCHED",
+            payload_json="{}",
+            created_at=1.0,
+            db_path=def_j.db_path,
+        )
+        store.append_event(
+            turn_id="t_corrupt",
+            session_id="s_cor",
+            sequence_num=3,
+            event_type="TOOL_COMPLETED",
+            payload_json="{}",
+            created_at=1.0,
+            db_path=def_j.db_path,
+        )
         assert "t_corrupt" in def_j.recover_pending_journals("s_cor")["unreconciled_turns"]
         def_j.close()
-        def_j._conn = SimpleNamespace(close=lambda: (_ for _ in ()).throw(RuntimeError("close boom")))
+        monkeypatch.setattr(
+            def_j,
+            "_get_store",
+            lambda: SimpleNamespace(close=lambda **_kw: (_ for _ in ()).throw(RuntimeError("close boom"))),
+        )
     finally:
         def_j.close()
 
@@ -474,7 +492,6 @@ async def test_shared_task_board_all_branches(tmp_path: Path, monkeypatch: pytes
         try:
             ta = mem_b.create_task("a", "A", "")
             assert ta.to_dict()["task_id"] == "a"
-            assert mem_b._canonicalize_paths(["", "x.py"])
             tb = mem_b.create_task("b", "B", "", dependencies=["a"])
             tc = mem_b.create_task("c", "C", "")
             td = mem_b.create_task("d", "D", "", dependencies=["a", "c"])
@@ -495,20 +512,18 @@ async def test_shared_task_board_all_branches(tmp_path: Path, monkeypatch: pytes
             t_done_dep = mem_b.create_task("dd", "DD", "", dependencies=["c"])
             mem_b.claim_task(t_done_dep.task_id, "w3", expected_revision=1)
             mem_b.close()
-            mem_b._conn = SimpleNamespace(close=lambda: (_ for _ in ()).throw(RuntimeError("close fail")))
+            monkeypatch.setattr(
+                mem_b,
+                "_get_store",
+                lambda: SimpleNamespace(close=lambda **_kw: (_ for _ in ()).throw(RuntimeError("close fail"))),
+            )
         finally:
             mem_b.close()
 
-        # Legacy board schema migration (missing session_id & team_id columns)
-        legacy_db = tmp_path / "legacy_board.db"
-        raw_conn = sqlite3.connect(str(legacy_db))
-        raw_conn.execute(
-            "CREATE TABLE board_tasks (task_id TEXT PRIMARY KEY, title TEXT, description TEXT, status TEXT, owner_agent_id TEXT, revision INTEGER, dependencies TEXT, write_scope_paths TEXT, lease_expires_at REAL, result_summary TEXT, created_at REAL, updated_at REAL)"
-        )
-        raw_conn.commit()
-        raw_conn.close()
-        leg_b = shared_task_board.SharedTaskBoard(db_path=legacy_db)
-        leg_b.close()
+        # Default portable board store works via canonical TaskBoardStorePort
+        def_b2 = shared_task_board.SharedTaskBoard(db_path=None, session_id="s_def", team_id="t_def")
+        def_b2.create_task("t_def", "Default", "desc", write_scope_paths=["", "x.py"])
+        def_b2.close()
     finally:
         board.close()
         board.close()

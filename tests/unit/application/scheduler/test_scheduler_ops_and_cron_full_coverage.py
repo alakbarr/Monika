@@ -681,11 +681,10 @@ def test_cron_nlp_parser_and_storage_full_coverage(tmp_path):
     from monika.application.scheduler.cron_storage import (
         ScheduleParseResult,
         compute_next_cron_timestamp,
-        get_cron_connection,
-        init_cron_db,
         parse_cron_schedule_expression,
         row_to_cron_job,
     )
+    from monika.infrastructure.database.repositories.cron_repository import SqlAlchemyCronRepository
 
     # cron_nlp_parser custom cron validation failures & successes
     assert parse_natural_schedule("*/0 * * * *")[0] is None  # bad step
@@ -747,15 +746,9 @@ def test_cron_nlp_parser_and_storage_full_coverage(tmp_path):
         parse_cron_schedule_expression("invalid expr")
 
     db_path = tmp_path / "cron_sub" / "test_cron.db"
-    init_cron_db(str(db_path))
-    conn = get_cron_connection(str(db_path))
-    conn.execute("DROP TABLE cron_jobs;")
-    conn.execute(
-        "CREATE TABLE cron_jobs (job_id TEXT PRIMARY KEY, schedule_expression TEXT NOT NULL, prompt TEXT NOT NULL, target_delivery TEXT NOT NULL, next_run_at REAL NOT NULL);"
-    )
-    conn.commit()
-    conn.close()
-    init_cron_db(str(db_path))  # exercises ALTER TABLE migration path
+    cron_repo = SqlAlchemyCronRepository()
+    cron_repo.ensure_store(str(db_path))
+    cron_repo.ensure_store(str(db_path))  # Idempotent schema check via ensure_tables_sync
 
     # Bare filename without dirname works cleanly if cwd patched or using relative inside tmp
     row_tuple = (
@@ -861,11 +854,20 @@ def test_unified_cron_engine_and_outbox_full_coverage(ops_ports, monkeypatch):
     j_bad_cron = engine.register_job("j_bad_cron", "every 5 minutes", "echo hi", no_agent=True)
     j_due1 = engine.register_job("j_due1", "every 5 minutes", "echo d1", no_agent=True)
     j_due2 = engine.register_job("j_due2", "every 5 minutes", "echo d2", no_agent=True)
-    conn = engine._get_connection()
-    conn.execute("UPDATE cron_jobs SET schedule_expression = 'bad expr', next_run_at = 0 WHERE job_id = 'j_bad_cron'")
-    conn.execute("UPDATE cron_jobs SET next_run_at = 0 WHERE job_id IN ('j_due1', 'j_due2')")
-    conn.commit()
-    conn.close()
+    from sqlalchemy import delete, update
+
+    from monika.infrastructure.database.models import CronJob, OutboxDelivery
+    from monika.infrastructure.database.sync_engine import create_sync_session_factory, get_sync_engine
+
+    sync_factory = create_sync_session_factory(get_sync_engine(engine.db_path, isolated=True))
+    with sync_factory() as sess:
+        sess.execute(
+            update(CronJob)
+            .where(CronJob.job_id == "j_bad_cron")
+            .values(schedule_expression="bad expr", next_run_at=0.0)
+        )
+        sess.execute(update(CronJob).where(CronJob.job_id.in_(("j_due1", "j_due2"))).values(next_run_at=0.0))
+        sess.commit()
 
     dispatched: list[str] = []
     monkeypatch.setattr(engine, "_dispatch_job", lambda j: dispatched.append(j.job_id))
@@ -874,17 +876,15 @@ def test_unified_cron_engine_and_outbox_full_coverage(ops_ports, monkeypatch):
     assert engine.get_job("j_bad_cron").is_active is False
 
     # async_dispatch with executor and without executor (thread)
-    conn = engine._get_connection()
-    conn.execute("UPDATE cron_jobs SET next_run_at = 0, pending_slot = 0 WHERE job_id = 'j_due1'")
-    conn.commit()
-    conn.close()
+    with sync_factory() as sess:
+        sess.execute(update(CronJob).where(CronJob.job_id == "j_due1").values(next_run_at=0.0, pending_slot=0))
+        sess.commit()
     engine._dispatch_executor = SimpleNamespace(submit=lambda fn, arg: fn(arg))
     engine._evaluate_due_jobs(async_dispatch=True)
 
-    conn = engine._get_connection()
-    conn.execute("UPDATE cron_jobs SET next_run_at = 0, pending_slot = 0 WHERE job_id = 'j_due1'")
-    conn.commit()
-    conn.close()
+    with sync_factory() as sess:
+        sess.execute(update(CronJob).where(CronJob.job_id == "j_due1").values(next_run_at=0.0, pending_slot=0))
+        sess.commit()
     engine._dispatch_executor = None
     started_threads: list[Any] = []
     monkeypatch.setattr(
@@ -1025,6 +1025,21 @@ def test_unified_cron_engine_and_outbox_full_coverage(ops_ports, monkeypatch):
                 target_delivery="telegram",
             )
         )
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            "monika.application.agent.harness._grounding_provenance.audit_grounding_and_coverage",
+            lambda **_kw: SimpleNamespace(passed=False, reason="unverified figure"),
+        )
+        engine3._dispatch_job(
+            co_mod.UnifiedCronJob(
+                job_id="j_due1",
+                schedule_expression="every 5 minutes",
+                prompt="analyze EURUSD",
+                task_role="research_assistant",
+                capability_scope="analysis_only",
+                target_delivery="telegram",
+            )
+        )
     monkeypatch.setattr(engine3, "_run_monitor_script", lambda _j: (True, "hash match"))
     engine3._dispatch_job(
         co_mod.UnifiedCronJob(job_id="j_due1", schedule_expression="every 5 minutes", prompt="skip me")
@@ -1109,10 +1124,10 @@ def test_unified_cron_engine_and_outbox_full_coverage(ops_ports, monkeypatch):
     assert len(uce_mod.UnifiedCronEngine.drain_cron_deliveries("s3", steering_queue=None)) == 1
 
     # flush_outbox: empty -> max_retries>=3 -> dispatcher -> telegram -> log -> unknown error
-    conn = engine3._get_connection()
-    conn.execute("DELETE FROM outbox_deliveries;")
-    conn.commit()
-    conn.close()
+    sync_factory3 = create_sync_session_factory(get_sync_engine(engine3.db_path, isolated=True))
+    with sync_factory3() as sess:
+        sess.execute(delete(OutboxDelivery))
+        sess.commit()
     assert engine3._flush_outbox() == 0
 
     d_max = engine3.enqueue_outbox_delivery("j1", "log", None, "maxed")
@@ -1120,10 +1135,9 @@ def test_unified_cron_engine_and_outbox_full_coverage(ops_ports, monkeypatch):
     d_tg = engine3.enqueue_outbox_delivery("j1", "telegram", None, "tg")
     d_log = engine3.enqueue_outbox_delivery("j1", "cli", None, "log_p")
     d_unk = engine3.enqueue_outbox_delivery("j1", "unknown_ch", None, "bad")
-    conn = engine3._get_connection()
-    conn.execute("UPDATE outbox_deliveries SET retry_count = 3 WHERE delivery_id = ?", (d_max,))
-    conn.commit()
-    conn.close()
+    with sync_factory3() as sess:
+        sess.execute(update(OutboxDelivery).where(OutboxDelivery.delivery_id == d_max).values(retry_count=3))
+        sess.commit()
     engine3.set_channel_dispatcher(lambda j, o: d_calls.append(o))
     assert engine3._flush_outbox(batch_size=10) == 4
     engine3._channel_dispatcher = None
@@ -1146,23 +1160,19 @@ def test_unified_cron_engine_and_outbox_full_coverage(ops_ports, monkeypatch):
     assert engine3.check_hung_jobs(max_runtime_sec=60.0) == []
     assert engine3.prune_outbox(max_age_seconds=-10.0) >= 0
 
-    class _FailExecConn:
-        def execute(self, *_a, **_k):
+    class _FailCronStore:
+        def release_pending_slot(self, **_kw: Any) -> None:
             raise RuntimeError("exec boom")
 
-        def cursor(self):
-            return self
+        def prune_outbox(self, **_kw: Any) -> int:
+            raise RuntimeError("prune boom")
 
-        def commit(self):
-            return None
+        def mark_hung_jobs(self, **_kw: Any) -> None:
+            raise RuntimeError("conn boom")
 
-        def close(self):
-            return None
-
-    monkeypatch.setattr(engine3, "_get_connection", lambda: _FailExecConn())
+    monkeypatch.setattr(engine3, "_get_store", lambda: _FailCronStore())
     engine3._release_pending_slot("j1", exit_code=1, output="err")
     assert engine3.prune_outbox() == 0
-    monkeypatch.setattr(engine3, "_get_connection", lambda: (_ for _ in ()).throw(RuntimeError("conn boom")))
     engine3._running_jobs = {"j_due1": time.time() - 900}
     assert engine3.check_hung_jobs(max_runtime_sec=60.0) == ["j_due1"]
     monkeypatch.undo()
@@ -1260,10 +1270,14 @@ def test_unified_cron_engine_and_outbox_full_coverage(ops_ports, monkeypatch):
     loop_keep.close()
     engine4._loop = None
 
-    orig_sq_connect = sqlite3.connect
-    monkeypatch.setattr(sqlite3, "connect", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("wal fail")))
+    orig_get_store = engine4._get_store
+    monkeypatch.setattr(
+        engine4,
+        "_get_store",
+        lambda: SimpleNamespace(checkpoint_and_close=lambda **_kw: (_ for _ in ()).throw(RuntimeError("wal fail"))),
+    )
     engine4.close()
-    monkeypatch.setattr(sqlite3, "connect", orig_sq_connect)
+    monkeypatch.setattr(engine4, "_get_store", orig_get_store)
 
     eng_mem = uce_mod.UnifiedCronEngine(db_path=":memory:")
     eng_mem.close()

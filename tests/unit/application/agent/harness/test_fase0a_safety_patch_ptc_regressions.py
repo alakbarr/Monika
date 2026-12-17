@@ -213,7 +213,7 @@ async def test_turn_journal_e2e_cancellation_and_cross_session_isolation(tmp_pat
         assert res_ok.success is True
         conn = sqlite3.connect(str(db_path))
         completed_rows = conn.execute(
-            "SELECT COUNT(*) FROM journal_entries WHERE session_id = 'sess_ok' AND event_type = 'TURN_COMPLETED'"
+            "SELECT COUNT(*) FROM turn_journals WHERE session_id = 'sess_ok' AND event_type = 'TURN_COMPLETED'"
         ).fetchall()
         conn.close()
         assert completed_rows[0][0] == 2

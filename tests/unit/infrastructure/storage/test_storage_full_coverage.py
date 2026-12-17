@@ -487,13 +487,13 @@ def test_playbook_catalog_repository_full_coverage(tmp_path: Path, monkeypatch: 
 
 def test_spill_store_full_coverage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MONIKA_DATA_DIR", str(tmp_path / "data"))
-    assert get_default_spill_dir() == tmp_path / "data" / "tool_spill"
+    assert get_default_spill_dir() == tmp_path / "data" / "spill"
     monkeypatch.delenv("MONIKA_DATA_DIR", raising=False)
     monkeypatch.delenv("MONIKA_HOME", raising=False)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
-    assert get_default_spill_dir() == tmp_path / "local" / "monika" / "tool_spill"
+    assert get_default_spill_dir() == tmp_path / "local" / "monika" / "spill"
     with patch.object(sys, "platform", "linux"):
-        assert "tool_spill" in str(get_default_spill_dir())
+        assert "spill" in str(get_default_spill_dir())
 
     assert encode_safe_segment(".") == "~002E"
     assert encode_safe_segment("..") == "~002E~002E"

@@ -286,11 +286,13 @@ async def test_turn_journal_broker_reconciliation_lock_in_unified_loop(tmp_path:
         assert res.success is True
         assert [n for n, _ in executor.executed] == ["get_market_quote"]
         assert any("BROKER_RECONCILIATION_REQUIRED" in str(m.get("content", "")) for m in client.calls[1]["messages"])
-        rows = (
-            journal._get_connection()
-            .execute("SELECT event_type FROM journal_entries WHERE session_id = ? ORDER BY id ASC", (sess_id,))
-            .fetchall()
-        )
+        import sqlite3
+
+        with sqlite3.connect(str(journal.db_path)) as conn:
+            rows = conn.execute(
+                "SELECT event_type FROM turn_journals WHERE session_id = ? ORDER BY id ASC",
+                (sess_id,),
+            ).fetchall()
         events_by_type = [r[0] for r in rows]
         assert "TOOL_DISPATCHED" in events_by_type
         assert "TOOL_COMPLETED" in events_by_type

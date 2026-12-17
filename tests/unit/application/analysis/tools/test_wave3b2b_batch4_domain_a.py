@@ -848,8 +848,9 @@ async def test_cron_tool_full(tmp_path, monkeypatch):
     assert reg2.remove_job("missing") is False
     assert reg2.clear() == 1
 
-    with patch("builtins.open", side_effect=OSError("disk err")):
-        reg2._save()
+    with patch.object(reg2._store(), "upsert_job", side_effect=OSError("disk err")):
+        with pytest.raises(OSError, match="disk err"):
+            reg2.add_job("j_fail", "*/5 * * * *", "check")
 
     fake_engine = MagicMock()
     fake_engine.list_jobs.return_value = [SimpleNamespace(job_id="j2")]

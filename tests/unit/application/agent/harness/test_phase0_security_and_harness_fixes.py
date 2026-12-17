@@ -629,10 +629,10 @@ async def test_session_isolated_kanban_taskboard_and_portable_data_dir(
     )
     assert listed_a["count"] == 1
     assert listed_other["count"] == 0
-    assert (tmp_path / "portable_data" / "task_board" / "shared_tasks.db").exists()
+    assert (tmp_path / "portable_data" / "monika.db").exists()
 
     storage = ToolResultStorage()
-    assert storage.storage_dir == (tmp_path / "portable_data" / "tool_results").resolve()
+    assert storage.storage_dir == (tmp_path / "portable_data" / "spill").resolve()
     proc_engine = TerminalProcessEngine()
     assert proc_engine.checkpoint_path == str((tmp_path / "portable_data" / "processes.json").resolve())
     tracker = todo_tool.TodoTracker()

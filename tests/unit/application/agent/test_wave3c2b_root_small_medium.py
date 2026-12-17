@@ -371,6 +371,44 @@ def test_state_rewind_all_branches() -> None:
             def get_messages(self, _session_id: str) -> list[dict]:
                 return list(self.messages)
 
+            def has_financial_side_effects(self, session_id: str, min_turn_ordinal: int) -> bool:
+                cur = self._conn.execute(
+                    "SELECT COUNT(*) FROM tool_records WHERE session_id = ? AND turn_ordinal >= ? AND has_side_effects = 1",
+                    (session_id, min_turn_ordinal),
+                )
+                return bool(cur.fetchone()[0])
+
+            def mark_messages_carrier(self, session_id: str, min_turn_ordinal: int, carrier_marker: str) -> int:
+                cur = self._conn.execute(
+                    "UPDATE session_messages SET carrier_marker = ? WHERE session_id = ? AND turn_ordinal >= ?",
+                    (carrier_marker, session_id, min_turn_ordinal),
+                )
+                self._conn.commit()
+                return int(cur.rowcount or 0)
+
+            def delete_messages_from_row(self, session_id: str, min_row_id: int) -> int:
+                cur = self._conn.execute(
+                    "DELETE FROM session_messages WHERE session_id = ? AND row_id >= ?",
+                    (session_id, min_row_id),
+                )
+                self._conn.commit()
+                return int(cur.rowcount or 0)
+
+            def insert_system_message(
+                self,
+                session_id: str,
+                content: str,
+                turn_ordinal: int,
+                created_at: float | None = None,
+            ) -> int:
+                del created_at
+                cur = self._conn.execute(
+                    "INSERT INTO session_messages (row_id, session_id, role, content, turn_ordinal) VALUES (?, ?, 'system', ?, ?)",
+                    (abs(hash(content)) % 100000 + 200, session_id, content, turn_ordinal),
+                )
+                self._conn.commit()
+                return int(cur.lastrowid or 0)
+
         db = _FakeDb(conn)
         mgr = state_rewind.StateRewindManager(db)
 

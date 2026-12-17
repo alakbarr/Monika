@@ -102,8 +102,8 @@ def test_unified_cron_deactivates_legacy_unparseable_due_job(tmp_path):
             """
             INSERT INTO cron_jobs (
                 job_id, name, schedule_expression, prompt, target_delivery,
-                target_destination, is_active, pending_slot, next_run_at, timeout_seconds
-            ) VALUES (?, ?, ?, ?, ?, ?, 1, 0, ?, 300.0)
+                target_destination, is_active, no_agent, pending_slot, next_run_at, timeout_seconds
+            ) VALUES (?, ?, ?, ?, ?, ?, 1, 0, 0, ?, 300.0)
             """,
             ("corrupt_job", "corrupt_job", "test", "dummy prompt", "session", None, now - 10),
         )

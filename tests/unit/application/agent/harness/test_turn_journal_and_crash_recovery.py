@@ -188,8 +188,8 @@ def test_turn_journal_default_path_uses_data_dir_and_closes_cleanly(tmp_path, mo
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always", ResourceWarning)
             journal = get_turn_journal()
-            expected_path = tmp_path.resolve() / "journals" / "turn_journal.db"
-            assert journal.db_path == str(expected_path)
+            expected_path = tmp_path.resolve() / "monika.db"
+            assert journal.db_path is None
             assert expected_path.exists()
 
             journal.record_turn_started("turn_cwd_1", "sess_cwd", 1, "test")

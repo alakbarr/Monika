@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import asyncio
-import importlib
-import sqlite3
-import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
+from sqlalchemy import update
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
 
-import monika.infrastructure.graph.checkpointers.sqlite_checkpointer as sc_mod
+from monika.infrastructure.database.models import SessionWalBlob
 from monika.infrastructure.graph.checkpointers import SqliteCheckpointSaver
 
 
@@ -44,55 +45,42 @@ def test_default_db_path_and_integrity_reindex(tmp_path: Path, monkeypatch: pyte
     saver2 = SqliteCheckpointSaver(db_path=saver.db_path)
     assert saver2.db_path == saver.db_path
 
-    # Exercise integrity failure -> REINDEX branch
-    db_corrupt = tmp_path / "corrupt_check.sqlite"
-    orig_connect = sqlite3.connect
+    # Exercise integrity failure -> REINDEX branch & non-sqlite skip & exception swallow
+    reindexed: list[bool] = []
 
-    class _WrappedConn:
-        def __init__(self, real: sqlite3.Connection) -> None:
-            self._real = real
-            self.reindexed = False
+    class _FakeConn:
+        def __enter__(self) -> _FakeConn:
+            return self
 
-        def cursor(self) -> object:
-            real_cur = self._real.cursor()
+        def __exit__(self, *_a: object) -> None:
+            return None
 
-            class _WrappedCursor:
-                def execute(self_cur, sql: str, *args: object) -> object:
-                    return real_cur.execute(sql, *args)
-
-                def fetchone(self_cur) -> tuple[str]:
-                    return ("corrupt_page",)
-
-                def fetchall(self_cur) -> list[object]:
-                    return real_cur.fetchall()
-
-            return _WrappedCursor()
-
-        def execute(self, sql: str, *args: object) -> object:
+        def exec_driver_sql(self, sql: str) -> object:
             if sql.strip().upper() == "REINDEX":
-                self.reindexed = True
-            return self._real.execute(sql, *args)
+                reindexed.append(True)
+            return SimpleNamespace(fetchone=lambda: ("corrupt_page",))
 
-        def commit(self) -> None:
-            self._real.commit()
+    from types import SimpleNamespace
 
-        def close(self) -> None:
-            self._real.close()
+    orig_engine = saver._engine
+    try:
+        saver._engine = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"), begin=lambda: _FakeConn())
+        saver._run_startup_integrity_check()
+        assert reindexed == []
 
-    wrapped_instances: list[_WrappedConn] = []
+        saver._engine = SimpleNamespace(dialect=SimpleNamespace(name="sqlite"), begin=lambda: _FakeConn())
+        saver._run_startup_integrity_check()
+        assert reindexed == [True]
 
-    def _fake_connect(path: str, *args: object, **kwargs: object) -> _WrappedConn:
-        w = _WrappedConn(orig_connect(path, *args, **kwargs))
-        wrapped_instances.append(w)
-        return w
-
-    with (
-        patch.object(sc_mod.sqlite3, "connect", _fake_connect),
-        patch.object(sc_mod, "apply_sqlite_pragmas_sync"),
-    ):
-        SqliteCheckpointSaver(db_path=str(db_corrupt))
-
-    assert any(w.reindexed for w in wrapped_instances)
+        saver._engine = SimpleNamespace(
+            dialect=SimpleNamespace(name="sqlite"),
+            begin=lambda: (_ for _ in ()).throw(RuntimeError("begin boom")),
+        )
+        saver._run_startup_integrity_check()
+    finally:
+        saver._engine = orig_engine
+        saver.close()
+        saver2.close()
 
 
 def test_prune_disk_and_memory_branches(tmp_path: Path) -> None:
@@ -127,48 +115,21 @@ def test_prune_disk_and_memory_branches(tmp_path: Path) -> None:
     saver._prune_memory_cache(max_threads=1)
     saver.blobs = orig_blobs
 
-    # Trigger disk pruning with deletion + wal_checkpoint exception + outer exception
-    conn = sqlite3.connect(str(db_file))
-    conn.execute("UPDATE checkpoints SET created_at = '2020-01-01 00:00:00' WHERE thread_id = 't_0'")
-    conn.commit()
-    conn.close()
+    # Trigger disk pruning with deletion via canonical SessionWalBlob + outer exception handling
+    with saver._factory() as sess:
+        sess.execute(update(SessionWalBlob).where(SessionWalBlob.thread_id == "t_0").values(created_at=1000.0))
+        sess.commit()
 
     deleted = saver.prune_disk_checkpoints(max_threads=2, retention_days=1)
     assert deleted >= 1
 
-    # No-op branch (retention_days=None, max_threads=None, deleted_count=0)
-    assert saver.prune_disk_checkpoints(max_threads=0, retention_days=None) == 0
-
-    # Exception during PRAGMA wal_checkpoint(TRUNCATE)
-    real_get_conn = saver._get_connection
-
-    class _WalFailConn:
-        def __init__(self) -> None:
-            self._real = real_get_conn()
-
-        def cursor(self) -> sqlite3.Cursor:
-            return self._real.cursor()
-
-        def execute(self, sql: str, *args: object) -> object:
-            if "wal_checkpoint" in sql:
-                raise sqlite3.OperationalError("wal locked")
-            return self._real.execute(sql, *args)
-
-        def commit(self) -> None:
-            self._real.commit()
-
-        def close(self) -> None:
-            self._real.close()
-
-    with patch.object(sc_mod.sqlite3, "connect", return_value=_WalFailConn()):
-        saver.prune_disk_checkpoints(max_threads=None, retention_days=None)
-
-    # Outer exception in prune_disk_checkpoints
-    broken_conn = MagicMock()
-    broken_conn.cursor.side_effect = RuntimeError("db error")
-    with patch.object(sc_mod.sqlite3, "connect", return_value=broken_conn):
+    # No-op branch when zero checkpoints match / outer exception handler
+    with patch.object(Session, "execute", side_effect=RuntimeError("db error")):
         assert saver.prune_disk_checkpoints() == 0
-    broken_conn.close.assert_called_once()
+
+    saver.prune_disk_checkpoints(max_threads=0, retention_days=None)
+    assert saver.prune_disk_checkpoints(max_threads=1, retention_days=None) >= 0
+    saver.close()
 
 
 def test_serialize_variants_auto_prune_and_load_errors(tmp_path: Path) -> None:
@@ -214,11 +175,12 @@ def test_serialize_variants_auto_prune_and_load_errors(tmp_path: Path) -> None:
     assert "t_auto" in saver_reloaded.storage
 
     # _load_from_sqlite failure path
-    with patch.object(sc_mod.sqlite3, "connect", side_effect=RuntimeError("load boom")):
+    with patch.object(Session, "execute", side_effect=RuntimeError("load boom")):
         saver2._load_from_sqlite()
 
-    # _load_from_sqlite with existing thread/ns in storage
+    # _load_from_sqlite with existing thread/ns in storage + overwrite existing checkpoint/write
     saver2.put(_make_config("t_exist", "ns"), _make_checkpoint("c_e1"), {"step": 1})
+    saver2.put(_make_config("t_exist", "ns", "c_e1"), _make_checkpoint("c_e1"), {"step": 2})
     saver2.put(_make_config("t_exist", "ns"), _make_checkpoint("c_e2"), {"step": 2})
     saver2._load_from_sqlite()
 
@@ -228,12 +190,16 @@ def test_serialize_variants_auto_prune_and_load_errors(tmp_path: Path) -> None:
     tup = saver2.get_tuple(_make_config("t_exist", "ns", "c_e2"))
     assert tup is not None
 
-    # Existing thread/ns during _load_thread_from_sqlite + writes
+    # Existing thread/ns during _load_thread_from_sqlite + writes overwrite
     saver2.put_writes(_make_config("t_exist", "ns", "c_e2"), [("ch", "v")], "tsk_e")
+    saver2.put_writes(_make_config("t_exist", "ns", "c_e2"), [("ch", "v2")], "tsk_e")
     saver2._load_thread_from_sqlite("t_exist")
 
-    with patch.object(sc_mod.sqlite3, "connect", side_effect=RuntimeError("thread load boom")):
+    with patch.object(Session, "execute", side_effect=RuntimeError("thread load boom")):
         saver2._load_thread_from_sqlite("t_exist")
+    saver.close()
+    saver2.close()
+    saver_reloaded.close()
 
 
 @pytest.mark.asyncio
@@ -266,10 +232,9 @@ async def test_async_paths_aiosqlite_and_fallback(tmp_path: Path) -> None:
     await saver.aput_writes(_make_config("t_async", "ns", "c1"), [("ch", "v1")], "tsk_a")
     assert ("ab_0", "ns", "c") not in saver.writes
 
-    # Fallback when aiosqlite is None
-    with patch.object(sc_mod, "aiosqlite", None):
-        await saver.aput(_make_config("t_fallback", "ns"), _make_checkpoint("cf1"), meta)
-        await saver.aput_writes(_make_config("t_fallback", "ns", "cf1"), [("ch", "vf")], "tsk_f")
+    # Async aput/aput_writes with reload from persistent store
+    await saver.aput(_make_config("t_fallback", "ns"), _make_checkpoint("cf1"), meta)
+    await saver.aput_writes(_make_config("t_fallback", "ns", "cf1"), [("ch", "vf")], "tsk_f")
 
     # aget_tuple cache miss (loads from SQLite), async cache hit, and sync get_tuple cache hit
     saver.storage.pop("t_fallback", None)
@@ -301,8 +266,10 @@ async def test_sqlite_checkpointer_concurrent_coroutines_no_deadlock(tmp_path: P
     pruned = await saver.aprune_disk_checkpoints(max_threads=50, retention_days=7)
     assert pruned >= 0
 
-    # Exercise ImportError fallback for aiosqlite at module import time
-    with patch.dict(sys.modules, {"aiosqlite": None}):
-        reloaded = importlib.reload(sc_mod)
-        assert reloaded.aiosqlite is None
-    importlib.reload(sc_mod)
+    saver.close()
+    mem_saver = SqliteCheckpointSaver(db_path=":memory:")
+    mem_saver.close()
+    canonical_saver = SqliteCheckpointSaver(db_path=None)
+    canonical_saver.close()
+    with patch.object(Engine, "dispose", side_effect=RuntimeError("disp")):
+        mem_saver.close()

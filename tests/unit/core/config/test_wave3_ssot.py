@@ -190,7 +190,7 @@ async def test_wave3_branch_coverage_completers(tmp_path: Path, monkeypatch: pyt
     assert hyp_mod.HypothesisRegistry().storage_path == patched_hyp
 
     # 3. CronRegistry patched DEFAULT_CRON_FILE
-    patched_cron = str(tmp_path / "patched_cron.json")
+    patched_cron = str(tmp_path / "patched_cron.db")
     monkeypatch.setattr(cron_mod, "DEFAULT_CRON_FILE", patched_cron)
     assert cron_mod.CronRegistry().file_path == patched_cron
 
