@@ -644,12 +644,33 @@ class AgentRecoveryComponent:
                             reason = "Fundamental Brief sudah kedaluwarsa / belum tersedia"
 
                     if needs_recovery:
-                        logger.warning(f"[Recovery] {reason}. Menjadwalkan SATU siklus pemulihan sekarang.")
-                        if not _recovery_cycle_dispatched and self.cycle_scheduler:
-                            self._create_background_task(
-                                self.cycle_scheduler.run_once(forced=True), name="recovery_cycle"
+                        if getattr(self, "_mt5_degraded", False):
+                            logger.warning(
+                                "[Recovery] Skipping catch-up cycle while _mt5_degraded=True (awaiting broker reconnect)."
                             )
-                            _recovery_cycle_dispatched = True
+                        else:
+                            from monika.application.orchestrator.startup_choreography import wait_cancellable_event
+
+                            for barrier_name in (
+                                "_warmup_complete",
+                                "_initial_scrape_complete",
+                                "_initial_macro_complete",
+                            ):
+                                barrier_evt = getattr(self, barrier_name, None)
+                                if isinstance(barrier_evt, asyncio.Event) and not barrier_evt.is_set():
+                                    proceed = await wait_cancellable_event(
+                                        barrier_evt,
+                                        timeout=90.0,
+                                        stop_events=(self.shutdown_event,),
+                                    )
+                                    if not proceed:
+                                        return
+                            logger.warning(f"[Recovery] {reason}. Menjadwalkan SATU siklus pemulihan sekarang.")
+                            if not _recovery_cycle_dispatched and self.cycle_scheduler:
+                                self._create_background_task(
+                                    self.cycle_scheduler.run_once(forced=True), name="recovery_cycle"
+                                )
+                                _recovery_cycle_dispatched = True
                     else:
                         if is_council_mode and brief_expired:
                             logger.info(

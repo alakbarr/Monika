@@ -237,11 +237,30 @@ class AutonomousMissionService:
         return await self._store.update_mission_state(mission_id, status=MissionStatus.CANCELLED)
 
     async def recover_interrupted_missions(self, *, auto_launch: bool = True) -> list[MissionRecord]:
-        """Recover QUEUED/RUNNING missions after daemon restart up to the concurrency cap."""
+        """Recover QUEUED/RUNNING missions after daemon restart, expiring multi-day overdue missions."""
+        from datetime import datetime, timezone
+
         recoverable = await self._store.list_recoverable_missions()
         self._prune_finished_tasks()
         recovered: list[MissionRecord] = []
+        now_utc = datetime.now(timezone.utc)
         for mission in recoverable:
+            ref_raw = getattr(mission, "updated_at", None) or getattr(mission, "created_at", None)
+            if isinstance(ref_raw, str) and ref_raw.strip():
+                try:
+                    ref_dt = datetime.fromisoformat(ref_raw.replace("Z", "+00:00"))
+                    if ref_dt.tzinfo is None:
+                        ref_dt = ref_dt.replace(tzinfo=timezone.utc)
+                    max_age_sec = max(3600.0, float(mission.budget.max_wall_clock_hours) * 3600.0) * 1.5
+                    if (now_utc - ref_dt).total_seconds() > max_age_sec:
+                        await self._store.update_mission_state(
+                            mission.mission_id,
+                            status=MissionStatus.FAILED,
+                            last_error="Expired during extended daemon downtime",
+                        )
+                        continue
+                except ValueError, TypeError:
+                    ref_dt = None
             if auto_launch and mission.mission_id not in self._running_tasks:
                 if len(self._running_tasks) >= self._max_concurrent_missions:
                     break

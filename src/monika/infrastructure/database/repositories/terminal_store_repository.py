@@ -414,6 +414,9 @@ class SqlAlchemyTerminalStoreRepository:
             )
             rows = (await session.execute(stmt)).scalars().all()
             for row in rows:
+                created_dt = _utc_dt(row.created_at)
+                if created_dt is not None and now < created_dt:
+                    continue
                 evaluated += 1
                 exp_dt = _utc_dt(row.expiration_utc)
                 if exp_dt is not None and now >= exp_dt:

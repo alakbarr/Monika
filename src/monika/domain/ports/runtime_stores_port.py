@@ -147,6 +147,7 @@ class CronStorePort(Protocol):
         now_ts: float,
         compute_next_run: Callable[[str, float, str], float],
         db_path: Optional[Union[str, Path]] = None,
+        misfire_grace_seconds: float = 0.0,
     ) -> tuple[list[CronJobDTO], list[tuple[str, str]]]:
         """Atomically claim due jobs (setting pending_slot=1) and return skipped/invalid ones."""
         ...

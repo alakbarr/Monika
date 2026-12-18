@@ -225,6 +225,15 @@ class AutonomousExecutiveDaemon:
                 target = str(row.get("target_role") or "")
                 raw_rev = row.get("revision_count")
                 rev = raw_rev if isinstance(raw_rev, int) else 0
+                if (now_utc - updated_at).total_seconds() > 86400.0:
+                    await orch.update_directive_status(
+                        directive_id=did,
+                        status="failed",
+                        error_text="Expired during extended downtime (>24h).",
+                        tx_opener=self._session_factory,
+                    )
+                    escalated += 1
+                    continue
                 if rev < max_rev and self._consume_hourly_action_budget():
                     await orch.update_directive_status(
                         directive_id=did,

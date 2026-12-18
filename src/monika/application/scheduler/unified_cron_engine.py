@@ -74,10 +74,12 @@ class UnifiedCronEngine(metaclass=ContainerSingletonMeta):
         loop: Optional[asyncio.AbstractEventLoop] = None,
         settings: Optional[Dict[str, Any]] = None,
         cron_store: Optional[CronStorePort] = None,
+        misfire_grace_seconds: float = 3600.0,
     ):
         self.db_path: Optional[str] = str(db_path) if db_path is not None else None
         self._explicit_store: Optional[CronStorePort] = cron_store
         self.tick_interval_seconds = tick_interval_seconds
+        self.misfire_grace_seconds = max(0.0, float(misfire_grace_seconds))
         self.settings: Dict[str, Any] = settings if isinstance(settings, dict) else {}
         self._allow_shell_execution: bool = bool((self.settings.get("cron") or {}).get("allow_shell_execution", False))
         self._lock = threading.Lock()

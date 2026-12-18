@@ -28,37 +28,107 @@ async def evaluate_manual_paper_pending_orders(session: Any) -> dict[str, Any]:
     pt_store = resolve_port("paper_tracker_store", PaperTrackerStorePort)
 
     now_utc = datetime.now(timezone.utc)
-    bars_by_symbol: dict[str, dict[str, object]] = {}
+    earliest_created = now_utc - timedelta(hours=2)
+    for item in pending:
+        raw_c = item.get("created_at")
+        c_dt: datetime | None = None
+        if isinstance(raw_c, datetime):
+            c_dt = raw_c.replace(tzinfo=timezone.utc) if raw_c.tzinfo is None else raw_c.astimezone(timezone.utc)
+        elif isinstance(raw_c, str) and raw_c.strip():
+            try:
+                parsed = datetime.fromisoformat(raw_c.replace("Z", "+00:00"))
+                c_dt = parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+            except ValueError:
+                c_dt = None
+        if c_dt is not None and c_dt < earliest_created:
+            earliest_created = c_dt
+
+    m15_cutoff = now_utc - timedelta(days=7)
+    replay_start = max(earliest_created, m15_cutoff)
+    total_filled = 0
+    total_expired = 0
     symbols = sorted({str(item.get("symbol") or "").strip().upper() for item in pending if item.get("symbol")})
+
+    # If any pending order is older than the 7d M15 retention window, walk H1 bars first
+    if earliest_created < m15_cutoff:
+        h1_timeline: dict[datetime, dict[str, dict[str, object]]] = {}
+        for sym in symbols:
+            h1_bars = await pt_store.list_bars_since(
+                list(symbol_query_aliases(sym)),
+                "H1",
+                start_time=earliest_created,
+                strict_after=False,
+                end_time=m15_cutoff,
+                limit=750,
+                tx=session,
+            )
+            for b in h1_bars:
+                b_ts = b.timestamp if b.timestamp.tzinfo is not None else b.timestamp.replace(tzinfo=timezone.utc)
+                h1_timeline.setdefault(b_ts, {})[sym] = {
+                    "open": b.open,
+                    "high": b.high,
+                    "low": b.low,
+                    "close": b.close,
+                }
+        for ts in sorted(h1_timeline):
+            r = await term_store.evaluate_paper_pending_orders(h1_timeline[ts], now_utc=ts, tx=session)
+            total_filled += int(r.get("filled_count") or 0)
+            total_expired += int(r.get("expired_count") or 0)
+
+    timeline: dict[datetime, dict[str, dict[str, object]]] = {}
     for sym in symbols:
         bars = await pt_store.list_bars_since(
             list(symbol_query_aliases(sym)),
             "M15",
-            start_time=now_utc - timedelta(hours=2),
+            start_time=replay_start,
             strict_after=False,
             end_time=now_utc,
-            limit=5,
+            limit=700,
             tx=session,
         )
-        if bars:
-            latest = bars[-1]
-            bars_by_symbol[sym] = {
-                "open": latest.open,
-                "high": latest.high,
-                "low": latest.low,
-                "close": latest.close,
+        for b in bars:
+            b_ts = b.timestamp if b.timestamp.tzinfo is not None else b.timestamp.replace(tzinfo=timezone.utc)
+            timeline.setdefault(b_ts, {})[sym] = {
+                "open": b.open,
+                "high": b.high,
+                "low": b.low,
+                "close": b.close,
             }
 
-    res = await term_store.evaluate_paper_pending_orders(bars_by_symbol, now_utc=now_utc, tx=session)
-    if (res.get("filled_count") or 0) or (res.get("expired_count") or 0):
+    last_res: dict[str, Any] = {"evaluated": len(pending), "filled_count": 0, "expired_count": 0}
+    if timeline:
+        for ts in sorted(timeline):
+            r = await term_store.evaluate_paper_pending_orders(timeline[ts], now_utc=ts, tx=session)
+            total_filled += int(r.get("filled_count") or 0)
+            total_expired += int(r.get("expired_count") or 0)
+            last_res = dict(r)
+        # Final pass at now_utc to expire any orders whose GTD passed after the latest bar
+        r_now = await term_store.evaluate_paper_pending_orders({}, now_utc=now_utc, tx=session)
+        total_filled += int(r_now.get("filled_count") or 0)
+        total_expired += int(r_now.get("expired_count") or 0)
+    else:
+        r_now = await term_store.evaluate_paper_pending_orders({}, now_utc=now_utc, tx=session)
+        total_filled += int(r_now.get("filled_count") or 0)
+        total_expired += int(r_now.get("expired_count") or 0)
+        last_res = dict(r_now)
+
+    last_res["filled_count"] = total_filled
+    last_res["expired_count"] = total_expired
+    if total_filled or total_expired:
         await pt_store.commit_tx(tx=session)
-    return dict(res)
+    return last_res
 
 
 async def run_paper_trade_monitor(agent: Any) -> None:
     """Dedicated loop to monitor and close paper trades based on price action."""
     check_interval_seconds = 300
     logger.info("Paper trade monitor started (interval: 5min)")
+    warmup_evt = getattr(agent, "_warmup_complete", None)
+    if isinstance(warmup_evt, asyncio.Event) and not warmup_evt.is_set():
+        from monika.application.orchestrator.startup_choreography import wait_cancellable_event
+
+        if not await wait_cancellable_event(warmup_evt, timeout=180.0, stop_events=(agent.shutdown_event,)):
+            return
 
     while not agent.shutdown_event.is_set():
         try:

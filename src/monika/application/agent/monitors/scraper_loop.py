@@ -24,6 +24,7 @@ async def run_scraper_loop(agent: Any) -> None:
     min_interval_minutes = agent.settings.get("scraping", {}).get("min_interval_minutes", 45)
     cycle_count = 0
     runner: Any = None
+    first_pass_done = False
 
     while not agent.shutdown_event.is_set():
         try:
@@ -116,6 +117,12 @@ async def run_scraper_loop(agent: Any) -> None:
                         await processor.create_news_digest(digest_session, hours_back=12)
         except Exception as e:
             logger.error(f"Scraper loop error (non-fatal): {e}")
+        finally:
+            if not first_pass_done:
+                first_pass_done = True
+                scrape_evt = getattr(agent, "_initial_scrape_complete", None)
+                if scrape_evt is not None and hasattr(scrape_evt, "set"):
+                    scrape_evt.set()
 
         try:
             await asyncio.wait_for(agent.shutdown_event.wait(), timeout=3600)

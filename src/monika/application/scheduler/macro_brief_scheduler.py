@@ -48,6 +48,8 @@ class MacroBriefScheduler:
         self._brief_lock = asyncio.Lock()
         self._running = False
         self._stop_event = asyncio.Event()
+        self._initial_scrape_complete: Optional[asyncio.Event] = None
+        self._initial_macro_complete: Optional[asyncio.Event] = None
 
         sched_cfg = self.settings.get("trading", {}).get("schedule", {})
         self.timezone: str = str(sched_cfg.get("timezone") or "Asia/Jakarta")
@@ -173,6 +175,13 @@ class MacroBriefScheduler:
                 logger.debug("[MacroBriefScheduler] Startup delay elapsed without stop signal.")
 
         if self._running and not self._stop_event.is_set() and self.is_active_mode():
+            from monika.application.orchestrator.startup_choreography import wait_cancellable_event
+
+            for ev_attr in ("_initial_scrape_complete", "_initial_macro_complete"):
+                ev = getattr(self, ev_attr, None)
+                if isinstance(ev, asyncio.Event) and not ev.is_set():
+                    if not await wait_cancellable_event(ev, timeout=90.0, stop_events=(self._stop_event,)):
+                        return
             try:
                 dq_cfg = self.settings.get("data_quality", {}) if isinstance(self.settings, dict) else {}
                 tr_cfg = self.settings.get("trading", {}) if isinstance(self.settings, dict) else {}

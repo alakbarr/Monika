@@ -488,9 +488,7 @@ class CycleScheduler:
                 logger.debug(f"Reports loop settings reload failed (non-fatal): {e}")
 
             times = parse_time_list([self.daily_report_time_local])
-            target = await sleep_until_next(
-                times, self.timezone_name, label="DailyReport", shutdown_event=self._stop_event
-            )
+            await sleep_until_next(times, self.timezone_name, label="DailyReport", shutdown_event=self._stop_event)
             if not self._reports_running:
                 break
 
@@ -503,7 +501,9 @@ class CycleScheduler:
             except Exception as e:
                 logger.error(f"Daily calibrations failed: {e}")
 
-            local_dt = target.astimezone(get_tzinfo(self.timezone_name))
+            from monika.core.primitives import clock as _clock
+
+            local_dt = _clock.now().astimezone(get_tzinfo(self.timezone_name))
             if local_dt.weekday() == self.weekly_report_day:
                 try:
                     await self._send_weekly_edge_assessment()

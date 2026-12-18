@@ -209,19 +209,30 @@ class OutcomeLinker:
                         else None
                     )
                     if price_now is None and ana_port is not None:
-                        target_time = analysis.generated_at + timedelta(hours=24)
+                        target_time = analysis.generated_at
+                        if target_time.tzinfo is None:
+                            target_time = target_time.replace(tzinfo=timezone.utc)
+                        target_time = target_time + timedelta(hours=24)
                         raw_bars = await ana_port.get_ohlcv_bars_window(
                             reflection.symbol,
                             "H1",
-                            start_time=target_time - timedelta(hours=2),
-                            end_time=target_time + timedelta(hours=4),
+                            start_time=target_time - timedelta(hours=12),
+                            end_time=target_time + timedelta(hours=12),
                             limit=1,
                             ascending=True,
                         )
-                        if not raw_bars:
-                            raw_bars = await ana_port.get_ohlcv_bars(reflection.symbol, "H1", limit=1)
                         if raw_bars:
                             price_now = raw_bars[0].get("close")
+                        elif (now - target_time) > timedelta(days=14):
+                            await mem_port.update_reflection(
+                                reflection.id,
+                                {"status": "expired_no_data", "resolved_at": now},
+                                label="outcome_linker_whatif_expired",
+                            )
+                            continue
+                        else:
+                            # Defer until OHLCV backfill covers target_time +/- 12h
+                            continue
 
                     entry_price = reflection.whatif_entry_price
 

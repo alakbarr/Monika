@@ -72,6 +72,7 @@ class CronOutboxManager:
                 now_ts=now,
                 compute_next_run=_next_run,
                 db_path=self._engine.db_path,
+                misfire_grace_seconds=float(getattr(self._engine, "misfire_grace_seconds", 3600.0)),
             )
         for job_id, err_msg in deactivated:
             logger.error(

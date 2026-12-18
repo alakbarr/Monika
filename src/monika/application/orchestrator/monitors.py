@@ -189,6 +189,12 @@ class AgentMonitorsComponent:
 
         orch_store = resolve_port("orchestrator_store", OrchestratorStorePort)
         linker = OutcomeLinker()
+        warmup_evt = getattr(self, "_warmup_complete", None)
+        if isinstance(warmup_evt, asyncio.Event) and not warmup_evt.is_set():
+            from monika.application.orchestrator.startup_choreography import wait_cancellable_event
+
+            if not await wait_cancellable_event(warmup_evt, timeout=180.0, stop_events=(self.shutdown_event,)):
+                return
 
         while not self.shutdown_event.is_set():
             try:
@@ -223,6 +229,12 @@ class AgentMonitorsComponent:
         compiler = MicroPlaybookCompiler(self.settings)
         check_interval_seconds = 21600  # Run every 6 hours
         logger.info("Micro-playbook compiler loop started (interval: 6h)")
+        warmup_evt = getattr(self, "_warmup_complete", None)
+        if isinstance(warmup_evt, asyncio.Event) and not warmup_evt.is_set():
+            from monika.application.orchestrator.startup_choreography import wait_cancellable_event
+
+            if not await wait_cancellable_event(warmup_evt, timeout=180.0, stop_events=(self.shutdown_event,)):
+                return
         while not self.shutdown_event.is_set():
             try:
                 async with orch_store.open_tx() as session:

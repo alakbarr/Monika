@@ -93,6 +93,7 @@ class MarketDataScheduler:
         self._discovered_universe_symbols: list[str] = []
         self._discovered_universe_at: Optional[datetime] = None
         self._symbol_ohlcv_backoff: dict[str, tuple[int, datetime]] = {}
+        self._initial_sync_done: bool = False
 
     def _is_symbol_backed_off(self, symbol: str, now_utc: datetime) -> bool:
         entry = self._symbol_ohlcv_backoff.get(symbol.upper())
@@ -126,7 +127,10 @@ class MarketDataScheduler:
                 self._symbol_ohlcv_backoff.pop(sym_up, None)
 
     def _compute_adaptive_counts(
-        self, symbols: list[str], now_utc: datetime
+        self,
+        symbols: list[str],
+        now_utc: datetime,
+        db_last_timestamps: Optional[dict[tuple[str, str], datetime]] = None,
     ) -> tuple[int, Optional[dict[tuple[str, str], int]]]:
         """Compute per-(symbol, timeframe) bar fetch counts: cold warmup once, incremental steady state + gap healing."""
         mt5_cfg = self.settings.get("trading", {}).get("mt5", {}) if isinstance(self.settings, dict) else {}
@@ -140,6 +144,7 @@ class MarketDataScheduler:
         w1_cold = max(20, min(300, int(mt5_cfg_dict.get("w1_cold_start_bars", 150))))
         min_inc = max(2, min(50, int(mt5_cfg_dict.get("incremental_min_bars", 5))))
         overlap = max(1, min(20, int(mt5_cfg_dict.get("incremental_overlap_bars", 4))))
+        tf_max_caps = {"M15": 1500, "H1": 750, "H4": 500, "D1": 400, "W1": w1_cold}
 
         counts: dict[tuple[str, str], int] = {}
         for sym in symbols:
@@ -149,7 +154,19 @@ class MarketDataScheduler:
                 pair_key = (sym.upper(), tf_up)
                 latest_ts = hub.get_buffer(sym, tf).latest_timestamp
                 if pair_key not in self._warmed_pairs or latest_ts is None:
-                    counts[(sym, tf)] = target_full
+                    db_ts = db_last_timestamps.get(pair_key) if db_last_timestamps else None
+                    if db_ts is not None and tf_up != "W1":
+                        db_utc = (
+                            db_ts.replace(tzinfo=timezone.utc)
+                            if db_ts.tzinfo is None
+                            else db_ts.astimezone(timezone.utc)
+                        )
+                        tf_sec = _TF_SECONDS.get(tf_up, 900)
+                        gap_sec = max(0.0, (now_utc - db_utc).total_seconds())
+                        needed = int(math.ceil(gap_sec / float(tf_sec))) + 20
+                        counts[(sym, tf)] = min(max(target_full, needed), tf_max_caps.get(tf_up, 500))
+                    else:
+                        counts[(sym, tf)] = target_full
                 else:
                     tf_sec = _TF_SECONDS.get(tf_up, 900)
                     elapsed = max(0.0, now_utc.timestamp() - float(latest_ts))
@@ -256,20 +273,63 @@ class MarketDataScheduler:
                 tier2_symbols and tier2_slot is not None and tier2_slot != self._last_quant_d1_sync_slot
             )
 
-            # Tentukan simbol target (jika weekend, prioritaskan aset crypto 24/7)
+            # Tentukan simbol target (jika weekend, prioritaskan aset crypto 24/7;
+            # saat cold-start pertama di weekend, lakukan SATU kali catch-up untuk simbol non-crypto yang tertinggal sebelum Jumat 20:00 UTC)
+            is_cold_boot = not getattr(self, "_initial_sync_done", False)
+            db_last_timestamps: dict[tuple[str, str], datetime] = {}
             active_universe = await self._resolve_active_sync_symbols(now_utc)
             target_symbols = [s for s in active_universe if not self._is_symbol_backed_off(s, now_utc)]
+            if is_cold_boot and target_symbols:
+                try:
+                    from monika.core.container import resolve_port
+                    from monika.domain.ports.calibration_validation_store_port import CalibrationValidationStorePort
+
+                    cal_store = resolve_port("calibration_validation_store", CalibrationValidationStorePort)
+                    async with get_session(read_only=True) as ts_sess:
+                        for sym in target_symbols:
+                            for tf in self.timeframes:
+                                latest_db_ts = await cal_store.get_latest_ohlcv_timestamp(
+                                    sym, tf, as_of=now_utc, use_canonical=True, tx=ts_sess
+                                )
+                                if isinstance(latest_db_ts, datetime):
+                                    db_last_timestamps[(sym.upper(), str(tf).upper())] = latest_db_ts
+                except Exception as db_ts_err:
+                    logger.debug(f"[MarketDataSync] Cold-start DB timestamp scan skipped: {db_ts_err}")
             if forex_closed:
                 crypto_symbols = [s for s in target_symbols if is_crypto_symbol(s)]
-                if crypto_symbols or should_sync_tier2:
-                    target_symbols = crypto_symbols
-                    if crypto_symbols:
-                        logger.debug(f"[MarketDataSync] Pasar forex tutup. Menyelaraskan crypto saja: {crypto_symbols}")
+                stale_non_crypto: list[str] = []
+                if is_cold_boot and db_last_timestamps:
+                    days_since_fri = (now_utc.weekday() - 4) % 7
+                    fri_close_utc = (now_utc - timedelta(days=days_since_fri)).replace(
+                        hour=20, minute=0, second=0, microsecond=0
+                    )
+                    for s in target_symbols:
+                        if is_crypto_symbol(s):
+                            continue
+                        s_ts = db_last_timestamps.get((s.upper(), "M15")) or db_last_timestamps.get((s.upper(), "H1"))
+                        if s_ts is None:
+                            stale_non_crypto.append(s)
+                        else:
+                            s_utc = (
+                                s_ts.replace(tzinfo=timezone.utc)
+                                if s_ts.tzinfo is None
+                                else s_ts.astimezone(timezone.utc)
+                            )
+                            if s_utc < fri_close_utc:
+                                stale_non_crypto.append(s)
+                if crypto_symbols or stale_non_crypto or should_sync_tier2:
+                    target_symbols = list(dict.fromkeys(crypto_symbols + stale_non_crypto))
+                    if crypto_symbols or stale_non_crypto:
+                        logger.debug(
+                            f"[MarketDataSync] Pasar forex tutup. Target sync: crypto={crypto_symbols}, cold_catchup={stale_non_crypto}"
+                        )
                 else:
+                    self._initial_sync_done = True
                     logger.debug(
                         "[MarketDataSync] Pasar forex tutup dan tidak ada simbol crypto. Sinkronisasi dilewati."
                     )
                     return {"status": "skipped", "reason": "market_closed"}
+            self._initial_sync_done = True
 
             summary: dict[str, Any] = {
                 "started_at": now_utc.isoformat(),
@@ -298,7 +358,9 @@ class MarketDataScheduler:
 
                     for idx in range(0, len(target_symbols), chunk_size):
                         sym_chunk = target_symbols[idx : idx + chunk_size]
-                        chunk_count, counts_by_pair = self._compute_adaptive_counts(sym_chunk, now_utc)
+                        chunk_count, counts_by_pair = self._compute_adaptive_counts(
+                            sym_chunk, now_utc, db_last_timestamps=db_last_timestamps or None
+                        )
                         fetch_kwargs: dict[str, Any] = {
                             "symbols": sym_chunk,
                             "timeframes": self.timeframes,

@@ -211,6 +211,7 @@ class SqlAlchemyCronRepository(CronStorePort):
         now_ts: float,
         compute_next_run: Callable[[str, float, str], float],
         db_path: Optional[Union[str, Path]] = None,
+        misfire_grace_seconds: float = 0.0,
     ) -> tuple[list[CronJobDTO], list[tuple[str, str]]]:
         due: list[CronJobDTO] = []
         deactivated: list[tuple[str, str]] = []
@@ -232,12 +233,24 @@ class SqlAlchemyCronRepository(CronStorePort):
                 except json.JSONDecodeError:
                     meta = {}
                 tzid = str(meta.get("tzid") or "UTC") if isinstance(meta, dict) else "UTC"
+                overdue = float(now_ts) - float(row.next_run_at)
                 try:
                     next_ts = float(compute_next_run(row.schedule_expression, now_ts, tzid))
                 except ValueError as err:
                     row.is_active = 0
                     row.last_output = f"Deactivated due to invalid schedule expression: '{row.schedule_expression}'"
                     deactivated.append((str(row.job_id), str(err)))
+                    continue
+                if misfire_grace_seconds > 0.0 and overdue > misfire_grace_seconds:
+                    if next_ts <= now_ts:
+                        row.is_active = 0
+                        row.last_output = f"Deactivated misfired one-shot (overdue {overdue:.0f}s)"
+                    else:
+                        row.next_run_at = next_ts
+                        row.pending_slot = 0
+                        row.last_output = (
+                            f"Skipped misfired slot (overdue {overdue:.0f}s > grace {misfire_grace_seconds:.0f}s)"
+                        )
                     continue
                 due.append(_orm_to_dto(row))
                 row.next_run_at = next_ts

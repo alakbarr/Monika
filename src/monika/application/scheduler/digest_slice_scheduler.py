@@ -40,6 +40,7 @@ class DigestSliceScheduler:
         self._running = False
         self._stop_event = asyncio.Event()
         self._task: Optional[asyncio.Task] = None
+        self._initial_scrape_complete: Optional[asyncio.Event] = None
 
     async def run_once(self, session: Any, trigger: str = "scheduled") -> Optional[Any]:
         """Menjalankan satu kali pembuatan slice berita."""
@@ -71,6 +72,13 @@ class DigestSliceScheduler:
         """Memulai background loop."""
         self._running = True
         logger.info(f"[DigestSliceScheduler] Started. Interval: {self.interval_minutes} minutes.")
+
+        scrape_evt = getattr(self, "_initial_scrape_complete", None)
+        if isinstance(scrape_evt, asyncio.Event) and not scrape_evt.is_set():
+            from monika.application.orchestrator.startup_choreography import wait_cancellable_event
+
+            if not await wait_cancellable_event(scrape_evt, timeout=90.0, stop_events=(self._stop_event,)):
+                return
 
         # Initial run on startup if no slice exists in last 2 hours
         async with get_session() as session:

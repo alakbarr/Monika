@@ -96,6 +96,8 @@ class TradingAgent(AgentBuilderComponent, AgentRecoveryComponent, AgentMonitorsC
     _fallback_always_approved: bool
     _recovery_complete: asyncio.Event
     _warmup_complete: asyncio.Event
+    _initial_scrape_complete: asyncio.Event
+    _initial_macro_complete: asyncio.Event
     standby_mode: bool
     _standby_promoted_event: asyncio.Event
     _dashboard_task: Optional[asyncio.Task[Any]]
@@ -122,6 +124,9 @@ class TradingAgent(AgentBuilderComponent, AgentRecoveryComponent, AgentMonitorsC
         self._recovery_complete = asyncio.Event()
         # Event to block initial analysis cycles and quant strategies until market data warmup completes.
         self._warmup_complete = asyncio.Event()
+        # Events to sequence news scraping and macro/VIX refresh ahead of catch-up, briefs, and digests.
+        self._initial_scrape_complete = asyncio.Event()
+        self._initial_macro_complete = asyncio.Event()
         self._activity_log = ActivityLogger()
         self._fallback_always_approved = False
         self._mt5_degraded = False

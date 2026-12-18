@@ -59,6 +59,7 @@ class EdgeStrategyRunner:
         self.market_data_scheduler = market_data_scheduler
         self.recovery_event = recovery_event
         self._running = False
+        self._stop_event = asyncio.Event()
         self._last_stale_warn_time = 0.0
         self._signal_cooldowns: dict[tuple[str, str], float] = {}
         self._consecutive_stops: dict[tuple[str, str], int] = {}
@@ -73,25 +74,30 @@ class EdgeStrategyRunner:
 
         # Tunggu recovery selesai sebelum siklus pertama
         if self.recovery_event:
-            try:
-                await asyncio.wait_for(self.recovery_event.wait(), timeout=60.0)
-            except asyncio.TimeoutError:
-                logger.debug("EdgeStrategyRunner: Recovery wait timed out (60s), proceeding.")
+            from monika.application.orchestrator.startup_choreography import wait_cancellable_event
+
+            if not await wait_cancellable_event(self.recovery_event, timeout=180.0, stop_events=(self._stop_event,)):
+                return
         try:
             async with get_session() as session:
                 await self.reload_strategies_from_db(session)
         except Exception as db_err:
             logger.debug(f"[EdgeStrategyRunner] Initial DB reload non-fatal: {db_err}")
 
+        from monika.application.orchestrator.startup_choreography import wait_cancellable_sleep
+
         while self._running:
             try:
                 await self.run_once()
             except Exception as e:
                 logger.error(f"EdgeStrategyRunner cycle error: {e}")
-            await asyncio.sleep(self.poll_seconds)
+            if not await wait_cancellable_sleep(self.poll_seconds, stop_events=(self._stop_event,)):
+                break
 
     def stop(self):
         self._running = False
+        if hasattr(self, "_stop_event"):
+            self._stop_event.set()
 
     def hot_reload_strategy(self, strategy_id: str, parameters: dict, symbol: Optional[str] = None) -> None:
         """Dynamically hot-reloads strategy parameters without restarting the runner."""

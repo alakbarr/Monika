@@ -53,6 +53,8 @@ class PlaybookCurator:
         self.playbooks_dir = get_runtime_playbooks_dir()
         self.crystallized_dir = get_runtime_skills_dir() / "crystallized"
         self.crystallized_dir.mkdir(parents=True, exist_ok=True)
+        self._warmup_complete: Optional[asyncio.Event] = None
+        self.startup_stabilization_seconds: float = 120.0
         self.ledger = PlaybookLedger(str(self.playbooks_dir))
         self.linter = PlaybookLinter(min_rr_threshold=1.0)
 
@@ -303,6 +305,18 @@ class PlaybookCurator:
         self._running = True
         logger.info(f"PlaybookCurator started. Evaluation interval: {interval_hours} hours.")
         try:
+            from monika.application.orchestrator.startup_choreography import (
+                wait_cancellable_event,
+                wait_cancellable_sleep,
+            )
+
+            warmup_evt = getattr(self, "_warmup_complete", None)
+            if isinstance(warmup_evt, asyncio.Event) and not warmup_evt.is_set():
+                if not await wait_cancellable_event(warmup_evt, timeout=180.0, stop_events=(self._stop_event,)):
+                    return
+            stab_delay = float(getattr(self, "startup_stabilization_seconds", 120.0))
+            if stab_delay > 0.0 and not await wait_cancellable_sleep(stab_delay, stop_events=(self._stop_event,)):
+                return
             while self._running and not self._stop_event.is_set():
                 try:
                     await self.run_once()

@@ -159,6 +159,7 @@ class AgentBuilderComponent:
         )
         warmup_evt = getattr(self, "_warmup_complete", self._recovery_complete)
         self.macro_data_scheduler = MacroDataScheduler(self.settings, recovery_event=warmup_evt)
+        self.macro_data_scheduler._initial_macro_complete = self._initial_macro_complete
 
         container.register("dry_run", self.dry_run)
 
@@ -362,10 +363,13 @@ class AgentBuilderComponent:
         from monika.application.scheduler.model_sync_scheduler import ModelSyncScheduler
 
         self.digest_slice_scheduler = DigestSliceScheduler(self.settings)
+        self.digest_slice_scheduler._initial_scrape_complete = self._initial_scrape_complete
         self.macro_brief_scheduler = MacroBriefScheduler(
             self.settings,
             fundamental_stage=self.fundamental_stage,
         )
+        self.macro_brief_scheduler._initial_scrape_complete = self._initial_scrape_complete
+        self.macro_brief_scheduler._initial_macro_complete = self._initial_macro_complete
         self.model_sync_scheduler = ModelSyncScheduler(self.settings)
 
         self.cycle_scheduler = GraphCycleScheduler(
@@ -674,6 +678,7 @@ class AgentBuilderComponent:
         from monika.application.scheduler.playbook_curator import PlaybookCurator
 
         self.playbook_curator = PlaybookCurator(self.settings)
+        self.playbook_curator._warmup_complete = warmup_evt
 
         # Initialize Universal PluginEngine Harness
         try:

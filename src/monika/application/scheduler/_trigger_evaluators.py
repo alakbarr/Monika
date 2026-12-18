@@ -388,14 +388,19 @@ async def check_indicator(trigger: Any, condition: dict, *, checker: Any = None)
 
 
 def check_time(trigger: Any, condition: dict) -> "bool | str":
-    """Evaluasi waktu tercapai (time-based)."""
+    """Evaluasi waktu tercapai (time-based), expire plain 'time' triggers overdue >24h."""
     fire_at_str = condition.get("fire_at")
     if fire_at_str:
         try:
             fire_at = datetime.fromisoformat(fire_at_str)
             if fire_at.tzinfo is None:
                 fire_at = fire_at.replace(tzinfo=timezone.utc)
-            return datetime.now(timezone.utc) >= fire_at
+            now_utc = datetime.now(timezone.utc)
+            if now_utc >= fire_at:
+                if getattr(trigger, "trigger_type", None) == "time" and (now_utc - fire_at).total_seconds() > 86400.0:
+                    return "expired"
+                return True
+            return False
         except ValueError:
             return "invalid"
 

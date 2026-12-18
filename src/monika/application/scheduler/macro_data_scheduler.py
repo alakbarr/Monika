@@ -83,6 +83,8 @@ class MacroDataScheduler:
             sched_cfg.get("macro_data_fetch_timeout_seconds", self.FETCH_TIMEOUT_SECS)
         )
         self._running = False
+        self._initial_macro_complete: Optional[asyncio.Event] = None
+        self._weekend_vix_checked: bool = False
         self._stop_event = asyncio.Event()
         self._sync_lock = self._get_global_lock()
         self._last_refresh_time: Optional[datetime] = None
@@ -165,6 +167,36 @@ class MacroDataScheduler:
                     "equity_earnings_calendar",
                 ):
                     results[tradfi_key] = {"status": "skipped_market_closed"}
+                # Allow ONE catch-up VIX fetch on weekend if DB VIX is missing or >48h stale (protects 24/7 crypto)
+                if not getattr(self, "_weekend_vix_checked", False):
+                    self._weekend_vix_checked = True
+                    try:
+                        from monika.core.container import resolve_port
+                        from monika.domain.ports.scheduler_cycle_store_port import SchedulerCycleStorePort
+
+                        cycle_store = resolve_port("scheduler_cycle_store", SchedulerCycleStorePort)
+                        async with get_session() as vix_chk_sess:
+                            latest_vix: Any = await cycle_store.get_latest_vix(tx=vix_chk_sess)
+                        vix_dt = getattr(latest_vix, "date", None) if latest_vix is not None else None
+                        now_chk = datetime.now(timezone.utc)
+                        if isinstance(vix_dt, datetime):
+                            vix_utc = (
+                                vix_dt.replace(tzinfo=timezone.utc)
+                                if vix_dt.tzinfo is None
+                                else vix_dt.astimezone(timezone.utc)
+                            )
+                            vix_is_stale = (now_chk - vix_utc).total_seconds() > 48 * 3600.0
+                        else:
+                            vix_is_stale = True
+                        if vix_is_stale:
+                            async with asyncio.timeout(self.fetch_timeout_secs):
+                                async with get_session() as session:
+                                    fetcher = ingestion.create_macro_fetcher("vix", session, settings=self.settings)
+                                    n = await fetcher.fetch(period="1mo")
+                                    results["vix"] = {"saved": n, "weekend_catchup": True}
+                                    logger.info(f"MacroDataScheduler: Weekend VIX catch-up refreshed ({n} records)")
+                    except Exception as wk_vix_err:
+                        logger.debug(f"MacroDataScheduler: Weekend VIX catch-up skipped: {wk_vix_err}")
                 logger.info(
                     "MacroDataScheduler: FX/TradFi market closed — hibernated TradFi scrapes (crypto kept active)."
                 )
@@ -495,6 +527,10 @@ class MacroDataScheduler:
             await self.refresh_macro_data()
         except Exception as init_err:
             logger.warning(f"MacroDataScheduler: Initial ingestion error (non-fatal): {init_err}")
+        finally:
+            macro_evt = getattr(self, "_initial_macro_complete", None)
+            if macro_evt is not None and hasattr(macro_evt, "set"):
+                macro_evt.set()
 
         while self._running:
             try:
