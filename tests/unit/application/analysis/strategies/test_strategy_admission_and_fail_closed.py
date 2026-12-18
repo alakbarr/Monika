@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -149,7 +150,14 @@ async def test_pretrade_gate_does_not_blanket_bypass_core_profiles():
             AsyncMock(return_value={"adx": 28.0}),
         ),
     ):
-        allowed, reason = await evaluate_pretrade_gate(mock_session, "XAUUSD", {}, strategy_type="breakout", signal=sig)
+        allowed, reason = await evaluate_pretrade_gate(
+            mock_session,
+            "XAUUSD",
+            {},
+            strategy_type="breakout",
+            signal=sig,
+            as_of=datetime(2026, 6, 1, 10, 0, tzinfo=timezone.utc),
+        )
         assert allowed is False
         assert "chop_block" in reason
 
