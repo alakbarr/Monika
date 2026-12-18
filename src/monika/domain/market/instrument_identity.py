@@ -84,6 +84,58 @@ def canonical_symbol(raw_symbol: str) -> str:
     return ALIAS_MAP.get(stripped, stripped)
 
 
+EQUITY_YAHOO_TICKER_MAP: Dict[str, str] = {
+    "ALIBABA": "BABA",
+    "AMAZON": "AMZN",
+    "APPLE": "AAPL",
+    "ATT": "T",
+    "BGNE": "ONC",
+    "BK": "BNY",
+    "BRKB": "BRK-B",
+    "CISCO": "CSCO",
+    "COCACOLA": "KO",
+    "DISNEY": "DIS",
+    "GOOGLE": "GOOGL",
+    "HP": "HPQ",
+    "IAC": "PPLI",
+    "INTEL": "INTC",
+    "MASTERCARD": "MA",
+    "MCDONALDS": "MCD",
+    "MICROSOFT": "MSFT",
+    "MMC": "MRSH",
+    "NETFLIX": "NFLX",
+    "NVIDIA": "NVDA",
+    "PEPSICO": "PEP",
+    "SQ": "XYZ",
+    "TESLA": "TSLA",
+    "VISA": "V",
+    "YY": "JOYY",
+}
+
+_YAHOO_TO_EQUITY_CANONICALS: Dict[str, tuple[str, ...]] = {}
+for _broker_canon, _yf_sym in EQUITY_YAHOO_TICKER_MAP.items():
+    _YAHOO_TO_EQUITY_CANONICALS[_yf_sym] = (*_YAHOO_TO_EQUITY_CANONICALS.get(_yf_sym, ()), _broker_canon)
+
+
+def to_yfinance_equity_ticker(raw_symbol: str) -> str:
+    """Translate a broker US equity CFD symbol to its Yahoo Finance ticker."""
+    canon = strip_broker_affixes(raw_symbol).upper()
+    if not canon:
+        return ""
+    return EQUITY_YAHOO_TICKER_MAP.get(canon, canon)
+
+
+def equity_lookup_aliases(raw_symbol: str) -> frozenset[str]:
+    """Return equivalent broker/Yahoo equity identifiers for DB earnings blackout lookups."""
+    canon = strip_broker_affixes(raw_symbol).upper()
+    if not canon:
+        return frozenset()
+    yf_sym = EQUITY_YAHOO_TICKER_MAP.get(canon, canon)
+    aliases: set[str] = {canon, yf_sym, strip_broker_affixes(yf_sym).upper()}
+    aliases.update(_YAHOO_TO_EQUITY_CANONICALS.get(yf_sym, ()))
+    return frozenset(a for a in aliases if a)
+
+
 def is_equity_cfd_symbol(raw_symbol: str) -> bool:
     """Return True if raw_symbol resolves to a Stock/Equity CFD rather than FX/Metal/Crypto/Index."""
     sym = (raw_symbol or "").strip().upper()

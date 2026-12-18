@@ -21,10 +21,16 @@ import numpy as np
 import pandas as pd
 
 import monika.core.primitives.clock as clock
-from monika.core.container import resolve_port
+from monika.core.container import ServiceContainer, get_container, resolve_port
+from monika.domain.market.instrument_identity import (
+    EQUITY_YAHOO_TICKER_MAP,
+    is_equity_cfd_symbol,
+    resolve_instrument_identity,
+    strip_broker_affixes,
+    to_yfinance_equity_ticker,
+)
 from monika.domain.ports.service_market_store_port import ServiceMarketStorePort
 from monika.domain.risk.position_sizing import get_instrument_spec
-from monika.core.container import ServiceContainer, get_container
 
 logger = logging.getLogger("TradingAgent.Services.MarketData")
 
@@ -77,35 +83,42 @@ def _extract_float(val: object, default: float = 0.0) -> float:
         return default
 
 
+_NON_EQUITY_YFINANCE_MAP: Dict[str, str] = {
+    "XAUUSD": "GC=F",
+    "XAGUSD": "SI=F",
+    "XTIUSD": "CL=F",
+    "XBRUSD": "BZ=F",
+    "USTEC": "^IXIC",
+    "US30": "^DJI",
+    "US500": "^GSPC",
+    "JP225": "^N225",
+    "DE30": "^GDAXI",
+    "UK100": "^FTSE",
+    "EU50": "^STOXX50E",
+    "FR40": "^FCHI",
+    "AU200": "^AXJO",
+    "HK50": "^HSI",
+    "USDIDR": "IDR=X",
+}
+
+
 def _to_yfinance_symbol(symbol: str) -> str:
-    sym = symbol.strip().upper().replace("/", "")
-    if sym.endswith(".JK") or "^" in sym or "=" in sym:
-        return sym
-    mapping = {
-        "XAUUSD": "GC=F",
-        "GOLD": "GC=F",
-        "XTIUSD": "CL=F",
-        "OIL": "CL=F",
-        "WTI": "CL=F",
-        "XBRUSD": "BZ=F",
-        "BRENT": "BZ=F",
-        "BTCUSD": "BTC-USD",
-        "ETHUSD": "ETH-USD",
-        "USTEC": "^IXIC",
-        "NAS100": "^IXIC",
-        "NASDAQ": "^IXIC",
-        "US30": "^DJI",
-        "DJI": "^DJI",
-        "US500": "^GSPC",
-        "SPX": "^GSPC",
-        "USDIDR": "IDR=X",
-    }
-    if sym in mapping:
-        return mapping[sym]
-    if len(sym) == 6 and sym[:3] != sym[3:]:
-        # Standard forex EURUSD -> EURUSD=X
-        return f"{sym}=X"
-    return sym
+    raw = symbol.strip().upper()
+    no_slash = raw.replace("/", "")
+    if no_slash.endswith(".JK") or "^" in no_slash or "=" in no_slash:
+        return no_slash
+    stripped = strip_broker_affixes(raw)
+    if stripped in EQUITY_YAHOO_TICKER_MAP or is_equity_cfd_symbol(raw):
+        return to_yfinance_equity_ticker(raw)
+    ident = resolve_instrument_identity(raw)
+    canon = ident.canonical_symbol
+    if canon in _NON_EQUITY_YFINANCE_MAP:
+        return _NON_EQUITY_YFINANCE_MAP[canon]
+    if ident.asset_class == "CRYPTO":
+        return f"{ident.base_currency}-{ident.quote_currency}"
+    if ident.asset_class == "FOREX":
+        return f"{canon}=X"
+    return no_slash
 
 
 def _tf_to_yfinance_interval(tf: str) -> str:

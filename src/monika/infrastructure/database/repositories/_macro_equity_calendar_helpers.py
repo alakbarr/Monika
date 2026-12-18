@@ -8,7 +8,7 @@ from typing import Any, Dict, Optional, Sequence
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from monika.domain.market.instrument_identity import strip_broker_affixes
+from monika.domain.market.instrument_identity import equity_lookup_aliases, strip_broker_affixes
 from monika.infrastructure.database.models import EconomicCalendar, NewsItem
 
 
@@ -29,15 +29,15 @@ async def query_active_earnings_blackout(
     window_hours: float = 24.0,
 ) -> bool:
     """Return True when ``symbol`` has an EQ_EARN event inside ``[now_utc - window_hours, now_utc + window_hours]``."""
-    sym = strip_broker_affixes(symbol).upper()
-    if not sym or window_hours <= 0.0:
+    aliases = equity_lookup_aliases(symbol)
+    if not aliases or window_hours <= 0.0:
         return False
     ref_now = normalize_utc_ts(now_utc)
     delta = timedelta(hours=float(window_hours))
     stmt = (
         select(EconomicCalendar.id)
         .where(func.upper(EconomicCalendar.currency) == "EQ_EARN")
-        .where(func.upper(EconomicCalendar.country) == sym)
+        .where(func.upper(EconomicCalendar.country).in_(sorted(aliases)))
         .where(EconomicCalendar.event_time >= ref_now - delta)
         .where(EconomicCalendar.event_time <= ref_now + delta)
         .limit(1)

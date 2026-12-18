@@ -469,6 +469,9 @@ def load_curated_equity_universe_file() -> tuple[frozenset[str], frozenset[str]]
                 canon_stripped = raw_s.lstrip("#_").split(".")[0]
                 if canon_stripped:
                     canonical.add(canon_stripped)
+                    canonical.add(canon_stripped.replace("-", ""))
             if canon_s:
-                canonical.add(canon_s.split(".")[0])
+                base_canon = canon_s.split(".")[0]
+                canonical.add(base_canon)
+                canonical.add(base_canon.replace("-", ""))
     return frozenset(exact), frozenset(canonical)

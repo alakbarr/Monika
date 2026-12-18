@@ -134,3 +134,35 @@ def test_us_equity_cfd_identity_and_no_fx_or_commodity_collisions():
     assert strip_broker_affixes("#ABBV.raw") == "ABBV"
     assert resolve_instrument_identity("XAUUSD").asset_class == "COMMODITY"
     assert resolve_instrument_identity("EURUSD").asset_class == "FOREX"
+
+
+def test_equity_yahoo_ticker_mapping_and_bidirectional_lookup_aliases() -> None:
+    from monika.domain.market.instrument_identity import (
+        EQUITY_YAHOO_TICKER_MAP,
+        equity_lookup_aliases,
+        is_equity_cfd_symbol,
+        to_yfinance_equity_ticker,
+    )
+
+    assert is_equity_cfd_symbol("COCA-COLA") is True
+    assert is_equity_cfd_symbol("COCACOLA") is True
+    assert to_yfinance_equity_ticker("") == ""
+    assert to_yfinance_equity_ticker("#AAPL.US") == "AAPL"
+    assert to_yfinance_equity_ticker("COCA-COLA") == "KO"
+    assert to_yfinance_equity_ticker("#BRKB") == "BRK-B"
+    assert to_yfinance_equity_ticker("BK") == "BNY"
+    assert to_yfinance_equity_ticker("#BGNE") == "ONC"
+    assert to_yfinance_equity_ticker("#MMC") == "MRSH"
+    assert to_yfinance_equity_ticker("#SQ") == "XYZ"
+    assert to_yfinance_equity_ticker("#YY") == "JOYY"
+    assert to_yfinance_equity_ticker("#IAC") == "PPLI"
+    assert to_yfinance_equity_ticker("HP") == "HPQ"
+    assert to_yfinance_equity_ticker("GOOGLE") == "GOOGL"
+    assert len(EQUITY_YAHOO_TICKER_MAP) == 25
+
+    assert equity_lookup_aliases("") == frozenset()
+    assert equity_lookup_aliases("APPLE") == frozenset({"APPLE", "AAPL"})
+    assert equity_lookup_aliases("AAPL") == frozenset({"AAPL", "APPLE"})
+    assert equity_lookup_aliases("#BRKB") == frozenset({"BRKB", "BRK-B"})
+    assert equity_lookup_aliases("BRK-B") == frozenset({"BRKB", "BRK-B"})
+    assert equity_lookup_aliases("#MSFT.US") == frozenset({"MSFT", "MICROSOFT"})

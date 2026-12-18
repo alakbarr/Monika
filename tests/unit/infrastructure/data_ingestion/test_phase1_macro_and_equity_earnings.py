@@ -291,9 +291,18 @@ def test_equity_earnings_pure_helpers_all_branches() -> None:
     )
     assert _parse_entry_published_utc({"published_parsed": (2026, 99, 99, 0, 0, 0)}, fallback) == fallback
 
-    fake_yf = SimpleNamespace(Ticker=lambda sym: SimpleNamespace(calendar={"Earnings Date": [date(2026, 11, 22)]}))
+    seen_yf_tickers: list[str] = []
+
+    def _fake_ticker(sym: str) -> SimpleNamespace:
+        seen_yf_tickers.append(sym)
+        return SimpleNamespace(calendar={"Earnings Date": [date(2026, 11, 22)]})
+
+    fake_yf = SimpleNamespace(Ticker=_fake_ticker)
     with patch.dict("sys.modules", {"yfinance": fake_yf}):
         assert len(_extract_yf_earnings_sync("AAPL")) == 1
+        assert len(_extract_yf_earnings_sync("APPLE")) == 1
+        assert len(_extract_yf_earnings_sync("#BRKB")) == 1
+    assert seen_yf_tickers == ["AAPL", "AAPL", "BRK-B"]
 
     bad_yf = SimpleNamespace(Ticker=MagicMock(side_effect=RuntimeError("yf down")))
     with patch.dict("sys.modules", {"yfinance": bad_yf}):
@@ -423,6 +432,60 @@ async def test_equity_earnings_fetcher_full_lifecycle_and_adapter(db_session) ->
         assert await default_fetcher._fetch_ticker_rss_xml("AAPL", sem) == "<rss/>"
         assert await default_fetcher._fetch_ticker_rss_xml("AAPL", sem) is None
         assert await default_fetcher._fetch_ticker_rss_xml("AAPL", sem) is None
+
+    # Broker equity CFD -> Yahoo ticker translation, deduplication, and bidirectional blackout parity
+    seen_earn_yf: list[str] = []
+    seen_rss_yf: list[str] = []
+
+    async def _mapped_earn(yf_t: str) -> list[datetime]:
+        seen_earn_yf.append(yf_t)
+        if yf_t in {"AAPL", "KO", "BRK-B", "BNY", "XYZ"}:
+            return [now + timedelta(hours=12)]
+        return []
+
+    rss_xml_apple = """<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0"><channel>
+      <item><title>APPLE CFD Catalyst</title><link>https://news/apple-2</link><description>Apple EPS beat</description></item>
+    </channel></rss>"""
+
+    async def _mapped_rss(yf_t: str) -> str | None:
+        seen_rss_yf.append(yf_t)
+        if yf_t == "AAPL":
+            return rss_xml_apple
+        return None
+
+    mapped_fetcher = EquityEarningsCalendarFetcher(
+        db_session,
+        earnings_fn=_mapped_earn,
+        rss_fetch_fn=_mapped_rss,
+    )
+    mapped_res = await mapped_fetcher.fetch_all(
+        symbols=["APPLE", "#AAPL.US", "COCA-COLA", "#BRKB", "BK", "#SQ", "#MSFT"],
+        force=True,
+        max_earnings_tickers=10,
+        max_rss_tickers=10,
+        now_utc=now + timedelta(days=10),
+    )
+    assert mapped_res["status"] == "ok"
+    assert mapped_res["empty_earnings_tickers"] == 1
+    # AAPL and APPLE deduplicated into a single AAPL Yahoo fetch
+    assert seen_earn_yf == ["AAPL", "KO", "BRK-B", "BNY", "XYZ", "MSFT"]
+    assert seen_rss_yf == ["AAPL", "KO", "BRK-B", "BNY", "XYZ", "MSFT"]
+
+    repo = SqlAlchemyMacroDataRepository(db_session)
+    check_time = now + timedelta(hours=12)
+    assert await repo.has_active_earnings_blackout("APPLE", check_time, window_hours=24.0) is True
+    assert await repo.has_active_earnings_blackout("COCA-COLA", check_time, window_hours=24.0) is True
+    assert await repo.has_active_earnings_blackout("KO", check_time, window_hours=24.0) is True
+    assert await repo.has_active_earnings_blackout("BRK-B", check_time, window_hours=24.0) is True
+    assert await repo.has_active_earnings_blackout("#BK", check_time, window_hours=24.0) is True
+    assert await repo.has_active_earnings_blackout("XYZ", check_time, window_hours=24.0) is True
+
+    # NewsItem keeps both broker symbol and translated Yahoo ticker in currency_tags
+    apple_news = (
+        (await db_session.execute(select(NewsItem).where(NewsItem.url == "https://news/apple-2"))).scalars().all()
+    )
+    assert any("APPLE" in (n.currency_tags or "") and "AAPL" in (n.currency_tags or "") for n in apple_news)
 
 
 @pytest.mark.asyncio

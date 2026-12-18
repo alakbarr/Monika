@@ -4425,6 +4425,8 @@
   - `set_equity_universe(exact: set[str] | frozenset[str], canonical: set[str] | frozenset[str]) -> None`: Explicitly inject curated US equity CFD universe (test/DI hook).
   - `strip_broker_affixes(raw_symbol: str) -> str`: Strip leading '#'/'_' prefixes and trailing broker contract suffixes without distorting FX pairs.
   - `canonical_symbol(raw_symbol: str) -> str`: Return canonical uppercase symbol with broker affixes stripped (alias-resolved where known).
+  - `to_yfinance_equity_ticker(raw_symbol: str) -> str`: Translate a broker US equity CFD symbol to its Yahoo Finance ticker.
+  - `equity_lookup_aliases(raw_symbol: str) -> frozenset[str]`: Return equivalent broker/Yahoo equity identifiers for DB earnings blackout lookups.
   - `is_equity_cfd_symbol(raw_symbol: str) -> bool`: Return True if raw_symbol resolves to a Stock/Equity CFD rather than FX/Metal/Crypto/Index.
   - `resolve_instrument_identity(raw_symbol: str) -> InstrumentIdentity`: Deterministically resolves any ticker, symbol, or alias into an immutable InstrumentIdentity.
   - `get_cot_code_for_symbol(symbol: str) -> Optional[str]`: Deterministically returns the CFTC COT code for any symbol or alias.

@@ -12,6 +12,7 @@ import logging
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Optional
+import urllib.parse
 
 import feedparser
 from sqlalchemy import func, select
@@ -22,6 +23,7 @@ from monika.core.primitives import clock
 from monika.domain.market.instrument_identity import (
     is_equity_cfd_symbol,
     strip_broker_affixes,
+    to_yfinance_equity_ticker,
 )
 from monika.infrastructure.database.models import EconomicCalendar
 from monika.infrastructure.database.repositories.macro_data_repository import (
@@ -118,13 +120,14 @@ def _parse_entry_published_utc(entry: Any, fallback_utc: datetime) -> datetime:
 
 def _extract_yf_earnings_sync(ticker: str) -> list[datetime]:
     """Synchronous yfinance calendar lookup meant to run inside asyncio.to_thread."""
+    yf_ticker = to_yfinance_equity_ticker(ticker)
     try:
         import yfinance as yf
 
-        cal = getattr(yf.Ticker(ticker), "calendar", None)
+        cal = getattr(yf.Ticker(yf_ticker), "calendar", None)
         return _parse_earnings_timestamps(cal)
     except Exception as exc:
-        logger.debug(f"[EquityEarnings] yfinance calendar lookup failed for {ticker}: {exc}")
+        logger.debug(f"[EquityEarnings] yfinance calendar lookup failed for {ticker} ({yf_ticker}): {exc}")
         return []
 
 
@@ -233,7 +236,8 @@ class EquityEarningsCalendarFetcher:
                 except Exception as exc:
                     logger.debug(f"[EquityEarnings] Custom rss_fetch_fn failed for {ticker}: {exc}")
                     return None
-            url = _YAHOO_TICKER_RSS_URL.format(ticker=ticker)
+            yf_ticker = to_yfinance_equity_ticker(ticker)
+            url = _YAHOO_TICKER_RSS_URL.format(ticker=urllib.parse.quote(yf_ticker))
             try:
                 http_session = await HttpClientFactory.get_instance().get_public_session()
                 async with asyncio.timeout(6.0):
@@ -285,15 +289,26 @@ class EquityEarningsCalendarFetcher:
         earn_sem = asyncio.Semaphore(12)
         rss_sem = asyncio.Semaphore(8)
 
-        earn_results = await asyncio.gather(
-            *(self._fetch_ticker_earnings(t, earn_sem) for t in earn_tickers),
+        unique_earn_yf = list(dict.fromkeys(to_yfinance_equity_ticker(t) for t in earn_tickers))
+        earn_raw = await asyncio.gather(
+            *(self._fetch_ticker_earnings(yf_t, earn_sem) for yf_t in unique_earn_yf),
         )
-        rss_results = (
-            await asyncio.gather(*(self._fetch_ticker_rss_xml(t, rss_sem) for t in rss_tickers)) if rss_tickers else []
+        earn_by_yf = dict(zip(unique_earn_yf, earn_raw, strict=True))
+
+        unique_rss_yf = list(dict.fromkeys(to_yfinance_equity_ticker(t) for t in rss_tickers))
+        rss_raw = (
+            await asyncio.gather(*(self._fetch_ticker_rss_xml(yf_t, rss_sem) for yf_t in unique_rss_yf))
+            if unique_rss_yf
+            else []
         )
+        rss_by_yf = dict(zip(unique_rss_yf, rss_raw, strict=True))
 
         earnings_events: list[dict[str, Any]] = []
-        for ticker, dt_list in zip(earn_tickers, earn_results, strict=True):
+        empty_earnings = 0
+        for ticker in earn_tickers:
+            dt_list = earn_by_yf[to_yfinance_equity_ticker(ticker)]
+            if not dt_list:
+                empty_earnings += 1
             for dt in dt_list:
                 earnings_events.append(
                     {
@@ -306,9 +321,13 @@ class EquityEarningsCalendarFetcher:
                 )
 
         news_items: list[dict[str, Any]] = []
-        for ticker, xml_text in zip(rss_tickers, rss_results, strict=True):
+        for ticker in rss_tickers:
+            yf_t = to_yfinance_equity_ticker(ticker)
+            xml_text = rss_by_yf[yf_t]
             if not xml_text:
                 continue
+            tags = f"USD,{ticker}" if yf_t == ticker else f"USD,{ticker},{yf_t}"
+            meta = {"ticker": ticker} if yf_t == ticker else {"ticker": ticker, "yf_ticker": yf_t}
             parsed = feedparser.parse(xml_text)
             for entry in (parsed.entries or [])[:5]:
                 title = str(entry.get("title") or "").strip()[:500]
@@ -324,9 +343,9 @@ class EquityEarningsCalendarFetcher:
                         "summary": summary,
                         "url": link,
                         "published_at": pub_dt,
-                        "currency_tags": f"USD,{ticker}",
+                        "currency_tags": tags,
                         "impact": _classify_headline_impact(title, summary),
-                        "metadata_json": json.dumps({"ticker": ticker}),
+                        "metadata_json": json.dumps(meta),
                         "fetched_at": now,
                     }
                 )
@@ -338,6 +357,7 @@ class EquityEarningsCalendarFetcher:
             "status": "ok",
             "tickers_scanned": len(earn_tickers),
             "rss_scanned": len(rss_tickers),
+            "empty_earnings_tickers": empty_earnings,
             "earnings_saved": earnings_saved,
             "news_saved": news_saved,
         }
