@@ -616,6 +616,25 @@ async def execute_with_fallback(wrapper: Any, method_name: str, *args: Any, **kw
                 _append_prior_error(prior_errors, f"{slot_name}/{model}: {exc_last_err}")
                 break
 
+    try:
+        from monika.core.primitives.event_bus import RoleExecutionObservedEvent, get_event_bus
+
+        bus = get_event_bus()
+        if bus.get_subscribers(RoleExecutionObservedEvent):
+            fail_model = str(last_failed_dict.get("model") or "") if isinstance(last_failed_dict, dict) else ""
+            fail_msg = str(last_error or ("budget_paused" if is_budget_paused else "all_candidates_failed"))
+            bus.publish_nowait(
+                RoleExecutionObservedEvent(
+                    task_role=str(wrapper.task_role),
+                    subsystem="llm_failover",
+                    model_name=fail_model,
+                    status="failed",
+                    error=fail_msg[:400],
+                )
+            )
+    except Exception as emit_err:
+        logger.debug("[SlotRunner] RoleExecutionObservedEvent emit skipped: %s", emit_err)
+
     return format_terminal_failure(wrapper.task_role, method_name, is_budget_paused, last_error, last_failed_dict)
 
 

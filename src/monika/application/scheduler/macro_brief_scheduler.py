@@ -143,6 +143,17 @@ class MacroBriefScheduler:
                 except Exception as evt_err:
                     logger.debug(f"[MacroBriefScheduler] Broadcast note: {evt_err}")
 
+            from monika.application.services.agent_room_service import AgentRoomService
+
+            ok_macro = bool(isinstance(res, dict) and res.get("success"))
+            await AgentRoomService.emit_domain_report_safe(
+                group_id="macro",
+                agent_role="stage1_fundamental",
+                title=f"Macro Brief ({trigger})",
+                summary=f"brief_id={brief_id} success={ok_macro}",
+                status="completed" if ok_macro else "failed",
+            )
+
             return res if isinstance(res, dict) else {"success": False, "error": "Invalid Stage 1 result"}
 
     async def start(self) -> None:

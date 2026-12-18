@@ -3,13 +3,14 @@
 # ==============================================================================
 
 """
-Hierarchical Sub-Agent Rooms Service (Orchestration + 7 Domain Groups).
+Hierarchical Sub-Agent Rooms Service (Orchestration + 8 Domain Groups).
 
 Coordinates:
 - Live hierarchy snapshots enriched with configured LLM models & interrupt state
-- Auto-report hooks emitted by scheduled Lead Agent pipelines
-- Isolated interactive room chat turns enforcing strict hierarchy & FAST-REFLEX rules
-- Cooperative interrupt dispatch honoring the critical broker execution lock
+- Auto-report hooks and universal Layer-A/B activity & obstacle streams
+- Mirroring Lead reports, obstacles, delegations & feedback to `orchestration`
+- Tool-capable isolated room chat turns via `AgentOrchestrationHub`
+- Cooperative interrupt & resume dispatch honoring the critical broker execution lock
 """
 
 from __future__ import annotations
@@ -18,15 +19,21 @@ import asyncio
 from datetime import datetime, timezone
 import json
 import logging
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Protocol, runtime_checkable
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 
-from monika.core.container import resolve_port
-from monika.application.services.agent_interrupt_registry import (
-    get_agent_interrupt_registry,
-)
+from monika.application.services.agent_interrupt_registry import get_agent_interrupt_registry
 from monika.application.services.agent_memory_service import AgentMemoryService
+from monika.application.services.agent_orchestration_hub import (
+    AgentOrchestrationHub,
+    _extract_response_text as _extract_llm_response_text,
+)
+from monika.application.services.executive_feedback_evaluator import get_executive_feedback_evaluator
+from monika.application.services.role_activity_bridge import get_role_activity_bridge
+from monika.core.container import get_container, resolve_port
+from monika.core.streaming.live_event_hub import broadcast_live_event
 from monika.domain.agents.hierarchy import (
     MONIKA_AGENT_ID,
+    ORCHESTRATION_GROUP_ID,
     get_group_spec,
     is_fast_reflex_role,
     list_agent_groups,
@@ -38,16 +45,10 @@ from monika.domain.ports.agent_workspace_ports import AgentRoomStorePort
 logger = logging.getLogger("TradingAgent.Services.AgentRoom")
 
 BroadcastFn = Callable[[str, Dict[str, Any]], Awaitable[None]]
-
-
-@runtime_checkable
-class _GenerateResponseClient(Protocol):
-    async def generate_response(self, *, system_prompt: str, user_message: str) -> object: ...
-
-
-@runtime_checkable
-class _GeneratePromptClient(Protocol):
-    async def generate(self, *, prompt: str) -> object: ...
+_DEFAULT_BROADCAST: Any = object()
+_ORCHESTRATION_MIRROR_TYPES: frozenset[str] = frozenset(
+    {"delegation", "report", "obstacle", "feedback", "proposal", "interrupt", "resume"}
+)
 
 
 def _room_store() -> AgentRoomStorePort:
@@ -56,6 +57,12 @@ def _room_store() -> AgentRoomStorePort:
 
 def _chat_runtime() -> AgentChatRuntimePort:
     return resolve_port("agent_chat_runtime_port", AgentChatRuntimePort)
+
+
+def _resolve_broadcast_fn(broadcast_fn: Any) -> Optional[BroadcastFn]:
+    if broadcast_fn is _DEFAULT_BROADCAST:
+        return broadcast_live_event
+    return broadcast_fn
 
 
 def _extract_role_model_meta(role: str, task_roles: Dict[str, Any], catalog: Dict[str, Any]) -> Dict[str, Any]:
@@ -107,20 +114,6 @@ def _extract_role_model_meta(role: str, task_roles: Dict[str, Any], catalog: Dic
     }
 
 
-def _extract_llm_response_text(response: Any) -> str:
-    if isinstance(response, str):
-        return response.strip()
-    if isinstance(response, dict):
-        for key in ("content", "text", "response", "message"):
-            val = response.get(key)
-            if isinstance(val, str) and val.strip():
-                return val.strip()
-    content_attr = getattr(response, "content", None)
-    if isinstance(content_attr, str) and content_attr.strip():
-        return content_attr.strip()
-    return str(response).strip()
-
-
 class AgentRoomService:
     """Application service for Workspace 1 Sub-Agents hierarchy, rooms, reports, and interrupts."""
 
@@ -154,6 +147,26 @@ class AgentRoomService:
         for rep in recent_reports:
             reports_by_group.setdefault(str(rep["group_id"]), []).append(rep)
 
+        directives_by_group: dict[str, int] = {}
+        open_incidents_by_group: dict[str, int] = {}
+        if get_container().has("orchestration_store"):
+            try:
+                from monika.domain.ports.orchestration_store_port import OrchestrationStorePort
+
+                orch_store = resolve_port("orchestration_store", OrchestrationStorePort)
+                active_dirs = await orch_store.list_directives(limit=100, tx_opener=session_factory)
+                for d in active_dirs:
+                    if str(d.get("status") or "") in ("pending", "running"):
+                        gid = str(d.get("group_id") or "")
+                        directives_by_group[gid] = directives_by_group.get(gid, 0) + 1
+                open_incs = await orch_store.list_incidents(status="open", limit=100, tx_opener=session_factory)
+                for inc in open_incs:
+                    comp = str(inc.get("component") or "")
+                    gid = comp.split("/", 1)[0] if "/" in comp else ORCHESTRATION_GROUP_ID
+                    open_incidents_by_group[gid] = open_incidents_by_group.get(gid, 0) + 1
+            except Exception as exc:
+                logger.debug("[AgentRoom] Optional orchestration counters skipped: %s", exc)
+
         groups_out: List[Dict[str, Any]] = []
         for spec in list_agent_groups():
             grp_reports = reports_by_group.get(spec.group_id, [])
@@ -172,6 +185,16 @@ class AgentRoomService:
                     "report_count": len(grp_reports),
                     "latest_report_at": latest.get("created_at") if latest else None,
                     "latest_report_title": latest.get("title") if latest else None,
+                    "active_directives_count": (
+                        sum(directives_by_group.values())
+                        if spec.is_orchestration
+                        else directives_by_group.get(spec.group_id, 0)
+                    ),
+                    "open_incidents_count": (
+                        sum(open_incidents_by_group.values())
+                        if spec.is_orchestration
+                        else open_incidents_by_group.get(spec.group_id, 0)
+                    ),
                 }
             )
 
@@ -221,6 +244,116 @@ class AgentRoomService:
         return [dict(r) for r in rows]
 
     @classmethod
+    async def _mirror_to_orchestration(
+        cls,
+        *,
+        store: AgentRoomStorePort,
+        source_group_id: str,
+        sender_role: str,
+        sender_type: str,
+        message_type: str,
+        content: str,
+        target_role: Optional[str] = None,
+        metadata_json: Optional[str] = None,
+        cycle_id: Optional[str] = None,
+        effective_broadcast: Optional[BroadcastFn] = None,
+        session_factory: Optional[Callable[[], Any]] = None,
+    ) -> None:
+        if source_group_id == ORCHESTRATION_GROUP_ID or message_type not in _ORCHESTRATION_MIRROR_TYPES:
+            return
+        mirrored = await store.append_group_message(
+            group_id=ORCHESTRATION_GROUP_ID,
+            sender_role=sender_role,
+            sender_type=sender_type,
+            target_role=target_role,
+            message_type=message_type,
+            content=f"[{source_group_id}] {content}",
+            metadata_json=metadata_json,
+            cycle_id=cycle_id,
+            tx_opener=session_factory,
+        )
+        if effective_broadcast is not None:
+            await effective_broadcast(
+                "agent_room_event",
+                {
+                    "event": "message_mirrored",
+                    "group_id": ORCHESTRATION_GROUP_ID,
+                    "source_group_id": source_group_id,
+                    "message": dict(mirrored),
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                },
+            )
+
+    @classmethod
+    async def post_room_activity(
+        cls,
+        *,
+        group_id: str,
+        sender_role: str,
+        content: str,
+        message_type: str = "activity",
+        target_role: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+        cycle_id: Optional[str] = None,
+        broadcast_fn: Any = _DEFAULT_BROADCAST,
+        session_factory: Optional[Callable[[], Any]] = None,
+    ) -> Dict[str, Any]:
+        """Post system/agent activity, obstacle, proposal, delegation, or feedback to a room."""
+        spec = get_group_spec(group_id)
+        if spec is None:
+            raise KeyError(f"Unknown agent group: {group_id!r}")
+        if message_type != "activity":
+            get_role_activity_bridge().mark_rich_report(spec.group_id, sender_role)
+        sender_type = (
+            "orchestrator"
+            if sender_role == MONIKA_AGENT_ID
+            else (
+                "user"
+                if sender_role in ("user", "owner", "admin")
+                else ("lead" if sender_role == spec.lead_role else "subagent")
+            )
+        )
+        meta_json = json.dumps(metadata, default=str) if metadata is not None else None
+        store = _room_store()
+        msg = await store.append_group_message(
+            group_id=spec.group_id,
+            sender_role=sender_role,
+            sender_type=sender_type,
+            target_role=target_role,
+            message_type=message_type,
+            content=content,
+            metadata_json=meta_json,
+            cycle_id=cycle_id,
+            tx_opener=session_factory,
+        )
+        effective_bc = _resolve_broadcast_fn(broadcast_fn)
+        if effective_bc is not None:
+            await effective_bc(
+                "agent_room_event",
+                {
+                    "event": f"{message_type}_posted",
+                    "group_id": spec.group_id,
+                    "message": dict(msg),
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                },
+            )
+        if sender_role == spec.lead_role or message_type in ("obstacle", "feedback", "proposal"):
+            await cls._mirror_to_orchestration(
+                store=store,
+                source_group_id=spec.group_id,
+                sender_role=sender_role,
+                sender_type=sender_type,
+                message_type=message_type,
+                content=content,
+                target_role=target_role,
+                metadata_json=meta_json,
+                cycle_id=cycle_id,
+                effective_broadcast=effective_bc,
+                session_factory=session_factory,
+            )
+        return dict(msg)
+
+    @classmethod
     async def record_pipeline_report(
         cls,
         *,
@@ -233,14 +366,15 @@ class AgentRoomService:
         symbol: Optional[str] = None,
         cycle_id: Optional[str] = None,
         duration_ms: Optional[int] = None,
-        broadcast_fn: Optional[BroadcastFn] = None,
+        broadcast_fn: Any = _DEFAULT_BROADCAST,
         session_factory: Optional[Callable[[], Any]] = None,
     ) -> Dict[str, Any]:
-        """Auto-report hook called by scheduled Lead pipelines upon task completion."""
+        """Auto-report hook called by scheduled Lead/domain pipelines upon completion."""
         spec = get_group_spec(group_id)
         if spec is None:
             raise KeyError(f"Unknown agent group: {group_id!r}")
 
+        get_role_activity_bridge().mark_rich_report(spec.group_id, agent_role)
         payload_json = json.dumps(payload, default=str) if payload is not None else None
         store = _room_store()
         report = await store.create_task_report(
@@ -255,18 +389,21 @@ class AgentRoomService:
             duration_ms=duration_ms,
             tx_opener=session_factory,
         )
+        msg_type = "obstacle" if status in ("failed", "error", "obstacle", "timeout", "blocked") else "report"
+        sender_type = "lead" if agent_role == spec.lead_role else "subagent"
         msg = await store.append_group_message(
             group_id=spec.group_id,
             sender_role=agent_role,
-            sender_type="lead" if agent_role == spec.lead_role else "subagent",
-            message_type="report",
+            sender_type=sender_type,
+            message_type=msg_type,
             content=f"**{title}**\n{summary}",
             metadata_json=payload_json,
             cycle_id=cycle_id,
             tx_opener=session_factory,
         )
-        if broadcast_fn is not None:
-            await broadcast_fn(
+        effective_bc = _resolve_broadcast_fn(broadcast_fn)
+        if effective_bc is not None:
+            await effective_bc(
                 "agent_room_event",
                 {
                     "event": "report_created",
@@ -276,7 +413,81 @@ class AgentRoomService:
                     "timestamp": datetime.now(timezone.utc).isoformat(),
                 },
             )
+        if agent_role == spec.lead_role or msg_type == "obstacle":
+            await cls._mirror_to_orchestration(
+                store=store,
+                source_group_id=spec.group_id,
+                sender_role=agent_role,
+                sender_type=sender_type,
+                message_type=msg_type,
+                content=f"**{title}** — {summary[:300]}",
+                metadata_json=payload_json,
+                cycle_id=cycle_id,
+                effective_broadcast=effective_bc,
+                session_factory=session_factory,
+            )
+        if msg_type == "obstacle":
+            try:
+                from monika.core.primitives.event_bus import AgentObstacleReportedEvent, get_event_bus
+
+                bus = get_event_bus()
+                if bus.get_subscribers(AgentObstacleReportedEvent):
+                    await bus.publish(
+                        AgentObstacleReportedEvent(
+                            group_id=spec.group_id,
+                            agent_role=agent_role,
+                            component=spec.group_id,
+                            error_summary=f"{title}: {summary}"[:400],
+                            severity="P1",
+                        )
+                    )
+            except Exception as exc:
+                logger.debug("[AgentRoom] Obstacle event emit skipped: %s", exc)
+        else:
+            evaluator = get_executive_feedback_evaluator()
+            if evaluator.is_started:
+                raw_report_id = report.get("id")
+                await evaluator.evaluate_submission(
+                    group_id=spec.group_id,
+                    target_role=agent_role,
+                    status=status,
+                    summary=f"{title}: {summary}",
+                    message_type="report",
+                    report_id=raw_report_id if isinstance(raw_report_id, int) else None,
+                )
         return {"report": dict(report), "message": dict(msg)}
+
+    @classmethod
+    async def emit_domain_report_safe(
+        cls,
+        *,
+        group_id: str,
+        agent_role: str,
+        title: str,
+        summary: str,
+        payload: Optional[Dict[str, Any]] = None,
+        status: str = "completed",
+        symbol: Optional[str] = None,
+        cycle_id: Optional[str] = None,
+        duration_ms: Optional[int] = None,
+    ) -> None:
+        """Best-effort rich domain report hook safe for pipelines and unit tests."""
+        if not get_container().has("agent_room_store"):
+            return
+        try:
+            await cls.record_pipeline_report(
+                group_id=group_id,
+                agent_role=agent_role,
+                title=title,
+                summary=summary,
+                payload=payload,
+                status=status,
+                symbol=symbol,
+                cycle_id=cycle_id,
+                duration_ms=duration_ms,
+            )
+        except Exception as exc:
+            logger.debug("[AgentRoom] Domain report hook skipped (%s/%s): %s", group_id, agent_role, exc)
 
     @classmethod
     async def send_room_chat(
@@ -287,10 +498,10 @@ class AgentRoomService:
         target_role: Optional[str] = None,
         sender_role: str = "user",
         settings: Optional[Dict[str, Any]] = None,
-        broadcast_fn: Optional[BroadcastFn] = None,
+        broadcast_fn: Any = _DEFAULT_BROADCAST,
         session_factory: Optional[Callable[[], Any]] = None,
     ) -> Dict[str, Any]:
-        """Validate strict hierarchy, persist inbound message, invoke isolated LLM turn, and persist reply."""
+        """Validate strict hierarchy, persist inbound message, invoke isolated/tool turn, and persist reply."""
         spec, norm_sender, norm_target = validate_room_chat(
             group_id=group_id,
             sender_role=sender_role,
@@ -320,42 +531,29 @@ class AgentRoomService:
             tx_opener=session_factory,
         )
 
-        # Ensure target agent's isolated memory notes are loaded into read-through cache
         await AgentMemoryService.list_memories(agent_id=norm_target, session_factory=session_factory)
         memory_block = AgentMemoryService.format_agent_memory_notes(norm_target)
         recent = await store.list_group_messages(group_id=spec.group_id, limit=12, tx_opener=session_factory)
-
         history_lines = [f"[{m.get('sender_role')}] {str(m.get('content') or '')[:400]}" for m in recent[:-1]]
-        system_prompt = (
-            f"You are Monika role '{norm_target}' inside room '{spec.label}' ({spec.description}). "
-            f"Stay strictly within your group hierarchy ({', '.join(spec.members)}). "
-            "Never claim order execution directly — all orders pass deterministic RiskGate."
-        )
-        user_parts = []
-        if memory_block:
-            user_parts.append(memory_block)
-        if history_lines:
-            user_parts.append("Recent room context:\n" + "\n".join(history_lines))
-        user_parts.append(f"Direct message from {norm_sender}:\n{clean_content}")
-        user_prompt = "\n\n".join(user_parts)
 
         llm_role = "chat_medium" if norm_target == MONIKA_AGENT_ID else norm_target
         reply_text = ""
         model_used: Optional[str] = None
+        effective_bc = _resolve_broadcast_fn(broadcast_fn)
         try:
             client: object = _chat_runtime().get_client_for_task(llm_role, settings=settings)
-            model_used = getattr(client, "model_name", None) or getattr(client, "model", None)
-            async with asyncio.timeout(45.0):
-                if isinstance(client, _GenerateResponseClient):
-                    raw_res = await client.generate_response(
-                        system_prompt=system_prompt,
-                        user_message=user_prompt,
-                    )
-                elif isinstance(client, _GeneratePromptClient):
-                    raw_res = await client.generate(prompt=f"{system_prompt}\n\n{user_prompt}")
-                else:
-                    raise RuntimeError(f"LLM client for '{llm_role}' lacks generate_response/generate method.")
-            reply_text = _extract_llm_response_text(raw_res) or f"[{norm_target}] Acknowledged."
+            reply_text, model_used = await AgentOrchestrationHub.execute_agent_turn(
+                spec=spec,
+                sender_role=norm_sender,
+                target_role=norm_target,
+                content=clean_content,
+                client=client,
+                history_lines=history_lines,
+                memory_block=memory_block,
+                settings=settings,
+                broadcast_fn=effective_bc,
+                session_factory=session_factory,
+            )
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -380,8 +578,8 @@ class AgentRoomService:
             tx_opener=session_factory,
         )
 
-        if broadcast_fn is not None:
-            await broadcast_fn(
+        if effective_bc is not None:
+            await effective_bc(
                 "agent_room_event",
                 {
                     "event": "chat_turn",
@@ -407,7 +605,7 @@ class AgentRoomService:
         group_id: str,
         reason: str = "Operator requested cooperative interrupt",
         requested_by: str = "operator",
-        broadcast_fn: Optional[BroadcastFn] = None,
+        broadcast_fn: Any = _DEFAULT_BROADCAST,
         session_factory: Optional[Callable[[], Any]] = None,
     ) -> Dict[str, Any]:
         """Issue cooperative interrupt token for a group unless critical broker execution is locked."""
@@ -420,7 +618,8 @@ class AgentRoomService:
             reason=reason,
             requested_by=requested_by,
         )
-        msg = await _room_store().append_group_message(
+        store = _room_store()
+        msg = await store.append_group_message(
             group_id=spec.group_id,
             sender_role=requested_by,
             sender_type="user",
@@ -429,17 +628,30 @@ class AgentRoomService:
             content=f"[COOPERATIVE INTERRUPT] {token.reason}",
             tx_opener=session_factory,
         )
-        if broadcast_fn is not None:
-            await broadcast_fn(
+        effective_bc = _resolve_broadcast_fn(broadcast_fn)
+        if effective_bc is not None:
+            await effective_bc(
                 "agent_interrupt",
                 {
                     "group_id": spec.group_id,
+                    "interrupted": True,
                     "reason": token.reason,
                     "requested_by": token.requested_by,
                     "requested_at": token.requested_at,
                     "message": dict(msg),
                 },
             )
+        await cls._mirror_to_orchestration(
+            store=store,
+            source_group_id=spec.group_id,
+            sender_role=requested_by,
+            sender_type="user",
+            message_type="interrupt",
+            content=f"[COOPERATIVE INTERRUPT] {token.reason}",
+            target_role=spec.lead_role,
+            effective_broadcast=effective_bc,
+            session_factory=session_factory,
+        )
         return {
             "status": "interrupted",
             "group_id": spec.group_id,
@@ -449,5 +661,60 @@ class AgentRoomService:
             "message": dict(msg),
         }
 
+    @classmethod
+    async def clear_group_interrupt(
+        cls,
+        *,
+        group_id: str,
+        cleared_by: str = "operator",
+        broadcast_fn: Any = _DEFAULT_BROADCAST,
+        session_factory: Optional[Callable[[], Any]] = None,
+    ) -> Dict[str, Any]:
+        """Clear an active cooperative interrupt token and announce room resumption."""
+        spec = get_group_spec(group_id)
+        if spec is None:
+            raise KeyError(f"Unknown agent group: {group_id!r}")
 
-__all__ = ["AgentRoomService"]
+        was_active = get_agent_interrupt_registry().clear_interrupt(spec.group_id)
+        store = _room_store()
+        msg = await store.append_group_message(
+            group_id=spec.group_id,
+            sender_role=cleared_by,
+            sender_type="user",
+            target_role=spec.lead_role,
+            message_type="resume",
+            content=f"[GROUP RESUMED] Interrupt cleared by {cleared_by}.",
+            tx_opener=session_factory,
+        )
+        effective_bc = _resolve_broadcast_fn(broadcast_fn)
+        if effective_bc is not None:
+            await effective_bc(
+                "agent_interrupt",
+                {
+                    "group_id": spec.group_id,
+                    "interrupted": False,
+                    "cleared_by": cleared_by,
+                    "message": dict(msg),
+                },
+            )
+        await cls._mirror_to_orchestration(
+            store=store,
+            source_group_id=spec.group_id,
+            sender_role=cleared_by,
+            sender_type="user",
+            message_type="resume",
+            content=f"[GROUP RESUMED] Interrupt cleared by {cleared_by}.",
+            target_role=spec.lead_role,
+            effective_broadcast=effective_bc,
+            session_factory=session_factory,
+        )
+        return {
+            "status": "resumed",
+            "group_id": spec.group_id,
+            "was_interrupted": was_active,
+            "cleared_by": cleared_by,
+            "message": dict(msg),
+        }
+
+
+__all__ = ["AgentRoomService", "_extract_llm_response_text", "_extract_role_model_meta"]

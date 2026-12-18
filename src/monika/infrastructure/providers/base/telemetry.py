@@ -168,6 +168,41 @@ async def log_tool_call_record(
         logger.debug(f"Failed to log tool call: {e}")
 
 
+def _emit_role_execution_observed(
+    *,
+    task_role: Optional[str],
+    subsystem: Optional[str],
+    model_name: str,
+    status: str,
+    execution_time_ms: Optional[int],
+    symbol: Optional[str],
+    cycle_id: Optional[str],
+    error: Optional[str] = None,
+) -> None:
+    if not task_role:
+        return
+    try:
+        from monika.core.primitives.event_bus import RoleExecutionObservedEvent, get_event_bus
+
+        bus = get_event_bus()
+        if not bus.get_subscribers(RoleExecutionObservedEvent):
+            return
+        bus.publish_nowait(
+            RoleExecutionObservedEvent(
+                task_role=str(task_role),
+                subsystem=str(subsystem or ""),
+                model_name=str(model_name or ""),
+                status=str(status or "success"),
+                execution_time_ms=execution_time_ms,
+                symbol=symbol,
+                cycle_id=cycle_id,
+                error=error,
+            )
+        )
+    except Exception as exc:
+        logger.debug("RoleExecutionObservedEvent emit skipped: %s", exc)
+
+
 async def save_token_usage_record(
     client_obj: Any,
     model_name: str,
@@ -201,6 +236,17 @@ async def save_token_usage_record(
         and cache_creation_tokens == 0
         and thinking_tokens == 0
     ):
+        if str(status or "success").strip().lower() != "success":
+            _emit_role_execution_observed(
+                task_role=task_role or getattr(client_obj, "role", None) or getattr(client_obj, "task_role", None),
+                subsystem=subsystem or getattr(client_obj, "subsystem", None),
+                model_name=model_name,
+                status=status,
+                execution_time_ms=execution_time_ms,
+                symbol=symbol or getattr(client_obj, "symbol", None),
+                cycle_id=cycle_id or getattr(client_obj, "cycle_id", None),
+                error=str(kwargs.get("error") or status),
+            )
         return
 
     from monika.core.analytics.pricing import CanonicalUsage, cost_decimal_from_canonical, is_paid_model
@@ -459,6 +505,17 @@ async def save_token_usage_record(
                 async with get_session() as s:
                     s.add(log_entry)
                     await s.commit()
+
+        _emit_role_execution_observed(
+            task_role=resolved_role,
+            subsystem=resolved_subsystem,
+            model_name=model_name,
+            status=status,
+            execution_time_ms=execution_time_ms,
+            symbol=resolved_symbol,
+            cycle_id=resolved_cycle_id,
+            error=str(kwargs.get("error")) if str(status).lower() != "success" else None,
+        )
     except Exception as e:
         logger.debug(f"Failed to log token usage: {e}")
 

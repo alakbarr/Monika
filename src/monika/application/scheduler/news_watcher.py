@@ -450,6 +450,17 @@ class NewsWatcher:
                     f"Medium-impact news: {len(medium_items)} items — {medium_items[0].title[:80]}",
                 )
 
+        if actionable_breaking_items or high_items:
+            from monika.application.services.agent_room_service import AgentRoomService
+
+            await AgentRoomService.emit_domain_report_safe(
+                group_id="news",
+                agent_role="news_digest",
+                title="News Impact Dispatch",
+                summary=f"breaking={len(actionable_breaking_items)} high={len(high_items)} affected={result['affected_symbols']}",
+                status="completed",
+            )
+
         self._last_seen_at = max(n.fetched_at for n in new_items if n.fetched_at is not None)
 
         self._save_persistent_state()

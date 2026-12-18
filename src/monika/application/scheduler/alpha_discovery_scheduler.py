@@ -672,6 +672,15 @@ class AlphaDiscoveryScheduler:
                 f"[AlphaDiscovery] Discovery cycle complete: {len(found_proposals)} "
                 f"new qualified alpha proposals discovered."
             )
+            from monika.application.services.agent_room_service import AgentRoomService
+
+            await AgentRoomService.emit_domain_report_safe(
+                group_id="strategy_discovery",
+                agent_role="strategy_discovery",
+                title="Alpha Discovery Cycle",
+                summary=f"evaluated={len(batch)} proposals={len(found_proposals)}",
+                status="completed",
+            )
             return found_proposals
 
     async def start(self) -> None:

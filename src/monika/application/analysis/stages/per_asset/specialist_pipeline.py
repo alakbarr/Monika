@@ -536,6 +536,17 @@ class SpecialistPipelineComponent(_SpecialistPipelineHelpersComponent):
                 consensus_summary=consensus_summary,
                 extra_context_str=extra_context_str,
             )
+            from monika.application.services.agent_room_service import AgentRoomService
+
+            await AgentRoomService.emit_domain_report_safe(
+                group_id="asset_analyst",
+                agent_role="stage2_per_asset_primary",
+                title=f"Specialist Synthesis {symbol}",
+                summary=f"consensus={consensus_summary.get('consensus')} synergy={consensus_summary.get('synergy_state')}",
+                payload={"biases": specialist_biases, "synergy": consensus_summary.get("synergy_state")},
+                status="completed",
+                symbol=symbol,
+            )
 
         except Exception as e:
             logger.error(f"Specialist decomposition failed, falling back to monolithic: {e}")

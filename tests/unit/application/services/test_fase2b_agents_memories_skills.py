@@ -569,7 +569,7 @@ async def test_agent_room_service_reports_chat_and_interrupts() -> None:
                 session_factory=tx_opener,
             )
             assert rep_out["report"]["title"] == "Macro Cycle #1"
-            assert broadcast.await_count == 1
+            assert broadcast.await_count == 2
             await AgentRoomService.record_pipeline_report(
                 group_id="macro",
                 agent_role="stage1_escalation",

@@ -420,6 +420,11 @@
   - `class DashboardPanelSpec`: Declarative specification for one Web Dashboard navigation tab.
   - `class RestApiSurfaceSpec`: Declarative specification for one Monika REST/WS API surface group.
 
+#### `_schemas_orchestration.py` - *Pydantic configuration schema for the Autonomous Executive Orchestrator.*
+- **Path**: [`src/monika/core/config/_schemas_orchestration.py`](src/monika/core/config/_schemas_orchestration.py)
+- **Classes**:
+  - `class AutonomousOrchestratorConfig(SubscriptableConfig)`: Runtime settings governing Monika's always-on autonomous executive control plane.
+
 #### `_schemas_platform.py` - *Platform, harness, security, workspace, and MCP Pydantic configuration schemas.*
 - **Path**: [`src/monika/core/config/_schemas_platform.py`](src/monika/core/config/_schemas_platform.py)
 - **Classes**:
@@ -1239,6 +1244,11 @@
   - `remap_sanitized_decision_answers(parsed: Any, wire_to_orig: Mapping[str, str]) -> Any`: Restore original caller keys from wire-sanitized keys on DecisionResponse or dict payloads.
   - `is_score_uncertain(result: Mapping[str, Any] | None, key: str) -> bool`: Return True when a Score answer is missing, bimodal, or below `min_spread_confidence`.
 
+#### `_event_base.py` - *Base dataclass for typed application events.*
+- **Path**: [`src/monika/core/primitives/_event_base.py`](src/monika/core/primitives/_event_base.py)
+- **Classes**:
+  - `class AppEvent`: Base class for all application domain events.
+
 #### `async_session_lock.py` - *Task-reentrant async lock, rollback, and TransactionalContext guards for shared DB sessions.*
 - **Path**: [`src/monika/core/primitives/async_session_lock.py`](src/monika/core/primitives/async_session_lock.py)
 - **Top-Level Functions**:
@@ -1422,6 +1432,18 @@
 - **Top-Level Functions**:
   - `get_host_memory_snapshot() -> HostMemorySnapshot`: Capture host physical RAM and OS commit headroom (fail-open to +inf if probe fails).
   - `has_sufficient_host_memory(min_available_ram_mb: float, min_commit_free_mb: float) -> tuple[bool, HostMemorySnapshot]`: Return `(is_sufficient, snapshot)` against physical RAM and OS commit floors.
+
+#### `orchestration_events.py` - *Typed EventBus events for universal 47-role observability and executive orchestration.*
+- **Path**: [`src/monika/core/primitives/orchestration_events.py`](src/monika/core/primitives/orchestration_events.py)
+- **Classes**:
+  - `class RoleExecutionObservedEvent(AppEvent)`: Emitted on every role LLM completion or terminal failure (including 0-token errors).
+  - `class AgentDirectiveIssuedEvent(AppEvent)`: Emitted when Monika or a Lead issues a durable directive.
+  - `class AgentDirectiveCompletedEvent(AppEvent)`: Emitted when an agent directive completes or fails.
+  - `class AgentObstacleReportedEvent(AppEvent)`: Emitted immediately when any role or pipeline reports an obstacle or error.
+  - `class AgentFeedbackIssuedEvent(AppEvent)`: Emitted when Monika records an evaluation verdict and optional coaching feedback.
+  - `class ProactiveProposalSubmittedEvent(AppEvent)`: Emitted when a domain Lead proposes a proactive action or investigation.
+  - `class AutonomousIncidentEvent(AppEvent)`: Emitted when an incident is detected or self-healed across Tiers 0-3.
+  - `class ExecutiveDigestReadyEvent(AppEvent)`: Emitted when an executive summary digest has been compiled and dispatched.
 
 #### `prompt_primitives.py`
 - **Path**: [`src/monika/core/primitives/prompt_primitives.py`](src/monika/core/primitives/prompt_primitives.py)
@@ -5420,6 +5442,26 @@
     - `configure() -> TunnelStatusDTO` - *Update remote transport settings safely and return updated diagnostics.*
   - `class TierMigrationPort(Protocol)`: Port for deterministic Trial (SQLite) to Full (PostgreSQL 16) tier upgrades.
     - `async upgrade_trial_to_full() -> TierUpgradeResultDTO` - *Migrate schema, data, FTS vectors, and sequences atomically with full parity check.*
+
+#### `orchestration_store_port.py` - *Typed domain persistence port for the durable Autonomous Orchestration Control Plane.*
+- **Path**: [`src/monika/domain/ports/orchestration_store_port.py`](src/monika/domain/ports/orchestration_store_port.py)
+- **Classes**:
+  - `class OrchestrationStorePort(Protocol)`: Persistence contract for leader leases, directives, incidents, proposals, and feedback.
+    - `async acquire_or_renew_lease() -> tuple[bool, int, dict[str, object]]` - *Acquire an expired/vacant lease or renew held lease; returns (is_leader, fencing_token, lease_record).*
+    - `async release_lease() -> bool` - *Release lease only if currently held by owner_id.*
+    - `async get_active_lease() -> Optional[dict[str, object]]` - *Return active lease snapshot or None.*
+    - `async create_directive() -> tuple[dict[str, object], bool]` - *Idempotently create a directive; returns (directive_dict, created_new).*
+    - `async get_directive() -> Optional[dict[str, object]]` - *Fetch one directive record by directive_id.*
+    - `async update_directive_status() -> Optional[dict[str, object]]` - *Transition directive status and optionally record outcome or revision increment.*
+    - `async list_directives() -> list[dict[str, object]]` - *List directives filtered optionally by group_id and status.*
+    - `async create_or_update_incident() -> tuple[dict[str, object], bool]` - *Create or update an incident keyed by deduplicated fingerprint; returns (incident_dict, created_new).*
+    - `async list_incidents() -> list[dict[str, object]]` - *List autonomous incidents ordered most recent first.*
+    - `async resolve_incident() -> Optional[dict[str, object]]` - *Mark an incident resolved, suppressed, or escalated.*
+    - `async create_proposal() -> dict[str, object]` - *Submit a proactive proposal from a Lead or subagent for Monika evaluation.*
+    - `async list_proposals() -> list[dict[str, object]]` - *List proactive proposals ordered most recent first.*
+    - `async decide_proposal() -> Optional[dict[str, object]]` - *Record Monika/Owner decision on a proactive proposal.*
+    - `async record_feedback() -> dict[str, object]` - *Persist Monika's closed-loop evaluation and coaching feedback record.*
+    - `async list_feedback() -> list[dict[str, object]]` - *List closed-loop feedback records ordered most recent first.*
 
 #### `orchestrator_store_port.py` - *Typed Domain Persistence & Runtime Port for TradingAgent Orchestrator*
 - **Path**: [`src/monika/domain/ports/orchestrator_store_port.py`](src/monika/domain/ports/orchestrator_store_port.py)
@@ -14966,16 +15008,19 @@
     - `async migrate_legacy_chat_memories_to_monika() -> int` - *Idempotently migrate legacy chat_memory_user / chat_memory_agent rows into agent_memories('monika').*
     - `async get_core_memory_layers() -> Dict[str, Any]` - *Return Layer 0 TRADING_SOUL.md (read-only), Layer 1 MACRO_REALITY.md, and MarketChronicle entries.*
 
-#### `agent_room_service.py` - *Hierarchical Sub-Agent Rooms Service (Orchestration + 7 Domain Groups).*
+#### `agent_room_service.py` - *Hierarchical Sub-Agent Rooms Service (Orchestration + 8 Domain Groups).*
 - **Path**: [`src/monika/application/services/agent_room_service.py`](src/monika/application/services/agent_room_service.py)
 - **Classes**:
   - `class AgentRoomService`: Application service for Workspace 1 Sub-Agents hierarchy, rooms, reports, and interrupts.
     - `async get_hierarchy_snapshot() -> Dict[str, Any]`
     - `async list_group_messages() -> List[Dict[str, Any]]`
     - `async list_group_reports() -> List[Dict[str, Any]]`
-    - `async record_pipeline_report() -> Dict[str, Any]` - *Auto-report hook called by scheduled Lead pipelines upon task completion.*
-    - `async send_room_chat() -> Dict[str, Any]` - *Validate strict hierarchy, persist inbound message, invoke isolated LLM turn, and persist reply.*
+    - `async post_room_activity() -> Dict[str, Any]` - *Post system/agent activity, obstacle, proposal, delegation, or feedback to a room.*
+    - `async record_pipeline_report() -> Dict[str, Any]` - *Auto-report hook called by scheduled Lead/domain pipelines upon completion.*
+    - `async emit_domain_report_safe() -> None` - *Best-effort rich domain report hook safe for pipelines and unit tests.*
+    - `async send_room_chat() -> Dict[str, Any]` - *Validate strict hierarchy, persist inbound message, invoke isolated/tool turn, and persist reply.*
     - `async interrupt_group() -> Dict[str, Any]` - *Issue cooperative interrupt token for a group unless critical broker execution is locked.*
+    - `async clear_group_interrupt() -> Dict[str, Any]` - *Clear an active cooperative interrupt token and announce room resumption.*
 
 #### `agent_runtime_service.py`
 - **Path**: [`src/monika/application/services/agent_runtime_service.py`](src/monika/application/services/agent_runtime_service.py)
@@ -17715,6 +17760,14 @@
   - `async run_post_cleanup_maintenance(engine: Optional[AsyncEngine], force: bool) -> dict[str, Any]`: Run storage hygiene and physical optimization (VACUUM ANALYZE for Postgres,
   - `async reset_paper_trading_history(session: AsyncSession, create_backup: bool, backup_dir: Optional[str], ...) -> dict`: Mereset seluruh riwayat paper trading (simulasi) dan data terkait secara aman.
 
+#### `_cost_tracker_buckets.py` - *Isolated 3-bucket cost classification, SQL filters, and limit resolution for CostTracker.*
+- **Path**: [`src/monika/infrastructure/database/_cost_tracker_buckets.py`](src/monika/infrastructure/database/_cost_tracker_buckets.py)
+- **Top-Level Functions**:
+  - `get_general_budget_roles() -> tuple[str, ...]`: Derive non-trading ('general' budget) task roles dynamically from ROLE_CAPABILITY_PROFILES + legacy aliases.
+  - `resolve_bucket_for_usage(task_role: str | None, subsystem: str | None) -> Literal['trading', 'general', 'autonomous']`: Partition every LLM call deterministically into exactly one of 3 cost buckets.
+  - `build_bucket_sql_filter(token_usage_cls: Any, bucket: str) -> Any`: Return disjoint SQLAlchemy filter expression for 'trading', 'general', or 'autonomous'.
+  - `resolve_bucket_limits(cost_cfg: dict[str, Any], bucket: str) -> tuple[bool, float, float, float]`: Resolve (enforce, daily, weekly, monthly) respecting master switch and unlimited autonomous defaults.
+
 #### `adapters.py` - *Adapter: Mengonversi dataclass scraper menjadi model SQLAlchemy ORM.*
 - **Path**: [`src/monika/infrastructure/database/adapters.py`](src/monika/infrastructure/database/adapters.py)
 - **Top-Level Functions**:
@@ -18060,6 +18113,15 @@
   - `enrich_numeric_mirror_dict(model: type, row: dict[str, Any]) -> dict[str, Any]`: Return a shallow copy of ``row`` with mirrored ``*_num`` / float columns populated
   - `mirrored_update_columns(model: type, cols: list[str]) -> list[str]`: Extend explicit upsert update column list with any mirrored float/*_num peers.
 
+#### `orchestration.py` - *ORM models for Autonomous Executive Orchestrator durable control plane (Alembic 0012).*
+- **Path**: [`src/monika/infrastructure/database/domain_models/orchestration.py`](src/monika/infrastructure/database/domain_models/orchestration.py)
+- **Classes**:
+  - `class OrchestrationLease(Base)`: Single-leader advisory lease with monotonic fencing token preventing split-brain daemons.
+  - `class AgentDirective(Base)`: Idempotent hierarchical directive dispatched from Monika to Lead Agents.
+  - `class AutonomousIncident(Base)`: Deduplicated system/trading/agent obstacle incident with MAPE-K tier tracking.
+  - `class ProactiveProposal(Base)`: Proactive investigation or action proposal raised by Lead Agents for Monika/Owner decision.
+  - `class AgentFeedbackRecord(Base)`: Closed-loop audit trail of Monika evaluations, coaching rules, and revision directives.
+
 #### `remote_nodes.py` - *ORM models for paired single-owner devices, pairing challenges, execution leases, and onboarding state.*
 - **Path**: [`src/monika/infrastructure/database/domain_models/remote_nodes.py`](src/monika/infrastructure/database/domain_models/remote_nodes.py)
 - **Classes**:
@@ -18232,6 +18294,12 @@
 - **Top-Level Functions**:
   - `upgrade() -> None`: Create unified runtime store tables and indexes idempotently.
   - `downgrade() -> None`: Drop unified runtime store tables and indexes idempotently.
+
+#### `0012_autonomous_orchestration_control_plane.py` - *Add autonomous executive orchestration control plane tables.*
+- **Path**: [`src/monika/infrastructure/database/migrations/versions/0012_autonomous_orchestration_control_plane.py`](src/monika/infrastructure/database/migrations/versions/0012_autonomous_orchestration_control_plane.py)
+- **Top-Level Functions**:
+  - `upgrade() -> None`: Create autonomous orchestration control plane tables and indexes idempotently.
+  - `downgrade() -> None`: Drop autonomous orchestration control plane tables and indexes idempotently.
 
 ### Folder: `src/monika/infrastructure/database/repositories` <a id="folder-srcmonikainfrastructuredatabaserepositories"></a>
 
@@ -18930,6 +18998,26 @@
     - `async get_approval(approval_id: str) -> MissionApprovalRecord | None`
     - `async list_pending_approvals(mission_id: str | None) -> list[MissionApprovalRecord]`
     - `async resolve_approval(approval_id: str) -> MissionApprovalRecord | None`
+
+#### `orchestration_repository.py` - *SQLAlchemy implementation of `OrchestrationStorePort` for leader leases, directives, incidents, proposals & feedback.*
+- **Path**: [`src/monika/infrastructure/database/repositories/orchestration_repository.py`](src/monika/infrastructure/database/repositories/orchestration_repository.py)
+- **Classes**:
+  - `class SqlAlchemyOrchestrationRepository(OrchestrationStorePort)`: SQLAlchemy repository implementing `OrchestrationStorePort`.
+    - `async acquire_or_renew_lease() -> tuple[bool, int, dict[str, object]]`
+    - `async release_lease() -> bool`
+    - `async get_active_lease() -> Optional[dict[str, object]]`
+    - `async create_directive() -> tuple[dict[str, object], bool]`
+    - `async get_directive() -> Optional[dict[str, object]]`
+    - `async update_directive_status() -> Optional[dict[str, object]]`
+    - `async list_directives() -> list[dict[str, object]]`
+    - `async create_or_update_incident() -> tuple[dict[str, object], bool]`
+    - `async list_incidents() -> list[dict[str, object]]`
+    - `async resolve_incident() -> Optional[dict[str, object]]`
+    - `async create_proposal() -> dict[str, object]`
+    - `async list_proposals() -> list[dict[str, object]]`
+    - `async decide_proposal() -> Optional[dict[str, object]]`
+    - `async record_feedback() -> dict[str, object]`
+    - `async list_feedback() -> list[dict[str, object]]`
 
 #### `orchestrator_repository.py` - *SQLAlchemy Concrete Repository for OrchestratorStorePort (PR R3.3 Wave B2 / F6-HIGH-06).*
 - **Path**: [`src/monika/infrastructure/database/repositories/orchestrator_repository.py`](src/monika/infrastructure/database/repositories/orchestrator_repository.py)

@@ -1038,6 +1038,7 @@ Monika/
 │       │   │   ├── _custom_profile_bridge.py
 │       │   │   ├── _dict_utils.py
 │       │   │   ├── _operator_surfaces.py
+│       │   │   ├── _schemas_orchestration.py
 │       │   │   ├── _schemas_platform.py
 │       │   │   ├── _schemas_trading.py
 │       │   │   ├── _section_resolvers.py
@@ -1177,6 +1178,7 @@ Monika/
 │       │   │   ├── _decision_builders_risk.py
 │       │   │   ├── _decision_calendar.py
 │       │   │   ├── _decision_parsing.py
+│       │   │   ├── _event_base.py
 │       │   │   ├── async_session_lock.py
 │       │   │   ├── async_tasks.py
 │       │   │   ├── bounded_lru_cache.py
@@ -1192,6 +1194,7 @@ Monika/
 │       │   │   ├── file_lock.py
 │       │   │   ├── liveness_context.py
 │       │   │   ├── memory_guard.py
+│       │   │   ├── orchestration_events.py
 │       │   │   ├── prompt_primitives.py
 │       │   │   ├── retry.py
 │       │   │   ├── tick_coalescer.py
@@ -1687,6 +1690,7 @@ Monika/
 │       │   │   ├── notification_port.py
 │       │   │   ├── notifier.py
 │       │   │   ├── onboarding_infra_port.py
+│       │   │   ├── orchestration_store_port.py
 │       │   │   ├── orchestrator_store_port.py
 │       │   │   ├── persistence_port.py
 │       │   │   ├── protocol_store_port.py
@@ -1951,6 +1955,7 @@ Monika/
 │       │   │   │   ├── memory.py
 │       │   │   │   ├── news.py
 │       │   │   │   ├── numeric_sync.py
+│       │   │   │   ├── orchestration.py
 │       │   │   │   ├── remote_nodes.py
 │       │   │   │   ├── runtime_stores.py
 │       │   │   │   ├── system.py
@@ -1969,6 +1974,7 @@ Monika/
 │       │   │   │   │   ├── 0009_widen_model_provider_columns.py
 │       │   │   │   │   ├── 0010_paired_devices_and_node_leases.py
 │       │   │   │   │   ├── 0011_unify_runtime_stores.py
+│       │   │   │   │   ├── 0012_autonomous_orchestration_control_plane.py
 │       │   │   │   │   └── __init__.py
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── env.py
@@ -2016,6 +2022,7 @@ Monika/
 │       │   │   │   ├── market_structure_repository.py
 │       │   │   │   ├── memory_store_repository.py
 │       │   │   │   ├── mission_store_repo.py
+│       │   │   │   ├── orchestration_repository.py
 │       │   │   │   ├── orchestrator_repository.py
 │       │   │   │   ├── paper_tracker_repository.py
 │       │   │   │   ├── paper_trade_repository.py
@@ -2054,6 +2061,7 @@ Monika/
 │       │   │   │   └── user_preference_repository.py
 │       │   │   ├── __init__.py
 │       │   │   ├── _cleanup_maintenance.py
+│       │   │   ├── _cost_tracker_buckets.py
 │       │   │   ├── adapters.py
 │       │   │   ├── alembic_runner.py
 │       │   │   ├── backup.py
@@ -3719,6 +3727,7 @@ Monika/
 │   │   │   │   ├── test_f6_crit23_composition_and_savepoint_isolation.py
 │   │   │   │   ├── test_fase2b_agents_memories_skills.py
 │   │   │   │   ├── test_fase3_brief_data_hub.py
+│   │   │   │   ├── test_interrupt_registry_refcount.py
 │   │   │   │   ├── test_model_catalog_service_and_scheduler.py
 │   │   │   │   ├── test_onboarding_remote_and_sync_services.py
 │   │   │   │   ├── test_order_flow_engine.py
@@ -4131,6 +4140,7 @@ Monika/
 │   │   │   │   ├── test_event_store.py
 │   │   │   │   ├── test_execution_domain_invariants.py
 │   │   │   │   ├── test_execution_service.py
+│   │   │   │   ├── test_flexible_three_bucket_budget.py
 │   │   │   │   ├── test_foreign_key_and_test_hygiene.py
 │   │   │   │   ├── test_fred_treasury_yield.py
 │   │   │   │   ├── test_hybrid_state.py
@@ -4145,6 +4155,7 @@ Monika/
 │   │   │   │   ├── test_mission_store_and_data_provisioner.py
 │   │   │   │   ├── test_models.py
 │   │   │   │   ├── test_multi_stage_trade_plan.py
+│   │   │   │   ├── test_orchestration_control_plane.py
 │   │   │   │   ├── test_outcome_evaluator_realism.py
 │   │   │   │   ├── test_outcome_linker_pips.py
 │   │   │   │   ├── test_paper_trade_detection_method_fix.py
@@ -4676,4 +4687,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4177
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4188

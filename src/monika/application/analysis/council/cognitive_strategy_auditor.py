@@ -585,6 +585,18 @@ async def audit_edge_candidate(
     shadow_mult = _compute_conviction_multiplier(tier, conf, approved=approved)
     eff_mult = shadow_mult if (approved and sizing_mode == "soft_sizing") else (1.0 if approved else 0.0)
 
+    from monika.application.services.agent_room_service import AgentRoomService
+
+    await AgentRoomService.emit_domain_report_safe(
+        group_id="judge",
+        agent_role="debate_judge",
+        title=f"Cognitive Audit {sym} ({verdict})",
+        summary=f"strategy={strat or 'edge'} track={track} verdict={verdict} conf={conf:.2f} mult={eff_mult:.2f}",
+        payload={"verdict": verdict, "confidence": conf, "approved": approved, "strategy_id": strat},
+        status="completed",
+        symbol=sym,
+    )
+
     return {
         "status": "audited",
         "track": track,

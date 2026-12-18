@@ -574,6 +574,15 @@ class StrategySynthesisScheduler:
                         logger.warning(f"[StrategySynthesis] Synthesis step failed for {sym}: {e}")
 
             logger.info(f"[StrategySynthesis] Cycle complete. {len(new_promoted)} new strategies registered.")
+            from monika.application.services.agent_room_service import AgentRoomService
+
+            await AgentRoomService.emit_domain_report_safe(
+                group_id="strategy_discovery",
+                agent_role="strategy_discovery",
+                title="Strategy Synthesis Cycle",
+                summary=f"promoted={len(new_promoted)} symbols={len(self.target_symbols)}",
+                status="completed",
+            )
             return new_promoted
 
     async def start(self) -> None:
