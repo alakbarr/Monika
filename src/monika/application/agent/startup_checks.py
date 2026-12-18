@@ -35,9 +35,9 @@ class StartupChecker:
 
         from monika.application.agent.monitors.startup_watchdog import global_startup_watchdog
 
-        # 1. AST task role check
+        # 1. AST task role check (offloaded to thread to avoid blocking event loop)
         global_startup_watchdog.report_progress("startup_check_ast_roles", lease_seconds=30.0)
-        role_ok, role_warns = self._check_task_roles()
+        role_ok, role_warns = await asyncio.to_thread(self._check_task_roles)
         if not role_ok:
             ok = False
         warnings.extend(role_warns)
@@ -136,7 +136,10 @@ class StartupChecker:
                 )
                 for py_file in target_files:
                     try:
-                        tree = ast.parse(py_file.read_text(encoding="utf-8"))
+                        source_text = py_file.read_text(encoding="utf-8")
+                        if "get_client_for_task" not in source_text and "_get_cached_client" not in source_text:
+                            continue
+                        tree = ast.parse(source_text)
                     except Exception as exc:
                         logger.debug("Skipping unparseable Python file %s during role parity check: %s", py_file, exc)
                         continue

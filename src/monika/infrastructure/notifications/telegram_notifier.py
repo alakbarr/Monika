@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import re
+import time
 from collections import deque
 from datetime import timedelta
 from pathlib import Path
@@ -124,8 +125,11 @@ class AgentNotifier(NotifierPort):
                 raw = outbox_file.read_text(encoding="utf-8")
                 items = json.loads(raw)
                 if isinstance(items, list):
+                    fallback_ts = float(outbox_file.stat().st_mtime)
                     for item in items:
                         if isinstance(item, dict) and "text" in item:
+                            if "queued_at" not in item:
+                                item = {**item, "queued_at": fallback_ts}
                             cls._outbox.append(item)
         except Exception as e:
             logger.debug(f"Could not load notifier outbox from disk: {e}")
@@ -143,7 +147,12 @@ class AgentNotifier(NotifierPort):
     @classmethod
     def _enqueue_outbox_item(cls, text: str, prefix: str = "", *, critical: bool = False) -> None:
         redacted = redact_sensitive_text(text)
-        item = {"text": _clamp_telegram_message(redacted), "prefix": prefix, "critical": critical}
+        item = {
+            "text": _clamp_telegram_message(redacted),
+            "prefix": prefix,
+            "critical": critical,
+            "queued_at": time.time(),
+        }
         if critical:
             if len(cls._outbox) >= (cls._outbox.maxlen or 50):
                 # Evict lowest-priority non-critical item first so critical alerts are preserved
@@ -176,7 +185,28 @@ class AgentNotifier(NotifierPort):
 
             while self._outbox:
                 item = self._outbox[0]
+                is_crit = bool(item.get("critical"))
+                raw_q = item.get("queued_at")
+                age_sec = (
+                    max(0.0, time.time() - float(raw_q))
+                    if isinstance(raw_q, (int, float)) and not isinstance(raw_q, bool)
+                    else 0.0
+                )
+                ttl_sec = 7 * 86400.0 if is_crit else 4 * 3600.0
+                if age_sec > ttl_sec:
+                    self._outbox.popleft()
+                    await asyncio.to_thread(self._save_outbox_to_disk)
+                    logger.info(
+                        "[AgentNotifier] Dropped expired outbox item (critical=%s, age=%.0fs > %.0fs).",
+                        is_crit,
+                        age_sec,
+                        ttl_sec,
+                    )
+                    continue
                 msg_text = redact_sensitive_text(str(item.get("text", "")))
+                if age_sec > 600.0:
+                    delay_label = f"{int(age_sec // 3600)}j" if age_sec >= 3600.0 else f"{int(age_sec // 60)}m"
+                    msg_text = _clamp_telegram_message(f"[TERTUNDA {delay_label} lalu] {msg_text}")
                 try:
                     clean_html = sanitize_telegram_html(msg_text)
                     chunks = split_telegram_html(clean_html, max_len=_TELEGRAM_MAX_LEN) or [

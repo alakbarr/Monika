@@ -126,6 +126,13 @@ class SqliteCheckpointSaver(InMemorySaver):
                 )
                 deleted_count += int(getattr(res_w, "rowcount", 0) or 0)
                 sess.commit()
+            if deleted_count >= 10 and self._engine.dialect.name == "sqlite":
+                try:
+                    with self._engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+                        conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
+                        conn.exec_driver_sql("VACUUM")
+                except Exception as vac_err:
+                    logger.debug(f"[SqliteCheckpointer] WAL truncate/VACUUM skipped: {vac_err}")
             if deleted_count > 0:
                 logger.info(f"[SqliteCheckpointer] Pruned {deleted_count} stale checkpoint/write entries from store.")
         except Exception as e:

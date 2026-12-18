@@ -400,6 +400,35 @@ def _is_verbose_logs_enabled() -> bool:
     return os.environ.get("MONIKA_VERBOSE_LOGS", "").strip().lower() in ("1", "true", "yes")
 
 
+def _is_transient_db_boot_error(exc: Exception) -> bool:
+    """Return True only for transient DB startup/WAL-recovery connection errors (permanent errors fail fast)."""
+    if isinstance(exc, (ConnectionRefusedError, TimeoutError, ConnectionResetError)):
+        return True
+    msg = f"{type(exc).__name__}: {exc}".lower()
+    permanent_markers = (
+        "invalidpassword",
+        "password authentication failed",
+        "syntaxerror",
+        "programmingerror",
+        "undefinedtable",
+        "can't locate revision",
+        "duplicatecolumn",
+    )
+    if any(m in msg for m in permanent_markers):
+        return False
+    transient_markers = (
+        "connection refused",
+        "could not connect",
+        "the database system is starting up",
+        "the database system is in recovery mode",
+        "connection reset",
+        "timed out",
+        "temporarily unavailable",
+        "cannot assign requested address",
+    )
+    return any(m in msg for m in transient_markers)
+
+
 async def init_db() -> None:
     """Initialize database schema via Alembic migrations, falling back to create_all if offline/testing."""
     if logging.getLogger("TradingAgent").getEffectiveLevel() >= logging.WARNING and not _is_verbose_logs_enabled():
@@ -416,7 +445,23 @@ async def init_db() -> None:
             eng = engine if engine is not None else get_engine()
             db_url = eng.url.render_as_string(hide_password=False) if isinstance(eng.url, URL) else str(eng.url)
             alembic_cfg = build_programmatic_alembic_config(sqlalchemy_url=db_url)
-            await asyncio.to_thread(command.upgrade, alembic_cfg, "head")
+            retry_delays = (2.0, 4.0, 8.0, 16.0)
+            for attempt in range(len(retry_delays) + 1):
+                try:
+                    await asyncio.to_thread(command.upgrade, alembic_cfg, "head")
+                    break
+                except Exception as mig_exc:
+                    if attempt >= len(retry_delays) or not _is_transient_db_boot_error(mig_exc):
+                        raise
+                    delay = retry_delays[attempt]
+                    logger.warning(
+                        "Transient DB startup error during Alembic migration (attempt %d/%d): %s. Retrying in %.0fs...",
+                        attempt + 1,
+                        len(retry_delays) + 1,
+                        mig_exc,
+                        delay,
+                    )
+                    await asyncio.sleep(delay)
             logger.info("Database schema synchronized to Alembic head successfully.")
             try:
                 from monika.infrastructure.database.legacy_runtime_importer import run_one_time_legacy_runtime_import

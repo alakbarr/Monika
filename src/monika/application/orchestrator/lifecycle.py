@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 import logging
-import os
 import signal
 import sys
 from typing import TYPE_CHECKING, Any, Callable, Coroutine, Optional
@@ -156,8 +155,12 @@ class AgentLifecycleComponent:
             except RuntimeError:
                 self.shutdown_event.set()
 
-        # SIGINT (Ctrl+C) and SIGTERM (systemd/docker stop)
-        for sig in (signal.SIGINT, signal.SIGTERM):
+        # SIGINT (Ctrl+C), SIGTERM (systemd/docker stop), and SIGBREAK (Windows console close)
+        sig_list: list[Any] = [signal.SIGINT, signal.SIGTERM]
+        sigbreak = getattr(signal, "SIGBREAK", None)
+        if sigbreak is not None and sys.platform == "win32":
+            sig_list.append(sigbreak)
+        for sig in sig_list:
             if loop is not None:
                 try:
                     loop.add_signal_handler(sig, lambda s=sig.name: _signal_handler(s))
@@ -221,6 +224,20 @@ class AgentLifecycleComponent:
         if self.dry_run:
             logger.info("MODE: DRY RUN (No actual trades will be placed)")
         logger.info("=" * 62)
+
+        # Inspect and clear clean_shutdown.flag from previous run
+        try:
+            from monika.core.paths import get_data_dir
+
+            cs_flag = get_data_dir() / "clean_shutdown.flag"
+            if cs_flag.exists():
+                prev_ts = cs_flag.read_text(encoding="utf-8").strip()
+                cs_flag.unlink(missing_ok=True)
+                logger.info(f"[Lifecycle] Previous shutdown was clean (at {prev_ts}).")
+            else:
+                logger.info("[Lifecycle] No clean_shutdown.flag found — running crash-safe boot recovery.")
+        except Exception as cs_err:
+            logger.debug(f"[Lifecycle] clean_shutdown.flag check skipped: {cs_err}")
 
         # Arm startup watchdog to detect deadlocks during component initialization
         from monika.application.agent.monitors.startup_watchdog import global_startup_watchdog
@@ -599,9 +616,9 @@ class AgentLifecycleComponent:
             }
 
             def _write_snapshot() -> None:
-                os.makedirs(str(snapshot_dir), exist_ok=True)
-                with open(str(snapshot_dir / "last_shutdown_snapshot.json"), "w", encoding="utf-8") as f:
-                    json.dump(snapshot, f, indent=2)
+                from monika.core.paths import atomic_write_text
+
+                atomic_write_text(snapshot_dir / "last_shutdown_snapshot.json", json.dumps(snapshot, indent=2))
 
             await asyncio.to_thread(_write_snapshot)
             logger.info(f"Shutdown snapshot saved: {len(open_positions)} open positions")

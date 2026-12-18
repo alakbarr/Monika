@@ -137,33 +137,68 @@ class TerminalProcessEngine:
         self._notification_callbacks.append(cb)
 
     def _load_checkpoints(self) -> None:
-        """Loads historical process records from disk checkpoint."""
+        """Loads historical process records, reaps dead ghosts, and prunes stale (>7d) finished entries."""
         if os.path.exists(self.checkpoint_path):
             try:
+                import psutil
+
                 with open(self.checkpoint_path, "r", encoding="utf-8") as f:
                     data = json.load(f)
-                    valid_fields = set(ProcessEntry.__dataclass_fields__.keys())
-                    for sid, pdata in data.items():
-                        if isinstance(pdata, dict):
-                            filtered = {k: v for k, v in pdata.items() if k in valid_fields and k != "job_handle"}
-                            self._processes[sid] = ProcessEntry(**filtered)
+                valid_fields = set(ProcessEntry.__dataclass_fields__.keys())
+                now_ts = time.time()
+                running: dict[str, ProcessEntry] = {}
+                finished: list[tuple[float, str, ProcessEntry]] = []
+                for sid, pdata in data.items():
+                    if not isinstance(pdata, dict):
+                        continue
+                    filtered = {k: v for k, v in pdata.items() if k in valid_fields and k != "job_handle"}
+                    entry = ProcessEntry(**filtered)
+                    if entry.is_running and not psutil.pid_exists(int(entry.pid)):
+                        entry.is_running = False
+                        if entry.exit_code is None:
+                            entry.exit_code = -1
+                    if entry.is_running:
+                        running[sid] = entry
+                    elif (now_ts - float(entry.start_time or 0.0)) <= 7 * 86400.0:
+                        finished.append((float(entry.start_time or 0.0), sid, entry))
+                finished.sort(key=lambda t: t[0], reverse=True)
+                self._processes.update(running)
+                for _ts, sid, entry in finished[:100]:
+                    self._processes[sid] = entry
             except Exception as exc:
                 logger.debug(f"[TerminalProcessEngine] Could not load process checkpoint: {exc}")
 
     def _save_checkpoints(self) -> None:
-        """Persists active and recent process records to disk."""
+        """Persists active and recent (<=7d, max 100) process records atomically to disk."""
         try:
-            os.makedirs(os.path.dirname(os.path.abspath(self.checkpoint_path)), exist_ok=True)
-            with open(self.checkpoint_path, "w", encoding="utf-8") as f:
-                serializable = {
-                    sid: {
-                        k: v
-                        for k, v in asdict(entry).items()
-                        if k not in ("output_buffer", "job_handle")  # Exclude heavy buffer & non-JSON kernel handle
-                    }
-                    for sid, entry in self._processes.items()
+            from pathlib import Path
+
+            from monika.core.paths import atomic_write_text
+
+            now_ts = time.time()
+            running = {sid: e for sid, e in self._processes.items() if e.is_running}
+            finished = sorted(
+                (
+                    (float(e.start_time or 0.0), sid, e)
+                    for sid, e in self._processes.items()
+                    if not e.is_running and (now_ts - float(e.start_time or 0.0)) <= 7 * 86400.0
+                ),
+                key=lambda t: t[0],
+                reverse=True,
+            )[:100]
+            keep = dict(running)
+            for _ts, sid, e in finished:
+                keep[sid] = e
+            self._processes = keep
+            serializable = {
+                sid: {
+                    k: v
+                    for k, v in asdict(entry).items()
+                    if k not in ("output_buffer", "job_handle")  # Exclude heavy buffer & non-JSON kernel handle
                 }
-                json.dump(serializable, f, indent=2)
+                for sid, entry in self._processes.items()
+            }
+            atomic_write_text(Path(self.checkpoint_path), json.dumps(serializable, indent=2))
         except Exception as exc:
             logger.debug(f"[TerminalProcessEngine] Error saving process checkpoint: {exc}")
 

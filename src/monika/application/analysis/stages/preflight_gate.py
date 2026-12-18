@@ -143,9 +143,11 @@ class PreFlightTurnGate:
                 return False, reason
 
         # 3. MT5 Terminal & Quote Freshness Check (<60s)
+        owns_mt5_client = False
         if mt5_client is None:
             try:
                 mt5_client = create_mt5_client(cfg)
+                owns_mt5_client = mt5_client is not None
             except Exception as e:
                 logger.debug(f"[{sym_clean}] PreFlightGate: MT5 client import failed: {e}")
                 mt5_client = None
@@ -158,6 +160,16 @@ class PreFlightTurnGate:
                     tick = await cast(Any, get_tick_fn)(sym_clean)
             except Exception as e:
                 logger.warning(f"[{sym_clean}] PreFlightGate: Error getting latest tick: {e}")
+            finally:
+                if owns_mt5_client:
+                    disc_fn = getattr(mt5_client, "disconnect", None)
+                    if callable(disc_fn):
+                        try:
+                            d_res = disc_fn()
+                            if hasattr(d_res, "__await__"):
+                                await cast(Any, d_res)
+                        except Exception as disc_err:
+                            logger.debug(f"[{sym_clean}] PreFlightGate: temp MT5 disconnect skipped: {disc_err}")
 
             if tick is not None:
                 # Check quote age

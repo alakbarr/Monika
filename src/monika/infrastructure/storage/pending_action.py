@@ -337,6 +337,10 @@ class PendingActionManager:
         Fail-closed: never marks FAILED when broker state queries fail/timeout or correlation nonce is missing;
         sets AMBIGUOUS_RECONCILE_REQUIRED instead so EffectGate locks new order dispatch.
         """
+        try:
+            await asyncio.to_thread(self.cleanup_old_actions)
+        except Exception as clean_err:
+            logger.debug("PendingAction boot cleanup skipped: %s", clean_err)
         unconfirmed = await asyncio.to_thread(self.get_unconfirmed_actions)
         if not unconfirmed:
             return []

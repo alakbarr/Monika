@@ -348,7 +348,10 @@ async def cleanup_old_data(
             cp_db_path = get_checkpoints_db_path()
             if not is_running_under_test_suite() and cp_db_path.exists():
                 checkpointer = SqliteCheckpointSaver(db_path=str(cp_db_path))
-                await checkpointer.aprune_disk_checkpoints(max_threads=50, retention_days=3)
+                try:
+                    await checkpointer.aprune_disk_checkpoints(max_threads=50, retention_days=3)
+                finally:
+                    checkpointer._engine.dispose()
         except Exception as cp_err:
             logger.debug(f"SqliteCheckpointSaver disk pruning skip: {cp_err}")
 

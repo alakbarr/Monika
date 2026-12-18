@@ -70,8 +70,22 @@ async def run_startup_checks(settings: dict) -> bool:
     return await _delegate_startup_checks(settings)
 
 
+_PID_LOCK_GUARD: Optional[Any] = None
+
+
+def _release_pid_lock_guard() -> None:
+    global _PID_LOCK_GUARD
+    guard = _PID_LOCK_GUARD
+    _PID_LOCK_GUARD = None
+    if guard is not None:
+        try:
+            guard.__exit__(None, None, None)
+        except Exception as exc:
+            logger.debug("Advisory PID lock release skipped: %s", exc)
+
+
 def release_single_instance_lock() -> None:
-    """Explicitly release single instance lock file."""
+    """Explicitly release single instance lock file and OS advisory lock."""
     try:
         current_pid = os.getpid()
         should_remove = False
@@ -83,6 +97,8 @@ def release_single_instance_lock() -> None:
                 os.remove(PID_FILE)
     except Exception as exc:
         logger.debug("Stale PID file cleanup skipped: %s", exc)
+    finally:
+        _release_pid_lock_guard()
 
 
 def _is_active_monika_python_process(proc: Any, psutil_mod: Any) -> bool:
@@ -104,11 +120,24 @@ def _is_active_monika_python_process(proc: Any, psutil_mod: Any) -> bool:
 
 def acquire_single_instance_lock() -> bool:
     """
-    Ensure only one instance of TradingAgent runs at a time.
+    Ensure only one instance of TradingAgent runs at a time using an atomic OS advisory lock + PID cmdline guard.
     Returns True if lock acquired, False if another instance is actively running.
     """
+    global _PID_LOCK_GUARD
     import atexit
     import psutil
+
+    from monika.core.primitives.file_lock import FileLockGuard
+
+    # Release any prior in-process lock guard (supports re-entrant calls in tests)
+    _release_pid_lock_guard()
+
+    guard = FileLockGuard(f"{PID_FILE}.lock", timeout=0.0)
+    try:
+        guard.__enter__()
+    except TimeoutError:
+        logger.warning("[LOCK] Another TradingAgent instance holds %s.lock. Aborting startup.", PID_FILE)
+        return False
 
     current_pid = os.getpid()
     if os.path.exists(PID_FILE):
@@ -125,6 +154,7 @@ def acquire_single_instance_lock() -> bool:
                                     f"[LOCK] Another instance of TradingAgent is already running (PID: {existing_pid}). "
                                     f"Aborting startup of PID {current_pid} to prevent port/MT5/Telegram conflicts."
                                 )
+                                guard.__exit__(None, None, None)
                                 return False
                         except (psutil.NoSuchProcess, psutil.AccessDenied) as exc:
                             logger.debug("PID %s inspection skipped during lock check: %s", existing_pid, exc)
@@ -136,9 +166,11 @@ def acquire_single_instance_lock() -> bool:
         with open(PID_FILE, "w", encoding="utf-8") as f:
             f.write(str(current_pid))
 
+        _PID_LOCK_GUARD = guard
         atexit.register(release_single_instance_lock)
         return True
     except Exception as e:
+        guard.__exit__(None, None, None)
         logger.error(f"[LOCK] Failed to write PID file (Fail-Closed): {e}")
         return False
 

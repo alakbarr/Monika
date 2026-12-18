@@ -154,6 +154,45 @@ def _is_polling_enabled(bot: Any) -> bool:
     return True
 
 
+_EMERGENCY_COMMANDS = frozenset({"/kill", "/estop", "/pause", "/stop", "/cancel"})
+
+
+def is_stale_non_emergency_update(
+    update: Any,
+    *,
+    now_utc: Any = None,
+    max_age_seconds: float = 300.0,
+) -> bool:
+    """Return True if an incoming Telegram update is stale (>max_age_seconds) and NOT an emergency stop command."""
+    from datetime import datetime, timezone
+
+    msg = getattr(update, "effective_message", None)
+    if msg is None:
+        return False
+    text = str(getattr(msg, "text", None) or "").strip()
+    cmd = text.split()[0].lower().split("@")[0] if text else ""
+    if cmd in _EMERGENCY_COMMANDS:
+        return False
+    msg_date = getattr(msg, "date", None)
+    if not isinstance(msg_date, datetime):
+        return False
+    ref_now = now_utc if isinstance(now_utc, datetime) else datetime.now(timezone.utc)
+    if ref_now.tzinfo is None:
+        ref_now = ref_now.replace(tzinfo=timezone.utc)
+    msg_utc = msg_date.replace(tzinfo=timezone.utc) if msg_date.tzinfo is None else msg_date.astimezone(timezone.utc)
+    return (ref_now - msg_utc).total_seconds() > max_age_seconds
+
+
+async def _stale_update_guard(update: Any, _context: Any) -> None:
+    if is_stale_non_emergency_update(update):
+        from telegram.ext import ApplicationHandlerStop
+
+        logging.getLogger("TradingAgent.Telegram").info(
+            "[Telegram] Dropping stale (>300s) non-emergency queued update after downtime."
+        )
+        raise ApplicationHandlerStop
+
+
 async def run_polling_lifecycle(bot: Any, bot_logger: logging.Logger) -> None:
     if not bot._app:
         bot_logger.warning("Telegram bot not started — token missing.")
@@ -161,6 +200,16 @@ async def run_polling_lifecycle(bot: Any, bot_logger: logging.Logger) -> None:
             bot._stop_event = asyncio.Event()
         await bot._stop_event.wait()
         return
+
+    if not getattr(bot, "_stale_guard_registered", False) and hasattr(bot._app, "add_handler"):
+        try:
+            from telegram import Update
+            from telegram.ext import TypeHandler
+
+            bot._app.add_handler(TypeHandler(Update, _stale_update_guard), group=-1)
+            bot._stale_guard_registered = True
+        except Exception as guard_err:
+            bot_logger.debug("Telegram stale update guard registration skipped: %s", guard_err)
 
     if not hasattr(bot, "_stop_event"):
         bot._stop_event = asyncio.Event()

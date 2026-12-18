@@ -109,15 +109,22 @@ class PositionSupervisor:
 
             if self._evaluators:
                 await asyncio.gather(*(_run_eval(n, fn) for n, fn in list(self._evaluators.items())))
-                from monika.application.services.agent_room_service import AgentRoomService
+                sig = (len(pos_snap), len(self._evaluators), "completed")
+                now_m = time.monotonic()
+                prev_sig = getattr(self, "_last_report_sig", None)
+                prev_mono = float(getattr(self, "_last_report_mono", 0.0))
+                if sig != prev_sig or (now_m - prev_mono) >= 300.0:
+                    self._last_report_sig = sig
+                    self._last_report_mono = now_m
+                    from monika.application.services.agent_room_service import AgentRoomService
 
-                await AgentRoomService.emit_domain_report_safe(
-                    group_id="portfolio_manager",
-                    agent_role="portfolio_synthesis",
-                    title="Position Supervisor Poll",
-                    summary=f"positions={len(pos_snap)} evaluators={len(self._evaluators)}",
-                    status="completed",
-                )
+                    await AgentRoomService.emit_domain_report_safe(
+                        group_id="portfolio_manager",
+                        agent_role="portfolio_synthesis",
+                        title="Position Supervisor Poll",
+                        summary=f"positions={len(pos_snap)} evaluators={len(self._evaluators)}",
+                        status="completed",
+                    )
 
         except TimeoutError:
             logger.warning("[PositionSupervisor] Poll cycle timed out after 10.0s (MT5 IPC busy/stalled).")
