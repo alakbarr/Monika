@@ -107,6 +107,7 @@ async def create_chat_completion(provider_obj: Any, kwargs: dict[str, Any]) -> A
         extra_headers = kwargs.get("extra_headers") or {}
         kwargs["extra_headers"] = {**affinity_headers, **extra_headers}
 
+    kwargs.pop("prefix_hash", None)
     sub = getattr(provider_obj, "sub_task", None) or kwargs.pop("sub_task", None)
     if "prompt_cache_key" not in kwargs and provider_obj._supports_prompt_cache_key(provider_name):
         base_role = getattr(provider_obj, "role", None) or getattr(provider_obj, "task_role", "default")

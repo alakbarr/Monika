@@ -1285,3 +1285,147 @@ async def test_openai_client_completion_flow_chat_and_subproviders(monkeypatch: 
             assert await nr_mod.async_try_auto_spawn_9router(wait_seconds=0.1) is False
     finally:
         nr_mod.NineRouterProvider._client_pool.clear()
+
+
+@pytest.mark.asyncio
+async def test_openai_run_tool_agent_and_completions_sanitizer_real_sdk_signature(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify real AsyncOpenAI.chat.completions.create never receives prefix_hash or internal kwargs."""
+    import json
+    from unittest.mock import patch
+
+    import httpx
+    from openai._client import AsyncOpenAI as RealAsyncOpenAI
+
+    from monika.infrastructure.providers.antigravity_provider import AntigravityProvider
+
+    captured_bodies: list[dict[str, Any]] = []
+
+    def _mock_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        captured_bodies.append(body)
+        if body.get("stream"):
+            chunk1 = {
+                "id": "chatcmpl-test",
+                "object": "chat.completion.chunk",
+                "created": 1700000000,
+                "model": body.get("model", "gemini-4-neon"),
+                "choices": [{"index": 0, "delta": {"role": "assistant", "content": "ok"}, "finish_reason": None}],
+            }
+            chunk2 = {
+                "id": "chatcmpl-test",
+                "object": "chat.completion.chunk",
+                "created": 1700000000,
+                "model": body.get("model", "gemini-4-neon"),
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12},
+            }
+            sse = f"data: {json.dumps(chunk1)}\n\ndata: {json.dumps(chunk2)}\n\ndata: [DONE]\n\n"
+            return httpx.Response(200, content=sse.encode("utf-8"), headers={"content-type": "text/event-stream"})
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-test",
+                "object": "chat.completion",
+                "created": 1700000000,
+                "model": body.get("model", "gemini-4-neon"),
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12},
+            },
+        )
+
+    settings_non_stream = {
+        "llm": {
+            "providers": {
+                "antigravity": {"enabled": True, "streaming": False},
+                "openai": {"enabled": True, "streaming": False},
+            }
+        }
+    }
+    http_client = httpx.AsyncClient(transport=httpx.MockTransport(_mock_handler))
+    try:
+        ag = AntigravityProvider(
+            model="gemini-4-neon-antigravity",
+            api_key="antigravity_local_token",
+            settings=settings_non_stream,
+            role="debate_judge",
+        )
+        ag.client = RealAsyncOpenAI(
+            api_key="antigravity_local_token",
+            base_url="http://127.0.0.1:41999/v1",
+            http_client=http_client,
+            max_retries=0,
+        )
+        res_ag = await ag.run_tool_agent(
+            messages=[{"role": "user", "content": "hi"}],
+            tools=[],
+            system_prompt="sys",
+            prefix_hash="sha_test_1234",
+            sub_task="judge_step",
+            task_role="debate_judge",
+        )
+        assert res_ag.choices[0].message.content == "ok"
+
+        oai = OpenAIProvider(model="gpt-4o", api_key="sk-test", settings=settings_non_stream)
+        oai.client = RealAsyncOpenAI(
+            api_key="sk-test",
+            base_url="https://api.openai.com/v1",
+            http_client=http_client,
+            max_retries=0,
+        )
+        res_oai = await oai.run_tool_agent(
+            messages=[{"role": "user", "content": "hi"}],
+            tools=[],
+            system_prompt="sys",
+            prefix_hash="sha_test_5678",
+            sub_task="s1",
+            task_role="debate_judge",
+        )
+        assert res_oai.choices[0].message.content == "ok"
+
+        # Direct _create_chat_completion with polluted kwargs must still be sanitized
+        res_direct = await oai._create_chat_completion(
+            {
+                "model": "gpt-4o",
+                "messages": [{"role": "user", "content": "hi"}],
+                "prefix_hash": "leak",
+                "sub_task": "leak_sub",
+                "task_role": "leak_role",
+                "unexpected_non_sdk_arg": 42,
+            }
+        )
+        assert res_direct.choices[0].message.content == "ok"
+    finally:
+        await http_client.aclose()
+
+    assert len(captured_bodies) == 3
+    for body in captured_bodies:
+        assert "prefix_hash" not in body
+        assert "sub_task" not in body
+        assert "task_role" not in body
+        assert "unexpected_non_sdk_arg" not in body
+
+    # Cover _sanitize_completions_kwargs branches: strict signature (with/without drops) and signature error
+    async def _strict_create(model: str, messages: list[Any]) -> str:
+        return f"{model}:{len(messages)}"
+
+    cleaned_drop = sr._sanitize_completions_kwargs(
+        _strict_create, {"model": "m", "messages": [], "prefix_hash": "p", "extra_unknown": 1}
+    )
+    assert cleaned_drop == {"model": "m", "messages": []}
+
+    cleaned_exact = sr._sanitize_completions_kwargs(_strict_create, {"model": "m", "messages": []})
+    assert cleaned_exact == {"model": "m", "messages": []}
+
+    with patch("monika.infrastructure.providers.openai.stream_recovery.inspect.signature", side_effect=ValueError("x")):
+        cleaned_err = sr._sanitize_completions_kwargs(
+            _strict_create, {"model": "m", "prefix_hash": "p", "keep_other": 2}
+        )
+    assert cleaned_err == {"model": "m", "keep_other": 2}

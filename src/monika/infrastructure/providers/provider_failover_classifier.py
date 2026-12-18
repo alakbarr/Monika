@@ -317,4 +317,7 @@ def classify_error(error: Exception) -> Tuple[FailoverReason, str]:
         return FailoverReason.SERVER_ERROR, "Provider server error"
 
     safe_msg = redact_sensitive_text(msg)[:120]
+    if status_code is None and isinstance(error, (TypeError, AttributeError, NameError)):
+        return FailoverReason.INTERNAL_CLIENT_ERROR, f"Internal client/adapter bug ({error_type}): {safe_msg}"
+
     return FailoverReason.UNKNOWN, f"Unclassified {error_type}: {safe_msg}"

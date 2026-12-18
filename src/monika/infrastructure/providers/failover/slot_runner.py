@@ -211,10 +211,17 @@ async def handle_slot_exception(
     )
 
     reason, detail = classify_error(exc)
-    logger.warning(
-        f"[{wrapper.task_role}] {slot_name}/{model} error: "
-        f"reason={reason.value}, detail={detail}, type={type(exc).__name__}"
-    )
+    if reason == FailoverReason.INTERNAL_CLIENT_ERROR:
+        logger.error(
+            f"[InternalClientBug] [{wrapper.task_role}] {slot_name}/{model} local adapter exception: "
+            f"reason={reason.value}, detail={detail}, type={type(exc).__name__}",
+            exc_info=exc,
+        )
+    else:
+        logger.warning(
+            f"[{wrapper.task_role}] {slot_name}/{model} error: "
+            f"reason={reason.value}, detail={detail}, type={type(exc).__name__}"
+        )
 
     if reason.should_compress:
         if method_name in ["run_agent", "run_agent_from_messages", "run_tool_agent"]:

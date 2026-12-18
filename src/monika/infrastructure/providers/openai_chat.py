@@ -597,9 +597,6 @@ class OpenAIChatComponent(BaseLLMClient):
             "max_tokens": effective_max_tok,
             "temperature": eff_temp,
         }
-        req_prefix_hash = kwargs.get("prefix_hash")
-        if isinstance(req_prefix_hash, str) and req_prefix_hash:
-            call_kwargs["prefix_hash"] = req_prefix_hash
         if openai_tools:
             call_kwargs["tools"] = openai_tools
             if tool_choice is not None:

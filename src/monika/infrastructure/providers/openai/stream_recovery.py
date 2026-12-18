@@ -28,6 +28,35 @@ _BLOCKED_METADATA_HOSTS: frozenset[str] = frozenset(
     {"169.254.169.254", "169.254.170.2", "metadata.google.internal", "100.100.100.200", "fd00:ec2::254"}
 )
 
+_INTERNAL_CALL_KWARGS: frozenset[str] = frozenset(
+    {
+        "prefix_hash",
+        "sub_task",
+        "task_name",
+        "task_role",
+        "subsystem",
+        "symbol",
+        "domain_profile",
+        "priority_names",
+    }
+)
+
+
+def _sanitize_completions_kwargs(create_fn: Any, raw_kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Strip internal Monika metadata keys and unsupported SDK arguments before completions.create()."""
+    cleaned = {k: v for k, v in raw_kwargs.items() if k not in _INTERNAL_CALL_KWARGS}
+    try:
+        params = inspect.signature(create_fn).parameters
+        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        if not has_var_kw:
+            dropped = [k for k in cleaned if k not in params]
+            if dropped:
+                logger.debug("Stripping unsupported chat.completions.create kwargs: %s", dropped)
+                cleaned = {k: v for k, v in cleaned.items() if k in params}
+    except (TypeError, ValueError) as exc:
+        logger.debug("chat.completions.create signature inspection skipped: %s", exc)
+    return cleaned
+
 
 def validate_provider_base_url(raw_url: str) -> str:
     """Validate LLM provider base URL against unsafe schemes, metadata endpoints, and cleartext public HTTP."""
@@ -249,7 +278,8 @@ async def call_chat_completions_with_recovery(
     if client is None:
         logger.error(f"[{provider_obj.model}] OpenAI client is not initialized.")
         return None
-    current_kwargs = dict(target_kwargs) if target_kwargs is not None else dict(kwargs)
+    raw_kwargs = dict(target_kwargs) if target_kwargs is not None else dict(kwargs)
+    current_kwargs = _sanitize_completions_kwargs(client.chat.completions.create, raw_kwargs)
     for _attempt in range(3):
         try:
             return await client.chat.completions.create(**current_kwargs)

@@ -326,6 +326,67 @@ async def test_60_turn_compaction_tools_disabled_restoration_and_telemetry(
     await StreamRelay.invoke_llm_step(probe_h, [{"role": "user", "content": "hi"}], [], "sys")
     assert captured_step_kwargs and captured_step_kwargs[0]["prefix_hash"] == surface.prefix_hash
 
+    # StreamRelay.save_token_usage forwards prefix_hash only when accepted by target signature
+    saved_with_kw: list[dict] = []
+
+    async def _save_with_kw(**kw):
+        saved_with_kw.append(kw)
+
+    probe_h.task_role = "stage1_fundamental"
+    probe_h.llm_client = SimpleNamespace(model="gpt-4o", _save_token_usage=_save_with_kw)
+    await StreamRelay.save_token_usage(
+        harness=probe_h,
+        session=None,
+        stage_name="stage1_fundamental",
+        total_input_tokens=10,
+        total_output_tokens=5,
+        total_thinking_tokens=0,
+        total_cached_tokens=0,
+    )
+    assert saved_with_kw and saved_with_kw[0].get("prefix_hash") == surface.prefix_hash
+
+    saved_strict: list[tuple] = []
+
+    async def _save_strict(
+        model_name,
+        task_name,
+        input_tokens,
+        output_tokens,
+        session,
+        task_role,
+        cached_tokens,
+        thinking_tokens,
+        from_agent_harness,
+    ):
+        saved_strict.append((model_name, task_name, input_tokens, output_tokens, from_agent_harness))
+
+    probe_h.llm_client = SimpleNamespace(model="gpt-4o", _save_token_usage=_save_strict)
+    await StreamRelay.save_token_usage(
+        harness=probe_h,
+        session=None,
+        stage_name="stage1_fundamental",
+        total_input_tokens=10,
+        total_output_tokens=5,
+        total_thinking_tokens=0,
+        total_cached_tokens=0,
+    )
+    assert saved_strict and saved_strict[0][0] == "gpt-4o"
+
+    # Uninspectable callable falls back without prefix_hash safely
+    probe_h.llm_client = SimpleNamespace(model="gpt-4o", _save_token_usage=AsyncMock())
+    with patch("monika.application.agent.harness.stream_relay.inspect.signature", side_effect=ValueError("no sig")):
+        await StreamRelay.save_token_usage(
+            harness=probe_h,
+            session=None,
+            stage_name="stage1_fundamental",
+            total_input_tokens=10,
+            total_output_tokens=5,
+            total_thinking_tokens=0,
+            total_cached_tokens=0,
+        )
+    assert probe_h.llm_client._save_token_usage.called
+    assert "prefix_hash" not in probe_h.llm_client._save_token_usage.call_args.kwargs
+
     # Summary LLM failure falls back deterministically to emergency_compact when above trigger_tokens
     bad_engine = ContextCompactionEngine(settings={}, domain_profile="coding")
     huge_hist = [{"role": "system", "content": "sys"}] + [
@@ -382,7 +443,7 @@ async def test_deepseek_v32_reasoning_content_hygiene_and_openai_prefix_hash(
         system_prompt="sys",
         prefix_hash="sha_test_1234",
     )
-    assert captured_call and captured_call[0].get("prefix_hash") == "sha_test_1234"
+    assert captured_call and "prefix_hash" not in captured_call[0]
 
     # Empty choices & tool_calls present on OpenAI response skip banner scan cleanly
     async def _fake_empty_choices(_kw: dict):

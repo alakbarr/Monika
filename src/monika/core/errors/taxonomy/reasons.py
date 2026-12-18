@@ -89,6 +89,7 @@ class FailoverReason(str, Enum):
     SPREAD_TOO_WIDE = "spread_too_wide"
     ORDER_TIMEOUT = "order_timeout"
 
+    INTERNAL_CLIENT_ERROR = "internal_client_error"
     UNKNOWN = "unknown"
 
     @property

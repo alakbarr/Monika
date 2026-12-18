@@ -627,17 +627,28 @@ class StreamRelay:
         if (total_input_tokens > 0 or total_output_tokens > 0) and save_usage_fn is not None:
             try:
                 model_name_telemetry = cls.get_client_str_attr(harness.llm_client, "model_name", "model", default="")
-                save_res = save_usage_fn(
-                    model_name=model_name_telemetry,
-                    task_name=stage_name,
-                    input_tokens=total_input_tokens,
-                    output_tokens=total_output_tokens,
-                    session=session,
-                    task_role=harness.task_role or stage_name,
-                    cached_tokens=total_cached_tokens,
-                    thinking_tokens=total_thinking_tokens,
-                    from_agent_harness=True,
-                )
+                raw_prefix_hash = getattr(getattr(harness, "_active_surface", None), "prefix_hash", None)
+                surface_prefix_hash = raw_prefix_hash if isinstance(raw_prefix_hash, str) and raw_prefix_hash else None
+                save_kwargs: Dict[str, Any] = {
+                    "model_name": model_name_telemetry,
+                    "task_name": stage_name,
+                    "input_tokens": total_input_tokens,
+                    "output_tokens": total_output_tokens,
+                    "session": session,
+                    "task_role": harness.task_role or stage_name,
+                    "cached_tokens": total_cached_tokens,
+                    "thinking_tokens": total_thinking_tokens,
+                    "from_agent_harness": True,
+                }
+                if surface_prefix_hash is not None:
+                    try:
+                        params = inspect.signature(save_usage_fn).parameters
+                        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+                        if "prefix_hash" in params or has_var_kw:
+                            save_kwargs["prefix_hash"] = surface_prefix_hash
+                    except (TypeError, ValueError) as sig_err:
+                        logger.debug("Token usage save signature inspection skipped: %s", sig_err)
+                save_res = save_usage_fn(**save_kwargs)
                 if inspect.isawaitable(save_res):
                     await save_res
             except Exception as tok_err:

@@ -573,3 +573,178 @@ def test_recursive_harness_cycle_zero_sizer_warning_and_live_mt5_isolated(tmp_pa
         assert spy_mt5.symbol_info.call_count == 0
     finally:
         ServiceContainer.reset()
+
+
+@pytest.mark.asyncio
+async def test_internal_client_bug_classification_and_antigravity_tool_agent_no_failover(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Verify internal Python adapter TypeErrors classify as INTERNAL_CLIENT_ERROR with error log, and fixed Antigravity run_tool_agent never fails over."""
+    import json
+
+    import httpx
+    from openai._client import AsyncOpenAI as RealAsyncOpenAI
+
+    from monika.infrastructure.providers.antigravity_provider import AntigravityProvider
+
+    # 1. Classifier distinguishes local Python TypeError/AttributeError/NameError from UNKNOWN
+    r_type, d_type = classify_error(
+        TypeError("AsyncCompletions.create() got an unexpected keyword argument 'prefix_hash'")
+    )
+    assert r_type == FailoverReason.INTERNAL_CLIENT_ERROR
+    assert "Internal client/adapter bug (TypeError)" in d_type
+    assert r_type.should_failover is True
+    assert r_type.backoff_seconds == 0.0
+    assert r_type.max_retries == 0
+
+    r_attr, _ = classify_error(AttributeError("'NoneType' object has no attribute 'foo'"))
+    assert r_attr == FailoverReason.INTERNAL_CLIENT_ERROR
+
+    r_name, _ = classify_error(NameError("name 'x' is not defined"))
+    assert r_name == FailoverReason.INTERNAL_CLIENT_ERROR
+
+    class _StatusTypeError(TypeError):
+        status_code = 500
+
+    assert classify_error(_StatusTypeError("server failure"))[0] == FailoverReason.SERVER_ERROR
+
+    # 2. FallbackClientWrapper logs [InternalClientBug] at ERROR level and still fails over safely
+    settings = {
+        "llm": {
+            "providers": {"antigravity": {"enabled": True, "streaming": False}, "gemini": {"enabled": True}},
+            "model_catalog": {
+                "gemini-4-neon-antigravity": {"provider": "antigravity", "wire_model": "gemini-4-neon"},
+                "gemini-3.5-flash-lite": {"provider": "gemini", "wire_model": "gemini-3.5-flash-lite"},
+            },
+            "task_roles": {
+                "debate_judge": {
+                    "primary": "gemini-4-neon-antigravity",
+                    "fallback_1": "gemini-3.5-flash-lite",
+                }
+            },
+        }
+    }
+    FallbackClientWrapper._shared_role_slot_cooldowns.pop("debate_judge", None)
+    FallbackClientWrapper._shared_role_backoff.pop("debate_judge", None)
+    FallbackClientWrapper._shared_role_cooldown_reasons.pop("debate_judge", None)
+
+    factory = LLMFactory(settings)
+    wrapper = FallbackClientWrapper(
+        factory,
+        "gemini-4-neon-antigravity",
+        ["gemini-3.5-flash-lite"],
+        settings["llm"]["task_roles"]["debate_judge"],
+        task_role="debate_judge",
+    )
+    bad_primary = MagicMock(
+        run_tool_agent=AsyncMock(side_effect=TypeError("bad kwarg")),
+        set_thinking_budget=MagicMock(),
+    )
+    good_fb = MagicMock(
+        run_tool_agent=AsyncMock(return_value=SimpleNamespace(choices=[], content="fb-ok")),
+        set_thinking_budget=MagicMock(),
+    )
+
+    caplog.set_level(logging.ERROR, logger="TradingAgent.LLMFactory")
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            factory,
+            "_create_client_instance",
+            lambda model, *_a, **_kw: bad_primary if "antigravity" in model else good_fb,
+        )
+        fb_res = await execute_with_fallback(wrapper, "run_tool_agent", [{"role": "user", "content": "hi"}], [], "sys")
+    assert fb_res.content == "fb-ok"
+    assert any("[InternalClientBug]" in rec.message and rec.levelno == logging.ERROR for rec in caplog.records)
+
+    # 3. Real AntigravityProvider + AsyncOpenAI succeeds on primary without triggering fallback
+    FallbackClientWrapper._shared_role_slot_cooldowns.pop("debate_judge", None)
+    FallbackClientWrapper._shared_role_backoff.pop("debate_judge", None)
+    FallbackClientWrapper._shared_role_cooldown_reasons.pop("debate_judge", None)
+
+    def _mock_ag_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        if body.get("stream"):
+            chunk1 = {
+                "id": "chatcmpl-ag",
+                "object": "chat.completion.chunk",
+                "created": 1700000000,
+                "model": body.get("model", "gemini-4-neon"),
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {"role": "assistant", "content": json.dumps({"verdict": "HOLD"})},
+                        "finish_reason": None,
+                    }
+                ],
+            }
+            chunk2 = {
+                "id": "chatcmpl-ag",
+                "object": "chat.completion.chunk",
+                "created": 1700000000,
+                "model": body.get("model", "gemini-4-neon"),
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 20, "completion_tokens": 5, "total_tokens": 25},
+            }
+            sse = f"data: {json.dumps(chunk1)}\n\ndata: {json.dumps(chunk2)}\n\ndata: [DONE]\n\n"
+            return httpx.Response(200, content=sse.encode("utf-8"), headers={"content-type": "text/event-stream"})
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-ag",
+                "object": "chat.completion",
+                "created": 1700000000,
+                "model": body.get("model", "gemini-4-neon"),
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": json.dumps({"verdict": "HOLD"})},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 20, "completion_tokens": 5, "total_tokens": 25},
+            },
+        )
+
+    http_ag = httpx.AsyncClient(transport=httpx.MockTransport(_mock_ag_handler))
+    try:
+        ag_client = AntigravityProvider(
+            model="gemini-4-neon-antigravity",
+            api_key="antigravity_local_token",
+            settings=settings,
+            role="debate_judge",
+        )
+        ag_client.client = RealAsyncOpenAI(
+            api_key="antigravity_local_token",
+            base_url="http://127.0.0.1:41999/v1",
+            http_client=http_ag,
+            max_retries=0,
+        )
+        wrapper2 = FallbackClientWrapper(
+            factory,
+            "gemini-4-neon-antigravity",
+            ["gemini-3.5-flash-lite"],
+            settings["llm"]["task_roles"]["debate_judge"],
+            task_role="debate_judge",
+        )
+        never_called_fb = MagicMock(
+            run_tool_agent=AsyncMock(side_effect=AssertionError("Fallback should not be called")),
+            set_thinking_budget=MagicMock(),
+        )
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                factory,
+                "_create_client_instance",
+                lambda model, *_a, **_kw: ag_client if "antigravity" in model else never_called_fb,
+            )
+            ag_res = await execute_with_fallback(
+                wrapper2,
+                "run_tool_agent",
+                [{"role": "user", "content": "Judge"}],
+                [],
+                "sys",
+                prefix_hash="sha_real_surface_probe",
+            )
+        assert "HOLD" in ag_res.choices[0].message.content
+        assert wrapper2._active_slot == "primary"
+    finally:
+        await http_ag.aclose()
