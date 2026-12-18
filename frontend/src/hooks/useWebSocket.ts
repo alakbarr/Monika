@@ -193,6 +193,11 @@ export const useWebSocket = () => {
               }
               state.fetchQuick();
               break;
+            case 'agent_room_event':
+            case 'agent_interrupt':
+            case 'orchestration_update':
+              window.dispatchEvent(new CustomEvent('monika:agent-room-event', { detail: event }));
+              break;
             default:
               break;
           }

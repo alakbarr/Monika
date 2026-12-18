@@ -121,8 +121,21 @@ describe('useWebSocket', () => {
     ws1.onmessage?.({ data: JSON.stringify({ type: 'steer_injected' }) });
     ws1.onmessage?.({ data: JSON.stringify({ type: 'analysis_cycle_start', payload: { id: 3 } }) });
     ws1.onmessage?.({ data: JSON.stringify({ type: 'analysis_step_start' }) });
+    const roomEvents: string[] = [];
+    const onRoom = (e: Event) => {
+      const ce = e as CustomEvent<{ type?: string }>;
+      if (ce.detail?.type) roomEvents.push(ce.detail.type);
+    };
+    window.addEventListener('monika:agent-room-event', onRoom);
+
     ws1.onmessage?.({ data: JSON.stringify({ type: 'analysis_step_complete', payload: { id: 4 } }) });
     ws1.onmessage?.({ data: JSON.stringify({ type: 'analysis_cycle_complete' }) });
+    ws1.onmessage?.({ data: JSON.stringify({ type: 'agent_room_event', payload: { group_id: 'macro' } }) });
+    ws1.onmessage?.({ data: JSON.stringify({ type: 'agent_interrupt', payload: { group_id: 'macro', interrupted: true } }) });
+    ws1.onmessage?.({ data: JSON.stringify({ type: 'orchestration_update', payload: {} }) });
+
+    window.removeEventListener('monika:agent-room-event', onRoom);
+    expect(roomEvents).toEqual(['agent_room_event', 'agent_interrupt', 'orchestration_update']);
 
     expect(updateTickPriceMock).toHaveBeenCalledTimes(1);
     expect(updateTickPriceMock).toHaveBeenCalledWith({ symbol: 'EURUSD', bid: 1.09 });

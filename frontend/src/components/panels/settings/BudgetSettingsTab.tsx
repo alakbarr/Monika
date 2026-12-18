@@ -66,6 +66,12 @@ export const BudgetSettingsTab: React.FC = () => {
     weekly_budget_usd: '5',
     monthly_budget_usd: '15',
   });
+  const [autonomousBucket, setAutonomousBucket] = useState<BucketDraft>({
+    enforce: false,
+    daily_budget_usd: '',
+    weekly_budget_usd: '',
+    monthly_budget_usd: '',
+  });
 
   const [provLimits, setProvLimits] = useState<Record<string, ProviderRateDraft>>({});
   const [showAdvancedBuckets, setShowAdvancedBuckets] = useState(false);
@@ -109,6 +115,15 @@ export const BudgetSettingsTab: React.FC = () => {
           daily_budget_usd: gb.daily_budget_usd != null ? String(gb.daily_budget_usd) : '',
           weekly_budget_usd: gb.weekly_budget_usd != null ? String(gb.weekly_budget_usd) : '',
           monthly_budget_usd: gb.monthly_budget_usd != null ? String(gb.monthly_budget_usd) : '',
+        });
+      }
+      const ab = (res.buckets as Record<string, { enforce?: boolean; daily_budget_usd?: number | null; weekly_budget_usd?: number | null; monthly_budget_usd?: number | null } | undefined> | undefined)?.autonomous;
+      if (ab) {
+        setAutonomousBucket({
+          enforce: Boolean(ab.enforce ?? false),
+          daily_budget_usd: ab.daily_budget_usd != null ? String(ab.daily_budget_usd) : '',
+          weekly_budget_usd: ab.weekly_budget_usd != null ? String(ab.weekly_budget_usd) : '',
+          monthly_budget_usd: ab.monthly_budget_usd != null ? String(ab.monthly_budget_usd) : '',
         });
       }
 
@@ -195,6 +210,12 @@ export const BudgetSettingsTab: React.FC = () => {
             weekly_budget_usd: toOptNum(generalBucket.weekly_budget_usd) ?? null,
             monthly_budget_usd: toOptNum(generalBucket.monthly_budget_usd) ?? null,
           },
+          autonomous: {
+            enforce: autonomousBucket.enforce,
+            daily_budget_usd: toOptNum(autonomousBucket.daily_budget_usd) ?? null,
+            weekly_budget_usd: toOptNum(autonomousBucket.weekly_budget_usd) ?? null,
+            monthly_budget_usd: toOptNum(autonomousBucket.monthly_budget_usd) ?? null,
+          },
         },
         provider_rate_limits: providerRateLimits,
       });
@@ -207,10 +228,10 @@ export const BudgetSettingsTab: React.FC = () => {
     }
   };
 
-  const handleClearPause = async () => {
+  const handleClearPause = async (bucket?: 'trading' | 'general' | 'autonomous') => {
     setFeedback(null);
     try {
-      const res = await api.clearBudgetPause();
+      const res = await api.clearBudgetPause(bucket);
       setFeedback({ type: 'ok', msg: res.message || 'Budget pause cleared.' });
       await loadBudget();
     } catch (err) {
@@ -275,6 +296,17 @@ export const BudgetSettingsTab: React.FC = () => {
 
               <div className="ws-section-body">
                 <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', padding: '8px 12px', borderRadius: '8px', background: 'var(--color-well)', border: '1px solid var(--color-rule-soft)' }}>
+                    <label className="ws-switch" style={{ fontSize: '12px', fontFamily: 'var(--font-mono)', fontWeight: 600 }}>
+                      <input type="checkbox" checked={enforce} onChange={(e) => setEnforce(e.target.checked)} />
+                      <span className="ws-switch-track" aria-hidden="true" />
+                      <span>ENFORCE BUDGET BREAKER</span>
+                    </label>
+                    <span className={`ws-pill ${enforce ? 'ws-pill--warn' : 'ws-pill--gain'}`} style={{ fontFamily: 'var(--font-mono)', fontSize: '11px' }}>
+                      {enforce ? 'ENFORCED' : 'UNLIMITED MODE (NO CAP)'}
+                    </span>
+                  </div>
+
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '10px' }}>
                     <label style={LABEL_STYLE}>
                       DAILY BUDGET (USD)
@@ -355,6 +387,28 @@ export const BudgetSettingsTab: React.FC = () => {
 
                           <div className="ws-field-card">
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                              <strong style={{ fontSize: '12px' }}>Autonomous Orchestrator Bucket</strong>
+                              <label className="ws-switch" style={{ fontSize: '11px' }}>
+                                <input type="checkbox" aria-label="Autonomous bucket enforce" checked={autonomousBucket.enforce} onChange={(e) => setAutonomousBucket({ ...autonomousBucket, enforce: e.target.checked })} />
+                                <span className="ws-switch-track" aria-hidden="true" />
+                                <span>Enforce</span>
+                              </label>
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
+                              <label style={LABEL_STYLE}>Daily $<input type="number" step="0.5" min="0" placeholder="∞" aria-label="Autonomous bucket daily USD" value={autonomousBucket.daily_budget_usd} onChange={(e) => setAutonomousBucket({ ...autonomousBucket, daily_budget_usd: e.target.value })} className="ws-field-control ws-field-control--full tabular-nums" /></label>
+                              <label style={LABEL_STYLE}>Weekly $<input type="number" step="1" min="0" placeholder="∞" aria-label="Autonomous bucket weekly USD" value={autonomousBucket.weekly_budget_usd} onChange={(e) => setAutonomousBucket({ ...autonomousBucket, weekly_budget_usd: e.target.value })} className="ws-field-control ws-field-control--full tabular-nums" /></label>
+                              <label style={LABEL_STYLE}>Monthly $<input type="number" step="1" min="0" placeholder="∞" aria-label="Autonomous bucket monthly USD" value={autonomousBucket.monthly_budget_usd} onChange={(e) => setAutonomousBucket({ ...autonomousBucket, monthly_budget_usd: e.target.value })} className="ws-field-control ws-field-control--full tabular-nums" /></label>
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px', fontSize: '10.5px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)' }}>
+                              <span>{autonomousBucket.enforce && enforce ? 'Cap Active' : 'Unlimited'}</span>
+                              <button type="button" className="ws-btn-subtle" onClick={() => void handleClearPause('autonomous')}>
+                                Clear Autonomous Pause
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="ws-field-card">
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                               <strong style={{ fontSize: '12px' }}>Per-Cycle Budget</strong>
                               <label className="ws-switch" style={{ fontSize: '11px' }}>
                                 <input type="checkbox" checked={cycleEnforce} onChange={(e) => setCycleEnforce(e.target.checked)} />
@@ -430,13 +484,7 @@ export const BudgetSettingsTab: React.FC = () => {
                     </div>
                   )}
 
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', paddingTop: '4px' }}>
-                    <label className="ws-switch" style={{ fontSize: '12px', fontFamily: 'var(--font-mono)', fontWeight: 600 }}>
-                      <input type="checkbox" checked={enforce} onChange={(e) => setEnforce(e.target.checked)} />
-                      <span className="ws-switch-track" aria-hidden="true" />
-                      <span>ENFORCE BUDGET BREAKER</span>
-                    </label>
-
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: '12px', paddingTop: '4px' }}>
                     <button type="submit" className="ws-btn-primary" disabled={saving}>
                       {saving ? 'SAVING...' : 'SAVE BUDGET & LIMITS'}
                     </button>

@@ -2,10 +2,15 @@ import { apiDel, apiGet, apiGetText, apiPatch, apiPost, apiPostForm, apiPut, ens
 import { coreAndTradingApi } from './apiCore';
 import { onboardingRemoteApi } from './apiOnboardingRemote';
 import type {
+  AgentDirectiveCreateRequest,
+  AgentDirectiveListResponse,
+  AgentDirectiveResponse,
+  AgentFeedbackListResponse,
   AgentGroupChatRequest,
   AgentGroupChatResponse,
   AgentGroupMessagesResponse,
   AgentHierarchyResponse,
+  AgentInterruptClearResponse,
   AgentInterruptResponse,
   AgentMemoriesResponse,
   AgentMemoryMutationResponse,
@@ -13,6 +18,7 @@ import type {
   AgentMemoryUpsertRequest,
   AgentTaskReportsResponse,
   AggregatedSentimentResponse,
+  AutonomousIncidentListResponse,
   BacktestRunDetailsResponse,
   BacktestRunRequest,
   BacktestRunsResponse,
@@ -71,6 +77,7 @@ import type {
   CycleTraceSummaryResponse,
   DecisionDossierResponse,
   DecisionReflectionItem,
+  ExecutiveDigestResponse,
   FearGreedResponse,
   FedWatchResponse,
   GraphStateResponse,
@@ -105,6 +112,7 @@ import type {
   NewsFeedResponse,
   NewsFetchFullResponse,
   OrderLogItem,
+  OrchestrationStatusResponse,
   PendingOrderModifyRequest,
   PendingOrderMutationResponse,
   PendingOrdersResponse,
@@ -116,6 +124,9 @@ import type {
   PluginInstallResponse,
   PluginToggleResponse,
   PluginsResponse,
+  ProactiveProposalDecideRequest,
+  ProactiveProposalListResponse,
+  ProactiveProposalResponse,
   PromptCacheMetricsResponse,
   ProviderDetailResponse,
   ProviderListResponse,
@@ -504,6 +515,36 @@ export const api = {
     apiPost<AgentGroupChatResponse>(`/agents/groups/${encodeURIComponent(groupId)}/chat`, payload),
   interruptAgentGroup: (groupId: string, reason?: string) =>
     apiPost<AgentInterruptResponse>(`/agents/groups/${encodeURIComponent(groupId)}/interrupt`, reason ? { reason } : {}),
+  clearAgentGroupInterrupt: (groupId: string) =>
+    apiDel<AgentInterruptClearResponse>(`/agents/groups/${encodeURIComponent(groupId)}/interrupt`),
+  orchestrationStatus: () => apiGet<OrchestrationStatusResponse>('/orchestration/status'),
+  orchestrationDirectives: (groupId?: string, status?: string, limit = 50) => {
+    const sp = new URLSearchParams();
+    if (groupId) sp.set('group_id', groupId);
+    if (status) sp.set('status', status);
+    sp.set('limit', String(limit));
+    return apiGet<AgentDirectiveListResponse>(`/orchestration/directives?${sp.toString()}`);
+  },
+  createOrchestrationDirective: (payload: AgentDirectiveCreateRequest) =>
+    apiPost<AgentDirectiveResponse>('/orchestration/directives', payload),
+  orchestrationIncidents: (status?: string, limit = 50) =>
+    apiGet<AutonomousIncidentListResponse>(
+      `/orchestration/incidents?limit=${limit}${status ? `&status=${encodeURIComponent(status)}` : ''}`,
+    ),
+  orchestrationProposals: (status?: string, limit = 50) =>
+    apiGet<ProactiveProposalListResponse>(
+      `/orchestration/proposals?limit=${limit}${status ? `&status=${encodeURIComponent(status)}` : ''}`,
+    ),
+  decideOrchestrationProposal: (proposalId: string, payload: ProactiveProposalDecideRequest) =>
+    apiPost<ProactiveProposalResponse>(`/orchestration/proposals/${encodeURIComponent(proposalId)}/decide`, payload),
+  orchestrationFeedback: (groupId?: string, targetRole?: string, limit = 50) => {
+    const sp = new URLSearchParams();
+    if (groupId) sp.set('group_id', groupId);
+    if (targetRole) sp.set('target_role', targetRole);
+    sp.set('limit', String(limit));
+    return apiGet<AgentFeedbackListResponse>(`/orchestration/feedback?${sp.toString()}`);
+  },
+  triggerExecutiveDigest: () => apiPost<ExecutiveDigestResponse>('/orchestration/digest/trigger', {}),
 
   // Workspace 1: Per-Agent Isolated Memories & Core Layers
   memoryCoreLayers: (chronicleLimit = 30) =>
@@ -585,7 +626,7 @@ export const api = {
   budgetAndLimits: () => apiGet<BudgetAndLimitsResponse>('/config/budget-and-limits'),
   updateBudgetAndLimits: (payload: BudgetAndLimitsUpdateRequest) =>
     apiPut<BudgetAndLimitsResponse>('/config/budget-and-limits', payload),
-  clearBudgetPause: (bucket?: 'trading' | 'general') =>
+  clearBudgetPause: (bucket?: 'trading' | 'general' | 'autonomous') =>
     apiPost<{ status: string; message: string }>('/config/budget/clear-pause', bucket ? { bucket } : {}),
   mcpTools: () => apiGet<McpToolsResponse>('/mcp/tools'),
   mcpClients: () => apiGet<McpClientsListResponse>('/mcp/clients'),

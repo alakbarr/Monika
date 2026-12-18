@@ -8,6 +8,12 @@ import { api } from '../../../lib/api';
 import { useDashboardStore } from '../../../store/dashboardStore';
 import { RESUME_CHAT_SESSION_EVENT, requestResumeChatSession } from '../../../hooks/useAgentChatWs';
 import { asArray, asString, formatErrorMessage } from '../../../lib/safeCollection';
+import {
+  computeDomainLeadCount,
+  extractLiveRoomMessages,
+  filterRoomMessages,
+  mergeMessagesById,
+} from '../agentRoomMerge';
 
 const mockHierarchy = {
   status: 'success',
@@ -153,7 +159,7 @@ describe('Fase 2C Workspace 1 Panels & API Contracts', () => {
     } as never);
 
     render(<SubAgentsWorkspace />);
-    await waitFor(() => expect(screen.getByText('Monika + 7 Leads')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Monika + 1 Leads')).toBeInTheDocument());
 
     // Open collapsible Models drawer -> inline model selector live sync
     fireEvent.click(screen.getByRole('button', { name: /Models \(2\)/i }));
@@ -183,6 +189,152 @@ describe('Fase 2C Workspace 1 Panels & API Contracts', () => {
     await waitFor(() => expect(screen.getByText('FAST-REFLEX')).toBeInTheDocument());
     fireEvent.change(screen.getByLabelText('Target agent'), { target: { value: 'decision_position_guard' } });
     expect(screen.getByPlaceholderText(/FAST-REFLEX classifier does not accept free-form chat/)).toBeDisabled();
+
+    // Verify pure helper edges (dedup merge, >200 cap, filters, fallback lead count, live extraction)
+    const many = Array.from({ length: 205 }, (_, idx) => ({
+      id: idx + 1,
+      group_id: 'macro',
+      sender_role: 'macro',
+      sender_type: 'lead',
+      message_type: 'chat',
+      content: `m${idx}`,
+    }));
+    const capped = mergeMessagesById(many as never, [
+      { id: 205, group_id: 'macro', sender_role: 'macro', sender_type: 'lead', message_type: 'report', content: 'updated' } as never,
+    ], 200);
+    expect(capped).toHaveLength(200);
+    expect(capped[capped.length - 1].content).toBe('updated');
+    expect(computeDomainLeadCount([], 8)).toBe(8);
+    expect(extractLiveRoomMessages({})).toEqual([]);
+    const mixed = [
+      { id: 1, message_type: 'report', content: 'r' },
+      { id: 2, message_type: 'obstacle', content: 'o' },
+      { id: 3, message_type: 'feedback', content: 'f' },
+    ] as never;
+    expect(filterRoomMessages(mixed, 'all')).toHaveLength(3);
+    expect(filterRoomMessages(mixed, 'reports')).toHaveLength(1);
+    expect(filterRoomMessages(mixed, 'obstacles')).toHaveLength(1);
+    expect(filterRoomMessages(mixed, 'feedback')).toHaveLength(1);
+  });
+
+  it('SubAgentsWorkspace handles live WebSocket room events, unread badges, RUNNING status, Resume Group, Digest, and feed filters', async () => {
+    vi.spyOn(api, 'agentsHierarchy').mockResolvedValue({
+      ...mockHierarchy,
+      groups: [
+        { ...mockHierarchy.groups[0], active_directives_count: 2, open_incidents_count: 1 },
+        { ...mockHierarchy.groups[1], running: true, interrupted: true, report_count: undefined },
+      ],
+    } as never);
+    vi.spyOn(api, 'configModels').mockResolvedValue(mockCatalogModels as never);
+    vi.spyOn(api, 'orchestrationStatus')
+      .mockResolvedValueOnce({
+        status: 'success',
+        daemon: { is_leader: true },
+        briefing: { active_directives_count: 2, open_incidents_count: 1, pending_proposals_count: 3 },
+      } as never)
+      .mockResolvedValue({
+        status: 'success',
+        daemon: { is_leader: false },
+        briefing: {},
+      } as never);
+    vi.spyOn(api, 'agentGroupMessages').mockResolvedValue({
+      group_id: 'orchestration',
+      count: 2,
+      messages: [
+        { id: 1, group_id: 'orchestration', sender_role: 'stage1_fundamental', sender_type: 'lead', message_type: 'report', content: 'Macro report', created_at: '2026-12-04T00:00:00Z' },
+        { id: 2, group_id: 'orchestration', sender_role: 'decision_news_realtime', sender_type: 'subagent', message_type: 'obstacle', content: 'News failed', created_at: '2026-12-04T00:01:00Z' },
+      ],
+    } as never);
+    vi.spyOn(api, 'agentGroupReports').mockResolvedValue({ group_id: 'orchestration', count: 0, reports: [] } as never);
+    const resumeSpy = vi.spyOn(api, 'clearAgentGroupInterrupt')
+      .mockResolvedValueOnce({
+        status: 'resumed',
+        group_id: 'portfolio_manager',
+        was_interrupted: true,
+        cleared_by: 'owner',
+        message: { id: 9, group_id: 'portfolio_manager', sender_role: 'owner', sender_type: 'user', message_type: 'resume', content: '[GROUP RESUMED]', created_at: '2026-12-04T00:05:00Z' },
+      } as never)
+      .mockRejectedValueOnce(new Error('resume failed'));
+    const digestSpy = vi.spyOn(api, 'triggerExecutiveDigest')
+      .mockResolvedValueOnce({ status: 'success', sent: true, delivered: true, queued_flushed: 2, slot_key: '2026-12-04:07', briefing: {} } as never)
+      .mockRejectedValueOnce(new Error('digest failed'));
+
+    render(<SubAgentsWorkspace />);
+    await waitFor(() => expect(screen.getByText('Pulse: LEADER ACTIVE')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Macro report')).toBeInTheDocument());
+    expect(screen.getByText('RUNNING')).toBeInTheDocument();
+
+    // Feed filter chips
+    fireEvent.click(screen.getByRole('button', { name: 'obstacles' }));
+    expect(screen.queryByText('Macro report')).not.toBeInTheDocument();
+    expect(screen.getByText('News failed')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'all' }));
+
+    // Trigger Executive Digest (success & error branch)
+    fireEvent.click(screen.getByRole('button', { name: 'Trigger Digest' }));
+    await waitFor(() => expect(digestSpy).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Trigger Digest' }));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('digest failed'));
+
+    // Malformed event, running_state, chat_turn in active room, report in background room -> unread badge
+    window.dispatchEvent(new CustomEvent('monika:agent-room-event', { detail: null }));
+    window.dispatchEvent(new CustomEvent('monika:agent-room-event', { detail: { type: 'agent_room_event', payload: { event: 'empty' } } }));
+    window.dispatchEvent(new CustomEvent('monika:agent-room-event', {
+      detail: {
+        type: 'agent_room_event',
+        payload: {
+          event: 'chat_turn',
+          group_id: 'orchestration',
+          user_message: { id: 3, group_id: 'orchestration', sender_role: 'user', sender_type: 'user', message_type: 'chat', content: 'Live ping' },
+          agent_message: { id: 4, group_id: 'orchestration', sender_role: 'monika', sender_type: 'orchestrator', message_type: 'feedback', content: 'Coaching note' },
+        },
+      },
+    }));
+    await waitFor(() => expect(screen.getByText('Coaching note')).toBeInTheDocument());
+
+    window.dispatchEvent(new CustomEvent('monika:agent-room-event', {
+      detail: {
+        type: 'agent_room_event',
+        payload: {
+          event: 'report_created',
+          group_id: 'portfolio_manager',
+          message: { id: 5, group_id: 'portfolio_manager', sender_role: 'portfolio_synthesis', sender_type: 'lead', message_type: 'report', content: 'Risk clear' },
+        },
+      },
+    }));
+    await waitFor(() => expect(screen.getByLabelText('Unread in portfolio_manager')).toHaveTextContent('+1'));
+
+    window.dispatchEvent(new CustomEvent('monika:agent-room-event', {
+      detail: {
+        type: 'agent_room_event',
+        payload: {
+          event: 'report_created',
+          group_id: 'orchestration',
+          message: { id: 6, group_id: 'orchestration', sender_role: 'monika', sender_type: 'orchestrator', message_type: 'report', content: 'Exec brief' },
+        },
+      },
+    }));
+    await waitFor(() => expect(screen.getByText('Exec brief')).toBeInTheDocument());
+
+    window.dispatchEvent(new CustomEvent('monika:agent-room-event', {
+      detail: { type: 'agent_room_event', payload: { event: 'running_state', group_id: 'orchestration', running: true } },
+    }));
+    window.dispatchEvent(new CustomEvent('monika:agent-room-event', {
+      detail: { type: 'orchestration_update', payload: { group_id: 'orchestration' } },
+    }));
+
+    // Switch to interrupted room, Resume Group (success & failure)
+    fireEvent.click(screen.getByText('Portfolio Manager Agent'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Resume Group/i })).toBeInTheDocument());
+    window.dispatchEvent(new CustomEvent('monika:agent-room-event', {
+      detail: { type: 'agent_interrupt', payload: { group_id: 'portfolio_manager', interrupted: false } },
+    }));
+    fireEvent.click(screen.getByRole('button', { name: /Resume Group/i }));
+    await waitFor(() => expect(resumeSpy).toHaveBeenCalledWith('portfolio_manager'));
+
+    // Also trigger error path on Resume Group
+    fireEvent.click(screen.getByRole('button', { name: /Resume Group/i }));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('resume failed'));
   });
 
   it('SubAgentsWorkspace handles API errors and critical execution lock cleanly', async () => {

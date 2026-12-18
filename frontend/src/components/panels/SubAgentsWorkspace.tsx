@@ -14,12 +14,22 @@ import type {
   AgentRoleMetaItem,
   AgentTaskReportItem,
   ModelCatalogEntryItem,
+  OrchestrationStatusResponse,
 } from '../../types/openapi';
+import {
+  computeDomainLeadCount,
+  extractLiveRoomMessages,
+  filterRoomMessages,
+  mergeMessagesById,
+  type RoomFeedFilter,
+} from './agentRoomMerge';
 import { AutonomousMissionsTab } from './AutonomousMissionsTab';
 import {
+  Activity,
   ChevronDown,
   ChevronRight,
   PauseOctagon,
+  Play,
   RefreshCw,
   Send,
   ShieldAlert,
@@ -42,6 +52,9 @@ export const SubAgentsWorkspace: React.FC = () => {
 
   const [messages, setMessages] = useState<AgentGroupMessageItem[]>([]);
   const [reports, setReports] = useState<AgentTaskReportItem[]>([]);
+  const [unreadByGroup, setUnreadByGroup] = useState<Record<string, number>>({});
+  const [feedFilter, setFeedFilter] = useState<RoomFeedFilter>('all');
+  const [orchPulse, setOrchPulse] = useState<OrchestrationStatusResponse | null>(null);
   const [targetRole, setTargetRole] = useState<string>('monika');
   const [inputText, setInputText] = useState('');
   const [interruptReason, setInterruptReason] = useState('');
@@ -60,6 +73,13 @@ export const SubAgentsWorkspace: React.FC = () => {
       setCriticalLocked(Boolean(hier.critical_execution_locked));
       setCriticalReason(hier.critical_reason ?? null);
       setModels(asArray(cat.models));
+      if (typeof api.orchestrationStatus === 'function') {
+        try {
+          setOrchPulse(await api.orchestrationStatus());
+        } catch {
+          // optional orchestration pulse endpoint
+        }
+      }
     } catch (err: unknown) {
       setNotice({ type: 'err', text: formatErrorMessage(err) });
     } finally {
@@ -100,9 +120,44 @@ export const SubAgentsWorkspace: React.FC = () => {
     if (!activeGroupId || !activeLeadRole) return;
     setTargetRole(activeLeadRole);
     setInterruptOpen(false);
+    setUnreadByGroup((prev) => (prev[activeGroupId] ? { ...prev, [activeGroupId]: 0 } : prev));
     void loadRoomData(activeGroupId);
   }, [activeGroupId, activeLeadRole, loadRoomData]);
 
+  useEffect(() => {
+    const onRoomEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ type?: string; payload?: Record<string, unknown> }>).detail;
+      if (!detail || !detail.payload) return;
+      const p = detail.payload;
+      const gid = typeof p.group_id === 'string' ? p.group_id : '';
+      if (detail.type === 'orchestration_update') {
+        void loadHierarchyAndModels();
+        return;
+      }
+      if (detail.type === 'agent_interrupt' && gid) {
+        setGroups((prev) => prev.map((g) => (g.group_id === gid ? { ...g, interrupted: Boolean(p.interrupted) } : g)));
+      }
+      if (detail.type === 'agent_room_event' && p.event === 'running_state' && gid) {
+        setGroups((prev) => prev.map((g) => (g.group_id === gid ? { ...g, running: Boolean(p.running) } : g)));
+        return;
+      }
+      const incoming = extractLiveRoomMessages(p);
+      if (incoming.length === 0 || !gid) return;
+      if (gid === activeGroupId) {
+        setMessages((prev) => mergeMessagesById(prev, incoming, 200));
+      } else {
+        setUnreadByGroup((prev) => ({ ...prev, [gid]: (prev[gid] || 0) + incoming.length }));
+      }
+      if (p.event === 'report_created') {
+        setGroups((prev) => prev.map((g) => (g.group_id === gid ? { ...g, report_count: (g.report_count ?? 0) + 1 } : g)));
+      }
+    };
+    window.addEventListener('monika:agent-room-event', onRoomEvent);
+    return () => window.removeEventListener('monika:agent-room-event', onRoomEvent);
+  }, [activeGroupId, loadHierarchyAndModels]);
+
+  const domainLeadCount = activeGroup ? computeDomainLeadCount(groups, asArray(activeGroup.subagents).length) : 0;
+  const visibleMessages = filterRoomMessages(messages, feedFilter);
   const allMembers: AgentRoleMetaItem[] = activeGroup ? [activeGroup.lead, ...asArray(activeGroup.subagents)] : [];
   const selectedMember = allMembers.find((m) => m.role === targetRole);
   const isTargetFastReflex = Boolean(selectedMember?.is_fast_reflex);
@@ -154,6 +209,29 @@ export const SubAgentsWorkspace: React.FC = () => {
       setInterruptReason('');
       setInterruptOpen(false);
       setNotice({ type: 'ok', text: `Cooperative interrupt issued for ${activeGroup.label}` });
+      await loadHierarchyAndModels();
+    } catch (err: unknown) {
+      setNotice({ type: 'err', text: formatErrorMessage(err) });
+    }
+  };
+
+  const handleResumeGroup = async () => {
+    setNotice(null);
+    try {
+      const res = await api.clearAgentGroupInterrupt(activeGroup.group_id);
+      setMessages((prev) => mergeMessagesById(prev, [res.message], 200));
+      setNotice({ type: 'ok', text: `Resumed ${activeGroup.label}` });
+      await loadHierarchyAndModels();
+    } catch (err: unknown) {
+      setNotice({ type: 'err', text: formatErrorMessage(err) });
+    }
+  };
+
+  const handleTriggerDigest = async () => {
+    setNotice(null);
+    try {
+      const res = await api.triggerExecutiveDigest();
+      setNotice({ type: 'ok', text: `Executive digest sent (${res.queued_flushed} queued item(s) flushed)` });
       await loadHierarchyAndModels();
     } catch (err: unknown) {
       setNotice({ type: 'err', text: formatErrorMessage(err) });
@@ -258,7 +336,17 @@ export const SubAgentsWorkspace: React.FC = () => {
                       {grp.label}
                     </span>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>
+                      {grp.running && (
+                        <span className="ws-pill ws-pill--gain" style={{ fontSize: '9.5px', padding: '1px 5px' }}>
+                          <Activity size={9} /> RUNNING
+                        </span>
+                      )}
                       {grp.interrupted && <span className="ws-pill ws-pill--warn" style={{ fontSize: '10px', padding: '1px 5px' }}>INT</span>}
+                      {(unreadByGroup[grp.group_id] || 0) > 0 && (
+                        <span className="ws-pill ws-pill--warn" aria-label={`Unread in ${grp.group_id}`} style={{ fontSize: '9.5px', padding: '1px 5px' }}>
+                          +{unreadByGroup[grp.group_id]}
+                        </span>
+                      )}
                       <span style={{ fontSize: '10.5px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)' }}>
                         {grp.report_count}
                       </span>
@@ -266,6 +354,8 @@ export const SubAgentsWorkspace: React.FC = () => {
                   </div>
                   <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', width: '100%' }}>
                     {grp.lead.role} · {asArray(grp.subagents).length} sub
+                    {(grp.active_directives_count ?? 0) > 0 ? ` · ${grp.active_directives_count} dir` : ''}
+                    {(grp.open_incidents_count ?? 0) > 0 ? ` · ${grp.open_incidents_count} inc` : ''}
                   </span>
                 </button>
               );
@@ -296,8 +386,18 @@ export const SubAgentsWorkspace: React.FC = () => {
                       {activeGroup.label}
                     </strong>
                     <span className={`ws-pill${activeGroup.is_orchestration ? ' ws-pill--gain' : ''}`}>
-                      {activeGroup.is_orchestration ? 'Monika + 7 Leads' : `Lead: ${activeGroup.lead.role}`}
+                      {activeGroup.is_orchestration ? `Monika + ${domainLeadCount} Leads` : `Lead: ${activeGroup.lead.role}`}
                     </span>
+                    {activeGroup.interrupted && isAuthenticated && (
+                      <button
+                        type="button"
+                        onClick={() => void handleResumeGroup()}
+                        className="ws-pill ws-pill--gain"
+                        style={{ cursor: 'pointer', border: '1px solid var(--color-gain-border)' }}
+                      >
+                        <Play size={10} /> Resume Group
+                      </button>
+                    )}
                   </div>
                   <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-sans)' }}>
                     {activeGroup.description}
@@ -305,6 +405,16 @@ export const SubAgentsWorkspace: React.FC = () => {
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  {activeGroup.is_orchestration && isAuthenticated && (
+                    <button
+                      type="button"
+                      onClick={() => void handleTriggerDigest()}
+                      className="editorial-btn editorial-btn--ghost"
+                      style={{ height: '30px', padding: '0 10px', borderRadius: '8px', fontSize: '11.5px', fontFamily: 'var(--font-sans)', fontWeight: 500 }}
+                    >
+                      Trigger Digest
+                    </button>
+                  )}
                   <button
                     type="button"
                     aria-expanded={modelsOpen}
@@ -345,6 +455,44 @@ export const SubAgentsWorkspace: React.FC = () => {
                   </div>
                 </div>
               </div>
+
+              {activeGroup.is_orchestration && orchPulse && (
+                <div
+                  style={{
+                    padding: '6px 16px',
+                    background: 'var(--color-well)',
+                    borderBottom: '1px solid var(--color-rule-soft)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '12px',
+                    flexWrap: 'wrap',
+                    fontSize: '11px',
+                    fontFamily: 'var(--font-mono)',
+                    color: 'var(--color-ink-muted)',
+                  }}
+                >
+                  <span>Pulse: {orchPulse.daemon?.is_leader ? 'LEADER ACTIVE' : 'STANDBY'}</span>
+                  <span>Directives: {String(orchPulse.briefing?.active_directives_count ?? 0)}</span>
+                  <span>Incidents: {String(orchPulse.briefing?.open_incidents_count ?? 0)}</span>
+                  <span>Proposals: {String(orchPulse.briefing?.pending_proposals_count ?? 0)}</span>
+                </div>
+              )}
+
+              {viewMode === 'feed' && (
+                <div style={{ padding: '6px 16px', borderBottom: '1px solid var(--color-rule-soft)', display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                  {(['all', 'reports', 'obstacles', 'feedback'] as const).map((flt) => (
+                    <button
+                      key={flt}
+                      type="button"
+                      onClick={() => setFeedFilter(flt)}
+                      className={`ws-pill${feedFilter === flt ? ' ws-pill--gain' : ''}`}
+                      style={{ cursor: 'pointer', fontSize: '10.5px', textTransform: 'capitalize' }}
+                    >
+                      {flt}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {/* Collapsible Compact Aligned Model Grid */}
               {modelsOpen && (
@@ -449,7 +597,7 @@ export const SubAgentsWorkspace: React.FC = () => {
                   </div>
                 )}
 
-                {!loadingRoom && viewMode === 'feed' && messages.length === 0 && (
+                {!loadingRoom && viewMode === 'feed' && visibleMessages.length === 0 && (
                   <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '12.5px', color: 'var(--color-ink-muted)' }}>
                     No messages or reports recorded in {activeGroup.label} yet.
                   </div>
@@ -457,9 +605,10 @@ export const SubAgentsWorkspace: React.FC = () => {
 
                 {!loadingRoom &&
                   viewMode === 'feed' &&
-                  messages.map((m) => {
+                  visibleMessages.map((m) => {
                     const isUser = m.sender_role === 'user';
                     const isInterrupt = m.message_type === 'interrupt';
+                    const isObstacle = m.message_type === 'obstacle';
                     return (
                       <div
                         key={m.id}
@@ -470,11 +619,16 @@ export const SubAgentsWorkspace: React.FC = () => {
                           gap: '4px',
                         }}
                       >
-                        <div style={{ fontSize: '10.5px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)', display: 'flex', gap: '8px' }}>
+                        <div style={{ fontSize: '10.5px', color: 'var(--color-ink-muted)', fontFamily: 'var(--font-mono)', display: 'flex', gap: '8px', alignItems: 'center' }}>
                           <span>
                             {m.sender_role}
                             {m.target_role ? ` → ${m.target_role}` : ''}
                           </span>
+                          {m.message_type !== 'chat' && (
+                            <span className={`ws-pill${isInterrupt || isObstacle ? ' ws-pill--loss' : ' ws-pill--gain'}`} style={{ fontSize: '9.5px', padding: '0 5px' }}>
+                              {m.message_type}
+                            </span>
+                          )}
                           <span>{fmt.utc(m.created_at)}</span>
                         </div>
                         <div

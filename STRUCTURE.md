@@ -400,6 +400,7 @@ Monika/
 │       │   │   │   │   ├── delegate_tool.py
 │       │   │   │   │   ├── doc_index_tool.py
 │       │   │   │   │   ├── document_parser.py
+│       │   │   │   │   ├── executive_orchestration_tools.py
 │       │   │   │   │   ├── file_tools.py
 │       │   │   │   │   ├── kanban_tools.py
 │       │   │   │   │   ├── lsp_tool.py
@@ -2421,6 +2422,7 @@ Monika/
 │       │   │   │   ├── observability.py
 │       │   │   │   ├── observability_graph.py
 │       │   │   │   ├── onboarding.py
+│       │   │   │   ├── orchestration.py
 │       │   │   │   ├── plugins.py
 │       │   │   │   ├── remote_devices.py
 │       │   │   │   ├── system.py
@@ -2439,6 +2441,7 @@ Monika/
 │       │   │   │   ├── missions.py
 │       │   │   │   ├── observability.py
 │       │   │   │   ├── onboarding.py
+│       │   │   │   ├── orchestration.py
 │       │   │   │   ├── remote_devices.py
 │       │   │   │   ├── risk.py
 │       │   │   │   ├── settings_vault.py
@@ -4387,6 +4390,7 @@ Monika/
 │   │   │   │   ├── test_dashboard_trading_routes_coverage.py
 │   │   │   │   ├── test_dashboard_ws_routes_coverage.py
 │   │   │   │   ├── test_device_auth_409_and_ws_revoke.py
+│   │   │   │   ├── test_executive_tools_and_orchestration_api.py
 │   │   │   │   ├── test_fase2a_models_and_sessions_routes.py
 │   │   │   │   ├── test_fase2b_routes.py
 │   │   │   │   ├── test_fase6_settings_vault_and_safe_mode.py
@@ -4696,4 +4700,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4197
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4201

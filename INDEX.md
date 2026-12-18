@@ -10903,6 +10903,25 @@
   - `store_validated_document_upload(raw_bytes: bytes) -> Dict[str, Any]`: Validate, parse, sanitize, and persist a document payload in bounded SpillStore.
   - `load_session_upload_attachments(session_id: str, attachments: Any) -> Tuple[Optional[bytes], List[str]]`: Safely resolve image bytes and quarantined document blocks from WS message attachments.
 
+#### `executive_orchestration_tools.py` - *Executive Orchestration Tools Giving Monika End-to-End Organizational Control.*
+- **Path**: [`src/monika/application/analysis/tools/domain/executive_orchestration_tools.py`](src/monika/application/analysis/tools/domain/executive_orchestration_tools.py)
+- **Classes**:
+  - `class GetOrganizationStatusInput(BaseModel)`: Input for inspecting Monika's 9-room agent organization and active control-plane queues.
+  - `class GetExecutiveBriefingInput(BaseModel)`: Input for fetching Monika's on-demand SSOT Executive Briefing.
+  - `class DispatchAgentDirectiveInput(BaseModel)`: Input for dispatching a single durable directive from Monika to a group Lead or subagent.
+  - `class OrchestrateAgentSwarmInput(BaseModel)`: Input for fanning out a coordinated directive in parallel across multiple agent groups.
+  - `class BroadcastAgentDirectiveInput(BaseModel)`: Input for broadcasting a cross-team directive via Orchestration HQ and domain rooms.
+  - `class EvaluateAndGiveFeedbackInput(BaseModel)`: Input for evaluating an agent deliverable/obstacle and storing coaching feedback.
+  - `class ControlAgentGroupInput(BaseModel)`: Input for interrupting, resuming, or checking runtime status of a domain room.
+- **Top-Level Functions**:
+  - `async handle_get_agent_organization_status(params: GetOrganizationStatusInput, context: Optional[Any]) -> str`: Return a concise JSON snapshot of Monika's 9-room agent organization and active daemon status.
+  - `async handle_get_executive_briefing(params: GetExecutiveBriefingInput, context: Optional[Any]) -> str`: Fetch Monika's unified Executive Briefing (and optionally dispatch the formatted digest).
+  - `async handle_dispatch_agent_directive(params: DispatchAgentDirectiveInput, context: Optional[Any]) -> str`: Dispatch a durable directive from Monika to a specific domain room Lead or subagent.
+  - `async handle_orchestrate_agent_swarm(params: OrchestrateAgentSwarmInput, context: Optional[Any]) -> str`: Coordinate parallel multi-group execution via TaskGroup and summarize responses.
+  - `async handle_broadcast_agent_directive(params: BroadcastAgentDirectiveInput, context: Optional[Any]) -> str`: Broadcast a cross-room directive from Monika to target domain Leads.
+  - `async handle_evaluate_and_give_feedback(params: EvaluateAndGiveFeedbackInput, context: Optional[Any]) -> str`: Evaluate a role deliverable or obstacle and issue persistent Monika coaching feedback.
+  - `async handle_control_agent_group(params: ControlAgentGroupInput, context: Optional[Any]) -> str`: Inspect, interrupt cooperatively, or resume a target domain room.
+
 #### `file_tools.py` - *Universal Filesystem Domain Tools.*
 - **Path**: [`src/monika/application/analysis/tools/domain/file_tools.py`](src/monika/application/analysis/tools/domain/file_tools.py)
 - **Classes**:
@@ -22599,6 +22618,18 @@
   - `async post_complete_onboarding(payload: CompleteOnboardingRequest, request: Request, container: ServiceContainer) -> dict[str, Any]`: Mark onboarding complete and promote a Standby TradingAgent when ready.
   - `async post_upgrade_tier(payload: UpgradeTierRequest, request: Request) -> dict[str, Any]`: Execute deterministic Trial (SQLite) to Full (PostgreSQL 16) tier migration.
 
+#### `orchestration.py`
+- **Path**: [`src/monika/interfaces/dashboard/routes/orchestration.py`](src/monika/interfaces/dashboard/routes/orchestration.py)
+- **Top-Level Functions**:
+  - `async get_orchestration_status(request: Request) -> dict[str, Any]`: Return single-leader daemon state and consolidated executive briefing.
+  - `async list_orchestration_directives(request: Request, group_id: Optional[str], status: Optional[str], ...) -> dict[str, Any]`: List durable executive directives across domain groups.
+  - `async create_orchestration_directive(payload: AgentDirectiveCreateRequest, request: Request) -> dict[str, Any]`: Issue a validated executive directive into the control plane and target room.
+  - `async list_orchestration_incidents(request: Request, status: Optional[str], limit: int) -> dict[str, Any]`: List autonomous Tier 0-3 self-healing and escalation incidents.
+  - `async list_orchestration_proposals(request: Request, status: Optional[str], limit: int) -> dict[str, Any]`: List proactive Lead proposals awaiting or completed by executive triage.
+  - `async decide_orchestration_proposal(proposal_id: str, payload: ProactiveProposalDecideRequest, request: Request) -> dict[str, Any]`: Approve, reject, or escalate a proactive Lead proposal.
+  - `async list_orchestration_feedback(request: Request, group_id: Optional[str], target_role: Optional[str], ...) -> dict[str, Any]`: List Monika's closed-loop evaluation & coaching feedback history.
+  - `async trigger_executive_digest(request: Request) -> dict[str, Any]`: Trigger immediate Executive Digest compilation and delivery.
+
 #### `plugins.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/plugins.py`](src/monika/interfaces/dashboard/routes/plugins.py)
 - **Classes**:
@@ -23059,6 +23090,25 @@
   - `class OnboardingCompleteResponse(ResponseSchema)`: Response confirming onboarding persistence and standby-to-active promotion.
   - `class UpgradeTierRequest(BaseSchema)`: Request to run deterministic Trial (SQLite) to Full (PostgreSQL 16) upgrade.
   - `class UpgradeTierResponse(ResponseSchema)`: Deterministic verification summary for Trial-to-Full database migration.
+
+#### `orchestration.py`
+- **Path**: [`src/monika/interfaces/dashboard/schemas/orchestration.py`](src/monika/interfaces/dashboard/schemas/orchestration.py)
+- **Classes**:
+  - `class AgentInterruptClearResponse(ResponseSchema)`
+  - `class OrchestrationStatusResponse(ResponseSchema)`
+  - `class AgentDirectiveItem(ResponseSchema)`
+  - `class AgentDirectiveListResponse(ResponseSchema)`
+  - `class AgentDirectiveCreateRequest(BaseSchema)`
+  - `class AgentDirectiveResponse(ResponseSchema)`
+  - `class AutonomousIncidentItem(ResponseSchema)`
+  - `class AutonomousIncidentListResponse(ResponseSchema)`
+  - `class ProactiveProposalItem(ResponseSchema)`
+  - `class ProactiveProposalListResponse(ResponseSchema)`
+  - `class ProactiveProposalDecideRequest(BaseSchema)`
+  - `class ProactiveProposalResponse(ResponseSchema)`
+  - `class AgentFeedbackItem(ResponseSchema)`
+  - `class AgentFeedbackListResponse(ResponseSchema)`
+  - `class ExecutiveDigestResponse(ResponseSchema)`
 
 #### `remote_devices.py` - *Pydantic schemas for S1-C remote pairing, paired devices, execution leases, tunnels, and config sync.*
 - **Path**: [`src/monika/interfaces/dashboard/schemas/remote_devices.py`](src/monika/interfaces/dashboard/schemas/remote_devices.py)

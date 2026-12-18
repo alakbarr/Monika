@@ -739,18 +739,53 @@ describe('SettingsWorkspace & All 7 Modular Tabs', () => {
 
     const bMany = render(<SettingsWorkspace initialTab="settings_budget" />);
     expect(await screen.findByText(/Provider Concurrency & Rate Limiters \(8\)/i)).toBeInTheDocument();
+    expect(screen.getByText('UNLIMITED MODE (NO CAP)')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Provider Concurrency & Rate Limiters \(8\)/i }));
     fireEvent.click(screen.getByRole('button', { name: /Provider Concurrency & Rate Limiters \(8\)/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Cost Buckets \(Trading vs General\)/i }));
+    fireEvent.click(screen.getByLabelText('Autonomous bucket enforce'));
+    fireEvent.change(screen.getByLabelText('Autonomous bucket daily USD'), { target: { value: '4' } });
+    fireEvent.change(screen.getByLabelText('Autonomous bucket weekly USD'), { target: { value: '12' } });
+    fireEvent.change(screen.getByLabelText('Autonomous bucket weekly USD'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Autonomous bucket monthly USD'), { target: { value: '20' } });
+    fireEvent.click(screen.getByRole('button', { name: /Clear Autonomous Pause/i }));
+    expect(await screen.findByText('Clear denied')).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText(/ENFORCE BUDGET BREAKER/i));
+    expect(screen.getByText('ENFORCED')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /SAVE BUDGET & LIMITS/i }));
     expect(await screen.findByText('Update budget denied')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /SAVE BUDGET & LIMITS/i }));
     expect(await screen.findByText('Failed updating budget.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /CLEAR BUDGET PAUSE/i }));
-    expect(await screen.findByText('Clear denied')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /CLEAR BUDGET PAUSE/i }));
     expect(await screen.findByText('Failed clearing budget pause.')).toBeInTheDocument();
     bMany.unmount();
+
+    // Hydrate explicit & nullish autonomous bucket limits cleanly
+    vi.spyOn(api, 'budgetAndLimits').mockResolvedValueOnce({
+      enforce: true,
+      buckets: {
+        trading: { enforce: true, daily_budget_usd: 4 },
+        general: { enforce: false },
+        autonomous: { enforce: true, daily_budget_usd: 2, weekly_budget_usd: 10, monthly_budget_usd: 30 },
+      },
+      provider_rate_limits: {},
+    } as never);
+    const bAuto = render(<SettingsWorkspace initialTab="settings_budget" />);
+    await waitFor(() => expect(screen.getByText('ENFORCED')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Cost Buckets \(Trading vs General\)/i }));
+    expect(screen.getByLabelText('Autonomous bucket daily USD')).toHaveValue(2);
+    bAuto.unmount();
+
+    vi.spyOn(api, 'budgetAndLimits').mockResolvedValueOnce({
+      enforce: false,
+      buckets: { autonomous: {} },
+      provider_rate_limits: {},
+    } as never);
+    const bAutoNull = render(<SettingsWorkspace initialTab="settings_budget" />);
+    await waitFor(() => expect(screen.getByText('UNLIMITED MODE (NO CAP)')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Cost Buckets \(Trading vs General\)/i }));
+    expect(screen.getByLabelText('Autonomous bucket enforce')).not.toBeChecked();
+    bAutoNull.unmount();
 
     // 6. PluginsMcpSettingsTab: load/save/test/delete error paths + empty servers
     vi.spyOn(api, 'mcpTools').mockRejectedValue(new Error('tools down'));
