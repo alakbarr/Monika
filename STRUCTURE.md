@@ -834,10 +834,14 @@ Monika/
 │       │   │   └── workflow.py
 │       │   ├── orchestrator/
 │       │   │   ├── __init__.py
+│       │   │   ├── _executive_wiring.py
 │       │   │   ├── _standby_helpers.py
 │       │   │   ├── agent.py
+│       │   │   ├── autonomous_executive_daemon.py
+│       │   │   ├── autonomous_self_healing.py
 │       │   │   ├── builder.py
 │       │   │   ├── entrypoints.py
+│       │   │   ├── executive_reporting_service.py
 │       │   │   ├── lifecycle.py
 │       │   │   ├── monitors.py
 │       │   │   ├── recovery.py
@@ -3661,6 +3665,7 @@ Monika/
 │   │   │   │   ├── test_team_compiler_live.py
 │   │   │   │   └── test_workflow_authoritative_checkpointer.py
 │   │   │   ├── orchestrator/
+│   │   │   │   ├── test_autonomous_executive_daemon_and_self_healing.py
 │   │   │   │   ├── test_onboarding_standby_and_pid_guard.py
 │   │   │   │   ├── test_orchestrator_entrypoints_and_builder.py
 │   │   │   │   ├── test_orchestrator_monitors_and_recovery.py
@@ -4691,4 +4696,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4192
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4197

@@ -430,6 +430,27 @@ def resolve_dm_complexity_override(
     return None
 
 
+def build_executive_pulse_block() -> str:
+    """Return a compact (<280 char) volatile Executive Pulse status line for Monika chat turns."""
+    try:
+        from monika.application.services.agent_interrupt_registry import get_agent_interrupt_registry
+        from monika.core.container import get_runtime_hook
+
+        daemon_hook = get_runtime_hook("get_autonomous_daemon_fn")
+        daemon_snap = daemon_hook()().status_snapshot() if callable(daemon_hook) else {}
+        reg_snap = get_agent_interrupt_registry().status_snapshot()
+        leader_str = "leader" if daemon_snap.get("is_leader") else "standby"
+        running_n = len(reg_snap.get("running_groups", ()))
+        interrupted_n = len(reg_snap.get("active_interrupts", {}))
+        return (
+            f"[EXECUTIVE_PULSE org=9_rooms mode={leader_str} running_groups={running_n} interrupted={interrupted_n}]"[
+                :280
+            ]
+        )
+    except Exception:
+        return ""
+
+
 def apply_free_tier_session_tag(
     *,
     session_id: str,
@@ -461,6 +482,7 @@ __all__ = [
     "MONIKA_SELF_HELP_GUIDANCE",
     "apply_free_tier_session_tag",
     "build_concise_runtime_snapshot",
+    "build_executive_pulse_block",
     "build_intent_cache_key",
     "build_interactive_chat_role_directive",
     "build_recent_outbound_block",

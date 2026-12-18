@@ -44,6 +44,7 @@ from monika.interfaces.dashboard.routes.observability import (
     observability_router,
 )
 from monika.interfaces.dashboard.routes.onboarding import onboarding_router
+from monika.interfaces.dashboard.routes.orchestration import orchestration_router
 from monika.interfaces.dashboard.routes.plugins import plugins_router
 from monika.interfaces.dashboard.routes.remote_devices import remote_devices_router
 from monika.interfaces.dashboard.routes.system import system_router
@@ -78,6 +79,7 @@ all_routers = [
     credentials_router,
     uploads_router,
     onboarding_router,
+    orchestration_router,
     remote_devices_router,
 ]
 
@@ -106,6 +108,7 @@ __all__ = [
     "credentials_router",
     "uploads_router",
     "onboarding_router",
+    "orchestration_router",
     "remote_devices_router",
     "all_routers",
     "get_container",

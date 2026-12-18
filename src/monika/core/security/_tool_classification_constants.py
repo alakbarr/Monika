@@ -359,6 +359,8 @@ AUDITED_PARALLEL_SAFE_READ_TOOLS: FrozenSet[str] = frozenset(
         "web_fetch",
         "search_social_sentiment",
         "inspect_ai_catalog",
+        "get_agent_organization_status",
+        "get_executive_briefing",
     }
 )
 

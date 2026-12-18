@@ -84,6 +84,319 @@
         "title": "ActivityLogItem",
         "type": "object"
       },
+      "AgentDirectiveCreateRequest": {
+        "properties": {
+          "eval_mode": {
+            "default": "async",
+            "enum": [
+              "async",
+              "caller_handles"
+            ],
+            "title": "Eval Mode",
+            "type": "string"
+          },
+          "group_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Group Id",
+            "type": "string"
+          },
+          "objective": {
+            "maxLength": 4000,
+            "minLength": 2,
+            "title": "Objective",
+            "type": "string"
+          },
+          "priority": {
+            "default": 2,
+            "maximum": 3.0,
+            "minimum": 0.0,
+            "title": "Priority",
+            "type": "integer"
+          },
+          "target_role": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Role"
+          }
+        },
+        "required": [
+          "group_id",
+          "objective"
+        ],
+        "title": "AgentDirectiveCreateRequest",
+        "type": "object"
+      },
+      "AgentDirectiveItem": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "directive_id": {
+            "title": "Directive Id",
+            "type": "string"
+          },
+          "error_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Text"
+          },
+          "eval_mode": {
+            "default": "async",
+            "title": "Eval Mode",
+            "type": "string"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "hop_count": {
+            "default": 0,
+            "title": "Hop Count",
+            "type": "integer"
+          },
+          "issuer_role": {
+            "title": "Issuer Role",
+            "type": "string"
+          },
+          "objective": {
+            "title": "Objective",
+            "type": "string"
+          },
+          "parent_directive_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Directive Id"
+          },
+          "priority": {
+            "default": 2,
+            "title": "Priority",
+            "type": "integer"
+          },
+          "result_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Summary"
+          },
+          "revision_count": {
+            "default": 0,
+            "title": "Revision Count",
+            "type": "integer"
+          },
+          "status": {
+            "default": "pending",
+            "title": "Status",
+            "type": "string"
+          },
+          "target_role": {
+            "title": "Target Role",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "directive_id",
+          "group_id",
+          "target_role",
+          "issuer_role",
+          "objective"
+        ],
+        "title": "AgentDirectiveItem",
+        "type": "object"
+      },
+      "AgentDirectiveListResponse": {
+        "properties": {
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "directives": {
+            "items": {
+              "$ref": "#/components/schemas/AgentDirectiveItem"
+            },
+            "title": "Directives",
+            "type": "array"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "AgentDirectiveListResponse",
+        "type": "object"
+      },
+      "AgentDirectiveResponse": {
+        "properties": {
+          "created": {
+            "default": true,
+            "title": "Created",
+            "type": "boolean"
+          },
+          "directive": {
+            "$ref": "#/components/schemas/AgentDirectiveItem"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "directive"
+        ],
+        "title": "AgentDirectiveResponse",
+        "type": "object"
+      },
+      "AgentFeedbackItem": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "directive_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Directive Id"
+          },
+          "eval_source": {
+            "default": "deterministic",
+            "title": "Eval Source",
+            "type": "string"
+          },
+          "feedback_id": {
+            "title": "Feedback Id",
+            "type": "string"
+          },
+          "feedback_summary": {
+            "title": "Feedback Summary",
+            "type": "string"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "memory_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Key"
+          },
+          "report_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Id"
+          },
+          "target_role": {
+            "title": "Target Role",
+            "type": "string"
+          },
+          "verdict": {
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "feedback_id",
+          "group_id",
+          "target_role",
+          "verdict",
+          "feedback_summary"
+        ],
+        "title": "AgentFeedbackItem",
+        "type": "object"
+      },
+      "AgentFeedbackListResponse": {
+        "properties": {
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "feedback": {
+            "items": {
+              "$ref": "#/components/schemas/AgentFeedbackItem"
+            },
+            "title": "Feedback",
+            "type": "array"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "AgentFeedbackListResponse",
+        "type": "object"
+      },
       "AgentGroupChatRequest": {
         "properties": {
           "content": {
@@ -161,6 +474,11 @@
       },
       "AgentGroupItem": {
         "properties": {
+          "active_directives_count": {
+            "default": 0,
+            "title": "Active Directives Count",
+            "type": "integer"
+          },
           "description": {
             "title": "Description",
             "type": "string"
@@ -219,6 +537,11 @@
           },
           "lead": {
             "$ref": "#/components/schemas/AgentRoleMetaItem"
+          },
+          "open_incidents_count": {
+            "default": 0,
+            "title": "Open Incidents Count",
+            "type": "integer"
           },
           "report_count": {
             "default": 0,
@@ -386,6 +709,38 @@
           }
         },
         "title": "AgentHierarchyResponse",
+        "type": "object"
+      },
+      "AgentInterruptClearResponse": {
+        "properties": {
+          "cleared_by": {
+            "title": "Cleared By",
+            "type": "string"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "message": {
+            "$ref": "#/components/schemas/AgentGroupMessageItem"
+          },
+          "status": {
+            "default": "resumed",
+            "title": "Status",
+            "type": "string"
+          },
+          "was_interrupted": {
+            "default": false,
+            "title": "Was Interrupted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "group_id",
+          "cleared_by",
+          "message"
+        ],
+        "title": "AgentInterruptClearResponse",
         "type": "object"
       },
       "AgentInterruptRequest": {
@@ -1318,6 +1673,132 @@
           }
         },
         "title": "AuthStatusResponse",
+        "type": "object"
+      },
+      "AutonomousIncidentItem": {
+        "properties": {
+          "actions_taken_json": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actions Taken Json"
+          },
+          "component": {
+            "title": "Component",
+            "type": "string"
+          },
+          "fingerprint": {
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "first_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Seen At"
+          },
+          "incident_id": {
+            "title": "Incident Id",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "occurrences": {
+            "default": 1,
+            "title": "Occurrences",
+            "type": "integer"
+          },
+          "resolution_notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Notes"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "severity": {
+            "default": "P1",
+            "title": "Severity",
+            "type": "string"
+          },
+          "status": {
+            "default": "open",
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "tier": {
+            "default": 1,
+            "title": "Tier",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "incident_id",
+          "fingerprint",
+          "component",
+          "summary"
+        ],
+        "title": "AutonomousIncidentItem",
+        "type": "object"
+      },
+      "AutonomousIncidentListResponse": {
+        "properties": {
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "incidents": {
+            "items": {
+              "$ref": "#/components/schemas/AutonomousIncidentItem"
+            },
+            "title": "Incidents",
+            "type": "array"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "AutonomousIncidentListResponse",
         "type": "object"
       },
       "BacktestRunDetailsResponse": {
@@ -7813,6 +8294,42 @@
         "title": "ExecutionLeaseStatusResponse",
         "type": "object"
       },
+      "ExecutiveDigestResponse": {
+        "properties": {
+          "briefing": {
+            "additionalProperties": true,
+            "title": "Briefing",
+            "type": "object"
+          },
+          "delivered": {
+            "default": false,
+            "title": "Delivered",
+            "type": "boolean"
+          },
+          "queued_flushed": {
+            "default": 0,
+            "title": "Queued Flushed",
+            "type": "integer"
+          },
+          "sent": {
+            "default": false,
+            "title": "Sent",
+            "type": "boolean"
+          },
+          "slot_key": {
+            "default": "",
+            "title": "Slot Key",
+            "type": "string"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "ExecutiveDigestResponse",
+        "type": "object"
+      },
       "FVGItem": {
         "properties": {
           "bottom": {
@@ -12590,6 +13107,27 @@
         "title": "OperatorFeedbackSubmitResponse",
         "type": "object"
       },
+      "OrchestrationStatusResponse": {
+        "properties": {
+          "briefing": {
+            "additionalProperties": true,
+            "title": "Briefing",
+            "type": "object"
+          },
+          "daemon": {
+            "additionalProperties": true,
+            "title": "Daemon",
+            "type": "object"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "OrchestrationStatusResponse",
+        "type": "object"
+      },
       "OrderBlockItem": {
         "properties": {
           "bottom": {
@@ -14478,6 +15016,174 @@
           "entry_price"
         ],
         "title": "PositionItem",
+        "type": "object"
+      },
+      "ProactiveProposalDecideRequest": {
+        "properties": {
+          "decision": {
+            "enum": [
+              "approved",
+              "rejected",
+              "escalated"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "decision_notes": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Notes"
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "title": "ProactiveProposalDecideRequest",
+        "type": "object"
+      },
+      "ProactiveProposalItem": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "decision_notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Notes"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "priority": {
+            "default": 2,
+            "title": "Priority",
+            "type": "integer"
+          },
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "proposed_action_json": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed Action Json"
+          },
+          "proposer_role": {
+            "title": "Proposer Role",
+            "type": "string"
+          },
+          "rationale": {
+            "title": "Rationale",
+            "type": "string"
+          },
+          "status": {
+            "default": "pending",
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "group_id",
+          "proposer_role",
+          "title",
+          "rationale"
+        ],
+        "title": "ProactiveProposalItem",
+        "type": "object"
+      },
+      "ProactiveProposalListResponse": {
+        "properties": {
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/ProactiveProposalItem"
+            },
+            "title": "Proposals",
+            "type": "array"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "ProactiveProposalListResponse",
+        "type": "object"
+      },
+      "ProactiveProposalResponse": {
+        "properties": {
+          "proposal": {
+            "$ref": "#/components/schemas/ProactiveProposalItem"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "proposal"
+        ],
+        "title": "ProactiveProposalResponse",
         "type": "object"
       },
       "ProbeLlmRequest": {
@@ -20991,6 +21697,47 @@
       }
     },
     "/api/v1/agents/groups/{group_id}/interrupt": {
+      "delete": {
+        "description": "Clear an active cooperative interrupt token and resume the target agent room.",
+        "operationId": "delete_agent_group_interrupt_api_v1_agents_groups__group_id__interrupt_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentInterruptClearResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Agent Group Interrupt",
+        "tags": [
+          "Agents"
+        ]
+      },
       "post": {
         "description": "Issue a cooperative stage-boundary interrupt for a group (HTTP 409 if active order execution is locked).",
         "operationId": "post_agent_group_interrupt_api_v1_agents_groups__group_id__interrupt_post",
@@ -28085,6 +28832,423 @@
         "summary": "Post Upgrade Tier",
         "tags": [
           "Onboarding"
+        ]
+      }
+    },
+    "/api/v1/orchestration/digest/trigger": {
+      "post": {
+        "description": "Trigger immediate Executive Digest compilation and delivery.",
+        "operationId": "trigger_executive_digest_api_v1_orchestration_digest_trigger_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutiveDigestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Trigger Executive Digest",
+        "tags": [
+          "Orchestration"
+        ]
+      }
+    },
+    "/api/v1/orchestration/directives": {
+      "get": {
+        "description": "List durable executive directives across domain groups.",
+        "operationId": "list_orchestration_directives_api_v1_orchestration_directives_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "group_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDirectiveListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Orchestration Directives",
+        "tags": [
+          "Orchestration"
+        ]
+      },
+      "post": {
+        "description": "Issue a validated executive directive into the control plane and target room.",
+        "operationId": "create_orchestration_directive_api_v1_orchestration_directives_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentDirectiveCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDirectiveResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Orchestration Directive",
+        "tags": [
+          "Orchestration"
+        ]
+      }
+    },
+    "/api/v1/orchestration/feedback": {
+      "get": {
+        "description": "List Monika's closed-loop evaluation & coaching feedback history.",
+        "operationId": "list_orchestration_feedback_api_v1_orchestration_feedback_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "group_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_role",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Role"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentFeedbackListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Orchestration Feedback",
+        "tags": [
+          "Orchestration"
+        ]
+      }
+    },
+    "/api/v1/orchestration/incidents": {
+      "get": {
+        "description": "List autonomous Tier 0-3 self-healing and escalation incidents.",
+        "operationId": "list_orchestration_incidents_api_v1_orchestration_incidents_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutonomousIncidentListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Orchestration Incidents",
+        "tags": [
+          "Orchestration"
+        ]
+      }
+    },
+    "/api/v1/orchestration/proposals": {
+      "get": {
+        "description": "List proactive Lead proposals awaiting or completed by executive triage.",
+        "operationId": "list_orchestration_proposals_api_v1_orchestration_proposals_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProactiveProposalListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Orchestration Proposals",
+        "tags": [
+          "Orchestration"
+        ]
+      }
+    },
+    "/api/v1/orchestration/proposals/{proposal_id}/decide": {
+      "post": {
+        "description": "Approve, reject, or escalate a proactive Lead proposal.",
+        "operationId": "decide_orchestration_proposal_api_v1_orchestration_proposals__proposal_id__decide_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProactiveProposalDecideRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProactiveProposalResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide Orchestration Proposal",
+        "tags": [
+          "Orchestration"
+        ]
+      }
+    },
+    "/api/v1/orchestration/status": {
+      "get": {
+        "description": "Return single-leader daemon state and consolidated executive briefing.",
+        "operationId": "get_orchestration_status_api_v1_orchestration_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestrationStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Orchestration Status",
+        "tags": [
+          "Orchestration"
         ]
       }
     },

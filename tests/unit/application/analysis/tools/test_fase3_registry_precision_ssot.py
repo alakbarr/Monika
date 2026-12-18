@@ -158,7 +158,9 @@ def test_complex_tools_have_valid_input_examples_and_wire_safety(tool_name: str)
 
 
 def test_progressive_category_map_removes_ghost_delegate_specialist() -> None:
-    assert ProgressiveToolRegistry.CATEGORY_MAP["MULTI_AGENT"] == ["delegate_task"]
+    multi = ProgressiveToolRegistry.CATEGORY_MAP["MULTI_AGENT"]
+    assert "delegate_task" in multi and "dispatch_agent_directive" in multi
+    assert "delegate_specialist_analysis" not in multi
     assert DynamicToolLoader.resolve_registered_tool_category("delegate_specialist_analysis") == "MULTI_AGENT"
     assert unified_tool_registry.get_tool("delegate_specialist_analysis") is not None
 

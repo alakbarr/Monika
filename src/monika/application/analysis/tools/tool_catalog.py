@@ -245,7 +245,16 @@ DEFAULT_CATEGORY_MAP: Dict[str, List[str]] = {
         "browser_session_close",
     ],
     "WEB": ["web_search", "read_url"],
-    "MULTI_AGENT": ["delegate_task"],
+    "MULTI_AGENT": [
+        "delegate_task",
+        "get_agent_organization_status",
+        "get_executive_briefing",
+        "dispatch_agent_directive",
+        "orchestrate_agent_swarm",
+        "broadcast_agent_directive",
+        "evaluate_and_give_feedback",
+        "control_agent_group",
+    ],
     "INTERACTIVE": ["clarify_with_user"],
     "TASK_MANAGEMENT": ["manage_cron", "todo_write"],
     "MISSIONS": [

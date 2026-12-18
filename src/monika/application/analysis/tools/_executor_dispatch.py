@@ -40,7 +40,19 @@ _STANDALONE_NON_DB_TOOLS = frozenset(
     }
 )
 
-_ORCHESTRATOR_SUBAGENT_TOOLS = frozenset({"delegate_task", "delegate_specialist_analysis"})
+_ORCHESTRATOR_SUBAGENT_TOOLS = frozenset(
+    {
+        "delegate_task",
+        "delegate_specialist_analysis",
+        "get_agent_organization_status",
+        "get_executive_briefing",
+        "dispatch_agent_directive",
+        "orchestrate_agent_swarm",
+        "broadcast_agent_directive",
+        "evaluate_and_give_feedback",
+        "control_agent_group",
+    }
+)
 
 _ABORTED_TX_TERMS = (
     "infailedsqltransactionerror",

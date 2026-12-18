@@ -630,13 +630,16 @@ class PromptBuilderComponent(_ChatAgentBase):
 
         # Non-trading domains (coding, CUA, general research): crisp 4-block compilation
         # WITHOUT MT5 trading persona or portfolio snapshot bleed.
+        from monika.application.agent.chat._interactive_prompt_blocks import build_executive_pulse_block
+
+        exec_pulse_block = build_executive_pulse_block()
         if normalized_domain in ("coding", "devops", "cua", "research", "general"):
             host_ctx = (
                 f"Active Host OS: {platform_info['os_name']} | Shell: {platform_info['shell_name']}\n"
                 "Respond in the operator's language (Bahasa Indonesia or English) with adaptive Markdown depth "
                 "(concise for simple checks, exhaustive for technical/architectural analysis)."
             )
-            volatile_parts = [b for b in (replied_block, skill_hint_block, host_ctx) if b]
+            volatile_parts = [b for b in (replied_block, skill_hint_block, exec_pulse_block, host_ctx) if b]
             compiled = compile_four_block_prompt(
                 task_role=resolved_role,
                 domain_profile=normalized_domain,
@@ -736,7 +739,9 @@ class PromptBuilderComponent(_ChatAgentBase):
             user_memory_notes=(),
         )
         trading_volatile = [
-            blk for blk in (replied_block, recent_outbound_block, skill_hint_block, dynamic_snapshot) if blk
+            blk
+            for blk in (replied_block, recent_outbound_block, skill_hint_block, exec_pulse_block, dynamic_snapshot)
+            if blk
         ]
         compiled = compile_four_block_prompt(
             task_role=resolved_role,

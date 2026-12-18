@@ -7342,6 +7342,7 @@
   - `async ensure_cached_intent_signals(host: Any, msg: str) -> Optional[dict[str, Any]]`: Return cached Decision Model intent signals for `msg`, invoking classifier at most once per context.
   - `async resolve_matched_skill_hints_block(user_prompt: str) -> str`: Resolve top semantic skills via Single-Choice 64-option matcher and format compact hint block.
   - `resolve_dm_complexity_override(decision_res: Optional[Mapping[str, Any]]) -> Optional[str]`: Resolve complexity tier cleanly from Stage-1 Decision Model intent output.
+  - `build_executive_pulse_block() -> str`: Return a compact (<280 char) volatile Executive Pulse status line for Monika chat turns.
   - `apply_free_tier_session_tag() -> Any`: Scope zero-ROI free-tier requests in volatile user tail without breaking static system prefix.
   - `build_lean_chat_directive() -> str`
 
@@ -13886,6 +13887,16 @@
 #### `__init__.py` - *Application orchestrator subpackage.*
 - **Path**: [`src/monika/application/orchestrator/__init__.py`](src/monika/application/orchestrator/__init__.py)
 
+#### `_executive_wiring.py` - *Startup & Shutdown Wiring for Monika's Always-On Autonomous Executive Stack.*
+- **Path**: [`src/monika/application/orchestrator/_executive_wiring.py`](src/monika/application/orchestrator/_executive_wiring.py)
+- **Top-Level Functions**:
+  - `get_executive_reporting_service() -> ExecutiveReportingService`: Return shared ExecutiveReportingService SSOT instance.
+  - `get_self_healing_engine() -> AutonomousSelfHealingEngine`: Return shared AutonomousSelfHealingEngine SSOT instance.
+  - `get_autonomous_daemon() -> AutonomousExecutiveDaemon`: Return shared AutonomousExecutiveDaemon SSOT instance.
+  - `reset_executive_wiring_singletons() -> None`: Reset shared executive singletons cleanly between isolated tests.
+  - `async start_executive_orchestration(orchestrator: Any) -> None`: Warm coaching cache and boot Monika's autonomous executive stack.
+  - `async stop_executive_orchestration(orchestrator: Any) -> None`: Flush room activity telemetry, release leader lease, and stop executive workers.
+
 #### `_standby_helpers.py` - *Onboarding Standby Mode, Watchdog disarm, and live promotion helpers (G17, G33, G34).*
 - **Path**: [`src/monika/application/orchestrator/_standby_helpers.py`](src/monika/application/orchestrator/_standby_helpers.py)
 - **Top-Level Functions**:
@@ -13903,6 +13914,32 @@
   - `class TradingAgent(AgentBuilderComponent, AgentRecoveryComponent, AgentMonitorsComponent, AgentLifecycleComponent)`: Top-level orchestrator that owns and coordinates all subsystems.
     - `__init__(settings: dict[str, Any], dry_run: bool, container: Optional[Any], ...) -> None`
 
+#### `autonomous_executive_daemon.py` - *Always-On Single-Leader Autonomous Executive Daemon.*
+- **Path**: [`src/monika/application/orchestrator/autonomous_executive_daemon.py`](src/monika/application/orchestrator/autonomous_executive_daemon.py)
+- **Classes**:
+  - `class AutonomousExecutiveDaemon`: Single-leader always-on autonomous supervision loop for Monika Main Agent.
+    - `__init__() -> None`
+    - `owner_id() -> str`
+    - `is_leader() -> bool`
+    - `fencing_token() -> int`
+    - `configure() -> None`
+    - `status_snapshot() -> dict[str, Any]` - *Return daemon runtime status for Executive Pulse & API introspection.*
+    - `async run_tick() -> dict[str, Any]` - *Execute one single-leader autonomous supervision cycle.*
+    - `async run_forever() -> None` - *Continuous daemon loop cancelled cooperatively via `stop()` or task cancellation.*
+    - `async stop() -> None` - *Signal shutdown and release leader lease cleanly if currently held.*
+
+#### `autonomous_self_healing.py` - *MAPE-K Autonomous Self-Healing Engine & 6-Lock Paper Strategy Vault.*
+- **Path**: [`src/monika/application/orchestrator/autonomous_self_healing.py`](src/monika/application/orchestrator/autonomous_self_healing.py)
+- **Classes**:
+  - `class AutonomousSelfHealingEngine`: Tiered self-healing orchestrator obeying Mechanical Fortress fail-closed boundaries.
+    - `__init__() -> None`
+    - `configure() -> None`
+    - `async remediate_incident() -> dict[str, Any]` - *Classify and execute fail-closed tiered remediation for an operational incident.*
+    - `async auto_activate_paper_strategy() -> dict[str, Any]` - *6-Lock Vault for autonomous paper-only certified strategy activation (Live fails closed).*
+    - `async check_strategy_decay_and_rollback() -> Optional[dict[str, Any]]` - *Auto-rollback the paper strategy profile when any seeded strategy enters DECAYED/DISABLED.*
+    - `start() -> None`
+    - `stop() -> None`
+
 #### `builder.py` - *Component initialization and wiring mixin for TradingAgent.*
 - **Path**: [`src/monika/application/orchestrator/builder.py`](src/monika/application/orchestrator/builder.py)
 - **Classes**:
@@ -13917,6 +13954,18 @@
   - `release_single_instance_lock() -> None`: Explicitly release single instance lock file.
   - `acquire_single_instance_lock() -> bool`: Ensure only one instance of TradingAgent runs at a time.
   - `main() -> None`: Synchronous entry point.
+
+#### `executive_reporting_service.py` - *Management-by-Exception Executive Reporting & Quiet-Hours Digest Service.*
+- **Path**: [`src/monika/application/orchestrator/executive_reporting_service.py`](src/monika/application/orchestrator/executive_reporting_service.py)
+- **Classes**:
+  - `class ExecutiveReportingService`: Coordinates P0/P1 alerts, P2/P3 digest batching, and on-demand executive briefings.
+    - `__init__() -> None`
+    - `configure() -> None`
+    - `async dispatch_alert() -> dict[str, Any]` - *Route one executive alert according to Management-by-Exception policy.*
+    - `async build_executive_briefing() -> dict[str, Any]` - *Compile unified SSOT executive briefing for digest, tools, and dashboard.*
+    - `async send_executive_digest() -> dict[str, Any]` - *Dispatch scheduled (or forced) Executive Digest condensing P2/P3 queue + org status.*
+- **Top-Level Functions**:
+  - `is_in_quiet_hours(quiet_window: str, now_utc: Optional[datetime]) -> bool`: Return True when `now_utc` falls inside a `HH:MM-HH:MM` UTC window (handles midnight wrap).
 
 #### `lifecycle.py` - *Process lifecycle, signals, startup, and graceful shutdown mixin for TradingAgent.*
 - **Path**: [`src/monika/application/orchestrator/lifecycle.py`](src/monika/application/orchestrator/lifecycle.py)
@@ -22270,6 +22319,7 @@
   - `async get_agent_group_reports(group_id: str, request: Request, limit: int) -> dict[str, Any]`: Retrieve structured completion reports emitted by an agent group.
   - `async post_agent_group_chat(group_id: str, payload: AgentGroupChatRequest, request: Request, ...) -> Any`: Send a hierarchical message inside an agent room (blocks cross-group and FAST-REFLEX free-form chat).
   - `async post_agent_group_interrupt(group_id: str, request: Request, payload: Optional[AgentInterruptRequest]) -> Any`: Issue a cooperative stage-boundary interrupt for a group (HTTP 409 if active order execution is locked).
+  - `async delete_agent_group_interrupt(group_id: str, request: Request) -> dict[str, Any]`: Clear an active cooperative interrupt token and resume the target agent room.
   - `async websocket_agents_room(websocket: WebSocket) -> None`: Live WebSocket channel delivering agent room messages, reports, interrupts, and config updates.
 
 #### `backtest.py`

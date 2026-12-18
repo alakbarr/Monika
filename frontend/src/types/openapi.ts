@@ -21,6 +21,63 @@ export interface ActivityLogItem {
   timestamp?: string | null;
 }
 
+export interface AgentDirectiveCreateRequest {
+  eval_mode?: "async" | "caller_handles";
+  group_id: string;
+  objective: string;
+  priority?: number;
+  target_role?: string | null;
+}
+
+export interface AgentDirectiveItem {
+  created_at?: string | null;
+  directive_id: string;
+  error_text?: string | null;
+  eval_mode?: string;
+  group_id: string;
+  hop_count?: number;
+  issuer_role: string;
+  objective: string;
+  parent_directive_id?: string | null;
+  priority?: number;
+  result_summary?: string | null;
+  revision_count?: number;
+  status?: string;
+  target_role: string;
+  updated_at?: string | null;
+}
+
+export interface AgentDirectiveListResponse {
+  count?: number;
+  directives?: AgentDirectiveItem[];
+  status?: string;
+}
+
+export interface AgentDirectiveResponse {
+  created?: boolean;
+  directive: AgentDirectiveItem;
+  status?: string;
+}
+
+export interface AgentFeedbackItem {
+  created_at?: string | null;
+  directive_id?: string | null;
+  eval_source?: string;
+  feedback_id: string;
+  feedback_summary: string;
+  group_id: string;
+  memory_key?: string | null;
+  report_id?: number | null;
+  target_role: string;
+  verdict: string;
+}
+
+export interface AgentFeedbackListResponse {
+  count?: number;
+  feedback?: AgentFeedbackItem[];
+  status?: string;
+}
+
 export interface AgentGroupChatRequest {
   content: string;
   sender_role?: string;
@@ -37,6 +94,7 @@ export interface AgentGroupChatResponse {
 }
 
 export interface AgentGroupItem {
+  active_directives_count?: number;
   description: string;
   group_id: string;
   interrupt_info?: Record<string, unknown> | null;
@@ -46,6 +104,7 @@ export interface AgentGroupItem {
   latest_report_at?: string | null;
   latest_report_title?: string | null;
   lead: AgentRoleMetaItem;
+  open_incidents_count?: number;
   report_count?: number;
   running?: boolean;
   subagents?: AgentRoleMetaItem[];
@@ -75,6 +134,14 @@ export interface AgentHierarchyResponse {
   critical_reason?: string | null;
   groups?: AgentGroupItem[];
   status?: string;
+}
+
+export interface AgentInterruptClearResponse {
+  cleared_by: string;
+  group_id: string;
+  message: AgentGroupMessageItem;
+  status?: string;
+  was_interrupted?: boolean;
 }
 
 export interface AgentInterruptRequest {
@@ -246,6 +313,28 @@ export interface AuthStatusResponse {
   auth_required?: boolean;
   authenticated?: boolean;
   is_localhost?: boolean;
+}
+
+export interface AutonomousIncidentItem {
+  actions_taken_json?: string | null;
+  component: string;
+  fingerprint: string;
+  first_seen_at?: string | null;
+  incident_id: string;
+  last_seen_at?: string | null;
+  occurrences?: number;
+  resolution_notes?: string | null;
+  resolved_at?: string | null;
+  severity?: string;
+  status?: string;
+  summary: string;
+  tier?: number;
+}
+
+export interface AutonomousIncidentListResponse {
+  count?: number;
+  incidents?: AutonomousIncidentItem[];
+  status?: string;
 }
 
 export interface BacktestRunDetailsResponse {
@@ -1278,6 +1367,15 @@ export interface ExecutionLeaseStatusResponse {
   holding_live_lease?: boolean;
 }
 
+export interface ExecutiveDigestResponse {
+  briefing?: Record<string, unknown>;
+  delivered?: boolean;
+  queued_flushed?: number;
+  sent?: boolean;
+  slot_key?: string;
+  status?: string;
+}
+
 export interface FVGItem {
   bottom?: number | null;
   bottom_price?: number | null;
@@ -2067,6 +2165,12 @@ export interface OperatorFeedbackSubmitResponse {
   status?: string;
 }
 
+export interface OrchestrationStatusResponse {
+  briefing?: Record<string, unknown>;
+  daemon?: Record<string, unknown>;
+  status?: string;
+}
+
 export interface OrderBlockItem {
   bottom?: number | null;
   direction?: string | null;
@@ -2381,6 +2485,37 @@ export interface PositionItem {
   tp?: number | null;
   trailing_override?: unknown | null;
   volume: number;
+}
+
+export interface ProactiveProposalDecideRequest {
+  decision: "approved" | "rejected" | "escalated";
+  decision_notes?: string | null;
+}
+
+export interface ProactiveProposalItem {
+  created_at?: string | null;
+  decided_at?: string | null;
+  decided_by?: string | null;
+  decision_notes?: string | null;
+  group_id: string;
+  priority?: number;
+  proposal_id: string;
+  proposed_action_json?: string | null;
+  proposer_role: string;
+  rationale: string;
+  status?: string;
+  title: string;
+}
+
+export interface ProactiveProposalListResponse {
+  count?: number;
+  proposals?: ProactiveProposalItem[];
+  status?: string;
+}
+
+export interface ProactiveProposalResponse {
+  proposal: ProactiveProposalItem;
+  status?: string;
 }
 
 /** Request to test an LLM API key and optionally reconcile `config/models.yaml`. */
@@ -3412,6 +3547,12 @@ export interface ApiOperations {
     request: AgentGroupChatRequest;
     response: AgentGroupChatResponse;
   };
+  'DELETE /api/v1/agents/groups/{group_id}/interrupt': {
+    params: {
+      group_id: string;
+    };
+    response: AgentInterruptClearResponse;
+  };
   'POST /api/v1/agents/groups/{group_id}/interrupt': {
     params: {
       group_id: string;
@@ -4275,6 +4416,53 @@ export interface ApiOperations {
     request: UpgradeTierRequest;
     response: UpgradeTierResponse;
   };
+  'POST /api/v1/orchestration/digest/trigger': {
+    response: ExecutiveDigestResponse;
+  };
+  'GET /api/v1/orchestration/directives': {
+    query?: {
+      group_id?: string | null;
+      limit?: number;
+      status?: string | null;
+    };
+    response: AgentDirectiveListResponse;
+  };
+  'POST /api/v1/orchestration/directives': {
+    request: AgentDirectiveCreateRequest;
+    response: AgentDirectiveResponse;
+  };
+  'GET /api/v1/orchestration/feedback': {
+    query?: {
+      group_id?: string | null;
+      limit?: number;
+      target_role?: string | null;
+    };
+    response: AgentFeedbackListResponse;
+  };
+  'GET /api/v1/orchestration/incidents': {
+    query?: {
+      limit?: number;
+      status?: string | null;
+    };
+    response: AutonomousIncidentListResponse;
+  };
+  'GET /api/v1/orchestration/proposals': {
+    query?: {
+      limit?: number;
+      status?: string | null;
+    };
+    response: ProactiveProposalListResponse;
+  };
+  'POST /api/v1/orchestration/proposals/{proposal_id}/decide': {
+    params: {
+      proposal_id: string;
+    };
+    request: ProactiveProposalDecideRequest;
+    response: ProactiveProposalResponse;
+  };
+  'GET /api/v1/orchestration/status': {
+    response: OrchestrationStatusResponse;
+  };
   'GET /api/v1/orders': {
     query?: {
       action?: string | null;
@@ -4803,6 +4991,10 @@ export interface ApiEndpoints {
   'POST /api/v1/agents/groups/{group_id}/chat': {
     summary: 'Post Agent Group Chat';
     response: AgentGroupChatResponse;
+  };
+  'DELETE /api/v1/agents/groups/{group_id}/interrupt': {
+    summary: 'Delete Agent Group Interrupt';
+    response: AgentInterruptClearResponse;
   };
   'POST /api/v1/agents/groups/{group_id}/interrupt': {
     summary: 'Post Agent Group Interrupt';
@@ -5443,6 +5635,38 @@ export interface ApiEndpoints {
   'POST /api/v1/onboarding/upgrade-tier': {
     summary: 'Post Upgrade Tier';
     response: UpgradeTierResponse;
+  };
+  'POST /api/v1/orchestration/digest/trigger': {
+    summary: 'Trigger Executive Digest';
+    response: ExecutiveDigestResponse;
+  };
+  'GET /api/v1/orchestration/directives': {
+    summary: 'List Orchestration Directives';
+    response: AgentDirectiveListResponse;
+  };
+  'POST /api/v1/orchestration/directives': {
+    summary: 'Create Orchestration Directive';
+    response: AgentDirectiveResponse;
+  };
+  'GET /api/v1/orchestration/feedback': {
+    summary: 'List Orchestration Feedback';
+    response: AgentFeedbackListResponse;
+  };
+  'GET /api/v1/orchestration/incidents': {
+    summary: 'List Orchestration Incidents';
+    response: AutonomousIncidentListResponse;
+  };
+  'GET /api/v1/orchestration/proposals': {
+    summary: 'List Orchestration Proposals';
+    response: ProactiveProposalListResponse;
+  };
+  'POST /api/v1/orchestration/proposals/{proposal_id}/decide': {
+    summary: 'Decide Orchestration Proposal';
+    response: ProactiveProposalResponse;
+  };
+  'GET /api/v1/orchestration/status': {
+    summary: 'Get Orchestration Status';
+    response: OrchestrationStatusResponse;
   };
   'GET /api/v1/orders': {
     summary: 'Get Orders';

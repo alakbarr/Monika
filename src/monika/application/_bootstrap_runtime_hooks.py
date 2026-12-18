@@ -57,6 +57,23 @@ _LAZY_SYMBOL_HOOK_SPECS: dict[str, tuple[str, tuple[str, ...]]] = {
     "get_startup_checker_cls": ("monika.application.agent.startup_checks", ("StartupChecker",)),
     "get_adhoc_scheduler_proxy_cls": ("monika.application.scheduler.adhoc_proxy", ("AdHocSchedulerProxy",)),
     "get_build_trading_graph_fn": ("monika.application.graph.workflow", ("build_trading_graph",)),
+    "get_autonomous_daemon_fn": (
+        "monika.application.orchestrator._executive_wiring",
+        ("get_autonomous_daemon",),
+    ),
+    "get_executive_reporting_service_fn": (
+        "monika.application.orchestrator._executive_wiring",
+        ("get_executive_reporting_service",),
+    ),
+    "get_agent_room_service_cls": ("monika.application.services.agent_room_service", ("AgentRoomService",)),
+    "get_agent_orchestration_hub_cls": (
+        "monika.application.services.agent_orchestration_hub",
+        ("AgentOrchestrationHub",),
+    ),
+    "get_executive_feedback_evaluator_fn": (
+        "monika.application.services.executive_feedback_evaluator",
+        ("get_executive_feedback_evaluator",),
+    ),
 }
 
 

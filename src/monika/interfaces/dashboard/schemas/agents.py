@@ -39,6 +39,8 @@ class AgentGroupItem(ResponseSchema):
     report_count: int = 0
     latest_report_at: Optional[str] = None
     latest_report_title: Optional[str] = None
+    active_directives_count: int = 0
+    open_incidents_count: int = 0
 
 
 class AgentHierarchyResponse(ResponseSchema):

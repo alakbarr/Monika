@@ -40,6 +40,7 @@ from monika.interfaces.dashboard.schemas import (
     AgentGroupChatResponse,
     AgentGroupMessagesResponse,
     AgentHierarchyResponse,
+    AgentInterruptClearResponse,
     AgentInterruptRequest,
     AgentInterruptResponse,
     AgentTaskReportsResponse,
@@ -167,6 +168,27 @@ async def post_agent_group_interrupt(
         return JSONResponse(status_code=409, content={"status": "execution_locked", "message": str(exc)})
 
 
+@agents_router.delete(
+    "/api/v1/agents/groups/{group_id}/interrupt",
+    response_model=AgentInterruptClearResponse,
+    dependencies=[Depends(require_owner_dep)],
+)
+async def delete_agent_group_interrupt(
+    group_id: str,
+    request: Request,
+) -> dict[str, Any]:
+    """Clear an active cooperative interrupt token and resume the target agent room."""
+    actor = str(getattr(request.state, "principal_id", "owner") or "owner")
+    try:
+        return await AgentRoomService.clear_group_interrupt(
+            group_id=group_id,
+            cleared_by=actor,
+            broadcast_fn=broadcast_live_event,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @agents_router.websocket("/ws/agents")
 async def websocket_agents_room(websocket: WebSocket) -> None:
     """Live WebSocket channel delivering agent room messages, reports, interrupts, and config updates."""
@@ -218,6 +240,7 @@ async def websocket_agents_room(websocket: WebSocket) -> None:
 
 __all__ = [
     "agents_router",
+    "delete_agent_group_interrupt",
     "get_agent_group_messages",
     "get_agent_group_reports",
     "get_agents_hierarchy",

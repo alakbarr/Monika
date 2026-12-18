@@ -625,6 +625,24 @@ CAPABILITY_PACKS: Tuple[CapabilityPack, ...] = (
             "get_journal_entries",
         ),
     ),
+    CapabilityPack(
+        pack_id="executive_orchestration",
+        domain="general",
+        description=(
+            "Monika autonomous executive supervision across 9 agent rooms: org status, executive briefings, "
+            "dispatching directives to Leads, parallel agent swarms, cross-room broadcasts, coaching feedback, "
+            "and interrupting or resuming agent groups"
+        ),
+        tools=(
+            "get_agent_organization_status",
+            "get_executive_briefing",
+            "dispatch_agent_directive",
+            "orchestrate_agent_swarm",
+            "broadcast_agent_directive",
+            "evaluate_and_give_feedback",
+            "control_agent_group",
+        ),
+    ),
 )
 
 _PACK_BY_ID: Dict[str, CapabilityPack] = {pack.pack_id: pack for pack in CAPABILITY_PACKS}

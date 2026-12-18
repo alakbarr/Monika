@@ -116,6 +116,7 @@ INTENT_PRIMARY_TOOLS: Dict[str, tuple[str, ...]] = {
         "evaluate_prop_firm_readiness",
         "scan_watchlist_setups",
     ),
+    "executive_orchestration": CapabilityPackRegistry.get_tools("executive_orchestration")[:4],
     "general_chat": (),
 }
 
@@ -185,6 +186,7 @@ CAPABILITY_TOOLS: Dict[str, tuple[str, ...]] = {
     "cap_autonomous_missions": ChatToolPolicy.PACK_MISSIONS,
     "cap_strategy_lab": ChatToolPolicy.PACK_STRATEGY_LAB,
     "cap_mt5_toolkit": ChatToolPolicy.PACK_MT5_TOOLKIT,
+    "cap_executive_orchestration": CapabilityPackRegistry.get_tools("executive_orchestration"),
 }
 
 TRADING_SEMANTIC_BLOCKLIST: frozenset[str] = frozenset(ChatToolPolicy.DANGEROUS_DEV_TOOLS) | frozenset(
@@ -369,6 +371,12 @@ def _extract_mission_strategy_mt5_anchors(q_clean: str) -> List[str]:
         )
     if re.search(r"\b(skill|elliott\s+wave|sambungkan\s+skill|buat\s+skill)\b", q_clean, re.I):
         anchors.extend(["skills_list", "skill_view", "create_skill", "skill_manage", "bind_skill_to_agents"])
+    if re.search(
+        r"\b(tim|team|agent|grup|group|delegasi|suruh|perintah|laporan|feedback|kendala|insiden|briefing|swarm|otonom)\b",
+        q_clean,
+        re.I,
+    ):
+        anchors.extend(CapabilityPackRegistry.get_tools("executive_orchestration")[:4] + ("control_agent_group",))
     if re.search(r"\b(screenshot\s+chart|drawing|indikator\s+di\s+chart|review\s+chart|chart_vision)\b", q_clean, re.I):
         anchors.extend(
             [

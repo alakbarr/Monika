@@ -46,6 +46,7 @@ _LEGACY_CAP_TO_PACKS: Dict[str, Tuple[str, ...]] = {
     "cap_autonomous_missions": ("autonomous_missions",),
     "cap_strategy_lab": ("strategy_lab",),
     "cap_mt5_toolkit": ("mt5_toolkit",),
+    "cap_executive_orchestration": ("executive_orchestration",),
 }
 
 _INTENT_TO_DOMAIN: Dict[str, str] = {
@@ -69,6 +70,7 @@ _INTENT_TO_DOMAIN: Dict[str, str] = {
     "strategy_lab": "trading",
     "mt5_toolkit": "trading",
     "chart_visual_review": "trading",
+    "executive_orchestration": "general",
 }
 
 _STAGE1_INTENT_CRITERIA: Dict[str, str] = {
@@ -91,6 +93,7 @@ _STAGE1_INTENT_CRITERIA: Dict[str, str] = {
     "model_catalog_management": "Adding, removing, discovering, web-grounding, or switching AI models and LLM providers/routers/harnesses",
     "web_research": "Internet web search, academic papers, reading URLs, and synthesizing multi-source research reports",
     "quant_code_lab": "Writing Python custom indicators, running iterative quantitative simulations, and exporting market datasets",
+    "executive_orchestration": "Supervising agent teams/groups, dispatching directives, briefings, coaching feedback, swarms, or autonomous org status",
     "general_chat": "Pure greeting, thanks, or general conceptual chat needing no operational tools",
 }
 
