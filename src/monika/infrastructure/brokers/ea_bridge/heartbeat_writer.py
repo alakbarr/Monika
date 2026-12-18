@@ -14,13 +14,11 @@ Modul ini berjalan sebagai task background asyncio.
 
 import asyncio
 import logging
-import os
-import platform
 import time
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
-from monika.core.paths import atomic_write_text, get_data_dir
+from monika.core.paths import atomic_write_text
 
 logger = logging.getLogger("TradingAgent.Heartbeat")
 
@@ -54,9 +52,9 @@ def _extract_expected_magic(settings: Optional[Mapping[str, Any]]) -> Optional[i
 # MT5 uses the Common folder for file sharing between EA and Python
 # Default location: C:\Users\<user>\AppData\Roaming\MetaQuotes\Terminal\Common\Files\
 def _get_default_mt5_common() -> str:
-    if platform.system() == "Windows":
-        return os.path.expandvars(r"%APPDATA%\MetaQuotes\Terminal\Common\Files")
-    return os.getenv("MT5_COMMON_FILES_PATH", str(get_data_dir() / "mt5_common"))
+    from monika.core.paths import get_default_mt5_common_dir
+
+    return str(get_default_mt5_common_dir())
 
 
 _DEFAULT_MT5_COMMON = _get_default_mt5_common()

@@ -272,6 +272,7 @@
   - `get_repo_root() -> Path`: Return repository root directory.
   - `get_base_dir() -> Path`: Return active base directory (respecting MONIKA_HOME or packaged runtime).
   - `get_data_dir() -> Path`: Return canonical data directory (respecting MONIKA_DATA_DIR / MONIKA_HOME), ensuring it exists.
+  - `get_default_mt5_common_dir() -> Path`: Return canonical MT5 Common/Files directory (Layer 0 helper safe for application/infrastructure reuse).
   - `get_logs_dir() -> Path`: Return canonical logs directory (respecting MONIKA_LOGS_DIR / MONIKA_HOME), ensuring it exists.
   - `get_config_dir() -> Path`: Return canonical config directory (respecting MONIKA_CONFIG_DIR / MONIKA_HOME), ensuring it exists.
   - `get_profiles_dir() -> Path`: Return canonical profiles directory, ensuring it exists.
@@ -6747,6 +6748,7 @@
   - `compute_risk_anchored_pnl_pct(direction: str, entry_price: float | None, exit_price: float | None, ...) -> float | None`: Compute realized account PnL% anchored strictly to entry-time stop distance and risk%.
   - `map_mt5_deal_reason(reason_code: Any) -> str`: Map MT5 ENUM_DEAL_REASON numeric code to canonical PaperTradeRecord/Position exit reason string.
   - `summarize_mt5_close_deals(deals: Any) -> tuple[float | None, float | None, Any]`: Extract `(total_profit_usd, exit_price, close_reason_code)` from MT5 deals safely.
+  - `extract_mt5_close_deal_utc(deals: Sequence[Any] | None, broker_offset_seconds: int, now_utc: datetime | None) -> datetime | None`: Extract the latest closing deal timestamp normalized to UTC and clamped <= now_utc.
   - `compute_paper_position_pnl_usd() -> float | None`: Compute paper trade USD PnL deterministically via Decimal (fail closed -> None).
 
 #### `position_sizing.py` - *Position Sizing Engine — Perhitungan lot berbasis risiko persentase (fixed-fractional).*
@@ -8372,7 +8374,7 @@
     - `async resume_mission(mission_id: str) -> MissionRecord | None` - *Transition a mission back to QUEUED and optionally launch its runner task.*
     - `async extend_mission_budget(mission_id: str) -> MissionRecord | None` - *Extend mission budget ceilings and optionally resume execution.*
     - `async cancel_mission(mission_id: str) -> MissionRecord | None` - *Cancel a mission and its active background task if running.*
-    - `async recover_interrupted_missions() -> list[MissionRecord]` - *Recover QUEUED/RUNNING missions after daemon restart up to the concurrency cap.*
+    - `async recover_interrupted_missions() -> list[MissionRecord]` - *Recover QUEUED/RUNNING missions after daemon restart, expiring multi-day overdue missions.*
 - **Top-Level Functions**:
   - `get_autonomous_mission_service() -> AutonomousMissionService`: Resolve the container-managed AutonomousMissionService singleton.
   - `clear_autonomous_mission_service() -> None`: Clear the container-managed AutonomousMissionService singleton for test isolation.
@@ -8445,6 +8447,7 @@
     - `__init__(settings: Optional[dict[str, Any]], port: int)`
     - `is_process_alive() -> bool` - *Returns True if the child Guardian OS process is currently running.*
     - `start() -> None` - *Spawn the independent Guardian process.*
+    - `bind_event_loop(loop: asyncio.AbstractEventLoop) -> None` - *Bind async heartbeat and event-loop lag watchdog onto the running main event loop.*
     - `async start_async_heartbeat(stop_event: Optional[asyncio.Event]) -> None` - *Periodic heartbeat writer executing directly inside the main asyncio event loop.*
     - `stop() -> None` - *Signal and join the Guardian child process.*
 - **Top-Level Functions**:
@@ -13979,8 +13982,8 @@
   - `async init_db() -> None`: Initialize configured persistence storage through PersistencePort.
   - `async close_db() -> None`: Close configured persistence storage through PersistencePort.
   - `async run_startup_checks(settings: dict) -> bool`: Run all startup health checks.
-  - `release_single_instance_lock() -> None`: Explicitly release single instance lock file.
-  - `acquire_single_instance_lock() -> bool`: Ensure only one instance of TradingAgent runs at a time.
+  - `release_single_instance_lock() -> None`: Explicitly release single instance lock file and OS advisory lock.
+  - `acquire_single_instance_lock() -> bool`: Ensure only one instance of TradingAgent runs at a time using an atomic OS advisory lock + PID cmdline guard.
   - `main() -> None`: Synchronous entry point.
 
 #### `executive_reporting_service.py` - *Management-by-Exception Executive Reporting & Quiet-Hours Digest Service.*
@@ -14496,6 +14499,8 @@
   - `compute_static_pips_sl(_tsm: Any, pos: Any, entry: float, ...) -> tuple[float, Optional[float], str]`: Compute breakeven and trailing SL from fixed pip distances symmetrically for buy/sell.
   - `compute_atr_trailing_sl(pos: Any, entry: float, current_price: float, ...) -> tuple[float, Optional[float], str]`: Compute breakeven, trailing SL, and near-TP lock from ATR multiples symmetrically.
   - `async process_trade_plan_tp1_scaleout(_tsm: Any, manager: Any, session: Any, ...) -> None`: Scale out probe legs and advance TradePlan to PARTIAL_TP1_HIT at >= 1 ATR profit.
+  - `is_partial_tp1_persisted(pos: Any) -> bool`: Return True if partial_tp1_executed is persisted inside position.trailing_override_json.
+  - `mark_partial_tp1_persisted(pos: Any) -> None`: Merge partial_tp1_executed=True into position.trailing_override_json preserving existing keys.
   - `async process_config_partial_tp1(_tsm: Any, manager: Any, pos: Any, ...) -> tuple[Optional[float], str]`: Execute config-driven partial TP1 scale-out and breakeven stop bump when enabled.
   - `reject_suicide_stop(_tsm: Any, pos: Any, current_price: float, ...) -> Optional[float]`: Fail-closed check blocking SL moves that cross or hug current market price.
   - `async execute_sl_modification(_tsm: Any, manager: Any, session: Any, ...) -> dict`: Acquire emulator/ticket lock, enforce monotonic SL improvement, and apply broker + DB update.
@@ -14518,7 +14523,7 @@
   - `check_macro_event(trigger: Any, condition: dict) -> 'bool | str'`: Evaluates macro_event triggers (e.g. post-NFP/CPI settlement).
   - `async check_price_level(checker: Any, trigger: Any, condition: dict) -> 'bool | str'`: Evaluasi harga crossing level (above/below).
   - `async check_indicator(trigger: Any, condition: dict) -> 'bool | str'`: Evaluasi nilai indikator crossing threshold.
-  - `check_time(trigger: Any, condition: dict) -> 'bool | str'`: Evaluasi waktu tercapai (time-based).
+  - `check_time(trigger: Any, condition: dict) -> 'bool | str'`: Evaluasi waktu tercapai (time-based), expire plain 'time' triggers overdue >24h.
   - `trigger_age_exceeded(trigger: Any, max_hours: float) -> bool`: Safety net: True jika usia trigger melebihi `max_hours`.
   - `async validate_trigger_with_decision_model(checker: Any, trigger: Any, current_price: Optional[float], ...) -> dict`: Evaluates whether a pending trade trigger remains valid using a Decision Model.
 
@@ -17946,7 +17951,7 @@
   - `async get_write_session() -> AsyncGenerator[AsyncSession, None]`: Yield an async session serialized for write operations.
   - `async transactional_advisory_lock(session: AsyncSession, lock_key: Union[int, str]) -> AsyncGenerator[bool, None]`: Acquires a PostgreSQL transaction-level advisory lock (pg_try_advisory_xact_lock).
   - `async close_db() -> None`: Tutup koneksi database dengan aman.
-  - `async shrink_sqlite_memory(target_engine) -> None`: Execute PRAGMA shrink_memory on the active SQLite engine to return
+  - `async shrink_sqlite_memory(target_engine) -> None`: Execute PRAGMA shrink_memory on active SQLite engine to return cache pages (no-op on Postgres).
 
 #### `event_store.py` - *Targeted Event Store — Append-only immutable event log for trading decisions.*
 - **Path**: [`src/monika/infrastructure/database/event_store.py`](src/monika/infrastructure/database/event_store.py)
@@ -23518,6 +23523,7 @@
 - **Top-Level Functions**:
   - `build_ptb_application(bot: Any) -> Any`: Build configured python-telegram-bot Application and register handlers.
   - `async handle_telegram_error(bot: Any, error: Optional[BaseException], bot_logger: logging.Logger) -> None`
+  - `is_stale_non_emergency_update(update: Any) -> bool`: Return True if an incoming Telegram update is stale (>max_age_seconds) and NOT an emergency stop command.
   - `async run_polling_lifecycle(bot: Any, bot_logger: logging.Logger) -> None`
   - `async cleanup_app_resources(bot: Any, bot_logger: logging.Logger) -> None`
   - `async cleanup_runtime(bot: Any, bot_logger: logging.Logger) -> None`

@@ -123,6 +123,20 @@ def get_data_dir() -> Path:
     return resolved
 
 
+def get_default_mt5_common_dir() -> Path:
+    """Return canonical MT5 Common/Files directory (Layer 0 helper safe for application/infrastructure reuse)."""
+    import platform
+
+    env_path = os.getenv("MT5_COMMON_FILES_PATH", "").strip()
+    if env_path:
+        return Path(env_path)
+    if platform.system() == "Windows":
+        appdata = os.path.expandvars(r"%APPDATA%\MetaQuotes\Terminal\Common\Files")
+        if appdata and "%APPDATA%" not in appdata:
+            return Path(appdata)
+    return get_data_dir() / "mt5_common"
+
+
 def get_logs_dir() -> Path:
     """Return canonical logs directory (respecting MONIKA_LOGS_DIR / MONIKA_HOME), ensuring it exists."""
     monika_logs_dir = os.environ.get("MONIKA_LOGS_DIR", "").strip()

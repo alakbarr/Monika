@@ -785,11 +785,7 @@ async def close_db() -> None:
 
 
 async def shrink_sqlite_memory(target_engine=None) -> None:
-    """
-    Execute PRAGMA shrink_memory on the active SQLite engine to return
-    unmanaged SQLite cache pages to the OS C-heap.
-    No-op on non-SQLite engines.
-    """
+    """Execute PRAGMA shrink_memory on active SQLite engine to return cache pages (no-op on Postgres)."""
     eng = target_engine or get_engine()
     if eng is None or "sqlite" not in str(eng.url):
         return

@@ -278,7 +278,7 @@ flowchart TD
 
 ## 6. Data Schema & Persistence Model
 
-Managed via **PostgreSQL 16+** (with canonical SQLite WAL trial-tier support) using async SQLAlchemy 2.0 and tracked through idempotent Alembic migrations (`0001_initial_schema` through `0010_paired_devices_and_node_leases`, 91 ORM tables) across modular domain model packages (`domain_models/`, including `custom_indicators`, `custom_strategies`, `chart_drawings`, `agent_rooms`, `missions`, `trade_triggers`, and `remote_nodes` [`paired_devices`, `pairing_challenges`, `account_execution_leases`, `onboarding_state`]).
+Managed via **PostgreSQL 16+** (with canonical SQLite WAL trial-tier support) using async SQLAlchemy 2.0 and tracked through idempotent Alembic migrations (`0001_initial_schema` through `0012_autonomous_orchestration_control_plane`, 91 ORM tables) across modular domain model packages (`domain_models/`, including `custom_indicators`, `custom_strategies`, `chart_drawings`, `agent_rooms`, `missions`, `trade_triggers`, and `remote_nodes` [`paired_devices`, `pairing_challenges`, `account_execution_leases`, `onboarding_state`]).
 
 ### Database Entity Architecture
 ```

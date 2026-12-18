@@ -10,6 +10,11 @@ from typing import Any
 logger = logging.getLogger("TradingAgent.PaperTradeMonitor")
 
 
+def _as_count(value: object) -> int:
+    """Safely extract an integer count from a generic store result dict."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
 async def evaluate_manual_paper_pending_orders(session: Any) -> dict[str, Any]:
     """Evaluate active manual paper pending orders against latest cached M15 bars."""
     if not hasattr(session, "execute"):
@@ -72,8 +77,8 @@ async def evaluate_manual_paper_pending_orders(session: Any) -> dict[str, Any]:
                 }
         for ts in sorted(h1_timeline):
             r = await term_store.evaluate_paper_pending_orders(h1_timeline[ts], now_utc=ts, tx=session)
-            total_filled += int(r.get("filled_count") or 0)
-            total_expired += int(r.get("expired_count") or 0)
+            total_filled += _as_count(r.get("filled_count"))
+            total_expired += _as_count(r.get("expired_count"))
 
     timeline: dict[datetime, dict[str, dict[str, object]]] = {}
     for sym in symbols:
@@ -99,17 +104,17 @@ async def evaluate_manual_paper_pending_orders(session: Any) -> dict[str, Any]:
     if timeline:
         for ts in sorted(timeline):
             r = await term_store.evaluate_paper_pending_orders(timeline[ts], now_utc=ts, tx=session)
-            total_filled += int(r.get("filled_count") or 0)
-            total_expired += int(r.get("expired_count") or 0)
+            total_filled += _as_count(r.get("filled_count"))
+            total_expired += _as_count(r.get("expired_count"))
             last_res = dict(r)
         # Final pass at now_utc to expire any orders whose GTD passed after the latest bar
         r_now = await term_store.evaluate_paper_pending_orders({}, now_utc=now_utc, tx=session)
-        total_filled += int(r_now.get("filled_count") or 0)
-        total_expired += int(r_now.get("expired_count") or 0)
+        total_filled += _as_count(r_now.get("filled_count"))
+        total_expired += _as_count(r_now.get("expired_count"))
     else:
         r_now = await term_store.evaluate_paper_pending_orders({}, now_utc=now_utc, tx=session)
-        total_filled += int(r_now.get("filled_count") or 0)
-        total_expired += int(r_now.get("expired_count") or 0)
+        total_filled += _as_count(r_now.get("filled_count"))
+        total_expired += _as_count(r_now.get("expired_count"))
         last_res = dict(r_now)
 
     last_res["filled_count"] = total_filled

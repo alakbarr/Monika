@@ -51,6 +51,8 @@ class AgentBuilderComponent:
     dry_run: bool
     shutdown_event: asyncio.Event
     _recovery_complete: asyncio.Event
+    _initial_scrape_complete: asyncio.Event
+    _initial_macro_complete: asyncio.Event
     _activity_log: ActivityLogger
     event_bus: Optional[Any]
     task_registry: Optional[Any]

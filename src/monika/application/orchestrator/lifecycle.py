@@ -9,7 +9,6 @@ Process lifecycle, signals, startup, and graceful shutdown mixin for TradingAgen
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
 import logging
 import signal
 import sys
@@ -225,19 +224,9 @@ class AgentLifecycleComponent:
             logger.info("MODE: DRY RUN (No actual trades will be placed)")
         logger.info("=" * 62)
 
-        # Inspect and clear clean_shutdown.flag from previous run
-        try:
-            from monika.core.paths import get_data_dir
+        from monika.application.orchestrator._shutdown_marker import consume_clean_shutdown_flag
 
-            cs_flag = get_data_dir() / "clean_shutdown.flag"
-            if cs_flag.exists():
-                prev_ts = cs_flag.read_text(encoding="utf-8").strip()
-                cs_flag.unlink(missing_ok=True)
-                logger.info(f"[Lifecycle] Previous shutdown was clean (at {prev_ts}).")
-            else:
-                logger.info("[Lifecycle] No clean_shutdown.flag found — running crash-safe boot recovery.")
-        except Exception as cs_err:
-            logger.debug(f"[Lifecycle] clean_shutdown.flag check skipped: {cs_err}")
+        consume_clean_shutdown_flag()
 
         # Arm startup watchdog to detect deadlocks during component initialization
         from monika.application.agent.monitors.startup_watchdog import global_startup_watchdog
@@ -585,8 +574,6 @@ class AgentLifecycleComponent:
         logger.info("Shutdown sequence starting...")
 
         try:
-            import json
-
             from monika.core.container import resolve_port
             from monika.domain.ports.orchestrator_store_port import OrchestratorStorePort
 
@@ -597,45 +584,9 @@ class AgentLifecycleComponent:
             )
 
             # Save snapshot to file via async thread
-            from monika.core.paths import get_data_dir
+            from monika.application.orchestrator._shutdown_marker import write_shutdown_snapshot
 
-            snapshot_dir = get_data_dir()
-            snapshot = {
-                "shutdown_at": datetime.now(timezone.utc).isoformat(),
-                "open_positions": [
-                    {
-                        "ticket": p.ticket,
-                        "symbol": p.symbol,
-                        "direction": p.direction,
-                        "entry": p.entry_price,
-                        "sl": p.sl,
-                        "tp": p.tp,
-                    }
-                    for p in open_positions
-                ],
-            }
-
-            def _write_snapshot() -> None:
-                from monika.core.paths import atomic_write_text
-
-                atomic_write_text(snapshot_dir / "last_shutdown_snapshot.json", json.dumps(snapshot, indent=2))
-
-            await asyncio.to_thread(_write_snapshot)
-            logger.info(f"Shutdown snapshot saved: {len(open_positions)} open positions")
-
-            if open_positions:
-                pos_summary = "\n".join(
-                    [
-                        f"• {p.symbol} {p.direction.upper()} {p.volume}L @ {p.entry_price} (SL:{p.sl})"
-                        for p in open_positions
-                    ]
-                )
-                if self.telegram_bot:
-                    await self.telegram_bot.send_notification(
-                        f"[PERINGATAN] *Agent SHUTDOWN dengan posisi terbuka:*\n{pos_summary}\n\n"
-                        f"EA Dead-Man's Switch akan memproteksi posisi ini.\n"
-                        f"MT5 terminal JANGAN ditutup!"
-                    )
+            await write_shutdown_snapshot(open_positions, telegram_bot=self.telegram_bot)
         except Exception as e:
             logger.warning(f"Shutdown position check/snapshot failed: {e}")
 
@@ -804,28 +755,9 @@ class AgentLifecycleComponent:
         except Exception as e:
             logger.warning(f"  [WARN] DB close error: {e}")
 
-        # Close shared HTTP connection pool
-        try:
-            from monika.core.container import resolve_port
-            from monika.domain.ports.orchestrator_store_port import OrchestratorStorePort
+        from monika.application.orchestrator._shutdown_marker import finalize_http_and_telegram
 
-            await resolve_port("orchestrator_store", OrchestratorStorePort).close_http_client_pools()
-            logger.info("  [OK] HTTP connection pool closed")
-        except Exception as http_err:
-            logger.warning(f"  [WARN] HTTP client pool close error: {http_err}")
-
-        # Shutdown Telegram bot after all notifications are sent
-        if hasattr(self, "_tg_task") and self._tg_task and not self._tg_task.done():
-            self._tg_task.cancel()
-            try:
-                await asyncio.wait_for(self._tg_task, timeout=5.0)
-            except asyncio.CancelledError:
-                current = asyncio.current_task()
-                if current is not None and current.cancelling() > 0:
-                    raise
-                logger.debug("Telegram shutdown task cancelled cleanly.")
-            except asyncio.TimeoutError as exc:
-                logger.debug(f"Telegram shutdown wait timed out: {exc}")
+        await finalize_http_and_telegram(getattr(self, "_tg_task", None))
 
         logger.info("Shutdown complete. Goodbye.")
         logger.info("=" * 62)

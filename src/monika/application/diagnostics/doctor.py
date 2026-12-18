@@ -147,13 +147,17 @@ class SystemDoctor:
 
         use_base = bool(os.environ.get("MONIKA_HOME", "").strip()) or is_packaged_runtime()
         base_dir = str(get_base_dir() if use_base else get_repo_root())
+        tool_spill_dir = os.path.join(base_dir, "data", "tool_spill")
+        legacy_spill_dir = os.path.join(base_dir, "data", "spill")
+        has_tool_spill = await asyncio.to_thread(os.path.exists, tool_spill_dir)
+        has_legacy_spill = await asyncio.to_thread(os.path.exists, legacy_spill_dir)
         req_dirs = [
             os.path.join(base_dir, "skills", "trading", "playbooks"),
             os.path.join(base_dir, "skills", "trading", "playbooks", "archive"),
             os.path.join(base_dir, "data"),
             os.path.join(base_dir, "config"),
             os.path.join(base_dir, "logs"),
-            os.path.join(base_dir, "data", "spill"),
+            tool_spill_dir if has_tool_spill or not has_legacy_spill else legacy_spill_dir,
         ]
         for d in req_dirs:
             if await asyncio.to_thread(os.path.exists, d):

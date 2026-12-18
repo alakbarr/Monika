@@ -3673,7 +3673,10 @@ Monika/
 │   │   │   │   ├── test_onboarding_standby_and_pid_guard.py
 │   │   │   │   ├── test_orchestrator_entrypoints_and_builder.py
 │   │   │   │   ├── test_orchestrator_monitors_and_recovery.py
-│   │   │   │   └── test_startup_choreography.py
+│   │   │   │   ├── test_startup_choreography.py
+│   │   │   │   ├── test_wave1_cold_start_safety.py
+│   │   │   │   ├── test_wave2_broker_and_cb_resilience.py
+│   │   │   │   └── test_wave4_telegram_db_perf_storage.py
 │   │   │   ├── planning/
 │   │   │   │   ├── test_session_plan.py
 │   │   │   │   └── test_session_plan_full_coverage.py
@@ -3734,7 +3737,8 @@ Monika/
 │   │   │   │   ├── test_trailing_stop_manager.py
 │   │   │   │   ├── test_trigger_checker.py
 │   │   │   │   ├── test_unified_cron_outbox.py
-│   │   │   │   └── test_wall_clock.py
+│   │   │   │   ├── test_wall_clock.py
+│   │   │   │   └── test_wave3_warmup_and_storm_guards.py
 │   │   │   ├── services/
 │   │   │   │   ├── test_f6_crit23_composition_and_savepoint_isolation.py
 │   │   │   │   ├── test_fase2b_agents_memories_skills.py
@@ -4702,4 +4706,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4203
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4207

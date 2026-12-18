@@ -17,7 +17,7 @@ pub const ENGINE_PORT_START: u16 = 8000;
 pub const ENGINE_PORT_END: u16 = 8099;
 pub const DEFAULT_MAX_RESTARTS: usize = 5;
 pub const DEFAULT_RESTART_WINDOW_SECS: u64 = 300;
-pub const DEFAULT_READY_TIMEOUT_SECS: u64 = 90;
+pub const DEFAULT_READY_TIMEOUT_SECS: u64 = 180;
 pub const DEFAULT_GRACEFUL_STOP_TIMEOUT_SECS: u64 = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

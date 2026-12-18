@@ -152,11 +152,15 @@ def _probe_mission_and_cron_health(doctor: Any) -> None:
 
 def _resolve_ea_heartbeat_path(settings: Dict[str, Any]) -> Optional[Path]:
     from monika.core.config.settings import resolve_mt5_config
+    from monika.core.paths import get_default_mt5_common_dir
 
     mt5_cfg = resolve_mt5_config(settings)
     common = mt5_cfg.get("common_path") if isinstance(mt5_cfg, dict) else None
     if isinstance(common, str) and common.strip():
         return Path(common.strip()) / "ea_heartbeat.txt"
+    sys_cand = get_default_mt5_common_dir() / "ea_heartbeat.txt"
+    if sys_cand.exists():
+        return sys_cand
     repo_cand = get_repo_root() / "data" / "mt5_common" / "ea_heartbeat.txt"
     return repo_cand if repo_cand.exists() else None
 
