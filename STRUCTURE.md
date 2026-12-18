@@ -525,6 +525,7 @@ Monika/
 │       │   │   │   ├── _executor_dispatch.py
 │       │   │   │   ├── _file_patch_applier.py
 │       │   │   │   ├── _guardrail_evaluators.py
+│       │   │   │   ├── _process_checkpoints.py
 │       │   │   │   ├── _registry_schema_views.py
 │       │   │   │   ├── base_handler.py
 │       │   │   │   ├── composite_tools.py
@@ -836,6 +837,7 @@ Monika/
 │       │   ├── orchestrator/
 │       │   │   ├── __init__.py
 │       │   │   ├── _executive_wiring.py
+│       │   │   ├── _shutdown_marker.py
 │       │   │   ├── _standby_helpers.py
 │       │   │   ├── agent.py
 │       │   │   ├── autonomous_executive_daemon.py
@@ -4706,4 +4708,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4207
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4209

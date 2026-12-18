@@ -10432,6 +10432,13 @@
   - `validate_controller_tool_call(controller: ToolGuardrailController, tool_name: str, args: Dict[str, Any], ...) -> GuardrailVerdict`: Sequential validation of tool call across all guards on ToolGuardrailController.
   - `record_controller_tool_call(controller: ToolGuardrailController, tool_name: str, args: Dict[str, Any], ...) -> None`: Record tool execution on ToolGuardrailController guards.
 
+#### `_process_checkpoints.py` - *Checkpoint persistence, dead-PID reaping, and retention pruning for TerminalProcessEngine.*
+- **Path**: [`src/monika/application/analysis/tools/_process_checkpoints.py`](src/monika/application/analysis/tools/_process_checkpoints.py)
+- **Top-Level Functions**:
+  - `prune_process_entries(entries: dict[str, _TEntry]) -> dict[str, _TEntry]`: Keep all running entries plus up to 100 finished entries from the last 7 days.
+  - `load_process_checkpoints(checkpoint_path: str, entry_cls: type[_TEntry], valid_fields: set[str]) -> dict[str, _TEntry]`: Load process records from disk, reap dead PIDs, and prune stale (>7d) entries.
+  - `save_process_checkpoints(checkpoint_path: str, entries: dict[str, _TEntry]) -> dict[str, _TEntry]`: Prune and atomically persist process records, returning the pruned mapping.
+
 #### `_registry_schema_views.py` - *Internal registry resolution, schema view projection, security interceptor pipeline,*
 - **Path**: [`src/monika/application/analysis/tools/_registry_schema_views.py`](src/monika/application/analysis/tools/_registry_schema_views.py)
 - **Classes**:
@@ -13927,6 +13934,13 @@
   - `reset_executive_wiring_singletons() -> None`: Reset shared executive singletons cleanly between isolated tests.
   - `async start_executive_orchestration(orchestrator: Any) -> None`: Warm coaching cache and boot Monika's autonomous executive stack.
   - `async stop_executive_orchestration(orchestrator: Any) -> None`: Flush room activity telemetry, release leader lease, and stop executive workers.
+
+#### `_shutdown_marker.py` - *Clean-shutdown flag inspection and atomic shutdown snapshot persistence.*
+- **Path**: [`src/monika/application/orchestrator/_shutdown_marker.py`](src/monika/application/orchestrator/_shutdown_marker.py)
+- **Top-Level Functions**:
+  - `consume_clean_shutdown_flag() -> None`: Inspect and clear `clean_shutdown.flag` written by the previous graceful stop.
+  - `async write_shutdown_snapshot(open_positions: Sequence[Any], telegram_bot: Any) -> None`: Persist open broker positions atomically to `last_shutdown_snapshot.json` and warn via Telegram.
+  - `async finalize_http_and_telegram(tg_task: Any) -> None`: Close shared HTTP pools and cancel the background Telegram polling task.
 
 #### `_standby_helpers.py` - *Onboarding Standby Mode, Watchdog disarm, and live promotion helpers (G17, G33, G34).*
 - **Path**: [`src/monika/application/orchestrator/_standby_helpers.py`](src/monika/application/orchestrator/_standby_helpers.py)
