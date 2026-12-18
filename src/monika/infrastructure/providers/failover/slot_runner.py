@@ -283,6 +283,13 @@ async def handle_slot_exception(
     can_failover = (
         reason.can_failover(is_hot_path=is_hot_path) if hasattr(reason, "can_failover") else reason.should_failover
     )
+    if (
+        not can_failover
+        and reason in (FailoverReason.MODEL_OVERLOADED, FailoverReason.OVERLOADED)
+        and getattr(wrapper, "fallbacks", None)
+        and (provider.lower() == "gemini" or bool(getattr(exc, "model_overloaded", False)))
+    ):
+        can_failover = True
     if not can_failover and reason.max_retries > 0 and slot_retries < reason.max_retries:
         from monika.infrastructure.providers.base_provider import extract_retry_after
 

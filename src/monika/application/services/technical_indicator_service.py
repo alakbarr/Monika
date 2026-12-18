@@ -141,6 +141,7 @@ class TechnicalIndicatorService:
         self.atr_period: int = int(cfg.get("atr_period", 14))
         self.adx_period: int = int(cfg.get("adx_period", 14))
         self._last_computed_epochs: dict[str, int] = {}
+        self._workspace_df_cache: dict[tuple[str, str], pd.DataFrame] = {}
 
     def _get_store(self) -> TechnicalIndicatorStorePort:
         if self._store is None:
@@ -342,6 +343,10 @@ class TechnicalIndicatorService:
             return evaluate_workspace_indicators(pd.DataFrame(), cfg, max_bars=count)
         return await asyncio.to_thread(evaluate_workspace_indicators, df, cfg, count)
 
+    def get_cached_workspace_df(self, symbol: str, timeframe: str) -> Optional[pd.DataFrame]:
+        """Return DataFrame cached during the last workspace summary pass to prevent redundant loads."""
+        return self._workspace_df_cache.get((symbol.strip().upper(), timeframe.strip().upper()))
+
     async def compute_multi_tf_workspace_summary(
         self,
         symbol: str,
@@ -356,6 +361,8 @@ class TechnicalIndicatorService:
         merged_figures: dict[str, float] = {}
         for tf in ordered_tfs:
             df = await self._load_ohlcv(symbol, tf)
+            if df is not None and not df.empty:
+                self._workspace_df_cache[(symbol.strip().upper(), tf.strip().upper())] = df
             if df is not None and len(df) >= 5:
                 eval_res = await asyncio.to_thread(evaluate_workspace_indicators, df, cfg, 30)
             else:
@@ -447,6 +454,34 @@ class TechnicalIndicatorService:
             "formatted_report": "\n".join(report_lines),
         }
 
+    async def _load_resampled_m30_from_m15(
+        self, symbol: str, fetch_limit: int, cutoff: datetime
+    ) -> Optional[pd.DataFrame]:
+        """Causally aggregate M15 OHLCV bars into 30-minute bars when native M30 data is absent."""
+        m15_limit = fetch_limit * 2
+        bus = MarketDataBus.get_instance()
+        m15_df = bus.get_candles_df(symbol, "M15", count=m15_limit) if not clock.is_simulated() else None
+        if m15_df is None or len(m15_df) < 2:
+            m15_df = await self._get_store().load_ohlcv_raw(
+                symbol, "M15", limit=m15_limit, cutoff=cutoff, tx=self.session
+            )
+        if m15_df is None or m15_df.empty:
+            return None
+        work = m15_df.copy()
+        work.index = pd.to_datetime(work.index, utc=True)
+        if not work.index.is_monotonic_increasing:
+            work.sort_index(inplace=True)
+        work = work.loc[~work.index.duplicated(keep="last")]
+        agg_spec: dict[str, str] = {"open": "first", "high": "max", "low": "min", "close": "last"}
+        if "volume" in work.columns:
+            agg_spec["volume"] = "sum"
+        m30_df = work.resample("30min", origin="epoch").agg(agg_spec).dropna(subset=["close"])
+        if m30_df.empty:
+            return None
+        if "volume" not in m30_df.columns:
+            m30_df["volume"] = 0.0
+        return m30_df
+
     async def _load_ohlcv(
         self, symbol: str, timeframe: str, as_of: Optional[datetime] = None
     ) -> Optional[pd.DataFrame]:
@@ -460,6 +495,8 @@ class TechnicalIndicatorService:
             loaded_df = await self._get_store().load_ohlcv_raw(
                 symbol, timeframe, limit=fetch_limit, cutoff=cutoff, tx=self.session
             )
+            if loaded_df is None and timeframe.upper() == "M30":
+                loaded_df = await self._load_resampled_m30_from_m15(symbol, fetch_limit, cutoff)
             if loaded_df is None:
                 logger.warning(f"No OHLCV data found for {symbol}/{timeframe}")
                 return None

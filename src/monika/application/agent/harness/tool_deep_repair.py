@@ -119,6 +119,15 @@ def _repair_missing_property(
                 + " [FAIL-CLOSED]: Proposal forced to WAIT due to omitted priced-in score."
             ).strip()
     elif missing_prop in ("override_reason", "why_stage1_wrong", "post_event_evidence"):
+        dec_low = str(args.get("decision") or "").strip().lower()
+        raw_pi = args.get("priced_in_score")
+        pi_high = isinstance(raw_pi, (int, float)) and not isinstance(raw_pi, bool) and raw_pi >= 8
+        cur_ov = args.get("priced_in_override_justification")
+        has_substantive_partial = isinstance(cur_ov, dict) and any(
+            isinstance(v, str) and bool(v.strip()) for v in cur_ov.values()
+        )
+        if dec_low in ("buy", "sell") and pi_high and has_substantive_partial:
+            return False
         args["priced_in_override_justification"] = None
     elif missing_prop == "conflict_detected":
         args["specialist_adjudication"] = None

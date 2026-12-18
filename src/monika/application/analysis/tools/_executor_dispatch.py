@@ -567,7 +567,9 @@ def _validate_tool_result_sanity(normalized_name: str, result: Any) -> tuple[Any
         return result, None
     if normalized_name in ToolResponseValidator.SANITY_CHECKS:
         is_graceful_unavail = isinstance(result, dict) and (
-            result.get("status") in {"unavailable", "no_data", "no_session"} or "fallback_tool" in result
+            result.get("status") in {"unavailable", "no_data", "no_session"}
+            or "fallback_tool" in result
+            or (result.get("status") == "success" and "new_records" in result)
         )
         validated_res, val_ok, val_err = ToolResponseValidator.validate_and_sanitize(normalized_name, result)
         if val_ok:

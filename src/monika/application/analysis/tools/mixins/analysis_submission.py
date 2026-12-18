@@ -120,11 +120,50 @@ class AssetAnalysisSubmissionComponent(_ToolExecutorBase):
             self.submit_attempts += 1
             error_msgs = [f"Field '{'.'.join(str(x) for x in err['loc'])}': {err['msg']}" for err in e.errors()]
             logger.warning(f"Pydantic validation failed for submit_asset_analysis: {error_msgs}")
+            sym_fb = str(inp.get("symbol") or self.symbol or "").strip().upper()
+            dec_raw = str(inp.get("decision") or "").strip().lower()
+            if self.submit_attempts >= 3 and dec_raw in ("buy", "sell") and sym_fb and self.session is not None:
+                logger.warning(
+                    f"[{sym_fb}] submit_asset_analysis failed Pydantic validation {self.submit_attempts} times: "
+                    f"{error_msgs}. Forcing WAIT fail-closed."
+                )
+                forced_rationale = (
+                    "System override: Forced WAIT due to repeated schema validation errors.\n" + "\n".join(error_msgs)
+                )
+                forced_trigger = {
+                    "type": "time",
+                    "symbol": sym_fb,
+                    "hours": 2,
+                    "detail": "Forced WAIT auto-reevaluate after 2 hours",
+                }
+                forced_inp = SubmitAssetAnalysisSchema.model_validate(
+                    {
+                        "symbol": sym_fb,
+                        "decision": "wait",
+                        "confidence": 0.0,
+                        "rationale": forced_rationale,
+                        "reevaluation_trigger": forced_trigger,
+                    }
+                ).model_dump(mode="json")
+                return await _PERSISTER.persist_submission(
+                    self,
+                    symbol=sym_fb,
+                    decision="wait",
+                    confidence=0.0,
+                    rationale=forced_rationale,
+                    reeval_trigger=forced_trigger,
+                    entry_price=None,
+                    atr_value=None,
+                    context_snapshot_id=None,
+                    context_cds_score=None,
+                    inp=forced_inp,
+                )
             return {
                 "status": "validation_failed",
                 "errors": error_msgs,
                 "error_classification": "SCHEMA_ERROR",
-                "guidance": "Please fix the schema formatting errors above and call the tool again.",
+                "attempt": self.submit_attempts,
+                "guidance": "Please fix the schema formatting errors above and call the tool again (or set decision='wait').",
             }
 
         symbol = str(self._resolve_symbol(inp) or inp.get("symbol") or "")

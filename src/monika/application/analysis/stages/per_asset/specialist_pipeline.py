@@ -236,9 +236,10 @@ class SpecialistPipelineComponent(_SpecialistPipelineHelpersComponent):
             SPECIALIST_RESPONSE_SCHEMA_EXTENDED = {
                 "type": "object",
                 "properties": {
-                    "analysis": {"type": "string"},
-                    "key_evidence": {"type": "array", "items": {"type": "string"}},
+                    "directional_bias": {"type": "string", "enum": ["BULLISH", "BEARISH", "NEUTRAL"]},
+                    "confidence": {"type": "string", "enum": ["HIGH", "MEDIUM", "LOW"]},
                     "invalidation_condition": {"type": "string"},
+                    "key_evidence": {"type": "array", "items": {"type": "string"}},
                     "recommended_entry_zone": {
                         "type": "object",
                         "properties": {
@@ -278,10 +279,28 @@ class SpecialistPipelineComponent(_SpecialistPipelineHelpersComponent):
                     "quote_currency_bias": {"type": "string"},
                     "dxy_alignment": {"type": "string"},
                     "priced_in_risk": {"type": "string"},
-                    "confidence": {"type": "string", "enum": ["HIGH", "MEDIUM", "LOW"]},
-                    "directional_bias": {"type": "string", "enum": ["BULLISH", "BEARISH", "NEUTRAL"]},
+                    "analysis": {
+                        "type": "string",
+                        "description": "Concise dense analytical summary (<= 300 words). Always output directional_bias, confidence, invalidation_condition, and key_evidence before this field.",
+                    },
                 },
-                "required": ["analysis", "key_evidence", "invalidation_condition", "confidence", "directional_bias"],
+                "propertyOrdering": [
+                    "directional_bias",
+                    "confidence",
+                    "invalidation_condition",
+                    "key_evidence",
+                    "recommended_entry_zone",
+                    "nearest_entry_zone",
+                    "structural_sl",
+                    "cot_net_position",
+                    "retail_positioning",
+                    "base_currency_bias",
+                    "quote_currency_bias",
+                    "dxy_alignment",
+                    "priced_in_risk",
+                    "analysis",
+                ],
+                "required": ["directional_bias", "confidence", "invalidation_condition", "key_evidence", "analysis"],
             }
 
             async def run_specialist_with_schema(client, role_desc, data_view, *, spec_task_role: str = ""):
@@ -291,7 +310,8 @@ class SpecialistPipelineComponent(_SpecialistPipelineHelpersComponent):
                 target_header = f"[TARGET ASSET]: {symbol} (Base: {base_currency}, Quote: {quote_currency})\n\n"
                 telegraphic_specialist_directive = (
                     "\n[TELEGRAPHIC MANDATE]: Think strictly in dense analytical bullet points. "
-                    "Output valid JSON strictly matching the schema. Analysis field must be rigorous, dense, and anchored by exact prices, levels, and indicators. "
+                    "Output valid JSON strictly matching the schema. Populate directional_bias, confidence, invalidation_condition, and key_evidence first, "
+                    "and keep analysis concise (<= 300 words) anchored by exact prices, levels, and indicators. "
                     "Zero conversational pleasantries, zero fluff."
                 )
                 client_role = getattr(client, "role", None)

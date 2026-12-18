@@ -380,12 +380,27 @@ class Stage2DataBundler(_Stage2FormattersComponent):
 
             if workspace_config.get("vision_sync_enabled", True):
                 primary_tf = ws_summary.get("primary_timeframe", "H4")
-                df = await tech_svc._load_ohlcv(symbol, primary_tf)
+                chart_tf = primary_tf
+
+                async def _get_cached_or_load(tf_name: str) -> Any:
+                    cached = tech_svc.get_cached_workspace_df(symbol, tf_name)
+                    if cached is not None:
+                        return cached
+                    return await tech_svc._load_ohlcv(symbol, tf_name)
+
+                df = tech_svc.get_cached_workspace_df(symbol, primary_tf)
+                if df is None and not ws_summary.get("timeframes", {}).get(primary_tf):
+                    df = await tech_svc._load_ohlcv(symbol, primary_tf)
+                if (df is None or len(df) < 20) and primary_tf != "H4":
+                    h4_df = await _get_cached_or_load("H4")
+                    if h4_df is not None and len(h4_df) >= 20:
+                        df = h4_df
+                        chart_tf = "H4"
                 if df is not None and len(df) >= 20:
                     chart_res = await generate_configured_workspace_chart_async(
                         df.tail(150),
                         symbol,
-                        primary_tf,
+                        chart_tf,
                         workspace_config=workspace_config,
                         save_to_disk=True,
                     )
@@ -423,16 +438,14 @@ class Stage2DataBundler(_Stage2FormattersComponent):
                         data["user_chart_vision_image"] = {
                             "media_type": mime_type,
                             "data": b64_data,
-                            "timeframe": primary_tf,
+                            "timeframe": chart_tf,
                         }
 
                 from monika.application.analysis.validators.multi_tf_chart_renderer import render_multi_tf_chart_png
 
                 multi_bars: dict[str, Any] = {}
                 for tf_key in ("D1", "H4", "H1", "M15"):
-                    tf_df = (
-                        df if (df is not None and tf_key == primary_tf) else await tech_svc._load_ohlcv(symbol, tf_key)
-                    )
+                    tf_df = df if (df is not None and tf_key == chart_tf) else await _get_cached_or_load(tf_key)
                     if tf_df is not None and len(tf_df) >= 2:
                         multi_bars[tf_key] = tf_df
                 if multi_bars:

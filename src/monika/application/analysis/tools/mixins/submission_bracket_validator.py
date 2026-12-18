@@ -12,6 +12,10 @@ from typing import Any, Callable, Optional
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.tools.mixins.base import logger
+from monika.application.analysis.tools.mixins.validation_structural import (
+    check_limit_proximity,
+    check_m15_price_freshness,
+)
 from monika.domain.ports.tool_submission_store_port import ToolSubmissionStorePort
 
 
@@ -205,7 +209,7 @@ class SubmissionBracketValidator:
                 inp,
                 errors,
             )
-            await self._check_limit_proximity(ctx, store, symbol, entry_zone, errors)
+            await self._check_limit_proximity(ctx, store, symbol, entry_zone, errors, decision=decision)
             await self._check_indicator_staleness(ctx, store, symbol, errors)
         elif decision == "wait":
             reeval_trigger = self._validate_wait_trigger(symbol, inp, reeval_trigger, errors)
@@ -266,11 +270,15 @@ class SubmissionBracketValidator:
 
         if entry_price is None and decision in ("buy", "sell"):
             try:
-                last_close = await store.get_latest_price_close(
-                    symbol=symbol, timeframe="M15", as_of=clock.now(), tx=ctx.session
-                )
-                if last_close is not None:
-                    entry_price = last_close
+                stale_err = await self._check_m15_price_freshness(ctx, store, symbol)
+                if stale_err:
+                    errors.append(stale_err)
+                else:
+                    last_close = await store.get_latest_price_close(
+                        symbol=symbol, timeframe="M15", as_of=clock.now(), tx=ctx.session
+                    )
+                    if last_close is not None:
+                        entry_price = last_close
             except Exception as price_err:
                 logger.exception(f"[{symbol}] Failed to fetch live market price for SL/TP validation: {price_err}")
                 errors.append(
@@ -513,34 +521,20 @@ class SubmissionBracketValidator:
             confidence = round(min(confidence, 0.5), 3) if confidence else confidence
         return confidence, rationale
 
+    async def _check_m15_price_freshness(self, ctx: Any, store: ToolSubmissionStorePort, symbol: str) -> Optional[str]:
+        return await check_m15_price_freshness(ctx, store, symbol)
+
     async def _check_limit_proximity(
-        self, ctx: Any, store: ToolSubmissionStorePort, symbol: str, entry_zone: Any, errors: list[str]
+        self,
+        ctx: Any,
+        store: ToolSubmissionStorePort,
+        symbol: str,
+        entry_zone: Any,
+        errors: list[str],
+        *,
+        decision: str = "",
     ) -> None:
-        if not entry_zone:
-            return
-        entry_type = entry_zone.get("type", "market") if isinstance(entry_zone, dict) else "market"
-        specified_price = (
-            entry_zone.get("price")
-            if isinstance(entry_zone, dict)
-            else (float(entry_zone) if isinstance(entry_zone, (int, float)) else None)
-        )
-        if entry_type != "limit" or specified_price is None:
-            return
-        try:
-            last_close = await store.get_latest_price_close(
-                symbol=symbol, timeframe="M15", as_of=clock.now(), tx=ctx.session
-            )
-            if last_close and last_close > 0:
-                price_diff_pct = abs(specified_price - last_close) / last_close * 100
-                if price_diff_pct > 3.0:
-                    errors.append(
-                        f"Limit entry price ({specified_price}) is {price_diff_pct:.1f}% from "
-                        f"current price ({last_close}). Maximum allowed deviation is 3%. "
-                        f"Either use market order or specify a realistic limit price. "
-                        f"Note: Current D1/H4 S/R zones must have a price within 3% of current market."
-                    )
-        except Exception as exc:
-            logger.debug("Technical zone guard precheck skipped: %s", exc)
+        await check_limit_proximity(ctx, store, symbol, entry_zone, errors, decision=decision)
 
     async def _check_indicator_staleness(
         self, ctx: Any, store: ToolSubmissionStorePort, symbol: str, errors: list[str]

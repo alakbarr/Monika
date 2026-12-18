@@ -140,7 +140,7 @@ def extract_and_parse_json(text: str) -> Optional[dict]:
             _logging.getLogger(__name__).debug("Initial JSON repair attempt failed")
 
     start_bracket = clean.find("[")
-    if start_bracket != -1:
+    if start_bracket != -1 and (start_brace == -1 or start_bracket < start_brace):
         try:
             obj, _ = decoder.raw_decode(clean[start_bracket:])
             return {"items": obj}
@@ -160,7 +160,14 @@ def extract_and_parse_json(text: str) -> Optional[dict]:
             import logging as _logging
 
             _logging.getLogger(__name__).debug("Initial JSON repair attempt failed")
-        for opener, wrap in (("{", "dict"), ("[", "list")):
+        sb_cand = candidate.find("{")
+        sbr_cand = candidate.find("[")
+        openers = (
+            (("{", "dict"),)
+            if (sb_cand != -1 and (sbr_cand == -1 or sb_cand < sbr_cand))
+            else (("{", "dict"), ("[", "list"))
+        )
+        for opener, wrap in openers:
             idx = candidate.find(opener)
             if idx == -1:
                 continue

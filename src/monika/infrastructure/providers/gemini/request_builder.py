@@ -74,6 +74,7 @@ def build_generate_payload(
     temperature: Optional[float],
     max_tokens: Optional[int],
     response_schema: Optional[dict[str, Any]],
+    thinking_level_override: Optional[str] = None,
 ) -> tuple[dict[str, Any], int]:
     """Assemble Gemini generate / generateContent JSON payload and resolved token cap."""
     static_sys, dynamic_sys = (
@@ -101,12 +102,13 @@ def build_generate_payload(
             else getattr(provider_obj, "max_tokens", None)
         )
     )
+    eff_thinking = thinking_level_override if thinking_level_override is not None else provider_obj.thinking_level
     eff_max_tokens = resolve_effective_max_tokens(
         model_name=provider_obj.model,
         provider_name="gemini",
         requested_max_tokens=req_tok,
         thinking_budget=getattr(provider_obj, "thinking_budget", None),
-        thinking_level=provider_obj.thinking_level,
+        thinking_level=eff_thinking,
         settings=getattr(provider_obj, "settings", None),
         min_answer_headroom=2048 if response_schema else 4096,
         max_tokens_includes_thinking=bool(is_max_tokens_headroom_resolved() and has_explicit_max),
@@ -117,7 +119,10 @@ def build_generate_payload(
         "contents": contents,
         "generationConfig": {"maxOutputTokens": eff_max_tokens, "temperature": eff_temp},
     }
-    thinking_cfg = provider_obj._build_thinking_config(eff_max_tokens=eff_max_tokens)
+    thinking_cfg = provider_obj._build_thinking_config(
+        eff_max_tokens=eff_max_tokens,
+        thinking_level_override=thinking_level_override,
+    )
     if thinking_cfg is not None:
         payload["generationConfig"]["thinkingConfig"] = thinking_cfg
     if flat_sys:

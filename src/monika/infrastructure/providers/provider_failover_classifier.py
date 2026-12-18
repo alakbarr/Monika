@@ -181,7 +181,10 @@ def classify_error(error: Exception) -> Tuple[FailoverReason, str]:
     full_text = f"{msg} {body}" if (body and body not in msg) else msg
 
     if getattr(error, "all_keys_exhausted", False):
-        if getattr(error, "exhaustion_reason", "") == "qps_burst":
+        ex_reason = getattr(error, "exhaustion_reason", "")
+        if ex_reason == "server_overload":
+            return FailoverReason.MODEL_OVERLOADED, "Gemini model in transient 503 overload shield"
+        if ex_reason == "qps_burst":
             return FailoverReason.RATE_LIMIT_MODEL, "Gemini model in upstream QPS burst cooldown"
         return FailoverReason.RATE_LIMIT_MODEL, "Gemini multi-key pool exhausted for model"
 

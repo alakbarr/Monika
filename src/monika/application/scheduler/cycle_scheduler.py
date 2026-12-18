@@ -223,10 +223,16 @@ class CycleScheduler:
             from monika.application.validation.data_validator import validate_data_freshness
 
             async with get_session() as session:
-                proxy = self.asset_universe[0:1] if self.asset_universe else ["EURUSD"]
+                symbols_to_check = list(self.asset_universe) if self.asset_universe else ["EURUSD"]
                 data_quality_cfg = self.settings.get("data_quality", {})
-                max_ohlcv = data_quality_cfg.get("max_ohlcv_age_hours", {"H4": 8.0})
-                freshness = await validate_data_freshness(session, proxy, ["H4"], max_ohlcv_age_hours=max_ohlcv)
+                max_ohlcv = data_quality_cfg.get("max_ohlcv_age_hours", {"M15": 1.5, "H4": 8.0})
+                freshness = await validate_data_freshness(
+                    session,
+                    symbols_to_check,
+                    ["H4", "M15"],
+                    max_ohlcv_age_hours=max_ohlcv,
+                    settings=self.settings,
+                )
                 if not freshness["ready"]:
                     msg = f"Data freshness validation failed: {freshness['errors']}. Will attempt to fetch in data_gathering node."
                     logger.warning(msg)

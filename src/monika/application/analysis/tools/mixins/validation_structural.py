@@ -9,8 +9,8 @@ manual order structural checks, and validation error classification helpers.
 
 from __future__ import annotations
 
-from datetime import timedelta
-from typing import Optional
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.tools.mixins.base import logger
@@ -542,3 +542,95 @@ async def _validate_manual_order_structural(
         logger.debug(f"ADR check in manual order validation failed (non-fatal): {adr_err}")
 
     return errors
+
+
+async def check_m15_price_freshness(ctx: Any, store: ToolSubmissionStorePort, symbol: str) -> Optional[str]:
+    """Return a fail-closed error string if latest M15 bar is stale when the market is open."""
+    if clock.is_simulated() or not hasattr(store, "get_ohlcv_count_and_latest_timestamp"):
+        return None
+    from monika.application.validation.data_validator import is_crypto_symbol
+    from monika.core.validation.market_calendar import (
+        is_equity_market_closed,
+        is_forex_market_closed,
+        is_regional_index_market_closed,
+    )
+    from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+
+    now_utc = clock.now()
+    if now_utc.tzinfo is None:
+        now_utc = now_utc.replace(tzinfo=timezone.utc)
+    if not is_crypto_symbol(symbol):
+        if is_equity_cfd_symbol(symbol) and is_equity_market_closed(now_utc):
+            return None
+        if is_forex_market_closed(now_utc) or is_regional_index_market_closed(symbol, now_utc):
+            return None
+
+    stats = await store.get_ohlcv_count_and_latest_timestamp(
+        symbol=symbol, timeframes=("M15",), as_of=now_utc, tx=ctx.session
+    )
+    latest_ts = getattr(stats, "latest_timestamp", None) if stats is not None else None
+    if not isinstance(latest_ts, datetime):
+        return None
+    bar_ts = latest_ts.replace(tzinfo=timezone.utc) if latest_ts.tzinfo is None else latest_ts
+    dq_ohlcv = ctx.settings.get("data_quality", {}).get("max_ohlcv_age_hours", {})
+    max_m15_age = float(dq_ohlcv.get("M15", 2.0)) if isinstance(dq_ohlcv, dict) else 2.0
+    max_m15_age = max(max_m15_age, 1.5)
+    age_hours = (now_utc - bar_ts).total_seconds() / 3600.0
+    if age_hours > max_m15_age:
+        return (
+            f"STALE_M15_PRICE: Latest M15 bar for {symbol} is {age_hours:.1f}h old "
+            f"(limit: {max_m15_age:.1f}h). Market data sync may still be catching up — submit WAIT."
+        )
+    return None
+
+
+async def check_limit_proximity(
+    ctx: Any,
+    store: ToolSubmissionStorePort,
+    symbol: str,
+    entry_zone: Any,
+    errors: list[str],
+    *,
+    decision: str = "",
+) -> None:
+    """Validate M15 freshness, BUY/SELL limit direction against spot, and <=3% entry deviation."""
+    if not entry_zone:
+        return
+    entry_type = entry_zone.get("type", "market") if isinstance(entry_zone, dict) else "market"
+    specified_price = (
+        entry_zone.get("price")
+        if isinstance(entry_zone, dict)
+        else (float(entry_zone) if isinstance(entry_zone, (int, float)) else None)
+    )
+    if entry_type != "limit" or specified_price is None:
+        return
+    try:
+        stale_err = await check_m15_price_freshness(ctx, store, symbol)
+        if stale_err:
+            errors.append(stale_err)
+            return
+        last_close = await store.get_latest_price_close(
+            symbol=symbol, timeframe="M15", as_of=clock.now(), tx=ctx.session
+        )
+        if isinstance(last_close, (int, float)) and not isinstance(last_close, bool) and last_close > 0:
+            dec_low = str(decision or "").strip().lower()
+            if dec_low == "buy" and specified_price > last_close * 1.005:
+                errors.append(
+                    f"LIMIT_DIRECTION_INVALID: BUY limit price ({specified_price}) is above current market "
+                    f"price ({last_close}). A BUY limit must be placed at or below spot (pullback), or use type='market'."
+                )
+            elif dec_low == "sell" and specified_price < last_close * 0.995:
+                errors.append(
+                    f"LIMIT_DIRECTION_INVALID: SELL limit price ({specified_price}) is below current market "
+                    f"price ({last_close}). A SELL limit must be placed at or above spot (pullback), or use type='market'."
+                )
+            price_diff_pct = abs(specified_price - last_close) / last_close * 100
+            if price_diff_pct > 3.0:
+                errors.append(
+                    f"Limit entry price ({specified_price}) is {price_diff_pct:.1f}% from "
+                    f"current price ({last_close}). Maximum allowed deviation is 3%. "
+                    f"Either use market order or specify a realistic limit price. "
+                    f"Note: Current D1/H4 S/R zones must have a price within 3% of current market."
+                )
+    except Exception as exc:
+        logger.debug("Technical zone guard precheck skipped: %s", exc)

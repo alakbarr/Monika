@@ -12321,6 +12321,9 @@
 
 #### `validation_structural.py` - *SMC zone formatting, structural entry/TP proximity validation, dynamic ATR fallback,*
 - **Path**: [`src/monika/application/analysis/tools/mixins/validation_structural.py`](src/monika/application/analysis/tools/mixins/validation_structural.py)
+- **Top-Level Functions**:
+  - `async check_m15_price_freshness(ctx: Any, store: ToolSubmissionStorePort, symbol: str) -> Optional[str]`: Return a fail-closed error string if latest M15 bar is stale when the market is open.
+  - `async check_limit_proximity(ctx: Any, store: ToolSubmissionStorePort, symbol: str, ...) -> None`: Validate M15 freshness, BUY/SELL limit direction against spot, and <=3% entry deviation.
 
 ### Folder: `src/monika/application/analysis/validators` <a id="folder-srcmonikaapplicationanalysisvalidators"></a>
 
@@ -15641,6 +15644,7 @@
     - `async compute_and_save(symbol: str, timeframe: str) -> int`
     - `async compute_all_symbols(symbols: list[str], timeframes: list[str], force: bool) -> dict[str, int]` - *Compute indicators across all symbol/timeframe pairs with per-pair savepoint isolation (F6-CRIT-23).*
     - `async compute_chart_workspace_payload(symbol: str, timeframe: str, count: int, ...) -> dict[str, Any]`
+    - `get_cached_workspace_df(symbol: str, timeframe: str) -> Optional[pd.DataFrame]` - *Return DataFrame cached during the last workspace summary pass to prevent redundant loads.*
     - `async compute_multi_tf_workspace_summary(symbol: str, workspace_config: Optional[dict[str, Any]], timeframes: tuple[str, ...]) -> dict[str, Any]`
     - `async get_latest(symbol: str, timeframe: str, indicator_name: str) -> Optional[dict[str, Any]]`
     - `async get_snapshot(symbol: str, timeframe: str, series_depth: int, ...) -> dict[str, Any]`
@@ -20098,6 +20102,8 @@
   - `record_payload_qps_cooldown() -> None`: Record per-payload QPS burst cooldown floor.
   - `mirror_provider_cooldown(api_key: str, canon_model: str, until_wall: float) -> None`: Mirror key cooldown timestamps onto shared GeminiProvider cooldown map.
   - `provider_cooldown_remaining(api_key: str, canon_model: str, now_wall: float) -> tuple[bool, float]`: Return `(is_forbidden, remaining_seconds)` from shared GeminiProvider cooldown map.
+  - `record_model_overload_cooldown(overload_map: dict[str, float], canon: str, cooldown_seconds: float) -> None`: Record monotonic overload cooldown ceiling for canonical Gemini model.
+  - `raise_if_model_overloaded(overload_map: dict[str, float], canon: str, now_mono: float, ...) -> None`: Fail closed with server_overload exhaustion if model overload shield is active.
 
 #### `claude_rate_limiter.py`
 - **Path**: [`src/monika/infrastructure/llm/rate_limiting/claude_rate_limiter.py`](src/monika/infrastructure/llm/rate_limiting/claude_rate_limiter.py)
@@ -20171,6 +20177,7 @@
   - `class GeminiRateLimiter`: Thread-safe and event-loop-safe Gemini per-(model, key_id) quota scheduler.
     - `__init__(session: Any) -> None`
     - `configure_from_settings(settings: dict[str, Any]) -> None`
+    - `mark_model_overload(model: str, cooldown_seconds: float) -> None` - *Record a short model-wide overload shield after consecutive 503 exhaustion.*
     - `async acquire_lease(model: str, candidate_keys: list[str]) -> GeminiKeyLease` - *Acquire an atomic per-(model, key) lease from the priority queue.*
     - `commit_lease(lease: GeminiKeyLease) -> None` - *Finalize a successful Gemini call, reconciling TPM and releasing in_flight.*
     - `release_on_error(lease: GeminiKeyLease, error: Exception, parsed: Any) -> None` - *Release lease on failure, rolling back reservations if unbilled and applying cooldowns.*

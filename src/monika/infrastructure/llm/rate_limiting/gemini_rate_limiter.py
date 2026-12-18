@@ -66,6 +66,8 @@ from monika.infrastructure.llm.rate_limiting._payload_pacing import (
     mirror_provider_cooldown,
     provider_cooldown_remaining,
     prune_key_windows_locked,
+    raise_if_model_overloaded,
+    record_model_overload_cooldown,
     record_payload_qps_cooldown,
 )
 
@@ -111,6 +113,7 @@ class GeminiRateLimiter:
     _cooldowns_mono: ClassVar[dict[Any, float]] = {}
     _cooldown_reasons: ClassVar[dict[Any, str]] = {}
     _model_qps_until: ClassVar[dict[str, float]] = {}
+    _model_overload_until: ClassVar[dict[str, float]] = {}
     _model_last_dispatch: ClassVar[dict[str, float]] = {}
     _payload_qps_until: ClassVar[dict[tuple[str, str], float]] = {}
     _payload_last_dispatch: ClassVar[dict[tuple[str, str], float]] = {}
@@ -149,6 +152,14 @@ class GeminiRateLimiter:
             cls._rpm_lock = asyncio.Lock()
             cls._rpm_lock_loop = loop
         return cls._rpm_lock
+
+    @classmethod
+    def mark_model_overload(cls, model: str, cooldown_seconds: float = 15.0) -> None:
+        """Record a short model-wide overload shield after consecutive 503 exhaustion."""
+        with cls._STATE_LOCK:
+            record_model_overload_cooldown(
+                cls._model_overload_until, canonical_gemini_model_name(model), cooldown_seconds
+            )
 
     @staticmethod
     def _resolve_key_id(api_key: Optional[str] = None) -> str:
@@ -300,6 +311,7 @@ class GeminiRateLimiter:
                     now_wall = time.time()
                     today_pt = get_today_pt()
                     remaining_budget = deadline_mono - now_mono
+                    raise_if_model_overloaded(self._model_overload_until, canon, now_mono, GeminiQuotaExhaustedError)
 
                     qps_until = self._model_qps_until.get(canon, 0.0)
                     qps_wait = qps_until - now_mono
@@ -642,6 +654,7 @@ class GeminiRateLimiter:
             cls._cooldowns_mono.clear()
             cls._cooldown_reasons.clear()
             cls._model_qps_until.clear()
+            cls._model_overload_until.clear()
             cls._model_last_dispatch.clear()
             cls._payload_qps_until.clear()
             cls._payload_last_dispatch.clear()
@@ -655,23 +668,13 @@ class GeminiRateLimiter:
     def reset_state(cls) -> None:
         """Reset all class-level state (used by unit tests)."""
         with cls._STATE_LOCK:
+            cls.clear_cooldowns()
             for state_map in (
                 cls._daily_counts,
                 cls._rpm_windows,
                 cls._tpm_leases,
                 cls._in_flight,
-                cls._cooldowns_mono,
-                cls._cooldown_reasons,
-                cls._model_qps_until,
-                cls._model_last_dispatch,
-                cls._payload_qps_until,
-                cls._payload_last_dispatch,
                 cls._waiters,
-                cls._rr_cursors,
-                cls._recent_error_mono,
-                cls._recent_zero_429s,
-                cls._adaptive_pace_until,
-                cls._adaptive_clean_streak,
                 cls._last_shared_proj_warn,
                 cls._sent_quota_alerts,
                 _CUSTOM_QUOTAS,

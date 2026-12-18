@@ -79,7 +79,7 @@ class SubmitAssetAnalysisSchema(BaseModel):
     )
     priced_in_override_justification: Optional[PricedInOverrideJustification] = Field(
         None,
-        description="ONLY fill if you are overriding a priced_in_score >= 8 guard. Must provide: override_reason (string), why_stage1_wrong (string), post_event_evidence (string). If null, standard rules apply.",
+        description="REQUIRED when decision is 'buy'/'sell' AND priced_in_score >= 8 (otherwise submit 'wait'). Must provide all 3 fields: override_reason (string), why_stage1_wrong (string), post_event_evidence (string).",
     )
     key_news_events_considered: Optional[List[str]] = Field(
         None,
@@ -90,7 +90,7 @@ class SubmitAssetAnalysisSchema(BaseModel):
     )
     confluence_factors: Optional[List[str]] = Field(
         None,
-        description='REQUIRED for buy/sell: List of confluence factor IDs that are ACTIVE (scoring points) for this setup. Use these exact IDs: "fundamental_bias", "dxy_confirms", "d1_trend", "rsi_neutral", "near_fvg", "near_order_block", "in_ote_zone", "near_sr_zone", "cot_aligned", "vix_ok", "post_event_entry", "session_prime", "liquidity_sweep_confirmed", "microstructure_ok", "microstructure_confirmed", "historical_pattern_consensus", "pattern_consensus", "quant_strategy_edge", "rr_ratio_bonus", "adr_target_bonus", "uncrowded_institutional_synergy", "institutional_contrarian_synergy". Example: ["fundamental_bias", "d1_trend", "near_fvg", "near_order_block"]',
+        description='REQUIRED for buy/sell: List of confluence factor IDs that are ACTIVE (scoring points) for this setup. Use these exact IDs: "fundamental_bias", "dxy_confirms", "d1_trend", "rsi_neutral", "near_fvg", "near_order_block", "in_ote_zone", "near_sr_zone", "cot_aligned", "vix_ok", "post_event_entry", "session_prime", "liquidity_sweep_confirmed", "microstructure_ok", "microstructure_confirmed", "historical_pattern_consensus", "pattern_consensus", "quant_strategy_edge", "rr_ratio_bonus", "adr_target_bonus", "uncrowded_institutional_synergy", "institutional_contrarian_synergy". Claim "vix_ok" ONLY when VIX < 20 (crypto/AUD/NZD/energy) or < 35 (safe-haven). Example: ["fundamental_bias", "d1_trend", "near_fvg", "near_order_block"]',
     )
     confluence_score: Optional[int] = Field(
         None,

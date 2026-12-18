@@ -7,6 +7,7 @@ Technical indicators, ATR, momentum, multi-timeframe summaries, pivots, ichimoku
 """
 
 import json
+import math
 from typing import Any
 
 import monika.core.primitives.clock as clock
@@ -100,49 +101,106 @@ async def handle_get_technical_indicators(args: dict, **ctx) -> dict:
     return {"symbol": symbol, "timeframe": timeframe, "indicators": {}, "status": "no_session"}
 
 
+def _extract_positive_atr_value(raw: Any) -> float | None:
+    """Extract a strictly positive finite scalar ATR from dict or scalar payload."""
+    val = raw
+    for key in ("value", "atr", "atr_14"):
+        if isinstance(val, dict) and key in val:
+            val = val[key]
+            break
+    if val is None or isinstance(val, bool) or not isinstance(val, (int, float, str)):
+        return None
+    try:
+        parsed = float(val)
+    except ValueError, TypeError:
+        return None
+    return parsed if math.isfinite(parsed) and parsed > 0.0 else None
+
+
+def _build_atr_payload(symbol: str, timeframe: str, period: int, atr_val: float) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "symbol": symbol,
+        "timeframe": timeframe,
+        "period": period,
+        "atr": atr_val,
+        f"atr_{period}": atr_val,
+    }
+    if period == 14:
+        payload["atr_14"] = atr_val
+    return payload
+
+
 async def handle_get_atr(args: dict, **ctx) -> dict:
     session, symbol, settings = _get_session_and_symbol(args, ctx)
     if not symbol:
         return {"error": "Missing required parameter 'symbol'"}
-    timeframe = args.get("timeframe", "H4")
-    period = int(args.get("period", 14))
+    timeframe = str(args.get("timeframe") or "H4").strip().upper()
+    period = max(1, int(args.get("period", 14)))
+    if not session:
+        return {"symbol": symbol, "timeframe": timeframe, "period": period, "atr": None, "status": "unavailable"}
 
-    if session:
+    from monika.application.services.technical_indicator_service import (
+        TechnicalIndicatorService as TechnicalIndicatorCalculator,
+    )
+
+    calc = TechnicalIndicatorCalculator(session, settings)
+    aliases = candidate_symbol_aliases(symbol, args.get("symbol"))
+    target_key = f"ATR_{period}"
+
+    for cand in aliases:
         try:
-            from monika.application.services.technical_indicator_service import (
-                TechnicalIndicatorService as TechnicalIndicatorCalculator,
-            )
-
-            calc = TechnicalIndicatorCalculator(session, settings)
-            snapshot = await calc.get_snapshot(symbol, timeframe)
-            atr_val = (snapshot.get("ATR", {}) or {}).get("value") if snapshot else None
-            if atr_val is not None:
-                return {
-                    "symbol": symbol,
-                    "timeframe": timeframe,
-                    "period": period,
-                    "atr": atr_val,
-                    "atr_14": atr_val,
-                }
+            snapshot = await calc.get_snapshot(cand, timeframe)
+            if snapshot:
+                raw_entry = snapshot.get(target_key) or snapshot.get("ATR") or snapshot.get("ATR_14")
+                atr_val = _extract_positive_atr_value(raw_entry)
+                if atr_val is not None:
+                    return _build_atr_payload(cand, timeframe, period, atr_val)
         except Exception as e:
-            logger.debug(f"[{symbol}] ATR calculation error: {e}")
+            logger.debug(f"[{cand}] ATR snapshot lookup error: {e}")
 
-        # Fallback to direct DB query on TechnicalIndicator
+    saw_corrupt_row = False
+    for cand in aliases:
         try:
             row: Any = await _market_store().get_latest_technical_indicator(
-                symbol=symbol,
+                symbol=cand,
                 timeframe=timeframe,
-                indicator_name="ATR_14",
+                indicator_name=target_key,
                 until=clock.now(),
                 tx=session,
             )
             if row:
-                val = json.loads(row.value_json) if isinstance(row.value_json, str) else row.value_json
-                return {"symbol": symbol, "timeframe": timeframe, "period": period, "atr": val, "atr_14": val}
+                raw_val = json.loads(row.value_json) if isinstance(row.value_json, str) else row.value_json
+                atr_val = _extract_positive_atr_value(raw_val)
+                if atr_val is not None:
+                    return _build_atr_payload(cand, timeframe, period, atr_val)
+                saw_corrupt_row = True
         except Exception as exc:
+            saw_corrupt_row = True
             logger.debug("Cached ATR snapshot lookup skipped: %s", exc)
 
-    return {"symbol": symbol, "timeframe": timeframe, "period": period, "status": "unavailable"}
+    if not saw_corrupt_row:
+        for cand in aliases:
+            try:
+                df = await calc._load_ohlcv(cand, timeframe)
+                if df is not None and len(df) >= period + 1:
+                    import pandas as pd
+
+                    from monika.domain.indicators.technical import compute_atr
+
+                    atr_series = compute_atr(
+                        pd.Series(df["high"].astype(float)),
+                        pd.Series(df["low"].astype(float)),
+                        pd.Series(df["close"].astype(float)),
+                        period=period,
+                    )
+                    if len(atr_series) > 0:
+                        atr_val = _extract_positive_atr_value(float(atr_series.iloc[-1]))
+                        if atr_val is not None:
+                            return _build_atr_payload(cand, timeframe, period, atr_val)
+            except Exception as exc:
+                logger.debug("On-the-fly ATR computation skipped for %s/%s: %s", cand, timeframe, exc)
+
+    return {"symbol": symbol, "timeframe": timeframe, "period": period, "atr": None, "status": "unavailable"}
 
 
 async def handle_get_daily_range_context(args: dict, **ctx) -> dict:

@@ -65,20 +65,15 @@ class TechnicalToolHandlers:
     async def get_atr(
         self, symbol: str, timeframe: str = "H4", period: int = 14, session: Optional[Any] = None, **kwargs
     ) -> Dict[str, Any]:
-        if session:
-            from monika.application.services.technical_indicator_service import TechnicalIndicatorService
+        if not session:
+            return {"symbol": symbol, "timeframe": timeframe, "period": period, "status": "no_session"}
+        from monika.application.analysis.tools.handlers.market_data_tools import handle_get_atr
 
-            calc = TechnicalIndicatorService(session, self.settings)
-            snapshot = await calc.get_snapshot(symbol, timeframe)
-            atr_val = None
-            if snapshot:
-                target_key = f"ATR_{period}"
-                atr_dict = snapshot.get(target_key) or snapshot.get("ATR") or {}
-                atr_val = atr_dict.get("value") if isinstance(atr_dict, dict) else None
-                if atr_val is None and isinstance(atr_dict, dict):
-                    atr_val = atr_dict.get("atr")
-            return {"symbol": symbol, "timeframe": timeframe, "period": period, "atr": atr_val}
-        return {"symbol": symbol, "timeframe": timeframe, "period": period, "status": "no_session"}
+        return await handle_get_atr(
+            {"symbol": symbol, "timeframe": timeframe, "period": period, **kwargs},
+            session=session,
+            settings=self.settings,
+        )
 
     async def get_smc_zones(
         self, symbol: str, timeframe: str = "H4", session: Optional[Any] = None, **kwargs

@@ -185,7 +185,16 @@ class GeminiProvider(BaseLLMClient):
     ) -> Optional[str]:
         if not system and "system_prompt" in kwargs:
             system = kwargs.pop("system_prompt")
-        payload, eff_max_tokens = build_generate_payload(self, prompt, system, temperature, max_tokens, response_schema)
+        thinking_level_override = kwargs.pop("thinking_level_override", None)
+        payload, eff_max_tokens = build_generate_payload(
+            self,
+            prompt,
+            system,
+            temperature,
+            max_tokens,
+            response_schema,
+            thinking_level_override=thinking_level_override,
+        )
         return await execute_generate_loop(self, payload, eff_max_tokens, max_tokens, kwargs)
 
     async def classify_json(
@@ -238,17 +247,20 @@ class GeminiProvider(BaseLLMClient):
             else []
         )
 
+        call_kwargs = dict(kwargs)
         for attempt in range(2):
             override_tokens = (
                 max(int(max_tokens or getattr(self, "max_tokens", 4096) or 4096), 4096) if attempt > 0 else max_tokens
             )
+            if attempt > 0 and str(getattr(self, "thinking_level", "none") or "none").lower() not in ("none", "off"):
+                call_kwargs.setdefault("thinking_level_override", "none")
             result = await self.generate(
                 current_prompt,
                 system=eff_sys,
                 response_schema=schema,
                 temperature=temperature,
                 max_tokens=override_tokens,
-                **kwargs,
+                **call_kwargs,
             )
             if result is None:
                 return None
@@ -274,7 +286,8 @@ class GeminiProvider(BaseLLMClient):
                     f"{base_prompt}\n\n"
                     f"[TURN FAILURE DIAGNOSTIC — SELF-CORRECTION REQUIRED]\n"
                     f"Root Cause: {err_reason}\n"
-                    f"Required: Return ONLY syntactically valid JSON conforming strictly to the requested schema."
+                    f"Required: Return ONLY syntactically valid JSON conforming strictly to the requested schema. "
+                    f"Populate short required keys FIRST and keep long narrative fields concise (<= 250 words)."
                 )
         return None
 

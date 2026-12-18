@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
+import time
 from typing import Any, Optional
 
 
@@ -97,3 +98,35 @@ def provider_cooldown_remaining(api_key: str, canon_model: str, now_wall: float)
     all_exp = GEMINI_PROVIDER_KEY_COOLDOWNS.get(("ALL", api_key), 0.0)
     mod_exp = GEMINI_PROVIDER_KEY_COOLDOWNS.get((canon_model, api_key), 0.0)
     return (False, max(0.0, all_exp - now_wall, mod_exp - now_wall))
+
+
+def record_model_overload_cooldown(
+    overload_map: dict[str, float],
+    canon: str,
+    cooldown_seconds: float,
+) -> None:
+    """Record monotonic overload cooldown ceiling for canonical Gemini model."""
+    if not canon or cooldown_seconds <= 0.0:
+        return
+    overload_map[canon] = max(overload_map.get(canon, 0.0), time.monotonic() + float(cooldown_seconds))
+
+
+def raise_if_model_overloaded(
+    overload_map: dict[str, float],
+    canon: str,
+    now_mono: float,
+    exc_cls: Any,
+) -> None:
+    """Fail closed with server_overload exhaustion if model overload shield is active."""
+    overload_until = overload_map.get(canon, 0.0)
+    if overload_until > now_mono:
+        rem = overload_until - now_mono
+        raise exc_cls(
+            f"Gemini {canon} in transient 503 overload shield ({rem:.1f}s remaining)",
+            model=canon,
+            all_keys_exhausted=True,
+            earliest_ready_in=rem,
+            reason="server_overload",
+            retry_after=rem,
+        )
+    overload_map.pop(canon, None)

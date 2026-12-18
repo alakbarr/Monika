@@ -248,17 +248,26 @@ async def _tool_get_price_history(self: Any, inp: dict) -> dict:
     rows = list(reversed(rows))
 
     if not rows:
-        return {"symbol": symbol, "timeframe": timeframe, "count": 0, "csv_data": ""}
+        return {"symbol": symbol, "timeframe": timeframe, "count": 0, "bars": [], "csv_data": "", "status": "no_data"}
 
     header = "time,open,high,low,close,volume\n"
-    lines = [
-        f"{r.timestamp.isoformat() if r.timestamp is not None else ''},{r.open},{r.high},{r.low},{r.close},{r.volume}"
+    bars = [
+        {
+            "time": r.timestamp.isoformat() if r.timestamp is not None else "",
+            "open": r.open,
+            "high": r.high,
+            "low": r.low,
+            "close": r.close,
+            "volume": r.volume,
+        }
         for r in rows
     ]
+    lines = [f"{b['time']},{b['open']},{b['high']},{b['low']},{b['close']},{b['volume']}" for b in bars]
     return {
         "symbol": symbol,
         "timeframe": timeframe,
         "count": len(rows),
+        "bars": bars,
         "csv_data": header + "\n".join(lines),
     }
 

@@ -650,6 +650,8 @@ async def execute_with_gemini_lease(
                         model,
                         consecutive_503,
                     )
+                    if hasattr(limiter, "mark_model_overload"):
+                        limiter.mark_model_overload(model, cooldown_seconds=15.0)
                     break
                 if consecutive_503 >= 2:
                     backoff = min(0.5 * (2 ** (consecutive_503 - 2)), 3.0) + random.uniform(0.0, 0.3)
@@ -677,6 +679,8 @@ async def execute_with_gemini_lease(
             limiter.release_aborted(lease)
 
     assert last_err is not None
+    if consecutive_503 > 0 and hasattr(last_err, "__dict__"):
+        setattr(last_err, "model_overloaded", True)
     raise last_err
 
 
