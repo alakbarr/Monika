@@ -356,6 +356,7 @@ class GuardianSupervisor:
         self._process: Optional[multiprocessing.Process] = None
         self._stop_event: Optional[Any] = None
         self._hb_thread: Optional[threading.Thread] = None
+        self._hb_stop: threading.Event = threading.Event()
         self._async_task: Optional[asyncio.Task[Any]] = None
         self._heartbeat_task: Optional[asyncio.Task[None]] = None
         self._last_loop_tick_monotonic: float = time.monotonic()
@@ -401,6 +402,8 @@ class GuardianSupervisor:
             return
 
         self._stop_event = multiprocessing.Event()
+        self._hb_stop.clear()
+        self._write_heartbeat()
         primary_pid = os.getpid()
 
         self._process = multiprocessing.Process(
@@ -413,21 +416,10 @@ class GuardianSupervisor:
         self._running = True
         logger.info(f"[GuardianSupervisor] Guardian child process spawned (PID: {self._process.pid})")
 
-        # Start periodic heartbeat writer directly inside the main asyncio loop
+        # Start periodic heartbeat writer directly inside the main asyncio loop when available
         try:
             loop = asyncio.get_running_loop()
-            self._last_loop_tick_monotonic = time.monotonic()
-            self._heartbeat_task = self._async_task = loop.create_task(
-                self.start_async_heartbeat(),
-                name="guardian-async-heartbeat",
-            )
-            self._lag_watchdog_stop.clear()
-            self._lag_watchdog_thread = threading.Thread(
-                target=self._lag_watchdog_loop,
-                daemon=True,
-                name="event-loop-lag-watchdog",
-            )
-            self._lag_watchdog_thread.start()
+            self.bind_event_loop(loop)
         except RuntimeError:
             self._hb_thread = threading.Thread(
                 target=self._heartbeat_writer_loop,
@@ -436,9 +428,31 @@ class GuardianSupervisor:
             )
             self._hb_thread.start()
 
+    def bind_event_loop(self, loop: asyncio.AbstractEventLoop) -> None:
+        """Bind async heartbeat and event-loop lag watchdog onto the running main event loop."""
+        if not self._running:
+            return
+        self._hb_stop.set()
+        self._last_loop_tick_monotonic = time.monotonic()
+        self._write_heartbeat()
+        if self._heartbeat_task is None or self._heartbeat_task.done():
+            self._heartbeat_task = self._async_task = loop.create_task(
+                self.start_async_heartbeat(),
+                name="guardian-async-heartbeat",
+            )
+        if self._lag_watchdog_thread is None or not self._lag_watchdog_thread.is_alive():
+            self._lag_watchdog_stop.clear()
+            self._lag_watchdog_thread = threading.Thread(
+                target=self._lag_watchdog_loop,
+                daemon=True,
+                name="event-loop-lag-watchdog",
+            )
+            self._lag_watchdog_thread.start()
+
     def _write_heartbeat(self) -> None:
         hb_path = _get_heartbeat_path()
         try:
+            hb_path.parent.mkdir(parents=True, exist_ok=True)
             tmp_path = hb_path.with_name(f"{hb_path.name}.tmp")
             tmp_path.write_text(str(time.time()), encoding="utf-8")
             tmp_path.replace(hb_path)
@@ -449,9 +463,9 @@ class GuardianSupervisor:
                 logger.debug("Fallback guardian heartbeat write skipped: %s", exc)
 
     def _heartbeat_writer_loop(self) -> None:
-        while self._running:
+        while self._running and not self._hb_stop.is_set():
             self._write_heartbeat()
-            time.sleep(5.0)
+            self._hb_stop.wait(5.0)
 
     async def start_async_heartbeat(self, stop_event: Optional[asyncio.Event] = None) -> None:
         """Periodic heartbeat writer executing directly inside the main asyncio event loop."""
@@ -491,6 +505,7 @@ class GuardianSupervisor:
     def stop(self) -> None:
         """Signal and join the Guardian child process."""
         self._running = False
+        self._hb_stop.set()
         self._lag_watchdog_stop.set()
         if self._heartbeat_task and not self._heartbeat_task.done():
             self._heartbeat_task.cancel()

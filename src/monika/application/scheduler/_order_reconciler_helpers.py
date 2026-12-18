@@ -296,6 +296,9 @@ async def reconcile_positions(
             stats["positions_closed"] += 1
 
             deals = []
+            now_utc = _or_mod.clock.now()
+            if now_utc.tzinfo is None:
+                now_utc = now_utc.replace(tzinfo=timezone.utc)
             try:
                 if reconciler.broker_adapter and hasattr(reconciler.broker_adapter, "get_deal_history"):
                     deals = await asyncio.wait_for(reconciler.broker_adapter.get_deal_history(ticket), timeout=10.0)
@@ -313,9 +316,54 @@ async def reconcile_positions(
             except Exception:
                 deals = []
 
-            if deals:
-                from monika.domain.risk.position_math import map_mt5_deal_reason, summarize_mt5_close_deals
+            if not deals and getattr(db_pos, "symbol", None):
+                try:
+                    from datetime import timedelta
 
+                    open_ref = getattr(db_pos, "opened_at", None) or db_pos.closed_at
+                    if open_ref is not None and open_ref.tzinfo is None:
+                        open_ref = open_ref.replace(tzinfo=timezone.utc)
+                    since_dt = open_ref - timedelta(days=1) if open_ref is not None else None
+                    until_dt = now_utc + timedelta(hours=1)
+                    raw_sym_deals = None
+                    if reconciler.broker_adapter and hasattr(reconciler.broker_adapter, "get_deal_history"):
+                        raw_sym_deals = await asyncio.wait_for(
+                            reconciler.broker_adapter.get_deal_history(
+                                symbol=db_pos.symbol, date_from=since_dt, date_to=until_dt
+                            ),
+                            timeout=10.0,
+                        )
+                    elif reconciler.mt5_client and hasattr(reconciler.mt5_client, "get_deal_history"):
+                        raw_sym_deals = await asyncio.wait_for(
+                            reconciler.mt5_client.get_deal_history(
+                                symbol=db_pos.symbol, date_from=since_dt, date_to=until_dt
+                            ),
+                            timeout=10.0,
+                        )
+                    if raw_sym_deals:
+                        deals = [
+                            d
+                            for d in raw_sym_deals
+                            if getattr(d, "position_id", None) == ticket
+                            or getattr(d, "order", None) == ticket
+                            or (isinstance(d, dict) and (d.get("position_id") == ticket or d.get("order") == ticket))
+                        ]
+                except Exception as wide_err:
+                    logger.debug("OrderReconciler wide-window deal fallback skipped for #%s: %s", ticket, wide_err)
+
+            if deals:
+                from monika.domain.risk.position_math import (
+                    extract_mt5_close_deal_utc,
+                    map_mt5_deal_reason,
+                    summarize_mt5_close_deals,
+                )
+
+                broker_offset_sec = int(getattr(reconciler.mt5_client, "_broker_utc_offset_seconds", 0) or 0)
+                deal_close_dt = extract_mt5_close_deal_utc(
+                    deals, broker_offset_seconds=broker_offset_sec, now_utc=now_utc
+                )
+                if deal_close_dt is not None:
+                    db_pos.closed_at = deal_close_dt
                 deal_profit, deal_exit_px, deal_reason = summarize_mt5_close_deals(deals)
                 if deal_profit is not None:
                     db_pos.pnl = deal_profit
@@ -356,7 +404,14 @@ async def reconcile_positions(
                 try:
                     gate = getattr(reconciler.execution_service, "gate", None)
                     if gate and hasattr(gate, "update_risk_state"):
-                        await gate.update_risk_state(session, pnl_delta=db_pos.pnl, equity=equity)
+                        from monika.domain.market.session_info import get_trading_day_start
+
+                        today_start = get_trading_day_start(getattr(reconciler, "settings", None), now=now_utc)
+                        closed_ref = db_pos.closed_at or now_utc
+                        if closed_ref.tzinfo is None:
+                            closed_ref = closed_ref.replace(tzinfo=timezone.utc)
+                        effective_delta = db_pos.pnl if closed_ref >= today_start else 0.0
+                        await gate.update_risk_state(session, pnl_delta=effective_delta, equity=equity)
                 except Exception as gate_err:
                     _or_mod.logger.debug(f"[OrderReconciler] Risk state update error: {gate_err}")
 
@@ -399,7 +454,7 @@ async def reconcile_positions(
                         closed_at=db_pos.closed_at,
                         holding_hours=holding_duration,
                         was_profitable=(db_pos.pnl > 0) if db_pos.pnl is not None else None,
-                        exit_reason="external_terminal_close",
+                        exit_reason=getattr(db_pos, "exit_reason", None) or "external_terminal_close",
                         was_debate_modified=bool(getattr(related_analysis, "was_debate_modified", False)),
                         decision_source=getattr(related_analysis, "decision_source", None),
                         tx=session,

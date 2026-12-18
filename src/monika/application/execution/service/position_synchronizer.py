@@ -140,7 +140,17 @@ class PositionSynchronizerComponent(_ExecutionServiceBase):
                                     "Account equity lookup failed after natural close %s: %s", pos.mt5_ticket, exc
                                 )
                             if hasattr(self, "gate") and self.gate:
-                                await self.gate.update_risk_state(session, pnl_delta=pos.pnl, equity=equity)
+                                from monika.domain.market.session_info import get_trading_day_start
+
+                                now_utc = clock.now()
+                                if now_utc.tzinfo is None:
+                                    now_utc = now_utc.replace(tzinfo=timezone.utc)
+                                today_start = get_trading_day_start(getattr(self, "settings", None), now=now_utc)
+                                closed_ref = pos.closed_at
+                                if closed_ref is not None and closed_ref.tzinfo is None:
+                                    closed_ref = closed_ref.replace(tzinfo=timezone.utc)
+                                eff_delta = pos.pnl if (closed_ref is None or closed_ref >= today_start) else 0.0
+                                await self.gate.update_risk_state(session, pnl_delta=eff_delta, equity=equity)
                         except Exception as e:
                             logger.error(f"Failed to update risk state after natural close {pos.mt5_ticket}: {e}")
 
@@ -149,7 +159,9 @@ class PositionSynchronizerComponent(_ExecutionServiceBase):
                         o_dt = pos.opened_at
                         c_dt = pos.closed_at
                         if o_dt is not None and c_dt is not None:
-                            holding_duration = max(0.0, (c_dt - o_dt).total_seconds() / 3600.0)
+                            o_utc = o_dt if o_dt.tzinfo is not None else o_dt.replace(tzinfo=timezone.utc)
+                            c_utc = c_dt if c_dt.tzinfo is not None else c_dt.replace(tzinfo=timezone.utc)
+                            holding_duration = max(0.0, (c_utc - o_utc).total_seconds() / 3600.0)
 
                         related_analysis = (
                             await sync_store.find_latest_related_analysis(

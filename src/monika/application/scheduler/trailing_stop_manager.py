@@ -470,8 +470,17 @@ class TrailingStopManager:
                             )
                             pos_atr = float(pos_atr_opt or 0.0)
 
+                            from monika.application.scheduler._trailing_stop_helpers import is_partial_tp1_persisted
+                            from monika.domain.risk.instruments.instruments import get_instrument_spec
+
+                            pos_spec = get_instrument_spec(pos.symbol)
                             emu_meta: dict[str, Any] = {
                                 "initial_sl": float(pos.sl),
+                                "volume": float(getattr(pos, "volume", 0.0) or 0.0),
+                                "volume_min": float(pos_spec.min_lot) if pos_spec is not None else 0.01,
+                                "volume_step": float(pos_spec.lot_step) if pos_spec is not None else 0.01,
+                                "partial_tp1_executed": is_partial_tp1_persisted(pos)
+                                or (int(pos.mt5_ticket) in self._partial_tp1_done_tickets),
                             }
                             raw_tick_ov = getattr(pos, "trailing_override_json", None)
                             if isinstance(raw_tick_ov, str) and raw_tick_ov:

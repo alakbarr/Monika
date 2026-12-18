@@ -275,6 +275,20 @@ async def run_cold_start_preflight(agent, max_wait_sec: float = 30.0) -> dict:
     is_alive = await verify_broker_ping(broker_client)
     summary["broker_ping"] = is_alive or agent.dry_run
 
+    from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
+
+    is_paper = resolve_paper_trading_enabled(
+        getattr(agent, "settings", None) or {},
+        dry_run=bool(getattr(agent, "dry_run", False)),
+    )
+    if not is_alive and not agent.dry_run and is_paper:
+        summary["degraded_paper_mode"] = True
+        summary["ready"] = True
+        agent._mt5_degraded = True
+        logger.warning("[StartupWatchdog] MT5 offline in paper mode; entering degraded standby awaiting reconnect.")
+        watchdog.report_progress("schedulers_arming", lease_seconds=30.0)
+        return summary
+
     # 2. Position & PendingAction Boot Reconciliation
     watchdog.report_progress("position_reconciliation", lease_seconds=30.0)
     try:

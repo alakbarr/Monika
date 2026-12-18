@@ -335,16 +335,23 @@ class AgentRecoveryComponent:
                 logger.warning("[Recovery] Degraded mode active: _recovery_complete event set.")
             else:
                 self._mt5_degraded = False
-                # 1. Sync positions
-                if self.execution_service:
+                preflight_done = bool(getattr(self, "_preflight_reconciled", False))
+                # 1. Sync positions (skip duplicate sync if preflight already reconciled cleanly)
+                if self.execution_service and not preflight_done:
+                    sync_ok = False
                     for attempt in range(3):
                         try:
                             await self.execution_service.sync_positions()
                             logger.info("[Recovery] Position sync successful")
+                            sync_ok = True
                             break
                         except Exception as e:
                             logger.warning(f"[Recovery] Sync attempt {attempt + 1} failed: {e}")
                             await asyncio.sleep(15)
+                    if not sync_ok:
+                        eg = getattr(self.execution_service, "effect_gate", None)
+                        if eg is not None and hasattr(eg, "require_reconciliation"):
+                            eg.require_reconciliation("Cold-start broker reconciliation failed after 3 attempts")
 
                     # 1a. Reconcile in-flight orders and disk PendingAction markers before completing recovery
                     try:
@@ -370,6 +377,8 @@ class AgentRecoveryComponent:
                                     )
                     except Exception as pam_err:
                         logger.error(f"[Recovery] PendingAction boot reconciliation failed: {pam_err}")
+                elif preflight_done:
+                    logger.info("[Recovery] Skipping duplicate position/PAM reconciliation (completed in preflight).")
 
                 # 1b. Check Friday close protection if it's Friday and past 20:00 UTC
                 now = datetime.now(timezone.utc)

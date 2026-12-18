@@ -271,9 +271,6 @@ class AgentLifecycleComponent:
         except Exception as e:
             logger.warning(f"MT5/Broker not available: {e}")
 
-        # Start recovery AFTER MT5 connected
-        self._recovery_task = asyncio.create_task(self._post_restart_recovery())
-
         # Non-blocking crash-recovery scan for pending TurnJournals, TurnMarkers & RepairLedger
         try:
             from monika.application.agent.harness.turn_journal import get_turn_journal
@@ -283,6 +280,23 @@ class AgentLifecycleComponent:
 
             orch_store = resolve_port("orchestrator_store", OrchestratorStorePort)
             journal_res = await asyncio.to_thread(get_turn_journal().recover_pending_journals)
+            if journal_res.get("broker_reconciliation_required"):
+                eg = getattr(getattr(self, "execution_service", None), "effect_gate", None)
+                if eg is not None and hasattr(eg, "require_reconciliation"):
+                    eg.require_reconciliation("Interrupted financial mutation detected in TurnJournal at boot")
+
+                async def _send_tj_alert() -> None:
+                    try:
+                        from monika.domain.ports.notification_port import NotificationPort
+
+                        await resolve_port("notification_port", NotificationPort).send_critical(
+                            "[DARURAT] TurnJournal mendeteksi mutasi order terputus saat crash; "
+                            "eksekusi order dikunci sampai rekonsiliasi broker selesai."
+                        )
+                    except Exception as alert_err:
+                        logger.debug("TurnJournal alert notification skipped: %s", alert_err)
+
+                self._create_background_task(_send_tj_alert(), name="turn_journal_reconcile_alert")
             interrupted_marker = await asyncio.to_thread(TurnMarkerManager().check_interrupted)
             if interrupted_marker is not None:
                 logger.warning(
@@ -309,7 +323,7 @@ class AgentLifecycleComponent:
         # Notify Telegram admin
         self._create_background_task(self._send_startup_notification(), name="startup_notification")
 
-        # PR-22: Cold-Start Pre-Flight Verification before enabling schedulers
+        # PR-22: Cold-Start Pre-Flight Verification BEFORE launching _post_restart_recovery()
         try:
             from monika.application.agent.monitors.startup_watchdog import run_cold_start_preflight
 
@@ -319,17 +333,35 @@ class AgentLifecycleComponent:
                 f"positions_reconciled={preflight.get('positions_reconciled')}, "
                 f"ready={preflight.get('ready')}"
             )
+            if preflight.get("positions_reconciled"):
+                self._preflight_reconciled = True
+            if preflight.get("degraded_paper_mode"):
+                self._mt5_degraded = True
+                logger.warning(
+                    "[Preflight] Paper mode booted in degraded standby awaiting MT5 reconnect; new entries gated."
+                )
             if not preflight.get("ready") and not self.dry_run:
                 logger.critical("[Preflight] Cold-start verification FAILED. Aborting startup (Fail-Closed).")
+                global_startup_watchdog.mark_complete()
+                rec_task = getattr(self, "_recovery_task", None)
+                if rec_task is not None and not rec_task.done():
+                    rec_task.cancel()
                 set_emergency_exit_code(1)
                 self.shutdown_event.set()
                 return
         except Exception as preflight_err:
             logger.error(f"[Preflight] Cold-start pre-flight error: {preflight_err}")
             if not self.dry_run:
+                global_startup_watchdog.mark_complete()
+                rec_task = getattr(self, "_recovery_task", None)
+                if rec_task is not None and not rec_task.done():
+                    rec_task.cancel()
                 set_emergency_exit_code(1)
                 self.shutdown_event.set()
                 return
+
+        # Start recovery AFTER preflight so they never race on position/order/PAM reconciliation
+        self._recovery_task = asyncio.create_task(self._post_restart_recovery())
 
         # Launch all concurrent tasks
         logger.info("Launching concurrent tasks...")
@@ -389,6 +421,9 @@ class AgentLifecycleComponent:
         if hasattr(self, "guardian_supervisor") and self.guardian_supervisor:
             try:
                 await asyncio.to_thread(self.guardian_supervisor.start)
+                bind_fn = getattr(self.guardian_supervisor, "bind_event_loop", None)
+                if callable(bind_fn):
+                    bind_fn(asyncio.get_running_loop())
             except Exception as e:
                 logger.warning(f"GuardianSupervisor start note: {e}")
 

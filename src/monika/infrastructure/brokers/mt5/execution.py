@@ -525,11 +525,33 @@ class MT5ExecutionComponent(MT5ClientBase):
         session: AsyncSession,
     ) -> dict[str, Any]:
         """Sinkronkan posisi terbuka dari MT5 ke DB lokal (perbarui status DB yang sudah tertutup di MT5)."""
+        if not await self.ensure_connected():
+            logger.warning("[PositionSync] MT5 disconnected; skipping DB position reconciliation (fail-closed).")
+            return {
+                "synced": 0,
+                "closed_in_db": 0,
+                "closed_positions": [],
+                "skipped": True,
+                "reason": "mt5_disconnected",
+            }
         mt5_positions = await self.get_open_positions()
         mt5_orders = await self.get_orders()
+        if mt5_positions is None or mt5_orders is None:
+            logger.warning(
+                "[PositionSync] MT5 returned None for positions/orders; skipping reconciliation (fail-closed)."
+            )
+            return {
+                "synced": 0,
+                "closed_in_db": 0,
+                "closed_positions": [],
+                "skipped": True,
+                "reason": "mt5_query_none",
+            }
         mt5_tickets = {p["ticket"] for p in mt5_positions}
         pending_tickets = {o["ticket"] for o in mt5_orders}
         active_tickets = mt5_tickets.union(pending_tickets)
+        broker_offset_sec = int(getattr(self, "_broker_utc_offset_seconds", 0) or 0)
+        now_utc = datetime.now(timezone.utc)
 
         synced = closed_in_db = 0
         closed_positions = []
@@ -567,10 +589,16 @@ class MT5ExecutionComponent(MT5ClientBase):
                         zero_deals = await self._run(_get_deal_history, existing.mt5_ticket)
                         if zero_deals:
                             from monika.domain.risk.position_math import (
+                                extract_mt5_close_deal_utc,
                                 map_mt5_deal_reason,
                                 summarize_mt5_close_deals,
                             )
 
+                            z_close_dt = extract_mt5_close_deal_utc(
+                                zero_deals, broker_offset_seconds=broker_offset_sec, now_utc=now_utc
+                            )
+                            if z_close_dt is not None:
+                                existing.closed_at = z_close_dt
                             z_prof, z_px, z_reason = summarize_mt5_close_deals(zero_deals)
                             if z_prof is not None:
                                 existing.pnl = z_prof
@@ -620,10 +648,16 @@ class MT5ExecutionComponent(MT5ClientBase):
                         logger.debug(f"MT5 deal wide-window fallback skipped: {err}")
                 if deals:
                     from monika.domain.risk.position_math import (
+                        extract_mt5_close_deal_utc,
                         map_mt5_deal_reason,
                         summarize_mt5_close_deals,
                     )
 
+                    d_close_dt = extract_mt5_close_deal_utc(
+                        deals, broker_offset_seconds=broker_offset_sec, now_utc=now_utc
+                    )
+                    if d_close_dt is not None:
+                        db_pos.closed_at = d_close_dt
                     d_prof, d_px, d_reason = summarize_mt5_close_deals(deals)
                     if d_prof is not None:
                         db_pos.pnl = d_prof
@@ -696,7 +730,9 @@ class MT5ExecutionComponent(MT5ClientBase):
                             op_at = pt_record.opened_at
                             cl_at = pt_record.closed_at
                             if op_at is not None and cl_at is not None:
-                                pt_record.holding_hours = round((cl_at - op_at).total_seconds() / 3600.0, 2)
+                                op_utc = op_at if op_at.tzinfo is not None else op_at.replace(tzinfo=timezone.utc)
+                                cl_utc = cl_at if cl_at.tzinfo is not None else cl_at.replace(tzinfo=timezone.utc)
+                                pt_record.holding_hours = round(max(0.0, (cl_utc - op_utc).total_seconds() / 3600.0), 2)
                     except Exception as pt_err:
                         logger.debug(f"Syncing PaperTradeRecord for position {db_pos.id} non-fatal: {pt_err}")
 

@@ -328,6 +328,36 @@ async def process_trade_plan_tp1_scaleout(_tsm: Any, manager: Any, session: Any,
         _tsm.logger.debug(f"TradePlan status update non-fatal: {tp_stat_err}")
 
 
+def is_partial_tp1_persisted(pos: Any) -> bool:
+    """Return True if partial_tp1_executed is persisted inside position.trailing_override_json."""
+    raw_ov = getattr(pos, "trailing_override_json", None)
+    if not isinstance(raw_ov, str) or not raw_ov:
+        return False
+    try:
+        parsed = json.loads(raw_ov)
+    except ValueError, TypeError:
+        return False
+    return bool(isinstance(parsed, dict) and parsed.get("partial_tp1_executed"))
+
+
+def mark_partial_tp1_persisted(pos: Any) -> None:
+    """Merge partial_tp1_executed=True into position.trailing_override_json preserving existing keys."""
+    raw_ov = getattr(pos, "trailing_override_json", None)
+    payload: dict[str, Any] = {}
+    if isinstance(raw_ov, str) and raw_ov:
+        try:
+            parsed = json.loads(raw_ov)
+            if isinstance(parsed, dict):
+                payload = parsed
+        except ValueError, TypeError:
+            payload = {}
+    payload["partial_tp1_executed"] = True
+    try:
+        setattr(pos, "trailing_override_json", json.dumps(payload))
+    except Exception as exc:
+        logger.debug("Could not persist partial_tp1_executed on position override: %s", exc)
+
+
 async def process_config_partial_tp1(
     _tsm: Any,
     manager: Any,
@@ -347,6 +377,7 @@ async def process_config_partial_tp1(
         and pos_volume > 0.0
         and pos.mt5_ticket
         and pos.mt5_ticket not in done_tickets
+        and not is_partial_tp1_persisted(pos)
         and not getattr(pos, "is_paper", False)
     ):
         return new_sl, reason
@@ -386,6 +417,7 @@ async def process_config_partial_tp1(
                 c_res = await c_raw if asyncio.iscoroutine(c_raw) else c_raw
                 if isinstance(c_res, dict) and c_res.get("success"):
                     done_tickets.add(int(pos.mt5_ticket))
+                    mark_partial_tp1_persisted(pos)
             except Exception as pt_err:
                 _tsm.logger.debug(f"[{pos.symbol}] Config Partial TP1 close skipped: {pt_err}")
         if tp1_plan["be_sl"] is not None:

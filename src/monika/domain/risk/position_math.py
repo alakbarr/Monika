@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Sequence
 from contextlib import nullcontext
+from datetime import datetime, timezone
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal, DecimalException, localcontext
 from typing import Any
 
@@ -269,6 +271,46 @@ def summarize_mt5_close_deals(deals: Any) -> tuple[float | None, float | None, A
         if math.isfinite(f_sum):
             rounded_profit = round(f_sum, 2)
     return rounded_profit, exit_price, reason_code
+
+
+def extract_mt5_close_deal_utc(
+    deals: Sequence[Any] | None,
+    broker_offset_seconds: int = 0,
+    now_utc: datetime | None = None,
+) -> datetime | None:
+    """Extract the latest closing deal timestamp normalized to UTC and clamped <= now_utc."""
+    if not deals:
+        return None
+    ref_now = now_utc if now_utc is not None else datetime.now(timezone.utc)
+    if ref_now.tzinfo is None:
+        ref_now = ref_now.replace(tzinfo=timezone.utc)
+    else:
+        ref_now = ref_now.astimezone(timezone.utc)
+    out_times: list[datetime] = []
+    any_times: list[datetime] = []
+    offset_sec = int(broker_offset_seconds or 0)
+    for deal in deals:
+        entry_flag = deal.get("entry") if isinstance(deal, dict) else getattr(deal, "entry", None)
+        raw_t = deal.get("time") if isinstance(deal, dict) else getattr(deal, "time", None)
+        dt: datetime | None = None
+        if isinstance(raw_t, datetime):
+            dt = raw_t.astimezone(timezone.utc) if raw_t.tzinfo is not None else raw_t.replace(tzinfo=timezone.utc)
+        elif (
+            isinstance(raw_t, (int, float))
+            and not isinstance(raw_t, bool)
+            and math.isfinite(float(raw_t))
+            and float(raw_t) > 0.0
+        ):
+            dt = datetime.fromtimestamp(float(raw_t) - offset_sec, tz=timezone.utc)
+        if dt is None:
+            continue
+        if dt > ref_now:
+            dt = ref_now
+        any_times.append(dt)
+        if entry_flag in (1, 3):  # DEAL_ENTRY_OUT / DEAL_ENTRY_OUT_BY
+            out_times.append(dt)
+    chosen = out_times or any_times
+    return max(chosen) if chosen else None
 
 
 def compute_paper_position_pnl_usd(

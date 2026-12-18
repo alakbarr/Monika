@@ -248,6 +248,16 @@ class ClientOrderEmulator:
             elif dir_clean == "sell" and 0.0 < current_sl < entry_price:
                 be_active = True
 
+            meta = metadata or {}
+            tp1_persisted = bool(meta.get("partial_tp1_executed", False)) or (
+                bool(existing.partial_tp1_executed) if existing is not None else False
+            )
+            raw_ov_json = meta.get("trailing_override_json")
+            if not tp1_persisted and isinstance(raw_ov_json, str) and raw_ov_json:
+                parsed_ov = parse_trailing_override(raw_ov_json)
+                if parsed_ov.get("partial_tp1_executed"):
+                    tp1_persisted = True
+
             eff_atr = atr if atr > 0 else (existing.atr if existing and existing.atr > 0 else 0.0)
             pos = TrackedPosition(
                 ticket=ticket,
@@ -263,11 +273,11 @@ class ClientOrderEmulator:
                 trailing_activated=trail_active,
                 analysis_id=analysis_id,
                 pair_group_id=pair_group_id,
-                total_volume=float((metadata or {}).get("volume", 0.0) or 0.0),
-                volume_min=float((metadata or {}).get("volume_min", 0.01) or 0.01),
-                volume_step=float((metadata or {}).get("volume_step", 0.01) or 0.01),
-                partial_tp1_executed=bool((metadata or {}).get("partial_tp1_executed", False)),
-                metadata=metadata or {},
+                total_volume=float(meta.get("volume", 0.0) or 0.0),
+                volume_min=float(meta.get("volume_min", 0.01) or 0.01),
+                volume_step=float(meta.get("volume_step", 0.01) or 0.01),
+                partial_tp1_executed=tp1_persisted,
+                metadata=meta,
             )
             is_new = existing is None
             sl_changed = existing is not None and abs(existing.current_sl - current_sl) > 1e-6
