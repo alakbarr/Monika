@@ -745,13 +745,17 @@ async def test_monitors_all_loops_covered(monkeypatch: pytest.MonkeyPatch) -> No
     ports["notification_port"].send_info = AsyncMock(side_effect=RuntimeError("info err"))
     sleep_calls = {"n": 0}
 
-    async def _three_sleeps(_t):
+    async def _three_sleeps(coro, timeout=None):
+        if hasattr(coro, "close"):
+            coro.close()
         sleep_calls["n"] += 1
         if sleep_calls["n"] >= 3:
             agent.shutdown_event.set()
+            return
+        raise asyncio.TimeoutError
 
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(monitors_mod.asyncio, "sleep", _three_sleeps)
+        mp.setattr(monitors_mod.asyncio, "wait_for", _three_sleeps)
         agent.shutdown_event.clear()
         await agent._run_mt5_health_monitor()
         await asyncio.sleep(0)
@@ -768,13 +772,17 @@ async def test_monitors_all_loops_covered(monkeypatch: pytest.MonkeyPatch) -> No
     ports["notification_port"].send_info = AsyncMock()
     s2 = {"n": 0}
 
-    async def _two_sleeps2(_t):
+    async def _two_sleeps2(coro, timeout=None):
+        if hasattr(coro, "close"):
+            coro.close()
         s2["n"] += 1
         if s2["n"] >= 2:
             agent.shutdown_event.set()
+            return
+        raise asyncio.TimeoutError
 
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(monitors_mod.asyncio, "sleep", _two_sleeps2)
+        mp.setattr(monitors_mod.asyncio, "wait_for", _two_sleeps2)
         agent.shutdown_event.clear()
         await agent._run_mt5_health_monitor()
         await asyncio.sleep(0)
@@ -786,18 +794,29 @@ async def test_monitors_all_loops_covered(monkeypatch: pytest.MonkeyPatch) -> No
     agent.mt5_client = SimpleNamespace(is_connected=AsyncMock(side_effect=[False, True]))
     s3 = {"n": 0}
 
-    async def _two_sleeps3(_t):
+    async def _two_sleeps3(coro, timeout=None):
+        if hasattr(coro, "close"):
+            coro.close()
         s3["n"] += 1
         if s3["n"] >= 2:
             agent.shutdown_event.set()
+            return
+        raise asyncio.TimeoutError
 
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(monitors_mod.asyncio, "sleep", _two_sleeps3)
+        mp.setattr(monitors_mod.asyncio, "wait_for", _two_sleeps3)
         agent.shutdown_event.clear()
         await agent._run_mt5_health_monitor()
 
     agent.mt5_health_checker = None
     agent.mt5_client = None
+
+    async def _one_wait_stop(coro, timeout=None):
+        if hasattr(coro, "close"):
+            coro.close()
+        agent.shutdown_event.set()
+        raise asyncio.TimeoutError
+
     for adapter_obj in (
         SimpleNamespace(ensure_connected=AsyncMock(return_value=True)),
         SimpleNamespace(is_connected=AsyncMock(return_value=True)),
@@ -805,7 +824,7 @@ async def test_monitors_all_loops_covered(monkeypatch: pytest.MonkeyPatch) -> No
     ):
         agent.execution_service = SimpleNamespace(broker_adapter=adapter_obj)
         with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(monitors_mod.asyncio, "sleep", AsyncMock(side_effect=lambda _t: agent.shutdown_event.set()))
+            mp.setattr(monitors_mod.asyncio, "wait_for", _one_wait_stop)
             agent.shutdown_event.clear()
             await agent._run_mt5_health_monitor()
 
@@ -813,12 +832,12 @@ async def test_monitors_all_loops_covered(monkeypatch: pytest.MonkeyPatch) -> No
     agent.mt5_client = SimpleNamespace(is_connected=AsyncMock(side_effect=[True, RuntimeError("hm err")]))
     for _ in range(2):
         with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(monitors_mod.asyncio, "sleep", AsyncMock(side_effect=lambda _t: agent.shutdown_event.set()))
+            mp.setattr(monitors_mod.asyncio, "wait_for", _one_wait_stop)
             agent.shutdown_event.clear()
             await agent._run_mt5_health_monitor()
     agent.mt5_client = None
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(monitors_mod.asyncio, "sleep", AsyncMock(side_effect=lambda _t: agent.shutdown_event.set()))
+        mp.setattr(monitors_mod.asyncio, "wait_for", _one_wait_stop)
         agent.shutdown_event.clear()
         await agent._run_mt5_health_monitor()
 
@@ -1420,13 +1439,16 @@ async def test_recovery_publish_consent_and_post_restart(monkeypatch: pytest.Mon
     )
     hm_sleeps = {"n": 0}
 
-    async def _hm_sleep(_t):
+    async def _hm_sleep(coro, timeout=None):
+        if hasattr(coro, "close"):
+            coro.close()
         hm_sleeps["n"] += 1
         if hm_sleeps["n"] >= 4:
             agent_hm.shutdown_event.set()
+        raise asyncio.TimeoutError
 
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(monitors_mod.asyncio, "sleep", _hm_sleep)
+        mp.setattr(monitors_mod.asyncio, "wait_for", _hm_sleep)
         agent_hm.shutdown_event.clear()
         await agent_hm._run_mt5_health_monitor()
     assert agent_hm.mt5_client.ensure_connected.await_count == 3

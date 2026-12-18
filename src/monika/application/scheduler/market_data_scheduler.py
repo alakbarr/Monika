@@ -353,6 +353,28 @@ class MarketDataScheduler:
                                     ask = float(quote.get("ask", 0.0) or 0.0)
                                     last = float(quote.get("last", 0.0) or 0.0)
                                     if bid > 0 or ask > 0:
+                                        raw_time = quote.get("time")
+                                        quote_dt: Optional[datetime] = None
+                                        if isinstance(raw_time, datetime):
+                                            quote_dt = (
+                                                raw_time.replace(tzinfo=timezone.utc)
+                                                if raw_time.tzinfo is None
+                                                else raw_time.astimezone(timezone.utc)
+                                            )
+                                        elif (
+                                            isinstance(raw_time, (int, float))
+                                            and not isinstance(raw_time, bool)
+                                            and math.isfinite(float(raw_time))
+                                            and float(raw_time) > 0.0
+                                        ):
+                                            quote_dt = datetime.fromtimestamp(float(raw_time), tz=timezone.utc)
+                                        if quote_dt is not None and (now_utc - quote_dt).total_seconds() > 259200.0:
+                                            logger.debug(
+                                                "[MarketDataSync] Dropping stale tick for %s (age=%.0fs)",
+                                                sym,
+                                                (now_utc - quote_dt).total_seconds(),
+                                            )
+                                            continue
                                         from monika.core.primitives.event_bus import TickPriceEvent
 
                                         t_evt = TickPriceEvent(
@@ -361,7 +383,7 @@ class MarketDataScheduler:
                                             ask=ask,
                                             last=last or ((bid + ask) / 2.0 if bid and ask else bid or ask),
                                             spread=round(ask - bid, 5) if ask > bid else 0.0,
-                                            timestamp=datetime.now(timezone.utc),
+                                            timestamp=quote_dt or datetime.now(timezone.utc),
                                         )
                                         await bus.publish(t_evt)
                             except Exception as tick_err:

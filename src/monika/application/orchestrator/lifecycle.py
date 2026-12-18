@@ -266,6 +266,10 @@ class AgentLifecycleComponent:
                 connected = await self.mt5_client.connect()
                 if connected:
                     logger.info("MT5 connected successfully")
+                    hb_mgr = getattr(self, "heartbeat_mgr", None)
+                    write_hb = getattr(hb_mgr, "_write_heartbeat", None) if hb_mgr is not None else None
+                    if callable(write_hb):
+                        await asyncio.to_thread(write_hb)
                 else:
                     logger.warning("MT5 connection failed — live execution disabled")
         except Exception as e:

@@ -48,8 +48,6 @@ class BrokerTimeResolver:
                     cfg_hours = float(raw_val)
                     if _LAST_CONFIGURED_OFFSET_HOURS is not None and cfg_hours != _LAST_CONFIGURED_OFFSET_HOURS:
                         return None
-                    if int(cfg_hours * 3600) != _CACHED_OFFSET_SECONDS:
-                        return None
                 except ValueError, TypeError:
                     return None
         return _CACHED_OFFSET_SECONDS

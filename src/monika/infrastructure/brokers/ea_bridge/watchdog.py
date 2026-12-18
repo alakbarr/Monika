@@ -7,6 +7,7 @@ disconnects, or fails to write its heartbeat within threshold.
 
 import asyncio
 import logging
+import time
 from typing import Any, Callable, Mapping, Optional
 
 from monika.infrastructure.brokers.ea_bridge.heartbeat_writer import EA_STALE_THRESHOLD_SECONDS, HeartbeatManager
@@ -30,6 +31,7 @@ class EAWatchdog:
         consecutive_failures_threshold: int = 1,
         expected_magic: Optional[int] = None,
         settings: Optional[Mapping[str, Any]] = None,
+        startup_grace_seconds: float = 0.0,
     ):
         self.hb_manager = heartbeat_manager or HeartbeatManager(
             expected_magic=expected_magic,
@@ -43,6 +45,8 @@ class EAWatchdog:
         self.on_trip_callback = on_trip_callback
         self.on_recover_callback = on_recover_callback
         self.consecutive_failures_threshold = max(1, consecutive_failures_threshold)
+        self.startup_grace_seconds = max(0.0, float(startup_grace_seconds))
+        self._started_at: float = time.monotonic()
         self.paper_trading: bool = False
 
         self._running = False
@@ -101,6 +105,9 @@ class EAWatchdog:
                 reason = f"EA heartbeat stale ({stale}s > {self.stale_threshold}s)"
             else:
                 reason = "EA heartbeat file missing"
+            if self.startup_grace_seconds > 0.0 and (time.monotonic() - self._started_at) < self.startup_grace_seconds:
+                logger.debug(f"[EAWatchdog] Within startup grace ({self.startup_grace_seconds:.0f}s): {reason}")
+                return False, stale
             if self._consecutive_failures >= self.consecutive_failures_threshold and not self._tripped:
                 self._tripped = True
                 if self.paper_trading:
@@ -124,6 +131,7 @@ class EAWatchdog:
         """Runs the periodic watchdog loop."""
         self._loop = asyncio.get_running_loop()
         self._running = True
+        self._started_at = time.monotonic()
         self._stop_event.clear()
         logger.info(f"[EAWatchdog] Started. Monitoring EA heartbeat every {self.check_interval}s.")
 

@@ -60,6 +60,7 @@ class AgentMonitorsComponent:
         from monika.core.primitives.tick_coalescer import get_tick_coalescer
 
         coalescer = get_tick_coalescer()
+        last_quote_ts: dict[str, float] = {}
 
         while not self.shutdown_event.is_set():
             try:
@@ -86,8 +87,6 @@ class AgentMonitorsComponent:
                         for osym in open_syms:
                             if osym and osym not in poll_symbols:
                                 poll_symbols.append(osym)
-
-                    last_quote_ts: dict[str, float] = {}
 
                     async def _sample_and_publish(sym: str) -> None:
                         if not self.mt5_client:
@@ -323,7 +322,11 @@ class AgentMonitorsComponent:
         reconnect_step = 0
 
         while not self.shutdown_event.is_set():
-            await asyncio.sleep(60)  # Check every 60s for faster reconnection recovery
+            try:
+                await asyncio.wait_for(self.shutdown_event.wait(), timeout=60)
+                break
+            except asyncio.TimeoutError:
+                logger.debug("MT5HealthMonitor 60s sleep interval elapsed.")
             try:
                 if self.mt5_health_checker is not None:
                     is_conn = await self.mt5_health_checker.is_healthy()
@@ -379,8 +382,33 @@ class AgentMonitorsComponent:
                             "[MT5HealthMonitor] MT5 reconnected! Triggering instant auto-healing market data sync..."
                         )
                         was_disconnected = False
+                        self._mt5_degraded = False
                         if self.mt5_health_checker is not None:
                             self.mt5_health_checker.record_success()
+                        if self.execution_service:
+                            try:
+                                if hasattr(self.execution_service, "sync_positions"):
+                                    await self.execution_service.sync_positions()
+                                if hasattr(self.execution_service, "reconcile_inflight_orders"):
+                                    await self.execution_service.reconcile_inflight_orders()
+                                active_broker = (
+                                    getattr(self.execution_service, "broker_adapter", None) or self.mt5_client
+                                )
+                                pam = getattr(self.mt5_client, "pending_action_manager", None) or getattr(
+                                    getattr(self.execution_service, "mt5", None), "pending_action_manager", None
+                                )
+                                has_ambiguous = False
+                                if pam is not None and hasattr(pam, "reconcile_at_boot"):
+                                    boot_res = await pam.reconcile_at_boot(active_broker)
+                                    has_ambiguous = any(
+                                        r.get("status") in ("RECONCILED_AMBIGUOUS", "RECONCILED_UNCONFIRMED")
+                                        for r in boot_res
+                                    ) or bool(hasattr(pam, "has_ambiguous_actions") and pam.has_ambiguous_actions())
+                                eg = getattr(self.execution_service, "effect_gate", None)
+                                if eg is not None and not has_ambiguous and hasattr(eg, "mark_reconciled"):
+                                    eg.mark_reconciled()
+                            except Exception as rec_err:
+                                logger.warning(f"[MT5HealthMonitor] Reconnect reconciliation warning: {rec_err}")
                         bus = getattr(self, "event_bus", None)
                         if bus is not None:
                             from monika.core.primitives.event_bus import CircuitBreakerEvent

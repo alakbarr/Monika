@@ -212,6 +212,7 @@ class AgentBuilderComponent:
         self.heartbeat_mgr = hb_mgr
         ea_wd: Any = hb_mgr.get_watchdog()
         ea_wd.paper_trading = bool(self.dry_run)
+        ea_wd.startup_grace_seconds = 45.0
         self.ea_watchdog = ea_wd
 
         self.edge_strategy_runner = EdgeStrategyRunner(

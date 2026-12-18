@@ -224,13 +224,28 @@ async def verify_broker_ping(client, timeout: float = 8.0) -> bool:
         return False
 
 
-async def verify_data_feed_freshness(client, symbols: list, max_stale_sec: float = 600.0) -> dict:
+async def verify_data_feed_freshness(
+    client,
+    symbols: list,
+    max_stale_sec: float = 600.0,
+    *,
+    market_hours_aware: bool = False,
+) -> dict:
     """Verify that market data feeds are active and returning valid quotes."""
+    from datetime import datetime, timezone
+    import math
+
     results = {}
     if not client or not symbols:
         return results
 
     now = time.time()
+    now_dt = datetime.fromtimestamp(now, tz=timezone.utc)
+    forex_closed = False
+    if market_hours_aware:
+        from monika.application.validation.data_validator import is_crypto_symbol, is_forex_market_closed
+
+        forex_closed = is_forex_market_closed(now_dt)
     for sym in symbols[:5]:
         try:
             if hasattr(client, "get_current_price"):
@@ -239,8 +254,30 @@ async def verify_data_feed_freshness(client, symbols: list, max_stale_sec: float
                 if quote and isinstance(quote, dict):
                     ask = float(quote.get("ask") or 0.0)
                     bid = float(quote.get("bid") or 0.0)
-                    fetched_at = float(quote.get("fetched_at") or now)
-                    is_fresh = (ask > 0 and bid > 0) and ((now - fetched_at) < max_stale_sec)
+                    raw_time = quote.get("time")
+                    if isinstance(raw_time, datetime):
+                        q_dt = (
+                            raw_time.replace(tzinfo=timezone.utc)
+                            if raw_time.tzinfo is None
+                            else raw_time.astimezone(timezone.utc)
+                        )
+                        quote_ts = q_dt.timestamp()
+                    elif (
+                        isinstance(raw_time, (int, float))
+                        and not isinstance(raw_time, bool)
+                        and math.isfinite(float(raw_time))
+                        and float(raw_time) > 0.0
+                    ):
+                        quote_ts = float(raw_time)
+                    else:
+                        quote_ts = float(quote.get("fetched_at") or now)
+                    eff_max_stale = max_stale_sec
+                    if market_hours_aware and forex_closed:
+                        from monika.application.validation.data_validator import is_crypto_symbol
+
+                        if not is_crypto_symbol(str(sym)):
+                            eff_max_stale = max(max_stale_sec, 68 * 3600.0)
+                    is_fresh = (ask > 0 and bid > 0) and ((now - quote_ts) < eff_max_stale)
                     results[sym] = is_fresh
                 else:
                     results[sym] = False
@@ -314,7 +351,7 @@ async def run_cold_start_preflight(agent, max_wait_sec: float = 30.0) -> dict:
     # 3. Data Feed Freshness
     watchdog.report_progress("data_feed_freshness", lease_seconds=20.0)
     universe = agent.settings.get("trading", {}).get("asset_universe", ["EURUSD", "USDJPY", "XAUUSD"])
-    feeds = await verify_data_feed_freshness(broker_client, universe)
+    feeds = await verify_data_feed_freshness(broker_client, universe, market_hours_aware=True)
     summary["feed_freshness"] = feeds
 
     # Determine readiness

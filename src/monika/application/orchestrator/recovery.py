@@ -253,6 +253,93 @@ class AgentRecoveryComponent:
 
         return approved
 
+    async def _heal_stale_circuit_breakers_at_boot(self) -> bool:
+        """Prune expired JSON circuit-breaker entries and clear stale (>6h) legacy string locks."""
+        import json
+
+        from monika.core.container import resolve_port
+        from monika.domain.ports.scheduler_cycle_store_port import SchedulerCycleStorePort
+
+        try:
+            cycle_store = resolve_port("scheduler_cycle_store", SchedulerCycleStorePort)
+            now_utc = datetime.now(timezone.utc)
+            async with cycle_store.open_tx() as sess:
+                row: Any = await cycle_store.get_system_config_row(key="circuit_breaker_paused", tx=sess)
+                if row is None:
+                    return False
+                raw_val = getattr(row, "value", None)
+                if not isinstance(raw_val, str) or not raw_val.strip():
+                    return False
+                text = raw_val.strip()
+                if text == "{}":
+                    return False
+                if text.startswith("{"):
+                    try:
+                        payload = json.loads(text)
+                    except ValueError:
+                        logger.critical(
+                            "[Recovery] Malformed JSON circuit_breaker_paused preserved (fail-closed): %r", text
+                        )
+                        return False
+                    comps = payload.get("components") if isinstance(payload, dict) else None
+                    if not isinstance(comps, dict):
+                        logger.critical(
+                            "[Recovery] Invalid circuit_breaker_paused structure preserved (fail-closed): %r", text
+                        )
+                        return False
+                    kept: dict[str, Any] = {}
+                    dropped: list[str] = []
+                    for comp_name, meta in comps.items():
+                        exp_raw = meta.get("expires_at") if isinstance(meta, dict) else None
+                        is_expired = False
+                        if isinstance(exp_raw, str) and exp_raw.strip():
+                            try:
+                                exp_dt = datetime.fromisoformat(exp_raw.replace("Z", "+00:00"))
+                                if exp_dt.tzinfo is None:
+                                    exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+                                is_expired = exp_dt <= now_utc
+                            except ValueError:
+                                is_expired = False
+                        if is_expired:
+                            dropped.append(str(comp_name))
+                        else:
+                            kept[str(comp_name)] = meta
+                    if dropped:
+                        new_val = json.dumps({"components": kept}) if kept else "{}"
+                        await cycle_store.upsert_system_config(
+                            key="circuit_breaker_paused", value=new_val, tx=sess, commit=True
+                        )
+                        logger.warning(f"[Recovery] Pruned expired circuit_breaker_paused entries: {dropped}")
+                        return True
+                    return False
+
+                low = text.lower()
+                if low == "true" or low.startswith("true:"):
+                    updated_at = getattr(row, "updated_at", None)
+                    if isinstance(updated_at, datetime):
+                        upd_utc = (
+                            updated_at.replace(tzinfo=timezone.utc)
+                            if updated_at.tzinfo is None
+                            else updated_at.astimezone(timezone.utc)
+                        )
+                        if (now_utc - upd_utc).total_seconds() > 6 * 3600.0:
+                            await cycle_store.upsert_system_config(
+                                key="circuit_breaker_paused", value="{}", tx=sess, commit=True
+                            )
+                            logger.warning(
+                                "[Recovery] Cleared stale (>6h) legacy circuit_breaker_paused payload: %r", text
+                            )
+                            return True
+                    return False
+
+                logger.critical(
+                    "[Recovery] Unrecognized circuit_breaker_paused payload preserved (fail-closed): %r", text
+                )
+                return False
+        except Exception as cb_err:
+            logger.debug(f"[Recovery] Boot circuit-breaker self-heal skipped: {cb_err}")
+            return False
+
     async def _post_restart_recovery(self):
         """
         Tasks to run after restart to ensure consistency:
@@ -267,6 +354,7 @@ class AgentRecoveryComponent:
         logger.info("[Recovery] Starting post-restart recovery tasks...")
 
         try:
+            await self._heal_stale_circuit_breakers_at_boot()
             fcd = getattr(self, "flash_crash_detector", None)
             if fcd is not None and hasattr(fcd, "ensure_blocks_loaded"):
                 try:
