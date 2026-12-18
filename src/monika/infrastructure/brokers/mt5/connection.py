@@ -191,14 +191,19 @@ class MT5ConnectionComponent(MT5ClientBase):
         except Exception as exc:
             logger.debug("MT5 gateway telemetry gauge update skipped: %s", exc)
 
+    def _expected_trade_mode(self) -> str:
+        """Return uppercase expected MT5 trade mode (DEMO/CONTEST/REAL) or empty string."""
+        raw = (
+            self.settings.get("execution", {}).get("expected_trade_mode") or os.getenv("MT5_EXPECTED_TRADE_MODE") or ""
+        )
+        return str(raw).strip().upper()
+
     async def connect(self, timeout: float = 15.0) -> bool:
         """Inisialisasi dan login ke MT5 (menggunakan gateway aktif). Mengembalikan True jika berhasil."""
         if not hasattr(self, "_executor") or self._executor is None or getattr(self._executor, "_shutdown", False):
             self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="MT5Worker")
         curr_path, curr_acc, curr_pass, curr_serv = self.get_current_gateway_params()
-        expected_trade_mode = self.settings.get("execution", {}).get("expected_trade_mode") or os.getenv(
-            "MT5_EXPECTED_TRADE_MODE"
-        )
+        expected_trade_mode = self._expected_trade_mode() or None
         try:
             success = await self._run(
                 _connect, curr_path, curr_acc, curr_pass, curr_serv, expected_trade_mode, timeout=timeout
@@ -348,10 +353,15 @@ class MT5ConnectionComponent(MT5ClientBase):
         logger.info(f"MT5 ({self.active_gateway}) disconnected.")
 
     async def is_connected(self) -> bool:
-        """Periksa apakah terminal MT5 masih hidup."""
+        """Periksa apakah terminal MT5 masih hidup dan terpin ke akun serta trade mode aktif."""
         if not getattr(self, "_connected", False):
             return False
-        connected = await self._run(_is_connected)
+        _, curr_acc, _, _ = self.get_current_gateway_params()
+        expected_mode = self._expected_trade_mode()
+        if curr_acc > 0 or expected_mode:
+            connected = await self._run(_is_connected, curr_acc, expected_mode)
+        else:
+            connected = await self._run(_is_connected)
         if connected:
             self._last_connected_ok_mono = time.monotonic()
         else:

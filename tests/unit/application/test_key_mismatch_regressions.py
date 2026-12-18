@@ -890,6 +890,7 @@ async def test_km28_and_km29_canonical_mt5_and_paper_resolvers_across_run_card_a
     common_dir.mkdir()
     assert _resolve_ea_heartbeat_path({"mt5": {"common_path": str(common_dir)}}) == common_dir / "ea_heartbeat.txt"
 
+    monkeypatch.setattr("MetaTrader5.terminal_info", lambda: None, raising=False)
     roots = execution_handlers._collect_mt5_data_roots(
         {
             "trading": {"mt5": {"data_path": str(tmp_path / "canon_root")}},

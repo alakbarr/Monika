@@ -91,6 +91,7 @@ class HeartbeatManager:
         )
         self.last_ea_magic: Optional[int] = None
         self.last_failure_reason: Optional[str] = None
+        self._last_stale_warn_mono: float = 0.0
 
     def get_common_path(self) -> str:
         """Return path to MT5 common files directory as string."""
@@ -222,9 +223,15 @@ class HeartbeatManager:
             if stale > threshold:
                 reason = f"EA heartbeat stale ({stale}s > {threshold}s)"
                 self.last_failure_reason = reason
-                logger.warning(f"EA heartbeat stale: {stale}s old (threshold={threshold}s)")
+                now_mono = time.monotonic()
+                if self._last_stale_warn_mono == 0.0 or (now_mono - self._last_stale_warn_mono) >= 60.0:
+                    self._last_stale_warn_mono = now_mono
+                    logger.warning(f"EA heartbeat stale: {stale}s old (threshold={threshold}s)")
+                else:
+                    logger.debug(f"EA heartbeat stale: {stale}s old (threshold={threshold}s)")
                 return False, stale
 
+            self._last_stale_warn_mono = 0.0
             return True, stale
         except Exception as e:
             self.last_failure_reason = f"EA heartbeat parse error: {e}"

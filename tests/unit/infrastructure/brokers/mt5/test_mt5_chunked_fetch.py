@@ -42,6 +42,8 @@ async def test_get_ohlcv_small_count_single_call():
         with (
             patch("MetaTrader5.symbol_info", create=True, return_value=MagicMock(visible=True)),
             patch("MetaTrader5.symbol_select", create=True, return_value=True),
+            patch("MetaTrader5.symbol_info_tick", create=True, return_value=MagicMock(time=1700000000)),
+            patch("MetaTrader5.shutdown", create=True, return_value=None),
             patch("MetaTrader5.copy_rates_from_pos", create=True, return_value=dummy) as mock_copy,
         ):
             df = await client.get_ohlcv("EURUSD", "H1", count=100, chunk_size=300)
@@ -52,7 +54,8 @@ async def test_get_ohlcv_small_count_single_call():
         assert "close" in df.columns
         assert "volume" in df.columns
     finally:
-        await client.disconnect()
+        with patch("MetaTrader5.shutdown", create=True, return_value=None):
+            await client.disconnect()
 
 
 @pytest.mark.asyncio
@@ -68,6 +71,8 @@ async def test_get_ohlcv_large_count_chunked():
         with (
             patch("MetaTrader5.symbol_info", create=True, return_value=MagicMock(visible=True)),
             patch("MetaTrader5.symbol_select", create=True, return_value=True),
+            patch("MetaTrader5.symbol_info_tick", create=True, return_value=MagicMock(time=1700000000)),
+            patch("MetaTrader5.shutdown", create=True, return_value=None),
             patch("MetaTrader5.copy_rates_from_pos", create=True, side_effect=[dummy1, dummy2]) as mock_copy,
         ):
             df = await client.get_ohlcv("EURUSD", "H1", count=500, chunk_size=300)
@@ -77,7 +82,8 @@ async def test_get_ohlcv_large_count_chunked():
         assert mock_copy.call_count == 2
         assert df.iloc[0]["close"] is not None
     finally:
-        await client.disconnect()
+        with patch("MetaTrader5.shutdown", create=True, return_value=None):
+            await client.disconnect()
 
 
 @pytest.mark.asyncio

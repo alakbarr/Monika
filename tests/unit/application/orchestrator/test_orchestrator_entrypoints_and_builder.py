@@ -411,6 +411,45 @@ async def test_agent_builder_all_branches(monkeypatch: pytest.MonkeyPatch) -> No
             pre_exec.trigger_circuit_breaker.side_effect = RuntimeError("cb err")
             await fn(SimpleNamespace(component="EA", reason="magic", is_active=True))
             pre_exec.trigger_circuit_breaker.side_effect = None
+            # Paper mode suppresses MQL5_EA_Bridge active pause, allows recovery
+            prev_dry = agent2.dry_run
+            agent2.dry_run = True
+            await fn(SimpleNamespace(component="MQL5_EA_Bridge", reason="stale", is_active=True))
+            await fn(SimpleNamespace(component="MQL5_EA_Bridge", reason="recovered", is_active=False))
+            agent2.dry_run = prev_dry
+            # Symbol-scoped flash crash quarantine requires >=3 distinct symbols in 60s before global quorum escalation
+            await fn(
+                SimpleNamespace(
+                    component="flash_crash:US100", reason="move", scope="symbol", symbol="US100", is_active=True
+                )
+            )
+            await fn(
+                SimpleNamespace(
+                    component="flash_crash:US500", reason="move", scope="symbol", symbol="US500", is_active=True
+                )
+            )
+            await fn(
+                SimpleNamespace(
+                    component="flash_crash:XAUUSD", reason="move", scope="symbol", symbol="XAUUSD", is_active=True
+                )
+            )
+            # Prune stale window entries + exec=None branch
+            import time as _t
+
+            real_mono = _t.monotonic
+            _t.monotonic = lambda: real_mono() + 120.0
+            try:
+                await fn(
+                    SimpleNamespace(
+                        component="flash_crash:US30", reason="ok", scope="symbol", symbol="US30", is_active=False
+                    )
+                )
+            finally:
+                _t.monotonic = real_mono
+            prev_ex = agent2.execution_service
+            agent2.execution_service = None
+            await fn(SimpleNamespace(component="EA", reason="noop", is_active=True))
+            agent2.execution_service = prev_ex
         elif name == "RiskBreachEvent":
             await fn(SimpleNamespace(breach_type="DD", severity="critical", details="x"))
             pre_exec.trigger_circuit_breaker.side_effect = RuntimeError("rb err")

@@ -9,6 +9,7 @@ import sqlite3
 import sys
 import tempfile
 import threading
+import types
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -486,6 +487,46 @@ def protect_external_boundaries(monkeypatch, request):
                 AsyncMock(side_effect=RuntimeError("Offline test environment: live Gemini streaming blocked")),
             )
             monkeypatch.setattr(gem_mod, "fetch_with_retry", AsyncMock(return_value=None))
+
+    if request.node.get_closest_marker("live") is None:
+        try:
+            import MetaTrader5 as _real_mt5
+        except ImportError:
+            _real_mt5 = None
+        if _real_mt5 is not None and isinstance(_real_mt5, types.ModuleType):
+
+            def _make_mt5_blocker(fn_name: str):
+                def _blocked_mt5(*_args, **_kwargs):
+                    raise RuntimeError(
+                        f"Offline test environment: unmocked MetaTrader5.{fn_name} blocked in '{nodeid}'"
+                    )
+
+                return _blocked_mt5
+
+            for _mt5_attr in (
+                "initialize",
+                "login",
+                "shutdown",
+                "order_send",
+                "order_check",
+                "account_info",
+                "terminal_info",
+                "positions_get",
+                "orders_get",
+                "history_deals_get",
+                "history_orders_get",
+                "symbol_info",
+                "symbol_info_tick",
+                "symbol_select",
+                "copy_rates_from_pos",
+                "copy_rates_range",
+                "copy_ticks_from",
+                "market_book_get",
+                "market_book_add",
+                "market_book_release",
+            ):
+                if hasattr(_real_mt5, _mt5_attr):
+                    monkeypatch.setattr(_real_mt5, _mt5_attr, _make_mt5_blocker(_mt5_attr))
 
     rel_test_path = nodeid.split("::", 1)[0].replace("\\", "/")
     is_e2e_test = rel_test_path.startswith("tests/e2e/")

@@ -4433,9 +4433,21 @@ async def test_flash_crash_detector_and_order_reconciler_full_coverage(risk_port
     rec = or_mod.OrderReconciler(settings={"trading": {"dry_run": False}}, execution_service=rec_ex, dry_run=None)
     assert rec.dry_run is False and rec.is_running is True
 
-    # get_terminal_orders / get_terminal_positions via broker_adapter, mt5_client, errors, none
+    # get_terminal_orders / get_terminal_positions via broker_adapter, mt5_client, errors, none, disconnected fail-closed
     rec.broker_adapter = SimpleNamespace(get_orders=lambda: _const_coro([]), get_positions=lambda: _const_coro([]))
     assert await rec.get_terminal_orders() == [] and await rec.get_terminal_positions() == []
+    rec.broker_adapter = SimpleNamespace(
+        get_orders=lambda: _const_coro([]),
+        get_positions=lambda: _const_coro([]),
+        is_connected=lambda: _const_coro(False),
+    )
+    assert await rec.get_terminal_orders() is None and await rec.get_terminal_positions() is None
+    rec.broker_adapter = SimpleNamespace(
+        get_orders=lambda: _const_coro([{"ticket": 1}]),
+        get_positions=lambda: _const_coro([{"ticket": 2}]),
+        is_connected=lambda: _const_coro(False),
+    )
+    assert len(await rec.get_terminal_orders() or []) == 1 and len(await rec.get_terminal_positions() or []) == 1
     rec.broker_adapter = SimpleNamespace(
         get_orders=lambda: _err_coro(RuntimeError("o err")), get_positions=lambda: _err_coro(RuntimeError("p err"))
     )
@@ -4443,6 +4455,12 @@ async def test_flash_crash_detector_and_order_reconciler_full_coverage(risk_port
     rec.broker_adapter = None
     rec.mt5_client = SimpleNamespace(get_orders=lambda: _const_coro([]), get_open_positions=lambda: _const_coro([]))
     assert await rec.get_terminal_orders() == [] and await rec.get_terminal_positions() == []
+    rec.mt5_client = SimpleNamespace(
+        get_orders=lambda: _const_coro([]),
+        get_open_positions=lambda: _const_coro([]),
+        is_connected=lambda: _const_coro(False),
+    )
+    assert await rec.get_terminal_orders() is None and await rec.get_terminal_positions() is None
     rec.mt5_client = None
     assert await rec.get_terminal_orders() == [] and await rec.get_terminal_positions() == []
 
@@ -4554,6 +4572,20 @@ async def test_flash_crash_detector_and_order_reconciler_full_coverage(risk_port
     await rec.reconcile_orders(risk_ports.trade.tx, [], [{"ticket": 108, "price_open": 1.1, "volume": 0.1}])
     risk_ports.trade.trade_plan_error = None
     risk_ports.trade.add_outcome_error = None
+
+    # Cover reconciliation.interval_seconds (117->119) + reconciliation_interval_seconds + foreign node pending order (294)
+    rec_explicit = or_mod.OrderReconciler(
+        settings={"execution": {"reconciliation": {"interval_seconds": 10}}}, execution_service=rec_ex, dry_run=False
+    )
+    assert rec_explicit.interval_seconds == 10.0
+    rec_fallback = or_mod.OrderReconciler(
+        settings={"execution": {"reconciliation_interval_seconds": 12}}, execution_service=rec_ex, dry_run=False
+    )
+    assert rec_fallback.interval_seconds == 12.0
+    risk_ports.trade.inflight_orders = []
+    monkeypatch.setattr(or_mod, "detect_foreign_node_tag", lambda _s, o: "zzzz" if o.get("ticket") == 9901 else None)
+    monkeypatch.setattr(or_mod, "handle_foreign_node_detected", lambda *_a, **_kw: _noop_coro())
+    await rec.reconcile_orders(risk_ports.trade.tx, [{"ticket": 9901, "symbol": "EURUSD"}], [])
 
     # reconcile_positions: paper skip, None ticket, closing_tickets skip, external close (deals+outcome+decay), modified sl/tp/vol, untracked adopt (buy, sell, type=0, type=1, invalid dir)
     p_paper = SimpleNamespace(id=1, is_paper=True, mt5_ticket=1)

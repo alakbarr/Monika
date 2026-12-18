@@ -6,7 +6,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+import json
 import logging
 from typing import Any, Mapping, Optional, Sequence
 
@@ -179,7 +180,76 @@ class SqlAlchemyExecutionSyncStoreRepository(ExecutionSyncStorePort):
         for key in keys:
             cfg = (await session.execute(select(SystemConfig).where(SystemConfig.key == key))).scalar_one_or_none()
             if cfg is not None:
-                cfg.value = "false"
+                cfg.value = "{}" if key == "circuit_breaker_paused" else "false"
+
+    async def update_circuit_breaker_component(
+        self,
+        *,
+        component: str,
+        is_active: bool,
+        reason: str = "",
+        cooldown_seconds: int = 300,
+        now_utc: Optional[datetime] = None,
+        tx: Optional[object] = None,
+    ) -> dict[str, object]:
+        session: Any = tx
+        if session is None:
+            return {"components": {}, "active": False}
+        ref_now = now_utc or datetime.now(timezone.utc)
+        if ref_now.tzinfo is None:
+            ref_now = ref_now.replace(tzinfo=timezone.utc)
+        res = await session.execute(select(SystemConfig).where(SystemConfig.key == "circuit_breaker_paused"))
+        cfg = res.scalar_one_or_none() if hasattr(res, "scalar_one_or_none") else None
+        raw_val = getattr(cfg, "value", None) if cfg is not None else None
+        components: dict[str, dict[str, str]] = {}
+        if isinstance(raw_val, str) and raw_val.strip() and raw_val.strip().lower() not in ("false", "0", "{}"):
+            try:
+                parsed = json.loads(raw_val)
+                if isinstance(parsed, dict) and isinstance(parsed.get("components"), dict):
+                    for k, v in parsed["components"].items():
+                        if not isinstance(v, dict):
+                            continue
+                        exp_str = v.get("expires_at")
+                        if isinstance(exp_str, str):
+                            try:
+                                exp_dt = datetime.fromisoformat(exp_str)
+                                if exp_dt.tzinfo is None:
+                                    exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+                                if ref_now >= exp_dt:
+                                    continue
+                            except ValueError as exp_err:
+                                logging.getLogger(__name__).debug(
+                                    "Invalid circuit_breaker_paused expiry %r: %s", exp_str, exp_err
+                                )
+                        components[str(k)] = {
+                            "reason": str(v.get("reason", "")),
+                            "expires_at": str(exp_str or ""),
+                        }
+            except ValueError:
+                components = {}
+
+        comp_key = str(component or "global").strip() or "global"
+        if is_active:
+            ttl = max(1, int(cooldown_seconds))
+            exp_dt = ref_now + timedelta(seconds=ttl)
+            components[comp_key] = {
+                "reason": str(reason or "Circuit breaker triggered"),
+                "expires_at": exp_dt.isoformat(),
+            }
+        else:
+            components.pop(comp_key, None)
+
+        payload_str = json.dumps({"components": components}, sort_keys=True)
+        if cfg is not None and hasattr(cfg, "value"):
+            cfg.value = payload_str
+        else:
+            await SystemConfig.upsert(
+                session,
+                key="circuit_breaker_paused",
+                value=payload_str,
+                description="Active automated circuit breaker quarantines by component",
+            )
+        return {"components": components, "active": bool(components)}
 
     async def find_latest_related_analysis(
         self,

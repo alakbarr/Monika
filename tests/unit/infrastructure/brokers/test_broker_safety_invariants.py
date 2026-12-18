@@ -157,7 +157,10 @@ def test_calculate_dom_vwap_walks_asks_for_buy_and_bids_for_sell():
         SimpleNamespace(type=2, price=1.1000, volume_dbl=1.0),  # BID level 1
         SimpleNamespace(type=2, price=1.0990, volume_dbl=1.0),  # BID level 2
     ]
-    with patch("MetaTrader5.market_book_get", return_value=book, create=True):
+    with (
+        patch("MetaTrader5.market_book_get", return_value=book, create=True),
+        patch("MetaTrader5.symbol_info", return_value=SimpleNamespace(point=0.00001, digits=5), create=True),
+    ):
         buy_vwap = _calculate_dom_vwap("EURUSD", "buy", 2.0)
         sell_vwap = _calculate_dom_vwap("EURUSD", "sell", 2.0)
 

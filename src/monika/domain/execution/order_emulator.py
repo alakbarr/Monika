@@ -173,6 +173,8 @@ class ClientOrderEmulator:
         self._positions: Dict[int, TrackedPosition] = {}
         self._lock = asyncio.Lock()
         self._subscribed = False
+        self._last_valid_prices: Dict[str, float] = {}
+        self._pending_jump_ticks: Dict[str, float] = {}
 
         if self.event_bus is not None:
             self.subscribe(self.event_bus)
@@ -404,6 +406,26 @@ class ClientOrderEmulator:
 
         if not matching:
             return []
+
+        rep_price = bid if bid > 0 else (ask if ask > 0 else last_price)
+        if rep_price > 0:
+            async with self._lock:
+                prev_valid = self._last_valid_prices.get(sym_clean)
+                if prev_valid is not None and prev_valid > 0:
+                    rel_jump = abs(rep_price - prev_valid) / prev_valid
+                    if rel_jump > 0.15:
+                        pending_px = self._pending_jump_ticks.get(sym_clean)
+                        if pending_px is None or abs(rep_price - pending_px) / pending_px > 0.10:
+                            self._pending_jump_ticks[sym_clean] = rep_price
+                            logger.warning(
+                                "[ClientOrderEmulator] Suspect 1-tick jump on %s (%.5f -> %.5f); awaiting confirmation tick.",
+                                sym_clean,
+                                prev_valid,
+                                rep_price,
+                            )
+                            return []
+                self._pending_jump_ticks.pop(sym_clean, None)
+                self._last_valid_prices[sym_clean] = rep_price
 
         adjustments = []
         for pos in matching:

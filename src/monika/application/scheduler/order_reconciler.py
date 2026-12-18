@@ -149,13 +149,34 @@ class OrderReconciler:
         """Indicates if reconciler worker is actively running."""
         return self._running and not self._stop_event.is_set()
 
+    async def _is_provider_connected(self, provider: Any) -> bool:
+        """Return False when provider reports disconnected; True when connected or status unavailable."""
+        is_conn_fn: Any = getattr(provider, "is_connected", None)
+        if callable(is_conn_fn):
+            import inspect
+
+            conn_res: Any = is_conn_fn()
+            if inspect.isawaitable(conn_res):
+                return bool(await conn_res)
+        return True
+
     async def get_terminal_orders(self) -> Optional[List[dict]]:
         """Fetch active pending orders from broker adapter or MT5 client. Returns None if connection fails."""
         try:
             if self.broker_adapter and hasattr(self.broker_adapter, "get_orders"):
-                return await self.broker_adapter.get_orders()
+                orders = await self.broker_adapter.get_orders()
+                if not orders and not await self._is_provider_connected(self.broker_adapter):
+                    logger.warning(
+                        "[OrderReconciler] Broker adapter disconnected while fetching orders; failing closed."
+                    )
+                    return None
+                return orders
             if self.mt5_client and hasattr(self.mt5_client, "get_orders"):
-                return await self.mt5_client.get_orders()
+                orders = await self.mt5_client.get_orders()
+                if not orders and not await self._is_provider_connected(self.mt5_client):
+                    logger.warning("[OrderReconciler] MT5 client disconnected while fetching orders; failing closed.")
+                    return None
+                return orders
         except Exception as e:
             logger.error(f"[OrderReconciler] Failed to fetch terminal orders: {e}")
             return None
@@ -165,9 +186,21 @@ class OrderReconciler:
         """Fetch open positions from broker adapter or MT5 client. Returns None if connection fails."""
         try:
             if self.broker_adapter and hasattr(self.broker_adapter, "get_positions"):
-                return await self.broker_adapter.get_positions()
+                positions = await self.broker_adapter.get_positions()
+                if not positions and not await self._is_provider_connected(self.broker_adapter):
+                    logger.warning(
+                        "[OrderReconciler] Broker adapter disconnected while fetching positions; failing closed."
+                    )
+                    return None
+                return positions
             if self.mt5_client and hasattr(self.mt5_client, "get_open_positions"):
-                return await self.mt5_client.get_open_positions()
+                positions = await self.mt5_client.get_open_positions()
+                if not positions and not await self._is_provider_connected(self.mt5_client):
+                    logger.warning(
+                        "[OrderReconciler] MT5 client disconnected while fetching positions; failing closed."
+                    )
+                    return None
+                return positions
         except Exception as e:
             logger.error(f"[OrderReconciler] Failed to fetch terminal positions: {e}")
             return None

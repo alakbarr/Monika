@@ -189,3 +189,34 @@ def test_tick_poller_skips_when_circuit_open_and_cancels_timed_out_future(
     with patch("asyncio.run_coroutine_threadsafe", return_value=fake_fut):
         tick_poller_worker(client_to, ["EURUSD"], 0.01, None, fake_loop)
     fake_fut.cancel.assert_called_once()
+
+    # 3. Drops stale (>72h) and regressed broker tick timestamps while emitting valid monotonic ticks
+    import time
+
+    now_sec = time.time()
+    eb = EventBus()
+    emitted_ticks: list[TickPriceEvent] = []
+    eb.subscribe(TickPriceEvent, lambda evt: emitted_ticks.append(evt))
+
+    client_ts = MT5Client({"trading": {"schedule": {"tick_poller_interval_seconds": 0.01}}})
+    client_ts._connected = True
+    stop_ts = threading.Event()
+    client_ts._tick_poller_stop_event = stop_ts
+    batches = iter(
+        [
+            [
+                ("EURUSD", SimpleNamespace(bid=1.1, ask=1.1002, last=1.1001, time=now_sec - 300000.0)),  # stale >72h
+                ("EURUSD", SimpleNamespace(bid=1.2, ask=1.2002, last=1.2001, time=now_sec - 10.0)),  # fresh
+                ("EURUSD", SimpleNamespace(bid=1.3, ask=1.3002, last=1.3001, time=now_sec - 20.0)),  # regressed
+            ]
+        ]
+    )
+
+    def _fetch_batches(_s: list[str]):
+        stop_ts.set()
+        return next(batches)
+
+    monkeypatch.setattr(client_ts, "_fetch_ticks_sync", _fetch_batches)
+    tick_poller_worker(client_ts, ["EURUSD"], 0.01, eb, None)
+    assert len(emitted_ticks) == 1
+    assert emitted_ticks[0].bid == 1.2

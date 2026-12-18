@@ -455,3 +455,35 @@ async def test_flash_crash_monotonic_deques_and_capacity_eviction():
     bare._blocked_symbols = {}
     await bare.on_tick(SimpleNamespace(symbol="GBPUSD", timestamp=base_t, last=1.2500))
     assert len(bare._tick_history["GBPUSD"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_flash_crash_on_tick_uses_anchor_denominator_and_symbol_scope(monkeypatch: pytest.MonkeyPatch):
+    """Ensure severe drop move_pct uses anchor price (not collapsed close) and sets symbol scope."""
+    from types import SimpleNamespace
+
+    from monika.core.primitives.event_bus import CircuitBreakerEvent, reset_event_bus
+
+    bus = reset_event_bus()
+    captured: list[CircuitBreakerEvent] = []
+    bus.subscribe(CircuitBreakerEvent, lambda evt: captured.append(evt))
+
+    det = FlashCrashDetector(settings={"trading": {"risk": {"flash_crash": {"lookback_minutes": 15}}}})
+    det.check = AsyncMock(return_value=[])
+    det.get_latest_atr = AsyncMock(return_value=1.0)
+    det._protect_open_positions = AsyncMock()
+
+    mock_ctx = AsyncMock()
+    mock_ctx.__aenter__.return_value = MagicMock()
+    monkeypatch.setattr("monika.application.scheduler.flash_crash_detector.get_session", lambda: mock_ctx)
+
+    t0 = datetime(2026, 8, 19, 12, 0, tzinfo=timezone.utc)
+    await det.on_tick(SimpleNamespace(symbol="XAUUSD", timestamp=t0, last=2500.0))
+    # Drop from 2500 -> 500 is an 80.00% drop (NOT 400.00% inflated by collapsed denominator)
+    await det.on_tick(SimpleNamespace(symbol="XAUUSD", timestamp=t0 + timedelta(seconds=5), last=500.0))
+
+    assert len(captured) == 1
+    assert captured[0].component == "flash_crash:XAUUSD"
+    assert captured[0].scope == "symbol"
+    assert captured[0].symbol == "XAUUSD"
+    assert "80.00%" in captured[0].reason

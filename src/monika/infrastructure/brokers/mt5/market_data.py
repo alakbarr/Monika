@@ -100,6 +100,12 @@ class MT5MarketDataComponent(MT5ClientBase):
         margin_mode_raw = getattr(info, "margin_mode", 2)
         margin_mode_str = "hedging" if margin_mode_raw == 2 else ("netting" if margin_mode_raw in (0, 1) else "hedging")
 
+        term_info = getattr(self, "_cached_terminal_info", None)
+        terminal_connected = bool(getattr(term_info, "connected", True)) if term_info is not None else True
+        _, expected_acc, _, _ = self.get_current_gateway_params()
+        logged_login = int(getattr(info, "login", 0) or 0)
+        account_mismatch = bool(expected_acc > 0 and logged_login != expected_acc)
+
         return {
             "login": info.login,
             "balance": info.balance,
@@ -115,6 +121,8 @@ class MT5MarketDataComponent(MT5ClientBase):
             "trade_mode": getattr(info, "trade_mode", 0),
             "is_demo": getattr(info, "trade_mode", 0) == 0,
             "is_cent_account": is_cent,
+            "terminal_connected": terminal_connected,
+            "account_mismatch": account_mismatch,
             "normalized_balance": float(info.balance) / norm_factor,
             "normalized_equity": float(info.equity) / norm_factor,
         }
@@ -292,6 +300,21 @@ class MT5MarketDataComponent(MT5ClientBase):
             retry_count = min(batch_count, 52) if timeframe.upper() == "W1" else batch_count
             return await self._run(_copy_rates_from_pos, symbol, tf_const, start_pos, retry_count, **run_kwargs)
 
+    def _log_missing_ohlcv_throttled(self, symbol: str, timeframe: str) -> None:
+        """Throttle repeated empty-OHLCV warnings per (symbol, timeframe) to max once per 15m."""
+        warn_cache = getattr(self, "_empty_ohlcv_warn_mono", None)
+        if not isinstance(warn_cache, dict):
+            warn_cache = {}
+            self._empty_ohlcv_warn_mono = warn_cache
+        key = (str(symbol).upper(), str(timeframe).upper())
+        now_m = time.monotonic()
+        last_m = warn_cache.get(key)
+        if last_m is None or (now_m - last_m) >= 900.0:
+            warn_cache[key] = now_m
+            logger.warning(f"No OHLCV data returned for {symbol}/{timeframe}")
+        else:
+            logger.debug(f"No OHLCV data returned for {symbol}/{timeframe}")
+
     async def get_ohlcv(
         self,
         symbol: str,
@@ -313,7 +336,7 @@ class MT5MarketDataComponent(MT5ClientBase):
         if count <= chunk_size:
             rates = await self._copy_rates_with_retry(symbol, tf_const, 0, count, timeframe, eff_timeout)
             if rates is None or len(rates) == 0:
-                logger.warning(f"No OHLCV data returned for {symbol}/{timeframe}")
+                self._log_missing_ohlcv_throttled(symbol, timeframe)
                 return None
             df = pd.DataFrame(rates)
         else:
@@ -333,7 +356,7 @@ class MT5MarketDataComponent(MT5ClientBase):
                 await asyncio.sleep(0)
 
             if not collected_rates:
-                logger.warning(f"No OHLCV data returned for {symbol}/{timeframe}")
+                self._log_missing_ohlcv_throttled(symbol, timeframe)
                 return None
             if all(isinstance(r, np.ndarray) and r.dtype.names is not None for r in collected_rates):
                 cat = collected_rates[0] if len(collected_rates) == 1 else np.concatenate(collected_rates)

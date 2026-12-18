@@ -290,3 +290,68 @@ async def cancel_pending_orders_before_flatten(
             logger.info(f"Cancel-Before-Flatten result: {cancel_res}")
         except Exception as ce:
             logger.error(f"Error canceling pending orders during kill switch: {ce}")
+
+
+async def persist_circuit_breaker_transition(
+    *,
+    sync_store: Any,
+    order_store: Any,
+    get_session_fn: Any,
+    component: str,
+    scope: str = "global",
+    symbol: Any = None,
+    is_active: bool,
+    reason: str,
+    cooldown_seconds: int,
+    now_utc: Any,
+    notifier_factory: Any = None,
+    logger: logging.Logger,
+) -> dict[str, Any]:
+    """Persist circuit breaker activation or per-component recovery atomically."""
+    if scope == "symbol" and symbol:
+        if is_active:
+            logger.warning(f"[SymbolQuarantine] {symbol} quarantined ({reason}; cooldown={cooldown_seconds}s)")
+            return {"success": True, "action": "symbol_quarantined", "symbol": symbol, "cooldown": cooldown_seconds}
+        return {"success": True, "action": "symbol_recovered", "symbol": symbol}
+
+    comp_key = str(component or "global").strip() or "global"
+    eff_cd = int(cooldown_seconds) if is_active else 0
+    desc = (
+        f"CIRCUIT BREAKER: {reason} (cooldown: {eff_cd}s)"
+        if is_active
+        else f"CIRCUIT BREAKER RECOVERED ({comp_key}): {reason}"
+    )
+    if is_active:
+        logger.critical(f"CIRCUIT BREAKER TRIGGERED: {reason} (cooldown: {eff_cd}s)")
+    else:
+        logger.info(f"CIRCUIT BREAKER RECOVERED: {comp_key} ({reason})")
+    async with get_session_fn() as session:
+        await sync_store.update_circuit_breaker_component(
+            component=comp_key,
+            is_active=is_active,
+            reason=reason,
+            cooldown_seconds=eff_cd,
+            now_utc=now_utc,
+            tx=session,
+        )
+        sync_store.add_activity_log(
+            category="trading",
+            description=desc,
+            actor="execution_service",
+            tx=session,
+        )
+        await order_store.commit_tx(tx=session)
+    if not is_active:
+        return {"success": True, "action": "recovered", "component": comp_key}
+    if callable(notifier_factory):
+        try:
+            notifier_inst: Any = notifier_factory()
+            await notifier_inst.send_critical(
+                f" <b>CIRCUIT BREAKER ACTIVATED</b>\n"
+                f"<b>Reason:</b> {reason}\n"
+                f"<b>Cooldown:</b> {cooldown_seconds}s\n"
+                f"Trading proposals paused."
+            )
+        except Exception as notif_err:
+            logger.debug(f"Circuit breaker notification failed: {notif_err}")
+    return {"success": True, "action": "paused", "reason": reason, "cooldown": cooldown_seconds}

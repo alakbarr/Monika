@@ -162,9 +162,19 @@ class RiskExecutionChecks(RiskEvaluatorBase):
         today_start = get_trading_day_start(self._host_settings())
         status_data = await repo.get_pause_and_kill_status(today_start=today_start, session=session)
         clear_manual_cfg = False
+        now_utc = clock.now()
+        if now_utc.tzinfo is None:
+            now_utc = now_utc.replace(tzinfo=UTC)
         for cfg in status_data.get("pause_configs") or []:
             key = cfg.get("key")
             val = cfg.get("value")
+            if key == "circuit_breaker_paused":
+                from monika.domain.risk.risk_state_manager import evaluate_circuit_breaker_pause
+
+                cb_ok, cb_reason = evaluate_circuit_breaker_pause(val, now_utc)
+                if not cb_ok:
+                    return False, cb_reason
+                continue
             if isinstance(val, str) and val.split(":", 1)[0].strip().lower() == "true":
                 val_parts = val.split("|unpause_at:", 1)
                 if len(val_parts) > 1 and key == "manual_trading_paused":

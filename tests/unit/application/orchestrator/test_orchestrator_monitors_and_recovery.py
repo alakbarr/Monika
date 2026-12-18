@@ -1374,3 +1374,59 @@ async def test_recovery_publish_consent_and_post_restart(monkeypatch: pytest.Mon
     agent_boom2.shutdown_event = None
     agent_boom2._recovery_complete = SimpleNamespace(set=MagicMock(side_effect=RuntimeError("fatal no ev")))
     await agent_boom2._post_restart_recovery()
+
+    # TickStream numeric timestamp + regression + active MT5 health relogin backoff/recovery
+    agent_ts = TradingAgent(_settings(), dry_run=True, container=ServiceContainer())
+    agent_ts.event_bus = EventBus()
+    published_ts: list[dict[str, object]] = []
+    agent_ts.publish_tick = AsyncMock(side_effect=lambda **kw: published_ts.append(kw))
+    now_dt = datetime.now(timezone.utc)
+    now_epoch = now_dt.timestamp()
+    ts_iter = iter(
+        [
+            {"bid": 1.0, "ask": 1.0002, "last": 1.0001, "time": (now_dt - timedelta(days=5)).replace(tzinfo=None)},
+            {"bid": 1.05, "ask": 1.0502, "last": 1.0501, "time": now_dt},
+            {"bid": 1.1, "ask": 1.1002, "last": 1.1001, "time": now_epoch - 10.0},
+            {"bid": 1.2, "ask": 1.2002, "last": 1.2001, "time": now_epoch - 30.0},
+        ]
+    )
+
+    async def _fast_wait_once(_ev, timeout=None):
+        _ev.close()
+        agent_ts.shutdown_event.set()
+        raise asyncio.TimeoutError
+
+    agent_ts.mt5_client = SimpleNamespace(
+        _tick_poller_thread=None,
+        _poller_task=SimpleNamespace(done=lambda: True),
+        is_connected=AsyncMock(return_value=True),
+        get_current_price=AsyncMock(side_effect=lambda _s: next(ts_iter)),
+    )
+    agent_ts.position_state_cache = SimpleNamespace(open_symbols=["EURUSD", "GBPUSD", "EURUSD", "EURUSD"])
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(monitors_mod.asyncio, "wait_for", _fast_wait_once)
+        agent_ts.shutdown_event.clear()
+        await agent_ts._run_tick_stream_loop()
+    assert len(published_ts) == 1
+
+    # Active MT5 health relogin with backoff then success (1st try fail, 2nd fail->backoff skip 3rd, 4th succeeds)
+    agent_hm = TradingAgent(_settings(), dry_run=True, container=ServiceContainer())
+    agent_hm.execution_service = None
+    agent_hm.market_data_scheduler = None
+    agent_hm.mt5_health_checker = None
+    agent_hm.mt5_client = SimpleNamespace(
+        is_connected=AsyncMock(side_effect=[False, False, False, False]),
+        ensure_connected=AsyncMock(side_effect=[False, False, True]),
+    )
+    hm_sleeps = {"n": 0}
+
+    async def _hm_sleep(_t):
+        hm_sleeps["n"] += 1
+        if hm_sleeps["n"] >= 4:
+            agent_hm.shutdown_event.set()
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(monitors_mod.asyncio, "sleep", _hm_sleep)
+        agent_hm.shutdown_event.clear()
+        await agent_hm._run_mt5_health_monitor()
+    assert agent_hm.mt5_client.ensure_connected.await_count == 3

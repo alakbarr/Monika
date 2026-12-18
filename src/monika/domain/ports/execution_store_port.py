@@ -429,6 +429,19 @@ class ExecutionSyncStorePort(Protocol):
         """Set existing pause/kill SystemConfig keys to `'false'`."""
         ...
 
+    async def update_circuit_breaker_component(
+        self,
+        *,
+        component: str,
+        is_active: bool,
+        reason: str = "",
+        cooldown_seconds: int = 300,
+        now_utc: Optional[datetime] = None,
+        tx: Optional[object] = None,
+    ) -> dict[str, object]:
+        """Update durable `circuit_breaker_paused` JSON ledger for a single component."""
+        ...
+
     async def find_latest_related_analysis(
         self,
         symbol: str,

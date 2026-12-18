@@ -587,6 +587,47 @@ async def test_execution_sync_store_repository(db_session: AsyncSession) -> None
     await repo.clear_pause_and_kill_configs(["trading_paused", "missing_key"], tx=db_session)
     assert cfg.value == "false"
 
+    # update_circuit_breaker_component + clear_pause_and_kill_configs for circuit_breaker_paused
+    empty_cb = await repo.update_circuit_breaker_component(component="EA", is_active=True, tx=None)
+    assert empty_cb["active"] is False
+    naive_now = now.replace(tzinfo=None)
+    cb1 = await repo.update_circuit_breaker_component(
+        component="MT5", is_active=True, reason="lost", cooldown_seconds=120, now_utc=naive_now, tx=db_session
+    )
+    assert cb1["active"] is True and "MT5" in cb1["components"]
+    # Existing malformed/expired components pruned on subsequent update
+    from sqlalchemy import select as _sa_select
+
+    cfg_cb = (
+        await db_session.execute(_sa_select(SystemConfig).where(SystemConfig.key == "circuit_breaker_paused"))
+    ).scalar_one()
+    import json as _json
+
+    cfg_cb.value = _json.dumps(
+        {
+            "components": {
+                "bad_type": "x",
+                "expired": {"reason": "old", "expires_at": (now - timedelta(minutes=10)).isoformat()},
+                "bad_dt": {"reason": "weird", "expires_at": "not-dt"},
+                "no_exp": {"reason": "forever"},
+                "MT5": {"reason": "lost", "expires_at": (now + timedelta(minutes=5)).replace(tzinfo=None).isoformat()},
+            }
+        }
+    )
+    cb2 = await repo.update_circuit_breaker_component(
+        component="MT5", is_active=False, reason="ok", cooldown_seconds=0, now_utc=now, tx=db_session
+    )
+    assert "MT5" not in cb2["components"] and "bad_dt" in cb2["components"] and "no_exp" in cb2["components"]
+    cfg_cb.value = _json.dumps({"components": []})
+    await repo.update_circuit_breaker_component(component="EA", is_active=False, now_utc=now, tx=db_session)
+    cfg_cb.value = "corrupt-json"
+    cb3 = await repo.update_circuit_breaker_component(
+        component="", is_active=True, reason="", cooldown_seconds=60, now_utc=now, tx=db_session
+    )
+    assert cb3["active"] is True and "global" in cb3["components"]
+    await repo.clear_pause_and_kill_configs(["circuit_breaker_paused"], tx=db_session)
+    assert cfg_cb.value == "{}"
+
     rel = await repo.find_latest_related_analysis("EURUSD", opened_at=now, tx=db_session)
     assert rel is not None and rel.analysis_id == ana.id
     assert await repo.find_latest_related_analysis("NONE", opened_at=now, tx=db_session) is None

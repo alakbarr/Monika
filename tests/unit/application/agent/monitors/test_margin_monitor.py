@@ -93,3 +93,43 @@ async def test_margin_monitor_healthy_no_alert():
         await stopper
 
         assert not mock_notifier_instance.send_warning.called
+
+
+@pytest.mark.asyncio
+async def test_margin_monitor_degraded_and_zero_or_invalid_branches():
+    shutdown_event = asyncio.Event()
+    mock_agent = MagicMock()
+    mock_agent.shutdown_event = shutdown_event
+    mock_agent._recovery_complete = None
+
+    seq = iter(
+        [
+            {"terminal_connected": False, "balance": 1000.0, "equity": 1000.0, "margin": 100.0, "margin_level": 50.0},
+            {"balance": 1000.0, "equity": "bad", "margin": "bad", "margin_level": 50.0},
+            {"balance": 1000.0, "equity": 500.0, "margin": 100.0, "margin_level": "bad"},
+            {"balance": 1000.0, "equity": 0.0, "margin": 100.0, "margin_level": 0.0},
+        ]
+    )
+
+    async def _get_info():
+        try:
+            return next(seq)
+        except StopIteration:
+            shutdown_event.set()
+            return None
+
+    mock_adapter = AsyncMock()
+    mock_adapter.get_account_info.side_effect = _get_info
+    mock_agent.execution_service = MagicMock(broker_adapter=mock_adapter, mt5=None)
+
+    with (
+        patch("monika.application.agent.monitors.margin_monitor.AgentNotifier") as MockNotifier,
+        patch(
+            "monika.application.scheduler.position_state_cache.get_position_state_cache",
+            return_value=MagicMock(is_fresh=lambda: False),
+        ),
+    ):
+        mock_notifier_instance = AsyncMock()
+        MockNotifier.return_value = mock_notifier_instance
+        await run_margin_monitor(mock_agent, alert_threshold_pct=200.0, poll_interval=0.001)
+        assert mock_notifier_instance.send_warning.await_count >= 1

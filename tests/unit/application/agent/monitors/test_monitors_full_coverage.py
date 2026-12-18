@@ -442,7 +442,25 @@ async def test_drawdown_monitor_all_paths(monkeypatch: pytest.MonkeyPatch) -> No
 
     monkeypatch.setattr("monika.core.container.resolve_port", lambda *_a: _Store())
 
-    mono_vals = iter([100.0, 101.0, 102.0, 103.0, 2000.0, 2001.0, 2002.0, 2003.0, 2004.0, 2005.0, 2006.0, 2007.0])
+    mono_vals = iter(
+        [
+            100.0,
+            105.0,
+            450.0,
+            500.0,
+            501.0,
+            502.0,
+            503.0,
+            2000.0,
+            2001.0,
+            2002.0,
+            2003.0,
+            2004.0,
+            2005.0,
+            2006.0,
+            2007.0,
+        ]
+    )
     monkeypatch.setattr(drawdown_monitor.time, "monotonic", lambda: next(mono_vals, 3000.0))
 
     day1 = dt.datetime(2026, 11, 23, 10, 0, tzinfo=dt.timezone.utc)
@@ -456,7 +474,7 @@ async def test_drawdown_monitor_all_paths(monkeypatch: pytest.MonkeyPatch) -> No
 
     monkeypatch.setattr(drawdown_monitor, "datetime", _FakeDT)
 
-    agent2 = _make_shutdown_agent(cycles=17)
+    agent2 = _make_shutdown_agent(cycles=20)
     agent2.settings = {"trading": {"risk": {"max_daily_drawdown_percent": 4.0}}}
     agent2.execution_service = None
     step = {"n": 0}
@@ -477,33 +495,48 @@ async def test_drawdown_monitor_all_paths(monkeypatch: pytest.MonkeyPatch) -> No
         elif s == 4:
             mt5_mock.get_account_info = AsyncMock(return_value={"balance": "0", "equity": "0"})
         elif s == 5:
+            # Second non-positive balance within 300s hits throttled False branch of `96->101`
+            mt5_mock.get_account_info = AsyncMock(return_value={"balance": "0", "equity": "0"})
+        elif s == 6:
+            # Degraded terminal_connected=False + event_bus publish
+            agent2.event_bus = SimpleNamespace(publish=AsyncMock())
+            mt5_mock.get_account_info = AsyncMock(
+                return_value={"balance": "0", "equity": "0", "terminal_connected": False}
+            )
+        elif s == 7:
+            agent2.event_bus = SimpleNamespace(publish=AsyncMock(side_effect=RuntimeError("eb err")))
+            mt5_mock.get_account_info = AsyncMock(
+                return_value={"balance": "1000.0", "equity": "1000.0", "account_mismatch": True}
+            )
+        elif s == 8:
+            agent2.event_bus = None
             broker_mock.get_account_info = AsyncMock(return_value={"balance": "1000.0", "equity": "1000.0"})
             agent2.execution_service = SimpleNamespace(broker_adapter=broker_mock, mt5=mt5_mock, kill_switch=kill_mock)
-        elif s == 6:
+        elif s == 9:
             broker_mock.get_account_info = AsyncMock(return_value={"balance": "1000.0", "equity": "1000.1"})
-        elif s == 7:
+        elif s == 10:
             broker_mock.get_account_info = AsyncMock(return_value={"balance": "1001.0", "equity": "1000.1"})
-        elif s == 8:
+        elif s == 11:
             store_raises["flag"] = True
             broker_mock.get_account_info = AsyncMock(return_value={"balance": "1001.0", "equity": "1010.0"})
-        elif s == 9:
+        elif s == 12:
             store_raises["flag"] = False
             broker_mock.get_account_info = AsyncMock(return_value={"balance": "1001.0", "equity": "0.0"})
-        elif s == 10:
+        elif s == 13:
             curr_day["dt"] = day2
             start_val["v"] = "0.0"
             broker_mock.get_account_info = AsyncMock(return_value={"balance": "1001.0", "equity": "-1.0"})
-        elif s == 11:
-            broker_mock.get_account_info = AsyncMock(return_value={"balance": "1000.0", "equity": "940.0"})
-        elif s == 12:
-            broker_mock.get_account_info = AsyncMock(return_value={"balance": "1000.0", "equity": "940.0"})
-        elif s == 13:
-            broker_mock.get_account_info = AsyncMock(return_value={"balance": "1000.0", "equity": "940.0"})
         elif s == 14:
-            broker_mock.get_account_info = AsyncMock(return_value={"balance": "1000.0", "equity": "990.0"})
+            broker_mock.get_account_info = AsyncMock(return_value={"balance": "1000.0", "equity": "940.0"})
         elif s == 15:
-            broker_mock.get_account_info = AsyncMock(return_value={"balance": "1000.0", "equity": "990.0"})
+            broker_mock.get_account_info = AsyncMock(return_value={"balance": "1000.0", "equity": "940.0"})
         elif s == 16:
+            broker_mock.get_account_info = AsyncMock(return_value={"balance": "1000.0", "equity": "940.0"})
+        elif s == 17:
+            broker_mock.get_account_info = AsyncMock(return_value={"balance": "1000.0", "equity": "990.0"})
+        elif s == 18:
+            broker_mock.get_account_info = AsyncMock(return_value={"balance": "1000.0", "equity": "990.0"})
+        elif s == 19:
             agent2.execution_service = SimpleNamespace(
                 broker_adapter=None,
                 mt5=SimpleNamespace(is_connected=AsyncMock(side_effect=RuntimeError("outer err"))),
@@ -555,15 +588,22 @@ async def test_memory_supervisor_all_paths(monkeypatch: pytest.MonkeyPatch) -> N
 
     fake_torch_cpu = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False))
     monkeypatch.setitem(sys.modules, "torch", fake_torch_cpu)
-    import ctypes
+    sup.compact_memory(reason="test_t3_no_cuda", tier=3)
 
+    # get_process_commit_breakdown: missing info, per-process error, empty entries, outer error
+    bad_proc = SimpleNamespace(info={"pid": 1, "name": "noinfo", "memory_info": None})
+
+    class _ErrProc:
+        @property
+        def info(self):
+            raise OSError("access denied")
+
+    monkeypatch.setattr(memory_supervisor.psutil, "process_iter", lambda *_a: [bad_proc, _ErrProc()])
+    assert sup.get_process_commit_breakdown() == "none"
     monkeypatch.setattr(
-        ctypes,
-        "windll",
-        SimpleNamespace(kernel32=SimpleNamespace(GetCurrentProcess=lambda: (_ for _ in ()).throw(RuntimeError("win")))),
-        raising=False,
+        memory_supervisor.psutil, "process_iter", lambda *_a: (_ for _ in ()).throw(RuntimeError("ps iter err"))
     )
-    sup.compact_memory(reason="test_t3_err", tier=3)
+    assert sup.get_process_commit_breakdown() == "unavailable"
 
     fake_torch_err = SimpleNamespace(
         cuda=SimpleNamespace(is_available=lambda: (_ for _ in ()).throw(RuntimeError("c")))

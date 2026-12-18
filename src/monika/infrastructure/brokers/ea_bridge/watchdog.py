@@ -43,6 +43,7 @@ class EAWatchdog:
         self.on_trip_callback = on_trip_callback
         self.on_recover_callback = on_recover_callback
         self.consecutive_failures_threshold = max(1, consecutive_failures_threshold)
+        self.paper_trading: bool = False
 
         self._running = False
         self._stop_event = asyncio.Event()
@@ -102,7 +103,10 @@ class EAWatchdog:
                 reason = "EA heartbeat file missing"
             if self._consecutive_failures >= self.consecutive_failures_threshold and not self._tripped:
                 self._tripped = True
-                logger.error(f"[EAWatchdog] TRIP: {reason}")
+                if self.paper_trading:
+                    logger.warning(f"[EAWatchdog] DEGRADED (paper_trading=True): {reason}")
+                else:
+                    logger.error(f"[EAWatchdog] TRIP: {reason}")
                 self._dispatch_to_loop(lambda r=reason: self._emit_trip_event(r))
             return False, stale
 

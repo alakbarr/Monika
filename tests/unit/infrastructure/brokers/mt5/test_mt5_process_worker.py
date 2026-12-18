@@ -69,8 +69,12 @@ def op_disconnect() -> None:
     STATE["connected"] = False
     STATE["trade_mode"] = None
 
-def op_is_connected() -> bool:
-    return bool(STATE["connected"])
+def op_is_connected(expected_account: int = 0, expected_trade_mode: str = "") -> bool:
+    if not STATE["connected"]:
+        return False
+    if expected_account > 0 and STATE["account"] != expected_account:
+        return False
+    return True
 
 def op_gil_stall(ms: int) -> Any:
     if sys.platform == "win32":

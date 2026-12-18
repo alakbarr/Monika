@@ -16,6 +16,7 @@ from monika.application.execution.service._emergency_kill_helpers import (
     is_db_lock_or_timeout as _is_db_lock_or_timeout,
     is_kill_switch_db_locked_hint,
     notify_kill_switch_complete,
+    persist_circuit_breaker_transition,
     sync_kill_switch_db_audit,
     verify_kill_switch_residual_positions,
 )
@@ -395,36 +396,30 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
         }
 
     async def trigger_circuit_breaker(
-        self, reason: str = "Circuit breaker triggered", cooldown_seconds: int = 300
+        self,
+        reason: str = "Circuit breaker triggered",
+        cooldown_seconds: int = 300,
+        *,
+        component: str = "global",
+        scope: str = "global",
+        symbol: Optional[str] = None,
+        is_active: bool = True,
     ) -> dict:
-        """
-        Mengaktifkan karantina trading otomatis saat circuit breaker (mis. FlashCrash) terpicu.
-        Mempause trading baru tanpa menutup paksa posisi yang sudah memiliki SL/breakeven.
-        """
-        logger.critical(f"CIRCUIT BREAKER TRIGGERED: {reason} (cooldown: {cooldown_seconds}s)")
-        sync_store = resolve_port("execution_sync_store", ExecutionSyncStorePort)
-        order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
-        async with get_session() as session:
-            await self.gate.pause_trading(session, f"CIRCUIT BREAKER: {reason}")
-            sync_store.add_activity_log(
-                category="trading",
-                description=f"CIRCUIT BREAKER: {reason} (cooldown: {cooldown_seconds}s)",
-                actor="execution_service",
-                tx=session,
-            )
-            await order_store.commit_tx(tx=session)
-
-        try:
-            await AgentNotifier().send_critical(
-                f" <b>CIRCUIT BREAKER ACTIVATED</b>\n"
-                f"<b>Reason:</b> {reason}\n"
-                f"<b>Cooldown:</b> {cooldown_seconds}s\n"
-                f"Trading proposals paused."
-            )
-        except Exception as notif_err:
-            logger.debug(f"Circuit breaker notification failed: {notif_err}")
-
-        return {"success": True, "action": "paused", "reason": reason, "cooldown": cooldown_seconds}
+        """Aktifkan atau pulihkan karantina trading otomatis per komponen."""
+        return await persist_circuit_breaker_transition(
+            sync_store=resolve_port("execution_sync_store", ExecutionSyncStorePort),
+            order_store=resolve_port("execution_order_store", ExecutionOrderStorePort),
+            get_session_fn=get_session,
+            component=component,
+            scope=scope,
+            symbol=symbol,
+            is_active=is_active,
+            reason=reason,
+            cooldown_seconds=cooldown_seconds,
+            now_utc=clock.now(),
+            notifier_factory=AgentNotifier,
+            logger=logger,
+        )
 
     async def kill_switch(self, reason: str = "Manual kill switch activated") -> dict:
         """
@@ -672,6 +667,7 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
                     "manual_trading_paused",
                     "trading_paused",
                     "system_paused",
+                    "circuit_breaker_paused",
                     "budget_pause",
                 ),
                 tx=sess,

@@ -42,6 +42,35 @@ class RiskVerdict:
         return f"RiskGate [{status}] {self.symbol} {self.proposed_lots}lots{reasons}"
 
 
+def evaluate_circuit_breaker_pause(val: Any, now_utc: datetime) -> tuple[bool, str]:
+    """Evaluate `circuit_breaker_paused` JSON ledger against active unexpired components."""
+    if not isinstance(val, str) or not val.strip() or val.strip().lower() in ("false", "0", "no", "off", "{}"):
+        return True, "ok"
+    try:
+        cb_payload = json.loads(val)
+    except ValueError:
+        return False, f"Trading is blocked by circuit_breaker_paused: {val}"
+    comps = cb_payload.get("components") if isinstance(cb_payload, dict) else None
+    if not isinstance(comps, dict):
+        return False, "Trading is blocked by circuit_breaker_paused: malformed payload"
+    for comp_name, entry in comps.items():
+        if isinstance(entry, dict) and entry.get("expires_at"):
+            try:
+                exp_dt = datetime.fromisoformat(str(entry["expires_at"]))
+                if exp_dt.tzinfo is None:
+                    exp_dt = exp_dt.replace(tzinfo=UTC)
+                if now_utc < exp_dt:
+                    return (
+                        False,
+                        f"Trading is blocked by circuit_breaker[{comp_name}]: {entry.get('reason') or 'active'}",
+                    )
+                continue
+            except ValueError:
+                return False, f"Trading is blocked by circuit_breaker[{comp_name}]: invalid expiry"
+        return False, f"Trading is blocked by circuit_breaker[{comp_name}]: unbounded active quarantine"
+    return True, "ok"
+
+
 def apply_parameter_update(gate: Any, new_risk_cfg: dict[str, Any]) -> None:
     """Hot-reload risk parameters dynamically without restarting (supports optional TTL override)."""
     if not new_risk_cfg or not isinstance(new_risk_cfg, dict):
@@ -366,9 +395,20 @@ async def resume_trading_state(
             raise PermissionError(
                 "Emergency halt (kill switch / ESTOP / auto-pause) cannot be cleared without allow_clear_emergency=True."
             )
-        clear_keys: tuple[str, ...] = ("manual_trading_paused", "trading_paused", "system_paused")
+        clear_keys: tuple[str, ...] = (
+            "manual_trading_paused",
+            "trading_paused",
+            "system_paused",
+            "circuit_breaker_paused",
+        )
     else:
-        clear_keys = ("manual_trading_paused", "kill_switch", "trading_paused", "system_paused")
+        clear_keys = (
+            "manual_trading_paused",
+            "kill_switch",
+            "trading_paused",
+            "system_paused",
+            "circuit_breaker_paused",
+        )
         if clear_disk_flag and callable(gate._clear_kill_switch_callback):
             gate._clear_kill_switch_callback()
 

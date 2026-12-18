@@ -210,7 +210,9 @@ class AgentBuilderComponent:
         expected_magic = resolve_mt5_magic(self.settings, default=None)
         hb_mgr: Any = broker_gateway.create_heartbeat_manager(common_path=mt5_common, expected_magic=expected_magic)
         self.heartbeat_mgr = hb_mgr
-        self.ea_watchdog = hb_mgr.get_watchdog()
+        ea_wd: Any = hb_mgr.get_watchdog()
+        ea_wd.paper_trading = bool(self.dry_run)
+        self.ea_watchdog = ea_wd
 
         self.edge_strategy_runner = EdgeStrategyRunner(
             self.settings,
@@ -582,28 +584,62 @@ class AgentBuilderComponent:
             if self.trailing_stop_manager and hasattr(self.trailing_stop_manager, "on_tick"):
                 self.event_bus.subscribe(TickPriceEvent, self.trailing_stop_manager.on_tick, priority=5)
 
+            from collections import deque
+            import time as _time
             from monika.core.primitives.event_bus import CircuitBreakerEvent, RiskBreachEvent
 
+            fc_quorum_window: deque[tuple[float, str]] = deque()
+
             async def _on_circuit_breaker(evt: CircuitBreakerEvent):
-                logger.warning(
-                    f"[EventBus] Circuit breaker received from {evt.component}: {evt.reason} (active={evt.is_active})"
-                )
-                if (
-                    evt.is_active
-                    and self.execution_service
-                    and hasattr(self.execution_service, "trigger_circuit_breaker")
-                ):
-                    try:
-                        await self.execution_service.trigger_circuit_breaker(f"{evt.component}: {evt.reason}")
-                    except Exception as cb_err:
-                        logger.error(f"[EventBus] Failed to dispatch circuit breaker to ExecutionService: {cb_err}")
+                comp = str(getattr(evt, "component", "") or "global")
+                is_active = bool(getattr(evt, "is_active", True))
+                scope = str(getattr(evt, "scope", "global") or "global")
+                symbol = getattr(evt, "symbol", None)
+                cooldown_s = int(getattr(evt, "cooldown_seconds", 300) or 300)
+                logger.warning(f"[EventBus] Circuit breaker received from {comp}: {evt.reason} (active={is_active})")
+                if not (self.execution_service and hasattr(self.execution_service, "trigger_circuit_breaker")):
+                    return
+
+                if comp == "MQL5_EA_Bridge" and self.dry_run and is_active:
+                    logger.warning("[EventBus] Ignoring MQL5_EA_Bridge trip in paper_trading mode.")
+                    return
+
+                if scope == "symbol" and comp.startswith("flash_crash"):
+                    sym_key = str(symbol or comp.split(":", 1)[-1]).strip().upper()
+                    now_m = _time.monotonic()
+                    if is_active:
+                        fc_quorum_window.append((now_m, sym_key))
+                    while fc_quorum_window and (now_m - fc_quorum_window[0][0]) > 60.0:
+                        fc_quorum_window.popleft()
+                    distinct_syms = {s for _, s in fc_quorum_window}
+                    if not is_active or len(distinct_syms) < 3:
+                        logger.warning(
+                            f"[SymbolQuarantine] {comp} isolated ({len(distinct_syms)}/3 distinct symbols in 60s)"
+                        )
+                        return
+                    comp = "flash_crash_quorum"
+                    scope = "global"
+                    cooldown_s = max(cooldown_s, 300)
+
+                try:
+                    await self.execution_service.trigger_circuit_breaker(
+                        f"{comp}: {evt.reason}",
+                        cooldown_seconds=cooldown_s,
+                        component=comp,
+                        scope=scope,
+                        symbol=symbol,
+                        is_active=is_active,
+                    )
+                except Exception as cb_err:
+                    logger.error(f"[EventBus] Failed to dispatch circuit breaker to ExecutionService: {cb_err}")
 
             async def _on_risk_breach(evt: RiskBreachEvent):
                 logger.warning(f"[EventBus] Risk breach received: {evt.breach_type} (severity={evt.severity})")
                 if getattr(evt, "severity", "").lower() in ("critical", "emergency") and self.execution_service:
                     try:
                         await self.execution_service.trigger_circuit_breaker(
-                            f"Risk breach {evt.breach_type}: {getattr(evt, 'details', '')}"
+                            f"Risk breach {evt.breach_type}: {getattr(evt, 'details', '')}",
+                            component=f"risk_breach:{evt.breach_type}",
                         )
                     except Exception as rb_err:
                         logger.error(f"[EventBus] Failed to trip circuit breaker on risk breach: {rb_err}")

@@ -265,7 +265,7 @@ class FlashCrashDetector:
             return False
         min_price, max_price = extrema
         move = max_price - min_price
-        move_pct = (move / float(price)) * 100.0
+        move_pct = (move / float(buf[0][1])) * 100.0
         atr_mult_thresh, min_pct_thresh = self.get_symbol_thresholds(sym_clean)
         if atr_h1 is not None and atr_h1 > 0.0:
             return (move >= (atr_mult_thresh * atr_h1)) and (move_pct >= min_pct_thresh)
@@ -390,6 +390,8 @@ class FlashCrashDetector:
                                 reason=f"FLASH_CRASH {sym_clean} move={move_pct:.2f}% ({multiplier}x ATR)",
                                 is_active=True,
                                 cooldown_seconds=int(self.cooldown_minutes) * 60,
+                                scope="symbol",
+                                symbol=sym_clean,
                             )
                         )
                     except Exception as bus_err:
@@ -582,7 +584,7 @@ class FlashCrashDetector:
 
         min_price, max_price = extrema
         range_move = max_price - min_price
-        move_pct = (range_move / current_price) * 100.0
+        move_pct = (range_move / history[0][1]) * 100.0
 
         atr_mult_thresh, min_pct_thresh = self.get_symbol_thresholds(sym_clean)
 
@@ -619,6 +621,8 @@ class FlashCrashDetector:
                                 reason=f"Flash crash on {sym_clean}: {move_pct:.2f}% price move",
                                 is_active=True,
                                 cooldown_seconds=self.cooldown_minutes * 60,
+                                scope="symbol",
+                                symbol=sym_clean,
                                 timestamp=now,
                             )
                             await bus.publish(cb_event)

@@ -243,3 +243,18 @@ async def test_watchdog_async_exception_and_cross_thread_dispatch(tmp_path: Path
         other_loop.call_soon_threadsafe(other_loop.stop)
         loop_thread.join(timeout=2.0)
         other_loop.close()
+
+
+def test_watchdog_paper_trading_and_stale_log_throttle(tmp_path: Path):
+    hb_manager = HeartbeatManager(mt5_common_path=str(tmp_path))
+    hb_manager.ea_heartbeat_file.write_text(str(int(time.time()) - 300), encoding="utf-8")
+
+    # Throttle branch on HeartbeatManager: 2nd stale call within 60s logs debug instead of repeating warning
+    alive1, stale1 = hb_manager.check_ea_alive(stale_threshold_seconds=120.0)
+    alive2, stale2 = hb_manager.check_ea_alive(stale_threshold_seconds=120.0)
+    assert alive1 is False and alive2 is False and stale1 >= 290 and stale2 >= 290
+
+    wd_paper = EAWatchdog(heartbeat_manager=hb_manager, stale_threshold_seconds=120.0)
+    wd_paper.paper_trading = True
+    assert wd_paper.check_now()[0] is False
+    assert wd_paper._tripped is True

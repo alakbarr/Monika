@@ -46,6 +46,12 @@ def _market_book_release(symbol: str) -> bool:
         return False
 
 
+def _resolve_trade_mode_name(trade_mode: Any) -> str:
+    """Resolve MT5 integer trade_mode code (0=DEMO, 1=CONTEST, 2=REAL) cleanly."""
+    mode_names = {0: "DEMO", 1: "CONTEST", 2: "REAL"}
+    return mode_names.get(int(trade_mode) if trade_mode is not None else -1, "UNKNOWN")
+
+
 def _connect(path: str, account: int, password: str, server: str, expected_trade_mode: Optional[str] = None) -> bool:
     import MetaTrader5 as _mt5
 
@@ -95,8 +101,7 @@ def _connect(path: str, account: int, password: str, server: str, expected_trade
     target_mode = (expected_trade_mode or os.getenv("MT5_EXPECTED_TRADE_MODE", "")).strip().upper()
     if target_mode:
         trade_mode = getattr(info, "trade_mode", None)
-        mode_names = {0: "DEMO", 1: "CONTEST", 2: "REAL"}
-        actual_mode = mode_names.get(int(trade_mode) if trade_mode is not None else -1, "UNKNOWN")
+        actual_mode = _resolve_trade_mode_name(trade_mode)
         if actual_mode != target_mode:
             err_msg = (
                 f"MT5 Trade Mode Mismatch: Terminal is running in {actual_mode} mode (code={trade_mode}), "
@@ -128,12 +133,28 @@ def _disconnect() -> None:
     mt5.shutdown()
 
 
-def _is_connected() -> bool:
+def _is_connected(expected_account: int = 0, expected_trade_mode: str = "") -> bool:
     import MetaTrader5 as _mt5
 
     mt5: Any = _mt5
     info = mt5.account_info()
-    return info is not None
+    if info is None:
+        return False
+    term_info_fn = getattr(mt5, "terminal_info", None)
+    if callable(term_info_fn):
+        term_info = term_info_fn()
+        if term_info is not None and not bool(getattr(term_info, "connected", True)):
+            return False
+    if expected_account > 0:
+        logged_login = int(getattr(info, "login", 0) or 0)
+        if logged_login != expected_account:
+            return False
+    target_mode = (expected_trade_mode or "").strip().upper()
+    if target_mode:
+        actual_mode = _resolve_trade_mode_name(getattr(info, "trade_mode", None))
+        if actual_mode != target_mode:
+            return False
+    return True
 
 
 def _get_account_info() -> Any:

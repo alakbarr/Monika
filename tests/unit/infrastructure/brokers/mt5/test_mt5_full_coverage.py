@@ -401,8 +401,15 @@ def test_mt5_primitives_full_coverage(monkeypatch: pytest.MonkeyPatch) -> None:
         prim_mod._connect("", 1, "pw", "srv", expected_trade_mode="DEMO")
     assert prim_mod._connect("", 1, "pw", "srv", expected_trade_mode="DEMO") is True
     assert prim_mod._connect("", 1, "pw", "srv") is True
-    conn_mt5.account_info = MagicMock(return_value=SimpleNamespace(login=1))
+    conn_mt5.account_info = MagicMock(return_value=SimpleNamespace(login=1, trade_mode=0))
+    conn_mt5.terminal_info = MagicMock(return_value=SimpleNamespace(connected=True))
     assert prim_mod._is_connected() is True
+    assert prim_mod._is_connected(expected_account=1, expected_trade_mode="DEMO") is True
+    assert prim_mod._is_connected(expected_account=999) is False
+    assert prim_mod._is_connected(expected_trade_mode="REAL") is False
+    conn_mt5.terminal_info = MagicMock(return_value=SimpleNamespace(connected=False))
+    assert prim_mod._is_connected() is False
+    delattr(conn_mt5, "terminal_info")
     assert prim_mod._get_account_info().login == 1
 
     # _resolve_and_select exception, visible=True branch, _get_symbol_info, _copy_rates_from_pos, _copy_rates_range, _get_last_tick
@@ -832,9 +839,15 @@ async def test_mt5_connection_component_full_coverage(monkeypatch: pytest.Monkey
         monkeypatch.setattr(asyncio, "sleep", _fast_sleep)
         assert await c_conn.is_connected() is False
         c_conn._connected = True
-        monkeypatch.setattr(c_conn, "_run", AsyncMock(side_effect=[True, False]))
+        monkeypatch.setattr(c_conn, "_run", AsyncMock(side_effect=[True, False, True]))
         assert await c_conn.is_connected() is True
         assert await c_conn.is_connected() is False
+        c_conn._connected = True
+        c_conn.account = 12345
+        assert await c_conn.is_connected() is True
+        c_conn.account = 0
+        c_conn._connected = False
+        c_conn._last_connected_ok_mono = 0.0
 
         # ensure_connected healthy path when mt5_fail_count == 0 (329->341)
         monkeypatch.setattr(c_conn, "is_connected", AsyncMock(return_value=True))
@@ -881,6 +894,12 @@ async def test_mt5_connection_component_full_coverage(monkeypatch: pytest.Monkey
         c_conn.mt5_fail_count = 6
         monkeypatch.setattr(rp_mod, "get_default_notifier", lambda: None)
         assert await c_conn.ensure_connected() is False  # fail_count == 7, notifier is None
+
+        # _log_missing_ohlcv_throttled suppresses repeated warnings within 15 minutes
+        c_ohlcv = MT5Client(settings={})
+        c_ohlcv._log_missing_ohlcv_throttled("SOLUSD", "M15")
+        c_ohlcv._log_missing_ohlcv_throttled("SOLUSD", "M15")
+        MT5Client.reset()
 
         # _ensure_worker, _priority_worker_loop, _resolve_priority, _run QueueFull & 3 timeouts, _run_in_executor
         MT5Client.reset()

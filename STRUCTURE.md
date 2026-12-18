@@ -3786,6 +3786,7 @@ Monika/
 │   │   │   ├── test_hitl_mt5_pnl_integrity_regressions.py
 │   │   │   ├── test_incident_2026_12_09_regressions.py
 │   │   │   ├── test_key_mismatch_regressions.py
+│   │   │   ├── test_log_warning_remediations_2026_12_18.py
 │   │   │   ├── test_macro_brief_incident_regressions.py
 │   │   │   ├── test_macro_council_brief_hardening.py
 │   │   │   ├── test_phase4_security_turnstop_compaction_missions_scorer.py
@@ -4701,4 +4702,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4202
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4203

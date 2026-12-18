@@ -419,3 +419,50 @@ async def test_order_emulator_suicide_stop_rejection_invariant():
 
     res_sell = await emulator._evaluate_tick_for_position(pos_sell, bid=1.0932, ask=1.0934, last=1.0932)
     assert res_sell is None  # Rejected! new_sl (1.0930) < current_price (1.0934)
+
+
+@pytest.mark.asyncio
+async def test_order_emulator_rejects_unconfirmed_single_tick_spike():
+    """Verify a spurious +45% 1-tick spike does not corrupt watermark or move SL until confirmed."""
+    emulator = ClientOrderEmulator(
+        settings={
+            "trailing_stop": {
+                "breakeven_atr_multiple": 1.0,
+                "trailing_activation_atr_multiple": 1.5,
+                "trail_atr_multiple": 0.5,
+                "spread_buffer_atr": 0.1,
+                "partial_tp_enabled": False,
+            }
+        }
+    )
+    pos = await emulator.register_position(
+        ticket=777,
+        symbol="US100",
+        direction="buy",
+        entry_price=20000.0,
+        current_sl=19900.0,
+        atr=50.0,
+    )
+
+    # Initial baseline tick anchors last valid price at 20010.0
+    assert await emulator.on_tick(TickPriceEvent(symbol="US100", bid=20010.0, ask=20012.0, last=20010.0)) == []
+
+    # Non-positive tick falls through safely without corrupting anchor
+    assert await emulator.on_tick(TickPriceEvent(symbol="US100", bid=0.0, ask=0.0, last=0.0)) == []
+
+    # Single +45% spike (20010 -> 29015) MUST be suppressed cleanly
+    spike_res = await emulator.on_tick(TickPriceEvent(symbol="US100", bid=29015.0, ask=29017.0, last=29015.0))
+    assert spike_res == []
+    assert pos.high_watermark == 20010.0
+    assert pos.current_sl == 19900.0
+
+    # Immediate return to normal price leaves winner safely open at 20065 -> normal BE fires
+    be_res = await emulator.on_tick(TickPriceEvent(symbol="US100", bid=20065.0, ask=20067.0, last=20065.0))
+    assert len(be_res) == 1
+    assert pos.high_watermark == 20065.0
+
+    # Two consecutive confirming ticks at a sustained +20% regime shift ARE accepted
+    assert await emulator.on_tick(TickPriceEvent(symbol="US100", bid=24100.0, ask=24102.0, last=24100.0)) == []
+    confirmed_res = await emulator.on_tick(TickPriceEvent(symbol="US100", bid=24105.0, ask=24107.0, last=24105.0))
+    assert len(confirmed_res) == 1
+    assert pos.high_watermark == 24105.0

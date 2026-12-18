@@ -360,6 +360,7 @@ def tick_poller_worker(
     from monika.infrastructure.brokers.mt5 import market_data as _md
 
     stop_event = client._tick_poller_stop_event
+    last_broker_ts_by_symbol: dict[str, float] = {}
 
     while stop_event and not stop_event.is_set():
         try:
@@ -377,6 +378,8 @@ def tick_poller_worker(
                         raise
                 else:
                     ticks = client._fetch_ticks_sync(symbols)
+                broker_offset = int(getattr(client, "_broker_utc_offset_seconds", 0) or 0)
+                now_ts = time.time()
                 for symbol, tick in ticks:
                     try:
                         bid = float(getattr(tick, "bid", 0.0) or 0.0)
@@ -384,17 +387,43 @@ def tick_poller_worker(
                         last = float(getattr(tick, "last", 0.0) or 0.0)
                         if bid <= 0 and ask <= 0:
                             continue
+                        raw_ts = getattr(tick, "time", None)
+                        broker_ts: Optional[float] = None
+                        if isinstance(raw_ts, (int, float)) and not isinstance(raw_ts, bool) and raw_ts > 0:
+                            broker_ts = float(raw_ts) - broker_offset
+                            if (now_ts - broker_ts) > 259200.0:
+                                _md.logger.debug(
+                                    "[MT5TickPoller] Dropping stale tick for %s (age=%.0fs)",
+                                    symbol,
+                                    now_ts - broker_ts,
+                                )
+                                continue
+                            prev_ts = last_broker_ts_by_symbol.get(symbol)
+                            if prev_ts is not None and broker_ts < prev_ts:
+                                _md.logger.debug("[MT5TickPoller] Dropping regressed tick timestamp for %s", symbol)
+                                continue
+                            last_broker_ts_by_symbol[symbol] = broker_ts
                         prev = client._last_ticks.get(symbol)
                         if prev is None or prev[0] != bid or prev[1] != ask:
                             client._last_ticks[symbol] = (bid, ask)
                             spread = round(ask - bid, 5) if ask > bid else 0.0
-                            evt = TickPriceEvent(
-                                symbol=symbol,
-                                bid=bid,
-                                ask=ask,
-                                last=last,
-                                spread=spread,
-                            )
+                            if broker_ts is not None:
+                                evt = TickPriceEvent(
+                                    symbol=symbol,
+                                    bid=bid,
+                                    ask=ask,
+                                    last=last,
+                                    spread=spread,
+                                    timestamp=datetime.fromtimestamp(broker_ts, tz=timezone.utc),
+                                )
+                            else:
+                                evt = TickPriceEvent(
+                                    symbol=symbol,
+                                    bid=bid,
+                                    ask=ask,
+                                    last=last,
+                                    spread=spread,
+                                )
                             if event_bus:
                                 if loop and loop.is_running():
                                     event_bus.publish_threadsafe(evt, loop=loop)

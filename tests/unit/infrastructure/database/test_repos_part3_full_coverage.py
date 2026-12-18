@@ -2255,6 +2255,26 @@ async def test_service_dashboard_intel_query_and_trading_repositories(
     assert len(await query_repo.list_vix_history(tx_opener=tx_opener)) == 1
     assert (await query_repo.get_latest_brief())["id"] == b2.id
     assert (await query_repo.get_overview_db_snapshot(tx_opener=tx_opener))["pos_count"] == 2
+    # Exercise circuit_breaker_paused DB snapshot states
+    import json as _json
+
+    for cb_raw, exp_cb in [
+        ("bad-json", True),
+        (_json.dumps({"components": []}), True),
+        (_json.dumps({"components": {"EA": "unbounded"}}), True),
+        (_json.dumps({"components": {"EA": {"expires_at": (t1 - timedelta(days=3650)).isoformat()}}}), False),
+        (
+            _json.dumps({"components": {"EA": {"expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat()}}}),
+            True,
+        ),
+    ]:
+        async with session_factory() as s_cb:
+            await SystemConfig.upsert(s_cb, key="circuit_breaker_paused", value=cb_raw)
+            await s_cb.commit()
+        assert (await query_repo.get_overview_db_snapshot(tx_opener=tx_opener))["cb_paused_cfg"] is exp_cb
+    async with session_factory() as s_cb:
+        await SystemConfig.upsert(s_cb, key="circuit_breaker_paused", value="{}")
+        await s_cb.commit()
     assert len(await query_repo.list_recent_activity(tx_opener=tx_opener)) >= 1
     assert (await query_repo.fetch_analysis_quality_raw(since=t1 - timedelta(minutes=1), tx_opener=tx_opener))[
         "analyses"

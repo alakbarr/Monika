@@ -15,7 +15,7 @@ Fungsi:
 """
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import inspect
 import logging
 import math
@@ -92,6 +92,38 @@ class MarketDataScheduler:
         self._structure_counts_cache: dict[tuple[str, str], dict[str, int]] = {}
         self._discovered_universe_symbols: list[str] = []
         self._discovered_universe_at: Optional[datetime] = None
+        self._symbol_ohlcv_backoff: dict[str, tuple[int, datetime]] = {}
+
+    def _is_symbol_backed_off(self, symbol: str, now_utc: datetime) -> bool:
+        entry = self._symbol_ohlcv_backoff.get(symbol.upper())
+        if entry is None:
+            return False
+        _, until_dt = entry
+        if now_utc < until_dt:
+            return True
+        return False
+
+    def _update_symbol_ohlcv_backoff(self, sym_chunk: list[str], chunk_res: dict[str, Any], now_utc: datetime) -> None:
+        raw_failed = getattr(self._mt5, "_last_fetch_failed_keys", None)
+        failed_keys = raw_failed if isinstance(raw_failed, (set, frozenset, list, tuple)) else set()
+        for sym in sym_chunk:
+            sym_up = sym.upper()
+            pair_keys = [f"{sym}/{tf}" for tf in self.timeframes]
+            if pair_keys and all(k in failed_keys or int(chunk_res.get(k, 0) or 0) == 0 for k in pair_keys):
+                if failed_keys and all(k in failed_keys for k in pair_keys):
+                    prev = self._symbol_ohlcv_backoff.get(sym_up)
+                    streak = (prev[0] + 1) if prev else 1
+                    wait_min = 3 if streak == 1 else (15 if streak == 2 else 60)
+                    until_dt = now_utc + timedelta(minutes=wait_min)
+                    self._symbol_ohlcv_backoff[sym_up] = (streak, until_dt)
+                    logger.info(
+                        "[MarketDataSync] Symbol %s returned no OHLCV across %d timeframes; backing off for %dm.",
+                        sym_up,
+                        len(pair_keys),
+                        wait_min,
+                    )
+            else:
+                self._symbol_ohlcv_backoff.pop(sym_up, None)
 
     def _compute_adaptive_counts(
         self, symbols: list[str], now_utc: datetime
@@ -226,9 +258,9 @@ class MarketDataScheduler:
 
             # Tentukan simbol target (jika weekend, prioritaskan aset crypto 24/7)
             active_universe = await self._resolve_active_sync_symbols(now_utc)
-            target_symbols = active_universe
+            target_symbols = [s for s in active_universe if not self._is_symbol_backed_off(s, now_utc)]
             if forex_closed:
-                crypto_symbols = [s for s in active_universe if is_crypto_symbol(s)]
+                crypto_symbols = [s for s in target_symbols if is_crypto_symbol(s)]
                 if crypto_symbols or should_sync_tier2:
                     target_symbols = crypto_symbols
                     if crypto_symbols:
@@ -280,6 +312,7 @@ class MarketDataScheduler:
                             if isinstance(chunk_res, dict):
                                 price_results.update(chunk_res)
                                 self._mark_chunk_warmed(sym_chunk, chunk_res)
+                                self._update_symbol_ohlcv_backoff(sym_chunk, chunk_res, now_utc)
                         except Exception as mt5_to_err:
                             err_desc = (
                                 f"{type(mt5_to_err).__name__}: {mt5_to_err}"

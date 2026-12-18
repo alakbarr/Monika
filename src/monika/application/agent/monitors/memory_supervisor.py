@@ -91,6 +91,32 @@ class MemorySupervisor:
         snap = get_host_memory_snapshot()
         return snap.commit_free_mb, snap.commit_percent
 
+    @staticmethod
+    def get_process_commit_breakdown(limit: int = 3) -> str:
+        """Summarize top host processes by RSS/VMS commit footprint for leak triage."""
+        entries: list[tuple[float, float, str, int]] = []
+        try:
+            for proc in psutil.process_iter(["pid", "name", "memory_info"]):
+                try:
+                    info = proc.info.get("memory_info") if isinstance(proc.info, dict) else None
+                    if info is None:
+                        continue
+                    vms_mb = float(getattr(info, "vms", 0) or 0) / (1024.0 * 1024.0)
+                    rss_mb = float(getattr(info, "rss", 0) or 0) / (1024.0 * 1024.0)
+                    name = str(proc.info.get("name") or "unknown")
+                    pid = int(proc.info.get("pid") or 0)
+                    entries.append((vms_mb, rss_mb, name, pid))
+                except Exception as proc_err:
+                    logger.debug("[MemorySupervisor] Process inspection skipped: %s", proc_err)
+                    continue
+        except Exception as iter_err:
+            logger.debug("[MemorySupervisor] Process iterator unavailable: %s", iter_err)
+            return "unavailable"
+        if not entries:
+            return "none"
+        entries.sort(reverse=True)
+        return ", ".join(f"{n}(pid={p}: vms={v:.0f}MB rss={r:.0f}MB)" for v, r, n, p in entries[: max(1, limit)])
+
     async def _recycle_idle_browser(self) -> bool:
         """Best-effort prune of any idle Playwright browser via AgentRuntimeOpsPort."""
         try:
@@ -166,17 +192,8 @@ class MemorySupervisor:
         except Exception as exc:
             logger.debug("MemorySupervisor event bus task cleanup skipped: %s", exc)
 
-        # 4. OS Working Set trimming (Windows CRT heap compaction in Tier 3)
+        # 4. OS Working Set trimming is intentionally omitted (prevents Win32 hard page-fault jitter)
         os_trimmed = False
-        if sys.platform.startswith("win") and tier >= 3:
-            try:
-                import ctypes
-
-                handle = ctypes.windll.kernel32.GetCurrentProcess()
-                res = ctypes.windll.kernel32.SetProcessWorkingSetSize(handle, -1, -1)
-                os_trimmed = bool(res)
-            except Exception as win_err:
-                logger.debug(f"[MemorySupervisor] Windows SetProcessWorkingSetSize failed: {win_err}")
 
         rss_after = self.get_rss_mb()
         delta = rss_before - rss_after
@@ -300,9 +317,10 @@ class MemorySupervisor:
                         now - self._last_commit_warn_log_time >= self.cooldown_seconds
                     )
                     if should_log:
+                        top_procs = self.get_process_commit_breakdown(limit=3)
                         logger.warning(
                             f"[MemorySupervisor] Elevated OS commit usage: {commit_pct:.0f}% >= "
-                            f"{self.system_warn_commit_pct:.0f}% (commit_free={commit_free_mb:.0f} MB). "
+                            f"{self.system_warn_commit_pct:.0f}% (commit_free={commit_free_mb:.0f} MB, top=[{top_procs}]). "
                             "Check for host OS/driver handle leaks to preserve 24/7 headroom."
                         )
                         self._last_commit_warn_log_time = now

@@ -62,6 +62,50 @@ async def test_trigger_circuit_breaker_exists():
         assert res.get("success") is True
         assert res.get("action") == "paused"
 
+        sym_res = await mixin.trigger_circuit_breaker(
+            "Single asset flash crash",
+            cooldown_seconds=60,
+            component="flash_crash:XAUUSD",
+            scope="symbol",
+            symbol="XAUUSD",
+        )
+        assert sym_res.get("action") == "symbol_quarantined"
+
+        sym_rec = await mixin.trigger_circuit_breaker(
+            "Recovered",
+            cooldown_seconds=0,
+            component="flash_crash:XAUUSD",
+            scope="symbol",
+            symbol="XAUUSD",
+            is_active=False,
+        )
+        assert sym_rec.get("action") == "symbol_recovered"
+
+        rec_res = await mixin.trigger_circuit_breaker(
+            "MT5 recovered", cooldown_seconds=0, component="MT5_Account_Integrity", is_active=False
+        )
+        assert rec_res.get("action") == "recovered"
+
+        from monika.application.execution.service._emergency_kill_helpers import persist_circuit_breaker_transition
+        from monika.core.container import resolve_port
+        from monika.domain.ports.execution_store_port import ExecutionOrderStorePort, ExecutionSyncStorePort
+        import monika.core.primitives.clock as _clk
+        import logging
+
+        no_notif = await persist_circuit_breaker_transition(
+            sync_store=resolve_port("execution_sync_store", ExecutionSyncStorePort),
+            order_store=resolve_port("execution_order_store", ExecutionOrderStorePort),
+            get_session_fn=lambda: mock_gs(),
+            component="no_notifier_test",
+            is_active=True,
+            reason="quiet",
+            cooldown_seconds=30,
+            now_utc=_clk.now(),
+            notifier_factory=None,
+            logger=logging.getLogger(__name__),
+        )
+        assert no_notif["action"] == "paused"
+
 
 def test_gemini_provider_generate_accepts_kwargs():
     from monika.infrastructure.providers.gemini_provider import GeminiProvider

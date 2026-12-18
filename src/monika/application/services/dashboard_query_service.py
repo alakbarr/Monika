@@ -390,8 +390,9 @@ class DashboardQueryService:
         local_ks = KillSwitchCoordinator.is_local_kill_active()
         kill_switch_active = ks_cfg or local_ks.is_active
         sys_paused_cfg = bool(snap.get("sys_paused_cfg", False))
+        cb_paused_cfg = bool(snap.get("cb_paused_cfg", False))
         trading_paused = bool(risk.get("trading_paused", False)) if risk else False
-        system_paused_active = sys_paused_cfg or trading_paused
+        system_paused_active = sys_paused_cfg or cb_paused_cfg or trading_paused
 
         return {
             "agent_status": "halted" if kill_switch_active else ("paused" if system_paused_active else "active"),

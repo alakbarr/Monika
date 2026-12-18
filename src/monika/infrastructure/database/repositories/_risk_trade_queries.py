@@ -116,7 +116,13 @@ async def _query_pause_and_kill_status(repo: Any, session: AsyncSession, today_s
             await session.execute(
                 select(SystemConfig).where(
                     SystemConfig.key.in_(
-                        ["manual_trading_paused", "system_paused", "kill_switch", "system_kill_switch"]
+                        [
+                            "manual_trading_paused",
+                            "system_paused",
+                            "circuit_breaker_paused",
+                            "kill_switch",
+                            "system_kill_switch",
+                        ]
                     )
                 )
             )
@@ -237,11 +243,16 @@ async def _write_trading_paused(
             state.trading_paused = False
             state.reason = None
             state.unpause_at = None
-        target_keys = clear_keys or ("manual_trading_paused", "trading_paused", "system_paused")
+        target_keys = clear_keys or (
+            "manual_trading_paused",
+            "trading_paused",
+            "system_paused",
+            "circuit_breaker_paused",
+        )
         cfgs = (await session.execute(select(SystemConfig).where(SystemConfig.key.in_(target_keys)))).scalars().all()
         for cfg in cfgs:
             if cfg and cfg.value:
-                cfg.value = "false"
+                cfg.value = "{}" if cfg.key == "circuit_breaker_paused" else "false"
     await session.flush()
 
 

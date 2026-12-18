@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from typing import Any, Optional
 
 from monika.core.container import resolve_port
@@ -66,13 +67,29 @@ async def run_margin_monitor(agent: Any, alert_threshold_pct: float = 200.0, pol
                         logger.debug("MarginMonitor MT5 equity probe skipped: %s", exc)
 
             if account_info:
+                if account_info.get("terminal_connected") is False or account_info.get("account_mismatch"):
+                    logger.debug("[MarginGuardian] Skipping margin check while MT5 terminal degraded/mismatched.")
+                    continue
                 margin_level = account_info.get("margin_level")
                 margin = account_info.get("margin", 0.0)
                 equity = account_info.get("equity", 0.0)
 
-                if margin_level is not None and margin and float(margin) > 0:
-                    ml_val = float(margin_level)
-                    if ml_val > 0 and ml_val < alert_threshold_pct:
+                try:
+                    margin_f = float(margin or 0.0)
+                    equity_f = float(equity or 0.0)
+                except ValueError, TypeError:
+                    margin_f = 0.0
+                    equity_f = 0.0
+
+                if margin_level is not None and math.isfinite(margin_f) and margin_f > 0:
+                    try:
+                        ml_val = float(margin_level)
+                    except ValueError, TypeError:
+                        ml_val = float("nan")
+                    is_invalid_or_zero = (
+                        (not math.isfinite(ml_val)) or ml_val <= 0 or (not math.isfinite(equity_f)) or equity_f <= 0
+                    )
+                    if is_invalid_or_zero or ml_val < alert_threshold_pct:
                         now_ts = asyncio.get_event_loop().time()
                         if now_ts - last_alert_time >= ALERT_COOLDOWN_SECONDS:
                             last_alert_time = now_ts
@@ -80,8 +97,8 @@ async def run_margin_monitor(agent: Any, alert_threshold_pct: float = 200.0, pol
                                 "<b>● CRITICAL · MARGIN LEVEL ALERT (MarginGuardian)</b>\n\n"
                                 f"Account margin level is critical: <code>{ml_val:.1f}%</code> "
                                 f"(below <code>{alert_threshold_pct:.0f}%</code> threshold).\n"
-                                f"• <b>Equity:</b> <code>${float(equity):,.2f}</code>\n"
-                                f"• <b>Used Margin:</b> <code>${float(margin):,.2f}</code>\n\n"
+                                f"• <b>Equity:</b> <code>${equity_f:,.2f}</code>\n"
+                                f"• <b>Used Margin:</b> <code>${margin_f:,.2f}</code>\n\n"
                                 "<i>Action: Reduce open exposure or deposit margin immediately to prevent stop-out.</i>"
                             )
                             logger.warning(

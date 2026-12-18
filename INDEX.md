@@ -5039,6 +5039,7 @@
     - `add_order_log() -> None` - *Stage an OrderLog audit row onto `tx`.*
     - `add_activity_log() -> None` - *Stage an ActivityLog audit row onto `tx`.*
     - `async clear_pause_and_kill_configs(keys: Sequence[str]) -> None` - *Set existing pause/kill SystemConfig keys to `'false'`.*
+    - `async update_circuit_breaker_component() -> dict[str, object]` - *Update durable `circuit_breaker_paused` JSON ledger for a single component.*
     - `async find_latest_related_analysis(symbol: str) -> Optional[RelatedAnalysisSummary]` - *Find the latest buy/sell AssetAnalysis generated at or before `opened_at`.*
     - `add_trade_outcome(fields: Mapping[str, object]) -> None` - *Stage a TradeOutcome record onto `tx`.*
     - `async count_today_sl_hits() -> int` - *Return combined count of paper and live SL-hit exits since `today_start`.*
@@ -6829,6 +6830,7 @@
   - `class RiskVerdict`: Hasil pengecekan dari Risk Gate.
     - `summary() -> str`
 - **Top-Level Functions**:
+  - `evaluate_circuit_breaker_pause(val: Any, now_utc: datetime) -> tuple[bool, str]`: Evaluate `circuit_breaker_paused` JSON ledger against active unexpired components.
   - `apply_parameter_update(gate: Any, new_risk_cfg: dict[str, Any]) -> None`: Hot-reload risk parameters dynamically without restarting (supports optional TTL override).
   - `clear_expired_override(gate: Any, now_ts: float | None) -> bool`: Expire temporary TTL risk overrides automatically and restore baseline values.
   - `async sync_override_from_db(gate: Any, session: Any) -> None`: Read and enforce TTL expiration of persisted SystemConfig 'risk_override'.
@@ -8418,6 +8420,7 @@
     - `get_rss_mb() -> float` - *Get current process Resident Set Size (RSS) in Megabytes.*
     - `get_system_available_ram_mb() -> float` - *Get host-wide available RAM in Megabytes (returns +inf if unavailable).*
     - `get_system_commit_status() -> tuple[float, float]` - *Get host OS `(commit_free_mb, commit_percent)` via core memory guard.*
+    - `get_process_commit_breakdown(limit: int) -> str` - *Summarize top host processes by RSS/VMS commit footprint for leak triage.*
     - `compact_memory(reason: str, tier: int) -> dict[str, Any]` - *Executes progressive memory compaction:*
     - `async run_loop(stop_event: Optional[asyncio.Event]) -> None` - *Continuous background monitoring loop.*
     - `start() -> asyncio.Task` - *Start the background monitor task.*
@@ -13457,6 +13460,7 @@
   - `async notify_kill_switch_complete() -> None`: Send final critical alert summarizing kill-switch close counts.
   - `async disarm_sentinels_and_rearm_db_on_failure() -> dict[str, Any]`: Disarm local kill sentinels post-commit; fail closed by re-arming DB kill_switch on failure.
   - `async cancel_pending_orders_before_flatten() -> None`: Quiesce orderbook before liquidation by canceling resting pending orders.
+  - `async persist_circuit_breaker_transition() -> dict[str, Any]`: Persist circuit breaker activation or per-component recovery atomically.
 
 #### `_emergency_paper_close.py` - *Pure paper-position closure accounting and UTC holding-hours helpers for EmergencyManager.*
 - **Path**: [`src/monika/application/execution/service/_emergency_paper_close.py`](src/monika/application/execution/service/_emergency_paper_close.py)
@@ -13484,7 +13488,7 @@
     - `get_ticket_lock(ticket: int) -> asyncio.Lock` - *Get or create canonical per-ticket mutex lock to synchronize order actions.*
     - `async close_position_by_ticket(ticket: int, requested_by: str, reason: str, ...) -> dict` - *Menutup posisi spesifik berdasarkan tiket MT5 (penuh atau sebagian).*
     - `async close_paper_position(session: object, db_pos: PositionRecordView, requested_by: str, ...) -> dict` - *Public entrypoint to synthetically close a paper position.*
-    - `async trigger_circuit_breaker(reason: str, cooldown_seconds: int) -> dict` - *Mengaktifkan karantina trading otomatis saat circuit breaker (mis. FlashCrash) terpicu.*
+    - `async trigger_circuit_breaker(reason: str, cooldown_seconds: int) -> dict` - *Aktifkan atau pulihkan karantina trading otomatis per komponen.*
     - `async kill_switch(reason: str) -> dict` - *DARURAT: Tutup SEMUA posisi terbuka segera (baik MT5 live maupun DB paper/synthetic).*
     - `async resume_trading(session: Optional[object], requested_by: str) -> dict` - *Universal resume handler:*
     - `async close_positions_batch(filter_type: str, requested_by: str, reason: str, ...) -> dict` - *Menutup posisi secara batch dengan filter ('all', 'profit_only', 'loss_only')*
@@ -17043,7 +17047,7 @@
     - `trade_mode() -> Optional[int]` - *MT5 account trade mode: 0=DEMO, 1=CONTEST, 2=REAL.*
     - `is_demo_account() -> bool` - *True if MT5 account is verified to be a DEMO account (trade_mode == 0).*
     - `async disconnect() -> None` - *Tutup koneksi MT5.*
-    - `async is_connected() -> bool` - *Periksa apakah terminal MT5 masih hidup.*
+    - `async is_connected() -> bool` - *Periksa apakah terminal MT5 masih hidup dan terpin ke akun serta trade mode aktif.*
     - `async ensure_connected() -> bool` - *Cek koneksi dan lakukan reconnect dengan auto-failover ke gateway sekunder jika perlu.*
 
 #### `constants.py` - *Constants, priority levels, error classes, and symbol/timeframe utilities for MT5.*
@@ -18914,6 +18918,7 @@
     - `add_order_log() -> None`
     - `add_activity_log() -> None`
     - `async clear_pause_and_kill_configs(keys: Sequence[str]) -> None`
+    - `async update_circuit_breaker_component() -> dict[str, object]`
     - `async find_latest_related_analysis(symbol: str) -> Optional[RelatedAnalysisSummary]`
     - `add_trade_outcome(fields: Mapping[str, object]) -> None`
     - `async count_today_sl_hits() -> int`

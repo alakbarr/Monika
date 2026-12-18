@@ -45,7 +45,15 @@ class AgentRecoveryComponent:
     fundamental_stage: Optional[Any]
     _create_background_task: Callable[..., asyncio.Task[Any]]
 
-    async def publish_tick(self, symbol: str, bid: float, ask: float, last: float = 0.0, spread: float = 0.0) -> None:
+    async def publish_tick(
+        self,
+        symbol: str,
+        bid: float,
+        ask: float,
+        last: float = 0.0,
+        spread: float = 0.0,
+        timestamp: Optional[datetime] = None,
+    ) -> None:
         """Publish a live TickPriceEvent to the centralized EventBus."""
         if not self.event_bus:
             return
@@ -57,7 +65,7 @@ class AgentRecoveryComponent:
             ask=ask,
             last=last or ((bid + ask) / 2.0 if bid and ask else bid or ask),
             spread=spread or (round(ask - bid, 5) if ask > bid else 0.0),
-            timestamp=datetime.now(timezone.utc),
+            timestamp=timestamp or datetime.now(timezone.utc),
         )
         await self.event_bus.publish(event)
 

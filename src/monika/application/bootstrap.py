@@ -238,7 +238,7 @@ def build_application_container(
     risk_repo_cls = bindings["SqlAlchemyRiskRepository"]
     playbook_repo_cls = bindings["PlaybookCatalogRepository"]
 
-    container.register_factory("mt5_client", lambda c: mt5_cls(settings=c.get("settings", {})))
+    container.register_factory("mt5_client", lambda c: mt5_cls.get_instance(settings=c.get("settings", {})))
     initial_dry_run = bool((overrides or {}).get("dry_run", resolve_paper_trading_enabled(cfg)))
     container.register("dry_run", initial_dry_run)
 

@@ -11,6 +11,7 @@ from monika.infrastructure.database.repositories._common import (
     parse_iso_datetime as _parse_iso_datetime,
 )
 from datetime import datetime, timezone
+import json
 import logging
 from typing import Any, AsyncContextManager, Optional
 
@@ -274,6 +275,27 @@ class SqlAlchemyServiceDashboardQueryRepository:
             ).scalar_one_or_none()
             ks_raw = await cfg_repo.get("kill_switch")
             sys_paused_raw = await cfg_repo.get("system_paused")
+            cb_raw = await cfg_repo.get("circuit_breaker_paused")
+            cb_paused_cfg = False
+            if isinstance(cb_raw, str) and cb_raw.strip() and cb_raw.strip().lower() not in ("false", "0", "{}"):
+                now_utc = datetime.now(timezone.utc)
+                try:
+                    parsed_cb = json.loads(cb_raw)
+                except ValueError:
+                    cb_paused_cfg = True
+                else:
+                    comps = parsed_cb.get("components") if isinstance(parsed_cb, dict) else None
+                    if isinstance(comps, dict):
+                        for entry in comps.values():
+                            if not isinstance(entry, dict) or not entry.get("expires_at"):
+                                cb_paused_cfg = True
+                                break
+                            exp_dt = _parse_iso_datetime(str(entry["expires_at"]))
+                            if exp_dt is None or now_utc < exp_dt:
+                                cb_paused_cfg = True
+                                break
+                    else:
+                        cb_paused_cfg = True
             return {
                 "pos_count": pos_count,
                 "balance_cfg": balance_cfg,
@@ -291,6 +313,7 @@ class SqlAlchemyServiceDashboardQueryRepository:
                 "last_analysis_at": last_analysis.generated_at.isoformat() if last_analysis else None,
                 "ks_cfg": str(ks_raw or "").strip().lower() == "true",
                 "sys_paused_cfg": str(sys_paused_raw or "").strip().lower() == "true",
+                "cb_paused_cfg": cb_paused_cfg,
             }
 
     async def list_recent_activity(

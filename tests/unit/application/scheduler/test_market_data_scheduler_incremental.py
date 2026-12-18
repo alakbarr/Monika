@@ -245,5 +245,20 @@ def test_mark_chunk_warmed_excludes_failed_keys_even_when_ring_buffer_has_bar() 
         sched._mark_chunk_warmed(["XAUGBP", "EURUSD"], {"XAUGBP/W1": 0, "EURUSD/W1": 5})
         assert ("EURUSD", "W1") in sched._warmed_pairs
         assert ("XAUGBP", "W1") not in sched._warmed_pairs
+
+        # Backoff on repeated missing OHLCV across all timeframes + recovery when data arrives
+        t0 = datetime(2026, 8, 19, 12, 0, tzinfo=timezone.utc)
+        assert sched._is_symbol_backed_off("SOLUSD", t0) is False
+        mock_mt5._last_fetch_failed_keys = {"SOLUSD/W1"}
+        sched._update_symbol_ohlcv_backoff(["SOLUSD"], {"SOLUSD/W1": 0}, t0)
+        assert sched._is_symbol_backed_off("SOLUSD", t0 + timedelta(minutes=1)) is True
+        assert sched._is_symbol_backed_off("SOLUSD", t0 + timedelta(minutes=5)) is False
+        # Escalation streak 2 (15m) & streak 3 (60m), then reset on success
+        sched._update_symbol_ohlcv_backoff(["SOLUSD"], {"SOLUSD/W1": 0}, t0 + timedelta(minutes=5))
+        sched._update_symbol_ohlcv_backoff(["SOLUSD"], {"SOLUSD/W1": 0}, t0 + timedelta(minutes=25))
+        assert sched._is_symbol_backed_off("SOLUSD", t0 + timedelta(minutes=60)) is True
+        mock_mt5._last_fetch_failed_keys = set()
+        sched._update_symbol_ohlcv_backoff(["SOLUSD"], {"SOLUSD/W1": 5}, t0 + timedelta(minutes=90))
+        assert sched._is_symbol_backed_off("SOLUSD", t0 + timedelta(minutes=91)) is False
     finally:
         RingBufferHub.get_instance().clear_all()

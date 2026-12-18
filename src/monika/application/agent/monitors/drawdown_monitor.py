@@ -26,6 +26,25 @@ async def run_floating_drawdown_monitor(agent: Any) -> None:
     last_saved_equity: float = 0.0
     last_saved_date: Optional[str] = None
     last_saved_mono: float = 0.0
+    last_degraded_warn_mono: float = 0.0
+
+    async def _emit_integrity_breaker(reason: str) -> None:
+        bus = getattr(agent, "event_bus", None)
+        if bus is None:
+            return
+        try:
+            from monika.core.primitives.event_bus import CircuitBreakerEvent
+
+            await bus.publish(
+                CircuitBreakerEvent(
+                    component="MT5_Account_Integrity",
+                    reason=reason,
+                    is_active=True,
+                    cooldown_seconds=300,
+                )
+            )
+        except Exception as cb_err:
+            logger.debug("DrawdownMonitor CB emit skipped: %s", cb_err)
 
     if hasattr(agent, "_recovery_complete") and agent._recovery_complete:
         try:
@@ -47,6 +66,15 @@ async def run_floating_drawdown_monitor(agent: Any) -> None:
                         if await agent.execution_service.mt5.is_connected():
                             account_info = await agent.execution_service.mt5.get_account_info()
                     if account_info:
+                        if account_info.get("terminal_connected") is False or account_info.get("account_mismatch"):
+                            consecutive_breach_count = 0
+                            now_deg = time.monotonic()
+                            reason = "MT5 terminal offline or account mismatch during balance probe"
+                            if last_degraded_warn_mono == 0.0 or (now_deg - last_degraded_warn_mono) >= 300.0:
+                                last_degraded_warn_mono = now_deg
+                                logger.warning("[DrawdownMonitor] %s; holding failsafe without liquidation.", reason)
+                            await _emit_integrity_breaker(reason)
+                            continue
                         raw_balance = account_info.get("balance")
                         raw_equity = account_info.get("equity")
                         if raw_balance is None or raw_equity is None:
@@ -63,9 +91,14 @@ async def run_floating_drawdown_monitor(agent: Any) -> None:
                             logger.error(f"[DrawdownMonitor] Unparseable account numbers: {conv_err}. Skipping cycle.")
                             continue
                         if balance_dec <= Decimal("0"):
-                            logger.error(
-                                f"[DrawdownMonitor] Non-positive account balance ({balance_dec}). Skipping cycle."
-                            )
+                            consecutive_breach_count = 0
+                            now_deg = time.monotonic()
+                            if last_degraded_warn_mono == 0.0 or (now_deg - last_degraded_warn_mono) >= 300.0:
+                                last_degraded_warn_mono = now_deg
+                                logger.error(
+                                    f"[DrawdownMonitor] Non-positive account balance ({balance_dec}). Skipping cycle (degraded telemetry)."
+                                )
+                            await _emit_integrity_breaker(f"Non-positive balance={balance_dec}")
                             continue
                         try:
                             from monika.core.container import resolve_port

@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 import logging
+import time
 from typing import TYPE_CHECKING, Any, Callable, Coroutine, Optional
 
 if TYPE_CHECKING:
@@ -86,6 +87,8 @@ class AgentMonitorsComponent:
                             if osym and osym not in poll_symbols:
                                 poll_symbols.append(osym)
 
+                    last_quote_ts: dict[str, float] = {}
+
                     async def _sample_and_publish(sym: str) -> None:
                         if not self.mt5_client:
                             return
@@ -95,14 +98,46 @@ class AgentMonitorsComponent:
                                 bid = float(quote.get("bid", 0.0) or 0.0)
                                 ask = float(quote.get("ask", 0.0) or 0.0)
                                 last = float(quote.get("last", 0.0) or 0.0)
-                                if (bid > 0 or ask > 0) and coalescer.should_emit(sym):
-                                    await self.publish_tick(
-                                        symbol=sym,
-                                        bid=bid,
-                                        ask=ask,
-                                        last=last,
-                                        spread=round(ask - bid, 5) if ask > bid else 0.0,
+                                raw_time = quote.get("time")
+                                quote_ts: Optional[float] = None
+                                if isinstance(raw_time, datetime):
+                                    dt_utc = (
+                                        raw_time.replace(tzinfo=timezone.utc)
+                                        if raw_time.tzinfo is None
+                                        else raw_time.astimezone(timezone.utc)
                                     )
+                                    quote_ts = dt_utc.timestamp()
+                                elif (
+                                    isinstance(raw_time, (int, float))
+                                    and not isinstance(raw_time, bool)
+                                    and raw_time > 0
+                                ):
+                                    quote_ts = float(raw_time)
+                                if quote_ts is not None:
+                                    now_ts = time.time()
+                                    if (now_ts - quote_ts) > 259200.0:
+                                        logger.debug(
+                                            "[TickStream] Dropping stale quote for %s (age=%.0fs)",
+                                            sym,
+                                            now_ts - quote_ts,
+                                        )
+                                        return
+                                    prev_qts = last_quote_ts.get(sym)
+                                    if prev_qts is not None and quote_ts < prev_qts:
+                                        logger.debug("[TickStream] Dropping regressed quote timestamp for %s", sym)
+                                        return
+                                    last_quote_ts[sym] = quote_ts
+                                if (bid > 0 or ask > 0) and coalescer.should_emit(sym):
+                                    pub_kwargs: dict[str, Any] = {
+                                        "symbol": sym,
+                                        "bid": bid,
+                                        "ask": ask,
+                                        "last": last,
+                                        "spread": round(ask - bid, 5) if ask > bid else 0.0,
+                                    }
+                                    if quote_ts is not None:
+                                        pub_kwargs["timestamp"] = datetime.fromtimestamp(quote_ts, tz=timezone.utc)
+                                    await self.publish_tick(**pub_kwargs)
                         except Exception as e:
                             logger.debug(f"TickStream quote error for {sym}: {e}")
 
@@ -280,10 +315,12 @@ class AgentMonitorsComponent:
             await self.risk_parameter_reloader.watch_and_reload(self.shutdown_event)
 
     async def _run_mt5_health_monitor(self) -> None:
-        """Monitor MT5 connection health and auto-heal market data on reconnect."""
+        """Monitor MT5 connection health, actively relogin with backoff, and auto-heal market data."""
         consecutive_failures = 0
         max_failures_before_alert = 1
         was_disconnected = False
+        next_reconnect_failure = 1
+        reconnect_step = 0
 
         while not self.shutdown_event.is_set():
             await asyncio.sleep(60)  # Check every 60s for faster reconnection recovery
@@ -309,21 +346,33 @@ class AgentMonitorsComponent:
                 if not is_conn:
                     consecutive_failures += 1
                     was_disconnected = True
-                    logger.warning(f"MT5 health check failed ({consecutive_failures}/{max_failures_before_alert})")
-                    if consecutive_failures == max_failures_before_alert:
-                        if self.mt5_health_checker is not None:
-                            self.mt5_health_checker.record_failure()
-                        from monika.core.container import resolve_port
-                        from monika.domain.ports.notification_port import NotificationPort
+                    ensure_fn: Any = getattr(self.mt5_client, "ensure_connected", None) if self.mt5_client else None
+                    if callable(ensure_fn) and consecutive_failures >= next_reconnect_failure:
+                        reconnect_res: Any = ensure_fn()
+                        if await reconnect_res:
+                            is_conn = True
+                        else:
+                            delay_cycles = min(5, 2**reconnect_step)
+                            next_reconnect_failure = consecutive_failures + delay_cycles
+                            reconnect_step = min(3, reconnect_step + 1)
+                    if not is_conn:
+                        logger.warning(f"MT5 health check failed ({consecutive_failures}/{max_failures_before_alert})")
+                        if consecutive_failures == max_failures_before_alert:
+                            if self.mt5_health_checker is not None:
+                                self.mt5_health_checker.record_failure()
+                            from monika.core.container import resolve_port
+                            from monika.domain.ports.notification_port import NotificationPort
 
-                        await resolve_port("notification_port", NotificationPort).send_critical(
-                            f"[PLUGIN] <b>MT5 Connection Lost</b>\n"
-                            f"MT5 has been disconnected for ~{consecutive_failures} minutes.\n"
-                            f"[PERINGATAN] EA dead-man switch may trigger in ~2 minutes if not reconnected!\n"
-                            f"Price data is stale. Analysis quality is degraded.\n"
-                            f"Please check MT5 terminal immediately!"
-                        )
-                else:
+                            await resolve_port("notification_port", NotificationPort).send_critical(
+                                f"[PLUGIN] <b>MT5 Connection Lost</b>\n"
+                                f"MT5 has been disconnected for ~{consecutive_failures} minutes.\n"
+                                f"[PERINGATAN] EA dead-man switch may trigger in ~2 minutes if not reconnected!\n"
+                                f"Price data is stale. Analysis quality is degraded.\n"
+                                f"Please check MT5 terminal immediately!"
+                            )
+                if is_conn:
+                    next_reconnect_failure = 1
+                    reconnect_step = 0
                     if was_disconnected:
                         # Auto-Healing: Reconnection detected!
                         logger.info(
@@ -332,6 +381,17 @@ class AgentMonitorsComponent:
                         was_disconnected = False
                         if self.mt5_health_checker is not None:
                             self.mt5_health_checker.record_success()
+                        bus = getattr(self, "event_bus", None)
+                        if bus is not None:
+                            from monika.core.primitives.event_bus import CircuitBreakerEvent
+
+                            await bus.publish(
+                                CircuitBreakerEvent(
+                                    component="MT5_Account_Integrity",
+                                    is_active=False,
+                                    reason="MT5 reconnected and account identity verified",
+                                )
+                            )
                         if self.market_data_scheduler:
                             sync_task = asyncio.create_task(self.market_data_scheduler.sync_now())
                             if not hasattr(self, "_background_tasks") or self._background_tasks is None:

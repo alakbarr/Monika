@@ -209,6 +209,34 @@ async def test_execution_checks_remaining_100() -> None:
     assert (await g_unp._check_not_paused(None))[0] is True
     assert g_unp._pending_auto_unpause is not None
 
+    # circuit_breaker_paused JSON states: inactive, invalid JSON, malformed dict, active naive/aware, expired, bad expiry, unbounded
+    import json as _json
+    import monika.core.primitives.clock as _clk
+
+    orig_now = _clk.now
+    try:
+        _clk.now = lambda: datetime(2026, 8, 19, 12, 0, tzinfo=None)
+        for raw_val, expected_ok in [
+            ("{}", True),
+            ("not-json", False),
+            (_json.dumps({"components": []}), False),
+            (_json.dumps({"components": {"EA": "bad-entry"}}), False),
+            (_json.dumps({"components": {"EA": {"expires_at": "bad-dt"}}}), False),
+            (_json.dumps({"components": {"EA": {"expires_at": "2026-08-19T12:10:00", "reason": "stale"}}}), False),
+            (_json.dumps({"components": {"EA": {"expires_at": "2026-08-19T11:50:00+00:00", "reason": "old"}}}), True),
+        ]:
+            cb_repo = SimpleNamespace(
+                get_pause_and_kill_status=AsyncMock(
+                    return_value={
+                        "pause_configs": [{"key": "circuit_breaker_paused", "value": raw_val}],
+                        "risk_state": None,
+                    }
+                )
+            )
+            assert (await RiskGate(settings={}, data_provider=cb_repo)._check_not_paused(None))[0] is expected_ok
+    finally:
+        _clk.now = orig_now
+
     assert (await ec.check_sizing_valid(SizingResult(**{**_sizing().__dict__, "direction": "FLAT"})))[0] is True
     assert (
         await ec.check_sizing_valid(

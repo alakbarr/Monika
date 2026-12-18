@@ -94,6 +94,8 @@ class CircuitBreakerEvent(AppEvent):
     reason: str = ""
     is_active: bool = True
     cooldown_seconds: int = 0
+    scope: str = "global"
+    symbol: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
