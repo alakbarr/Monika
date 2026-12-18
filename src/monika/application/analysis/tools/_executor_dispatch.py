@@ -452,6 +452,8 @@ def _record_spill_from_payload(executor: ToolExecutor, normalized_name: str, pay
             found_id = m_db.group(1)
         elif m_ref := re.search(r"_spill_ref:\s*([^\s\]]+)", text_repr):
             found_id = m_ref.group(1)
+        elif m_disk := re.search(r'spilled to disk:\s*"?([^"\r\n\]]+)"?', text_repr):
+            found_id = m_disk.group(1).strip()
     if found_id:
         record_fn(found_id, tool_name=normalized_name)
 

@@ -2757,6 +2757,7 @@ Monika/
 │   │   │   │   │   └── TokenSummaryCardsRow.tsx
 │   │   │   │   ├── ActivityFeed.tsx
 │   │   │   │   ├── AgentChatPanel.tsx
+│   │   │   │   ├── agentRoomMerge.ts
 │   │   │   │   ├── AnalysisGrid.tsx
 │   │   │   │   ├── AutonomousMissionsTab.tsx
 │   │   │   │   ├── BacktestPanel.tsx
@@ -4700,4 +4701,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4201
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4202

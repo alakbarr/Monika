@@ -417,6 +417,11 @@ class ToolOutcomeProcessor:
                     tool_name=outcome.name,
                     content=raw_text,
                 )
+                if safety_net_spill_path:
+                    tool_exec = getattr(harness, "tool_executor", None)
+                    record_fn = getattr(tool_exec, "record_spilled_blob", None) if tool_exec is not None else None
+                    if callable(record_fn):
+                        record_fn(safety_net_spill_path, tool_name=outcome.name)
 
             if is_spilled_envelope and len(raw_text) <= max(max_tool_result_chars, 24000):
                 pruned_content = raw_text

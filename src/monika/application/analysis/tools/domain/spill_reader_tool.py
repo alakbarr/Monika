@@ -7,7 +7,9 @@ from PostgreSQL context_spill_blobs or disk spill cache on demand.
 import asyncio
 import logging
 import os
+import pathlib
 import re
+import sys
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -108,6 +110,31 @@ class RetrieveSpilledContextInput(BaseModel):
         return data
 
 
+def _resolve_default_spill_dir() -> Optional[Path]:
+    """Resolve canonical SpillStore default dir without violating Application layer boundaries."""
+    try:
+        from monika.core.container import resolve_port
+        from monika.domain.ports.agent_runtime_ops_port import AgentRuntimeOpsPort
+
+        getter = resolve_port("agent_runtime_ops_port", AgentRuntimeOpsPort).get_spill_store_symbol(
+            "get_default_spill_dir"
+        )
+        resolved = getter() if callable(getter) else None
+        if isinstance(resolved, pathlib.Path):
+            return resolved
+    except Exception as port_err:
+        logger.debug("[SpillReader] AgentRuntimeOpsPort unavailable for default spill dir: %s", port_err)
+
+    if (
+        sys.platform == "win32"
+        and not os.environ.get("MONIKA_DATA_DIR")
+        and not os.environ.get("MONIKA_HOME")
+        and (local_app_data := os.environ.get("LOCALAPPDATA", "").strip())
+    ):
+        return pathlib.Path(local_app_data) / "monika" / "spill"
+    return None
+
+
 def _spill_search_dirs() -> List[Path]:
     from monika.core.paths import DATA_DIR, _is_isolated_runtime, get_data_dir
 
@@ -119,6 +146,9 @@ def _spill_search_dirs() -> List[Path]:
         data_root / "tool_results",
         data_root / "compaction_spill",
     ]
+    default_spill_dir = _resolve_default_spill_dir()
+    if default_spill_dir is not None and default_spill_dir not in dirs:
+        dirs.append(default_spill_dir)
     if not _is_isolated_runtime():
         if data_root != DATA_DIR:
             dirs.extend(
@@ -203,6 +233,24 @@ def _is_allowed_spill_file(p_obj: Path, *, executor: Optional[Any] = None) -> bo
     return False
 
 
+def _iter_spill_files(pdir: Path) -> List[Path]:
+    """Collect regular non-symlink, non-credential files in pdir and depth-1 session-* subdirs."""
+    if not pdir.exists():
+        return []
+    files: List[Path] = []
+    for entry in pdir.iterdir():
+        if entry.is_symlink():
+            continue
+        if entry.is_file():
+            if not is_secret_credential_file(entry.name):
+                files.append(entry)
+        elif entry.is_dir() and entry.name.startswith("session-"):
+            for sub_entry in entry.iterdir():
+                if sub_entry.is_file() and not sub_entry.is_symlink() and not is_secret_credential_file(sub_entry.name):
+                    files.append(sub_entry)
+    return files
+
+
 async def _load_spilled_content(
     clean_id: str,
     *,
@@ -242,11 +290,7 @@ async def _load_spilled_content(
 
         if content is None:
             for pdir in _spill_search_dirs():
-                if not pdir.exists():
-                    continue
-                for f in pdir.iterdir():
-                    if not f.is_file() or f.is_symlink() or is_secret_credential_file(f.name):
-                        continue
+                for f in _iter_spill_files(pdir):
                     if (
                         clean_id in f.name
                         or name_id in f.name
@@ -311,11 +355,7 @@ def _collect_session_spill_candidates(executor: Optional[Any], *, max_candidates
 
     data_root = get_data_dir()
     for pdir in (data_root / "tool_spill", data_root / "cache" / "spillover", data_root / "spill"):
-        if not pdir.exists():
-            continue
-        for f in pdir.iterdir():
-            if not f.is_file():
-                continue
+        for f in _iter_spill_files(pdir):
             try:
                 mtime = f.stat().st_mtime
                 if mtime >= cutoff:

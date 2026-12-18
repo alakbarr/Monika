@@ -888,3 +888,179 @@ async def test_incident_regression_edge_branches_for_100pct_coverage(
         unpersisted_validation_failures=set(),
     )
     assert TurnResponseGuards.maybe_inject_final_turn_wrapup(persisted_h, persisted_ctx) is False
+
+
+@pytest.mark.asyncio
+async def test_spill_reader_allows_localappdata_session_spills_and_tracks_safety_net(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SpillReader must allow canonical %LOCALAPPDATA%/monika/spill/session-* files while staying fail-closed."""
+    import sys
+    from collections import deque
+    from monika.application.agent.harness.general_tool_pruner import GeneralToolPruner
+    from monika.application.agent.harness.session_surface import SessionSurface
+    from monika.application.agent.harness.tool_outcome_processor import ToolOutcomeProcessor
+    from monika.application.agent.harness.tool_scheduler import ToolCallOutcome
+    from monika.application.analysis.tools._executor_dispatch import _record_spill_from_payload
+    from monika.application.analysis.tools.domain import spill_reader_tool
+
+    local_app = tmp_path / "AppDataLocal"
+    spill_root = local_app / "monika" / "spill"
+    sess_dir = spill_root / "session-49f756463ad9"
+    sess_dir.mkdir(parents=True, exist_ok=True)
+    macro_file = sess_dir / "get_macro_rates_1797563338280264500_91109e67.txt"
+    macro_file.write_text('{"treasury_10y_yield_pct": 4.25, "fed_funds_rate": 4.50}\n', encoding="utf-8")
+    (sess_dir / ".env").write_text("SECRET=1\n", encoding="utf-8")
+    (sess_dir / "nested_dir").mkdir()
+    (sess_dir / "sym_inside.txt").write_text("sym", encoding="utf-8")
+    (spill_root / ".env").write_text("ROOT_SECRET=1\n", encoding="utf-8")
+    (spill_root / "sym_top.txt").write_text("symtop", encoding="utf-8")
+    (spill_root / "unrelated_dir").mkdir()
+    outside_file = local_app / "monika" / "other" / "private.txt"
+    outside_file.parent.mkdir(parents=True, exist_ok=True)
+    outside_file.write_text("outside secret", encoding="utf-8")
+
+    monkeypatch.delenv("MONIKA_DATA_DIR", raising=False)
+    monkeypatch.delenv("MONIKA_HOME", raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(local_app))
+    monkeypatch.setattr("monika.core.paths.DATA_DIR", tmp_path / "repo_data")
+
+    orig_is_symlink = Path.is_symlink
+    monkeypatch.setattr(
+        Path,
+        "is_symlink",
+        lambda self: True if self.name in ("sym_inside.txt", "sym_top.txt") else orig_is_symlink(self),
+    )
+
+    # 1. Fallback without AgentRuntimeOpsPort on Windows resolves LOCALAPPDATA/monika/spill
+    with (
+        patch.object(sys, "platform", "win32"),
+        patch("monika.core.container.resolve_port", side_effect=RuntimeError("no port")),
+    ):
+        res_direct = await handle_retrieve_spilled_context({"blob_id": str(macro_file)}, session=None)
+        assert res_direct["success"] is True
+        assert "4.25" in res_direct["content"]
+
+        # Filename-only lookup inside session-* subdir
+        res_name = await handle_retrieve_spilled_context(
+            {"blob_id": "get_macro_rates_1797563338280264500_91109e67"}, session=None
+        )
+        assert res_name["success"] is True
+        assert "4.25" in res_name["content"]
+
+        # Grep across session-* subdirs inside data_root / spill when executor has no recorded blobs
+        local_sess = tmp_path / "repo_data" / "spill" / "session-local1"
+        local_sess.mkdir(parents=True, exist_ok=True)
+        (local_sess / "get_macro_rates_local.txt").write_text('{"treasury_10y_yield_pct": 4.25}\n', encoding="utf-8")
+        res_grep = await handle_retrieve_spilled_context({"grep_pattern": "treasury_10y_yield_pct"}, session=None)
+        assert res_grep["success"] is True
+        assert "4.25" in res_grep["content"]
+
+        # Isolated runtime branch (_is_isolated_runtime() == True)
+        with monkeypatch.context() as mp_iso:
+            mp_iso.setenv("MONIKA_HOME", str(tmp_path / "iso_home"))
+            iso_dirs = spill_reader_tool._spill_search_dirs()
+            assert (tmp_path / "iso_home" / "data" / "spill") in iso_dirs
+
+        # Security boundary: sibling directory outside spill root remains denied
+        res_outside = await handle_retrieve_spilled_context({"blob_id": str(outside_file)}, session=None)
+        assert res_outside["success"] is False
+        assert "Security violation" in res_outside["error"]
+
+        # Secret file inside session-* is never exposed via filename or grep
+        res_secret = await handle_retrieve_spilled_context({"grep_pattern": "ROOT_SECRET"}, session=None)
+        assert res_secret.get("match_count", 0) == 0
+
+    # 2. Port-resolved path (both valid Path and non-Path fallback) + dedup when matching data_root/spill
+    fake_port_ok = SimpleNamespace(get_spill_store_symbol=lambda _n: lambda: spill_root)
+    with patch("monika.core.container.resolve_port", return_value=fake_port_ok):
+        assert spill_reader_tool._resolve_default_spill_dir() == spill_root
+
+    fake_port_dup = SimpleNamespace(get_spill_store_symbol=lambda _n: lambda: tmp_path / "repo_data" / "spill")
+    with patch("monika.core.container.resolve_port", return_value=fake_port_dup):
+        dirs = spill_reader_tool._spill_search_dirs()
+        assert dirs.count(tmp_path / "repo_data" / "spill") == 1
+
+    fake_port_nonpath = SimpleNamespace(get_spill_store_symbol=lambda _n: lambda: None)
+    with (
+        patch.object(sys, "platform", "linux"),
+        patch("monika.core.container.resolve_port", return_value=fake_port_nonpath),
+    ):
+        assert spill_reader_tool._resolve_default_spill_dir() is None
+
+    # 3. _record_spill_from_payload extracts output_spiller "spilled to disk:" notices
+    rec_exec = ToolExecutor(session=None, settings={})
+    _record_spill_from_payload(
+        rec_exec,
+        "get_macro_rates",
+        f'--- [OUTPUT TRUNCATED: 5000 chars omitted. [Full output (9000 chars) spilled to disk: "{macro_file}"]] ---',
+    )
+    assert rec_exec.list_spilled_blobs()[0]["blob_id"] == str(macro_file)
+
+    # 4. ToolOutcomeProcessor records safety-net spill path on harness.tool_executor when present
+    recorded_harness = ToolExecutor(session=None, settings={})
+    surface = SessionSurface(session_id="sess-safety-net", persist_dir=tmp_path / "surf")
+    fake_harness = SimpleNamespace(
+        stall_guard=SimpleNamespace(record_call=lambda *_a, **_kw: None),
+        general_tool_pruner=GeneralToolPruner(),
+        llm_client=None,
+        tool_executor=recorded_harness,
+        guard_context={},
+        _active_surface=surface,
+    )
+    outcome = ToolCallOutcome(call_id="c1", name="get_macro_rates", content="X" * 6000, is_error=False)
+    with patch(
+        "monika.application.agent.harness.tool_outcome_processor.save_spill_safety_net",
+        return_value=str(macro_file),
+    ):
+        ToolOutcomeProcessor.process_and_append_tool_outcomes(
+            harness=fake_harness,
+            outcomes=[outcome],
+            active_surface=surface,
+            active_tools=[],
+            active_tool_name_set=set(),
+            dynamic_tool_schemas={},
+            dynamic_promoted_lru=deque(),
+            called_tools=set(),
+            unpersisted_validation_failures=set(),
+            mandatory_tool=None,
+            turns=1,
+            call_args_by_id={"c1": {}},
+            max_tool_result_chars=600,
+            tool_calls_made=0,
+            escalation_steps=0,
+        )
+    assert recorded_harness.list_spilled_blobs()[0]["blob_id"] == str(macro_file)
+    assert "retrieve_spilled_context" in surface.derive_messages(include_system=False)[-1]["content"]
+
+    # Also cover tool_executor=None branch and empty safety-net spill path
+    fake_harness_no_exec = SimpleNamespace(
+        stall_guard=SimpleNamespace(record_call=lambda *_a, **_kw: None),
+        general_tool_pruner=GeneralToolPruner(),
+        llm_client=None,
+        tool_executor=None,
+        guard_context={},
+        _active_surface=surface,
+    )
+    for spill_ret in (str(macro_file), ""):
+        with patch(
+            "monika.application.agent.harness.tool_outcome_processor.save_spill_safety_net",
+            return_value=spill_ret,
+        ):
+            ToolOutcomeProcessor.process_and_append_tool_outcomes(
+                harness=fake_harness_no_exec,
+                outcomes=[outcome],
+                active_surface=surface,
+                active_tools=[],
+                active_tool_name_set=set(),
+                dynamic_tool_schemas={},
+                dynamic_promoted_lru=deque(),
+                called_tools=set(),
+                unpersisted_validation_failures=set(),
+                mandatory_tool=None,
+                turns=2,
+                call_args_by_id={"c1": {}},
+                max_tool_result_chars=600,
+                tool_calls_made=1,
+                escalation_steps=0,
+            )
