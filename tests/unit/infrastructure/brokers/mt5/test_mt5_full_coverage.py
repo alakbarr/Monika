@@ -179,7 +179,7 @@ def test_broker_time_resolver_full_coverage(monkeypatch: pytest.MonkeyPatch) -> 
                 is None
             )
 
-            # Auto-adjust live tick drift (+2h when configured +3h) -> hits line 52 when checked with 3h
+            # Auto-adjust live tick drift (+2h when configured +3h) -> stays fresh with auto-adjusted 7200s offset
             fake_mt5.symbol_info_tick = MagicMock(
                 side_effect=[SimpleNamespace(time=now_ts + 2 * 3600 + 5), None, None, None, None, None]
             )
@@ -189,7 +189,7 @@ def test_broker_time_resolver_full_coverage(monkeypatch: pytest.MonkeyPatch) -> 
             assert off_adj == 7200
             assert (
                 BrokerTimeResolver.get_cached_offset_if_fresh({"trading": {"mt5": {"broker_utc_offset_hours": 3}}})
-                is None
+                == 7200
             )
 
             # Stale cache (> 900s) -> returns None

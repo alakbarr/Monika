@@ -364,6 +364,8 @@ class TestMain:
         agent.mt5_client = None
         agent.position_guardian = None
         agent.market_data_scheduler = None
+        agent._initial_scrape_complete.set()
+        agent._initial_macro_complete.set()
         scheduler = _StubCycleScheduler()
         agent.cycle_scheduler = scheduler
 
@@ -411,6 +413,8 @@ class TestMain:
         agent.mt5_client = None
         agent.position_guardian = None
         agent.market_data_scheduler = None
+        agent._initial_scrape_complete.set()
+        agent._initial_macro_complete.set()
         scheduler = _StubCycleScheduler()
         agent.cycle_scheduler = scheduler
 
@@ -458,6 +462,8 @@ class TestMain:
         agent.mt5_client = None
         agent.position_guardian = None
         agent.market_data_scheduler = None
+        agent._initial_scrape_complete.set()
+        agent._initial_macro_complete.set()
         scheduler = _StubCycleScheduler()
         agent.cycle_scheduler = scheduler
 
@@ -554,6 +560,8 @@ class TestMain:
         agent.mt5_client = None
         agent.position_guardian = None
         agent.market_data_scheduler = None
+        agent._initial_scrape_complete.set()
+        agent._initial_macro_complete.set()
         scheduler = _StubCycleScheduler()
         agent.cycle_scheduler = scheduler
 
@@ -598,6 +606,8 @@ class TestMain:
         agent.mt5_client = None
         agent.position_guardian = None
         agent.market_data_scheduler = None
+        agent._initial_scrape_complete.set()
+        agent._initial_macro_complete.set()
         scheduler = _StubCycleScheduler()
         agent.cycle_scheduler = scheduler
 

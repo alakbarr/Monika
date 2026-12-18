@@ -538,6 +538,7 @@ async def test_lifecycle_signal_handlers_start_and_shutdown(tmp_path, monkeypatc
 async def test_monitors_all_loops_covered(monkeypatch: pytest.MonkeyPatch) -> None:
     ports = _wire_fake_orch_ports(monkeypatch)
     agent = TradingAgent(_settings(), dry_run=True, container=ServiceContainer())
+    agent._warmup_complete.set()
 
     async def _fast_wait_for(coro, timeout=None):
         if asyncio.iscoroutine(coro):
@@ -1045,6 +1046,10 @@ async def test_recovery_publish_consent_and_post_restart(monkeypatch: pytest.Mon
 
     # 3. _post_restart_recovery broker wait, degraded mode, broker_adapter checks, catch-up variants, news digest, fatal error
     monkeypatch.setattr(recovery_mod.asyncio, "sleep", AsyncMock())
+    monkeypatch.setattr(
+        "monika.application.orchestrator.startup_choreography.wait_cancellable_event",
+        AsyncMock(return_value=True),
+    )
 
     # (a) Wait loop -> shutdown_event.wait succeeds -> early return
     agent = TradingAgent(_settings(), dry_run=True, container=ServiceContainer())

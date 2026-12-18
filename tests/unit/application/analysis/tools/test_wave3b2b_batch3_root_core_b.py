@@ -563,8 +563,11 @@ def test_terminal_process_engine_full(tmp_path, monkeypatch):
     tpe = terminal_process_engine.TerminalProcessEngine(checkpoint_path=cp_path)
     tpe.register_notification_callback(lambda sid, msg: None)
 
-    # Load valid checkpoint on init
-    tpe._processes["old"] = terminal_process_engine.ProcessEntry("old", 1, "echo", str(tmp_path), 1.0)
+    # Load valid checkpoint on init (alive PID retained; dead stale PID reaped & pruned)
+    import os
+    import time
+
+    tpe._processes["old"] = terminal_process_engine.ProcessEntry("old", os.getpid(), "echo", str(tmp_path), time.time())
     tpe._save_checkpoints()
     tpe2 = terminal_process_engine.TerminalProcessEngine(checkpoint_path=cp_path)
     assert "old" in tpe2._processes
@@ -629,7 +632,7 @@ def test_terminal_process_engine_full(tmp_path, monkeypatch):
     tpe._reader_worker("none", SimpleNamespace(stdout=None))
     sid_rw = "rw_1"
     tpe._processes[sid_rw] = terminal_process_engine.ProcessEntry(
-        sid_rw, 1, "cmd", str(tmp_path), 1.0, notify_patterns=["MATCH", "[invalid_regex"]
+        sid_rw, os.getpid(), "cmd", str(tmp_path), time.time(), notify_patterns=["MATCH", "[invalid_regex"]
     )
     tpe.register_notification_callback(lambda s, m: (_ for _ in ()).throw(RuntimeError("cb err")))
     fake_stdin = MagicMock(closed=False)

@@ -859,13 +859,16 @@ def test_unified_cron_engine_and_outbox_full_coverage(ops_ports, monkeypatch):
     from monika.infrastructure.database.sync_engine import create_sync_session_factory, get_sync_engine
 
     sync_factory = create_sync_session_factory(get_sync_engine(engine.db_path, isolated=True))
+    import time
+
+    due_ts = time.time() - 10.0
     with sync_factory() as sess:
         sess.execute(
             update(CronJob)
             .where(CronJob.job_id == "j_bad_cron")
-            .values(schedule_expression="bad expr", next_run_at=0.0)
+            .values(schedule_expression="bad expr", next_run_at=due_ts)
         )
-        sess.execute(update(CronJob).where(CronJob.job_id.in_(("j_due1", "j_due2"))).values(next_run_at=0.0))
+        sess.execute(update(CronJob).where(CronJob.job_id.in_(("j_due1", "j_due2"))).values(next_run_at=due_ts))
         sess.commit()
 
     dispatched: list[str] = []
@@ -5583,8 +5586,14 @@ async def test_edge_strategy_runner_and_evaluators_full_coverage(ops_ports, monk
     # EdgeStrategyRunner.start / stop
     monkeypatch.setattr(esr, "reload_strategies_from_db", lambda _s: _err_coro(RuntimeError("init rl")))
     monkeypatch.setattr(esr, "run_once", lambda: _err_coro(RuntimeError("cycle err")))
-    monkeypatch.setattr(asyncio, "wait_for", lambda c, timeout: c.close() or _err_coro(asyncio.TimeoutError()))
-    monkeypatch.setattr(asyncio, "sleep", lambda _s: _const_coro(esr.stop()))
+    monkeypatch.setattr(
+        "monika.application.orchestrator.startup_choreography.wait_cancellable_event",
+        lambda *_a, **_kw: _const_coro(True),
+    )
+    monkeypatch.setattr(
+        "monika.application.orchestrator.startup_choreography.wait_cancellable_sleep",
+        lambda *_a, **_kw: _const_coro(esr.stop() or False),
+    )
     await esr.start()
     esr_norec = esr_mod.EdgeStrategyRunner(settings={}, recovery_event=None)
     monkeypatch.setattr(esr_norec, "reload_strategies_from_db", lambda _s: _noop_coro())

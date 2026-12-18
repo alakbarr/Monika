@@ -218,6 +218,7 @@ def test_doctor_extended_offline_probes_all_branches(tmp_path: Path, monkeypatch
 
     monkeypatch.setattr("monika.application.diagnostics._doctor_runtime_probes.get_data_dir", lambda: data_dir)
     monkeypatch.setattr("monika.application.diagnostics._doctor_runtime_probes.get_repo_root", lambda: repo_dir)
+    monkeypatch.setattr("monika.core.paths.get_default_mt5_common_dir", lambda: tmp_path / "mt5_common")
 
     # 1. Missing settings, missing missions/cron DBs, missing EA heartbeat, low trace errors
     doc1 = _SpyDoctor()

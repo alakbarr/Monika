@@ -1032,6 +1032,22 @@ async def test_fase4a_edge_branches_full_coverage(
     assert await store.get_pending_order(created_mon["client_order_id"], tx_opener=tx_opener) is not None
     assert await store.get_pending_order("does-not-exist", tx=db_session) is None
 
+    # Zero look-ahead: seeded bar at now-5m must NOT fill an order created at now; add a post-creation bar.
+    fill_ts = datetime.now(timezone.utc)
+    db_session.add(
+        PriceOHLCV(
+            symbol="EURUSD",
+            timeframe="M15",
+            timestamp=fill_ts,
+            canonical_timestamp=fill_ts,
+            open=1.0850,
+            high=1.0861,
+            low=1.0839,
+            close=1.0850,
+            volume=1000.0,
+        )
+    )
+    await db_session.flush()
     mon_res = await paper_trade_monitor.evaluate_manual_paper_pending_orders(db_session)
     assert mon_res["filled_count"] == 1
     await store.create_manual_pending_order(

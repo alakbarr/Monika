@@ -59,13 +59,19 @@ def test_unified_cron_engine_migrates_legacy_schema_without_pending_slot(tmp_pat
             metadata_json TEXT
         )
     """)
-    # Insert a due job under legacy schema
-    conn.execute("""
+    # Insert a due job under legacy schema (within the 1h misfire grace window)
+    import time
+
+    due_ts = time.time() - 10.0
+    conn.execute(
+        """
         INSERT INTO cron_jobs (
             job_id, schedule_expression, prompt, target_delivery,
             next_run_at, is_active, no_agent
-        ) VALUES ('job_legacy_1', 'every 1 minute', 'echo test', 'log', 100.0, 1, 1)
-    """)
+        ) VALUES ('job_legacy_1', 'every 1 minute', 'echo test', 'log', ?, 1, 1)
+        """,
+        (due_ts,),
+    )
     conn.commit()
     conn.close()
 
