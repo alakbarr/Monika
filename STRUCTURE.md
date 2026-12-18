@@ -952,6 +952,7 @@ Monika/
 │       │   │   ├── acp_service.py
 │       │   │   ├── agent_interrupt_registry.py
 │       │   │   ├── agent_memory_service.py
+│       │   │   ├── agent_orchestration_hub.py
 │       │   │   ├── agent_room_service.py
 │       │   │   ├── agent_runtime_service.py
 │       │   │   ├── backtest_service.py
@@ -966,6 +967,7 @@ Monika/
 │       │   │   ├── dashboard_analysis_service.py
 │       │   │   ├── dashboard_query_service.py
 │       │   │   ├── dashboard_trading_service.py
+│       │   │   ├── executive_feedback_evaluator.py
 │       │   │   ├── intelligence_query_service.py
 │       │   │   ├── log_stream_service.py
 │       │   │   ├── market_data_service.py
@@ -984,6 +986,7 @@ Monika/
 │       │   │   ├── portfolio_service.py
 │       │   │   ├── remote_device_service.py
 │       │   │   ├── risk_control_service.py
+│       │   │   ├── role_activity_bridge.py
 │       │   │   ├── session_history_service.py
 │       │   │   ├── settings_vault_service.py
 │       │   │   ├── skill_workspace_service.py
@@ -3728,6 +3731,7 @@ Monika/
 │   │   │   │   ├── test_fase2b_agents_memories_skills.py
 │   │   │   │   ├── test_fase3_brief_data_hub.py
 │   │   │   │   ├── test_interrupt_registry_refcount.py
+│   │   │   │   ├── test_living_rooms_and_feedback_loop.py
 │   │   │   │   ├── test_model_catalog_service_and_scheduler.py
 │   │   │   │   ├── test_onboarding_remote_and_sync_services.py
 │   │   │   │   ├── test_order_flow_engine.py
@@ -4687,4 +4691,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4188
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4192

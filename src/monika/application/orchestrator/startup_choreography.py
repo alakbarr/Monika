@@ -165,6 +165,25 @@ def make_staged_boot_runner(
     return _staged_runner
 
 
+async def generate_startup_run_manifest(orchestrator: Any) -> None:
+    """Generate the content-addressed RunManifest off the event loop during orchestrator startup."""
+    try:
+        from monika.application.analysis import strategies as _registered_strategies
+        from monika.application.governance.run_manifest import RunManifestGenerator
+
+        _ = _registered_strategies
+        manifest = await asyncio.to_thread(RunManifestGenerator.generate, settings=orchestrator.settings)
+        orchestrator.run_manifest = manifest
+        logger.info(
+            f"[Governance] Generated RunManifest fingerprint: {manifest.manifest_id[:16]} "
+            f"(git: {manifest.git_commit_hash or 'unknown'}, "
+            f"strategies: {len(manifest.registered_strategies)}, "
+            f"skills: {len(manifest.active_skills)})"
+        )
+    except Exception as e:
+        logger.warning(f"[Governance] Failed to generate RunManifest at startup: {e}")
+
+
 async def close_browser_runtime_on_shutdown() -> None:
     """Gracefully shut down any dormant or active Playwright browser runtime."""
     try:
@@ -183,6 +202,7 @@ __all__ = [
     "STAGED_BOOT_DELAYS_SECONDS",
     "await_staged_boot_gate",
     "close_browser_runtime_on_shutdown",
+    "generate_startup_run_manifest",
     "make_staged_boot_runner",
     "wait_cancellable_event",
     "wait_cancellable_sleep",

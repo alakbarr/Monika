@@ -13947,6 +13947,7 @@
   - `async wait_cancellable_sleep(delay_seconds: float) -> bool`: Sleep `delay_seconds` while aborting immediately when a stop event sets.
   - `async await_staged_boot_gate() -> bool`: Wait for `_recovery_complete` (capped) then a staggered startup delay.
   - `make_staged_boot_runner(name: str, runner: Callable[[], Awaitable[Any]]) -> Callable[[], Awaitable[Any]]`: Wrap a Tier-2 background scheduler runner in the staged boot barrier.
+  - `async generate_startup_run_manifest(orchestrator: Any) -> None`: Generate the content-addressed RunManifest off the event loop during orchestrator startup.
   - `async close_browser_runtime_on_shutdown() -> None`: Gracefully shut down any dormant or active Playwright browser runtime.
 
 ### Folder: `src/monika/application/planning` <a id="folder-srcmonikaapplicationplanning"></a>
@@ -15008,6 +15009,15 @@
     - `async migrate_legacy_chat_memories_to_monika() -> int` - *Idempotently migrate legacy chat_memory_user / chat_memory_agent rows into agent_memories('monika').*
     - `async get_core_memory_layers() -> Dict[str, Any]` - *Return Layer 0 TRADING_SOUL.md (read-only), Layer 1 MACRO_REALITY.md, and MarketChronicle entries.*
 
+#### `agent_orchestration_hub.py` - *Unified Agent Orchestration Hub executing room & directive turns via UnifiedAgentLoop.*
+- **Path**: [`src/monika/application/services/agent_orchestration_hub.py`](src/monika/application/services/agent_orchestration_hub.py)
+- **Classes**:
+  - `class AgentOrchestrationHub`: Executes bounded hierarchical turns for room chat, directives, and agent swarms.
+    - `validate_delegation_guard() -> None` - *Enforce PromptInjectionScanner, hop limit, and anti-cycle guard before execution.*
+    - `async execute_agent_turn() -> tuple[str, Optional[str]]` - *Execute a target agent turn with task tracking and UnifiedAgentLoop when tool-capable.*
+- **Top-Level Functions**:
+  - `async invoke_text_llm_client(client: object) -> object`: Invoke a lightweight text LLM client supporting `generate_response` or `generate`.
+
 #### `agent_room_service.py` - *Hierarchical Sub-Agent Rooms Service (Orchestration + 8 Domain Groups).*
 - **Path**: [`src/monika/application/services/agent_room_service.py`](src/monika/application/services/agent_room_service.py)
 - **Classes**:
@@ -15212,6 +15222,19 @@
     - `async record_tactical_directive() -> datetime`
     - `async unsuspend_symbols() -> List[str]`
     - `async approve_trade() -> tuple[int, Dict[str, Any]]`
+
+#### `executive_feedback_evaluator.py` - *Closed-Loop Executive Feedback Evaluator for Monika Main Agent.*
+- **Path**: [`src/monika/application/services/executive_feedback_evaluator.py`](src/monika/application/services/executive_feedback_evaluator.py)
+- **Classes**:
+  - `class ExecutiveFeedbackEvaluator`: Closed-loop evaluator coupling agent deliverables/obstacles with Monika coaching & remediation.
+    - `__init__() -> None`
+    - `is_started() -> bool`
+    - `async evaluate_submission() -> Optional[dict[str, Any]]` - *Evaluate agent submission closed-loop with self-trigger & synchronous caller immunity.*
+    - `start() -> None` - *Subscribe evaluator handlers to EventBus lifecycle events.*
+    - `stop() -> None` - *Unsubscribe evaluator handlers cleanly.*
+- **Top-Level Functions**:
+  - `get_executive_feedback_evaluator() -> ExecutiveFeedbackEvaluator`: Return process-wide ExecutiveFeedbackEvaluator singleton.
+  - `reset_executive_feedback_evaluator() -> None`: Reset shared evaluator instance for clean test isolation.
 
 #### `intelligence_query_service.py` - *Application facade for Market Intelligence, Calendar, COT, News, Skills & Tearsheet.*
 - **Path**: [`src/monika/application/services/intelligence_query_service.py`](src/monika/application/services/intelligence_query_service.py)
@@ -15468,6 +15491,20 @@
     - `async set_trailing_override(session: Any, ticket: int, params: Optional[Dict[str, Any]]) -> Dict[str, Any]` - *Validate strict finite trailing bounds and persist override via TradingService.*
 - **Top-Level Functions**:
   - `latch_disk_kill_flag(reason: str, actor: str) -> tuple[bool, bool]`: Step 1 (<5ms): Arm durable ESTOP sentinel and atomically write ``data/kill_switch.flag``.
+
+#### `role_activity_bridge.py` - *Layer-A Universal 47-Role Activity Bridge & Zero-Duplicate Coalescer.*
+- **Path**: [`src/monika/application/services/role_activity_bridge.py`](src/monika/application/services/role_activity_bridge.py)
+- **Classes**:
+  - `class RoleActivityBridge`: Thread-safe EventBus bridge mapping all 47 canonical roles into living room streams.
+    - `__init__() -> None`
+    - `mark_rich_report(group_id: str, role: str) -> None` - *Record that Layer B already posted a rich domain report for `(group_id, role)`.*
+    - `async handle_event(event: RoleExecutionObservedEvent) -> bool` - *Process one observed execution event; returns True if an obstacle emitted immediately.*
+    - `async flush_once() -> int` - *Flush pending non-error role telemetry pulses, folding duplicates already reported by Layer B.*
+    - `start() -> None` - *Subscribe to RoleExecutionObservedEvent and launch periodic flush loop when inside an event loop.*
+    - `async stop() -> None` - *Flush buffered pulses, cancel periodic loop, and unsubscribe cleanly.*
+- **Top-Level Functions**:
+  - `get_role_activity_bridge() -> RoleActivityBridge`: Return process-wide RoleActivityBridge singleton.
+  - `reset_role_activity_bridge() -> None`: Reset the shared RoleActivityBridge instance (for isolated test cleanup).
 
 #### `session_history_service.py` - *Application facade for unified canonical AgentSession + legacy conversation history.*
 - **Path**: [`src/monika/application/services/session_history_service.py`](src/monika/application/services/session_history_service.py)

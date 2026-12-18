@@ -380,21 +380,11 @@ class AgentLifecycleComponent:
             tasks_list.append(t)
             return t
 
-        # Generate Content-Addressed Run Manifest off the event loop
-        try:
-            from monika.application.analysis import strategies as _registered_strategies
-            from monika.application.governance.run_manifest import RunManifestGenerator
+        from monika.application.orchestrator._executive_wiring import start_executive_orchestration
+        from monika.application.orchestrator.startup_choreography import generate_startup_run_manifest
 
-            _ = _registered_strategies
-            self.run_manifest = await asyncio.to_thread(RunManifestGenerator.generate, settings=self.settings)
-            logger.info(
-                f"[Governance] Generated RunManifest fingerprint: {self.run_manifest.manifest_id[:16]} "
-                f"(git: {self.run_manifest.git_commit_hash or 'unknown'}, "
-                f"strategies: {len(self.run_manifest.registered_strategies)}, "
-                f"skills: {len(self.run_manifest.active_skills)})"
-            )
-        except Exception as e:
-            logger.warning(f"[Governance] Failed to generate RunManifest at startup: {e}")
+        await generate_startup_run_manifest(self)
+        await start_executive_orchestration(self, launch_task=_launch_task)
 
         if hasattr(self, "guardian_supervisor") and self.guardian_supervisor:
             try:
@@ -734,8 +724,10 @@ class AgentLifecycleComponent:
             await asyncio.gather(*all_pending_tasks, return_exceptions=True)
             logger.info(f"  [OK] Cancelled {len(all_pending_tasks)} active agent and background tasks")
 
+        from monika.application.orchestrator._executive_wiring import stop_executive_orchestration
         from monika.application.orchestrator.startup_choreography import close_browser_runtime_on_shutdown
 
+        await stop_executive_orchestration(self)
         await close_browser_runtime_on_shutdown()
 
         # Flush and stop batched telemetry before closing DB pool
