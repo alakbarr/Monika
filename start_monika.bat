@@ -144,6 +144,7 @@ echo.
 :: ── 4. Detect or Select Installation Tier (Trial vs Full) ────
 set "CURRENT_TIER="
 if exist "%ROOT_DIR%\.monika_tier" set /p CURRENT_TIER=<"%ROOT_DIR%\.monika_tier"
+if defined CURRENT_TIER set "CURRENT_TIER=!CURRENT_TIER: =!"
 if not defined CURRENT_TIER set "CURRENT_TIER=trial"
 
 set "NON_INTERACTIVE=0"
@@ -172,35 +173,32 @@ if /i "%~1"=="trial" (
     shift
 )
 
+if /i "!CURRENT_TIER!"=="full" goto :apply_tier
+
 echo.
 echo ============================================================
 echo   MONIKA PACKAGE SELECTION / RUNNING TIER:
 echo ============================================================
-if /i "!CURRENT_TIER!"=="full" goto :tier_menu_full
-
-:tier_menu_trial
-echo   1. [1] Continue with Trial Package [Active Default]
+echo   1. [1] Continue with Trial Package [Active Default - auto-continue in 10s]
 echo          - Paper Trading + SQLite + CLI / Telegram
-echo   2. [2] Switch to Full Package
+echo   2. [2] Switch to Full Package (Upgrade)
 echo          - PostgreSQL + React Web Dashboard + Antigravity ACP / Multi-Provider
-set "DEFAULT_CHOICE=1"
-goto :tier_menu_prompt
-
-:tier_menu_full
-echo   1. [1] Switch to Trial Package
-echo          - Paper Trading + SQLite + CLI / Telegram
-echo   2. [2] Continue with Full Package [Active Default]
-echo          - PostgreSQL + React Web Dashboard + Antigravity ACP / Multi-Provider
-set "DEFAULT_CHOICE=2"
-goto :tier_menu_prompt
-
-:tier_menu_prompt
 echo   3. [S] Re-run Guided Setup Wizard
 echo   4. [Q] Quit
 echo ============================================================
-set "TIER_CHOICE="
-set /p TIER_CHOICE="Select an option [1/2/S/Q, default: !DEFAULT_CHOICE!]: "
-if not defined TIER_CHOICE set "TIER_CHOICE=!DEFAULT_CHOICE!"
+set "TIER_CHOICE=1"
+%SystemRoot%\System32\choice.exe /c 12SQ /n /t 10 /d 1 /m "Select an option [1/2/S/Q, auto-continue Trial in 10s, default: 1]: " 2>nul
+set "CHOICE_ERR=!ERRORLEVEL!"
+if !CHOICE_ERR! equ 1 set "TIER_CHOICE=1"
+if !CHOICE_ERR! equ 2 set "TIER_CHOICE=2"
+if !CHOICE_ERR! equ 3 set "TIER_CHOICE=s"
+if !CHOICE_ERR! equ 4 set "TIER_CHOICE=q"
+if !CHOICE_ERR! equ 0 (
+    set /p TIER_CHOICE="Select an option [1/2/S/Q, default: 1]: "
+) else if !CHOICE_ERR! geq 255 (
+    set /p TIER_CHOICE="Select an option [1/2/S/Q, default: 1]: "
+)
+if not defined TIER_CHOICE set "TIER_CHOICE=1"
 
 set "TIER_KEY=!TIER_CHOICE:~0,1!"
 

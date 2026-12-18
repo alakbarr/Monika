@@ -155,6 +155,9 @@ def test_start_monika_linux_launcher(repo_root):
     assert "NON_INTERACTIVE" in content
     assert "9Router" not in content
     assert "MONIKA_HOME" in content
+    assert '[ "$CURRENT_TIER" != "full" ]' in content
+    assert "read -r -t 10" in content
+    assert "Continue with Full Package [Active Default]" not in content
 
 
 def test_start_monika_windows_launcher(repo_root):
@@ -167,3 +170,6 @@ def test_start_monika_windows_launcher(repo_root):
     assert "doctor --fix" in content
     assert "9Router" not in content
     assert "MONIKA_HOME" in content
+    assert 'if /i "!CURRENT_TIER!"=="full" goto :apply_tier' in content
+    assert "choice.exe /c 12SQ /n /t 10 /d 1" in content
+    assert "Continue with Full Package [Active Default]" not in content

@@ -117,7 +117,10 @@ fi
 # ── 4. Detect or Select Installation Tier (Trial vs Full) ────
 CURRENT_TIER="trial"
 if [ -f "${SCRIPT_DIR}/.monika_tier" ]; then
-    CURRENT_TIER=$(cat "${SCRIPT_DIR}/.monika_tier" | tr -d '[:space:]')
+    READ_TIER=$(cat "${SCRIPT_DIR}/.monika_tier" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+    if [ -n "${READ_TIER}" ]; then
+        CURRENT_TIER="${READ_TIER}"
+    fi
 fi
 
 NON_INTERACTIVE=false
@@ -134,29 +137,24 @@ elif [ "$1" = "trial" ]; then
     shift
 fi
 
-if [ "$NON_INTERACTIVE" = false ]; then
+if [ "$NON_INTERACTIVE" = false ] && [ "$CURRENT_TIER" != "full" ]; then
     echo "============================================================"
     echo "  MONIKA PACKAGE SELECTION / RUNNING TIER:"
     echo "============================================================"
-    if [ "$CURRENT_TIER" = "full" ]; then
-        echo "  1. [1] Switch to Trial Package"
-        echo "         - Paper Trading + SQLite + CLI / Telegram"
-        echo "  2. [2] Continue with Full Package [Active Default]"
-        echo "         - PostgreSQL + React Web Dashboard + Antigravity ACP / Multi-Provider"
-        DEFAULT_CHOICE="2"
-    else
-        echo "  1. [1] Continue with Trial Package [Active Default]"
-        echo "         - Paper Trading + SQLite + CLI / Telegram"
-        echo "  2. [2] Switch to Full Package"
-        echo "         - PostgreSQL + React Web Dashboard + Antigravity ACP / Multi-Provider"
-        DEFAULT_CHOICE="1"
-    fi
+    echo "  1. [1] Continue with Trial Package [Active Default - auto-continue in 10s]"
+    echo "         - Paper Trading + SQLite + CLI / Telegram"
+    echo "  2. [2] Switch to Full Package (Upgrade)"
+    echo "         - PostgreSQL + React Web Dashboard + Antigravity ACP / Multi-Provider"
     echo "  3. [S] Re-run Guided Setup Wizard"
     echo "  4. [Q] Quit"
     echo "============================================================"
 
-    read -r -p "Select an option [1/2/S/Q, default: ${DEFAULT_CHOICE}]: " TIER_CHOICE || true
-    TIER_CHOICE="${TIER_CHOICE:-$DEFAULT_CHOICE}"
+    TIER_CHOICE=""
+    read -r -t 10 -p "Select an option [1/2/S/Q, auto-continue Trial in 10s, default: 1]: " TIER_CHOICE || true
+    if [ -z "${TIER_CHOICE}" ]; then
+        echo ""
+    fi
+    TIER_CHOICE="${TIER_CHOICE:-1}"
     TIER_KEY=$(echo "${TIER_CHOICE:0:1}" | tr '[:upper:]' '[:lower:]')
 
     case "$TIER_KEY" in
@@ -166,6 +164,12 @@ if [ "$NON_INTERACTIVE" = false ]; then
             ;;
         s)
             "${PYTHON_EXE}" -m monika.interfaces.cli.main setup
+            if [ -f "${SCRIPT_DIR}/.monika_tier" ]; then
+                READ_TIER=$(cat "${SCRIPT_DIR}/.monika_tier" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+                if [ -n "${READ_TIER}" ]; then
+                    CURRENT_TIER="${READ_TIER}"
+                fi
+            fi
             ;;
         2|f)
             CURRENT_TIER="full"
