@@ -55,13 +55,11 @@ def _safe_clone(val: Any) -> Any:
         return val
 
 
-def resolve_budget_bucket(task_role: str) -> str:
+def resolve_budget_bucket(task_role: str, subsystem: Optional[str] = None) -> str:
     try:
-        from monika.core.config.role_profiles import resolve_canonical_task_role
-        from monika.infrastructure.database.cost_tracker import get_general_budget_roles
+        from monika.infrastructure.database._cost_tracker_buckets import resolve_bucket_for_usage
 
-        canonical = resolve_canonical_task_role(task_role or "default", warn=False)
-        return "general" if canonical in get_general_budget_roles() else "trading"
+        return resolve_bucket_for_usage(task_role=task_role, subsystem=subsystem)
     except Exception:
         return "trading"
 

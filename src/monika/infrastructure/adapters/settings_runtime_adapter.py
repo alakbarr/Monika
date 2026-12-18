@@ -270,10 +270,17 @@ class InfrastructureSettingsRuntimeAdapter(SettingsRuntimeOpsPort):
                 bucket="general",
                 notify=False,
             )
+            autonomous_status = await CostTracker.check_and_update_budget_status(
+                session,
+                settings_dict,
+                bucket="autonomous",
+                notify=False,
+            )
             rolling_7d = await CostTracker.get_rolling_7day_cost(session)
         return {
             "trading": {str(k): v for k, v in trading_status.items()},
             "general": {str(k): v for k, v in general_status.items()},
+            "autonomous": {str(k): v for k, v in autonomous_status.items()},
             "rolling_7d": {str(k): v for k, v in rolling_7d.items()},
         }
 

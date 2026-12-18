@@ -572,10 +572,15 @@ class StartupChecker:
                         settings=self.settings,
                         bucket="general",
                     )
+                    a_stat = await runtime_store.check_and_update_budget_status(
+                        tx=budget_session,
+                        settings=self.settings,
+                        bucket="autonomous",
+                    )
                     logger.info(
                         f"  [OK] AI Budget Status: Trading MTD ${b_stat['mtd_cost']:.4f}/${b_stat['monthly_budget']:.2f} "
                         f"({b_stat['usage_pct']:.1f}%), Daily ${b_stat['daily_cost']:.4f}/${b_stat['daily_budget']:.2f} "
-                        f"(Paused: {b_stat['is_paused']}); General Paused: {g_stat['is_paused']}"
+                        f"(Paused: {b_stat['is_paused']}); General Paused: {g_stat['is_paused']}; Autonomous Paused: {a_stat['is_paused']}"
                     )
             except Exception as e:
                 logger.warning(f"  [WARN] AI Budget synchronization check failed (non-fatal): {e}")

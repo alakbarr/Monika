@@ -8,6 +8,9 @@ from typing import Any, Literal as Literal, Union as Union
 
 from pydantic import BaseModel as BaseModel, ConfigDict, Field, SecretStr as SecretStr, model_validator
 
+from monika.core.config._schemas_orchestration import (
+    AutonomousOrchestratorConfig as AutonomousOrchestratorConfig,
+)
 from monika.core.config._schemas_platform import (
     DomainBudgetConfig as DomainBudgetConfig,
     _default_domain_budgets as _default_domain_budgets,
@@ -182,6 +185,7 @@ class TradingAgentConfig(SubscriptableConfig):
     cron: CronConfig | None = None
     workspace: WorkspaceConfig | None = None
     mcp: McpConfig | None = None
+    autonomous_orchestrator: AutonomousOrchestratorConfig | None = Field(default_factory=AutonomousOrchestratorConfig)
 
     @model_validator(mode="after")
     def validate_all_sections(self) -> TradingAgentConfig:
@@ -236,4 +240,6 @@ class TradingAgentConfig(SubscriptableConfig):
             ObservabilityConfig.model_validate(self.observability)
         if self.ui_preferences:
             UiPreferencesConfig.model_validate(self.ui_preferences)
+        if self.autonomous_orchestrator:
+            AutonomousOrchestratorConfig.model_validate(self.autonomous_orchestrator)
         return self

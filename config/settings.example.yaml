@@ -702,6 +702,26 @@ cost_tracking:
     daily_budget_usd: 10.0
     weekly_budget_usd: 50.0
     monthly_budget_usd: 150.0
+  autonomous:
+    enforce: false
+    daily_budget_usd: 0.0
+    weekly_budget_usd: 0.0
+    monthly_budget_usd: 0.0
+autonomous_orchestrator:
+  enabled: true
+  tick_interval_seconds: 30
+  lease_ttl_seconds: 90
+  feedback_evaluator_enabled: true
+  feedback_audit_sample_every: 5
+  max_revision_loops: 2
+  max_delegation_hops: 3
+  self_healing_tier1_enabled: true
+  paper_strategy_auto_activate_enabled: true
+  cycle_limits_enforce: false
+  max_autonomous_actions_per_hour: 0
+  digest_schedule_utc_hours: [7, 19]
+  quiet_hours_utc: "22:00-06:00"
+  role_activity_flush_seconds: 15
 data_retention_days:
   ohlcv_m15: 7
   ohlcv_d1: 400

@@ -208,6 +208,30 @@ class SharedTaskBoard:
             )
             return [_dto_to_record(d) for d in dtos]
 
+    def update_task_description(self, task_id: str, description: str) -> TaskRecord:
+        now_ts = time.time()
+        with self._lock:
+            dto = self._get_store().update_task_description(
+                session_id=self.session_id,
+                team_id=self.team_id,
+                task_id=task_id,
+                description=description,
+                now_ts=now_ts,
+                db_path=self.db_path,
+            )
+            return _dto_to_record(dto)
+
+    def delete_task(self, task_id: str) -> bool:
+        with self._lock:
+            return bool(
+                self._get_store().delete_task(
+                    session_id=self.session_id,
+                    team_id=self.team_id,
+                    task_id=task_id,
+                    db_path=self.db_path,
+                )
+            )
+
     async def aclaim_task(
         self,
         task_id: str,

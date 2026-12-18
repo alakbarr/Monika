@@ -369,6 +369,7 @@ class CostTrackingConfig(SubscriptableConfig):
     )
     trading: CostBucketConfig | None = None
     general: CostBucketConfig | None = None
+    autonomous: CostBucketConfig | None = None
 
 
 class DiscoverySettingsConfig(SubscriptableConfig):

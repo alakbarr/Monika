@@ -12,24 +12,15 @@ from sqlalchemy.engine import Row
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.domain.ports.risk_ports import get_default_notifier
+from monika.infrastructure.database._cost_tracker_buckets import (
+    build_bucket_sql_filter,
+    get_general_budget_roles as get_general_budget_roles,
+    resolve_bucket_limits,
+)
 from monika.infrastructure.database.models import SystemConfig
 from monika.infrastructure.database.safe_ops import isolated_savepoint
 
 logger = logging.getLogger("TradingAgent.CostTracker")
-
-
-def get_general_budget_roles() -> tuple[str, ...]:
-    """Derive non-trading ('general' budget) task roles dynamically from ROLE_CAPABILITY_PROFILES + legacy aliases."""
-    from monika.core.config.role_profiles import LEGACY_ROLE_ALIASES, ROLE_CAPABILITY_PROFILES
-
-    general_domains = {"coding", "cua", "research", "chat"}
-    canonical_general = {
-        role_name
-        for role_name, profile in ROLE_CAPABILITY_PROFILES.items()
-        if profile.domain_profile in general_domains
-    }
-    alias_general = {alias for alias, target in LEGACY_ROLE_ALIASES.items() if target in canonical_general}
-    return tuple(sorted(canonical_general | alias_general | {"general", "chat"}))
 
 
 class CostTracker:
@@ -194,35 +185,7 @@ class CostTracker:
     @staticmethod
     def _resolve_bucket_limits(cost_cfg: dict[str, Any], bucket: str) -> tuple[bool, float, float, float]:
         """Resolve (enforce, daily, weekly, monthly) for a budget bucket without overriding explicit 0."""
-        from monika.core.config.settings import (
-            DEFAULT_DAILY_BUDGET_USD,
-            DEFAULT_MONTHLY_BUDGET_USD,
-            DEFAULT_WEEKLY_BUDGET_USD,
-        )
-
-        raw_bucket = cost_cfg.get(bucket)
-        bucket_cfg: dict[str, Any] = raw_bucket if isinstance(raw_bucket, dict) else {}
-        enforce_raw = bucket_cfg.get("enforce", cost_cfg.get("enforce", True))
-        enforce = bool(enforce_raw)
-
-        def _pick(key: str, default_val: float) -> float:
-            if key in bucket_cfg and bucket_cfg[key] is not None:
-                return float(bucket_cfg[key])
-            if bucket == "trading" and key in cost_cfg and cost_cfg[key] is not None:
-                return float(cost_cfg[key])
-            if bucket == "general":
-                # General coding/research defaults are higher unless user sets explicit limits
-                return {"daily_budget_usd": 10.0, "weekly_budget_usd": 50.0, "monthly_budget_usd": 150.0}.get(
-                    key, default_val
-                )
-            return default_val
-
-        return (
-            enforce,
-            _pick("daily_budget_usd", DEFAULT_DAILY_BUDGET_USD),
-            _pick("weekly_budget_usd", DEFAULT_WEEKLY_BUDGET_USD),
-            _pick("monthly_budget_usd", DEFAULT_MONTHLY_BUDGET_USD),
-        )
+        return resolve_bucket_limits(cost_cfg, bucket)
 
     @staticmethod
     async def check_and_update_budget_status(
@@ -283,14 +246,7 @@ class CostTracker:
                         logger.debug("Skipping scalar conversion on cost metric: %s", exc)
                 return default
 
-            general_roles = get_general_budget_roles()
-            bucket_filter = None
-            if bucket == "general":
-                bucket_filter = TokenUsageLog.task_role.in_(general_roles) | TokenUsageLog.subsystem.in_(general_roles)
-            elif bucket == "trading":
-                bucket_filter = (TokenUsageLog.task_role.is_(None) | ~TokenUsageLog.task_role.in_(general_roles)) & (
-                    TokenUsageLog.subsystem.is_(None) | ~TokenUsageLog.subsystem.in_(general_roles)
-                )
+            bucket_filter = build_bucket_sql_filter(TokenUsageLog, bucket)
 
             mtd_conds = [
                 TokenUsageLog.timestamp >= month_start,
@@ -632,11 +588,11 @@ class CostTracker:
         session: AsyncSession,
         settings: dict | None = None,
     ) -> dict[str, bool]:
-        """Hydrate per-bucket budget pause cache at startup (trading + general)."""
+        """Hydrate per-bucket budget pause cache at startup (trading + general + autonomous)."""
         now = datetime.now(UTC)
         results: dict[str, bool] = {}
         if settings is not None:
-            for b in ("trading", "general"):
+            for b in ("trading", "general", "autonomous"):
                 stat = await cls.check_and_update_budget_status(session, settings, bucket=b)
                 results[b] = bool(stat.get("is_paused", False))
             cls._cache_invalidated = False
@@ -645,6 +601,7 @@ class CostTracker:
         key_map = {
             "trading": ("budget_pause_trading", "budget_pause"),
             "general": ("budget_pause_general",),
+            "autonomous": ("budget_pause_autonomous",),
         }
         for b, keys in key_map.items():
             paused = False
@@ -713,7 +670,7 @@ class CostTracker:
         """Menghapus flag pause anggaran (dipanggil setelah user mereset anggaran)."""
         now = datetime.now(UTC)
         keys_to_clear = ["budget_pause"]
-        buckets_to_clear = ("trading", "general") if bucket is None else (bucket,)
+        buckets_to_clear = ("trading", "general", "autonomous") if bucket is None else (bucket,)
         for b in buckets_to_clear:
             keys_to_clear.append(f"budget_pause_{b}")
 

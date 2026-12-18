@@ -1352,7 +1352,6 @@
 #### `event_bus.py` - *File: src/monika/core/primitives/event_bus.py*
 - **Path**: [`src/monika/core/primitives/event_bus.py`](src/monika/core/primitives/event_bus.py)
 - **Classes**:
-  - `class AppEvent`: Base class for all application domain events.
   - `class TickPriceEvent(AppEvent)`: Real-time market quote tick event.
   - `class BarClosedEvent(AppEvent)`: Completed OHLCV candle bar event.
   - `class OrderStateChangedEvent(AppEvent)`: Order state transition event.
@@ -2249,7 +2248,7 @@
   - `class AgentGroupSpec`: Immutable specification of an agent room in the Monika hierarchy.
     - `members() -> tuple[str, ...]`
 - **Top-Level Functions**:
-  - `list_agent_groups() -> tuple[AgentGroupSpec, ...]`: Return all 8 canonical rooms (Orchestration + 7 Domain Groups).
+  - `list_agent_groups() -> tuple[AgentGroupSpec, ...]`: Return all 9 canonical rooms (Orchestration + 8 Domain Groups).
   - `get_group_spec(group_id: str) -> Optional[AgentGroupSpec]`: Look up a canonical room spec by group_id.
   - `get_group_for_role(role: str) -> Optional[str]`: Return the domain group_id that owns a canonical role (None for chat/harness/utilities).
   - `is_fast_reflex_role(role: str) -> bool`: Return True if role is one of the 5 sub-100ms FAST-REFLEX classifier roles.
@@ -5812,6 +5811,8 @@
     - `update_task_status() -> BoardTaskDTO` - *Atomically update task status and propagate cascading failure blocks.*
     - `get_task() -> Optional[BoardTaskDTO]` - *Fetch one task record.*
     - `list_tasks() -> list[BoardTaskDTO]` - *List task records in scope.*
+    - `update_task_description() -> BoardTaskDTO` - *Update task metadata/description payload atomically.*
+    - `delete_task() -> bool` - *Delete a task record from scope; return True if deleted.*
     - `close() -> None` - *Close backing store handles if isolated.*
 
 #### `sandbox_port.py` - *Domain Port Protocols for Sandboxed Container & Runtime Execution.*
@@ -7810,6 +7811,8 @@
     - `update_task_status(task_id: str, agent_id: str, new_status: str, ...) -> TaskRecord`
     - `get_task(task_id: str) -> Optional[TaskRecord]`
     - `list_tasks(status: Optional[str], owner_agent_id: Optional[str]) -> List[TaskRecord]`
+    - `update_task_description(task_id: str, description: str) -> TaskRecord`
+    - `delete_task(task_id: str) -> bool`
     - `async aclaim_task(task_id: str, agent_id: str, expected_revision: int, ...) -> TaskRecord`
     - `async aupdate_task_status(task_id: str, agent_id: str, new_status: str, ...) -> TaskRecord`
     - `async aget_task(task_id: str) -> Optional[TaskRecord]`
@@ -10871,12 +10874,12 @@
   - `async handle_patch(params: PatchFileInput, context: Optional[Any]) -> str`: Apply targeted replacement via 9-stage fuzzy matching with automatic syntax validation.
   - `async handle_apply_file_patch(params: ApplyFilePatchInput, context: Optional[Any]) -> str`: Apply multi-file V4A patch atomically with CRLF/Unicode fuzzy matching and syntax linting.
 
-#### `kanban_tools.py` - *Autonomous Kanban Task Board Management Tool.*
+#### `kanban_tools.py` - *Autonomous Kanban Task Board Management Tool backed by SharedTaskBoard (SSOT).*
 - **Path**: [`src/monika/application/analysis/tools/domain/kanban_tools.py`](src/monika/application/analysis/tools/domain/kanban_tools.py)
 - **Classes**:
   - `class KanbanBoardInput(BaseModel)`: Schema for managing autonomous kanban board tasks.
 - **Top-Level Functions**:
-  - `async handle_manage_kanban_board(params: KanbanBoardInput, context: Optional[Any]) -> str`: Execute Kanban board state manipulation.
+  - `async handle_manage_kanban_board(params: KanbanBoardInput, context: Optional[Any]) -> str`: Execute Kanban board state manipulation against SharedTaskBoard SSOT.
 
 #### `lsp_tool.py` - *Language Server Protocol (LSP) Domain Tool.*
 - **Path**: [`src/monika/application/analysis/tools/domain/lsp_tool.py`](src/monika/application/analysis/tools/domain/lsp_tool.py)
@@ -14933,12 +14936,13 @@
     - `is_critical_execution_locked() -> bool`
     - `critical_execution_guard(reason: str) -> Iterator[None]` - *Hard-lock out cooperative interrupts while active order execution runs.*
     - `register_running_task(group_id: str, task: asyncio.Task[Any]) -> None`
-    - `unregister_running_task(group_id: str) -> None`
+    - `unregister_running_task(group_id: str, task: Optional[asyncio.Task[Any]]) -> None`
     - `request_interrupt(group_id: str) -> InterruptToken` - *Issue a cooperative interrupt token unless active broker execution holds the critical lock.*
     - `get_token(group_id: str) -> Optional[InterruptToken]`
     - `is_interrupted(group_id: str) -> bool`
     - `check_checkpoint(group_id: str) -> None` - *Call between LLM stages; consumes active interrupt token and raises CooperativeInterruptError.*
     - `consume_interrupt(group_id: str) -> Optional[InterruptToken]`
+    - `clear_interrupt(group_id: str) -> bool` - *Explicitly clear an active cooperative interrupt token (manual/autonomous resume).*
     - `async wait_for_running_task_release(group_id: str, timeout_seconds: float) -> bool` - *Await release of any registered pipeline task cleanly, preserving CancelledError semantics.*
     - `status_snapshot() -> dict[str, Any]`
     - `reset() -> None`
@@ -17750,12 +17754,10 @@
     - `async check_and_update_budget_status(session: AsyncSession, settings: dict, history: list | None, ...) -> dict` - *Evaluasi pengeluaran bulan berjalan & harian vs anggaran secara dinamis (SSOT: TokenUsageLog).*
     - `async evaluate_budget(session: AsyncSession, settings: dict, history: list | None, ...) -> dict` - *Evaluasi pengeluaran bulan berjalan dan harian vs anggaran secara dinamis (SSOT: TokenUsageLog).*
     - `is_budget_paused_cached(bucket: str) -> bool` - *Synchronous fail-closed in-memory check if AI budget is paused for the given bucket.*
-    - `async hydrate_pause_cache(session: AsyncSession, settings: dict | None) -> dict[str, bool]` - *Hydrate per-bucket budget pause cache at startup (trading + general).*
+    - `async hydrate_pause_cache(session: AsyncSession, settings: dict | None) -> dict[str, bool]` - *Hydrate per-bucket budget pause cache at startup (trading + general + autonomous).*
     - `async is_budget_paused(session: AsyncSession, settings: dict | None, force_recheck: bool, ...) -> bool` - *Mengembalikan True jika anggaran terlampaui (AI calls akan dihentikan).*
     - `async clear_budget_pause(session: AsyncSession, bucket: Optional[str]) -> None` - *Menghapus flag pause anggaran (dipanggil setelah user mereset anggaran).*
     - `async get_rolling_7day_cost(session: AsyncSession) -> dict` - *Mengembalikan metrik pengeluaran 7 hari terakhir berbasis TokenUsageLog (SSOT).*
-- **Top-Level Functions**:
-  - `get_general_budget_roles() -> tuple[str, ...]`: Derive non-trading ('general' budget) task roles dynamically from ROLE_CAPABILITY_PROFILES + legacy aliases.
 
 #### `db.py`
 - **Path**: [`src/monika/infrastructure/database/db.py`](src/monika/infrastructure/database/db.py)
@@ -19441,6 +19443,8 @@
     - `update_task_status() -> BoardTaskDTO`
     - `get_task() -> Optional[BoardTaskDTO]`
     - `list_tasks() -> list[BoardTaskDTO]`
+    - `update_task_description() -> BoardTaskDTO`
+    - `delete_task() -> bool`
     - `close() -> None`
 
 #### `technical_indicator_repository.py` - *SQLAlchemy implementation of TechnicalIndicatorStorePort with savepoint isolation.*
@@ -20790,7 +20794,7 @@
 #### `cooldown_state.py` - *Budget gating, cooldown state, candidate selection, and API key rotation helpers.*
 - **Path**: [`src/monika/infrastructure/providers/failover/cooldown_state.py`](src/monika/infrastructure/providers/failover/cooldown_state.py)
 - **Top-Level Functions**:
-  - `resolve_budget_bucket(task_role: str) -> str`
+  - `resolve_budget_bucket(task_role: str, subsystem: Optional[str]) -> str`
   - `is_budget_paused_now(bypass_budget: bool, bucket: str) -> bool`
   - `compute_per_model_timeout(task_role: str, role_config: Optional[dict], method_name: str, ...) -> float`
   - `try_rotate_api_key(task_role: str, client: Any, slot_name: str, ...) -> bool`

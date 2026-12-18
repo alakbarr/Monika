@@ -432,6 +432,30 @@ class TaskBoardStorePort(Protocol):
         """List task records in scope."""
         ...
 
+    def update_task_description(
+        self,
+        *,
+        session_id: str,
+        team_id: str,
+        task_id: str,
+        description: str,
+        now_ts: float,
+        db_path: Optional[Union[str, Path]] = None,
+    ) -> BoardTaskDTO:
+        """Update task metadata/description payload atomically."""
+        ...
+
+    def delete_task(
+        self,
+        *,
+        session_id: str,
+        team_id: str,
+        task_id: str,
+        db_path: Optional[Union[str, Path]] = None,
+    ) -> bool:
+        """Delete a task record from scope; return True if deleted."""
+        ...
+
     def close(self, *, db_path: Optional[Union[str, Path]] = None) -> None:
         """Close backing store handles if isolated."""
         ...

@@ -6,8 +6,8 @@
 Canonical Hierarchical Multi-Agent Topology & Communication Invariants.
 
 Enforces strict organizational boundaries:
-- Orchestration Room: User <-> Monika <-> 7 Lead Agents ONLY (subagents excluded).
-- 7 Domain Group Rooms: Each Lead coordinates ONLY with its own subagents.
+- Orchestration Room: User <-> Monika <-> 8 Lead Agents ONLY (subagents excluded).
+- 8 Domain Group Rooms (7 Trading/Research + 1 Engineering & Ops): Each Lead coordinates ONLY with its own subagents.
 - Monika NEVER addresses a subagent directly (must route via Lead).
 - Lead A NEVER addresses a subagent belonging to Group B.
 - 5 Fast-Reflex (`decision_*`) roles appear in their group with inline model
@@ -88,13 +88,14 @@ LEAD_AGENT_ROLES: tuple[str, ...] = (
     "strategy_discovery",
     "news_digest",
     "deep_research_synthesizer",
+    "plan_architect",
 )
 
 AGENT_GROUPS: tuple[AgentGroupSpec, ...] = (
     AgentGroupSpec(
         group_id=ORCHESTRATION_GROUP_ID,
         label="Orchestration",
-        description="Command room chaired by Monika with the 7 Lead Agents only (subagents excluded).",
+        description=f"Command room chaired by Monika with the {len(LEAD_AGENT_ROLES)} Lead Agents only (subagents excluded).",
         lead_role=MONIKA_AGENT_ID,
         subagent_roles=LEAD_AGENT_ROLES,
         is_orchestration=True,
@@ -183,6 +184,18 @@ AGENT_GROUPS: tuple[AgentGroupSpec, ...] = (
             "report_synthesizer",
         ),
     ),
+    AgentGroupSpec(
+        group_id="engineering_ops",
+        label="Engineering & Ops Agent",
+        description="Autonomous codebase planning, implementation, review, repository research, and desktop ops.",
+        lead_role="plan_architect",
+        subagent_roles=(
+            "coding_agent",
+            "code_reviewer",
+            "repo_researcher",
+            "cua_desktop_operator",
+        ),
+    ),
 )
 
 _GROUPS_BY_ID: dict[str, AgentGroupSpec] = {g.group_id: g for g in AGENT_GROUPS}
@@ -198,7 +211,7 @@ _CANONICAL_ROLE_SET: frozenset[str] = frozenset(ALL_TASK_ROLES)
 
 
 def list_agent_groups() -> tuple[AgentGroupSpec, ...]:
-    """Return all 8 canonical rooms (Orchestration + 7 Domain Groups)."""
+    """Return all 9 canonical rooms (Orchestration + 8 Domain Groups)."""
     return AGENT_GROUPS
 
 
@@ -286,7 +299,8 @@ def validate_room_chat(
         allowed_members = frozenset(spec.members)
         if norm_sender != "user" and norm_sender not in allowed_members:
             raise HierarchyViolationError(
-                f"Sender '{norm_sender}' is not permitted in '{ORCHESTRATION_GROUP_ID}' (Monika + 7 Leads only)."
+                f"Sender '{norm_sender}' is not permitted in '{ORCHESTRATION_GROUP_ID}' "
+                f"(Monika + {len(LEAD_AGENT_ROLES)} Leads only)."
             )
         if norm_target not in allowed_members:
             raise HierarchyViolationError(

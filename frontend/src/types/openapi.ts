@@ -535,7 +535,7 @@ export interface BudgetAndLimitsUpdateRequest {
 }
 
 export interface BudgetClearPauseRequest {
-  bucket?: "trading" | "general" | null;
+  bucket?: "trading" | "general" | "autonomous" | null;
   reason?: string | null;
 }
 

@@ -50,7 +50,7 @@ class AgentInterruptRegistry:
         self._tokens: dict[str, InterruptToken] = {}
         self._critical_depth: int = 0
         self._critical_reason: str = ""
-        self._running_tasks: dict[str, asyncio.Task[Any]] = {}
+        self._running_tasks: dict[str, set[asyncio.Task[Any]]] = {}
 
     @property
     def is_critical_execution_locked(self) -> bool:
@@ -73,11 +73,19 @@ class AgentInterruptRegistry:
 
     def register_running_task(self, group_id: str, task: asyncio.Task[Any]) -> None:
         with self._lock:
-            self._running_tasks[group_id] = task
+            self._running_tasks.setdefault(group_id, set()).add(task)
 
-    def unregister_running_task(self, group_id: str) -> None:
+    def unregister_running_task(self, group_id: str, task: Optional[asyncio.Task[Any]] = None) -> None:
         with self._lock:
-            self._running_tasks.pop(group_id, None)
+            if task is None:
+                self._running_tasks.pop(group_id, None)
+                return
+            tasks = self._running_tasks.get(group_id)
+            if not tasks:
+                return
+            tasks.discard(task)
+            if not tasks:
+                self._running_tasks.pop(group_id, None)
 
     def request_interrupt(
         self,
@@ -125,22 +133,30 @@ class AgentInterruptRegistry:
                 return tok
             return None
 
+    def clear_interrupt(self, group_id: str) -> bool:
+        """Explicitly clear an active cooperative interrupt token (manual/autonomous resume)."""
+        with self._lock:
+            tok = self._tokens.pop(group_id, None)
+            if tok is not None:
+                was_active = tok.active
+                tok.active = False
+                return was_active
+            return False
+
     async def wait_for_running_task_release(self, group_id: str, timeout_seconds: float = 5.0) -> bool:
         """Await release of any registered pipeline task cleanly, preserving CancelledError semantics."""
         with self._lock:
-            task = self._running_tasks.get(group_id)
-        if task is None or task.done():
+            tasks = [t for t in self._running_tasks.get(group_id, ()) if not t.done()]
+        if not tasks:
             return True
         try:
             async with asyncio.timeout(timeout_seconds):
-                await asyncio.shield(task)
+                await asyncio.gather(*(asyncio.shield(t) for t in tasks), return_exceptions=True)
             return True
         except TimeoutError:
             return False
         except asyncio.CancelledError:
             raise
-        except Exception:
-            return True
 
     def status_snapshot(self) -> dict[str, Any]:
         with self._lock:
@@ -157,7 +173,9 @@ class AgentInterruptRegistry:
                 "critical_execution_locked": self._critical_depth > 0,
                 "critical_reason": self._critical_reason or None,
                 "active_interrupts": active_tokens,
-                "running_groups": sorted(gid for gid, t in self._running_tasks.items() if not t.done()),
+                "running_groups": sorted(
+                    gid for gid, tasks in self._running_tasks.items() if any(not t.done() for t in tasks)
+                ),
             }
 
     def reset(self) -> None:

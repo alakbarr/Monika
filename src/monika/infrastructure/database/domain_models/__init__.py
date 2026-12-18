@@ -127,6 +127,13 @@ from monika.infrastructure.database.domain_models.trading import (
 )
 from monika.infrastructure.database.domain_models.custom_indicators import CustomIndicator
 from monika.infrastructure.database.domain_models.custom_strategies import CustomStrategy
+from monika.infrastructure.database.domain_models.orchestration import (
+    AgentDirective,
+    AgentFeedbackRecord,
+    AutonomousIncident,
+    OrchestrationLease,
+    ProactiveProposal,
+)
 from monika.infrastructure.database.domain_models.remote_nodes import (
     AccountExecutionLease,
     OnboardingState,
@@ -248,6 +255,12 @@ __all__ = [
     "AgentTaskReport",
     "AgentMemory",
     "SkillConsumerBinding",
+    # Autonomous Executive Orchestration Control Plane (0012)
+    "AgentDirective",
+    "AgentFeedbackRecord",
+    "AutonomousIncident",
+    "OrchestrationLease",
+    "ProactiveProposal",
     # Numeric Sync
     "NUMERIC_MIRROR_REGISTRY",
     "to_safe_decimal",

@@ -3211,7 +3211,8 @@
               {
                 "enum": [
                   "trading",
-                  "general"
+                  "general",
+                  "autonomous"
                 ],
                 "type": "string"
               },

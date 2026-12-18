@@ -63,10 +63,10 @@ from monika.infrastructure.database.repositories.agent_workspace_repositories im
 
 def test_agent_hierarchy_partition_and_strict_communication_rules() -> None:
     groups = list_agent_groups()
-    assert len(groups) == 8
+    assert len(groups) == 9
     assert groups[0].group_id == ORCHESTRATION_GROUP_ID
     assert groups[0].is_orchestration is True
-    assert len(groups[0].subagent_roles) == 7
+    assert len(groups[0].subagent_roles) == 8
 
     # Exact 47-role partition with zero overlap and zero missing roles
     domain_roles: list[str] = []
@@ -76,14 +76,16 @@ def test_agent_hierarchy_partition_and_strict_communication_rules() -> None:
         domain_roles.append(grp.lead_role)
         domain_roles.extend(grp.subagent_roles)
 
-    non_group_roles = list(CHAT_TIER_ROLES) + list(ENGINEERING_HARNESS_ROLES) + list(SYSTEM_UTILITY_ROLES)
+    non_group_roles = list(CHAT_TIER_ROLES) + list(SYSTEM_UTILITY_ROLES)
     all_partitioned = domain_roles + non_group_roles
     assert len(all_partitioned) == len(set(all_partitioned)) == 47
     assert set(all_partitioned) == set(ALL_TASK_ROLES)
+    assert set(ENGINEERING_HARNESS_ROLES).issubset(set(domain_roles))
 
     assert get_group_for_role(MONIKA_AGENT_ID) == ORCHESTRATION_GROUP_ID
     assert get_group_for_role("stage1_fundamental") == "macro"
-    assert get_group_for_role("coding_agent") is None
+    assert get_group_for_role("coding_agent") == "engineering_ops"
+    assert get_group_for_role("plan_architect") == "engineering_ops"
     assert is_fast_reflex_role("decision_position_guard") is True
     assert is_fast_reflex_role("stage1_fundamental") is False
     assert is_valid_agent_id("monika") is True

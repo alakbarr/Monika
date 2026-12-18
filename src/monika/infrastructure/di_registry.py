@@ -169,6 +169,10 @@ _PORT_FACTORY_SPECS: dict[str, tuple[str, str]] = {
         "monika.infrastructure.database.repositories.agent_workspace_repositories",
         "SqlAlchemyAgentRoomRepository",
     ),
+    "orchestration_store": (
+        "monika.infrastructure.database.repositories.orchestration_repository",
+        "SqlAlchemyOrchestrationRepository",
+    ),
     "agent_memory_store": (
         "monika.infrastructure.database.repositories.agent_workspace_repositories",
         "SqlAlchemyAgentMemoryRepository",

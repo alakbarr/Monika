@@ -19,23 +19,26 @@ from datetime import datetime
 from typing import Any, Optional, TypeVar, Union
 from collections.abc import Callable, Coroutine
 
-from monika.core.primitives.clock import clock
+from monika.core.primitives._event_base import AppEvent as AppEvent
+from monika.core.primitives.orchestration_events import (
+    AgentDirectiveCompletedEvent as AgentDirectiveCompletedEvent,
+    AgentDirectiveIssuedEvent as AgentDirectiveIssuedEvent,
+    AgentFeedbackIssuedEvent as AgentFeedbackIssuedEvent,
+    AgentObstacleReportedEvent as AgentObstacleReportedEvent,
+    AutonomousIncidentEvent as AutonomousIncidentEvent,
+    ExecutiveDigestReadyEvent as ExecutiveDigestReadyEvent,
+    ProactiveProposalSubmittedEvent as ProactiveProposalSubmittedEvent,
+    RoleExecutionObservedEvent as RoleExecutionObservedEvent,
+)
 
 logger = logging.getLogger("TradingAgent.EventBus")
 
-E = TypeVar("E", bound="AppEvent")
+E = TypeVar("E", bound=AppEvent)
 
 
 # ==============================================================================
 # 1. Event Type Definitions
 # ==============================================================================
-
-
-@dataclass(frozen=True, slots=True)
-class AppEvent:
-    """Base class for all application domain events."""
-
-    timestamp: datetime = field(default_factory=clock.now)
 
 
 @dataclass(frozen=True, slots=True)

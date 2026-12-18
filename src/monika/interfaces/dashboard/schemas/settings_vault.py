@@ -80,7 +80,7 @@ class BudgetAndLimitsUpdateRequest(BaseSchema):
 
 
 class BudgetClearPauseRequest(BaseSchema):
-    bucket: Optional[Literal["trading", "general"]] = None
+    bucket: Optional[Literal["trading", "general", "autonomous"]] = None
     reason: Optional[str] = Field(default="Budget pause cleared via Dashboard")
 
 

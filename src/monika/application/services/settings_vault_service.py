@@ -167,11 +167,12 @@ class SettingsVaultService:
         providers_cfg = llm_cfg.get("providers", {}) if isinstance(llm_cfg.get("providers"), dict) else {}
 
         buckets: Dict[str, Dict[str, Any]] = {}
-        for bucket_name in ("trading", "general"):
+        for bucket_name in ("trading", "general", "autonomous"):
             raw_bucket = cost_cfg.get(bucket_name)
             if isinstance(raw_bucket, dict):
+                default_enforce = bucket_name != "autonomous"
                 buckets[bucket_name] = {
-                    "enforce": bool(raw_bucket.get("enforce", True)),
+                    "enforce": bool(raw_bucket.get("enforce", default_enforce)),
                     "daily_budget_usd": raw_bucket.get("daily_budget_usd"),
                     "weekly_budget_usd": raw_bucket.get("weekly_budget_usd"),
                     "monthly_budget_usd": raw_bucket.get("monthly_budget_usd"),
@@ -273,11 +274,15 @@ class SettingsVaultService:
 
             if isinstance(patch.get("buckets"), dict):
                 for b_name, b_vals in patch["buckets"].items():
-                    if b_name not in ("trading", "general"):
+                    if b_name not in ("trading", "general", "autonomous"):
                         raise ValueError(f"Unsupported cost bucket: {b_name!r}")
-                    bucket_dict = b_vals.model_dump() if hasattr(b_vals, "model_dump") else dict(b_vals)
+                    bucket_dict = (
+                        b_vals.model_dump(exclude_unset=True) if hasattr(b_vals, "model_dump") else dict(b_vals)
+                    )
                     cur_bucket = dict(cost_sec.get(b_name) or {})
-                    cur_bucket.update({k: v for k, v in bucket_dict.items() if v is not None})
+                    for k, v in bucket_dict.items():
+                        if v is not None or k in ("daily_budget_usd", "weekly_budget_usd", "monthly_budget_usd"):
+                            cur_bucket[k] = v
                     cost_sec[b_name] = cur_bucket
 
             if isinstance(patch.get("provider_rate_limits"), dict):

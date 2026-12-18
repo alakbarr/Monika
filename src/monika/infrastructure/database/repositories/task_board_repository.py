@@ -454,6 +454,40 @@ class SqlAlchemyTaskBoardRepository(TaskBoardStorePort):
             rows = sess.execute(stmt).scalars().all()
             return [_to_dto(r) for r in rows]
 
+    def update_task_description(
+        self,
+        *,
+        session_id: str,
+        team_id: str,
+        task_id: str,
+        description: str,
+        now_ts: float,
+        db_path: Optional[Union[str, Path]] = None,
+    ) -> BoardTaskDTO:
+        with self._lock, self._session_scope(db_path) as sess:
+            row = sess.get(SharedTask, (session_id, team_id, task_id))
+            if row is None:
+                raise TaskNotFoundError(f"Task '{task_id}' was not found.")
+            row.description = description
+            row.updated_at = now_ts
+            row.revision = int(row.revision) + 1
+            return _to_dto(row)
+
+    def delete_task(
+        self,
+        *,
+        session_id: str,
+        team_id: str,
+        task_id: str,
+        db_path: Optional[Union[str, Path]] = None,
+    ) -> bool:
+        with self._lock, self._session_scope(db_path) as sess:
+            row = sess.get(SharedTask, (session_id, team_id, task_id))
+            if row is None:
+                return False
+            sess.delete(row)
+            return True
+
     def close(self, *, db_path: Optional[Union[str, Path]] = None) -> None:
         with self._lock:
             key = "__canonical__" if db_path is None else str(db_path)
