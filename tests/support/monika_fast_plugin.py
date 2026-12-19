@@ -29,6 +29,7 @@ class _FastTelemetryPlugin:
         self._active_file: str | None = None
         self._active_deps: set[str] = set()
         self._file_stats: dict[str, dict[str, Any]] = {}
+        self._deselected_files: set[str] = set()
         self.passed = 0
         self.failed = 0
         self.skipped = 0
@@ -107,6 +108,12 @@ class _FastTelemetryPlugin:
         del session
         self._collect_s = time.perf_counter() - self._t0
 
+    def pytest_deselected(self, items: list[Any]) -> None:
+        for item in items:
+            rel_file = item.nodeid.split("::", 1)[0].replace("\\", "/")
+            if rel_file:
+                self._deselected_files.add(rel_file)
+
     def pytest_runtest_protocol(self, item: Any, nextitem: Any) -> None:
         del nextitem
         rel_file = item.nodeid.split("::", 1)[0].replace("\\", "/")
@@ -155,6 +162,9 @@ class _FastTelemetryPlugin:
             rss_mb = round(psutil.Process().memory_info().rss / (1024 * 1024), 1)
         except Exception:
             rss_mb = 0.0
+        for rel_file in self._deselected_files:
+            if rel_file not in self._file_stats:
+                self._file_stats[rel_file] = {"duration_s": 0.0, "outcome": "deselected", "count": 0, "deps": []}
         for info in self._file_stats.values():
             info["duration_s"] = round(float(info["duration_s"]), 4)
         payload = {

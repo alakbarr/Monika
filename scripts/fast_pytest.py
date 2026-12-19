@@ -196,6 +196,10 @@ def _run_shards(
                 )
                 for rel, info in data.get("files", {}).items():
                     merged_files[str(rel)] = dict(info)
+                if rc in (0, 5):
+                    for rel in shards[idx]:
+                        if rel not in merged_files:
+                            merged_files[rel] = {"duration_s": 0.0, "outcome": "deselected", "count": 0, "deps": []}
             else:
                 exit_code = rc or 1
                 shard_summaries.append(f"gw{idx}: rc={rc} (missing telemetry JSON)")
@@ -260,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
     baseline_commit = "unknown"
     full_cold_run = not smart_mode
     if smart_mode:
-        plan = smart_cache.plan_smart_run(REPO_ROOT, all_files)
+        plan = smart_cache.plan_smart_run(REPO_ROOT, all_files, marker=args.marker)
         if plan.mode == "cold_fallback":
             print(f"[SMART -> COLD FALLBACK] {plan.fallback_reason}")
             target_files = list(plan.to_run)
@@ -299,7 +303,13 @@ def main(argv: list[str] | None = None) -> int:
             {rel: float(info.get("duration_s", 0.0)) for rel, info in merged_files.items() if isinstance(info, dict)},
         )
         if record_deps:
-            smart_cache.update_smart_cache(REPO_ROOT, global_salt, merged_files, full_cold_run=full_cold_run)
+            smart_cache.update_smart_cache(
+                REPO_ROOT,
+                global_salt,
+                merged_files,
+                full_cold_run=full_cold_run,
+                marker=args.marker,
+            )
 
     wall_s = summary["wall_s"]
     passed = summary["passed"]

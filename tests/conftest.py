@@ -351,6 +351,11 @@ def _reset_singletons() -> None:
             from monika.application.agent.harness.turn_journal import close_turn_journal
 
             close_turn_journal()
+
+        if "monika.application.graph.nodes.debate.helpers" in sys.modules:
+            from monika.application.graph.nodes.debate.helpers import sync_facade_patches
+
+            sync_facade_patches()
     finally:
         container_logger.setLevel(prev_container_level)
 

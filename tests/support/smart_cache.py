@@ -4,10 +4,11 @@ Fail-closed guarantees:
 - Global salt covers Python version/platform, conftest.py files, pytest.ini, pyproject.toml,
   alembic.ini, config/settings.example.yaml, Alembic migrations, OpenAPI schema artifacts,
   native Rust binaries, and the fast runner/cache implementation itself.
-- Any global salt change, missing/corrupt DB, new test file, missing dynamic dep record,
-  or prior failure forces execution (or full cold fallback).
-- Repo-scanning tests (architecture/, e2e/, or glob/rglob/os.walk users) carry a full
-  repository manifest dependency so new/changed files always trigger them.
+- Marker expression changes force a cold fallback so deselected tests can never produce false-greens.
+- Any global salt change, missing/corrupt DB, new test file, prior failure, or changed dependency
+  content (SHA-256, memoized by mtime_ns+size) forces execution of every transitively affected test.
+- Repo-scanning tests (architecture/, e2e/, or glob/rglob/os.walk users) carry a content-addressed
+  repository manifest dependency so newly added or modified files always trigger them.
 """
 
 from __future__ import annotations
@@ -24,11 +25,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-GRAPH_VERSION = "1"
+GRAPH_VERSION = "2"
 CACHE_DB_REL = Path(".pytest_cache") / "monika_depgraph.sqlite"
 DURATIONS_REL = Path(".pytest_cache") / "monika_file_durations.json"
 _MONIKA_STR_RE = re.compile(r"monika(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
 _FS_SCAN_TOKENS = ("rglob(", "os.walk(", ".glob(")
+_MANIFEST_DIRS = ("src/monika", "scripts", "config", "deploy", "tests/support")
 
 
 @dataclass(frozen=True)
@@ -108,14 +110,59 @@ def compute_global_salt(repo_root: Path) -> str:
     return hasher.hexdigest()
 
 
+def _scan_manifest_files(repo_root: Path) -> list[tuple[str, int, int]]:
+    """Fast os.scandir walk returning sorted (rel_posix, mtime_ns, size) for manifest directories."""
+    root_str = str(repo_root)
+    root_len = len(root_str) + 1
+    out: list[tuple[str, int, int]] = []
+    for sub in _MANIFEST_DIRS:
+        start = os.path.join(root_str, sub.replace("/", os.sep))
+        if not os.path.isdir(start):
+            continue
+        stack = [start]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        if name == "__pycache__":
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif not name.endswith((".pyc", ".pyo")):
+                            st = entry.stat(follow_symlinks=False)
+                            rel = entry.path[root_len:].replace("\\", "/")
+                            out.append((rel, st.st_mtime_ns, st.st_size))
+            except OSError:
+                continue
+    out.sort(key=lambda item: item[0])
+    return out
+
+
 class FileHasher:
-    """Per-invocation memoized SHA-256 hasher optionally backed by SQLite (mtime_ns, size) stat cache."""
+    """Per-invocation memoized SHA-256 hasher backed by SQLite (mtime_ns, size) stat cache."""
 
     def __init__(self, repo_root: Path, stat_cache: dict[str, tuple[int, int, str]] | None = None) -> None:
         self.repo_root = repo_root.resolve()
         self._cache: dict[str, str] = {}
         self._stat_cache: dict[str, tuple[int, int, str]] = stat_cache if stat_cache is not None else {}
         self.dirty_stats: dict[str, tuple[int, int, str]] = {}
+
+    def digest_with_stat(self, rel_posix: str, mtime_ns: int, size: int) -> str:
+        cached = self._cache.get(rel_posix)
+        if cached is not None:
+            return cached
+        prev = self._stat_cache.get(rel_posix)
+        if prev is not None and prev[0] == mtime_ns and prev[1] == size:
+            val = prev[2]
+        else:
+            val = _sha256_file(self.repo_root / rel_posix)
+            entry = (mtime_ns, size, val)
+            self._stat_cache[rel_posix] = entry
+            self.dirty_stats[rel_posix] = entry
+        self._cache[rel_posix] = val
+        return val
 
     def digest(self, rel_posix: str) -> str:
         cached = self._cache.get(rel_posix)
@@ -127,35 +174,17 @@ class FileHasher:
         except OSError:
             self._cache[rel_posix] = "MISSING"
             return "MISSING"
-        prev = self._stat_cache.get(rel_posix)
-        if prev is not None and prev[0] == st.st_mtime_ns and prev[1] == st.st_size:
-            val = prev[2]
-        else:
-            val = _sha256_file(fp)
-            entry = (st.st_mtime_ns, st.st_size, val)
-            self._stat_cache[rel_posix] = entry
-            self.dirty_stats[rel_posix] = entry
-        self._cache[rel_posix] = val
-        return val
+        return self.digest_with_stat(rel_posix, st.st_mtime_ns, st.st_size)
 
     def repo_manifest_digest(self) -> str:
+        """Content-addressed SHA-256 manifest (insensitive to mtime-only restores/touches)."""
         cached = self._cache.get("<repo_manifest>")
         if cached is not None:
             return cached
         hasher = hashlib.sha256()
-        for sub in ("src/monika", "scripts", "config", "deploy", "tests/support"):
-            root = self.repo_root / sub
-            if not root.is_dir():
-                continue
-            for fp in sorted(root.rglob("*")):
-                if not fp.is_file() or "__pycache__" in fp.parts or fp.suffix in (".pyc", ".pyo"):
-                    continue
-                rel = fp.relative_to(self.repo_root).as_posix()
-                try:
-                    st = fp.stat()
-                except OSError:
-                    continue
-                hasher.update(f"{rel}:{st.st_mtime_ns}:{st.st_size}\n".encode("utf-8"))
+        for rel, mtime_ns, size in _scan_manifest_files(self.repo_root):
+            sha = self.digest_with_stat(rel, mtime_ns, size)
+            hasher.update(f"{rel}:{sha}\n".encode("utf-8"))
         val = hasher.hexdigest()
         self._cache["<repo_manifest>"] = val
         return val
@@ -294,11 +323,28 @@ def _open_db(db_path: Path) -> sqlite3.Connection:
             deps_json TEXT NOT NULL,
             merkle_sha TEXT NOT NULL,
             outcome TEXT NOT NULL,
+            is_sentinel INTEGER NOT NULL DEFAULT 0,
             duration_s REAL NOT NULL,
             updated_at TEXT NOT NULL
         )
         """
     )
+    cols = {str(row[1]) for row in conn.execute("PRAGMA table_info(file_deps)").fetchall()}
+    if "is_sentinel" not in cols:
+        conn.execute("DROP TABLE file_deps")
+        conn.execute(
+            """
+            CREATE TABLE file_deps (
+                test_file TEXT PRIMARY KEY,
+                deps_json TEXT NOT NULL,
+                merkle_sha TEXT NOT NULL,
+                outcome TEXT NOT NULL,
+                is_sentinel INTEGER NOT NULL DEFAULT 0,
+                duration_s REAL NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS file_stat_cache (
@@ -421,8 +467,13 @@ def compute_static_closure(
     return visited, is_sentinel
 
 
-def plan_smart_run(repo_root: Path, all_test_files: list[str]) -> SmartPlan:
-    """Compare current Merkle hashes against the last green baseline and decide which files must execute."""
+def plan_smart_run(
+    repo_root: Path,
+    all_test_files: list[str],
+    *,
+    marker: str = "not live and not network",
+) -> SmartPlan:
+    """Compare current content hashes against the last green baseline in O(unique files) time."""
     repo_root = repo_root.resolve()
     global_salt = compute_global_salt(repo_root)
     db_path = repo_root / CACHE_DB_REL
@@ -453,17 +504,45 @@ def plan_smart_run(repo_root: Path, all_test_files: list[str]) -> SmartPlan:
                     merkle_map={},
                     baseline_commit=meta_rows.get("last_commit", "unknown"),
                 )
+            if meta_rows.get("last_marker", "") != marker:
+                return SmartPlan(
+                    mode="cold_fallback",
+                    fallback_reason=f"marker changed ({meta_rows.get('last_marker')!r} -> {marker!r})",
+                    to_run=tuple(all_test_files),
+                    cached_count=0,
+                    global_salt=global_salt,
+                    merkle_map={},
+                    baseline_commit=meta_rows.get("last_commit", "unknown"),
+                )
             baseline_commit = meta_rows.get("last_commit", "unknown")
-            stored_rows = {
-                row[0]: (row[1], row[2], row[3])
-                for row in conn.execute("SELECT test_file, deps_json, merkle_sha, outcome FROM file_deps").fetchall()
-            }
-            file_stats, static_stats = _load_stat_caches(conn)
+            prev_manifest_sha = meta_rows.get("last_manifest_sha", "")
+            stored_rows: dict[str, tuple[set[str], str, str, bool]] = {}
+            all_paths: set[str] = set(all_test_files)
+            for test_file, deps_json, prev_sha, prev_outcome, is_sent in conn.execute(
+                "SELECT test_file, deps_json, merkle_sha, outcome, is_sentinel FROM file_deps"
+            ).fetchall():
+                try:
+                    deps_set = set(json.loads(deps_json))
+                except ValueError:
+                    continue
+                stored_rows[str(test_file)] = (deps_set, str(prev_sha), str(prev_outcome), bool(is_sent))
+                all_paths.update(deps_set)
 
+            file_stats, _ = _load_stat_caches(conn)
+            prev_shas = {rel: entry[2] for rel, entry in file_stats.items()}
             hasher = FileHasher(repo_root, stat_cache=file_stats)
-            mod_map = build_module_map(repo_root)
-            direct_cache: dict[str, tuple[set[str], bool]] = {}
-            dirty_static: dict[str, tuple[int, int, set[str], bool]] = {}
+
+            # Check every unique referenced path ONCE (O(unique_files), avoiding 1.9M redundant hashes).
+            changed_files: set[str] = set()
+            for rel_path in all_paths:
+                old_sha = prev_shas.get(rel_path)
+                cur_sha = hasher.digest(rel_path)
+                if old_sha is None or cur_sha != old_sha or cur_sha == "MISSING":
+                    changed_files.add(rel_path)
+
+            cur_manifest_sha = hasher.repo_manifest_digest()
+            manifest_changed = cur_manifest_sha != prev_manifest_sha
+
             to_run: list[str] = []
             merkle_map: dict[str, str] = {}
             cached_count = 0
@@ -473,29 +552,19 @@ def plan_smart_run(repo_root: Path, all_test_files: list[str]) -> SmartPlan:
                 if row is None:
                     to_run.append(rel)
                     continue
-                deps_json, prev_sha, prev_outcome = row
-                if prev_outcome != "passed":
+                deps_set, prev_sha, prev_outcome, is_sentinel = row
+                if prev_outcome not in ("passed", "deselected"):
                     to_run.append(rel)
                     continue
-                try:
-                    dyn_deps = set(json.loads(deps_json))
-                except ValueError:
+                if rel in changed_files or (deps_set & changed_files) or (is_sentinel and manifest_changed):
                     to_run.append(rel)
                     continue
-                static_deps, is_sentinel = compute_static_closure(
-                    repo_root, {rel}, mod_map, direct_cache, static_stats, dirty_static
-                )
-                all_deps = (dyn_deps | static_deps) - {rel}
-                cur_sha = compute_merkle_sha(rel, all_deps, global_salt, hasher, is_sentinel=is_sentinel)
-                merkle_map[rel] = cur_sha
-                if cur_sha == prev_sha:
-                    cached_count += 1
-                else:
-                    to_run.append(rel)
+                merkle_map[rel] = prev_sha
+                cached_count += 1
 
-            if hasher.dirty_stats or dirty_static:
+            if hasher.dirty_stats:
                 with conn:
-                    _flush_stat_caches(conn, hasher.dirty_stats, dirty_static)
+                    _flush_stat_caches(conn, hasher.dirty_stats, {})
         finally:
             conn.close()
     except (sqlite3.Error, OSError, ValueError) as exc:
@@ -526,10 +595,10 @@ def update_smart_cache(
     file_results: dict[str, dict[str, object]],
     *,
     full_cold_run: bool,
+    marker: str = "not live and not network",
 ) -> None:
-    """Persist Merkle hashes and dynamic+static dependencies for executed test files."""
+    """Persist content-addressed Merkle hashes and dynamic+static dependencies for executed test files."""
     repo_root = repo_root.resolve()
-    hasher = FileHasher(repo_root)
     mod_map = build_module_map(repo_root)
     direct_cache: dict[str, tuple[set[str], bool]] = {}
     now_iso = datetime.now(UTC).isoformat()
@@ -539,12 +608,12 @@ def update_smart_cache(
     try:
         file_stats, static_stats = _load_stat_caches(conn)
         hasher = FileHasher(repo_root, stat_cache=file_stats)
+        cur_manifest_sha = hasher.repo_manifest_digest()
         dirty_static: dict[str, tuple[int, int, set[str], bool]] = {}
-        rows_to_upsert: list[tuple[str, str, str, str, float, str]] = []
+        rows_to_upsert: list[tuple[str, str, str, str, int, float, str]] = []
         for rel, info in file_results.items():
             raw_deps = info.get("deps")
             dyn_deps = {str(d) for d in raw_deps} if isinstance(raw_deps, list) else set()
-            # Filter out stale/missing paths outside repo
             dyn_deps = {d for d in dyn_deps if d != rel and (repo_root / d).is_file()}
             static_deps, is_sentinel = compute_static_closure(
                 repo_root, {rel}, mod_map, direct_cache, static_stats, dirty_static
@@ -553,36 +622,38 @@ def update_smart_cache(
             outcome = str(info.get("outcome", "failed"))
             duration_s = float(info.get("duration_s", 0.0))
             merkle_sha = compute_merkle_sha(rel, set(all_deps), global_salt, hasher, is_sentinel=is_sentinel)
-            rows_to_upsert.append((rel, json.dumps(all_deps), merkle_sha, outcome, duration_s, now_iso))
+            rows_to_upsert.append(
+                (rel, json.dumps(all_deps), merkle_sha, outcome, int(is_sentinel), duration_s, now_iso)
+            )
 
         with conn:
             if full_cold_run:
                 conn.execute("DELETE FROM file_deps")
             conn.executemany(
                 """
-                INSERT INTO file_deps (test_file, deps_json, merkle_sha, outcome, duration_s, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO file_deps (test_file, deps_json, merkle_sha, outcome, is_sentinel, duration_s, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(test_file) DO UPDATE SET
                     deps_json = excluded.deps_json,
                     merkle_sha = excluded.merkle_sha,
                     outcome = excluded.outcome,
+                    is_sentinel = excluded.is_sentinel,
                     duration_s = excluded.duration_s,
                     updated_at = excluded.updated_at
                 """,
                 rows_to_upsert,
             )
             _flush_stat_caches(conn, hasher.dirty_stats, dirty_static)
-            conn.execute(
-                "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            meta_updates = (
                 ("global_salt", global_salt),
-            )
-            conn.execute(
-                "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 ("graph_version", GRAPH_VERSION),
-            )
-            conn.execute(
-                "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 ("last_commit", commit),
+                ("last_marker", marker),
+                ("last_manifest_sha", cur_manifest_sha),
+            )
+            conn.executemany(
+                "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                meta_updates,
             )
     finally:
         conn.close()
