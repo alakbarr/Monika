@@ -19,6 +19,7 @@ import yaml
 from monika.core import container as bootstrap_mod
 from monika.application.analysis.strategies.base_strategy import EdgeSignal, EdgeStrategy
 from monika.application.analysis.tools.registry import CORE_PROTECTED_TOOLS, ToolDefinition, ToolRegistry
+from monika.application.analysis.tools.tool_catalog import default_tool_catalog
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 from monika.application.plugins.engine import discovery, engine as engine_mod, engine_lifecycle, installer
 from monika.application.plugins.engine.contract import PluginCategory, PluginMetadata, TradingPlugin
@@ -58,6 +59,49 @@ class _DummyStrategy(EdgeStrategy):
 
     async def evaluate(self, session: Any, symbol: str, settings: dict, as_of: Any = None) -> EdgeSignal:
         return EdgeSignal(strategy_id=self.strategy_id, symbol=symbol, direction=None, valid=False, confidence=0.0)
+
+
+@pytest.fixture(autouse=True)
+def isolate_plugin_tool_catalog() -> Any:
+    """Snapshot and restore default_tool_catalog in-place so plugin tests never leak tools across shards."""
+    with default_tool_catalog.lock:
+        orig_definitions = dict(default_tool_catalog.definitions)
+        orig_toolsets = {k: set(v) for k, v in default_tool_catalog.toolsets.items()}
+        orig_handlers = dict(default_tool_catalog.handlers)
+        orig_handler_classes = dict(default_tool_catalog.handler_classes)
+        orig_legacy_aliases = dict(default_tool_catalog.legacy_aliases)
+        orig_categories = {k: list(v) for k, v in default_tool_catalog.categories.items()}
+        orig_entries = dict(default_tool_catalog.entries)
+        orig_unified_aliases = dict(default_tool_catalog.unified_aliases)
+        orig_post_domain_hooks = list(default_tool_catalog.post_domain_hooks)
+    try:
+        yield
+    finally:
+        with default_tool_catalog.lock:
+            default_tool_catalog.definitions.clear()
+            default_tool_catalog.definitions.update(orig_definitions)
+            default_tool_catalog.toolsets.clear()
+            default_tool_catalog.toolsets.update({k: set(v) for k, v in orig_toolsets.items()})
+            default_tool_catalog.handlers.clear()
+            default_tool_catalog.handlers.update(orig_handlers)
+            default_tool_catalog.handler_classes.clear()
+            default_tool_catalog.handler_classes.update(orig_handler_classes)
+            default_tool_catalog.legacy_aliases.clear()
+            default_tool_catalog.legacy_aliases.update(orig_legacy_aliases)
+            default_tool_catalog.categories.clear()
+            default_tool_catalog.categories.update({k: list(v) for k, v in orig_categories.items()})
+            default_tool_catalog.entries.clear()
+            default_tool_catalog.entries.update(orig_entries)
+            default_tool_catalog.unified_aliases.clear()
+            default_tool_catalog.unified_aliases.update(orig_unified_aliases)
+            default_tool_catalog.post_domain_hooks[:] = orig_post_domain_hooks
+        default_tool_catalog.invalidate_schema_cache()
+        reg = ToolRegistry.get_instance()
+        reg._tools = default_tool_catalog.definitions
+        reg._handlers = default_tool_catalog.handlers
+        unified_tool_registry._tools = default_tool_catalog.entries
+        PluginEngine.reset()
+        HookDispatcher.reset()
 
 
 class _DummyBroker(TradingPlugin):
@@ -238,9 +282,10 @@ async def test_hooks_module_full_coverage(monkeypatch: pytest.MonkeyPatch) -> No
         with pytest.raises(KeyError):
             await disp.execute_tool("completely_missing_tool")
     finally:
-        reg._tools = orig_tools
-        reg._handlers = orig_handlers
-        monkeypatch.setattr(unified_tool_registry, "_tools", dict(unified_tool_registry._tools))
+        reg._tools.clear()
+        reg._tools.update(orig_tools)
+        reg._handlers.clear()
+        reg._handlers.update(orig_handlers)
 
     with monkeypatch.context() as mp:
         mp.setitem(sys.modules, "monika.application.analysis.tools.unified_registry", None)
@@ -375,8 +420,10 @@ def test_sync_functional_adapter_no_event_loop_and_engine_basics(
         eng_bare.unregister_tool_from_plugin("x_fail")
         monkeypatch.undo()
     finally:
-        reg._tools = orig_tools
-        reg._handlers = orig_handlers
+        reg._tools.clear()
+        reg._tools.update(orig_tools)
+        reg._handlers.clear()
+        reg._handlers.update(orig_handlers)
 
     assert eng_bare.register_command("my_cmd", lambda _a: None, "desc", "man_dict") is True
     assert eng_bare.unregister_command("my_cmd") is True
