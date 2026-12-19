@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import asyncio
 import copy
+
+_retry_sleep = asyncio.sleep
 from decimal import Decimal
 import json
 import logging
@@ -172,7 +174,7 @@ class TurnRunner:
                             f"[UnifiedAgentLoop] Transient error on turn {turns} step {total_steps} "
                             f"({exc}). In-step retry {in_step_retries}/{MAX_IN_STEP_RETRIES} in {backoff:.1f}s."
                         )
-                        await asyncio.sleep(backoff)
+                        await _retry_sleep(backoff)
                     else:
                         logger.error(f"[UnifiedAgentLoop] Fatal error on turn {turns}: {exc}")
                         break

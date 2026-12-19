@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+
+_flush_sleep = asyncio.sleep
 import logging
 import threading
 import time
@@ -186,7 +188,7 @@ class GeminiRateLimiter:
     @classmethod
     async def _flush_state_task(cls, delay: float) -> None:
         if delay > 0.0:
-            await asyncio.sleep(delay)
+            await _flush_sleep(delay)
         with cls._STATE_LOCK:
             cls._save_scheduled = False
         await asyncio.to_thread(cls._save_state)

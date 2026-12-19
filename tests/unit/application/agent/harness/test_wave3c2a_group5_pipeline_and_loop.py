@@ -3583,6 +3583,7 @@ async def test_stream_relay_turn_runner_and_unified_loop_all_branches(
 
         ret_h._invoke_llm_step = _always_transient
         ret_h._try_fallback_swap = lambda *_a, **_kw: False
+        monkeypatch.setattr(turn_runner, "_retry_sleep", lambda *_a, **_kw: _orig_sleep(0))
         assert (await TR.execute_llm_turn_with_retries(ret_h, ret_surf, [], [], "sys", 1, 0, 5.0, "general", lats))[
             1
         ] is not None

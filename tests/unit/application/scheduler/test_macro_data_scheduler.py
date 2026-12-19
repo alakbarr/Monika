@@ -1,9 +1,42 @@
+from contextlib import ExitStack
 from datetime import datetime, timezone
 import asyncio
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 from tests.conftest import create_mock_async_session
 from monika.application.scheduler.macro_data_scheduler import MacroDataScheduler
+
+
+def _enter_extra_macro_mocks(stack: ExitStack) -> None:
+    stack.enter_context(
+        patch(
+            "monika.infrastructure.data_ingestion.sources.cross_asset_macro_fetcher.CrossAssetMacroFetcher",
+            return_value=AsyncMock(fetch_all=AsyncMock(return_value={"saved": 0})),
+        )
+    )
+    stack.enter_context(
+        patch(
+            "monika.infrastructure.data_ingestion.sources.equity_earnings_calendar.EquityEarningsCalendarFetcher",
+            return_value=AsyncMock(fetch_all=AsyncMock(return_value={"saved": 0})),
+        )
+    )
+    stack.enter_context(
+        patch(
+            "monika.infrastructure.data_ingestion.sources.prediction_market.PredictionMarketClient",
+            return_value=AsyncMock(
+                ingest_and_persist=AsyncMock(return_value={"events_count": 0, "sentiment_bias": "neutral"})
+            ),
+        )
+    )
+    stack.enter_context(
+        patch(
+            "monika.infrastructure.data_ingestion.sources.stablecoin_liquidity.DefiLlamaStablecoinFetcher",
+            return_value=AsyncMock(
+                is_stale=AsyncMock(return_value=True),
+                fetch=AsyncMock(return_value={"liquidity_regime": "neutral"}),
+            ),
+        )
+    )
 
 
 class TestMacroDataScheduler:
@@ -132,7 +165,9 @@ class TestMacroDataScheduler:
             mock_router.ensure_report_available.return_value = True
             mock_router_cls.return_value = mock_router
 
-            res = await scheduler.refresh_macro_data()
+            with ExitStack() as stack:
+                _enter_extra_macro_mocks(stack)
+                res = await scheduler.refresh_macro_data()
 
             assert "btc_funding" in res
             assert "binance_sentiment" in res
@@ -267,7 +302,9 @@ class TestMacroDataScheduler:
             mock_router.ensure_report_available.return_value = True
             mock_router_cls.return_value = mock_router
 
-            res = await scheduler.refresh_macro_data()
+            with ExitStack() as stack:
+                _enter_extra_macro_mocks(stack)
+                res = await scheduler.refresh_macro_data()
 
             assert "systemic_liquidity_and_stress" in res
             stress_info = res["systemic_liquidity_and_stress"]
@@ -299,12 +336,19 @@ class TestMacroDataScheduler:
             ) as mock_bn_cls,
             patch("monika.infrastructure.data_ingestion.sources.fear_greed.FearGreedFetcher") as mock_fg_cls,
             patch("monika.infrastructure.data_ingestion.sources.fred_treasury_yield.FREDDataFetcher") as mock_fred_cls,
+            patch(
+                "monika.infrastructure.data_ingestion.sources.stablecoin_liquidity.DefiLlamaStablecoinFetcher"
+            ) as mock_sc_cls,
         ):
             mock_get_session.return_value.__aenter__.return_value = mock_session
             mock_cg_cls.return_value = AsyncMock(fetch=AsyncMock(return_value={"funding_rate": 0.0002}))
             mock_bn_cls.return_value = AsyncMock(fetch=AsyncMock(return_value={"long_ratio": 0.6}))
             mock_fg_cls.return_value = AsyncMock(
                 fetch=AsyncMock(return_value={"current_value": 50, "classification": "Neutral"})
+            )
+            mock_sc_cls.return_value = AsyncMock(
+                is_stale=AsyncMock(return_value=True),
+                fetch=AsyncMock(return_value={"liquidity_regime": "neutral"}),
             )
 
             res = await scheduler.refresh_macro_data()

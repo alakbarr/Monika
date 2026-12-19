@@ -1,10 +1,12 @@
 import asyncio
 import atexit
 import contextlib
+import inspect
 import itertools
 import logging
 import os
 import shutil
+import socket
 import sqlite3
 import sys
 import tempfile
@@ -403,6 +405,20 @@ def isolate_runtime_environment_and_state(monkeypatch, request):
         monkeypatch.setattr(vault._file_vault, "_explicit_key_path", isolated_vault_dir / "vault.key", raising=False)
         monkeypatch.setattr(vault._file_vault, "_initialized", False, raising=False)
         monkeypatch.setattr(vault._file_vault, "_initialized_path", None, raising=False)
+        if not any(
+            s in nodeid for s in ("test_credential_vault", "test_security_full_coverage", "test_wave1_fail_closed")
+        ):
+            orig_restrict = type(vault._file_vault)._restrict_file_permissions
+
+            def _skip_icacls_for_isolated_temp(path: Path) -> None:
+                try:
+                    if path.resolve().is_relative_to(_worker_iso_root.resolve()):
+                        return
+                except OSError:
+                    pass
+                orig_restrict(path)
+
+            monkeypatch.setattr(vault._file_vault, "_restrict_file_permissions", _skip_icacls_for_isolated_temp)
         reset_redaction_state_for_testing()
 
     _reset_singletons()
@@ -463,10 +479,137 @@ def _clear_provider_pools() -> None:
         EndpointBlackhole.reset()
 
 
+_ORIG_ASYNCIO_SLEEP = asyncio.sleep
+_ORIG_SOCKET_CONNECT = socket.socket.connect
+_ORIG_SOCKET_CONNECT_EX = socket.socket.connect_ex
+_ORIG_LOOP_CREATE_CONNECTION = asyncio.BaseEventLoop.create_connection
+_ORIG_LOOP_SOCK_CONNECT = asyncio.BaseEventLoop.sock_connect
+_MT5_BLOCK_ACTIVE = False
+_MT5_BLOCKERS_INSTALLED = False
+_NET_BLOCK_ACTIVE = False
+_NET_BLOCKERS_INSTALLED = False
+_CURRENT_NODEID = ""
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost", "0.0.0.0", "", "::"})
+_MT5_BLOCKED_ATTRS = (
+    "initialize",
+    "login",
+    "shutdown",
+    "order_send",
+    "order_check",
+    "account_info",
+    "terminal_info",
+    "positions_get",
+    "orders_get",
+    "history_deals_get",
+    "history_orders_get",
+    "symbol_info",
+    "symbol_info_tick",
+    "symbol_select",
+    "copy_rates_from_pos",
+    "copy_rates_range",
+    "copy_ticks_from",
+    "market_book_get",
+    "market_book_add",
+    "market_book_release",
+)
+
+
+def _is_loopback_address(address: object) -> bool:
+    if isinstance(address, (str, bytes)):
+        return True
+    if isinstance(address, tuple) and address:
+        host = address[0]
+        if isinstance(host, bytes):
+            host = host.decode("ascii", errors="ignore")
+        if isinstance(host, str):
+            norm = host.strip().lower()
+            return norm in _LOOPBACK_HOSTS or norm.startswith("127.")
+    return False
+
+
+def _install_network_blockers_once() -> None:
+    global _NET_BLOCKERS_INSTALLED
+    if _NET_BLOCKERS_INSTALLED:
+        return
+    _NET_BLOCKERS_INSTALLED = True
+
+    def _guarded_connect(self: socket.socket, address: object):
+        if _NET_BLOCK_ACTIVE and not _is_loopback_address(address):
+            raise RuntimeError(
+                f"Offline test environment: outbound socket.connect({address!r}) blocked in '{_CURRENT_NODEID}'"
+            )
+        return _ORIG_SOCKET_CONNECT(self, address)
+
+    def _guarded_connect_ex(self: socket.socket, address: object):
+        if _NET_BLOCK_ACTIVE and not _is_loopback_address(address):
+            raise RuntimeError(
+                f"Offline test environment: outbound socket.connect_ex({address!r}) blocked in '{_CURRENT_NODEID}'"
+            )
+        return _ORIG_SOCKET_CONNECT_EX(self, address)
+
+    socket.socket.connect = _guarded_connect
+    socket.socket.connect_ex = _guarded_connect_ex
+
+    async def _guarded_create_connection(
+        self: asyncio.BaseEventLoop, protocol_factory, host=None, port=None, *args, **kwargs
+    ):
+        if _NET_BLOCK_ACTIVE and host is not None and not _is_loopback_address((host, port)):
+            raise RuntimeError(
+                f"Offline test environment: outbound asyncio.create_connection({host!r}, {port!r}) blocked in '{_CURRENT_NODEID}'"
+            )
+        return await _ORIG_LOOP_CREATE_CONNECTION(self, protocol_factory, host, port, *args, **kwargs)
+
+    async def _guarded_sock_connect(self: asyncio.BaseEventLoop, sock: socket.socket, address: object):
+        if _NET_BLOCK_ACTIVE and not _is_loopback_address(address):
+            raise RuntimeError(
+                f"Offline test environment: outbound asyncio.sock_connect({address!r}) blocked in '{_CURRENT_NODEID}'"
+            )
+        return await _ORIG_LOOP_SOCK_CONNECT(self, sock, address)
+
+    asyncio.BaseEventLoop.create_connection = _guarded_create_connection
+    asyncio.BaseEventLoop.sock_connect = _guarded_sock_connect
+
+
+def _install_mt5_blockers_once() -> None:
+    global _MT5_BLOCKERS_INSTALLED
+    if _MT5_BLOCKERS_INSTALLED:
+        return
+    try:
+        import MetaTrader5 as _real_mt5
+    except ImportError:
+        _MT5_BLOCKERS_INSTALLED = True
+        return
+    if not isinstance(_real_mt5, types.ModuleType):
+        return
+    _MT5_BLOCKERS_INSTALLED = True
+
+    for _mt5_attr in _MT5_BLOCKED_ATTRS:
+        if hasattr(_real_mt5, _mt5_attr):
+            _orig_fn = getattr(_real_mt5, _mt5_attr)
+
+            def _make_guard(name: str, orig: object):
+                def _guarded_mt5(*args: object, **kwargs: object):
+                    if _MT5_BLOCK_ACTIVE:
+                        raise RuntimeError(
+                            f"Offline test environment: unmocked MetaTrader5.{name} blocked in '{_CURRENT_NODEID}'"
+                        )
+                    return orig(*args, **kwargs)
+
+                return _guarded_mt5
+
+            setattr(_real_mt5, _mt5_attr, _make_guard(_mt5_attr, _orig_fn))
+
+
+async def _fast_offline_yield(_delay: float) -> None:
+    await _ORIG_ASYNCIO_SLEEP(0)
+
+
 @pytest.fixture(autouse=True)
 def protect_external_boundaries(monkeypatch, request):
-    """Block live Telegram, external LLM HTTP/OpenAI sockets, and live DB sessionmaker unless opted in."""
+    """Block live Telegram, external LLM HTTP/OpenAI sockets, MT5 IPC, outbound network, and live DB sessionmaker."""
+    global _MT5_BLOCK_ACTIVE, _NET_BLOCK_ACTIVE, _CURRENT_NODEID
     nodeid = request.node.nodeid
+    _CURRENT_NODEID = nodeid
     if "test_bot.py" not in nodeid and "test_notifier.py" not in nodeid:
         monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "")
         monkeypatch.setenv("TELEGRAM_ADMIN_CHAT_ID", "")
@@ -484,7 +627,13 @@ def protect_external_boundaries(monkeypatch, request):
     if "openai" in sys.modules:
         monkeypatch.setattr("openai.AsyncOpenAI", MagicMock(side_effect=_make_mock_async_openai))
 
-    if request.node.get_closest_marker("live") is None and request.node.get_closest_marker("network") is None:
+    is_live = request.node.get_closest_marker("live") is not None
+    is_network = request.node.get_closest_marker("network") is not None
+    _install_network_blockers_once()
+    prev_net = _NET_BLOCK_ACTIVE
+    _NET_BLOCK_ACTIVE = not is_live and not is_network
+
+    if _NET_BLOCK_ACTIVE:
         if "monika.infrastructure.providers.gemini_provider" in sys.modules:
             import monika.infrastructure.providers.gemini_provider as gem_mod
 
@@ -495,45 +644,42 @@ def protect_external_boundaries(monkeypatch, request):
             )
             monkeypatch.setattr(gem_mod, "fetch_with_retry", AsyncMock(return_value=None))
 
-    if request.node.get_closest_marker("live") is None:
-        try:
-            import MetaTrader5 as _real_mt5
-        except ImportError:
-            _real_mt5 = None
-        if _real_mt5 is not None and isinstance(_real_mt5, types.ModuleType):
+        if "curl_cffi.requests" in sys.modules:
+            import curl_cffi.requests as _cc_req
 
-            def _make_mt5_blocker(fn_name: str):
-                def _blocked_mt5(*_args, **_kwargs):
-                    raise RuntimeError(
-                        f"Offline test environment: unmocked MetaTrader5.{fn_name} blocked in '{nodeid}'"
-                    )
+            def _blocked_cc_req(self, method: str, url: str, *_a: object, **_kw: object):
+                if isinstance(url, str) and ("127.0.0.1" in url or "localhost" in url or "[::1]" in url):
+                    raise RuntimeError(f"Offline loopback curl_cffi unexpectedly reached: {url}")
+                raise RuntimeError(
+                    f"Offline test environment: outbound curl_cffi {method} {url!r} blocked in '{nodeid}'"
+                )
 
-                return _blocked_mt5
+            async def _blocked_cc_areq(self, method: str, url: str, *_a: object, **_kw: object):
+                raise RuntimeError(
+                    f"Offline test environment: outbound async curl_cffi {method} {url!r} blocked in '{nodeid}'"
+                )
 
-            for _mt5_attr in (
-                "initialize",
-                "login",
-                "shutdown",
-                "order_send",
-                "order_check",
-                "account_info",
-                "terminal_info",
-                "positions_get",
-                "orders_get",
-                "history_deals_get",
-                "history_orders_get",
-                "symbol_info",
-                "symbol_info_tick",
-                "symbol_select",
-                "copy_rates_from_pos",
-                "copy_rates_range",
-                "copy_ticks_from",
-                "market_book_get",
-                "market_book_add",
-                "market_book_release",
-            ):
-                if hasattr(_real_mt5, _mt5_attr):
-                    monkeypatch.setattr(_real_mt5, _mt5_attr, _make_mt5_blocker(_mt5_attr))
+            monkeypatch.setattr(_cc_req.Session, "request", _blocked_cc_req)
+            monkeypatch.setattr(_cc_req.AsyncSession, "request", _blocked_cc_areq)
+
+    _install_mt5_blockers_once()
+    prev_mt5 = _MT5_BLOCK_ACTIVE
+    _MT5_BLOCK_ACTIVE = not is_live
+
+    if not is_live and "monika.infrastructure.brokers.mt5.connection" in sys.modules:
+        import monika.infrastructure.brokers.mt5.connection as mt5_conn_mod
+
+        monkeypatch.setattr(mt5_conn_mod, "_reconnect_sleep", _fast_offline_yield)
+
+    if request.node.get_closest_marker("real_sleep") is None:
+        if "monika.application.agent.harness.turn_runner" in sys.modules:
+            import monika.application.agent.harness.turn_runner as _tr_mod
+
+            monkeypatch.setattr(_tr_mod, "_retry_sleep", _fast_offline_yield)
+        if "monika.infrastructure.llm.rate_limiting.gemini_rate_limiter" in sys.modules:
+            import monika.infrastructure.llm.rate_limiting.gemini_rate_limiter as _grl_mod
+
+            monkeypatch.setattr(_grl_mod, "_flush_sleep", _fast_offline_yield)
 
     rel_test_path = nodeid.split("::", 1)[0].replace("\\", "/")
     is_e2e_test = rel_test_path.startswith("tests/e2e/")
@@ -556,24 +702,33 @@ def protect_external_boundaries(monkeypatch, request):
 
         monkeypatch.setattr(database_db, "get_sessionmaker", safe_get_sessionmaker)
 
-    yield
-
-    _clear_provider_pools()
     try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        loop = None
-    if loop is None:
-        try:
-            loop = asyncio.get_event_loop()
-            if not loop.is_closed() and not loop.is_running():
-                pending = [t for t in asyncio.all_tasks(loop) if not t.done()]
-                if pending:
-                    for t in pending:
-                        t.cancel()
-                    loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
-        except RuntimeError as exc:
-            logging.getLogger("monika.tests").debug("Event loop cleanup skipped: %s", exc)
+        yield
+    finally:
+        _MT5_BLOCK_ACTIVE = prev_mt5
+        _NET_BLOCK_ACTIVE = prev_net
+        _clear_provider_pools()
+        is_async_node = (
+            request.node.get_closest_marker("asyncio") is not None
+            or "event_loop" in request.fixturenames
+            or inspect.iscoroutinefunction(getattr(request.node, "function", None))
+        )
+        if is_async_node:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+            if loop is None:
+                try:
+                    loop = asyncio.get_event_loop()
+                    if not loop.is_closed() and not loop.is_running():
+                        pending = [t for t in asyncio.all_tasks(loop) if not t.done()]
+                        if pending:
+                            for t in pending:
+                                t.cancel()
+                            loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+                except RuntimeError as exc:
+                    logging.getLogger("monika.tests").debug("Event loop cleanup skipped: %s", exc)
 
 
 _SCHEMA_TEMPLATE_LOCK = threading.Lock()

@@ -184,6 +184,7 @@ class TestTwitterDualDomUpgrade:
 
         scraper = twitter_watch.TwitterWatchScraper(list_url="https://x.com/i/lists/123")
         monkeypatch.setattr(scraper, "_is_login_wall", AsyncMock(return_value=False))
+        monkeypatch.setattr(twitter_watch.asyncio, "sleep", AsyncMock())
         tweets = await scraper.afetch_latest_tweets(max_age_minutes=360)
         assert tweets == []
         assert scraper.last_fetch_status == "dom_parse_failed"

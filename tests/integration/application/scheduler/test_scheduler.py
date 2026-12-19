@@ -237,7 +237,67 @@ class TestCycleScheduler:
         mock_cbw.return_value.fetch_all = AsyncMock(return_value={"expectations": {}, "yields": {}})
 
         scheduler = CycleScheduler(settings)
-        with patch("monika.application.scheduler.macro_data_scheduler.is_forex_market_closed", return_value=False):
+        from contextlib import ExitStack
+
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch("monika.application.scheduler.macro_data_scheduler.is_forex_market_closed", return_value=False)
+            )
+            stack.enter_context(
+                patch(
+                    "monika.infrastructure.data_ingestion.sources.fed_liquidity_h41_fetcher.FedLiquidityH41Fetcher",
+                    return_value=AsyncMock(
+                        fetch_and_store_liquidity=AsyncMock(return_value={"net_liquidity_billions": 6000.0})
+                    ),
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "monika.infrastructure.data_ingestion.sources.market_stress_auction_fetcher.MarketStressAuctionFetcher",
+                    return_value=AsyncMock(
+                        fetch_and_store_treasury_auction=AsyncMock(return_value={"value": 4.5}),
+                        fetch_and_store_credit_and_money_market=AsyncMock(return_value={"oas": 1.2}),
+                    ),
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "monika.infrastructure.data_ingestion.scrapers.macro.macro_trigger_router.MacroTriggerRouter",
+                    return_value=AsyncMock(
+                        ensure_cb_document_available=AsyncMock(return_value=True),
+                        ensure_report_available=AsyncMock(return_value=True),
+                    ),
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "monika.infrastructure.data_ingestion.sources.cross_asset_macro_fetcher.CrossAssetMacroFetcher",
+                    return_value=AsyncMock(fetch_all=AsyncMock(return_value={"saved": 0})),
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "monika.infrastructure.data_ingestion.sources.equity_earnings_calendar.EquityEarningsCalendarFetcher",
+                    return_value=AsyncMock(fetch_all=AsyncMock(return_value={"saved": 0})),
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "monika.infrastructure.data_ingestion.sources.prediction_market.PredictionMarketClient",
+                    return_value=AsyncMock(
+                        ingest_and_persist=AsyncMock(return_value={"events_count": 0, "sentiment_bias": "neutral"})
+                    ),
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "monika.infrastructure.data_ingestion.sources.stablecoin_liquidity.DefiLlamaStablecoinFetcher",
+                    return_value=AsyncMock(
+                        is_stale=AsyncMock(return_value=True),
+                        fetch=AsyncMock(return_value={"liquidity_regime": "neutral"}),
+                    ),
+                )
+            )
             res = await scheduler._refresh_data_sources()
 
         assert res["vix"]["saved"] == 5

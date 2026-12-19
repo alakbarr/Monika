@@ -316,11 +316,13 @@ async def test_fallback_wrapper_no_none_prior_on_cooldown_and_acp_short_cooldown
     with (
         monkeypatch.context() as mp,
         patch("monika.infrastructure.providers.llm_factory.logger") as mock_logger,
+        patch("monika.infrastructure.providers.failover.slot_runner.asyncio.sleep", AsyncMock()) as mock_retry_sleep,
     ):
         mp.setattr(factory, "_create_client_instance", _create_client)
         # First call fails primary with ACP 502 -> short 15s cooldown & reason recorded
         res1 = await execute_with_fallback(wrapper, "classify_json", prompt="p1")
         assert res1 is not None and res1["ok"] is True
+        assert mock_retry_sleep.await_count >= 1
         assert "primary" in wrapper._slot_cooldowns
         assert wrapper._slot_cooldowns["primary"] - __import__("time").time() <= 20.0
         assert "server_error" in wrapper._slot_cooldown_reasons.get("primary", "")

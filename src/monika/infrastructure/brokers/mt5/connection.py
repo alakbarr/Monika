@@ -28,6 +28,7 @@ from .constants import (
 from .primitives import _connect, _disconnect, _is_connected
 
 load_monika_dotenv()
+_reconnect_sleep = asyncio.sleep
 
 
 class MT5ConnectionComponent(MT5ClientBase):
@@ -403,7 +404,7 @@ class MT5ConnectionComponent(MT5ClientBase):
                 self.mt5_fail_count = 0
                 return True
             logger.warning(f"MT5 reconnect attempt {attempt} failed, waiting {delay}s...")
-            await asyncio.sleep(delay)
+            await _reconnect_sleep(delay)
             delay = min(20.0, delay * 2)
 
         # Jika primary gagal dan secondary terkonfigurasi, coba failover

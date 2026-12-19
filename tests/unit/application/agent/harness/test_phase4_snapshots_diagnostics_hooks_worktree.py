@@ -876,7 +876,8 @@ async def test_workspace_snapshot_subprocess_errors_and_prune(tmp_path: Path, mo
         monkeypatch.chdir(prev_cwd)
 
     slow_py = tmp_path / "slow_git.py"
-    slow_py.write_text("import time; time.sleep(5)\n", encoding="utf-8")
+    # WorkspaceSnapshot clamps command_timeout_s to >=1.0s; sleep 1.3s to reliably trigger real TimeoutExpired.
+    slow_py.write_text("import time; time.sleep(1.3)\n", encoding="utf-8")
     cmd_slow = tmp_path / "slow_git.cmd"
     cmd_slow.write_text(f'@"{sys.executable}" "{slow_py}" %*\r\n', encoding="utf-8")
     slow_git_dir = tmp_path / "slow.git"
