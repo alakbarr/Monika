@@ -14,21 +14,26 @@ Ensures:
 
 from __future__ import annotations
 
+import json
 import re
-import subprocess
-import sys
 from pathlib import Path
 from typing import Any, Set
 
+import pytest
 from fastapi.routing import APIRoute
-
-from monika.interfaces.runtime_wiring import assemble_unified_dashboard_app
-
-app = assemble_unified_dashboard_app()
 
 ROOT_DIR = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
 OPENAPI_TS_PATH = ROOT_DIR / "frontend" / "src" / "types" / "openapi.ts"
+OPENAPI_JSON_PATH = ROOT_DIR / "frontend" / "src" / "types" / "openapi.json"
 FRONTEND_LIB_DIR = ROOT_DIR / "frontend" / "src" / "lib"
+
+
+@pytest.fixture(scope="module")
+def dashboard_app() -> Any:
+    """Assemble the FastAPI dashboard app lazily at module scope (avoids 5.4s collection cost per worker)."""
+    from monika.interfaces.runtime_wiring import assemble_unified_dashboard_app
+
+    return assemble_unified_dashboard_app()
 
 
 def extract_frontend_api_paths() -> Set[tuple[str, str]]:
@@ -99,17 +104,17 @@ def extract_all_app_routes(router_or_app: Any) -> list[APIRoute]:
     return collected
 
 
-def get_backend_routes() -> Set[str]:
+def get_backend_routes(app_instance: Any) -> Set[str]:
     """Extract all registered paths from FastAPI app routes."""
     paths: Set[str] = set()
-    for route in extract_all_app_routes(app):
+    for route in extract_all_app_routes(app_instance):
         # Normalize path parameters (including Starlette converters like {id:path}) to {param}
         norm = re.sub(r"\{[a-zA-Z0-9_]+(?::[^}]+)?\}", "{param}", route.path).rstrip("/")
         paths.add(norm)
     return paths
 
 
-def test_api_v1_route_prefix_compliance():
+def test_api_v1_route_prefix_compliance(dashboard_app: Any):
     """Verify that all REST API routes are mounted under /api/v1 (or /setup)."""
     exempt_paths = {
         "",
@@ -127,7 +132,7 @@ def test_api_v1_route_prefix_compliance():
     }
 
     violating_routes = []
-    for route in extract_all_app_routes(app):
+    for route in extract_all_app_routes(dashboard_app):
         p = route.path.rstrip("/")
         if p in exempt_paths:
             continue
@@ -137,13 +142,13 @@ def test_api_v1_route_prefix_compliance():
     assert not violating_routes, f"Found unversioned API routes without /api/v1 prefix: {violating_routes}"
 
 
-def test_frontend_routes_exist_on_backend():
+def test_frontend_routes_exist_on_backend(dashboard_app: Any):
     """Verify that every endpoint invoked in frontend/src/lib/api.ts maps to a registered backend route and method."""
     frontend_calls = extract_frontend_api_paths()
 
     # Collect registered (methods, normalized_path)
     backend_routes: dict[str, set[str]] = {}
-    for route in extract_all_app_routes(app):
+    for route in extract_all_app_routes(dashboard_app):
         norm = re.sub(r"\{[a-zA-Z0-9_]+(?::[^}]+)?\}", "{param}", route.path).rstrip("/")
         if norm not in backend_routes:
             backend_routes[norm] = set()
@@ -177,17 +182,26 @@ def test_frontend_routes_exist_on_backend():
     assert not unmatched_calls, f"Frontend calls unmatched endpoints on backend: {unmatched_calls}"
 
 
-def test_openapi_contract_generation_check():
-    """Verify that openapi.json and openapi.ts match FastAPI schema with zero drift and 100% response_model coverage."""
-    script_path = ROOT_DIR / "scripts" / "generate_openapi_types.py"
-    res = subprocess.run(
-        [sys.executable, str(script_path), "--check", "--check-coverage"],
-        cwd=str(ROOT_DIR),
-        capture_output=True,
-        text=True,
+def test_openapi_contract_generation_check(dashboard_app: Any):
+    """Verify openapi.json and openapi.ts match FastAPI schema with zero drift and 100% response_model coverage."""
+    from scripts.generate_openapi_types import check_response_model_coverage, generate_typescript
+
+    checked, uncovered = check_response_model_coverage(dashboard_app)
+    assert not uncovered, f"{len(uncovered)} routes missing explicit response_model: {uncovered}"
+    assert checked > 0
+
+    spec = dashboard_app.openapi()
+    spec_json = json.dumps(spec, indent=2, sort_keys=True) + "\n"
+    ts_code = generate_typescript(spec)
+
+    assert OPENAPI_JSON_PATH.exists(), f"{OPENAPI_JSON_PATH} must exist"
+    assert OPENAPI_JSON_PATH.read_text(encoding="utf-8") == spec_json, (
+        "openapi.json is out of sync with FastAPI schema (run scripts/generate_openapi_types.py)"
     )
-    assert res.returncode == 0, f"OpenAPI drift/coverage check failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
-    assert "100% HTTP route response_model coverage verified" in res.stdout
+    assert OPENAPI_TS_PATH.exists(), f"{OPENAPI_TS_PATH} must exist"
+    assert OPENAPI_TS_PATH.read_text(encoding="utf-8") == ts_code, (
+        "openapi.ts is out of sync with FastAPI schema (run scripts/generate_openapi_types.py)"
+    )
 
 
 def test_adr005_openapi_ssot_strict_typescript_and_panel_invariants():

@@ -3851,6 +3851,7 @@ Monika/
 │   │   │   │   ├── test_config_settings_full_coverage.py
 │   │   │   │   ├── test_custom_profiles_and_runtime_bridge.py
 │   │   │   │   ├── test_env_file_manager.py
+│   │   │   │   ├── test_fast_yaml_and_migrations.py
 │   │   │   │   ├── test_file_lock.py
 │   │   │   │   ├── test_hybrid_core_primitives.py
 │   │   │   │   ├── test_key_validator.py
@@ -4737,4 +4738,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 467 | **Total Tracked Files**: 4239
+**Total Tracked Directories**: 467 | **Total Tracked Files**: 4240

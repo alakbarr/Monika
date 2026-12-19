@@ -766,6 +766,7 @@
   - `load_settings(path: Union[str, dict[str, Any], None], validate: bool) -> TradingAgentConfig`
   - `load_settings(path: Union[str, dict[str, Any], None], validate: bool, return_model: Literal[False]) -> dict[str, Any]`
   - `load_settings(path: Union[str, dict[str, Any], None], validate: bool, return_model: bool) -> Union[dict[str, Any], TradingAgentConfig]`
+  - `load_yaml_dict_fast(path: str) -> dict[str, Any]`: Load a YAML mapping using libyaml CSafeLoader with content-hashed deep-copy caching.
   - `load_settings(path: Union[str, dict[str, Any], None], validate: bool, return_model: bool) -> Union[dict[str, Any], TradingAgentConfig]`: Memuat pengaturan utama dari file YAML beserta file split modular jika ada.
   - `reset_lkg_settings_cache() -> None`: Reset last-known-good settings cache (for testing isolation).
   - `load_settings_with_lkg(path: Union[str, dict[str, Any], None], validate: bool, return_model: bool) -> Union[dict[str, Any], TradingAgentConfig]`: Resilient settings loader: attempts normal load_settings, but falls back to
@@ -18429,8 +18430,9 @@
   - `include_object(object, name, type_, ...)`
   - `run_migrations_offline() -> None`: Run migrations in 'offline' mode.
   - `do_run_migrations(connection: Connection) -> None`
-  - `async run_async_migrations() -> None`: Create async Engine, guard SQLite FK batch rebuilds, and run migrations.
-  - `run_migrations_online() -> None`: Run migrations in 'online' mode (safe whether inside an active event loop or not).
+  - `run_sync_sqlite_migrations(target_url: str) -> None`: Run SQLite migrations directly on sync sqlite3 driver to avoid aiosqlite thread/greenlet overhead.
+  - `async run_async_migrations() -> None`: Create async Engine for non-SQLite backends (e.g. PostgreSQL) and run migrations.
+  - `run_migrations_online() -> None`: Run migrations in 'online' mode (sync sqlite3 fast path for SQLite; async engine for PostgreSQL).
 
 ### Folder: `src/monika/infrastructure/database/migrations/versions` <a id="folder-srcmonikainfrastructuredatabasemigrationsversions"></a>
 

@@ -20,6 +20,8 @@ from typing import NamedTuple
 
 import yaml
 
+from tests.support.ast_index import compute_dir_manifest, load_json_cache, save_json_cache
+
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SRC_ROOT = _REPO_ROOT / "src" / "monika"
 _TESTS_ROOT = _REPO_ROOT / "tests"
@@ -353,11 +355,61 @@ def _chunked(seq: list, chunks: int) -> list[list]:
     return [seq[i : i + step] for i in range(0, len(seq), step)]
 
 
-@functools.lru_cache(maxsize=None)
-def _get_src_summaries_in(prefix: str) -> tuple[_SrcSummary, ...]:
-    """Parse and summarize Python modules under a specific src/monika/ subpackage once per process."""
-    target_dir = _SRC_ROOT / prefix.rstrip("/") if prefix else _SRC_ROOT
-    items = [(py_file, _SRC_ROOT, _REPO_ROOT) for py_file in sorted(target_dir.rglob("*.py"))]
+def _serialize_summary(obj: _SrcSummary | _TestSummary) -> list[object]:
+    return [list(v) if isinstance(v, tuple) else v for v in obj]
+
+
+def _deserialize_src_summary(row: list[object]) -> _SrcSummary:
+    return _SrcSummary(
+        rel_src=str(row[0]),
+        rel_repo=str(row[1]),
+        file_name=str(row[2]),
+        line_count=int(row[3]),
+        has_sys_modules_shim=bool(row[4]),
+        has_path_hijack=bool(row[5]),
+        has_sys_modules_lookup=bool(row[6]),
+        pragma_lines=tuple(int(x) for x in row[7]),
+        imports=tuple((int(x[0]), str(x[1])) for x in row[8]),
+        import_froms=tuple((int(x[0]), str(x[1]), int(x[2]), tuple(str(n) for n in x[3])) for x in row[9]),
+        dyn_imports=tuple((int(x[0]), str(x[1])) for x in row[10]),
+        disk_io_calls=tuple((int(x[0]), str(x[1])) for x in row[11]),
+        risk_float_decimals=tuple((int(x[0]), str(x[1])) for x in row[12]),
+        risk_lot_rounds=tuple(int(x) for x in row[13]),
+        flagged_literals=tuple((int(x[0]), str(x[1])) for x in row[14]),
+        naive_now_lines=tuple(int(x) for x in row[15]),
+        utcnow_hits=tuple(int(x) for x in row[16]),
+        print_lines=tuple(int(x) for x in row[17]),
+        bad_excepts=tuple((int(x[0]), str(x[1])) for x in row[18]),
+        sys_modules_attr_count=int(row[19]),
+        mixin_classes=tuple((int(x[0]), str(x[1])) for x in row[20]),
+        cancelled_swallows=tuple(int(x) for x in row[21]),
+    )
+
+
+def _deserialize_test_summary(row: list[object]) -> _TestSummary:
+    return _TestSummary(
+        rel_repo=str(row[0]),
+        pragma_lines=tuple(int(x) for x in row[1]),
+        bad_fixture_names=tuple((int(x[0]), str(x[1])) for x in row[2]),
+        zero_assert_tests=tuple((int(x[0]), str(x[1])) for x in row[3]),
+        priv_patches=tuple((int(x[0]), str(x[1])) for x in row[4]),
+        sleep_lines=tuple(int(x) for x in row[5]),
+    )
+
+
+@functools.lru_cache(maxsize=1)
+def _get_src_summaries() -> tuple[_SrcSummary, ...]:
+    """Parse and summarize every module under src/monika/ once across all workers via manifest JSON cache."""
+    manifest, py_files = compute_dir_manifest(_SRC_ROOT, "*.py", extra_salts=(Path(__file__),))
+    cached = load_json_cache("layer_src_summaries", manifest)
+    if isinstance(cached, list):
+        try:
+            return tuple(_deserialize_src_summary(row) for row in cached)
+        except IndexError, TypeError, ValueError:
+            pass
+
+    items = [(py_file, _SRC_ROOT, _REPO_ROOT) for py_file in py_files]
+    summaries: tuple[_SrcSummary, ...] | None = None
     if _can_use_process_pool(len(items)):
         workers = min(8, os.cpu_count() or 4)
         try:
@@ -365,30 +417,38 @@ def _get_src_summaries_in(prefix: str) -> tuple[_SrcSummary, ...]:
             with ProcessPoolExecutor(max_workers=workers) as pool:
                 for part in pool.map(_summarize_src_chunk, _chunked(items, workers)):
                     results.extend(part)
-            return tuple(results)
+            summaries = tuple(results)
         except OSError, PermissionError, RuntimeError, ImportError:
             pass
-    return tuple(_parse_and_summarize_src_file(item) for item in items)
+    if summaries is None:
+        summaries = tuple(_parse_and_summarize_src_file(item) for item in items)
+    save_json_cache("layer_src_summaries", manifest, [_serialize_summary(s) for s in summaries])
+    return summaries
 
 
-@functools.lru_cache(maxsize=1)
-def _get_src_summaries() -> tuple[_SrcSummary, ...]:
-    """Parse and summarize every module under src/monika/ once per process, reusing subpackage caches."""
-    if not _can_use_process_pool(200):
-        out: list[_SrcSummary] = []
-        for sub in sorted(_SRC_ROOT.iterdir()):
-            if sub.is_dir():
-                out.extend(_get_src_summaries_in(f"{sub.name}/"))
-            elif sub.is_file() and sub.suffix == ".py":
-                out.append(_parse_and_summarize_src_file((sub, _SRC_ROOT, _REPO_ROOT)))
-        return tuple(out)
-    return _get_src_summaries_in("")
+@functools.lru_cache(maxsize=None)
+def _get_src_summaries_in(prefix: str) -> tuple[_SrcSummary, ...]:
+    """Return summarized modules under a specific src/monika/ subpackage by slicing the single cached index."""
+    all_summaries = _get_src_summaries()
+    if not prefix:
+        return all_summaries
+    norm = prefix.rstrip("/") + "/"
+    return tuple(s for s in all_summaries if s.rel_src.startswith(norm))
 
 
 @functools.lru_cache(maxsize=1)
 def _get_test_summaries() -> tuple[_TestSummary, ...]:
-    """Parse and summarize every test_*.py module under tests/ once per process."""
-    items = [(py_file, _REPO_ROOT) for py_file in sorted(_TESTS_ROOT.rglob("test_*.py"))]
+    """Parse and summarize every test_*.py module under tests/ once across all workers via manifest JSON cache."""
+    manifest, py_files = compute_dir_manifest(_TESTS_ROOT, "test_*.py", extra_salts=(Path(__file__),))
+    cached = load_json_cache("layer_test_summaries", manifest)
+    if isinstance(cached, list):
+        try:
+            return tuple(_deserialize_test_summary(row) for row in cached)
+        except IndexError, TypeError, ValueError:
+            pass
+
+    items = [(py_file, _REPO_ROOT) for py_file in py_files]
+    summaries: tuple[_TestSummary, ...] | None = None
     if _can_use_process_pool(len(items)):
         workers = min(8, os.cpu_count() or 4)
         try:
@@ -396,14 +456,17 @@ def _get_test_summaries() -> tuple[_TestSummary, ...]:
             with ProcessPoolExecutor(max_workers=workers) as pool:
                 for part in pool.map(_summarize_test_chunk, _chunked(items, workers)):
                     results.extend(part)
-            return tuple(results)
+            summaries = tuple(results)
         except OSError, PermissionError, RuntimeError, ImportError:
             pass
-    return tuple(_parse_and_summarize_test_file(item) for item in items)
+    if summaries is None:
+        summaries = tuple(_parse_and_summarize_test_file(item) for item in items)
+    save_json_cache("layer_test_summaries", manifest, [_serialize_summary(s) for s in summaries])
+    return summaries
 
 
 def _src_under(prefix: str) -> list[tuple[str, _SrcSummary]]:
-    summaries = _get_src_summaries() if _get_src_summaries.cache_info().currsize > 0 else _get_src_summaries_in(prefix)
+    summaries = _get_src_summaries()
     return [(m.rel_src[len(prefix) :], m) for m in summaries if m.rel_src.startswith(prefix)]
 
 
@@ -1156,52 +1219,66 @@ def test_zero_top_level_or_cross_subpackage_import_cycles():
         base = pkg_parts if up == 0 else pkg_parts[:-up]
         return ".".join(base + ([tgt] if tgt else []))
 
+    src_manifest, _ = compute_dir_manifest(_SRC_ROOT, "*.py", extra_salts=(Path(__file__),))
+    cached_edges = load_json_cache("layer_import_edges", src_manifest)
     top_edges: dict[str, set[str]] = {}
     all_edges: dict[str, set[str]] = {}
-    for mod, path in mods.items():
-        top_edges[mod] = set()
-        all_edges[mod] = set()
-        is_pkg = path.name == "__init__.py"
-        tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
+    if isinstance(cached_edges, dict) and "top" in cached_edges and "all" in cached_edges:
+        top_edges = {k: set(v) for k, v in cached_edges["top"].items()}
+        all_edges = {k: set(v) for k, v in cached_edges["all"].items()}
+    else:
+        for mod, path in mods.items():
+            top_edges[mod] = set()
+            all_edges[mod] = set()
+            is_pkg = path.name == "__init__.py"
+            tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
 
-        def _walk(node: ast.AST, in_local: bool) -> None:
-            for child in ast.iter_child_nodes(node):
-                if isinstance(child, ast.If) and (
-                    (isinstance(child.test, ast.Name) and child.test.id == "TYPE_CHECKING")
-                    or (isinstance(child.test, ast.Attribute) and child.test.attr == "TYPE_CHECKING")
-                ):
-                    for orelse_node in child.orelse:
-                        _walk(orelse_node, in_local)
-                    continue
-                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                    _walk(child, True)
-                    continue
-                if isinstance(child, ast.Import):
-                    for alias in child.names:
-                        tgt = _map_target(alias.name)
-                        if tgt and tgt != mod:
+            def _walk(node: ast.AST, in_local: bool) -> None:
+                for child in ast.iter_child_nodes(node):
+                    if isinstance(child, ast.If) and (
+                        (isinstance(child.test, ast.Name) and child.test.id == "TYPE_CHECKING")
+                        or (isinstance(child.test, ast.Attribute) and child.test.attr == "TYPE_CHECKING")
+                    ):
+                        for orelse_node in child.orelse:
+                            _walk(orelse_node, in_local)
+                        continue
+                    if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                        _walk(child, True)
+                        continue
+                    if isinstance(child, ast.Import):
+                        for alias in child.names:
+                            tgt = _map_target(alias.name)
+                            if tgt and tgt != mod:
+                                all_edges[mod].add(tgt)
+                                if not in_local:
+                                    top_edges[mod].add(tgt)
+                    elif isinstance(child, ast.ImportFrom):
+                        base = _resolve(mod, is_pkg, child.module, child.level)
+                        added_sub = False
+                        if base:
+                            for alias in child.names:
+                                sub_tgt = _map_target(f"{base}.{alias.name}")
+                                if sub_tgt and sub_tgt != mod and sub_tgt != base:
+                                    added_sub = True
+                                    all_edges[mod].add(sub_tgt)
+                                    if not in_local:
+                                        top_edges[mod].add(sub_tgt)
+                        tgt = _map_target(base)
+                        if tgt and tgt != mod and not (added_sub and child.level == 0):
                             all_edges[mod].add(tgt)
                             if not in_local:
                                 top_edges[mod].add(tgt)
-                elif isinstance(child, ast.ImportFrom):
-                    base = _resolve(mod, is_pkg, child.module, child.level)
-                    added_sub = False
-                    if base:
-                        for alias in child.names:
-                            sub_tgt = _map_target(f"{base}.{alias.name}")
-                            if sub_tgt and sub_tgt != mod and sub_tgt != base:
-                                added_sub = True
-                                all_edges[mod].add(sub_tgt)
-                                if not in_local:
-                                    top_edges[mod].add(sub_tgt)
-                    tgt = _map_target(base)
-                    if tgt and tgt != mod and not (added_sub and child.level == 0):
-                        all_edges[mod].add(tgt)
-                        if not in_local:
-                            top_edges[mod].add(tgt)
-                _walk(child, in_local)
+                    _walk(child, in_local)
 
-        _walk(tree, False)
+            _walk(tree, False)
+        save_json_cache(
+            "layer_import_edges",
+            src_manifest,
+            {
+                "top": {k: sorted(v) for k, v in top_edges.items()},
+                "all": {k: sorted(v) for k, v in all_edges.items()},
+            },
+        )
 
     all_nodes = set(mods)
     top_sccs = _tarjan_cycles(all_nodes, top_edges)
@@ -1369,39 +1446,49 @@ def test_zero_new_orphan_production_modules():
     for m in re.finditer(r"monika\.[A-Za-z0-9_.]+", toml_txt):
         refs.add(m.group(0))
 
-    for root_dir in (_SRC_ROOT.parent, _REPO_ROOT / "scripts"):
-        if not root_dir.exists():
-            continue
-        for py_file in root_dir.rglob("*.py"):
-            own_mod = (
-                ".".join(py_file.relative_to(_SRC_ROOT.parent).with_suffix("").parts)
-                if py_file.is_relative_to(_SRC_ROOT.parent)
-                else ""
-            )
-            if own_mod.endswith(".__init__"):
-                own_mod = own_mod[:-9]
-            txt = py_file.read_text(encoding="utf-8", errors="replace")
-            tree = ast.parse(txt, filename=str(py_file))
-            pkg = own_mod.rsplit(".", 1)[0] if "." in own_mod else own_mod
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    for alias in node.names:
-                        if alias.name != own_mod:
-                            refs.add(alias.name)
-                elif isinstance(node, ast.ImportFrom):
-                    base = node.module or ""
-                    if node.level > 0 and own_mod:
-                        segs = own_mod.split(".") if py_file.name == "__init__.py" else pkg.split(".")
-                        base = ".".join(segs[: max(0, len(segs) - (node.level - 1))] + ([base] if base else []))
-                    if base and base != own_mod:
-                        refs.add(base)
+    src_m, _ = compute_dir_manifest(_SRC_ROOT, "*.py", extra_salts=(_REPO_ROOT / "pyproject.toml", Path(__file__)))
+    scr_m, _ = compute_dir_manifest(_REPO_ROOT / "scripts", "*.py")
+    orphan_manifest = f"{src_m}:{scr_m}"
+    cached_refs = load_json_cache("layer_module_refs", orphan_manifest)
+    if isinstance(cached_refs, list):
+        refs.update(cached_refs)
+    else:
+        scanned_refs: set[str] = set()
+        for root_dir in (_SRC_ROOT.parent, _REPO_ROOT / "scripts"):
+            if not root_dir.exists():
+                continue
+            for py_file in root_dir.rglob("*.py"):
+                own_mod = (
+                    ".".join(py_file.relative_to(_SRC_ROOT.parent).with_suffix("").parts)
+                    if py_file.is_relative_to(_SRC_ROOT.parent)
+                    else ""
+                )
+                if own_mod.endswith(".__init__"):
+                    own_mod = own_mod[:-9]
+                txt = py_file.read_text(encoding="utf-8", errors="replace")
+                tree = ast.parse(txt, filename=str(py_file))
+                pkg = own_mod.rsplit(".", 1)[0] if "." in own_mod else own_mod
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Import):
                         for alias in node.names:
-                            cand = f"{base}.{alias.name}"
-                            if cand != own_mod:
-                                refs.add(cand)
-            for m in re.finditer(r'(["\'])(monika\.[A-Za-z0-9_.]+)\1', txt):
-                if m.group(2) != own_mod:
-                    refs.add(m.group(2))
+                            if alias.name != own_mod:
+                                scanned_refs.add(alias.name)
+                    elif isinstance(node, ast.ImportFrom):
+                        base = node.module or ""
+                        if node.level > 0 and own_mod:
+                            segs = own_mod.split(".") if py_file.name == "__init__.py" else pkg.split(".")
+                            base = ".".join(segs[: max(0, len(segs) - (node.level - 1))] + ([base] if base else []))
+                        if base and base != own_mod:
+                            scanned_refs.add(base)
+                            for alias in node.names:
+                                cand = f"{base}.{alias.name}"
+                                if cand != own_mod:
+                                    scanned_refs.add(cand)
+                for m in re.finditer(r'(["\'])(monika\.[A-Za-z0-9_.]+)\1', txt):
+                    if m.group(2) != own_mod:
+                        scanned_refs.add(m.group(2))
+        save_json_cache("layer_module_refs", orphan_manifest, sorted(scanned_refs))
+        refs.update(scanned_refs)
 
     legacy_unreferenced = frozenset(
         {

@@ -15,6 +15,7 @@ import re
 
 from monika.core.config.settings import is_placeholder_secret
 from monika.core.paths import REPO_ROOT
+from tests.support.ast_index import extract_src_env_vars_cached
 
 # System, build-time, and internal test/subprocess flags that do not belong in `.env.example`
 IGNORED_SYSTEM_ENV_VARS = {
@@ -130,10 +131,7 @@ def _extract_python_env_vars(py_path: Path) -> set[str]:
 def test_env_example_documents_codebase_env_vars() -> None:
     """Verify all production env vars in src/, deploy/, and settings.example.yaml are in .env.example."""
     documented_vars = set(_collect_documented_vars().keys())
-    found_vars: set[str] = set()
-
-    for py_path in (REPO_ROOT / "src" / "monika").rglob("*.py"):
-        found_vars.update(_extract_python_env_vars(py_path))
+    found_vars: set[str] = extract_src_env_vars_cached(REPO_ROOT / "src" / "monika")
 
     # Also capture credential pool env lists
     cred_pool_text = (REPO_ROOT / "src" / "monika" / "infrastructure" / "credentials" / "credential_pool.py").read_text(
