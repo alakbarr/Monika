@@ -104,7 +104,7 @@ class EaInstallerAdapter:
             mt5_common_path=str(common_files_dir) if common_files_dir is not None else None,
             expected_magic=eff_magic,
         )
-        alive, _stale = mgr.check_ea_alive(expected_magic=eff_magic)
+        alive, _stale = mgr.check_ea_alive(expected_magic=eff_magic, log_stale_warning=False)
         magic_match = bool(alive and (mgr.last_ea_magic is None or mgr.last_ea_magic == eff_magic))
         return bool(alive), magic_match
 

@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import platform
 import sys
 import threading
@@ -65,14 +66,26 @@ class TestHeartbeatManager:
         assert is_alive
         assert 0 <= stale <= 11
 
-    def test_check_ea_alive_stale(self, mock_path):
+    def test_check_ea_alive_stale(self, mock_path, caplog):
         manager = HeartbeatManager(mock_path)
         current_time = int(time.time())
         manager.ea_heartbeat_file.write_text(str(current_time - EA_STALE_THRESHOLD_SECONDS - 10), encoding="utf-16-le")
 
-        is_alive, stale = manager.check_ea_alive()
+        with caplog.at_level(logging.DEBUG, logger="TradingAgent.Heartbeat"):
+            is_alive_quiet, stale_quiet = manager.check_ea_alive(log_stale_warning=False)
+        assert not is_alive_quiet
+        assert stale_quiet >= EA_STALE_THRESHOLD_SECONDS + 10
+        assert manager.last_failure_reason is not None and "stale" in manager.last_failure_reason
+        assert manager._last_stale_warn_mono == 0.0
+        assert not any(rec.levelno == logging.WARNING for rec in caplog.records)
+        assert any(rec.levelno == logging.DEBUG and "EA heartbeat stale" in rec.message for rec in caplog.records)
+
+        caplog.clear()
+        with caplog.at_level(logging.DEBUG, logger="TradingAgent.Heartbeat"):
+            is_alive, stale = manager.check_ea_alive()
         assert not is_alive
         assert stale >= EA_STALE_THRESHOLD_SECONDS + 10
+        assert any(rec.levelno == logging.WARNING and "EA heartbeat stale" in rec.message for rec in caplog.records)
 
     def test_check_ea_alive_error(self, mock_path):
         manager = HeartbeatManager(mock_path)

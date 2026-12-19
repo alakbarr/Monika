@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from pathlib import Path
 
@@ -199,3 +200,19 @@ def test_discover_terminals_and_atomic_install_ea(
     with monkeypatch.context() as mp:
         mp.setattr(Path, "is_file", lambda _s: False)
         assert find_bundled_ea_binary(tmp_path / "missing.ex5") is None
+
+
+def test_check_ea_heartbeat_stale_does_not_emit_warning(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    common_dir = tmp_path / "mt5_common_stale"
+    common_dir.mkdir()
+    (common_dir / EA_HEARTBEAT_FILENAME).write_text(
+        f"{int(time.time()) - 453}|magic={DEFAULT_EA_MAGIC}",
+        encoding="utf-8",
+    )
+    adapter = EaInstallerAdapter()
+    with caplog.at_level(logging.DEBUG, logger="TradingAgent.Heartbeat"):
+        alive, magic_ok = adapter.check_ea_heartbeat(common_files_dir=common_dir, expected_magic=DEFAULT_EA_MAGIC)
+
+    assert alive is False and magic_ok is False
+    assert not any(rec.levelno == logging.WARNING for rec in caplog.records)
+    assert any(rec.levelno == logging.DEBUG and "EA heartbeat stale" in rec.message for rec in caplog.records)

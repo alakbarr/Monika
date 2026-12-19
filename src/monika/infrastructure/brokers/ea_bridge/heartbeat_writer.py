@@ -172,6 +172,7 @@ class HeartbeatManager:
         self,
         stale_threshold_seconds: Optional[float] = None,
         expected_magic: Optional[int] = None,
+        log_stale_warning: bool = True,
     ) -> tuple[bool, int]:
         """Periksa apakah EA baru-baru ini menulis file heartbeat-nya (EA masih aktif)."""
         self.last_ea_magic = None
@@ -222,7 +223,9 @@ class HeartbeatManager:
                 reason = f"EA heartbeat stale ({stale}s > {threshold}s)"
                 self.last_failure_reason = reason
                 now_mono = time.monotonic()
-                if self._last_stale_warn_mono == 0.0 or (now_mono - self._last_stale_warn_mono) >= 60.0:
+                if log_stale_warning and (
+                    self._last_stale_warn_mono == 0.0 or (now_mono - self._last_stale_warn_mono) >= 60.0
+                ):
                     self._last_stale_warn_mono = now_mono
                     logger.warning(f"EA heartbeat stale: {stale}s old (threshold={threshold}s)")
                 else:
