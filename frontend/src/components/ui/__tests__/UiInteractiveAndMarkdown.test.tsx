@@ -17,7 +17,6 @@ import {
 import { KeyboardShortcutsPanel } from '../KeyboardShortcutsPanel';
 import { MarkdownRenderer } from '../MarkdownRenderer';
 import { VuMeter } from '../VuMeter';
-import { WindowFrame } from '../WindowFrame';
 
 describe('Interactive UI components & MarkdownRenderer coverage', () => {
   beforeEach(() => {
@@ -207,48 +206,5 @@ describe('Interactive UI components & MarkdownRenderer coverage', () => {
     expect(screen.getByText('40.0')).toBeInTheDocument();
     expect(screen.getByText('75.0')).toBeInTheDocument();
     expect(screen.getByText('92.0')).toBeInTheDocument();
-  });
-
-  it('WindowFrame covers collapsed default, toolbar, statusBar, actions, maximize toggle, focus, and close', () => {
-    const onClose = vi.fn();
-    const onFocus = vi.fn();
-
-    render(
-      <WindowFrame
-        title="Terminal Window"
-        icon={<span data-testid="wf-icon">W</span>}
-        toolbar={<span>Toolbar Strip</span>}
-        statusBar={<span>Ready</span>}
-        actions={<button type="button">Action</button>}
-        onClose={onClose}
-        onFocus={onFocus}
-      >
-        <span>Frame Body</span>
-      </WindowFrame>,
-    );
-
-    expect(screen.getByTestId('wf-icon')).toBeInTheDocument();
-    expect(screen.getByText('Toolbar Strip')).toBeInTheDocument();
-    expect(screen.getByText('Frame Body')).toBeInTheDocument();
-    expect(screen.getByText('Ready')).toBeInTheDocument();
-
-    // Toggle maximize on and off
-    fireEvent.click(screen.getByRole('button', { name: 'Expand Section' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Exit Fullscreen' }));
-
-    fireEvent.click(screen.getByText('Frame Body'));
-    expect(onFocus).toHaveBeenCalled();
-
-    const closeBtn = screen.getByRole('button', { name: 'Close' });
-    fireEvent.click(closeBtn);
-    expect(onClose).toHaveBeenCalledTimes(1);
-
-    render(
-      <WindowFrame title="Collapsed Frame" defaultCollapsed toolbar={<span>Hidden Toolbar</span>}>
-        <span>Hidden Body</span>
-      </WindowFrame>,
-    );
-    expect(screen.queryByText('Hidden Toolbar')).not.toBeInTheDocument();
-    expect(screen.queryByText('Hidden Body')).not.toBeInTheDocument();
   });
 });

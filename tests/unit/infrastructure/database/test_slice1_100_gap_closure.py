@@ -56,7 +56,7 @@ from monika.infrastructure.database.models import (
     UserMarketIntel,
     VIXData,
 )
-from monika.infrastructure.database.repair_ledger import RepairLedger
+from monika.infrastructure.database.repair_ledger import RepairLedgerRunner
 from monika.infrastructure.database.session_db_wal import (
     SessionDbReadPool,
     SessionDbWal,
@@ -898,7 +898,7 @@ def test_wal_search_repair_lifecycle_remaining_branches(tmp_path: Path, monkeypa
     wal = SessionDbWal(db_path=wal_p, enable_read_pool=False)
     try:
         wal.lock_path.write_text("active", encoding="utf-8")
-        ledger = RepairLedger(wal)
+        ledger = RepairLedgerRunner(wal)
         assert ledger.cleanup_stale_lockfiles(max_age_seconds=9999.0) == 0
         with patch.object(Path, "stat", side_effect=OSError("stat fail")):
             assert ledger.cleanup_stale_lockfiles() == 0

@@ -21,7 +21,7 @@ from monika.infrastructure.database.sync_engine import ensure_tables_sync
 logger = logging.getLogger("TradingAgent.Database.RepairLedger")
 
 
-class RepairLedger:
+class RepairLedgerRunner:
     """Manages crash repair diagnostics, automatic state recovery, and persistence audits."""
 
     def __init__(self, db: SessionDbWal) -> None:
@@ -190,4 +190,4 @@ class RepairLedger:
             ]
 
 
-__all__ = ["RepairLedger"]
+__all__ = ["RepairLedgerRunner"]

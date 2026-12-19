@@ -7,9 +7,9 @@ from monika.application.plugins.engine.engine import PluginEngine, get_plugin_en
 from monika.application.plugins.manifest import (
     SUPPORTED_HOOKS,
     CircularDependencyError,
-    MissingDependencyError,
     PluginDependencyError,
     PluginManifest,
+    PluginMissingDependencyError,
     load_manifest_file,
 )
 
@@ -20,6 +20,6 @@ __all__ = [
     "SUPPORTED_HOOKS",
     "PluginDependencyError",
     "CircularDependencyError",
-    "MissingDependencyError",
+    "PluginMissingDependencyError",
     "load_manifest_file",
 ]

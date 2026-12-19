@@ -85,12 +85,12 @@ class SqlAlchemyServiceOperatorStoreRepository:
         return get_pty_bridge_manager()
 
     def run_storage_repair_ledger(self) -> None:
-        from monika.infrastructure.database.repair_ledger import RepairLedger
+        from monika.infrastructure.database.repair_ledger import RepairLedgerRunner
         from monika.infrastructure.database.session_db_wal import SessionDbWal
 
         wal = SessionDbWal()
         try:
-            RepairLedger(wal).run_all_repairs()
+            RepairLedgerRunner(wal).run_all_repairs()
         finally:
             wal.close()
 

@@ -41,7 +41,7 @@ from monika.infrastructure.database.models import (
     Trade,
     UserMarketIntel,
 )
-from monika.infrastructure.database.repair_ledger import RepairLedger
+from monika.infrastructure.database.repair_ledger import RepairLedgerRunner
 from monika.infrastructure.database.session_db_wal import (
     SessionDbReadPool,
     SessionDbWal,
@@ -705,7 +705,7 @@ async def test_db_wal_telemetry_env_final_gaps(
             insert_message_after=wal_rep.insert_message_after,
             append_message=wal_rep.append_message,
         )
-        rep = RepairLedger(wrapper_any)
+        rep = RepairLedgerRunner(wrapper_any)
         assert rep.detect_and_repair_orphaned_tool_calls("s_norow") == 1
     finally:
         wal_rep.close()

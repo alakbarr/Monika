@@ -31,8 +31,8 @@ from monika.application.plugins.engine.hooks import (
 )
 from monika.application.plugins.manifest import (
     CircularDependencyError,
-    MissingDependencyError,
     PluginDependencyError as PluginDependencyError,
+    PluginMissingDependencyError,
 )
 from monika.core.container import (
     ContainerSingletonMeta,
@@ -158,7 +158,7 @@ def topological_sort_plugins(plugins: List[TradingPlugin]) -> List[TradingPlugin
     for p in plugins:
         for dep in p.metadata.dependencies:
             if dep not in name_map:
-                raise MissingDependencyError(f"Plugin '{p.metadata.id}' requires missing dependency '{dep}'")
+                raise PluginMissingDependencyError(f"Plugin '{p.metadata.id}' requires missing dependency '{dep}'")
             adj[dep].append(p.metadata.id)
             in_degree[p.metadata.id] += 1
 

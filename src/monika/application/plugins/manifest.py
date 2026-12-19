@@ -103,7 +103,7 @@ class CircularDependencyError(PluginDependencyError):
     """Raised when plugin dependencies contain a cycle."""
 
 
-class MissingDependencyError(PluginDependencyError):
+class PluginMissingDependencyError(PluginDependencyError):
     """Raised when a required plugin dependency is missing."""
 
 

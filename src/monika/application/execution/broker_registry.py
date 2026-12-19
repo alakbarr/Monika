@@ -11,11 +11,9 @@ for live MT5, simulation, remote gateways, and custom BrokerPlugin implementatio
 import logging
 from typing import Any, Dict, List, Optional
 
+from monika.core.exceptions import BrokerUnavailableError
+
 logger = logging.getLogger("TradingAgent.BrokerRegistry")
-
-
-class BrokerUnavailableError(RuntimeError):
-    """Raised when a requested or active broker adapter cannot be resolved."""
 
 
 class BrokerAdapterRegistry:

@@ -49,7 +49,7 @@ from monika.infrastructure.database.models import (
     TradePlan,
     TradePlanLeg,
 )
-from monika.infrastructure.database.repair_ledger import RepairLedger
+from monika.infrastructure.database.repair_ledger import RepairLedgerRunner
 from monika.infrastructure.database.session_db_wal import (
     SessionDbReadPool,
     SessionDbWal,
@@ -468,7 +468,7 @@ def test_fts5_repair_wal_and_lifecycle_full_branches(tmp_path: Path, monkeypatch
         old_mtime = datetime.now(UTC).timestamp() - 3600
         os.utime(lock_file, (old_mtime, old_mtime))
 
-        ledger = RepairLedger(wal)
+        ledger = RepairLedgerRunner(wal)
         assert ledger.cleanup_stale_lockfiles(max_age_seconds=10.0) == 0
         assert ledger.detect_and_repair_orphaned_tool_calls(session_id="s1") >= 1
         wal.create_or_touch_session("s2")

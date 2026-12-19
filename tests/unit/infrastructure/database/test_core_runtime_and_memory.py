@@ -22,7 +22,7 @@ from monika.infrastructure.database.session_db_wal import SessionDbWal
 from monika.infrastructure.database.fts5_cjk import Fts5SessionSearch
 
 from monika.infrastructure.database.session_lifecycle import SessionLifecycleManager
-from monika.infrastructure.database.repair_ledger import RepairLedger
+from monika.infrastructure.database.repair_ledger import RepairLedgerRunner
 from monika.application.agent.harness.message_budgeter import MessageBudgeter
 from monika.infrastructure.llm.compaction.engine import ContextCompactionEngine
 
@@ -141,7 +141,7 @@ def test_session_lifecycle_soft_rewind(temp_db):
 
 
 def test_repair_ledger_orphaned_tool_calls(temp_db):
-    repair = RepairLedger(temp_db)
+    repair = RepairLedgerRunner(temp_db)
     session_id = "test_sess_repair"
     temp_db.create_or_touch_session(session_id)
 

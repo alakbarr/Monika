@@ -1216,6 +1216,7 @@ Monika/
 │       │   │   ├── _decision_calendar.py
 │       │   │   ├── _decision_parsing.py
 │       │   │   ├── _event_base.py
+│       │   │   ├── async_locks.py
 │       │   │   ├── async_session_lock.py
 │       │   │   ├── async_tasks.py
 │       │   │   ├── bounded_lru_cache.py
@@ -1870,6 +1871,7 @@ Monika/
 │       │   │   │   ├── primitives.py
 │       │   │   │   └── universe_discovery.py
 │       │   │   ├── __init__.py
+│       │   │   ├── _gateway_idempotency.py
 │       │   │   ├── _ibkr_execution_helpers.py
 │       │   │   ├── audit_logger.py
 │       │   │   ├── broker_adapter.py
@@ -2101,6 +2103,7 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   ├── _cleanup_maintenance.py
 │       │   │   ├── _cost_tracker_buckets.py
+│       │   │   ├── _sqlite_concurrency.py
 │       │   │   ├── adapters.py
 │       │   │   ├── alembic_runner.py
 │       │   │   ├── backup.py
@@ -2565,6 +2568,7 @@ Monika/
 │   │   │   │   ├── ManualOrderDrawer.test.tsx
 │   │   │   │   ├── ModelCatalogStudio.test.tsx
 │   │   │   │   ├── PositionsTableAndModals.test.tsx
+│   │   │   │   ├── RaceConditionGuards.test.tsx
 │   │   │   │   ├── RiskAndSystemPanels.test.tsx
 │   │   │   │   ├── RiskPanel.test.tsx
 │   │   │   │   ├── SettingsWorkspace.test.tsx
@@ -2842,8 +2846,7 @@ Monika/
 │   │   │       ├── StructuredThesisView.tsx
 │   │   │       ├── TypewriterButton.tsx
 │   │   │       ├── VuMeter.tsx
-│   │   │       ├── WeekendGapBanner.tsx
-│   │   │       └── WindowFrame.tsx
+│   │   │       └── WeekendGapBanner.tsx
 │   │   ├── data/
 │   │   │   └── workspace_presets.json
 │   │   ├── hooks/
@@ -3674,6 +3677,7 @@ Monika/
 │   │   │   │   │   └── test_flake_tolerant_health.py
 │   │   │   │   ├── service/
 │   │   │   │   │   ├── test_application_execution_full_coverage.py
+│   │   │   │   │   ├── test_exit_modify_concurrency.py
 │   │   │   │   │   ├── test_idempotency_guard.py
 │   │   │   │   │   ├── test_lookahead_and_kelly.py
 │   │   │   │   │   ├── test_paired_execution.py
@@ -3774,6 +3778,7 @@ Monika/
 │   │   │   │   ├── test_synthesis_hypothesis_lineage.py
 │   │   │   │   ├── test_timesfm_v3_wiring.py
 │   │   │   │   ├── test_trailing_stop_manager.py
+│   │   │   │   ├── test_trigger_approval_concurrency.py
 │   │   │   │   ├── test_trigger_checker.py
 │   │   │   │   ├── test_unified_cron_outbox.py
 │   │   │   │   ├── test_wall_clock.py
@@ -3906,6 +3911,7 @@ Monika/
 │   │   │   │   └── test_event_loop_and_shutdown.py
 │   │   │   ├── primitives/
 │   │   │   │   ├── test_2_remediation.py
+│   │   │   │   ├── test_async_locks.py
 │   │   │   │   ├── test_async_session_lock.py
 │   │   │   │   ├── test_async_tasks.py
 │   │   │   │   ├── test_decision_ensemble_and_calibrator.py
@@ -3992,6 +3998,7 @@ Monika/
 │   │   │   │   ├── test_domain_execution_full_coverage.py
 │   │   │   │   ├── test_domain_layer_audit_hardening.py
 │   │   │   │   ├── test_order_emulator.py
+│   │   │   │   ├── test_order_emulator_concurrency.py
 │   │   │   │   ├── test_partial_tp1_exit_engine.py
 │   │   │   │   └── test_verification_engine.py
 │   │   │   ├── harness/
@@ -4035,6 +4042,7 @@ Monika/
 │   │   │   └── risk/
 │   │   │       ├── test_adjudication_and_risk.py
 │   │   │       ├── test_approval_hub.py
+│   │   │       ├── test_approval_hub_persist_order.py
 │   │   │       ├── test_bounded_mandate_and_runcard.py
 │   │   │       ├── test_calendar_freshness.py
 │   │   │       ├── test_core_invariants.py
@@ -4115,10 +4123,13 @@ Monika/
 │   │   │   │   ├── test_execution_preflight_contracts.py
 │   │   │   │   ├── test_heartbeat_writer.py
 │   │   │   │   ├── test_ibkr_adapter.py
+│   │   │   │   ├── test_idempotency_sqlite_multiprocess.py
 │   │   │   │   ├── test_mt5_compat.py
 │   │   │   │   ├── test_mt5_gateway_parity.py
+│   │   │   │   ├── test_mt5_rpc_and_gateway_concurrency.py
 │   │   │   │   ├── test_platform_compat.py
 │   │   │   │   ├── test_rate_throttler.py
+│   │   │   │   ├── test_simulated_broker_concurrency.py
 │   │   │   │   └── test_system_wiring_audit.py
 │   │   │   ├── browser/
 │   │   │   │   ├── test_browser_full_coverage.py
@@ -4204,6 +4215,7 @@ Monika/
 │   │   │   │   ├── test_fred_treasury_yield.py
 │   │   │   │   ├── test_hybrid_state.py
 │   │   │   │   ├── test_inflight_reconciliation.py
+│   │   │   │   ├── test_lease_and_delivery_concurrency.py
 │   │   │   │   ├── test_macro_preprocessor.py
 │   │   │   │   ├── test_main.py
 │   │   │   │   ├── test_memory_and_cleanup.py
@@ -4231,6 +4243,7 @@ Monika/
 │   │   │   │   ├── test_repos_part2_full_coverage.py
 │   │   │   │   ├── test_repos_part3_full_coverage.py
 │   │   │   │   ├── test_risk_gate_node_levels.py
+│   │   │   │   ├── test_risk_state_concurrency.py
 │   │   │   │   ├── test_score_uplift_and_harness_persistence.py
 │   │   │   │   ├── test_session_fts_and_rewind.py
 │   │   │   │   ├── test_slice1_100_gap_closure.py
@@ -4448,7 +4461,8 @@ Monika/
 │   │   │   │   ├── test_p2d_ui_bridge_and_preferences.py
 │   │   │   │   ├── test_response_schema_normalization.py
 │   │   │   │   ├── test_settings_ux_overhaul.py
-│   │   │   │   └── test_websocket_stream_scrubber.py
+│   │   │   │   ├── test_websocket_stream_scrubber.py
+│   │   │   │   └── test_ws_connection_cap_concurrency.py
 │   │   │   ├── gateway/
 │   │   │   │   ├── test_interfaces_gateway_remediation.py
 │   │   │   │   └── test_phase4c_gateway.py
@@ -4752,4 +4766,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 467 | **Total Tracked Files**: 4254
+**Total Tracked Directories**: 467 | **Total Tracked Files**: 4268

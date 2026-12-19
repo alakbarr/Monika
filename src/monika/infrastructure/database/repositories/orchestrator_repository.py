@@ -23,7 +23,7 @@ from monika.domain.ports.orchestrator_store_port import (
 from monika.infrastructure.database import db as db_mod
 from monika.infrastructure.database.event_store import TradingEventStore
 from monika.infrastructure.database.models import CyclePerformance, FundamentalBrief, NewsDigest, Position
-from monika.infrastructure.database.repair_ledger import RepairLedger
+from monika.infrastructure.database.repair_ledger import RepairLedgerRunner
 from monika.infrastructure.database.session_db_wal import SessionDbWal
 from monika.infrastructure.database.telemetry_sinks import disable_batched_telemetry as _disable_batched_telemetry
 
@@ -97,7 +97,7 @@ class SqlAlchemyOrchestratorRepository(OrchestratorStorePort):
     def run_startup_repair_ledger(self) -> dict[str, object]:
         wal = SessionDbWal()
         try:
-            result = RepairLedger(wal).run_all_repairs()
+            result = RepairLedgerRunner(wal).run_all_repairs()
             return {str(k): v for k, v in result.items()} if isinstance(result, dict) else {}
         finally:
             wal.close()

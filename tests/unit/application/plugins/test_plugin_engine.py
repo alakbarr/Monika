@@ -14,7 +14,7 @@ from monika.application.plugins.engine.contract import (
 from monika.application.plugins.engine.engine import (
     PluginEngine,
     topological_sort_plugins,
-    MissingDependencyError,
+    PluginMissingDependencyError,
     CircularDependencyError,
 )
 from monika.core.container import ServiceContainer
@@ -111,7 +111,7 @@ async def test_topological_sort_success():
 @pytest.mark.asyncio
 async def test_topological_sort_missing_dependency():
     b = DummyPluginB()  # Requires plugin_a which is not provided
-    with pytest.raises(MissingDependencyError) as exc_info:
+    with pytest.raises(PluginMissingDependencyError) as exc_info:
         topological_sort_plugins([b])
     assert "requires missing dependency 'plugin_a'" in str(exc_info.value)
 

@@ -34,7 +34,7 @@ class ConfigUpdateResponse(ResponseSchema):
     warnings: List[str] = Field(default_factory=list)
 
 
-class StrategyProfileSpec(ResponseSchema):
+class StrategyProfileSchema(ResponseSchema):
     profile_id: str
     label: str
     short_name: str
@@ -67,7 +67,7 @@ class StrategyProfilesResponse(ResponseSchema):
     max_portfolio_heat_pct: float = 20.0
     custom_strategy_ids: List[str] = Field(default_factory=list)
     strategies: Dict[str, Any] = Field(default_factory=dict)
-    profiles: List[StrategyProfileSpec] = Field(default_factory=list)
+    profiles: List[StrategyProfileSchema] = Field(default_factory=list)
 
 
 class StrategyProfileSelectResponse(ResponseSchema):

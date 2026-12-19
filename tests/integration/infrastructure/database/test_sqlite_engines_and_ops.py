@@ -21,7 +21,7 @@ from monika.infrastructure.database import db as db_mod
 from monika.infrastructure.database.cleanup import reset_paper_trading_history
 from monika.infrastructure.database.fts5_cjk import Fts5SessionSearch, tokenize_cjk_bigram
 from monika.infrastructure.database.models import Base, PaperTradeRecord, SystemConfig
-from monika.infrastructure.database.repair_ledger import RepairLedger
+from monika.infrastructure.database.repair_ledger import RepairLedgerRunner
 from monika.infrastructure.database.session_db_wal import SessionDbWal
 from monika.infrastructure.database.sqlite_wal import (
     SQLITE_PRAGMA_STATEMENTS,
@@ -72,7 +72,7 @@ def test_repair_ledger_preserves_static_lockfile_and_fts5_standalone(tmp_path):
     lock_file = Path(f"{db_path}.lock")
     lock_file.write_text("active-lock", encoding="utf-8")
 
-    ledger = RepairLedger(wal)
+    ledger = RepairLedgerRunner(wal)
     removed = ledger.cleanup_stale_lockfiles(max_age_seconds=0.0)
     assert removed == 0
     assert lock_file.exists()

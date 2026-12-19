@@ -1051,8 +1051,8 @@ def test_wal_fts5_repair_cron_todo_and_spill_branch_completers(tmp_path: Path, m
     assert fts_bad.reindex_all_messages() == 0
     assert fts_bad._fallback_like_search("abc") == []
 
-    # 2. SessionDbWal & RepairLedger edge branches
-    from monika.infrastructure.database.repair_ledger import RepairLedger
+    # 2. SessionDbWal & RepairLedgerRunner edge branches
+    from monika.infrastructure.database.repair_ledger import RepairLedgerRunner
     from monika.infrastructure.database.session_db_wal import SessionDbWal, check_fd_headroom
 
     fake_res = SimpleNamespace(RLIM_INFINITY=999999, getrlimit=lambda _x: (1000, 1000))
@@ -1074,7 +1074,7 @@ def test_wal_fts5_repair_cron_todo_and_spill_branch_completers(tmp_path: Path, m
             with wal._session_scope():
                 raise RuntimeError("wal rb")
 
-        ledger = RepairLedger(wal)
+        ledger = RepairLedgerRunner(wal)
         wal.lock_path.write_text("fresh", encoding="utf-8")
         assert ledger.cleanup_stale_lockfiles(max_age_seconds=9999.0) == 0
         with monkeypatch.context() as mp:

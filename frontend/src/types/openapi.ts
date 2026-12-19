@@ -2939,25 +2939,7 @@ export interface StrategyProfileRollbackResponse {
   status?: string;
 }
 
-export interface StrategyProfileSelectRequest {
-  clear_max_risk_usd_cap?: boolean;
-  decision_mode?: string | null;
-  max_risk_amount_usd?: number | null;
-  profile_id: string;
-  reason?: string | null;
-}
-
-export interface StrategyProfileSelectResponse {
-  ai_engine?: string;
-  decision_mode: string;
-  message?: string;
-  paper_trading_enabled?: boolean;
-  reloaded?: boolean;
-  status?: string;
-  strategy_profile: string;
-}
-
-export interface StrategyProfileSpec {
+export interface StrategyProfileSchema {
   ai_engine?: string;
   aliases?: string[];
   asset_universe?: string[];
@@ -2978,6 +2960,24 @@ export interface StrategyProfileSpec {
   strategies?: Record<string, unknown>;
 }
 
+export interface StrategyProfileSelectRequest {
+  clear_max_risk_usd_cap?: boolean;
+  decision_mode?: string | null;
+  max_risk_amount_usd?: number | null;
+  profile_id: string;
+  reason?: string | null;
+}
+
+export interface StrategyProfileSelectResponse {
+  ai_engine?: string;
+  decision_mode: string;
+  message?: string;
+  paper_trading_enabled?: boolean;
+  reloaded?: boolean;
+  status?: string;
+  strategy_profile: string;
+}
+
 export interface StrategyProfilesResponse {
   active_profile: string;
   ai_engine?: string;
@@ -2987,7 +2987,7 @@ export interface StrategyProfilesResponse {
   max_risk_amount_usd?: number | null;
   paper_trading_enabled?: boolean;
   previous_strategy_profile?: string | null;
-  profiles?: StrategyProfileSpec[];
+  profiles?: StrategyProfileSchema[];
   risk_percent_per_trade?: number;
   status?: string;
   strategies?: Record<string, unknown>;

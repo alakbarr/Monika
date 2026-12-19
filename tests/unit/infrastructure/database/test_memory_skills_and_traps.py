@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from monika.interfaces.cli.doctor import CliSystemDoctor
-from monika.infrastructure.database.repair_ledger import RepairLedger
+from monika.infrastructure.database.repair_ledger import RepairLedgerRunner
 from monika.infrastructure.database.session_db_wal import FileLockGuard, SessionDbWal
 from monika.application.evals.oracles.tool_safety_oracle import ToolSafetyOracle
 
@@ -62,7 +62,7 @@ def test_repair_ledger_scratchpad_fence_repair(temp_db_dir):
         created_at=1000.0,
     )
 
-    repair = RepairLedger(wal_db)
+    repair = RepairLedgerRunner(wal_db)
     repaired_count = repair.repair_scratchpad_artifacts(session_id="s1")
     assert repaired_count == 1
 

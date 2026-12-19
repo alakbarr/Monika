@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { RotateCcw, Sparkles } from 'lucide-react';
 import { api } from '../../../lib/api';
 import { formatErrorMessage } from '../../../lib/safeCollection';
-import type { StrategyProfilesResponse, StrategyProfileSpec } from '../../../types/openapi';
+import type { StrategyProfileSchema, StrategyProfilesResponse } from '../../../types/openapi';
 
 interface StrategyProfileGovernanceCardProps {
   canEdit: boolean;
@@ -78,7 +78,7 @@ export const StrategyProfileGovernanceCard: React.FC<StrategyProfileGovernanceCa
     }
   };
 
-  const stageProfile = (prof: StrategyProfileSpec) => {
+  const stageProfile = (prof: StrategyProfileSchema) => {
     setConfig((prev) => {
       const next = JSON.parse(JSON.stringify(prev)) as Record<string, unknown>;
       const trading =

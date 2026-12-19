@@ -28,7 +28,7 @@ from monika.infrastructure.data_ingestion.sources.bond_yields_fetcher import Bon
 from monika.infrastructure.data_ingestion.sources.dxy_yfinance import DXYFetcher
 from monika.infrastructure.data_ingestion.sources.fear_greed import FearGreedFetcher
 from monika.infrastructure.database.models import Base, Position, VIXData
-from monika.infrastructure.database.repair_ledger import RepairLedger
+from monika.infrastructure.database.repair_ledger import RepairLedgerRunner
 from monika.infrastructure.database.repositories.position_repository import PositionRepository
 from monika.infrastructure.database.session_db_wal import SessionDbWal
 from monika.infrastructure.llm.instruction_budgeter import InstructionBudgeter
@@ -145,7 +145,7 @@ def test_repair_ledger_inserts_synthetic_tool_immediately_after_orphan(tmp_path:
         wal.append_message(sid, "assistant", "{'id': 'call_abc_1'}", turn_ordinal=1)
         wal.append_message(sid, "user", "Follow up later", turn_ordinal=2)
 
-        ledger = RepairLedger(wal)
+        ledger = RepairLedgerRunner(wal)
         repaired = ledger.detect_and_repair_orphaned_tool_calls(session_id=sid)
         assert repaired == 1
 

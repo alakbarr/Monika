@@ -1332,6 +1332,43 @@
 - **Classes**:
   - `class AppEvent`: Base class for all application domain events.
 
+#### `async_locks.py` - *Loop-safe asyncio synchronization primitives (stdlib-only, zero GC leaks).*
+- **Path**: [`src/monika/core/primitives/async_locks.py`](src/monika/core/primitives/async_locks.py)
+- **Classes**:
+  - `class ReentrantAsyncLock(asyncio.Lock)`: Task-reentrant ``asyncio.Lock`` allowing repeated acquisition by the same task.
+    - `__init__() -> None`
+    - `async acquire() -> Literal[True]`
+    - `release() -> None`
+    - `locked() -> bool`
+  - `class LoopBoundAsyncResource(Generic[T])`: Thread-safe, loop-bound asyncio primitive registry with lazy closed-loop pruning.
+    - `__init__(factory: Callable[[], T]) -> None`
+    - `get() -> T` - *Return the primitive bound to the running event loop (or fallback if no loop runs).*
+    - `prune_closed() -> int` - *Remove entries bound to closed event loops and return how many were pruned.*
+    - `clear_unlocked(is_locked: Callable[[T], bool]) -> int` - *Remove entries that are either on closed loops or currently unlocked.*
+    - `active_entries() -> list[T]` - *Return snapshot list of currently registered loop-bound resources.*
+  - `class LoopBoundAsyncLock`: Async context manager proxy providing a distinct lock per running event loop.
+    - `__init__(lock_factory: Callable[[], asyncio.Lock]) -> None`
+    - `get() -> asyncio.Lock` - *Return the ``asyncio.Lock`` bound to the current running event loop.*
+    - `async acquire() -> Literal[True]`
+    - `release() -> None`
+    - `locked() -> bool`
+    - `prune_closed() -> int` - *Prune locks belonging to closed event loops.*
+    - `clear_unlocked() -> int` - *Drop unlocked and closed-loop lock entries without breaking active holders.*
+  - `class LoopBoundAsyncSemaphore`: Loop-safe ``asyncio.Semaphore`` registry avoiding Python 3.14 WeakKeyDictionary leaks.
+    - `__init__(value: int) -> None`
+    - `get() -> asyncio.Semaphore` - *Return the ``asyncio.Semaphore`` bound to the current running event loop.*
+    - `prune_closed() -> int`
+  - `class LoopBoundAsyncQueue(Generic[T])`: Loop-safe ``asyncio.Queue`` registry avoiding Python 3.14 WeakKeyDictionary leaks.
+    - `__init__(maxsize: int) -> None`
+    - `get() -> asyncio.Queue[T]` - *Return the ``asyncio.Queue`` bound to the current running event loop.*
+    - `prune_closed() -> int`
+  - `class LoopBoundKeyedLocks`: Bounded per-key lock registry isolated by event loop with lazy closed-loop pruning.
+    - `__init__() -> None`
+    - `get(key: Hashable) -> asyncio.Lock` - *Return (creating if absent) the lock for ``key`` on the running event loop.*
+    - `prune_closed() -> int` - *Remove all keyed lock buckets belonging to closed event loops.*
+    - `clear_unlocked() -> int` - *Drop all unlocked keys and closed-loop buckets while preserving active holders.*
+    - `is_locked(key: Hashable) -> bool` - *Return True if ``key`` currently has a locked entry on any live event loop.*
+
 #### `async_session_lock.py` - *Task-reentrant async lock, rollback, and TransactionalContext guards for shared DB sessions.*
 - **Path**: [`src/monika/core/primitives/async_session_lock.py`](src/monika/core/primitives/async_session_lock.py)
 - **Top-Level Functions**:
@@ -13505,7 +13542,6 @@
 #### `broker_registry.py` - *Broker Adapter & Plugin Registry.*
 - **Path**: [`src/monika/application/execution/broker_registry.py`](src/monika/application/execution/broker_registry.py)
 - **Classes**:
-  - `class BrokerUnavailableError(RuntimeError)`: Raised when a requested or active broker adapter cannot be resolved.
   - `class BrokerAdapterRegistry`: Central registry for broker execution adapters and pluggable broker implementations.
     - `register(name: str, adapter_or_factory: Any) -> None` - *Register a broker adapter instance or factory callable.*
     - `get(name: str) -> Optional[Any]` - *Resolve a registered broker adapter, instantiating via factory if necessary.*
@@ -14178,7 +14214,7 @@
     - `validate_name(v: str) -> str`
   - `class PluginDependencyError(Exception)`: Base error for plugin dependency graph validation.
   - `class CircularDependencyError(PluginDependencyError)`: Raised when plugin dependencies contain a cycle.
-  - `class MissingDependencyError(PluginDependencyError)`: Raised when a required plugin dependency is missing.
+  - `class PluginMissingDependencyError(PluginDependencyError)`: Raised when a required plugin dependency is missing.
 - **Top-Level Functions**:
   - `load_manifest_file(path: Any) -> PluginManifest`: Parse and validate a plugin.yaml manifest file.
 
@@ -16688,6 +16724,16 @@
 #### `__init__.py` - *Broker adapters, MT5 client, and execution transport layer.*
 - **Path**: [`src/monika/infrastructure/brokers/__init__.py`](src/monika/infrastructure/brokers/__init__.py)
 
+#### `_gateway_idempotency.py` - *Extracted MT5 gateway idempotency cache (keeps mt5_gateway_server.py <=800 LOC).*
+- **Path**: [`src/monika/infrastructure/brokers/_gateway_idempotency.py`](src/monika/infrastructure/brokers/_gateway_idempotency.py)
+- **Classes**:
+  - `class GatewayIdempotencyCache`: Async-safe TTL idempotency cache preventing duplicate remote order submissions.
+    - `__init__() -> None`
+    - `async begin(key: str) -> tuple[Literal['ACQUIRED', 'IN_FLIGHT', 'COMPLETED', 'AMBIGUOUS_RECONCILE'], Optional[Dict[str, Any]]]`
+    - `async complete(key: str, result: Dict[str, Any]) -> None`
+    - `async mark_ambiguous(key: str, reason: str) -> None` - *Lock key fail-closed until explicitly reconciled or cleared.*
+    - `async release(key: str) -> None`
+
 #### `_ibkr_execution_helpers.py` - *Order submission, cancellation, open order/position queries, and account summary helpers for IBKRBrokerAdapter.*
 - **Path**: [`src/monika/infrastructure/brokers/_ibkr_execution_helpers.py`](src/monika/infrastructure/brokers/_ibkr_execution_helpers.py)
 - **Top-Level Functions**:
@@ -18015,6 +18061,13 @@
   - `build_bucket_sql_filter(token_usage_cls: Any, bucket: str) -> Any`: Return disjoint SQLAlchemy filter expression for 'trading', 'general', or 'autonomous'.
   - `resolve_bucket_limits(cost_cfg: dict[str, Any], bucket: str) -> tuple[bool, float, float, float]`: Resolve (enforce, daily, weekly, monthly) respecting master switch and unlimited autonomous defaults.
 
+#### `_sqlite_concurrency.py` - *Extracted SQLite WAL concurrency and loop-bound write-lock helpers (keeps db.py <=800 LOC).*
+- **Path**: [`src/monika/infrastructure/database/_sqlite_concurrency.py`](src/monika/infrastructure/database/_sqlite_concurrency.py)
+- **Top-Level Functions**:
+  - `sqlite_fast_busy_timeout(timeout_ms: int) -> Iterator[None]`: Temporarily clamp SQLite busy_timeout for emergency fail-fast writes.
+  - `attach_sqlite_dml_tracker(sync_engine: Any) -> None`: Track per-transaction DML writes on SQLite connections for safe WAL snapshot upgrades.
+  - `async refresh_sqlite_session_for_write(session: Any) -> bool`: Release a stale SQLite WAL read snapshot cleanly without triggering MissingGreenlet.
+
 #### `adapters.py` - *Adapter: Mengonversi dataclass scraper menjadi model SQLAlchemy ORM.*
 - **Path**: [`src/monika/infrastructure/database/adapters.py`](src/monika/infrastructure/database/adapters.py)
 - **Top-Level Functions**:
@@ -18109,7 +18162,7 @@
 #### `repair_ledger.py` - *Bounded Crash Repair Ledger & Session Integrity Engine backed by ORM `repair_ledger`.*
 - **Path**: [`src/monika/infrastructure/database/repair_ledger.py`](src/monika/infrastructure/database/repair_ledger.py)
 - **Classes**:
-  - `class RepairLedger`: Manages crash repair diagnostics, automatic state recovery, and persistence audits.
+  - `class RepairLedgerRunner`: Manages crash repair diagnostics, automatic state recovery, and persistence audits.
     - `__init__(db: SessionDbWal) -> None`
     - `record_repair(session_id: Optional[str], issue_type: str, action_taken: str, ...) -> int`
     - `cleanup_stale_lockfiles(max_age_seconds: float) -> int` - *Inspect static database lockfile without unlinking it.*
@@ -23091,7 +23144,7 @@
 - **Classes**:
   - `class ConfigSettingsResponse(ResponseSchema)`
   - `class ConfigUpdateResponse(ResponseSchema)`
-  - `class StrategyProfileSpec(ResponseSchema)`
+  - `class StrategyProfileSchema(ResponseSchema)`
   - `class StrategyProfilesResponse(ResponseSchema)`
   - `class StrategyProfileSelectResponse(ResponseSchema)`
   - `class StrategyProfileRollbackResponse(ResponseSchema)`

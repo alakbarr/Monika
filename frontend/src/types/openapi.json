@@ -17841,109 +17841,7 @@
         "title": "StrategyProfileRollbackResponse",
         "type": "object"
       },
-      "StrategyProfileSelectRequest": {
-        "properties": {
-          "clear_max_risk_usd_cap": {
-            "default": false,
-            "description": "Remove fixed USD risk cap (max_risk_amount_usd=None)",
-            "title": "Clear Max Risk Usd Cap",
-            "type": "boolean"
-          },
-          "decision_mode": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Optional decision mode override (quant_profile, hybrid, ai_only)",
-            "title": "Decision Mode"
-          },
-          "max_risk_amount_usd": {
-            "anyOf": [
-              {
-                "maximum": 50000.0,
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Optional USD risk cap (0 or clear_max_risk_usd_cap removes cap)",
-            "title": "Max Risk Amount Usd"
-          },
-          "profile_id": {
-            "description": "Profile ID or alias (penta_multi_asset, default, penta, multi_asset, core, recommended)",
-            "title": "Profile Id",
-            "type": "string"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": "Strategy profile switched via Dashboard",
-            "description": "Audit log reason",
-            "title": "Reason"
-          }
-        },
-        "required": [
-          "profile_id"
-        ],
-        "title": "StrategyProfileSelectRequest",
-        "type": "object"
-      },
-      "StrategyProfileSelectResponse": {
-        "properties": {
-          "ai_engine": {
-            "default": "macro_regime_council",
-            "title": "Ai Engine",
-            "type": "string"
-          },
-          "decision_mode": {
-            "title": "Decision Mode",
-            "type": "string"
-          },
-          "message": {
-            "default": "",
-            "title": "Message",
-            "type": "string"
-          },
-          "paper_trading_enabled": {
-            "default": true,
-            "title": "Paper Trading Enabled",
-            "type": "boolean"
-          },
-          "reloaded": {
-            "default": false,
-            "title": "Reloaded",
-            "type": "boolean"
-          },
-          "status": {
-            "default": "success",
-            "title": "Status",
-            "type": "string"
-          },
-          "strategy_profile": {
-            "title": "Strategy Profile",
-            "type": "string"
-          }
-        },
-        "required": [
-          "strategy_profile",
-          "decision_mode"
-        ],
-        "title": "StrategyProfileSelectResponse",
-        "type": "object"
-      },
-      "StrategyProfileSpec": {
+      "StrategyProfileSchema": {
         "properties": {
           "ai_engine": {
             "default": "macro_regime_council",
@@ -18057,7 +17955,109 @@
           "expected_cagr_pct",
           "expected_max_dd_pct"
         ],
-        "title": "StrategyProfileSpec",
+        "title": "StrategyProfileSchema",
+        "type": "object"
+      },
+      "StrategyProfileSelectRequest": {
+        "properties": {
+          "clear_max_risk_usd_cap": {
+            "default": false,
+            "description": "Remove fixed USD risk cap (max_risk_amount_usd=None)",
+            "title": "Clear Max Risk Usd Cap",
+            "type": "boolean"
+          },
+          "decision_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional decision mode override (quant_profile, hybrid, ai_only)",
+            "title": "Decision Mode"
+          },
+          "max_risk_amount_usd": {
+            "anyOf": [
+              {
+                "maximum": 50000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional USD risk cap (0 or clear_max_risk_usd_cap removes cap)",
+            "title": "Max Risk Amount Usd"
+          },
+          "profile_id": {
+            "description": "Profile ID or alias (penta_multi_asset, default, penta, multi_asset, core, recommended)",
+            "title": "Profile Id",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "Strategy profile switched via Dashboard",
+            "description": "Audit log reason",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "profile_id"
+        ],
+        "title": "StrategyProfileSelectRequest",
+        "type": "object"
+      },
+      "StrategyProfileSelectResponse": {
+        "properties": {
+          "ai_engine": {
+            "default": "macro_regime_council",
+            "title": "Ai Engine",
+            "type": "string"
+          },
+          "decision_mode": {
+            "title": "Decision Mode",
+            "type": "string"
+          },
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "paper_trading_enabled": {
+            "default": true,
+            "title": "Paper Trading Enabled",
+            "type": "boolean"
+          },
+          "reloaded": {
+            "default": false,
+            "title": "Reloaded",
+            "type": "boolean"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          },
+          "strategy_profile": {
+            "title": "Strategy Profile",
+            "type": "string"
+          }
+        },
+        "required": [
+          "strategy_profile",
+          "decision_mode"
+        ],
+        "title": "StrategyProfileSelectResponse",
         "type": "object"
       },
       "StrategyProfilesResponse": {
@@ -18116,7 +18116,7 @@
           },
           "profiles": {
             "items": {
-              "$ref": "#/components/schemas/StrategyProfileSpec"
+              "$ref": "#/components/schemas/StrategyProfileSchema"
             },
             "title": "Profiles",
             "type": "array"
