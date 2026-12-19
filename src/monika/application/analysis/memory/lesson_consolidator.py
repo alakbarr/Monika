@@ -88,6 +88,23 @@ def cluster_lessons_semantically(
     if not lessons:
         return []
 
+    from monika.core.native.rust_bridge import cluster_lessons_utf8
+
+    rust_cids = cluster_lessons_utf8(lessons, threshold=similarity_threshold)
+    if rust_cids is not None:
+        grouped: dict[int, list[str]] = {}
+        for cid, text in zip(rust_cids, lessons, strict=True):
+            if cid >= 0:
+                grouped.setdefault(cid, []).append(text)
+        rust_results = []
+        for items_list in grouped.values():
+            freq = len(items_list)
+            if freq >= min_cluster_size or len(lessons) <= 3:
+                rep = max(items_list, key=len)
+                rust_results.append({"representative_lesson": rep, "frequency": freq, "all_items": items_list})
+        rust_results.sort(key=lambda x: x["frequency"], reverse=True)
+        return rust_results
+
     tokenized_items = [(_tokenize(item), item) for item in lessons]
     clusters: List[List[tuple[set[str], str]]] = []
 

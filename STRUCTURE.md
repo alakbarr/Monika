@@ -1142,7 +1142,8 @@ Monika/
 │       │   │   │   │   │   ├── alignment.rs
 │       │   │   │   │   │   ├── metrics.rs
 │       │   │   │   │   │   ├── mod.rs
-│       │   │   │   │   │   └── trade_outcome.rs
+│       │   │   │   │   │   ├── trade_outcome.rs
+│       │   │   │   │   │   └── weekly_bootstrap.rs
 │       │   │   │   │   ├── smc/
 │       │   │   │   │   │   ├── advanced.rs
 │       │   │   │   │   │   ├── fvg.rs
@@ -1152,7 +1153,9 @@ Monika/
 │       │   │   │   │   │   └── swings.rs
 │       │   │   │   │   ├── statistics/
 │       │   │   │   │   │   ├── alpha_1d_batch.rs
+│       │   │   │   │   │   ├── calibration.rs
 │       │   │   │   │   │   ├── copula.rs
+│       │   │   │   │   │   ├── correlation.rs
 │       │   │   │   │   │   ├── cross_sectional.rs
 │       │   │   │   │   │   ├── diagnostics.rs
 │       │   │   │   │   │   ├── distance.rs
@@ -1178,6 +1181,7 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   ├── _alpha_ffi.py
 │       │   │   ├── _bundle_ffi.py
+│       │   │   ├── _calib_corr_ffi.py
 │       │   │   ├── _ffi_loader.py
 │       │   │   ├── _indicators_ffi.py
 │       │   │   ├── _portfolio_ffi.py
@@ -4718,4 +4722,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 466 | **Total Tracked Files**: 4221
+**Total Tracked Directories**: 466 | **Total Tracked Files**: 4225

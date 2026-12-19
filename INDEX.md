@@ -1081,6 +1081,20 @@
   - `register_signatures(lib: Any) -> None`: Register ctypes signature for canonical indicator bundle kernel.
   - `compute_canonical_bundle_f64(opens: Any, highs: Any, lows: Any, ...) -> Optional[dict[str, np.ndarray]]`: Compute canonical OHLCV indicators in a single zero-copy Rust call.
 
+#### `_calib_corr_ffi.py`
+- **Path**: [`src/monika/core/native/_calib_corr_ffi.py`](src/monika/core/native/_calib_corr_ffi.py)
+- **Classes**:
+  - `class CWeeklyRobustnessOut(ctypes.Structure)`: C-ABI struct matching `simulation::weekly_bootstrap::CWeeklyRobustnessOut`.
+- **Top-Level Functions**:
+  - `register_signatures(lib: Any) -> None`: Register ctypes signatures for Wave 4 bootstrap, calibration, correlation, and align kernels.
+  - `weekly_bootstrap_and_mc_f64(weekly_rets: Any, trade_rets: Any) -> Optional[dict[str, float]]`: Run weekly block bootstrap PF LCB and permutation MC drawdown stats in Rust.
+  - `fit_platt_scaling_f64(probs: Any, outcomes: Any) -> Optional[tuple[float, float]]`: Fit damped Newton-Raphson logit-space Platt scaling parameters (a, b) in Rust.
+  - `fit_isotonic_pav_f64(probs: Any, outcomes: Any) -> Optional[list[dict[str, float]]]`: Fit O(N) stack-based Pool-Adjacent-Violators isotonic regression bins in Rust.
+  - `pearson_pair_f64(a: Any, b: Any) -> Optional[float]`: Compute rounded Pearson correlation between two equal-length 1D series in Rust.
+  - `ewma_corr_pair_f64(a: Any, b: Any, span: int, ...) -> Optional[float]`: Exact pandas `adjust=True, ignore_na=False` pairwise EWMA correlation in Rust.
+  - `ewma_corr_matrix_f64(returns_mat: Any, span: int, min_periods: int) -> Optional[np.ndarray]`: Symmetric pairwise EWMA correlation matrix `(n_cols, n_cols)` in Rust.
+  - `align_multi_asset_i64(ts_list: Sequence[np.ndarray]) -> Optional[tuple[np.ndarray, np.ndarray]]`: K-way merge sorted unique int64 timestamps into `(union_grid, idx_map)` with 1D flat reshape.
+
 #### `_ffi_loader.py`
 - **Path**: [`src/monika/core/native/_ffi_loader.py`](src/monika/core/native/_ffi_loader.py)
 - **Classes**:
@@ -16106,7 +16120,7 @@
 
 ### Folder: `src/monika/infrastructure/adapters` <a id="folder-srcmonikainfrastructureadapters"></a>
 
-#### `__init__.py` - *Concrete Infrastructure Adapters implementing the 8 Canonical Domain Ports.*
+#### `__init__.py` - *Concrete Infrastructure Adapters implementing the 8 Canonical Domain Ports (PEP 562 lazy).*
 - **Path**: [`src/monika/infrastructure/adapters/__init__.py`](src/monika/infrastructure/adapters/__init__.py)
 
 #### `agent_chat_runtime_adapter.py` - *Concrete Infrastructure Adapter for AgentChatRuntimePort (PR R3.5 Slice D3).*

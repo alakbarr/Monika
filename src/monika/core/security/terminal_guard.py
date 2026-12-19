@@ -304,6 +304,11 @@ def is_hardline_blocked_command(cmd_line: str) -> tuple[bool, str]:
             ]
         )
 
+    from monika.core.native.rust_bridge import terminal_guard_needs_check_utf8
+
+    if not encoded_payload and all(terminal_guard_needs_check_utf8(c) is False for c in candidates):
+        return False, ""
+
     for pattern in HARDLINE_BLOCKLIST_PATTERNS:
         for candidate in candidates:
             if pattern.search(candidate):

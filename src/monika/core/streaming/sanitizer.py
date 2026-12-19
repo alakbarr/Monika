@@ -61,7 +61,11 @@ def _strip_emojis_preserving_whitespace(text: str) -> str:
     """Strip Unicode emojis and ASCII emoticons without altering alignment whitespace."""
     if not text:
         return ""
-    cleaned = EMOJI_PATTERN.sub("", text)
+    from monika.core.native.rust_bridge import strip_unicode_emojis_utf8
+
+    cleaned = strip_unicode_emojis_utf8(text)
+    if cleaned is None:
+        cleaned = EMOJI_PATTERN.sub("", text)
     return ASCII_EMOTICON_PATTERN.sub("", cleaned)
 
 

@@ -43,6 +43,48 @@ pub fn ranges_disjoint<T, U>(a: *const T, a_len: usize, b: *const U, b_len: usiz
     a_end <= b_start || b_end <= a_start
 }
 
+/// FNV-1a 64-bit hash for fast token deduplication.
+#[inline]
+pub fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325_u64;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+/// ASCII case-insensitive substring search (`needle_lower` must be lowercase ASCII).
+#[inline]
+pub fn contains_ascii_ci(hay: &[u8], needle_lower: &[u8]) -> bool {
+    let nl = needle_lower.len();
+    if nl == 0 {
+        return true;
+    }
+    if hay.len() < nl {
+        return false;
+    }
+    let first = needle_lower[0];
+    let last_idx = hay.len() - nl;
+    let mut i = 0;
+    while i <= last_idx {
+        if hay[i].to_ascii_lowercase() == first {
+            let mut m = true;
+            for k in 1..nl {
+                if hay[i + k].to_ascii_lowercase() != needle_lower[k] {
+                    m = false;
+                    break;
+                }
+            }
+            if m {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

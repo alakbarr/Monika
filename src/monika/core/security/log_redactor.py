@@ -76,7 +76,12 @@ def redact_sensitive_text(text: str) -> str:
     if not isinstance(text, str):
         return text
     sanitized = text
-    if _STATIC_PREFILTER_RE.search(sanitized):
+    from monika.core.native.rust_bridge import log_redact_needs_scan_utf8
+
+    needs_scan = log_redact_needs_scan_utf8(sanitized)
+    if needs_scan is None:
+        needs_scan = bool(_STATIC_PREFILTER_RE.search(sanitized))
+    if needs_scan:
         for pattern, replacement in REDACTION_PATTERNS:
             sanitized = pattern.sub(replacement, sanitized)
     try:

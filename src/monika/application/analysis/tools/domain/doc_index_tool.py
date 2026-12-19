@@ -122,7 +122,7 @@ def _extract_query_terms(query: str) -> List[str]:
 
 def _score_markdown_sections(rel_path: str, text: str, terms: List[str]) -> List[Dict[str, Any]]:
     lines = text.splitlines()
-    sections: List[Dict[str, Any]] = []
+    raw_sections: List[tuple[str, int, int, str]] = []
     cur_heading = Path(rel_path).name
     cur_start = 1
     buf: List[str] = []
@@ -131,30 +131,7 @@ def _score_markdown_sections(rel_path: str, text: str, terms: List[str]) -> List
         body = "\n".join(buf).strip()
         if not body and cur_heading == Path(rel_path).name:
             return
-        head_low = cur_heading.lower()
-        body_low = body.lower()
-        path_low = rel_path.lower()
-        score = 0.0
-        for term in terms:
-            if term in head_low:
-                score += 3.0
-            if term in path_low:
-                score += 2.0
-            hits = body_low.count(term)
-            if hits > 0:
-                score += min(3.0, 1.0 + 0.5 * hits)
-        if score > 0.0:
-            snippet = body[:900] + ("..." if len(body) > 900 else "")
-            sections.append(
-                {
-                    "source": rel_path,
-                    "heading": cur_heading,
-                    "start_line": cur_start,
-                    "end_line": end_line,
-                    "score": round(score, 2),
-                    "snippet": snippet,
-                }
-            )
+        raw_sections.append((cur_heading, cur_start, end_line, body))
 
     for idx, line in enumerate(lines, start=1):
         if line.lstrip().startswith(("#", "##", "###")) and buf:
@@ -168,6 +145,42 @@ def _score_markdown_sections(rel_path: str, text: str, terms: List[str]) -> List
                 cur_start = idx
             buf.append(line)
     _flush(len(lines))
+
+    if not raw_sections:
+        return []
+    path_low = rel_path.lower()
+    heads_low = [h.lower() for h, _, _, _ in raw_sections]
+    bodies_low = [b.lower() for _, _, _, b in raw_sections]
+    from monika.core.native.rust_bridge import score_sections_utf8
+
+    scores = score_sections_utf8(path_low, heads_low, bodies_low, terms)
+    if scores is None:
+        scores = []
+        for head_low, body_low in zip(heads_low, bodies_low, strict=True):
+            sc = 0.0
+            for term in terms:
+                if term in head_low:
+                    sc += 3.0
+                if term in path_low:
+                    sc += 2.0
+                hits = body_low.count(term)
+                if hits > 0:
+                    sc += min(3.0, 1.0 + 0.5 * hits)
+            scores.append(round(sc, 2))
+    sections: List[Dict[str, Any]] = []
+    for (heading, start_l, end_l, body), sc in zip(raw_sections, scores, strict=True):
+        if sc > 0.0:
+            snippet = body[:900] + ("..." if len(body) > 900 else "")
+            sections.append(
+                {
+                    "source": rel_path,
+                    "heading": heading,
+                    "start_line": start_l,
+                    "end_line": end_l,
+                    "score": round(sc, 2),
+                    "snippet": snippet,
+                }
+            )
     return sections
 
 

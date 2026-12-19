@@ -83,6 +83,11 @@ def extract_currency_tags(text: str) -> str | None:
     """Extract comma-separated currency/asset tags from text using compiled word-boundary patterns."""
     if not text:
         return None
+    from monika.core.native.rust_bridge import currency_tags_utf8
+
+    rust_tags = currency_tags_utf8(text)
+    if rust_tags is not None:
+        return ",".join(rust_tags) if rust_tags else None
     tags = [currency for currency, patterns in CURRENCY_PATTERNS.items() if any(p.search(text) for p in patterns)]
     return ",".join(tags) if tags else None
 

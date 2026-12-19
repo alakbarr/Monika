@@ -18,6 +18,7 @@ import monika.core.native._portfolio_ffi as _portfolio_ffi
 import monika.core.native._qlib_ffi as _qlib_ffi
 import monika.core.native._quant_ffi as _quant_ffi
 import monika.core.native._risk_ffi as _risk_ffi
+import monika.core.native._security_ffi as _security_ffi
 import monika.core.native._smc_advanced_ffi as _smc_advanced_ffi
 import monika.core.native._smc_ffi as _smc_ffi
 import monika.core.native._stats_ffi as _stats_ffi
@@ -142,6 +143,27 @@ from monika.core.native._stats_ffi import (
     kendall_tau_f64,
     ts_skew_2d_f64,
 )
+from monika.core.native._calib_corr_ffi import (
+    CWeeklyRobustnessOut,
+    align_multi_asset_i64,
+    ewma_corr_matrix_f64,
+    ewma_corr_pair_f64,
+    fit_isotonic_pav_f64,
+    fit_platt_scaling_f64,
+    pearson_pair_f64,
+    weekly_bootstrap_and_mc_f64,
+)
+from monika.core.native._security_ffi import (
+    CCY_BIT_NAMES,
+    cluster_lessons_utf8,
+    currency_tags_utf8,
+    dedup_titles_utf8,
+    keyword_classify_batch_utf8,
+    log_redact_needs_scan_utf8,
+    score_sections_utf8,
+    strip_unicode_emojis_utf8,
+    terminal_guard_needs_check_utf8,
+)
 from monika.core.native._text_ffi import (
     jaccard_matrix_u64,
     scan_text_prefilter,
@@ -149,21 +171,11 @@ from monika.core.native._text_ffi import (
 )
 
 if TYPE_CHECKING:
-    from monika.core.native._calib_corr_ffi import (
-        CWeeklyRobustnessOut,
-        align_multi_asset_i64,
-        ewma_corr_matrix_f64,
-        ewma_corr_pair_f64,
-        fit_isotonic_pav_f64,
-        fit_platt_scaling_f64,
-        pearson_pair_f64,
-        weekly_bootstrap_and_mc_f64,
+    from monika.core.native._ffi_loader import (
+        _LIB_INITIALIZED as _LIB_INITIALIZED,
+        _LIB_INSTANCE as _LIB_INSTANCE,
+        _LIB_LOAD_LOCK as _LIB_LOAD_LOCK,
     )
-from monika.core.native._ffi_loader import (
-    _LIB_INITIALIZED as _LIB_INITIALIZED,
-    _LIB_INSTANCE as _LIB_INSTANCE,
-    _LIB_LOAD_LOCK as _LIB_LOAD_LOCK,
-)
 
 _LOADER_STATE_ATTRS: frozenset[str] = frozenset({"_LIB_INITIALIZED", "_LIB_INSTANCE", "_LIB_LOAD_LOCK"})
 _SUBMODULES = (
@@ -172,6 +184,7 @@ _SUBMODULES = (
     _bundle_ffi,
     _calib_corr_ffi,
     _indicators_ffi,
+    _security_ffi,
     _smc_ffi,
     _smc_advanced_ffi,
     _risk_ffi,
@@ -189,6 +202,7 @@ __all__ = [
     "BUNDLE_FLAG_OBV",
     "BUNDLE_FLAG_YZ_AC1",
     "CCanonicalIndicatorConfig",
+    "CCY_BIT_NAMES",
     "CGarch11Result",
     "CPerformanceSummaryMetrics",
     "CSimulatedTradeOutcome",
@@ -206,6 +220,7 @@ __all__ = [
     "atr_f64",
     "average_ranks_f64",
     "bollinger_bands_f64",
+    "cluster_lessons_utf8",
     "compute_canonical_bundle_f64",
     "correlation_edge_density_f64",
     "correlation_rewiring_f64",
@@ -214,7 +229,9 @@ __all__ = [
     "cs_scale_2d_f64",
     "cs_zscore_2d_f64",
     "cscv_pbo_from_chunks_f64",
+    "currency_tags_utf8",
     "decay_linear_f64",
+    "dedup_titles_utf8",
     "detect_breaker_blocks_f64",
     "detect_equal_levels_f64",
     "detect_structure_breaks_f64",
@@ -272,8 +289,13 @@ __all__ = [
     "ts_pair_2d_f64",
     "ts_rank_f64",
     "jaccard_matrix_u64",
+    "keyword_classify_batch_utf8",
+    "log_redact_needs_scan_utf8",
     "scan_text_prefilter",
+    "score_sections_utf8",
     "strip_html_utf8",
+    "strip_unicode_emojis_utf8",
+    "terminal_guard_needs_check_utf8",
     "ts_resi_rsqr_2d_f64",
     "ts_skew_2d_f64",
     "ts_std_f64",

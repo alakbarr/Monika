@@ -25,7 +25,6 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import quote_plus, unquote, urlencode
 
 import aiohttp
-from bs4 import BeautifulSoup
 
 import monika.core.primitives.clock as clock
 from monika.core.container import (
@@ -482,6 +481,8 @@ class WebSearchService(metaclass=ContainerSingletonMeta):
             async with session.post(endpoint, data=data_payload, headers=headers, timeout=timeout) as resp:
                 if resp.status == 200:
                     html_text = await _read_bounded_text(resp, _MAX_SEARCH_BODY_BYTES)
+                    from bs4 import BeautifulSoup
+
                     soup = BeautifulSoup(html_text, "html.parser")
                     result_blocks = soup.find_all("div", class_="result")
 
@@ -581,7 +582,15 @@ class WebSearchService(metaclass=ContainerSingletonMeta):
                         continue
                     title_raw = str(item.get("title", "")).strip()
                     snippet_html = str(item.get("snippet", ""))
-                    snippet_clean = BeautifulSoup(snippet_html, "html.parser").get_text(" ", strip=True)
+                    from monika.core.native.rust_bridge import strip_html_utf8
+
+                    stripped = strip_html_utf8(snippet_html, max_chars=max(len(snippet_html), 1000))
+                    if stripped is not None:
+                        snippet_clean = stripped.strip()
+                    else:
+                        from bs4 import BeautifulSoup
+
+                        snippet_clean = BeautifulSoup(snippet_html, "html.parser").get_text(" ", strip=True)
                     page_url = f"https://en.wikipedia.org/wiki/{quote_plus(title_raw.replace(' ', '_'))}"
                     results.append(
                         {

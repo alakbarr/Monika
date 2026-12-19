@@ -412,6 +412,11 @@ def batch_jaccard_similarity_matrix(titles: Sequence[str]) -> list[list[float]]:
 def _deduplicate_items_by_title(items: list, threshold: float = 0.78) -> list:
     n = len(items)
     if n >= 4:
+        from monika.core.native.rust_bridge import dedup_titles_utf8
+
+        keep_mask = dedup_titles_utf8([item.title or "" for item in items], threshold=threshold)
+        if keep_mask is not None:
+            return [items[idx] for idx in range(n) if keep_mask[idx]]
         sim_matrix = batch_jaccard_similarity_matrix([item.title or "" for item in items])
         kept_indices: list[int] = []
         for idx in range(n):

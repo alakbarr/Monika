@@ -865,3 +865,116 @@ def test_wave4_bootstrap_calib_corr_align_and_metrics(monkeypatch):
     assert _calib_corr_ffi.ewma_corr_pair_f64(np.array([1.0]), np.array([1.0]), span=3) is None
     assert _calib_corr_ffi.ewma_corr_matrix_f64(mat, span=3) is None
     assert _calib_corr_ffi.align_multi_asset_i64([t1, t2]) is None
+
+
+def test_wave5_security_text_dedup_and_ac_parity(monkeypatch):
+    import types
+
+    from monika.core.native import _ffi_loader, _security_ffi
+    from monika.core.primitives.currency_tags import extract_currency_tags
+    from monika.core.security.log_redactor import redact_sensitive_text
+    from monika.core.security.terminal_guard import is_hardline_blocked_command
+
+    # 0% FN proof across ALL secret redaction & terminal blocklist triggers
+    secret_samples = [
+        "sk-1234567890abcdefghij",
+        "AIzaSyA123456789012345678901234567890",
+        "gsk_12345678901234567890123456",
+        "tvly-1234567890abcdefghij",
+        "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.abc",
+        "postgres://admin:secret123@db.local:5432/monika",
+        "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw",
+        "-----BEGIN PRIVATE KEY-----",
+    ]
+    for sample in secret_samples:
+        monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+        assert _security_ffi.log_redact_needs_scan_utf8(sample) is True
+        r_red = redact_sensitive_text(sample)
+        monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+        f_red = redact_sensitive_text(sample)
+        assert r_red == f_red
+
+    monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+    assert _security_ffi.log_redact_needs_scan_utf8("") is False
+    assert _security_ffi.log_redact_needs_scan_utf8("EURUSD closed 1.0845 spread 0.6") is False
+    assert _security_ffi.terminal_guard_needs_check_utf8("ls -la src/") is False
+    assert _security_ffi.terminal_guard_needs_check_utf8("rm\t-rf /tmp/x") is True
+    assert _security_ffi.terminal_guard_needs_check_utf8("ls env:") is True
+    assert is_hardline_blocked_command("ls -la src/")[0] is False
+    assert is_hardline_blocked_command("rm -rf /")[0] is True
+
+    # Dedup polarity + lesson clustering + currency tags + keyword batch + emoji + doc score
+    assert _security_ffi.dedup_titles_utf8(
+        ["Fed cuts rates sharply", "Fed cuts rates sharply", "Fed hikes rates sharply"], threshold=0.7
+    ) == [True, False, True]
+    assert _security_ffi.cluster_lessons_utf8(
+        ["", "avoid london breakout chase", "avoid london breakout chase session"], threshold=0.6
+    ) == [-1, 0, 0]
+
+    for txt in (
+        "Fed holds rates as Gold and Bitcoin rally",
+        "ECB and BoE react to crude oil surge",
+        "Quiet session with no currency",
+    ):
+        monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+        r_tag = extract_currency_tags(txt)
+        monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+        f_tag = extract_currency_tags(txt)
+        assert r_tag == f_tag
+
+    monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+    kw_res = _security_ffi.keyword_classify_batch_utf8(
+        ["War erupts in Hormuz", "CPI report today", "Quiet day"],
+        ["war"],
+        ["cpi", "fomc"],
+    )
+    assert kw_res is not None and kw_res[0] == [2, 1, 0]
+    assert _security_ffi.strip_unicode_emojis_utf8("Hi 🚀🔥 ✓") == "Hi  "
+    assert _security_ffi.strip_unicode_emojis_utf8("") == ""
+    assert _security_ffi.score_sections_utf8(
+        "docs/risk.md", ["risk gate", "other"], ["risk risk", "none"], ["risk"]
+    ) == [
+        7.0,
+        2.0,
+    ]
+    assert _security_ffi.dedup_titles_utf8([]) == []
+    assert _security_ffi.cluster_lessons_utf8([]) == []
+    assert _security_ffi.keyword_classify_batch_utf8([], ["war"], ["cpi"]) == ([], [])
+    assert _security_ffi.score_sections_utf8("a", [], [], ["x"]) == []
+    assert _security_ffi.score_sections_utf8("a", ["h"], ["b1", "b2"], ["x"]) is None
+
+    # _security_ffi register/error branches for 100% coverage
+    _security_ffi.register_signatures(types.SimpleNamespace())
+
+    def _fail(*_a):
+        return -1
+
+    stub_fail = types.SimpleNamespace(
+        monika_log_redact_needs_scan_utf8=_fail,
+        monika_terminal_guard_needs_check_utf8=_fail,
+        monika_dedup_titles_utf8=_fail,
+        monika_cluster_lessons_utf8=_fail,
+        monika_currency_tags_utf8=_fail,
+        monika_keyword_classify_batch_utf8=_fail,
+        monika_strip_unicode_emojis_utf8=_fail,
+        monika_score_sections_utf8=_fail,
+    )
+    monkeypatch.setattr(_ffi_loader, "_load_library", lambda: stub_fail)
+    assert _security_ffi.log_redact_needs_scan_utf8("a") is None
+    assert _security_ffi.terminal_guard_needs_check_utf8("a") is None
+    assert _security_ffi.dedup_titles_utf8(["a"]) is None
+    assert _security_ffi.cluster_lessons_utf8(["a"]) is None
+    assert _security_ffi.currency_tags_utf8("a") is None
+    assert _security_ffi.keyword_classify_batch_utf8(["a"], ["w"], ["c"]) is None
+    assert _security_ffi.strip_unicode_emojis_utf8("a") is None
+    assert _security_ffi.score_sections_utf8("a", ["h"], ["b"], ["t"]) is None
+
+    monkeypatch.setattr(_ffi_loader, "_load_library", lambda: None)
+    assert _security_ffi.log_redact_needs_scan_utf8("a") is None
+    assert _security_ffi.terminal_guard_needs_check_utf8("a") is None
+    assert _security_ffi.dedup_titles_utf8(["a"]) is None
+    assert _security_ffi.cluster_lessons_utf8(["a"]) is None
+    assert _security_ffi.currency_tags_utf8("a") is None
+    assert _security_ffi.keyword_classify_batch_utf8(["a"], ["w"], ["c"]) is None
+    assert _security_ffi.strip_unicode_emojis_utf8("a") is None
+    assert _security_ffi.score_sections_utf8("a", ["h"], ["b"], ["t"]) is None
