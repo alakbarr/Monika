@@ -646,6 +646,10 @@ async def test_vector_factor_order_flow_intel_status_portfolio_snapshot(
         MarketSnapshotService.reset()
         MarketSnapshotService.reset()
     finally:
+        from monika.domain.indicators.alpha_zoo.registry import FactorRegistry
+
+        FactorRegistry.clear()
+        FactorRegistry.configure_catalog_port(None)
         VectorFactorService._HYDRATED = prev_hydrated
         container.reset()
 

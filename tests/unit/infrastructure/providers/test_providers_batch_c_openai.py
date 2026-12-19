@@ -1141,7 +1141,7 @@ async def test_openai_client_completion_flow_chat_and_subproviders(monkeypatch: 
         gp_mod.GroqProvider._key_cooldowns.clear()
 
         with monkeypatch.context() as mp:
-            mp.setattr(gp_mod._groq_limiter, "try_acquire", AsyncMock(return_value=False))
+            mp.setattr(type(gp_mod._groq_limiter), "try_acquire", AsyncMock(return_value=False))
             with pytest.raises(RateLimitError):
                 await g.generate("p")
             with pytest.raises(RateLimitError):
@@ -1150,7 +1150,7 @@ async def test_openai_client_completion_flow_chat_and_subproviders(monkeypatch: 
                 await g.run_tool_agent([], [], "s")
 
         with monkeypatch.context() as mp:
-            mp.setattr(gp_mod._groq_limiter, "try_acquire", AsyncMock(return_value=True))
+            mp.setattr(type(gp_mod._groq_limiter), "try_acquire", AsyncMock(return_value=True))
             mp.setattr(g, "_get_client_for_key", lambda _k: None)
             with pytest.raises(APIStatusError):
                 await g.generate("p")
@@ -1160,7 +1160,7 @@ async def test_openai_client_completion_flow_chat_and_subproviders(monkeypatch: 
                 await g.run_tool_agent([], [], "s")
 
         with monkeypatch.context() as mp:
-            mp.setattr(gp_mod._groq_limiter, "try_acquire", AsyncMock(return_value=True))
+            mp.setattr(type(gp_mod._groq_limiter), "try_acquire", AsyncMock(return_value=True))
             mp.setattr(OpenAIProvider, "generate", AsyncMock(side_effect=RuntimeError("429 limit")))
             with pytest.raises(RateLimitError):
                 await g.generate("p")

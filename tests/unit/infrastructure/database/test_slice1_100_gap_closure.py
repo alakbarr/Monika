@@ -592,26 +592,35 @@ async def test_cost_tracker_and_safe_ops_remaining_branches(
 
     # Reload cost_tracker briefly to exercise uninitialized fail-closed default return True (line 546)
     reloaded_ct = importlib.reload(cost_mod)
-    assert reloaded_ct.CostTracker.is_budget_paused_cached("trading") is True
+    try:
+        assert reloaded_ct.CostTracker.is_budget_paused_cached("trading") is True
 
-    await db_session.execute(
-        sa.delete(SystemConfig).where(SystemConfig.key.in_(["budget_pause", "budget_pause_trading"]))
-    )
-    await db_session.commit()
-    db_session.add(SystemConfig(key="budget_pause", value="true"))
-    await db_session.commit()
-    assert (await reloaded_ct.CostTracker.hydrate_pause_cache(db_session, settings=None))["trading"] is True
-    assert (
-        await reloaded_ct.CostTracker.is_budget_paused(db_session, settings=None, force_recheck=True, bucket="trading")
-        is True
-    )
-    assert (
-        await reloaded_ct.CostTracker.is_budget_paused(db_session, settings=None, force_recheck=False, bucket="trading")
-        is True
-    )
-    await db_session.execute(sa.delete(SystemConfig).where(SystemConfig.key == "budget_pause"))
-    await db_session.commit()
-    await reloaded_ct.CostTracker.clear_budget_pause(db_session, bucket="trading")
+        await db_session.execute(
+            sa.delete(SystemConfig).where(SystemConfig.key.in_(["budget_pause", "budget_pause_trading"]))
+        )
+        await db_session.commit()
+        db_session.add(SystemConfig(key="budget_pause", value="true"))
+        await db_session.commit()
+        assert (await reloaded_ct.CostTracker.hydrate_pause_cache(db_session, settings=None))["trading"] is True
+        assert (
+            await reloaded_ct.CostTracker.is_budget_paused(
+                db_session, settings=None, force_recheck=True, bucket="trading"
+            )
+            is True
+        )
+        assert (
+            await reloaded_ct.CostTracker.is_budget_paused(
+                db_session, settings=None, force_recheck=False, bucket="trading"
+            )
+            is True
+        )
+        await db_session.execute(sa.delete(SystemConfig).where(SystemConfig.key == "budget_pause"))
+        await db_session.commit()
+        await reloaded_ct.CostTracker.clear_budget_pause(db_session, bucket="trading")
+    finally:
+        # Restore original class identity so modules holding `from ... import CostTracker` stay in sync
+        cost_mod.CostTracker = ct
+        ct.invalidate_cache()
 
     # safe_ops remaining branches: async expunge_all, rollback failure inside nested/commit CancelledError, extra_update_values on fallback
     class _AsyncExpungeSession:

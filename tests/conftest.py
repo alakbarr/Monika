@@ -327,6 +327,11 @@ def _reset_singletons() -> None:
 
             CostTracker.invalidate_cache()
 
+        if "monika.infrastructure.brokers.mt5.broker_time" in sys.modules:
+            from monika.infrastructure.brokers.mt5.broker_time import BrokerTimeResolver
+
+            BrokerTimeResolver.reset_cache()
+
         if "monika.application.analysis.strategies.decay_monitor" in sys.modules:
             from monika.application.analysis.strategies.decay_monitor import StrategyDecayMonitor
 

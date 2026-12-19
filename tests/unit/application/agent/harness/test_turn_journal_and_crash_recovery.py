@@ -182,6 +182,8 @@ def test_turn_journal_default_path_uses_data_dir_and_closes_cleanly(tmp_path, mo
 
     monkeypatch.setenv("MONIKA_DATA_DIR", str(tmp_path))
     close_turn_journal()
+    # Flush unrelated uncollected handles from earlier tests in the same worker before recording warnings.
+    gc.collect()
     try:
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always", ResourceWarning)

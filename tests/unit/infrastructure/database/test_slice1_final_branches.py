@@ -384,35 +384,44 @@ async def test_cost_tracker_and_safe_ops_final_gaps(db_session: AsyncSession, mo
 
     # Reloaded CostTracker: _cache_invalidated path (546), force_recheck/settings paths in is_budget_paused (607-614, 618->623, 625->628)
     reloaded = importlib.reload(cost_mod)
-    reloaded.CostTracker.invalidate_cache()
-    assert reloaded.CostTracker.is_budget_paused_cached("general") is False
+    try:
+        reloaded.CostTracker.invalidate_cache()
+        assert reloaded.CostTracker.is_budget_paused_cached("general") is False
 
-    await db_session.execute(sa.delete(SystemConfig).where(SystemConfig.key == "budget_pause_general"))
-    await db_session.commit()
-    assert (
-        await reloaded.CostTracker.is_budget_paused(db_session, settings={}, force_recheck=True, bucket="trading")
-        is False
-    )
-    assert (
-        await reloaded.CostTracker.is_budget_paused(db_session, settings=None, force_recheck=True, bucket="general")
-        is False
-    )
+        await db_session.execute(sa.delete(SystemConfig).where(SystemConfig.key == "budget_pause_general"))
+        await db_session.commit()
+        assert (
+            await reloaded.CostTracker.is_budget_paused(db_session, settings={}, force_recheck=True, bucket="trading")
+            is False
+        )
+        assert (
+            await reloaded.CostTracker.is_budget_paused(db_session, settings=None, force_recheck=True, bucket="general")
+            is False
+        )
 
-    reloaded.CostTracker._cached_pause_by_bucket.pop("trading", None)
-    reloaded.CostTracker._cached_pause_state = None
-    reloaded.CostTracker._cached_pause_time = datetime.now(UTC)
-    assert (
-        await reloaded.CostTracker.is_budget_paused(db_session, settings=None, force_recheck=False, bucket="trading")
-        is False
-    )
+        reloaded.CostTracker._cached_pause_by_bucket.pop("trading", None)
+        reloaded.CostTracker._cached_pause_state = None
+        reloaded.CostTracker._cached_pause_time = datetime.now(UTC)
+        assert (
+            await reloaded.CostTracker.is_budget_paused(
+                db_session, settings=None, force_recheck=False, bucket="trading"
+            )
+            is False
+        )
 
-    reloaded.CostTracker._cached_pause_by_bucket.pop("trading", None)
-    reloaded.CostTracker._cached_pause_state = True
-    reloaded.CostTracker._cached_pause_time = datetime.now(UTC)
-    assert (
-        await reloaded.CostTracker.is_budget_paused(db_session, settings=None, force_recheck=False, bucket="trading")
-        is True
-    )
+        reloaded.CostTracker._cached_pause_by_bucket.pop("trading", None)
+        reloaded.CostTracker._cached_pause_state = True
+        reloaded.CostTracker._cached_pause_time = datetime.now(UTC)
+        assert (
+            await reloaded.CostTracker.is_budget_paused(
+                db_session, settings=None, force_recheck=False, bucket="trading"
+            )
+            is True
+        )
+    finally:
+        # Restore original class identity so modules holding `from ... import CostTracker` stay in sync
+        cost_mod.CostTracker = ct
+        ct.invalidate_cache()
 
     # get_rolling_7day_cost JSON parse error path (697-698)
     await SystemConfig.upsert(db_session, "api_cost_tracking", "{broken_json")
