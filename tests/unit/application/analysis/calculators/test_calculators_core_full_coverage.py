@@ -1004,7 +1004,10 @@ def test_copula_evt_garch_seasonality_timesfm_invariants(monkeypatch) -> None:
     prof = fit_evt_peaks_over_threshold(big_rets, quantile=0.80)
     assert prof["exceedance_count"] >= 8
     # Bounded + fallback Hosking-Wallis (stats.genpareto.fit raises OR out of bounds + flat variance)
-    with patch("monika.application.analysis.calculators.evt_tail_calculator.stats") as st_m:
+    with (
+        patch.dict("os.environ", {"MONIKA_DISABLE_RUST_ACCEL": "1"}),
+        patch("monika.application.analysis.calculators.evt_tail_calculator.stats") as st_m,
+    ):
         st_m.genpareto.fit.return_value = (5.0, 0.0, 0.1)  # rejected -> HW fallback + zero-var exceedances
         fit_gpd_tail(
             np.concatenate([np.ones(60) * 0.01, np.ones(20) * -0.02, np.ones(20) * -0.05]),
@@ -1052,7 +1055,10 @@ def test_copula_evt_garch_seasonality_timesfm_invariants(monkeypatch) -> None:
         rsquared=0.1,
     )
     fake_am = SimpleNamespace(fit=lambda **_k: fake_res)
-    with patch("monika.application.analysis.calculators.garch_volatility.arch_model", return_value=fake_am):
+    with (
+        patch.dict("os.environ", {"MONIKA_DISABLE_RUST_ACCEL": "1"}),
+        patch("monika.application.analysis.calculators.garch_volatility.arch_model", return_value=fake_am),
+    ):
         assert GarchVolatilityEngine.estimate_garch11(prices_v).volatility_regime == "LOW"
         fake_res.forecast = lambda horizon=1: SimpleNamespace(variance=pd.DataFrame({"h.1": [100.0]}))
         assert GarchVolatilityEngine.estimate_garch11(prices_v).volatility_regime == "EXTREME"
@@ -1062,12 +1068,16 @@ def test_copula_evt_garch_seasonality_timesfm_invariants(monkeypatch) -> None:
         assert GarchVolatilityEngine.estimate_garch11(prices_v).volatility_regime == "NORMAL"
         fake_res.convergence_flag = 1
         assert GarchVolatilityEngine.estimate_garch11(prices_v).status == "FALLBACK"
-    with patch("monika.application.analysis.calculators.garch_volatility.ARCH_AVAILABLE", False):
+    with (
+        patch.dict("os.environ", {"MONIKA_DISABLE_RUST_ACCEL": "1"}),
+        patch("monika.application.analysis.calculators.garch_volatility.ARCH_AVAILABLE", False),
+    ):
         assert GarchVolatilityEngine.estimate_garch11(prices_v).status == "FALLBACK"
 
     import monika.application.analysis.calculators.garch_volatility as garch_mod
 
     monkeypatch.setitem(sys.modules, "arch", None)
+    monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
     try:
         importlib.reload(garch_mod)
         assert garch_mod.ARCH_AVAILABLE is False

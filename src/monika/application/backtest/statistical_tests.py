@@ -648,8 +648,7 @@ class TimesFMResidualValidator:
         lags: Optional[List[int]] = None,
         alpha_significance: float = 0.05,
     ) -> ResidualValidationResult:
-        from statsmodels.stats.diagnostic import acorr_ljungbox
-        from statsmodels.stats.stattools import durbin_watson
+        from monika.core.native.rust_bridge import durbin_watson_f64, ljung_box_f64
 
         y_true = np.asarray(actual_series, dtype=float)
         y_pred = np.asarray(predicted_series, dtype=float)
@@ -671,7 +670,13 @@ class TimesFMResidualValidator:
         mae = float(np.mean(np.abs(residuals)))
         rmse = float(math.sqrt(float(np.mean(residuals**2))))
 
-        dw_val = float(durbin_watson(residuals))
+        rust_dw = durbin_watson_f64(residuals)
+        if rust_dw is not None:
+            dw_val = rust_dw
+        else:
+            from statsmodels.stats.stattools import durbin_watson
+
+            dw_val = float(durbin_watson(residuals))
         if not math.isfinite(dw_val):
             return cls._create_error_result("Durbin-Watson statistic returned non-finite value.")
         if dw_val < 1.4:
@@ -688,13 +693,24 @@ class TimesFMResidualValidator:
 
         lb_pvals: Dict[int, float] = {}
         try:
-            lb_res = acorr_ljungbox(residuals, lags=valid_lags, return_df=True)
-            for row in lb_res.itertuples():
-                lag_idx = int(getattr(row, "Index", 1))
-                pval = float(getattr(row, "lb_pvalue", 0.0))
-                if not math.isfinite(pval):
-                    return cls._create_error_result("Ljung-Box p-value returned non-finite value.")
-                lb_pvals[lag_idx] = round(pval, 5)
+            rust_lb = ljung_box_f64(residuals, valid_lags)
+            if rust_lb is not None:
+                _qs, pvals = rust_lb
+                for lag_idx, pval_raw in zip(valid_lags, pvals):
+                    pval = float(pval_raw)
+                    if not math.isfinite(pval):
+                        return cls._create_error_result("Ljung-Box p-value returned non-finite value.")
+                    lb_pvals[int(lag_idx)] = round(pval, 5)
+            else:
+                from statsmodels.stats.diagnostic import acorr_ljungbox
+
+                lb_res = acorr_ljungbox(residuals, lags=valid_lags, return_df=True)
+                for row in lb_res.itertuples():
+                    lag_idx = int(getattr(row, "Index", 1))
+                    pval = float(getattr(row, "lb_pvalue", 0.0))
+                    if not math.isfinite(pval):
+                        return cls._create_error_result("Ljung-Box p-value returned non-finite value.")
+                    lb_pvals[lag_idx] = round(pval, 5)
         except Exception as e:
             logger.warning("Ljung-Box test failed closed: %s", e)
             return cls._create_error_result(f"Ljung-Box test failed closed: {e}")

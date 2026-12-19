@@ -13,6 +13,7 @@ import monika.core.native._ffi_loader as _ffi_loader
 import monika.core.native._indicators_ffi as _indicators_ffi
 import monika.core.native._portfolio_ffi as _portfolio_ffi
 import monika.core.native._qlib_ffi as _qlib_ffi
+import monika.core.native._quant_ffi as _quant_ffi
 import monika.core.native._risk_ffi as _risk_ffi
 import monika.core.native._smc_ffi as _smc_ffi
 import monika.core.native._stats_ffi as _stats_ffi
@@ -76,6 +77,16 @@ from monika.core.native._qlib_ffi import (
     qlib158_batch_f64,
     qlib158_factor_count,
 )
+from monika.core.native._quant_ffi import (
+    CGarch11Result,
+    adf_test_f64,
+    durbin_watson_f64,
+    garch11_fit_f64,
+    gpd_fit_mle_f64,
+    ljung_box_f64,
+    solve_hrp_f64,
+    solve_max_sharpe_f64,
+)
 from monika.core.native._risk_ffi import (
     eval_equity_paths_f64,
     monte_carlo_simulate_f64,
@@ -109,9 +120,20 @@ if TYPE_CHECKING:
     )
 
 _LOADER_STATE_ATTRS: frozenset[str] = frozenset({"_LIB_INITIALIZED", "_LIB_INSTANCE", "_LIB_LOAD_LOCK"})
-_SUBMODULES = (_ffi_loader, _indicators_ffi, _smc_ffi, _risk_ffi, _portfolio_ffi, _stats_ffi, _qlib_ffi, _text_ffi)
+_SUBMODULES = (
+    _ffi_loader,
+    _indicators_ffi,
+    _smc_ffi,
+    _risk_ffi,
+    _portfolio_ffi,
+    _stats_ffi,
+    _qlib_ffi,
+    _quant_ffi,
+    _text_ffi,
+)
 
 __all__ = [
+    "CGarch11Result",
     "CPerformanceSummaryMetrics",
     "CSimulatedTradeOutcome",
     "QLIB158_FACTOR_COUNT",
@@ -121,6 +143,7 @@ __all__ = [
     "_load_library",
     "_load_library_unlocked",
     "adx_f64",
+    "adf_test_f64",
     "atr_f64",
     "average_ranks_f64",
     "bollinger_bands_f64",
@@ -131,6 +154,7 @@ __all__ = [
     "detect_structure_breaks_f64",
     "donchian_f64",
     "dtw_distance_f64",
+    "durbin_watson_f64",
     "ema_f64",
     "eval_equity_paths_f64",
     "find_fvg_f64",
@@ -139,10 +163,13 @@ __all__ = [
     "find_swing_pivots_f64",
     "find_swings_f64",
     "find_wick_fvg_f64",
+    "garch11_fit_f64",
+    "gpd_fit_mle_f64",
     "is_rust_accelerator_available",
     "keltner_channels_f64",
     "kendall_tau_f64",
     "kyle_lambda_ols_f64",
+    "ljung_box_f64",
     "logger",
     "macd_f64",
     "monte_carlo_simulate_f64",
@@ -157,6 +184,8 @@ __all__ = [
     "sim_performance_summary_f64",
     "sim_trade_outcome_f64",
     "sma_f64",
+    "solve_hrp_f64",
+    "solve_max_sharpe_f64",
     "solve_risk_parity_f64",
     "solve_turnover_aware_f64",
     "stochastic_f64",

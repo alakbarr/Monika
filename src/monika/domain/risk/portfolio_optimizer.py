@@ -252,7 +252,17 @@ class PortfolioOptimizer:
 
         w_opt: np.ndarray
         converged = True
-        if _HAS_SCIPY:
+        from monika.core.native.rust_bridge import solve_max_sharpe_f64
+
+        rust_mv = solve_max_sharpe_f64(
+            self.cov_matrix,
+            self.expected_returns,
+            risk_free_rate=risk_free_rate,
+            max_weight=effective_max,
+        )
+        if rust_mv is not None:
+            w_opt, converged = rust_mv
+        elif _HAS_SCIPY:
             from scipy.optimize import minimize
 
             def _neg_sharpe_and_grad(w: np.ndarray) -> tuple[float, np.ndarray]:
@@ -487,44 +497,50 @@ class PortfolioOptimizer:
             )
 
         cov = np.nan_to_num(self.cov_matrix, nan=0.0, posinf=1.0, neginf=-1.0)
-        vols = np.sqrt(np.maximum(np.diag(cov), 1e-16))
-        denom = np.outer(vols, vols)
-        corr = np.divide(cov, denom, out=np.eye(n, dtype=np.float64), where=denom > 1e-16)
-        corr = np.clip(corr, -1.0, 1.0)
-        np.fill_diagonal(corr, 1.0)
+        from monika.core.native.rust_bridge import solve_hrp_f64
 
-        dist_mat = correlation_distance_matrix(corr)
-        root = _hrp_hierarchical_linkage(dist_mat)
-        sorted_indices = _hrp_quasi_diag_order(root)
-
-        w = np.ones(n, dtype=np.float64)
-        clusters = [sorted_indices]
-        while clusters:
-            next_clusters: list[list[int]] = []
-            for cluster in clusters:
-                mid = len(cluster) // 2
-                c1 = cluster[:mid]
-                c2 = cluster[mid:]
-                var1 = _hrp_cluster_variance(cov, c1)
-                var2 = _hrp_cluster_variance(cov, c2)
-                total_var = var1 + var2
-                if var1 <= 1e-16 or var2 <= 1e-16 or total_var <= 1e-16 or not np.isfinite(total_var):
-                    alpha = 0.5
-                else:
-                    alpha = float(np.clip(1.0 - (var1 / total_var), 0.05, 0.95))
-                w[c1] *= alpha
-                w[c2] *= 1.0 - alpha
-                if len(c1) > 1:
-                    next_clusters.append(c1)
-                if len(c2) > 1:
-                    next_clusters.append(c2)
-            clusters = next_clusters
-
-        sum_w = float(np.sum(w))
-        if sum_w <= 0.0 or not np.isfinite(sum_w):
-            w = np.full(n, 1.0 / n)
+        rust_hrp = solve_hrp_f64(cov)
+        if rust_hrp is not None:
+            w = rust_hrp
         else:
-            w = w / sum_w
+            vols = np.sqrt(np.maximum(np.diag(cov), 1e-16))
+            denom = np.outer(vols, vols)
+            corr = np.divide(cov, denom, out=np.eye(n, dtype=np.float64), where=denom > 1e-16)
+            corr = np.clip(corr, -1.0, 1.0)
+            np.fill_diagonal(corr, 1.0)
+
+            dist_mat = correlation_distance_matrix(corr)
+            root = _hrp_hierarchical_linkage(dist_mat)
+            sorted_indices = _hrp_quasi_diag_order(root)
+
+            w = np.ones(n, dtype=np.float64)
+            clusters = [sorted_indices]
+            while clusters:
+                next_clusters: list[list[int]] = []
+                for cluster in clusters:
+                    mid = len(cluster) // 2
+                    c1 = cluster[:mid]
+                    c2 = cluster[mid:]
+                    var1 = _hrp_cluster_variance(cov, c1)
+                    var2 = _hrp_cluster_variance(cov, c2)
+                    total_var = var1 + var2
+                    if var1 <= 1e-16 or var2 <= 1e-16 or total_var <= 1e-16 or not np.isfinite(total_var):
+                        alpha = 0.5
+                    else:
+                        alpha = float(np.clip(1.0 - (var1 / total_var), 0.05, 0.95))
+                    w[c1] *= alpha
+                    w[c2] *= 1.0 - alpha
+                    if len(c1) > 1:
+                        next_clusters.append(c1)
+                    if len(c2) > 1:
+                        next_clusters.append(c2)
+                clusters = next_clusters
+
+            sum_w = float(np.sum(w))
+            if sum_w <= 0.0 or not np.isfinite(sum_w):
+                w = np.full(n, 1.0 / n)
+            else:
+                w = w / sum_w
 
         port_ret = float(np.dot(w, self.expected_returns))
         port_vol = float(np.sqrt(max(0.0, float(w @ cov @ w))))

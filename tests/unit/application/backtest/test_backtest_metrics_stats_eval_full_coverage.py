@@ -695,6 +695,7 @@ def test_statistical_tests_comprehensive(monkeypatch: pytest.MonkeyPatch) -> Non
 
     import statsmodels.stats.diagnostic as sm_diag
 
+    monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
     monkeypatch.setattr(sm_diag, "acorr_ljungbox", lambda *a, **kw: pd.DataFrame())
     empty_lb = TimesFMResidualValidator.validate_residuals(wn, np.zeros(60))
     assert empty_lb.status == "ERROR"

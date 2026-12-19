@@ -1160,6 +1160,7 @@ Monika/
 │       │   │   │   │   │   ├── jaccard.rs
 │       │   │   │   │   │   └── mod.rs
 │       │   │   │   │   ├── error.rs
+│       │   │   │   │   ├── ffi_check.rs
 │       │   │   │   │   └── lib.rs
 │       │   │   │   ├── build.rs
 │       │   │   │   ├── Cargo.lock
@@ -4595,6 +4596,7 @@ Monika/
 │   │   ├── runtime_performance_and_stability_architecture.md
 │   │   ├── runtime_storage_separation.md
 │   │   ├── rust_acceleration_roadmap_v2.md
+│   │   ├── rust_core_native_migration.md
 │   │   ├── scraper_engine_ultra_lightweight_architecture.md
 │   │   ├── settings_ux_overhaul.md
 │   │   ├── SITEMAP.md
@@ -4701,4 +4703,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 466 | **Total Tracked Files**: 4204
+**Total Tracked Directories**: 466 | **Total Tracked Files**: 4206

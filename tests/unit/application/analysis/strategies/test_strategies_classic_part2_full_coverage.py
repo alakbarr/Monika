@@ -962,6 +962,7 @@ async def test_smc_smt_metals_connors_tri_and_xti_pairs(db_session, tmp_path, mo
     monkeypatch.setattr(xpr_std, "get_historical_candles", AsyncMock(side_effect=[brent_20, xti_norm]))
     assert (await xpr_std.evaluate(db_session, "XTIUSD", xpr_cfg, as_of=now)).valid is False
     monkeypatch.setattr(xpr_std, "get_historical_candles", AsyncMock(side_effect=[brent_20, xti_20]))
+    monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
     import statsmodels.tsa.stattools as st_mod
 
     monkeypatch.setattr(

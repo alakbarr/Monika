@@ -123,6 +123,66 @@ class GarchVolatilityEngine:
         # Scale returns by 100 for numerical stability in optimizer
         scaled_returns = returns * 100.0
 
+        # Fast zero-RSS pure-Rust GARCH(1,1) path (avoids ~175 MB `arch` import)
+        if p == 1 and q == 1 and str(dist).strip().lower() in ("normal", "gaussian", "t", "studentst"):
+            from monika.core.native.rust_bridge import garch11_fit_f64
+
+            rust_fit = garch11_fit_f64(scaled_returns, dist=dist)
+            if rust_fit is not None:
+                omega = float(rust_fit["omega"])
+                alpha = float(rust_fit["alpha"])
+                beta = float(rust_fit["beta"])
+                persistence = round(alpha + beta, 4)
+                current_vol = float(rust_fit["current_vol"]) / 100.0
+                forecast_vol = float(rust_fit["forecast_vol_1step"]) / 100.0
+                ann_current = round(current_vol * annualization_factor * 100.0, 2)
+                ann_forecast = round(forecast_vol * annualization_factor * 100.0, 2)
+                half_life = round(math.log(0.5) / math.log(persistence), 1) if 0.0 < persistence < 1.0 else None
+                uncond_vol = (
+                    round(math.sqrt((omega / 10000.0) / (1.0 - persistence)) * annualization_factor * 100.0, 2)
+                    if persistence < 1.0 and omega > 0.0
+                    else None
+                )
+                vol_q25 = float(rust_fit["vol_q25"]) / 100.0
+                vol_q75 = float(rust_fit["vol_q75"]) / 100.0
+                vol_q90 = float(rust_fit["vol_q90"]) / 100.0
+                if forecast_vol > vol_q90:
+                    regime = "EXTREME"
+                elif forecast_vol > vol_q75:
+                    regime = "HIGH"
+                elif forecast_vol < vol_q25:
+                    regime = "LOW"
+                else:
+                    regime = "NORMAL"
+                params_out: dict[str, float] = {
+                    "mu": round(float(rust_fit["mu"]), 5),
+                    "omega": round(omega, 5),
+                    "alpha[1]": round(alpha, 5),
+                    "beta[1]": round(beta, 5),
+                }
+                if math.isfinite(float(rust_fit["nu"])):
+                    params_out["nu"] = round(float(rust_fit["nu"]), 5)
+                return GarchForecastResult(
+                    status="SUCCESS",
+                    model_type="GARCH(1,1)",
+                    current_volatility=round(current_vol, 6),
+                    forecasted_volatility_1step=round(forecast_vol, 6),
+                    annualized_current_vol=ann_current,
+                    annualized_forecast_vol=ann_forecast,
+                    persistence=persistence,
+                    half_life_bars=half_life,
+                    unconditional_volatility=uncond_vol,
+                    parameters=params_out,
+                    fit_metrics={
+                        "aic": round(float(rust_fit["aic"]), 2),
+                        "bic": round(float(rust_fit["bic"]), 2),
+                        "log_likelihood": round(float(rust_fit["log_likelihood"]), 2),
+                        "r_squared": 0.0,
+                    },
+                    volatility_regime=regime,
+                    notes=f"Convergence achieved (native). Persistence: {persistence:.2f}. Shock half-life: {half_life} bars.",
+                )
+
         if ARCH_AVAILABLE:
             am_fn = _get_arch_model()
             try:

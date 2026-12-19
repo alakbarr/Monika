@@ -1,5 +1,7 @@
 pub mod cscv;
 pub mod graph;
+pub mod hrp;
+pub mod mean_variance;
 pub mod monte_carlo;
 pub mod prng;
 pub mod rewiring;
@@ -8,6 +10,8 @@ pub mod turnover;
 
 pub use cscv::*;
 pub use graph::*;
+pub use hrp::*;
+pub use mean_variance::*;
 pub use monte_carlo::*;
 pub use prng::*;
 pub use rewiring::*;

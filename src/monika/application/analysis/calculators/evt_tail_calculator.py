@@ -125,8 +125,16 @@ def fit_gpd_tail(
     sigma = float(np.std(exceedances)) if len(exceedances) > 0 else 1.0
     fitted = False
 
-    # Try scipy.stats.genpareto if installed
-    if _HAS_SCIPY:
+    # Fast zero-RSS pure-Rust Grimshaw (1993) MLE path (avoids ~81 MB `scipy` import)
+    from monika.core.native.rust_bridge import gpd_fit_mle_f64
+
+    rust_gpd = gpd_fit_mle_f64(exceedances)
+    if rust_gpd is not None:
+        xi, sigma = rust_gpd
+        fitted = True
+
+    # Try scipy.stats.genpareto if installed and native kernel unavailable
+    if not fitted and _HAS_SCIPY:
         scipy_stats = _get_scipy_stats()
         try:
             c_fit, loc_fit, scale_fit = scipy_stats.genpareto.fit(exceedances, floc=0.0)

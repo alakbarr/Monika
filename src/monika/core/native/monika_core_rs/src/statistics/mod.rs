@@ -1,5 +1,8 @@
 pub mod copula;
+pub mod diagnostics;
 pub mod distance;
+pub mod evt_gpd;
+pub mod garch;
 pub mod qlib158;
 pub mod resampling;
 pub mod rolling;
@@ -7,7 +10,10 @@ pub mod rolling_2d;
 pub mod volatility;
 
 pub use copula::*;
+pub use diagnostics::*;
 pub use distance::*;
+pub use evt_gpd::*;
+pub use garch::*;
 pub use qlib158::*;
 pub use resampling::*;
 pub use rolling::*;

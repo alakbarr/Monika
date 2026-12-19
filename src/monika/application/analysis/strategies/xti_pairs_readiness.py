@@ -135,13 +135,20 @@ class XTIPairsReadiness(EdgeStrategy):
         # In trending / non-stationary regimes, spread diverges and mean-reversion fails.
         if len(historical_spreads) >= 15 and adf_max_p is not None and adf_max_p > 0:
             try:
-                from statsmodels.tsa.stattools import adfuller
+                from monika.core.native.rust_bridge import adf_test_f64
 
-                try:
-                    adf_res = adfuller(np.asarray(historical_spreads, dtype=float), autolag="AIC", result_object=False)
-                except TypeError:
-                    adf_res = adfuller(np.asarray(historical_spreads, dtype=float), autolag="AIC")
-                p_val = float(adf_res[1])
+                spreads_arr = np.asarray(historical_spreads, dtype=float)
+                rust_adf = adf_test_f64(spreads_arr, max_lag=-1, autolag="AIC")
+                if rust_adf is not None:
+                    p_val = float(rust_adf[1])
+                else:
+                    from statsmodels.tsa.stattools import adfuller
+
+                    try:
+                        adf_res = adfuller(spreads_arr, autolag="AIC", result_object=False)
+                    except TypeError:
+                        adf_res = adfuller(spreads_arr, autolag="AIC")
+                    p_val = float(adf_res[1])
                 if p_val > adf_max_p:
                     return EdgeSignal(
                         self.strategy_id,
