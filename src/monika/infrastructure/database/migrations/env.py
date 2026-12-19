@@ -11,7 +11,7 @@ import sys
 
 from alembic import context
 from dotenv import load_dotenv
-from sqlalchemy import event, pool
+from sqlalchemy import create_engine, event, pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
@@ -104,41 +104,50 @@ def do_run_migrations(connection: Connection) -> None:
         context.run_migrations()
 
 
+def run_sync_sqlite_migrations(target_url: str) -> None:
+    """Run SQLite migrations directly on sync sqlite3 driver to avoid aiosqlite thread/greenlet overhead."""
+    from monika.infrastructure.database.db import is_running_under_test_suite
+
+    sync_url = target_url.replace("sqlite+aiosqlite://", "sqlite://", 1)
+    connectable = create_engine(sync_url, poolclass=pool.NullPool)
+    fast_test_sync = is_running_under_test_suite()
+
+    @event.listens_for(connectable, "connect")
+    def _sqlite_migration_connect_pragma(dbapi_connection, _connection_record) -> None:
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=OFF")
+        cursor.execute("PRAGMA legacy_alter_table=OFF")
+        if fast_test_sync:
+            cursor.execute("PRAGMA synchronous=OFF")
+        cursor.close()
+
+    try:
+        with connectable.begin() as connection:
+            do_run_migrations(connection)
+        with connectable.connect() as check_conn:
+            violations = check_conn.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
+            check_conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+            check_conn.rollback()
+            if violations:
+                raise RuntimeError(
+                    f"Alembic migration left {len(violations)} SQLite foreign key violation(s): {violations[:5]}"
+                )
+    finally:
+        connectable.dispose()
+
+
 async def run_async_migrations() -> None:
-    """Create async Engine, guard SQLite FK batch rebuilds, and run migrations."""
+    """Create async Engine for non-SQLite backends (e.g. PostgreSQL) and run migrations."""
     connectable = async_engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
     )
-
-    is_sqlite = connectable.dialect.name == "sqlite"
-    if is_sqlite:
-
-        @event.listens_for(connectable.sync_engine, "connect")
-        def _sqlite_migration_connect_pragma(dbapi_connection, connection_record) -> None:
-            cursor = dbapi_connection.cursor()
-            cursor.execute("PRAGMA foreign_keys=OFF")
-            cursor.execute("PRAGMA legacy_alter_table=OFF")
-            cursor.close()
-
     try:
         async with connectable.connect() as connection:
             await connection.run_sync(do_run_migrations)
             if connection.in_transaction():
                 await connection.commit()
-
-        if is_sqlite:
-            async with connectable.connect() as check_conn:
-                fk_res = await check_conn.exec_driver_sql("PRAGMA foreign_key_check")
-                violations = fk_res.fetchall()
-                await check_conn.exec_driver_sql("PRAGMA foreign_keys=ON")
-                if check_conn.in_transaction():
-                    await check_conn.rollback()
-                if violations:
-                    raise RuntimeError(
-                        f"Alembic migration left {len(violations)} SQLite foreign key violation(s): {violations[:5]}"
-                    )
     finally:
         await connectable.dispose()
 
@@ -151,7 +160,11 @@ def _run_async_migrations_in_new_loop() -> None:
 
 
 def run_migrations_online() -> None:
-    """Run migrations in 'online' mode (safe whether inside an active event loop or not)."""
+    """Run migrations in 'online' mode (sync sqlite3 fast path for SQLite; async engine for PostgreSQL)."""
+    if url.startswith("sqlite"):
+        run_sync_sqlite_migrations(url)
+        return
+
     try:
         asyncio.get_running_loop()
         running_in_loop = True

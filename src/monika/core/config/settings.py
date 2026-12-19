@@ -2,6 +2,7 @@
 # File: config/settings.py
 # ==============================================================================
 
+import copy
 import hashlib
 import json
 import logging
@@ -326,12 +327,37 @@ def load_settings(
 def load_settings(
     path: Union[str, dict[str, Any], None] = None, validate: bool = False, return_model: bool = False
 ) -> Union[dict[str, Any], TradingAgentConfig]: ...
+
+
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_YAML_CACHE_LOCK = threading.Lock()
+_YAML_FILE_CACHE: dict[str, tuple[bytes, dict[str, Any]]] = {}
+
+
+def load_yaml_dict_fast(path: str) -> dict[str, Any]:
+    """Load a YAML mapping using libyaml CSafeLoader with content-hashed deep-copy caching."""
+    abs_path = os.path.abspath(path)
+    with open(abs_path, "rb") as fh:
+        raw_bytes = fh.read()
+    digest = hashlib.blake2b(raw_bytes, digest_size=16).digest()
+    with _YAML_CACHE_LOCK:
+        cached = _YAML_FILE_CACHE.get(abs_path)
+        if cached is not None and cached[0] == digest:
+            return copy.deepcopy(cached[1])
+    raw_loaded = yaml.load(raw_bytes.decode("utf-8"), Loader=_YAML_LOADER)
+    parsed = dict(raw_loaded) if isinstance(raw_loaded, dict) else {}
+    with _YAML_CACHE_LOCK:
+        if len(_YAML_FILE_CACHE) > 256:
+            _YAML_FILE_CACHE.clear()
+        _YAML_FILE_CACHE[abs_path] = (digest, parsed)
+    return copy.deepcopy(parsed)
+
+
 def load_settings(
     path: Union[str, dict[str, Any], None] = None, validate: bool = False, return_model: bool = False
 ) -> Union[dict[str, Any], TradingAgentConfig]:
     """Memuat pengaturan utama dari file YAML beserta file split modular jika ada."""
     settings: dict[str, Any]
-    raw_yaml_text: str | None = None
     if isinstance(path, dict):
         settings = dict(path)
     else:
@@ -340,10 +366,7 @@ def load_settings(
 
         good_backup_path = f"{path}.good"
         try:
-            with open(path, "r", encoding="utf-8") as f:
-                raw_yaml_text = f.read()
-                raw_loaded = yaml.safe_load(raw_yaml_text)
-                settings = dict(raw_loaded) if isinstance(raw_loaded, dict) else {}
+            settings = load_yaml_dict_fast(path)
         except Exception as read_err:
             logger.error(f"Failed to parse settings at {path}: {read_err}")
             try:
@@ -358,9 +381,7 @@ def load_settings(
                 logger.debug("Corrupt configuration archival skipped: %s", exc)
             if os.path.exists(good_backup_path):
                 logger.warning(f"Recovering from last-known-good disk backup: {good_backup_path}")
-                with open(good_backup_path, encoding="utf-8") as gf:
-                    raw_loaded = yaml.safe_load(gf)
-                    settings = dict(raw_loaded) if isinstance(raw_loaded, dict) else {}
+                settings = load_yaml_dict_fast(good_backup_path)
             else:
                 raise read_err
 
@@ -377,9 +398,7 @@ def load_settings(
             split_path = os.path.join(config_dir, filename)
             if os.path.exists(split_path):
                 try:
-                    with open(split_path, encoding="utf-8") as sf:
-                        raw_split = yaml.safe_load(sf)
-                        split_data: dict[str, Any] = dict(raw_split) if isinstance(raw_split, dict) else {}
+                    split_data = load_yaml_dict_fast(split_path)
                     if section == "risk":
                         trading_val = settings.get("trading")
                         if isinstance(trading_val, dict):
@@ -409,11 +428,9 @@ def load_settings(
                 if fname.endswith((".yaml", ".yml")) and os.path.isfile(fpath):
                     plugin_id = os.path.splitext(fname)[0]
                     try:
-                        with open(fpath, encoding="utf-8") as pf:
-                            p_data = yaml.safe_load(pf) or {}
-                        if isinstance(p_data, dict):
-                            settings["plugins"][plugin_id] = _deep_merge(settings["plugins"].get(plugin_id, {}), p_data)
-                            logger.info(f"Loaded per-plugin config from {fpath} for '{plugin_id}'")
+                        p_data = load_yaml_dict_fast(fpath)
+                        settings["plugins"][plugin_id] = _deep_merge(settings["plugins"].get(plugin_id, {}), p_data)
+                        logger.info(f"Loaded per-plugin config from {fpath} for '{plugin_id}'")
                     except Exception as pe:
                         logger.warning(f"Failed to load plugin config {fpath}: {pe}")
 

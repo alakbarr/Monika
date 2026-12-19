@@ -6,6 +6,7 @@ import logging
 import yaml
 
 logger = logging.getLogger("TradingAgent.Skills.Frontmatter")
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 def parse_skill_frontmatter(content: str) -> tuple[dict, str]:
@@ -18,7 +19,7 @@ def parse_skill_frontmatter(content: str) -> tuple[dict, str]:
         raw_yaml = parts[1]
         body = parts[2].lstrip("\r\n")
         try:
-            meta = yaml.safe_load(raw_yaml) or {}
+            meta = yaml.load(raw_yaml, Loader=_YAML_LOADER) or {}
             if isinstance(meta, dict):
                 return meta, body
         except Exception as e:

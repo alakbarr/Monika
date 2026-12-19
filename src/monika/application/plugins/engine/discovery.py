@@ -217,7 +217,7 @@ def discover_directory_plugins(self, directory: str) -> List[TradingPlugin]:
                     raise ValueError(f"Plugin manifest '{manifest_path}' escapes plugin directory '{root}'")
 
                 with open(manifest_resolved, "r", encoding="utf-8") as f:
-                    raw = yaml.safe_load(f) or {}
+                    raw = yaml.load(f.read(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
 
                 pid = raw.get("id") or raw.get("name") or os.path.basename(root)
                 pkg = raw.get("package", "")

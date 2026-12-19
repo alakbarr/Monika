@@ -15,8 +15,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
-import yaml
-
 from monika.core.container import resolve_port
 from monika.core.config.atomic_writer import AtomicConfigWriter
 from monika.core.config.file_lock import config_file_lock
@@ -193,9 +191,9 @@ def _rotate_backups_sync(settings_path: Path, max_backups: int = MAX_BACKUP_FILE
 def _read_yaml_sync(settings_path: Path) -> Dict[str, Any]:
     if not settings_path.exists():
         return {}
-    with open(settings_path, "r", encoding="utf-8") as fh:
-        loaded = yaml.safe_load(fh)
-        return loaded if isinstance(loaded, dict) else {}
+    from monika.core.config.settings import load_yaml_dict_fast
+
+    return load_yaml_dict_fast(str(settings_path))
 
 
 def _write_settings_sync(settings_path: Path, merged_settings: Dict[str, Any]) -> None:

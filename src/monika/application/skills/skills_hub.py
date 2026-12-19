@@ -29,6 +29,7 @@ Key Architectural Capabilities:
 from __future__ import annotations
 
 import collections
+import copy
 import hashlib
 import json
 import logging
@@ -43,6 +44,7 @@ from monika.core.paths import get_runtime_skills_dir, get_skills_dir
 from monika.core.security.supply_chain_quarantine import SupplyChainQuarantine
 
 logger = logging.getLogger("TradingAgent.Skills.SkillsHub")
+_FRONTMATTER_CACHE: Dict[bytes, Dict[str, Any]] = {}
 
 MAX_DESCRIPTION_LENGTH = 80
 
@@ -227,11 +229,20 @@ class SkillsHub:
         raw_yaml = parts[1]
         body = parts[2].lstrip()
 
+        digest = hashlib.blake2b(raw_yaml.encode("utf-8", errors="replace"), digest_size=16).digest()
+        cached_meta = _FRONTMATTER_CACHE.get(digest)
+        if cached_meta is not None:
+            return copy.deepcopy(cached_meta), body
+
         try:
             import yaml
 
-            meta = yaml.safe_load(raw_yaml)
+            loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+            meta = yaml.load(raw_yaml, Loader=loader)
             if isinstance(meta, dict):
+                if len(_FRONTMATTER_CACHE) > 512:
+                    _FRONTMATTER_CACHE.clear()
+                _FRONTMATTER_CACHE[digest] = copy.deepcopy(meta)
                 return meta, body
         except Exception as exc:
             logger.debug("YAML frontmatter parse skipped in skills_hub: %s", exc)

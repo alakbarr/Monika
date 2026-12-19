@@ -80,13 +80,12 @@ class PaperTracker:
         self._notification_port = notification_port
         if settings is None:
             try:
-                import yaml
+                from monika.core.config.settings import load_yaml_dict_fast
                 from monika.core.paths import get_config_dir
 
                 cfg_file = get_config_dir() / "settings.yaml"
                 if cfg_file.exists():
-                    with open(cfg_file, encoding="utf-8") as f:
-                        self.settings = yaml.safe_load(f) or {}
+                    self.settings = load_yaml_dict_fast(str(cfg_file))
                 else:
                     self.settings = {}
             except Exception:

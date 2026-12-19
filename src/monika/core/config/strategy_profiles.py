@@ -15,8 +15,6 @@ import logging
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from monika.core.config._strategy_profile_catalog import (
     AIEngineMode,
     CLASSIC_ASSET_UNIVERSE,
@@ -66,17 +64,12 @@ class StrategyProfileService(StrategyProfileCatalogBase):
         )
         from monika.core.config.atomic_writer import AtomicConfigWriter
         from monika.core.config.schemas import TradingAgentConfig
-        from monika.core.config.settings import resolve_config_path
+        from monika.core.config.settings import load_yaml_dict_fast, resolve_config_path
 
         spec = cls.get_profile(profile_name)
 
         resolved_path = Path(target_path) if target_path is not None else Path(resolve_config_path())
-        existing: dict[str, Any] = {}
-        if resolved_path.exists():
-            with open(resolved_path, encoding="utf-8") as f:
-                loaded = yaml.safe_load(f)
-                if isinstance(loaded, dict):
-                    existing = loaded
+        existing: dict[str, Any] = load_yaml_dict_fast(str(resolved_path)) if resolved_path.exists() else {}
 
         patch = cls.build_settings_patch(
             profile_name,

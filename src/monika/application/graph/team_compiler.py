@@ -213,7 +213,7 @@ class TeamCompiler:
 
         try:
             with open(yaml_path, "r", encoding="utf-8") as f:
-                data = yaml.safe_load(f)
+                data = yaml.load(f.read(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
 
             roles = [
                 DeskRole(

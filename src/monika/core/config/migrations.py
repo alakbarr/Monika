@@ -159,7 +159,7 @@ def require_parseable_config(path: Union[str, Path]) -> None:
 
     try:
         raw_text = target.read_text(encoding="utf-8")
-        parsed = yaml.safe_load(raw_text)
+        parsed = yaml.load(raw_text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
         if not isinstance(parsed, dict):
             raise ValueError(f"Root YAML element must be a dictionary, got {type(parsed).__name__}")
     except Exception as exc:
