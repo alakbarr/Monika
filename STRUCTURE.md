@@ -1113,6 +1113,12 @@ Monika/
 │       │   │   │   │   ├── crt_shim.rs
 │       │   │   │   │   └── win_linker.cmd
 │       │   │   │   ├── src/
+│       │   │   │   │   ├── charts/
+│       │   │   │   │   │   ├── canvas.rs
+│       │   │   │   │   │   ├── font.rs
+│       │   │   │   │   │   ├── mod.rs
+│       │   │   │   │   │   ├── png_encode.rs
+│       │   │   │   │   │   └── renderer.rs
 │       │   │   │   │   ├── indicators/
 │       │   │   │   │   │   ├── bundle.rs
 │       │   │   │   │   │   ├── mod.rs
@@ -1188,6 +1194,7 @@ Monika/
 │       │   │   ├── _alpha_ffi.py
 │       │   │   ├── _bundle_ffi.py
 │       │   │   ├── _calib_corr_ffi.py
+│       │   │   ├── _charts_ffi.py
 │       │   │   ├── _ffi_loader.py
 │       │   │   ├── _indicators_ffi.py
 │       │   │   ├── _portfolio_ffi.py
@@ -3596,6 +3603,7 @@ Monika/
 │   │   │   │   ├── test_edge_tracker.py
 │   │   │   │   ├── test_institutional_chart_and_smc_coherence.py
 │   │   │   │   ├── test_p3c_chart_review_and_vision.py
+│   │   │   │   ├── test_rust_chart_renderer.py
 │   │   │   │   └── test_strategy_edge_tracker.py
 │   │   │   ├── backtest/
 │   │   │   │   ├── test_alpha_validation.py
@@ -4729,4 +4737,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 466 | **Total Tracked Files**: 4232
+**Total Tracked Directories**: 467 | **Total Tracked Files**: 4239

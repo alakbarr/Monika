@@ -1095,6 +1095,20 @@
   - `ewma_corr_matrix_f64(returns_mat: Any, span: int, min_periods: int) -> Optional[np.ndarray]`: Symmetric pairwise EWMA correlation matrix `(n_cols, n_cols)` in Rust.
   - `align_multi_asset_i64(ts_list: Sequence[np.ndarray]) -> Optional[tuple[np.ndarray, np.ndarray]]`: K-way merge sorted unique int64 timestamps into `(union_grid, idx_map)` with 1D flat reshape.
 
+#### `_charts_ffi.py`
+- **Path**: [`src/monika/core/native/_charts_ffi.py`](src/monika/core/native/_charts_ffi.py)
+- **Classes**:
+  - `class CChartOverlayLine(ctypes.Structure)`: C-ABI struct matching `charts::renderer::CChartOverlayLine`.
+  - `class CChartZoneRect(ctypes.Structure)`: C-ABI struct matching `charts::renderer::CChartZoneRect`.
+  - `class CChartHLine(ctypes.Structure)`: C-ABI struct matching `charts::renderer::CChartHLine`.
+  - `class CChartMarker(ctypes.Structure)`: C-ABI struct matching `charts::renderer::CChartMarker`.
+  - `class CChartCandlePanel(ctypes.Structure)`: C-ABI struct matching `charts::renderer::CChartCandlePanel`.
+- **Top-Level Functions**:
+  - `register_signatures(lib: Any) -> None`: Register ctypes signatures for Wave 6 pure-Rust PNG chart renderers.
+  - `render_candlestick_png_f64(panel_spec: dict[str, Any]) -> Optional[bytes]`: Render a single-panel candlestick chart with volume, overlays, zones, hlines, and markers to PNG bytes.
+  - `render_multi_tf_png_f64(panel_specs: Sequence[dict[str, Any]]) -> Optional[bytes]`: Render a 1..4 panel multi-timeframe grid chart in a single zero-Matplotlib Rust call.
+  - `render_equity_png_f64(equity: Optional[Any]) -> Optional[bytes]`: Render an equity curve + smooth column-interpolated drawdown chart to PNG bytes.
+
 #### `_ffi_loader.py`
 - **Path**: [`src/monika/core/native/_ffi_loader.py`](src/monika/core/native/_ffi_loader.py)
 - **Classes**:
