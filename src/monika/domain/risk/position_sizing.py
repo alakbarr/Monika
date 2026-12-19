@@ -27,6 +27,7 @@ import monika.core.primitives.clock as clock
 from monika.domain.market.direction import try_normalize_direction
 from monika.domain.risk._sizing_core import (
     apply_dynamic_session_risk_multipliers,
+    apply_timesfm_sizing_multiplier,
     apply_vix_multiplier,
     calculate_core_sizing,
     get_regime_size_multiplier,
@@ -386,6 +387,9 @@ class PositionSizer:
 
         streak_applied = False
         streak_scale_mult = 1.0
+        timesfm_meta = kwargs.get("timesfm_meta")
+        if not isinstance(timesfm_meta, dict):
+            timesfm_meta = None
         if not deterministic_quant:
             risk_pct, streak_applied, streak_scale_mult = await apply_dynamic_session_risk_multipliers(
                 self,
@@ -403,6 +407,23 @@ class PositionSizer:
                 is_paper,
                 enforce_ceiling,
                 source_strategy_id=kwargs.get("source_strategy_id"),
+                timesfm_meta=timesfm_meta,
+            )
+        else:
+            risk_pct, risk_ceiling = await apply_timesfm_sizing_multiplier(
+                session,
+                symbol,
+                direction,
+                entry_price,
+                risk_pct,
+                risk_ceiling,
+                risk_cfg,
+                settings_dict,
+                as_of,
+                enforce_ceiling,
+                source_strategy_id=kwargs.get("source_strategy_id"),
+                timesfm_meta=timesfm_meta,
+                deterministic_quant=True,
             )
 
         spec = await self._get_instrument_spec_dynamic(

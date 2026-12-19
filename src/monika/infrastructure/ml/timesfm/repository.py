@@ -15,6 +15,8 @@ from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
+from monika.domain.risk.timesfm_math import compute_yang_zhang_log_vol
+from monika.infrastructure.database.domain_models.market import DXYData, TreasuryYield, VIXData
 from monika.infrastructure.database.models import (
     PriceOHLCV,
     TechnicalIndicator,
@@ -22,6 +24,52 @@ from monika.infrastructure.database.models import (
 )
 
 logger = logging.getLogger("TradingAgent.TimesFMEngine")
+
+
+def _causal_daily_shift(rows: list[Any]) -> pd.Series:
+    """Shift daily macro observations to D+1 00:00 UTC so bar t sees only D-1 closes."""
+    raw_idx = pd.to_datetime([r[0] for r in rows], utc=True)
+    idx = pd.DatetimeIndex([ts.replace(hour=0, minute=0, second=0, microsecond=0) for ts in raw_idx]) + pd.Timedelta(
+        days=1
+    )
+    vals = [float(r[1]) for r in rows]
+    return pd.Series(vals, index=idx).groupby(level=0).last().sort_index()
+
+
+async def _fetch_macro_table_series(
+    session: AsyncSession,
+    cov_name: str,
+    now: datetime,
+    limit: int,
+) -> Optional[pd.Series]:
+    key = cov_name.strip().upper()
+    if key == "DXY":
+        stmt = (
+            select(DXYData.date, DXYData.close)
+            .where(DXYData.date <= now)
+            .order_by(DXYData.date.desc())
+            .limit(max(60, limit))
+        )
+    elif key == "VIX":
+        stmt = (
+            select(VIXData.date, VIXData.close)
+            .where(VIXData.date <= now)
+            .order_by(VIXData.date.desc())
+            .limit(max(60, limit))
+        )
+    elif key in ("US10Y", "TNX"):
+        stmt = (
+            select(TreasuryYield.date, TreasuryYield.yield_percent)
+            .where(TreasuryYield.tenor == "10Y", TreasuryYield.date <= now)
+            .order_by(TreasuryYield.date.desc())
+            .limit(max(60, limit))
+        )
+    else:
+        return None
+    rows = list(reversed((await session.execute(stmt)).all()))
+    if len(rows) < 20:
+        return None
+    return _causal_daily_shift(rows)
 
 
 async def fetch_multivariate_series(
@@ -32,7 +80,7 @@ async def fetch_multivariate_series(
     limit: int = 512,
     as_of: Optional[datetime] = None,
 ) -> Tuple[pd.DataFrame, Dict[str, pd.Series]]:
-    """Fetch target OHLCV series and causal forward-filled macro covariates."""
+    """Fetch target OHLCV series and strictly causal forward-filled macro covariates."""
     now = as_of or clock.now()
     stmt = (
         select(PriceOHLCV)
@@ -76,9 +124,65 @@ async def fetch_multivariate_series(
         c_rows = list(reversed(c_res.all()))
         if c_rows and len(c_rows) >= 20:
             s = pd.Series({r[0]: r[1] for r in c_rows})
-            covariates[cov_name] = s.reindex(target_df.index).ffill()
+            aligned = s.reindex(target_df.index).ffill()
+            if not aligned.isna().any():
+                covariates[cov_name] = aligned
+            continue
+        macro_s = await _fetch_macro_table_series(session, cov_name, now, limit)
+        if macro_s is not None:
+            aligned_m = macro_s.reindex(pd.to_datetime(target_df.index, utc=True), method="ffill")
+            if not aligned_m.isna().any():
+                aligned_m.index = target_df.index
+                covariates[cov_name] = aligned_m
 
     return target_df, covariates
+
+
+def _cross_yz_drivers_for_symbol(symbol: str) -> tuple[str, str]:
+    sym = symbol.upper()
+    if sym in ("US100", "US500", "US30", "DE30", "JP225", "UK100"):
+        return ("XAUUSD", "BTCUSD")
+    if sym.startswith(("XAU", "XAG", "XTI", "XBR")):
+        return ("US500", "BTCUSD")
+    return ("US500", "XAUUSD")
+
+
+async def fetch_cross_asset_yz_covariates(
+    session: AsyncSession,
+    symbol: str,
+    target_index: pd.Index,
+    timeframe: str,
+    limit: int,
+    as_of: Optional[datetime] = None,
+) -> Dict[str, pd.Series]:
+    """Fetch strictly causal cross-asset Yang-Zhang log-vol covariates aligned to `target_index`."""
+    now = as_of or clock.now()
+    out: Dict[str, pd.Series] = {}
+    for drv in _cross_yz_drivers_for_symbol(symbol):
+        if drv == symbol:
+            continue
+        stmt = (
+            select(PriceOHLCV.timestamp, PriceOHLCV.open, PriceOHLCV.high, PriceOHLCV.low, PriceOHLCV.close)
+            .where(PriceOHLCV.symbol == drv, PriceOHLCV.timeframe == timeframe)
+            .where(PriceOHLCV.timestamp <= now)
+            .order_by(PriceOHLCV.timestamp.desc())
+            .limit(limit)
+        )
+        rows = list(reversed((await session.execute(stmt)).all()))
+        if len(rows) < 20:
+            continue
+        ts_idx = pd.to_datetime([r[0] for r in rows], utc=True)
+        yz = compute_yang_zhang_log_vol(
+            [float(r[1]) for r in rows],
+            [float(r[2]) for r in rows],
+            [float(r[3]) for r in rows],
+            [float(r[4]) for r in rows],
+        )
+        ser = pd.Series(yz, index=ts_idx).groupby(level=0).last().sort_index()
+        aligned = ser.reindex(pd.to_datetime(target_index, utc=True), method="ffill")
+        if not aligned.isna().any():
+            out[f"{drv}_yz"] = aligned
+    return out
 
 
 async def get_baseline_atr(
@@ -188,6 +292,7 @@ async def fetch_latest_neural_forecast(
 
 
 __all__ = [
+    "fetch_cross_asset_yz_covariates",
     "fetch_latest_neural_forecast",
     "fetch_multivariate_series",
     "get_baseline_atr",

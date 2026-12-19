@@ -459,8 +459,8 @@ class OutputVerifier:
                 except Exception as e:
                     logger.debug(f"ADR check non-fatal skip: {e}")
 
-            # Check 4b: TimesFM 3.0 Reachability Envelope Compliance
-            if session:
+            # Check 4b: TimesFM 3.0 Reachability Envelope Compliance (exempt frozen Council & swing sleeves)
+            if session and not is_council_out:
                 try:
                     from monika.domain.ports.runtime_ports import get_timesfm_engine
 

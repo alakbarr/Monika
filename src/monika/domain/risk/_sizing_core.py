@@ -247,6 +247,11 @@ async def get_regime_size_multiplier(
         return 1.0
 
 
+from monika.domain.risk._timesfm_sizing import (
+    apply_timesfm_sizing_multiplier as apply_timesfm_sizing_multiplier,
+)
+
+
 async def apply_dynamic_session_risk_multipliers(
     sizer: Any,
     session: Any,
@@ -263,6 +268,7 @@ async def apply_dynamic_session_risk_multipliers(
     is_paper: bool,
     enforce_ceiling: bool,
     source_strategy_id: str | None = None,
+    timesfm_meta: dict[str, Any] | None = None,
 ) -> tuple[float, bool, float]:
     """Apply VIX, ADX regime, TimesFM 3.0, EVT fat-tail, streak loss, and churn multipliers."""
     streak_applied = False
@@ -276,39 +282,21 @@ async def apply_dynamic_session_risk_multipliers(
     if regime_multiplier < 1.0:
         logger.info(f"Regime-based size reduction for {symbol}: {regime_multiplier:.2f}x (ADX-based)")
 
-    try:
-        from monika.domain.ports import get_default_risk_data_provider, get_default_timesfm_alpha_calculator
-
-        provider = get_default_risk_data_provider(session=session)
-        tfm_fc = (
-            await provider.get_latest_timesfm_forecast(
-                symbol=symbol, timeframe="H1", max_age_hours=8.0, as_of=as_of, session=session
-            )
-            if provider
-            else None
-        )
-        if isinstance(tfm_fc, dict) and tfm_fc and not tfm_fc.get("is_fallback", False):
-            vol_ratio = float(tfm_fc.get("volatility_expansion_ratio", 1.0))
-            if math.isfinite(vol_ratio) and vol_ratio >= 1.40:
-                risk_pct *= 0.75
-                logger.info(
-                    f"[{symbol}] TimesFM high dispersion tail-risk reduction applied: 0.75x (expansion_ratio={vol_ratio:.2f})"
-                )
-            quantiles = tfm_fc.get("quantiles", {})
-            tfm_calc = get_default_timesfm_alpha_calculator()
-            if quantiles and tfm_calc is not None:
-                skew_alpha = tfm_calc.calculate_skew_from_quantiles(quantiles, current_price=entry_price)
-                skew_mult = tfm_calc.get_sizing_multiplier(skew_alpha, direction=direction)
-                if enforce_ceiling and not risk_cfg.get("dynamic_risk_scaling", True):
-                    skew_mult = min(skew_mult, 1.0)
-                if skew_mult != 1.0:
-                    risk_pct *= skew_mult
-                    logger.info(
-                        f"[{symbol}] TimesFM skew multiplier applied: {skew_mult:.2f}x "
-                        f"(bias={skew_alpha.get('bias')}, skew={skew_alpha.get('skew_ratio')})"
-                    )
-    except Exception as tfm_err:
-        logger.debug(f"[{symbol}] TimesFM sizing adjustment non-fatal: {tfm_err}")
+    risk_pct, risk_ceiling = await apply_timesfm_sizing_multiplier(
+        session,
+        symbol,
+        direction,
+        entry_price,
+        risk_pct,
+        risk_ceiling,
+        risk_cfg,
+        settings_dict,
+        as_of,
+        enforce_ceiling,
+        source_strategy_id=source_strategy_id,
+        timesfm_meta=timesfm_meta,
+        deterministic_quant=False,
+    )
 
     try:
         from monika.domain.ports import get_default_evt_tail_calculator, get_default_risk_data_provider

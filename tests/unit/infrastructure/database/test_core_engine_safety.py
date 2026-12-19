@@ -23,7 +23,7 @@ class TestTimesFMAsyncForwardPass:
     @pytest.mark.asyncio
     async def test_timesfm_predict_async_to_thread(self):
         """Verify model.predict is called inside asyncio.to_thread without blocking event loop."""
-        settings = {"indicators": {"timesfm": {"enabled": True}}}
+        settings = {"timesfm": {"enabled": True, "mode": "in_process"}}
         engine = TimesFMEngine(settings)
 
         mock_session = create_mock_async_session()
@@ -63,7 +63,7 @@ class TestTimesFMAsyncForwardPass:
     @pytest.mark.asyncio
     async def test_timesfm_legacy_forecast_async_to_thread(self):
         """Verify legacy model.forecast is called inside asyncio.to_thread."""
-        settings = {"indicators": {"timesfm": {"enabled": True}}}
+        settings = {"timesfm": {"enabled": True, "mode": "in_process"}}
         engine = TimesFMEngine(settings)
 
         mock_session = create_mock_async_session()

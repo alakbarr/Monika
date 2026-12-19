@@ -210,6 +210,13 @@ async def synthesize_specialist_reports(
                     except (ValueError, TypeError) as exc:
                         logger.debug("Skipping non-numeric specialist synthesis drift: %s", exc)
 
+                raw_tfm = raw_bundle_data.get("timesfm_forecast")
+                tfm_skew: float | None = None
+                if isinstance(raw_tfm, dict) and not raw_tfm.get("is_fallback", False):
+                    cand_skew = raw_tfm.get("quantile_skew")
+                    if isinstance(cand_skew, (int, float)) and not isinstance(cand_skew, bool):
+                        tfm_skew = float(cand_skew)
+
                 tree = st_engine.create_deterministic_tree(
                     symbol=symbol,
                     current_price=cur_p,
@@ -219,6 +226,7 @@ async def synthesize_specialist_reports(
                     confluence_score=confluence,
                     spread_drift=drift,
                     rsi=cur_rsi,
+                    timesfm_skew=tfm_skew,
                 )
                 extra_context_str += f"\n\n## SCENARIO TREE MULTI-HYPOTHESIS BRANCHING\n"
                 extra_context_str += (

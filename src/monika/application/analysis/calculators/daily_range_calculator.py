@@ -186,7 +186,8 @@ async def compute_daily_range_context(
         logger.debug(f"[{symbol}] TimesFM forecast lookup failed (non-fatal): {tfm_err}")
 
     if timesfm_data and not timesfm_data.get("is_fallback", False) and timesfm_data.get("expected_range", 0) > 0:
-        tfm_range = float(timesfm_data["expected_range"])
+        raw_tfm_range = float(timesfm_data["expected_range"])
+        tfm_range = max(adr * 0.35, min(adr * 2.50, raw_tfm_range)) if adr > 0 else raw_tfm_range
         tfm_ratio = float(timesfm_data.get("volatility_expansion_ratio", 1.0))
         # Blend empirical ADR with forward-looking TimesFM expected range (60% ADR, 40% TimesFM)
         effective_range = (adr * 0.60) + (tfm_range * 0.40)

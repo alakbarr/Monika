@@ -673,28 +673,16 @@ class ScannerConfig(SubscriptableConfig):
         return self
 
 
-class TimesFMExpectancyGateConfig(SubscriptableConfig):
-    enabled: bool = True
-    default_horizon_steps: int = Field(default=6, ge=1)
-    noise_cone_buffer_ratio: float = Field(default=0.2, ge=0.0, le=1.0)
-    swing_exempt_strategies: list[str] | None = None
-
-
-class TimesFMConfig(SubscriptableConfig):
-    enabled: bool = True
-    mode: str = "sidecar"
-    autospawn: bool = True
-    sidecar_url: str = "http://127.0.0.1:8002"
-    sidecar_timeout: float = Field(default=15.0, gt=0.0)
-    device: str = "cpu"
-    model_id: str = "google/timesfm-3.0-pytorch"
-    context_length: int = Field(default=512, ge=16)
-    horizon_hours: int = Field(default=24, ge=1)
-    cache_ttl_hours: float = Field(default=8.0, ge=0.0)
-    multivariate_covariates: list[str] = Field(default_factory=list)
-    expectancy_gate: TimesFMExpectancyGateConfig | None = None
-    volatility_trailing_adjustment: bool = True
-    allow_statistical_fallback: bool = False
+from monika.core.config._schemas_timesfm import (
+    TimesFMConfig as TimesFMConfig,
+    TimesFMConformalConfig as TimesFMConformalConfig,
+    TimesFMDynamicExitConfig as TimesFMDynamicExitConfig,
+    TimesFMExpectancyGateConfig as TimesFMExpectancyGateConfig,
+    TimesFMMeanReversionGateConfig as TimesFMMeanReversionGateConfig,
+    TimesFMScheduleProfileConfig as TimesFMScheduleProfileConfig,
+    TimesFMSizingConfig as TimesFMSizingConfig,
+    TimesFMVolShockConfig as TimesFMVolShockConfig,
+)
 
 
 class MT5Config(SubscriptableConfig):

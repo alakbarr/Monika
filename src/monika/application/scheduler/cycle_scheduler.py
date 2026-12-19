@@ -358,16 +358,38 @@ class CycleScheduler:
                 result["weekend_symbols_override"] = active
 
         try:
+            from monika.core.config.risk_defaults import get_timesfm_config
+
             target_syms = list(result.get("weekend_symbols_override") or self.asset_universe)
+            tfm_cfg = get_timesfm_config(self.settings)
+            profiles = tfm_cfg.get("schedule_profiles")
+            if not isinstance(profiles, list) or not profiles:
+                profiles = [{"timeframe": "H1", "horizon_steps": 24, "cache_ttl_hours": 3.5}]
             async with get_session() as tfm_sess:
-                await _llm_runtime().run_timesfm_universe_forecasts(
-                    settings=self.settings,
-                    symbols=target_syms,
-                    tx=tfm_sess,
-                    timeframe="H1",
-                    horizon_steps=24,
-                    respect_cache_ttl_hours=3.5,
-                )
+                open_pos_syms: list[str] = []
+                try:
+                    open_rows = await _cycle_store().list_open_positions(tx=tfm_sess)
+                    open_pos_syms = sorted(
+                        {str(getattr(p, "symbol", "") or "") for p in open_rows if getattr(p, "symbol", None)}
+                    )
+                except Exception as pos_err:
+                    logger.debug(f"[PreCycleSetup] Open positions lookup for D1 TimesFM skipped: {pos_err}")
+                for prof in profiles:
+                    if not isinstance(prof, dict):
+                        continue
+                    tf_name = str(prof.get("timeframe", "H1"))
+                    h_steps = int(prof.get("horizon_steps", 24))
+                    ttl_h = float(prof.get("cache_ttl_hours", 3.5))
+                    extra_syms: list[str] = open_pos_syms if tf_name == "D1" else []
+                    batch_syms: list[str] = list(dict.fromkeys([*target_syms, *extra_syms]))
+                    await _llm_runtime().run_timesfm_universe_forecasts(
+                        settings=self.settings,
+                        symbols=batch_syms,
+                        tx=tfm_sess,
+                        timeframe=tf_name,
+                        horizon_steps=h_steps,
+                        respect_cache_ttl_hours=ttl_h,
+                    )
                 await _cycle_store().commit_tx(tx=tfm_sess)
         except Exception as tfm_setup_err:
             logger.warning(f"[PreCycleSetup] TimesFM universe forecast batch error (non-fatal): {tfm_setup_err}")

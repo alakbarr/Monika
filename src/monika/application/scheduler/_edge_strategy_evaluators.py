@@ -611,7 +611,15 @@ async def materialize_and_route(
             if isinstance(leg_meta.get("trailing_override"), dict):
                 leg_payload["trailing_override"] = dict(leg_meta["trailing_override"])
                 leg_payload["trailing_override_json"] = json.dumps(leg_meta["trailing_override"])
-            for flag_key in ("pretrade_profile", "macro_gate_exempt", "slot_decay_eligible", "atr"):
+            for flag_key in (
+                "pretrade_profile",
+                "macro_gate_exempt",
+                "slot_decay_eligible",
+                "atr",
+                "timesfm_3frame",
+                "timesfm_forecast",
+                "timesfm_risk_multiplier",
+            ):
                 if flag_key in leg_meta and leg_meta[flag_key] is not None:
                     leg_payload[flag_key] = leg_meta[flag_key]
             actionable_legs.append((a.symbol, leg_payload))

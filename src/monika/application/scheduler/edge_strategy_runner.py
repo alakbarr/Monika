@@ -534,7 +534,19 @@ class EdgeStrategyRunner:
                 best_conf = max(float(getattr(c, "confidence", 0.0) or 0.0) for c in candidates)
                 pending_routes.append((best_rank, best_conf, symbol, candidates, now_ts, regime_dict))
 
-            # Phase 2: Dispatch cross-sectionally by descending ranking_score (e.g. SharpeMom60) before slot caps
+            # Phase 1b: On-Demand TimesFM 3-frame market-neutral gate & 50/50 blend slot re-ranking
+            try:
+                from monika.domain.ports.runtime_ports import get_timesfm_engine
+
+                _tfm_cls = get_timesfm_engine()
+                if _tfm_cls is not None and pending_routes:
+                    _tfm_engine = _tfm_cls(self.settings)
+                    if hasattr(_tfm_engine, "apply_equity_3frame_gate_and_rerank"):
+                        pending_routes = await _tfm_engine.apply_equity_3frame_gate_and_rerank(session, pending_routes)
+            except Exception as tfm_mr_err:
+                logger.warning(f"[EdgeStrategyRunner] TimesFM 3-frame MR gate skipped (non-fatal): {tfm_mr_err}")
+
+            # Phase 2: Dispatch cross-sectionally by descending ranking_score (e.g. SharpeMom60 / TimesFM 50-50 blend) before slot caps
             pending_routes.sort(key=lambda item: (-item[0], -item[1], item[2]))
             for _, _, sym_out, cands_out, ts_out, reg_out in pending_routes:
                 await arbitrate_and_route_candidates(self, session, sym_out, cands_out, ts_out, reg_out)

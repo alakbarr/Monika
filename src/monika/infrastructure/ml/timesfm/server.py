@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import atexit
+from collections import defaultdict
 from contextlib import asynccontextmanager
 import hmac
 import importlib
@@ -19,6 +20,7 @@ import math
 import os
 from pathlib import Path
 import secrets
+import socket
 import threading
 import time
 from typing import Any, AsyncIterator, Dict, List, Optional, Protocol
@@ -94,12 +96,27 @@ def _resolve_run_dir() -> Path:
     return run_dir
 
 
+def _assert_port_available(host: str, port: int) -> None:
+    """Probe loopback TCP bind before touching runtime token or PID files."""
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    with socket.socket(family, socket.SOCK_STREAM) as sock:
+        if os.name == "nt":
+            so_exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+            if so_exclusive is not None:
+                sock.setsockopt(socket.SOL_SOCKET, so_exclusive, 1)
+        try:
+            sock.bind((host, port))
+        except OSError as exc:
+            raise RuntimeError(f"TimesFM sidecar port {host}:{port} already in use: {exc}") from exc
+
+
 def _init_sidecar_auth_token(run_dir: Path) -> str:
     env_tok = os.environ.get("MONIKA_TIMESFM_TOKEN", "").strip()
     token = env_tok or secrets.token_urlsafe(32)
     token_path = run_dir / ".sidecar_token"
+    tmp_path = run_dir / f".sidecar_token.{os.getpid()}.tmp"
     fd = os.open(
-        str(token_path),
+        str(tmp_path),
         os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
         0o600,
     )
@@ -109,9 +126,10 @@ def _init_sidecar_auth_token(run_dir: Path) -> str:
         os.close(fd)
     if os.name != "nt":
         try:
-            os.chmod(token_path, 0o600)
+            os.chmod(tmp_path, 0o600)
         except OSError as exc:
             logger.debug("[TimesFMSidecar] POSIX chmod 0600 skipped for token_path: %s", exc)
+    os.replace(tmp_path, token_path)
     return token
 
 
@@ -127,15 +145,31 @@ def _verify_bearer_token(authorization: Optional[str] = Header(default=None, ali
 
 
 class PredictRequest(BaseModel):
-    context: List[float] = Field(..., min_length=10, max_length=_MAX_CONTEXT_POINTS)
+    context: Optional[List[float]] = Field(default=None, min_length=10, max_length=_MAX_CONTEXT_POINTS)
+    target_2d: Optional[List[List[float]]] = None
     horizon: int = Field(default=24, ge=1, le=_MAX_HORIZON_STEPS)
     return_quantiles: bool = True
     past_only_covariates: Optional[Dict[str, List[float]]] = None
+    use_linear_detrending: bool = False
+    use_znorm: bool = False
+    make_positive: bool = False
+
+
+class BatchPredictRequest(BaseModel):
+    items: List[PredictRequest] = Field(..., min_length=1, max_length=128)
 
 
 class PredictResponse(BaseModel):
     status: str
     quantiles: Dict[str, List[float]]
+    inference_ms: float
+    model_id: str
+    device: str
+
+
+class BatchPredictResponse(BaseModel):
+    status: str
+    results: List[Dict[str, List[float]]]
     inference_ms: float
     model_id: str
     device: str
@@ -220,66 +254,94 @@ def shutdown_sidecar() -> Dict[str, str]:
     return {"status": "shutting_down"}
 
 
-@app.post("/predict", response_model=PredictResponse, dependencies=[Depends(_verify_bearer_token)])
-def predict(req: PredictRequest) -> PredictResponse:
-    global _model
+def _ensure_model_ready() -> Any:
     if _model is None:
         if _model_loading:
             raise HTTPException(status_code=503, detail="TimesFM model is still loading.")
         if _model_load_error:
             raise HTTPException(status_code=503, detail=f"TimesFM model failed to load: {_model_load_error}")
         init_timesfm_model(_model_id, _device)
-
     if _model is None:
         raise HTTPException(status_code=503, detail="TimesFM model not initialized.")
+    return _model
 
-    if not req.context or len(req.context) < 10 or len(req.context) > _MAX_CONTEXT_POINTS:
+
+def _validate_predict_item(req: PredictRequest, idx: int = 0) -> tuple[np.ndarray, Optional[np.ndarray]]:
+    if req.target_2d is not None:
+        if len(req.target_2d) < 2 or len(req.target_2d) > 8:
+            raise HTTPException(status_code=400, detail=f"item[{idx}] invalid target_2d channel count.")
+        clen = len(req.target_2d[0])
+        if clen < 10 or clen > _MAX_CONTEXT_POINTS or any(len(ch) != clen for ch in req.target_2d):
+            raise HTTPException(status_code=400, detail=f"item[{idx}] invalid or mismatched target_2d lengths.")
+        arr = np.asarray(req.target_2d, dtype=np.float32)
+    elif req.context is not None and 10 <= len(req.context) <= _MAX_CONTEXT_POINTS:
+        arr = np.asarray(req.context, dtype=np.float32)
+    else:
         raise HTTPException(status_code=400, detail="Invalid context sequence length.")
-    if any(not math.isfinite(float(x)) for x in req.context):
+
+    if not np.all(np.isfinite(arr)):
         raise HTTPException(status_code=400, detail="Non-finite value in context sequence.")
+
+    cov_mat: Optional[np.ndarray] = None
     if req.past_only_covariates:
         if len(req.past_only_covariates) > _MAX_COVARIATE_SERIES:
             raise HTTPException(status_code=400, detail="Too many covariate series.")
         for cov_name, cov_vals in req.past_only_covariates.items():
             if len(cov_vals) > _MAX_CONTEXT_POINTS or any(not math.isfinite(float(v)) for v in cov_vals):
                 raise HTTPException(status_code=400, detail=f"Invalid or oversized covariate series '{cov_name}'.")
+        cov_mat = build_past_only_covariates_matrix(req.past_only_covariates, int(arr.shape[-1]))
+    return arr, cov_mat
 
+
+def _quantiles_array_to_dict(raw_q: Any) -> Dict[str, List[float]]:
+    q_arr = np.asarray(raw_q, dtype=np.float64)
+    if q_arr.ndim == 3:
+        q_arr = q_arr[0]
+    if q_arr.ndim == 2 and q_arr.shape[1] >= 9:
+        return {f"q{d * 10}": [float(val) for val in q_arr[:, d - 1]] for d in range(1, 10)}
+    raise ValueError(f"Unexpected quantiles shape: {q_arr.shape}")
+
+
+@app.post("/predict", response_model=PredictResponse, dependencies=[Depends(_verify_bearer_token)])
+def predict(req: PredictRequest) -> PredictResponse:
+    model = _ensure_model_ready()
+    ctx_arr, cov_matrix = _validate_predict_item(req, 0)
     t0 = time.perf_counter()
-    ctx_arr = np.asarray(req.context, dtype=np.float64)
 
     try:
         with _model_lock:
-            if hasattr(_model, "predict"):
-                kwargs: Dict[str, Any] = {
-                    "context": ctx_arr,
-                    "horizon": req.horizon,
-                    "return_quantiles": req.return_quantiles,
-                }
-                cov_matrix = build_past_only_covariates_matrix(req.past_only_covariates, len(ctx_arr))
-                if cov_matrix is not None:
-                    kwargs["past_only_covariates"] = cov_matrix
-
+            if hasattr(model, "predict"):
+                inner = getattr(model, "model", None)
+                orig_det = getattr(inner, "use_linear_detrending", None)
+                if inner is not None and orig_det is not None:
+                    inner.use_linear_detrending = bool(req.use_linear_detrending)
                 try:
-                    out = _model.predict(**kwargs)
-                except TypeError:
-                    out = _model.predict(
-                        context=ctx_arr,
-                        horizon=req.horizon,
-                        return_quantiles=req.return_quantiles,
-                    )
+                    kwargs: Dict[str, Any] = {
+                        "context": ctx_arr.astype(np.float64),
+                        "horizon": req.horizon,
+                        "return_quantiles": req.return_quantiles,
+                    }
+                    if cov_matrix is not None:
+                        kwargs["past_only_covariates"] = cov_matrix
+                    try:
+                        out = model.predict(**kwargs)
+                    except TypeError:
+                        out = model.predict(
+                            context=ctx_arr.astype(np.float64),
+                            horizon=req.horizon,
+                            return_quantiles=req.return_quantiles,
+                        )
+                finally:
+                    if inner is not None and orig_det is not None:
+                        inner.use_linear_detrending = orig_det
 
                 if hasattr(out, "quantiles"):
-                    q_arr = np.asarray(out.quantiles)
-                    if q_arr.ndim == 2 and q_arr.shape[1] >= 9:
-                        quantiles = {f"q{d * 10}": [float(val) for val in q_arr[:, d - 1]] for d in range(1, 10)}
-                    else:
-                        raise ValueError(f"Unexpected quantiles shape: {q_arr.shape}")
+                    quantiles = _quantiles_array_to_dict(out.quantiles)
                 else:
                     raise ValueError("Model output missing 'quantiles' attribute.")
-            elif hasattr(_model, "forecast"):
-                preds = _model.forecast([ctx_arr], horizon=req.horizon)
-                raw_q = preds[1]
-                quantiles = {f"q{d * 10}": [float(val) for val in raw_q[0, :, d - 1]] for d in range(1, 10)}
+            elif hasattr(model, "forecast"):
+                preds = model.forecast([ctx_arr.astype(np.float64)], horizon=req.horizon)
+                quantiles = _quantiles_array_to_dict(preds[1][0])
             else:
                 raise RuntimeError("Unsupported TimesFM model interface.")
 
@@ -295,6 +357,75 @@ def predict(req: PredictRequest) -> PredictResponse:
         raise
     except Exception as e:
         logger.error(f"Inference error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+@app.post("/predict_batch", response_model=BatchPredictResponse, dependencies=[Depends(_verify_bearer_token)])
+def predict_batch(req: BatchPredictRequest) -> BatchPredictResponse:
+    """Run grouped heterogeneous 1D/2D TimesFM batch inference under a single model lock."""
+    model = _ensure_model_ready()
+    parsed = [_validate_predict_item(it, idx) for idx, it in enumerate(req.items)]
+    groups: dict[tuple[Any, ...], list[int]] = defaultdict(list)
+    for idx, (arr, cov) in enumerate(parsed):
+        it = req.items[idx]
+        key = (
+            int(it.horizon),
+            int(arr.ndim),
+            int(arr.shape[0]) if arr.ndim == 2 else 1,
+            int(arr.shape[-1]),
+            int(cov.shape[0]) if cov is not None else 0,
+            bool(it.use_linear_detrending),
+            bool(it.use_znorm),
+            bool(it.make_positive),
+        )
+        groups[key].append(idx)
+
+    results: list[Optional[Dict[str, List[float]]]] = [None] * len(parsed)
+    t0 = time.perf_counter()
+    try:
+        with _model_lock:
+            inner = getattr(model, "model", None)
+            orig_det = getattr(inner, "use_linear_detrending", None)
+            try:
+                for (horizon, _ndim, _nc, _cl, n_cov, det, znorm, mpos), idxs in groups.items():
+                    if inner is not None and orig_det is not None:
+                        inner.use_linear_detrending = det
+                    ctxs = [parsed[i][0] for i in idxs]
+                    po = [parsed[i][1] for i in idxs] if n_cov > 0 else None
+                    if hasattr(model, "predict_batch"):
+                        outs = list(
+                            model.predict_batch(
+                                ctxs,
+                                horizon=horizon,
+                                past_only_covariates=po,
+                                return_quantiles=True,
+                                use_znorm=znorm,
+                                make_positive=mpos,
+                            )
+                        )
+                        for i, out in zip(idxs, outs):
+                            results[i] = _quantiles_array_to_dict(out.quantiles)
+                    else:
+                        for i in idxs:
+                            out = model.predict(context=parsed[i][0], horizon=horizon, return_quantiles=True)
+                            results[i] = _quantiles_array_to_dict(out.quantiles)
+            finally:
+                if inner is not None and orig_det is not None:
+                    inner.use_linear_detrending = orig_det
+
+        final_results = [r for r in results if r is not None]
+        inf_ms = (time.perf_counter() - t0) * 1000
+        return BatchPredictResponse(
+            status="success",
+            results=final_results,
+            inference_ms=round(inf_ms, 2),
+            model_id=_model_id,
+            device=_device,
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Batch inference error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 
@@ -353,17 +484,29 @@ def main() -> int:
     _device = str(args.device)
     _model_id = str(args.model_id)
 
+    try:
+        _assert_port_available(str(args.host), int(args.port))
+    except RuntimeError as bind_err:
+        logger.error(str(bind_err))
+        return 3
+
     run_dir = _resolve_run_dir()
+    my_pid = str(os.getpid())
     _SIDECAR_AUTH_TOKEN = _init_sidecar_auth_token(run_dir)
     pid_path = run_dir / ".sidecar.pid"
-    pid_path.write_text(str(os.getpid()), encoding="utf-8")
+    pid_path.write_text(my_pid, encoding="utf-8")
 
     stop_event = threading.Event()
 
     def _cleanup() -> None:
         stop_event.set()
-        (run_dir / ".sidecar_token").unlink(missing_ok=True)
-        pid_path.unlink(missing_ok=True)
+        try:
+            owner_pid = pid_path.read_text(encoding="utf-8").strip() if pid_path.is_file() else ""
+        except OSError:
+            owner_pid = ""
+        if owner_pid == my_pid:
+            (run_dir / ".sidecar_token").unlink(missing_ok=True)
+            pid_path.unlink(missing_ok=True)
 
     atexit.register(_cleanup)
 

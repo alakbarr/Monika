@@ -77,6 +77,7 @@ class RiskIntelligenceChecks(RiskEvaluatorBase):
         default_swing_exempt = (
             "connors_rsi2_equity",
             "metals_donchian_trend",
+            "crypto_donchian_h4",
             "cta_d1_trend",
             "index_ibs_pullback",
             MACRO_COUNCIL_SLOT,
@@ -105,8 +106,13 @@ class RiskIntelligenceChecks(RiskEvaluatorBase):
                 repo = self._resolve_risk_provider(session)
                 if repo is not None:
                     max_age = float(tfm_cfg.get("cache_ttl_hours", 8.0))
+                    tf_lookup = (
+                        "D1"
+                        if p_strat in ("connors_rsi2_equity", "index_ibs_pullback", "equity_intraday_gap_fade")
+                        else ("H4" if p_strat in ("metals_donchian_trend", "crypto_donchian_h4") else "H1")
+                    )
                     raw_fc = await repo.get_latest_timesfm_forecast(
-                        symbol=symbol, timeframe="H1", max_age_hours=max_age, session=session
+                        symbol=symbol, timeframe=tf_lookup, max_age_hours=max_age, session=session
                     )
                     if isinstance(raw_fc, dict) and raw_fc and not raw_fc.get("is_fallback", False):
                         nested_q = raw_fc.get("quantiles")
@@ -184,7 +190,7 @@ class RiskIntelligenceChecks(RiskEvaluatorBase):
             if direction.lower() == "buy":
                 if "q90" in q and q["q90"]:
                     q90 = float(q["q90"][-1])
-                    if not math.isfinite(q90):
+                    if not math.isfinite(q90) or q90 <= 0.0:
                         return False, "TimesFM expectancy check failed: non-finite Q90 quantile (fail-closed)"
                     if tp > (q90 * 1.02):
                         return (
@@ -204,7 +210,7 @@ class RiskIntelligenceChecks(RiskEvaluatorBase):
             elif direction.lower() == "sell":
                 if "q10" in q and q["q10"]:
                     q10 = float(q["q10"][-1])
-                    if not math.isfinite(q10):
+                    if not math.isfinite(q10) or q10 <= 0.0:
                         return False, "TimesFM expectancy check failed: non-finite Q10 quantile (fail-closed)"
                     if tp < (q10 * 0.98):
                         return (

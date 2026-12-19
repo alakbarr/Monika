@@ -130,14 +130,37 @@ async def adjust_trail_for_timesfm(
     manager: Any, session: Any, pos: Any, store: Any, effective_trail_mult: float
 ) -> float:
     """Scale trailing ATR multiple dynamically based on TimesFM volatility expansion ratio."""
-    if not (
-        get_timesfm_config(manager.settings).get("volatility_trailing_adjustment", True)
-        and not getattr(pos, "trailing_override_json", None)
-    ):
+    tfm_cfg = get_timesfm_config(manager.settings)
+    if not tfm_cfg.get("volatility_trailing_adjustment", True):
         return effective_trail_mult
+    raw_override = getattr(pos, "trailing_override_json", None)
+    override_cfg: dict[str, Any] = {}
+    if isinstance(raw_override, str) and raw_override.strip():
+        try:
+            parsed = json.loads(raw_override)
+            if isinstance(parsed, dict):
+                override_cfg = parsed
+        except ValueError:
+            override_cfg = {}
+    mode = str(override_cfg.get("mode") or "")
+    if override_cfg.get("disable_timesfm_trail") or mode in ("macro_council_fixed_horizon", "equity_intraday_eod"):
+        return effective_trail_mult
+    tf_lookup = (
+        "D1"
+        if mode == "equity_sma5_d1"
+        else (
+            "H4"
+            if str(getattr(pos, "source_strategy_id", "") or "") in ("metals_donchian_trend", "crypto_donchian_h4")
+            else "H1"
+        )
+    )
     try:
         tfm_fc: Any = await store.get_timesfm_volatility_forecast(
-            symbol=pos.symbol, settings=manager.settings, tx=session, timeframe="H1", max_age_hours=8.0
+            symbol=pos.symbol,
+            settings=manager.settings,
+            tx=session,
+            timeframe=tf_lookup,
+            max_age_hours=24.0 if tf_lookup == "D1" else 12.0,
         )
         if tfm_fc and not tfm_fc.get("is_fallback", False):
             vr = float(tfm_fc.get("volatility_expansion_ratio", 1.0))

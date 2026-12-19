@@ -149,15 +149,28 @@ class InfrastructureSandboxStorageAdapter(SandboxAndStoragePort):
                 timeframe=timeframe,
                 error="insufficient_series_length",
             )
-        import pandas as pd
+        raw_q: Any = None
+        if len(series) >= 10 and self.is_neural_forecast_sidecar_healthy(timeout_seconds=0.5):
+            import numpy as np
 
-        target_df = pd.DataFrame({"close": series})
-        raw_q = _resolve_statistical_quantiles_fn()(
-            target_df=target_df,
-            covariates=None,
-            horizon_steps=horizon,
-            symbol=symbol,
-        )
+            from monika.infrastructure.ml.timesfm.sidecar import predict_via_sidecar_http
+
+            raw_q = await predict_via_sidecar_http(
+                "http://127.0.0.1:8002",
+                5.0,
+                np.asarray(series, dtype=np.float64),
+                horizon,
+            )
+        if not isinstance(raw_q, dict):
+            import pandas as pd
+
+            target_df = pd.DataFrame({"close": series})
+            raw_q = _resolve_statistical_quantiles_fn()(
+                target_df=target_df,
+                covariates=None,
+                horizon_steps=horizon,
+                symbol=symbol,
+            )
         quantiles: dict[str, tuple[float, ...]] = {}
         point: tuple[float, ...] = ()
         if isinstance(raw_q, dict):

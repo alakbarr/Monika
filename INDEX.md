@@ -538,8 +538,6 @@
   - `class TriggerCheckerConfig(SubscriptableConfig)`
   - `class TrailingStopConfig(SubscriptableConfig)`
   - `class ScannerConfig(SubscriptableConfig)`
-  - `class TimesFMExpectancyGateConfig(SubscriptableConfig)`
-  - `class TimesFMConfig(SubscriptableConfig)`
   - `class MT5Config(SubscriptableConfig)`
   - `class TradingConfig(SubscriptableConfig)`
 
@@ -12793,7 +12791,7 @@
 - **Path**: [`src/monika/application/backtest/isolated_harness_session.py`](src/monika/application/backtest/isolated_harness_session.py)
 - **Classes**:
   - `class ZeroLookaheadSliceSession`: Proxy AsyncSession providing strictly zero-lookahead temporal slices across multiple timeframes.
-    - `__init__(candle_cache: Mapping[tuple[str, str], Sequence[CandleDict]], as_of_time: datetime, symbol: str)`
+    - `__init__(candle_cache: Mapping[tuple[str, str], Sequence[CandleDict]], as_of_time: datetime, symbol: str, ...)`
     - `info() -> Dict[str, Any]`
     - `async execute(stmt)`
     - `async commit()`
@@ -20562,8 +20560,11 @@
 - **Classes**:
   - `class TimesFMEngine`: Time series forecasting engine using pretrained foundation models.
     - `__init__(settings: Optional[dict])`
+    - `trigger_autospawn_async() -> None` - *Start sidecar auto-spawner lazily ONLY when running inference (never on DB reads).*
     - `get_model(settings: Optional[dict])` - *Lazy loading model singleton for TimesFM 3.0 native and legacy v1/v2 checkpoints.*
     - `async compute_forecast(session: AsyncSession, symbol: str, timeframe: str, ...) -> Optional[Dict[str, Any]]` - *Generate multi-quantile TimesFM 3.0 forecast for one symbol.*
+    - `async evaluate_equity_candidates_3frame_batch(session: AsyncSession, candidates: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]`
+    - `async apply_equity_3frame_gate_and_rerank(session: AsyncSession, pending_routes: List[Tuple[float, float, str, List[Any], float, Any]]) -> List[Tuple[float, float, str, List[Any], float, Any]]`
     - `async save_forecast(session: AsyncSession, forecast_dict: Dict[str, Any]) -> TimesFMForecast`
     - `async get_latest_forecast(session: AsyncSession, symbol: str, timeframe: str, ...) -> Optional[Dict[str, Any]]`
     - `async get_or_generate_forecast(session: AsyncSession, symbol: str, timeframe: str, ...) -> Optional[Dict[str, Any]]` - *Retrieve latest valid forecast or compute and persist a neural forecast.*
@@ -20584,7 +20585,8 @@
 #### `repository.py` - *Database persistence and historical series queries for TimesFM 3.0 forecasts.*
 - **Path**: [`src/monika/infrastructure/ml/timesfm/repository.py`](src/monika/infrastructure/ml/timesfm/repository.py)
 - **Top-Level Functions**:
-  - `async fetch_multivariate_series(session: AsyncSession, symbol: str, multivariate_covariates: List[str], ...) -> Tuple[pd.DataFrame, Dict[str, pd.Series]]`: Fetch target OHLCV series and causal forward-filled macro covariates.
+  - `async fetch_multivariate_series(session: AsyncSession, symbol: str, multivariate_covariates: List[str], ...) -> Tuple[pd.DataFrame, Dict[str, pd.Series]]`: Fetch target OHLCV series and strictly causal forward-filled macro covariates.
+  - `async fetch_cross_asset_yz_covariates(session: AsyncSession, symbol: str, target_index: pd.Index, ...) -> Dict[str, pd.Series]`: Fetch strictly causal cross-asset Yang-Zhang log-vol covariates aligned to `target_index`.
   - `async get_baseline_atr(session: AsyncSession, symbol: str, timeframe: str, ...) -> float`: Fetch latest ATR_14 indicator for volatility expansion normalization.
   - `async save_neural_forecast(session: AsyncSession, forecast_dict: Dict[str, Any]) -> TimesFMForecast`: Persist neural TimesFM quantile projection to database (fail closed against fallback data).
   - `async fetch_latest_neural_forecast(session: AsyncSession, symbol: str, timeframe: str, ...) -> Optional[Dict[str, Any]]`: Retrieve latest non-stale neural TimesFM forecast respecting point-in-time as_of cutoff.
@@ -20593,12 +20595,15 @@
 - **Path**: [`src/monika/infrastructure/ml/timesfm/server.py`](src/monika/infrastructure/ml/timesfm/server.py)
 - **Classes**:
   - `class PredictRequest(BaseModel)`
+  - `class BatchPredictRequest(BaseModel)`
   - `class PredictResponse(BaseModel)`
+  - `class BatchPredictResponse(BaseModel)`
 - **Top-Level Functions**:
   - `init_timesfm_model(model_id: str, device: str) -> Any`
   - `health() -> Dict[str, Any]`
   - `shutdown_sidecar() -> Dict[str, str]`: Trigger graceful uvicorn shutdown when requested by the owning Monika daemon.
   - `predict(req: PredictRequest) -> PredictResponse`
+  - `predict_batch(req: BatchPredictRequest) -> BatchPredictResponse`: Run grouped heterogeneous 1D/2D TimesFM batch inference under a single model lock.
   - `parent_watchdog(parent_pid: int, stop_event: threading.Event, server: Optional[_StoppableServer], ...) -> None`: Signal graceful uvicorn server shutdown if parent process exits.
   - `main() -> int`
 
@@ -20615,7 +20620,8 @@
   - `check_timesfm_sidecar_ready(sidecar_url: str, timeout: float) -> tuple[bool, str]`: Probe sidecar `/health` and report `(ready_for_predict, state_label)`.
   - `ensure_timesfm_sidecar_running(sidecar_url: str, wait_seconds: float, device: str, ...) -> bool`: Ensure the local TimesFM 3.0 Sidecar microservice is running.
   - `stop_timesfm_sidecar(sidecar_url: Optional[str]) -> bool`: Gracefully stop the local TimesFM 3.0 Sidecar (HTTP shutdown -> verified PID fallback).
-  - `async predict_via_sidecar_http(sidecar_url: str, sidecar_timeout: float, context: np.ndarray, ...) -> Optional[Dict[str, List[float]]]`: Call isolated out-of-process TimesFM 3.0 HTTP microservice.
+  - `async predict_via_sidecar_http(sidecar_url: str, sidecar_timeout: float, context: np.ndarray, ...) -> Optional[Dict[str, List[float]]]`: Call isolated out-of-process TimesFM 3.0 HTTP microservice with 401 token-refresh retry.
+  - `async predict_batch_via_sidecar_http(sidecar_url: str, sidecar_timeout: float, items: List[Dict[str, Any]]) -> Optional[List[Dict[str, List[float]]]]`: Call TimesFM sidecar `/predict_batch` (1D + native 2D), with clean 404 fallback to `/predict`.
 
 ### Folder: `src/monika/infrastructure/network` <a id="folder-srcmonikainfrastructurenetwork"></a>
 

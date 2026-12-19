@@ -11,7 +11,10 @@ from typing import Any, Dict, Optional
 from zoneinfo import ZoneInfo
 
 from monika.application.validation.data_validator import _is_nyse_holiday
+from monika.core.config.settings import get_timesfm_config
 from monika.core.risk.trailing_math import compute_equity_profit_lock_sl, is_equity_intraday_eod_due
+from monika.domain.risk.position_sizing import get_instrument_spec
+from monika.domain.risk.timesfm_math import compute_safe_partial_lots, compute_trade_tail_metrics
 
 
 def closed_exit_result(pos: Any, r: str, ok_val: bool) -> tuple[bool, Optional[float], str, Optional[dict[str, Any]]]:
@@ -152,6 +155,61 @@ async def eval_equity_sma5_d1(
     )
     if lock_sl is not None:
         return True, lock_sl, f"equity_profit_lock (+{profit_lock_mult:.1f} ATR)", None
+
+    dyn_cfg = get_timesfm_config(getattr(manager, "settings", None)).get("dynamic_exit")
+    if isinstance(dyn_cfg, dict) and dyn_cfg.get("enabled", False) and not override_cfg.get("partial_tp1_executed"):
+        risk_dist = await resolve_risk_distance(store, session, pos, override_cfg, entry, current_sl)
+        sign = 1.0 if pos.direction == "buy" else -1.0
+        profit_r = ((current_price - entry) * sign) / risk_dist if risk_dist > 0.0 else 0.0
+        if profit_r >= float(dyn_cfg.get("profit_arm_r", 0.25)):
+            tfm_fc: Any = await store.get_timesfm_volatility_forecast(
+                symbol=pos.symbol,
+                settings=manager.settings,
+                tx=session,
+                timeframe="D1",
+                max_age_hours=24.0,
+            )
+            if isinstance(tfm_fc, dict) and not tfm_fc.get("is_fallback", False):
+                vr = float(tfm_fc.get("volatility_expansion_ratio", 1.0))
+                tail_m = compute_trade_tail_metrics(
+                    tfm_fc.get("quantiles") or {},
+                    current_price,
+                    float(current_sl or (entry - sign * risk_dist)),
+                    entry_atr_val,
+                )
+                exc_ratio = float(tail_m.get("excursion_ratio", 1.0))
+                if vr < float(dyn_cfg.get("low_vol_ratio_threshold", 0.90)) or exc_ratio < float(
+                    dyn_cfg.get("low_excursion_ratio_threshold", 0.90)
+                ):
+                    spec = get_instrument_spec(pos.symbol)
+                    if spec is None:
+                        return True, None, "", None
+                    part_lots = compute_safe_partial_lots(
+                        float(getattr(pos, "volume", 0.0) or 0.0),
+                        float(dyn_cfg.get("partial_close_fraction", 0.50)),
+                        spec.lot_step,
+                        spec.min_lot,
+                    )
+                    if (
+                        part_lots > 0.0
+                        and getattr(pos, "mt5_ticket", None)
+                        and getattr(manager, "execution_service", None)
+                    ):
+                        await manager.execution_service.close_position_by_ticket(
+                            pos.mt5_ticket,
+                            lots=part_lots,
+                            requested_by="trailing_stop_manager_timesfm_dyn_exit",
+                            reason=f"TimesFM D1 low-elasticity partial close (vr={vr:.2f}, exc={exc_ratio:.2f})",
+                        )
+                    override_cfg["partial_tp1_executed"] = True
+                    pos.trailing_override_json = json.dumps(override_cfg)
+                    be_sl = round(entry + sign * (0.05 * entry_atr_val), spec.digits)
+                    return (
+                        True,
+                        be_sl,
+                        f"timesfm_dyn_exit_partial50_be (vr={vr:.2f}, exc={exc_ratio:.2f})",
+                        None,
+                    )
     return True, None, "", None
 
 

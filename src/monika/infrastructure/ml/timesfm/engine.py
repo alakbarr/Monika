@@ -19,6 +19,7 @@ import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
+from monika.domain.risk.timesfm_math import compute_robust_wilder_atr
 from monika.infrastructure.database.models import TimesFMForecast
 from monika.infrastructure.ml.timesfm.in_process import run_in_process_inference
 from monika.infrastructure.ml.timesfm.quantiles import (
@@ -35,8 +36,15 @@ from monika.infrastructure.ml.timesfm.sidecar import (
     check_timesfm_sidecar_ready,
     ensure_timesfm_sidecar_running,
     is_sidecar_circuit_open,
+    predict_batch_via_sidecar_http,
     predict_via_sidecar_http,
     trip_sidecar_circuit,
+)
+from monika.infrastructure.ml.timesfm.sota_pipeline import (
+    apply_equity_3frame_gate_and_rerank as _apply_3frame_gate,
+    compute_sota_pool_via_sidecar as _compute_sota_pool,
+    evaluate_equity_candidates_3frame_batch as _eval_3frame_batch,
+    update_realized_calibration as _update_realized_cal,
 )
 
 logger = logging.getLogger("TradingAgent.TimesFMEngine")
@@ -80,25 +88,37 @@ class TimesFMEngine:
         self.context_length = int(tfm_cfg.get("context_length", 512))
         self.horizon_hours = int(tfm_cfg.get("horizon_hours", 24))
         self.cache_ttl_hours = float(tfm_cfg.get("cache_ttl_hours", 8.0))
-        self.multivariate_covariates = tfm_cfg.get("multivariate_covariates", ["DXY", "US10Y", "XTIUSD"])
+        self.multivariate_covariates = tfm_cfg.get("multivariate_covariates", ["DXY", "VIX", "US10Y"])
         self.allow_statistical_fallback = bool(tfm_cfg.get("allow_statistical_fallback", False))
+        self.representation = str(tfm_cfg.get("representation", "raw_legacy")).lower()
+        self.use_linear_detrending = bool(tfm_cfg.get("use_linear_detrending", self.representation == "raw_legacy"))
+        self.use_batch_endpoint = bool(tfm_cfg.get("use_batch_endpoint", True))
+        self.cross_asset_vol_covariates = bool(tfm_cfg.get("cross_asset_vol_covariates", True))
+        self.conformal_cfg = dict(tfm_cfg.get("conformal") or {})
+        self.device = str(tfm_cfg.get("device", "cpu"))
+        self.model_id = str(tfm_cfg.get("model_id", "google/timesfm-3.0-pytorch"))
 
-        if self.enabled and self.mode == "sidecar" and self.autospawn and not is_sidecar_circuit_open(self.sidecar_url):
-            spawn_fn = _facade_attr("ensure_timesfm_sidecar_running", ensure_timesfm_sidecar_running)
-            try:
-                threading.Thread(
-                    target=spawn_fn,
-                    kwargs={
-                        "sidecar_url": self.sidecar_url,
-                        "device": str(tfm_cfg.get("device", "cpu")),
-                        "model_id": str(tfm_cfg.get("model_id", "google/timesfm-3.0-pytorch")),
-                        "enabled": bool(self.enabled),
-                    },
-                    daemon=True,
-                    name="TimesFM-Sidecar-AutoSpawner",
-                ).start()
-            except Exception as sp_err:
-                logger.debug(f"[TimesFMEngine] Auto-spawn thread dispatch notice: {sp_err}")
+    def trigger_autospawn_async(self) -> None:
+        """Start sidecar auto-spawner lazily ONLY when running inference (never on DB reads)."""
+        if not (self.enabled and self.mode == "sidecar" and self.autospawn):
+            return
+        if is_sidecar_circuit_open(self.sidecar_url):
+            return
+        spawn_fn = _facade_attr("ensure_timesfm_sidecar_running", ensure_timesfm_sidecar_running)
+        try:
+            threading.Thread(
+                target=spawn_fn,
+                kwargs={
+                    "sidecar_url": self.sidecar_url,
+                    "device": self.device,
+                    "model_id": self.model_id,
+                    "enabled": bool(self.enabled),
+                },
+                daemon=True,
+                name="TimesFM-Sidecar-AutoSpawner",
+            ).start()
+        except Exception as sp_err:
+            logger.debug(f"[TimesFMEngine] Auto-spawn thread dispatch notice: {sp_err}")
 
     @classmethod
     def get_model(cls, settings: Optional[dict] = None):
@@ -240,6 +260,7 @@ class TimesFMEngine:
             context,
             horizon_steps,
             covariates,
+            use_linear_detrending=self.use_linear_detrending,
         )
 
     async def _predict_in_process(
@@ -287,7 +308,8 @@ class TimesFMEngine:
             return None
 
         current_price: float = float(target_df["close"].iloc[-1])
-        baseline_atr: float = await self._get_baseline_atr(session, symbol, timeframe=timeframe, as_of=as_of)
+        db_atr: float = await self._get_baseline_atr(session, symbol, timeframe=timeframe, as_of=as_of)
+        baseline_atr: float = compute_robust_wilder_atr(target_df, fallback_atr=db_atr)
         if baseline_atr <= 0:
             high_s = target_df["high"].astype(float)
             low_s = target_df["low"].astype(float)
@@ -301,7 +323,16 @@ class TimesFMEngine:
         is_fallback = True
         input_ts = target_df["close"].astype(float).to_numpy(dtype=float)
 
-        if self.mode == "sidecar":
+        if self.mode == "sidecar" and self.representation == "sota_hedge_pool" and self.use_batch_endpoint:
+            pool_q = await self._compute_sota_pool_via_sidecar(
+                session, symbol, target_df, timeframe, horizon_steps, as_of=as_of
+            )
+            if pool_q is not None:
+                quantiles = pool_q
+                model_backend = "neural_timesfm_3.0_sota_pool"
+                is_fallback = False
+
+        if quantiles is None and self.mode == "sidecar":
             sidecar_q = await self._predict_via_sidecar(input_ts, horizon_steps, covariates)
             if sidecar_q is not None:
                 quantiles = sidecar_q
@@ -342,6 +373,70 @@ class TimesFMEngine:
             "model_backend": model_backend,
             "is_fallback": is_fallback,
         }
+
+    async def _compute_sota_pool_via_sidecar(
+        self,
+        session: AsyncSession,
+        symbol: str,
+        target_df: pd.DataFrame,
+        timeframe: str,
+        horizon_steps: int,
+        *,
+        as_of: Optional[datetime] = None,
+    ) -> Optional[Dict[str, List[float]]]:
+        return await _compute_sota_pool(
+            self,
+            session,
+            symbol,
+            target_df,
+            timeframe,
+            horizon_steps,
+            batch_predict_fn=predict_batch_via_sidecar_http,
+            as_of=as_of,
+        )
+
+    async def _update_realized_calibration(
+        self,
+        session: AsyncSession,
+        symbol: str,
+        timeframe: str,
+        horizon_steps: int,
+    ) -> None:
+        await _update_realized_cal(self, session, symbol, timeframe, horizon_steps)
+
+    async def evaluate_equity_candidates_3frame_batch(
+        self,
+        session: AsyncSession,
+        candidates: List[Dict[str, Any]],
+        *,
+        benchmark_symbol: str = "US500",
+        beta_window_bars: int = 60,
+        horizon_steps: int = 5,
+    ) -> Dict[str, Dict[str, Any]]:
+        return await _eval_3frame_batch(
+            self,
+            session,
+            candidates,
+            batch_predict_fn=predict_batch_via_sidecar_http,
+            benchmark_symbol=benchmark_symbol,
+            beta_window_bars=beta_window_bars,
+            horizon_steps=horizon_steps,
+        )
+
+    async def apply_equity_3frame_gate_and_rerank(
+        self,
+        session: AsyncSession,
+        pending_routes: List[Tuple[float, float, str, List[Any], float, Any]],
+        *,
+        trade_date: Optional[datetime] = None,
+    ) -> List[Tuple[float, float, str, List[Any], float, Any]]:
+        return await _apply_3frame_gate(
+            self,
+            session,
+            pending_routes,
+            batch_predict_fn=predict_batch_via_sidecar_http,
+            trade_date=trade_date,
+        )
 
     async def save_forecast(self, session: AsyncSession, forecast_dict: Dict[str, Any]) -> TimesFMForecast:
         return await save_neural_forecast(session, forecast_dict)
@@ -423,6 +518,7 @@ class TimesFMEngine:
 
         sidecar_strict = self.mode == "sidecar" and not self.allow_statistical_fallback and not self._model_initialized
         if sidecar_strict:
+            self.trigger_autospawn_async()
             if is_sidecar_circuit_open(self.sidecar_url):
                 logger.warning(
                     f"[TimesFMEngine] Sidecar circuit open for {self.sidecar_url}; "
@@ -450,6 +546,7 @@ class TimesFMEngine:
                 break
             try:
                 async with _symbol_tx_scope(session):
+                    await self._update_realized_calibration(session, sym, timeframe, horizon_steps)
                     fc = await self.compute_forecast(session, sym, timeframe=timeframe, horizon_steps=horizon_steps)
                     if fc and not fc.get("is_fallback", False):
                         await self.save_forecast(session, fc)

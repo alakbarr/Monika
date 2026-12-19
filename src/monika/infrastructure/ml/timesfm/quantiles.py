@@ -33,7 +33,8 @@ def compute_metrics_from_quantiles(
     expected_horizon_range = (
         baseline_atr * math.sqrt(max(1, horizon_len)) * 2.05 if baseline_atr > 0 else (current_price * 0.01)
     )
-    vol_expansion = round(expected_range / max(1e-6, expected_horizon_range), 3)
+    vol_expansion_raw = expected_range / max(1e-6, expected_horizon_range)
+    vol_expansion = round(max(0.10, min(5.00, vol_expansion_raw)), 3)
     envelope = []
     for i in range(horizon_len):
         envelope.append(

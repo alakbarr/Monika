@@ -450,14 +450,46 @@ def stop_timesfm_sidecar(
     return stopped
 
 
+def _serialize_causal_covariates(covariates: Optional[Dict[str, pd.Series]]) -> Optional[Dict[str, List[float]]]:
+    """Serialize covariates using forward-fill ONLY (zero backward fill / leading lookahead)."""
+    if not covariates:
+        return None
+    covar_dict: Dict[str, List[float]] = {}
+    for col, s in covariates.items():
+        if col == "timestamp":
+            continue
+        filled = s.astype(float).ffill()
+        if filled.isna().any():
+            continue
+        vals = [float(v) for v in filled]
+        if vals and all(np.isfinite(vals)):
+            covar_dict[col] = vals
+    return covar_dict or None
+
+
+def _should_block_live_http_in_test(force_in_test: bool) -> bool:
+    if force_in_test:
+        return False
+    from monika.infrastructure.database.db import is_running_under_test_suite
+
+    if not is_running_under_test_suite():
+        return False
+    return type(HttpClientFactory.get_instance()) is HttpClientFactory
+
+
 async def predict_via_sidecar_http(
     sidecar_url: str,
     sidecar_timeout: float,
     context: np.ndarray,
     horizon_steps: int,
     covariates: Optional[Dict[str, pd.Series]] = None,
+    *,
+    use_linear_detrending: bool = False,
+    use_znorm: bool = False,
+    make_positive: bool = False,
+    force_in_test: bool = False,
 ) -> Optional[Dict[str, List[float]]]:
-    """Call isolated out-of-process TimesFM 3.0 HTTP microservice."""
+    """Call isolated out-of-process TimesFM 3.0 HTTP microservice with 401 token-refresh retry."""
     import aiohttp
 
     url = sidecar_url.rstrip("/") + "/predict"
@@ -467,47 +499,56 @@ async def predict_via_sidecar_http(
         logger.warning(f"[TimesFMEngine] Refusing non-loopback sidecar URL: {exc}")
         return None
 
+    if _should_block_live_http_in_test(force_in_test):
+        return None
+
+    ctx_arr = np.asarray(context, dtype=np.float64)
+    if ctx_arr.size < 10 or not bool(np.all(np.isfinite(ctx_arr))):
+        logger.warning("[TimesFMEngine] Rejecting invalid or non-finite context before sidecar HTTP POST.")
+        return None
+
     payload: Dict[str, Any] = {
-        "context": [float(v) for v in context],
+        "context": [float(v) for v in ctx_arr],
         "horizon": horizon_steps,
         "return_quantiles": True,
+        "use_linear_detrending": bool(use_linear_detrending),
+        "use_znorm": bool(use_znorm),
+        "make_positive": bool(make_positive),
     }
-    if covariates:
-        covar_dict = {
-            col: [float(v) for v in s.astype(float).ffill().bfill().dropna()]
-            for col, s in covariates.items()
-            if col != "timestamp"
-        }
-        covar_dict = {col: vals for col, vals in covar_dict.items() if vals}
-        if covar_dict:
-            payload["past_only_covariates"] = covar_dict
+    covar_dict = _serialize_causal_covariates(covariates)
+    if covar_dict:
+        payload["past_only_covariates"] = covar_dict
 
-    headers: Dict[str, str] = {}
     token_fn = _facade_attr("get_timesfm_sidecar_token", get_timesfm_sidecar_token)
     token = token_fn()
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-
     try:
         timeout = aiohttp.ClientTimeout(total=sidecar_timeout)
         client = await HttpClientFactory.get_instance().get_local_session()
-        async with client.post(url, json=payload, headers=headers, timeout=timeout) as resp:
-            if resp.status == 200:
-                reset_sidecar_circuit(sidecar_url)
-                data = await resp.json()
-                raw_q = data.get("quantiles")
-                if isinstance(raw_q, dict) and "q50" in raw_q:
-                    return raw_q
-                elif isinstance(raw_q, list):
-                    q_arr = np.asarray(raw_q)
-                    shape = getattr(q_arr, "shape", ())
-                    if len(shape) == 2 and shape[1] >= 9:
-                        return {f"q{d * 10}": [float(val) for val in q_arr[:, d - 1]] for d in range(1, 10)}
-            else:
+        for attempt in range(2):
+            headers = {"Authorization": f"Bearer {token}"} if token else {}
+            async with client.post(url, json=payload, headers=headers, timeout=timeout) as resp:
+                if resp.status == 200:
+                    reset_sidecar_circuit(sidecar_url)
+                    data = await resp.json()
+                    raw_q = data.get("quantiles")
+                    if isinstance(raw_q, dict) and "q50" in raw_q:
+                        return raw_q
+                    if isinstance(raw_q, list):
+                        q_arr = np.asarray(raw_q)
+                        shape = getattr(q_arr, "shape", ())
+                        if len(shape) == 2 and shape[1] >= 9:
+                            return {f"q{d * 10}": [float(val) for val in q_arr[:, d - 1]] for d in range(1, 10)}
+                    return None
+                if resp.status == 401 and attempt == 0:
+                    refreshed = token_fn()
+                    if refreshed and refreshed != token:
+                        token = refreshed
+                        continue
                 text_err = await resp.text()
-                if resp.status == 503:
-                    trip_sidecar_circuit(sidecar_url, cooldown_seconds=15.0)
+                if resp.status in (401, 503):
+                    trip_sidecar_circuit(sidecar_url, cooldown_seconds=30.0 if resp.status == 401 else 15.0)
                 logger.warning(f"[TimesFMEngine] Sidecar returned status {resp.status}: {text_err}")
+                return None
     except TimeoutError:
         trip_sidecar_circuit(sidecar_url, cooldown_seconds=30.0)
         logger.warning(f"[TimesFMEngine] Sidecar request timed out after {sidecar_timeout:.1f}s ({url}).")
@@ -515,6 +556,83 @@ async def predict_via_sidecar_http(
         trip_sidecar_circuit(sidecar_url)
         logger.warning(f"[TimesFMEngine] Sidecar request failed ({type(e).__name__}: {e}) [{url}].")
     return None
+
+
+async def predict_batch_via_sidecar_http(
+    sidecar_url: str,
+    sidecar_timeout: float,
+    items: List[Dict[str, Any]],
+    *,
+    force_in_test: bool = False,
+) -> Optional[List[Dict[str, List[float]]]]:
+    """Call TimesFM sidecar `/predict_batch` (1D + native 2D), with clean 404 fallback to `/predict`."""
+    import aiohttp
+
+    if not items:
+        return []
+    url = sidecar_url.rstrip("/") + "/predict_batch"
+    try:
+        assert_loopback_url(url)
+    except Exception as exc:
+        logger.warning(f"[TimesFMEngine] Refusing non-loopback sidecar batch URL: {exc}")
+        return None
+    if _should_block_live_http_in_test(force_in_test):
+        return None
+
+    token_fn = _facade_attr("get_timesfm_sidecar_token", get_timesfm_sidecar_token)
+    token = token_fn()
+    try:
+        timeout = aiohttp.ClientTimeout(total=sidecar_timeout)
+        client = await HttpClientFactory.get_instance().get_local_session()
+        for attempt in range(2):
+            headers = {"Authorization": f"Bearer {token}"} if token else {}
+            async with client.post(url, json={"items": items}, headers=headers, timeout=timeout) as resp:
+                if resp.status == 200:
+                    reset_sidecar_circuit(sidecar_url)
+                    data = await resp.json()
+                    raw_results = data.get("results")
+                    if isinstance(raw_results, list) and len(raw_results) == len(items):
+                        return raw_results
+                    return None
+                if resp.status == 401 and attempt == 0:
+                    refreshed = token_fn()
+                    if refreshed and refreshed != token:
+                        token = refreshed
+                        continue
+                if resp.status == 404:
+                    break
+                text_err = await resp.text()
+                if resp.status in (401, 503):
+                    trip_sidecar_circuit(sidecar_url, cooldown_seconds=30.0 if resp.status == 401 else 15.0)
+                logger.warning(f"[TimesFMEngine] Sidecar batch returned status {resp.status}: {text_err}")
+                return None
+    except TimeoutError:
+        trip_sidecar_circuit(sidecar_url, cooldown_seconds=30.0)
+        logger.warning(f"[TimesFMEngine] Sidecar batch timed out after {sidecar_timeout:.1f}s ({url}).")
+        return None
+    except Exception as e:
+        trip_sidecar_circuit(sidecar_url)
+        logger.warning(f"[TimesFMEngine] Sidecar batch failed ({type(e).__name__}: {e}) [{url}].")
+        return None
+
+    fallback_out: List[Dict[str, List[float]]] = []
+    for item in items:
+        if "context" not in item:
+            return None
+        res_q = await predict_via_sidecar_http(
+            sidecar_url,
+            sidecar_timeout,
+            np.asarray(item["context"], dtype=np.float64),
+            int(item.get("horizon", 24)),
+            use_linear_detrending=bool(item.get("use_linear_detrending", False)),
+            use_znorm=bool(item.get("use_znorm", False)),
+            make_positive=bool(item.get("make_positive", False)),
+            force_in_test=force_in_test,
+        )
+        if res_q is None:
+            return None
+        fallback_out.append(res_q)
+    return fallback_out
 
 
 __all__ = [
@@ -525,6 +643,7 @@ __all__ = [
     "get_timesfm_sidecar_log_path",
     "get_timesfm_sidecar_token",
     "is_sidecar_circuit_open",
+    "predict_batch_via_sidecar_http",
     "predict_via_sidecar_http",
     "reset_sidecar_circuit",
     "stop_timesfm_sidecar",

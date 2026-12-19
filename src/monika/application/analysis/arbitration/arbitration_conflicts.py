@@ -162,7 +162,9 @@ async def _arbitration_conflicts__resolve_signal_conflict(
             "london_gold_breakout",
             "asia_brk_metals",
             "metals_donchian_trend",
+            "crypto_donchian_h4",
             "connors_rsi2_equity",
+            "equity_intraday_gap_fade",
             "index_ibs_pullback",
         )
     )

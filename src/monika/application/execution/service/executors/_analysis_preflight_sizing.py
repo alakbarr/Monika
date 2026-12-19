@@ -410,6 +410,7 @@ async def run_preflight_entry_and_sizing(
             "enforce_risk_ceiling": True,
             "source_strategy_id": ana_strat_id,
             "decision_source": getattr(analysis, "decision_source", None),
+            "timesfm_meta": t_meta.get("timesfm_3frame") or t_meta.get("timesfm_forecast"),
         }
         if signal_risk_mult is not None:
             sizing_kwargs["signal_risk_multiplier"] = signal_risk_mult

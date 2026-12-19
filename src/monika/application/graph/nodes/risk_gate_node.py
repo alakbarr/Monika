@@ -333,6 +333,7 @@ async def _risk_gate_node_impl(state: TradingState, config: Optional[RunnableCon
                                     is_ai_discretionary=is_ai_discretionary_source(pre_strat_id or None, pre_dec_src),
                                     is_paper=is_paper,
                                     account_info=acc,
+                                    timesfm_meta=r.get("timesfm_3frame") or r.get("timesfm_forecast"),
                                 )
                                 if sizing_res and sizing_res.recommended_lots > 0:
                                     calc_lots = sizing_res.recommended_lots

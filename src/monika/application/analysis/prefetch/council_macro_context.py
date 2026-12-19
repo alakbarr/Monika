@@ -148,11 +148,24 @@ async def build_council_macro_and_timesfm_context(
     timesfm_matrix = await _collect_timesfm_matrix(
         session, settings, symbols=COUNCIL_PILLAR_REPRESENTATIVES, as_of=now_utc
     )
+    from monika.core.config.risk_defaults import get_timesfm_config
+    from monika.domain.risk.timesfm_math import compute_cross_asset_vol_shock_multiplier
+
+    shock_cfg = get_timesfm_config(dict(settings)).get("vol_shock")
+    bench_vrs = {
+        sym: float(entry["volatility_expansion_ratio"])
+        for sym, entry in timesfm_matrix.items()
+        if isinstance(entry.get("volatility_expansion_ratio"), (int, float))
+    }
+    _sm, vol_shock_info = compute_cross_asset_vol_shock_multiplier(
+        bench_vrs, shock_cfg if isinstance(shock_cfg, Mapping) else None
+    )
 
     return {
         "generated_at_utc": now_utc.isoformat(),
         "council_macro_pillars": pillars_by_class,
         "timesfm_pillar_matrix": timesfm_matrix,
+        "timesfm_vol_shock": vol_shock_info,
     }
 
 
@@ -201,6 +214,12 @@ def format_council_macro_context_text(ctx: Mapping[str, Any]) -> str:
                 f"  - {sym}: exp_range={entry.get('expected_range')} | "
                 f"quantile_skew={entry.get('quantile_skew')} | "
                 f"vol_expansion={entry.get('volatility_expansion_ratio')}"
+            )
+        vs = ctx.get("timesfm_vol_shock")
+        if isinstance(vs, Mapping) and vs.get("active"):
+            lines.append(
+                f"  - VOL_SHOCK_INDEX: ACTIVE (median_vr={vs.get('median_vr')}, max_vr={vs.get('max_vr')}, "
+                f"mult={vs.get('multiplier')})"
             )
 
     return "\n".join(lines)

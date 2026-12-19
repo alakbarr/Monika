@@ -47,11 +47,15 @@ class ZeroLookaheadSliceSession:
         candle_cache: Mapping[tuple[str, str], Sequence[CandleDict]],
         as_of_time: datetime,
         symbol: str = "EURUSD",
+        real_timesfm_forecasts: Mapping[str, Any] | None = None,
+        allow_mock_timesfm: bool = True,
     ):
         super().__init__()
         self.candle_cache = candle_cache
         self.as_of_time = as_of_time
         self.symbol = symbol.upper()
+        self.real_timesfm_forecasts = dict(real_timesfm_forecasts) if real_timesfm_forecasts else {}
+        self.allow_mock_timesfm = bool(allow_mock_timesfm)
         full_cache: Dict[Any, Sequence[CandleDict]] = dict(candle_cache)
         as_of_str = str(as_of_time) if as_of_time is not None else None
         for (sym, tf), c_list in list(candle_cache.items()):
@@ -253,6 +257,11 @@ class ZeroLookaheadSliceSession:
 
         # 3. TimesFM forecast query dispatch
         if "TIMESFM" in stmt_str:
+            real_fc = self.real_timesfm_forecasts.get(self.symbol)
+            if real_fc is not None:
+                return _SliceScalarResult([real_fc])
+            if not self.allow_mock_timesfm:
+                return _SliceScalarResult([])
             mock_tfm = MockTimesFMForecastRow(
                 symbol=self.symbol,
                 generated_at=self.as_of_time,

@@ -47,11 +47,24 @@ def _open_tx(tx: Optional[object] = None, tx_opener: Optional[object] = None) ->
 
 async def _fetch_timesfm_cone(session: Any, symbol: str, timeframe: str) -> Optional[dict[str, object]]:
     try:
+        from monika.core.config.settings import load_all_config
         from monika.infrastructure.ml.timesfm_engine import TimesFMEngine
 
-        engine = TimesFMEngine()
-        fc = await engine.get_latest_forecast(session, symbol, timeframe=timeframe)
-        if fc and isinstance(fc, dict) and not fc.get("is_fallback", False):
+        engine = TimesFMEngine(load_all_config())
+        tf_upper = str(timeframe or "H1").upper()
+        candidates = (
+            (tf_upper,)
+            if tf_upper in ("H1", "H4", "D1")
+            else (("D1", "H4", "H1") if tf_upper in ("W1", "MN1") else ("H1", "H4", "D1"))
+        )
+        fc = None
+        for tf_cand in candidates:
+            max_age = 36.0 if tf_cand == "D1" else (18.0 if tf_cand == "H4" else 12.0)
+            found = await engine.get_latest_forecast(session, symbol, timeframe=tf_cand, max_age_hours=max_age)
+            if found and isinstance(found, dict) and not found.get("is_fallback", False):
+                fc = found
+                break
+        if fc:
             return {
                 "generated_at": fc.get("generated_at"),
                 "quantiles": fc.get("quantiles", {}),

@@ -81,7 +81,8 @@ async def test_repository_all_branches() -> None:
     cov_short_rows = [(b.timestamp, b.close) for b in reversed(bars[:5])]
     c_res_ok = MagicMock(all=MagicMock(return_value=cov_ok_rows))
     c_res_short = MagicMock(all=MagicMock(return_value=cov_short_rows))
-    fake_session.execute = AsyncMock(side_effect=[target_res, c_res_ok, c_res_short])
+    c_res_macro_empty = MagicMock(all=MagicMock(return_value=[]))
+    fake_session.execute = AsyncMock(side_effect=[target_res, c_res_ok, c_res_short, c_res_macro_empty])
     df_ok, cov_ok = await repo_mod.fetch_multivariate_series(fake_session, "XAUUSD", ["XAUUSD", "DXY", "US10Y"])
     assert len(df_ok) == 35 and "DXY" in cov_ok and "US10Y" not in cov_ok
 
