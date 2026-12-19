@@ -1151,7 +1151,9 @@ Monika/
 │       │   │   │   │   │   ├── structure.rs
 │       │   │   │   │   │   └── swings.rs
 │       │   │   │   │   ├── statistics/
+│       │   │   │   │   │   ├── alpha_1d_batch.rs
 │       │   │   │   │   │   ├── copula.rs
+│       │   │   │   │   │   ├── cross_sectional.rs
 │       │   │   │   │   │   ├── diagnostics.rs
 │       │   │   │   │   │   ├── distance.rs
 │       │   │   │   │   │   ├── evt_gpd.rs
@@ -1168,11 +1170,13 @@ Monika/
 │       │   │   │   │   │   └── mod.rs
 │       │   │   │   │   ├── error.rs
 │       │   │   │   │   ├── ffi_check.rs
-│       │   │   │   │   └── lib.rs
+│       │   │   │   │   ├── lib.rs
+│       │   │   │   │   └── parallel.rs
 │       │   │   │   ├── build.rs
 │       │   │   │   ├── Cargo.lock
 │       │   │   │   └── Cargo.toml
 │       │   │   ├── __init__.py
+│       │   │   ├── _alpha_ffi.py
 │       │   │   ├── _bundle_ffi.py
 │       │   │   ├── _ffi_loader.py
 │       │   │   ├── _indicators_ffi.py
@@ -4714,4 +4718,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 466 | **Total Tracked Files**: 4217
+**Total Tracked Directories**: 466 | **Total Tracked Files**: 4221

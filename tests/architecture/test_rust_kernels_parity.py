@@ -756,3 +756,112 @@ def test_wave3_cross_sectional_skew_and_alpha1d_parity(monkeypatch):
     assert _alpha_ffi.cs_indneutralize_2d_f64(arr, np.zeros(6, dtype=np.int32), 1) is None
     assert _alpha_ffi.alpha_1d_batch_f64(open_, high, low, close, vol, ["alpha101_006"]) is None
     assert _stats_ffi.ts_skew_2d_f64(sk_arr, 10) is None
+
+
+def test_wave4_bootstrap_calib_corr_align_and_metrics(monkeypatch):
+    import types
+
+    from monika.application.calibration.confidence_calibrator import fit_isotonic_pav, fit_platt_scaling
+    from monika.core.native import _calib_corr_ffi, _ffi_loader, _portfolio_ffi
+    from monika.domain.market.dynamic_correlation import calculate_pearson_correlation
+
+    # Dual-mode Sharpe epsilon fix: constant returns MUST give 0.0 (not ~5e15!)
+    const_rets = np.full(40, 0.01, dtype=np.float64)
+    monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+    m_rust = _portfolio_ffi.sim_performance_summary_f64(const_rets)
+    monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+    m_fb = _portfolio_ffi.sim_performance_summary_f64(const_rets)
+    assert m_rust is not None and m_fb is not None
+    assert m_rust["per_trade_sharpe"] == 0.0
+    assert m_fb["per_trade_sharpe"] == 0.0
+    monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+
+    # Weekly bootstrap + MC
+    wb = _calib_corr_ffi.weekly_bootstrap_and_mc_f64(
+        np.array([0.02, -0.01, 0.03, 0.01, -0.005]),
+        np.array([0.01, -0.02, 0.03, -0.01, 0.02]),
+        bootstrap_iters=200,
+        mc_iters=200,
+        ruin_dd_pct=10.0,
+        seed=42,
+    )
+    assert wb is not None and wb["mc_var99_dd"] >= wb["mc_var95_dd"]
+
+    # Platt scaling & PAV parity Rust vs Python
+    probs = [0.1, 0.15, 0.2, 0.35, 0.45, 0.55, 0.65, 0.7, 0.85, 0.9]
+    outs = [0, 0, 0, 1, 0, 1, 0, 1, 1, 1]
+    monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+    pl_r = fit_platt_scaling(probs, outs)
+    pav_r = fit_isotonic_pav(probs, outs)
+    monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+    pl_f = fit_platt_scaling(probs, outs)
+    pav_f = fit_isotonic_pav(probs, outs)
+    assert pl_r == pl_f
+    assert pav_r == pav_f
+
+    # Pearson & EWMA corr parity vs pandas adjust=True, ignore_na=False
+    monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+    assert calculate_pearson_correlation(probs, [float(x) for x in outs]) == pytest.approx(
+        _calib_corr_ffi.pearson_pair_f64(probs, [float(x) for x in outs]) or 0.0
+    )
+    rng = np.random.default_rng(12)
+    a = rng.normal(0.0, 1.0, size=50)
+    b = a * 0.6 + rng.normal(0.0, 0.8, size=50)
+    a[10] = np.nan
+    b[25] = np.nan
+    r_ewma = _calib_corr_ffi.ewma_corr_pair_f64(a, b, span=10, min_periods=3)
+    p_ewma = float(pd.Series(a).ewm(span=10, min_periods=3, adjust=True, ignore_na=False).corr(pd.Series(b)).iloc[-1])
+    assert r_ewma is not None and r_ewma == pytest.approx(p_ewma, abs=1e-10)
+    mat = np.column_stack([a, b, -a])
+    rmat = _calib_corr_ffi.ewma_corr_matrix_f64(mat, span=10, min_periods=3)
+    assert rmat is not None and rmat.shape == (3, 3) and rmat[0, 1] == pytest.approx(p_ewma, abs=1e-10)
+
+    # Multi-asset k-way align with 1D flat reshape
+    t1 = np.array([10, 30, 50], dtype=np.int64)
+    t2 = np.array([20, 30, 40, 50], dtype=np.int64)
+    aligned = _calib_corr_ffi.align_multi_asset_i64([t1, t2])
+    assert aligned is not None
+    grid, idx_map = aligned
+    assert grid.tolist() == [10, 20, 30, 40, 50]
+    assert idx_map.tolist() == [[0, -1, 1, -1, 2], [-1, 0, 1, 2, 3]]
+    empty_al = _calib_corr_ffi.align_multi_asset_i64([np.array([], dtype=np.int64)])
+    assert empty_al is not None and empty_al[0].size == 0
+
+    # _calib_corr_ffi error/edge branches for 100% coverage
+    _calib_corr_ffi.register_signatures(types.SimpleNamespace())
+    assert _calib_corr_ffi.weekly_bootstrap_and_mc_f64(np.array([1.0]).reshape(1, 1), np.array([1.0])) is None
+    assert _calib_corr_ffi.weekly_bootstrap_and_mc_f64(np.array([]), np.array([1.0])) is None
+    assert _calib_corr_ffi.fit_platt_scaling_f64(np.array([1.0]).reshape(1, 1), np.array([1], dtype=np.uint8)) is None
+    assert _calib_corr_ffi.fit_platt_scaling_f64(np.array([1.0, 2.0]), np.array([1], dtype=np.uint8)) is None
+    assert _calib_corr_ffi.fit_isotonic_pav_f64(np.array([1.0]).reshape(1, 1), np.array([1], dtype=np.uint8)) is None
+    assert _calib_corr_ffi.fit_isotonic_pav_f64(np.array([1.0, 2.0]), np.array([1], dtype=np.uint8)) is None
+    assert _calib_corr_ffi.fit_isotonic_pav_f64(np.array([]), np.array([], dtype=np.uint8)) == []
+    assert _calib_corr_ffi.pearson_pair_f64(np.array([1.0]), np.array([1.0, 2.0])) is None
+    assert _calib_corr_ffi.ewma_corr_pair_f64(np.array([1.0]), np.array([1.0]), span=0) is None
+    assert _calib_corr_ffi.ewma_corr_pair_f64(np.array([1.0]), np.array([1.0, 2.0]), span=3) is None
+    assert _calib_corr_ffi.ewma_corr_matrix_f64(np.array([1.0, 2.0]), span=3) is None
+    assert _calib_corr_ffi.ewma_corr_matrix_f64(mat, span=0) is None
+
+    def _fail(*_a):
+        return -1
+
+    stub_fail = types.SimpleNamespace(
+        monika_weekly_bootstrap_and_mc_f64=_fail,
+        monika_fit_platt_scaling_f64=_fail,
+        monika_fit_isotonic_pav_f64=_fail,
+        monika_align_multi_asset_i64=_fail,
+    )
+    monkeypatch.setattr(_ffi_loader, "_load_library", lambda: stub_fail)
+    assert _calib_corr_ffi.weekly_bootstrap_and_mc_f64(np.array([1.0]), np.array([1.0])) is None
+    assert _calib_corr_ffi.fit_platt_scaling_f64(np.array([0.5]), np.array([1], dtype=np.uint8)) is None
+    assert _calib_corr_ffi.fit_isotonic_pav_f64(np.array([0.5]), np.array([1], dtype=np.uint8)) is None
+    assert _calib_corr_ffi.align_multi_asset_i64([t1, t2]) is None
+
+    monkeypatch.setattr(_ffi_loader, "_load_library", lambda: None)
+    assert _calib_corr_ffi.weekly_bootstrap_and_mc_f64(np.array([1.0]), np.array([1.0])) is None
+    assert _calib_corr_ffi.fit_platt_scaling_f64(np.array([0.5]), np.array([1], dtype=np.uint8)) is None
+    assert _calib_corr_ffi.fit_isotonic_pav_f64(np.array([0.5]), np.array([1], dtype=np.uint8)) is None
+    assert _calib_corr_ffi.pearson_pair_f64(np.array([1.0]), np.array([1.0])) is None
+    assert _calib_corr_ffi.ewma_corr_pair_f64(np.array([1.0]), np.array([1.0]), span=3) is None
+    assert _calib_corr_ffi.ewma_corr_matrix_f64(mat, span=3) is None
+    assert _calib_corr_ffi.align_multi_asset_i64([t1, t2]) is None

@@ -449,7 +449,7 @@ def sim_performance_summary_f64(returns: np.ndarray) -> Optional[dict[str, Any]]
 
     mean_ret = float(np.mean(r_arr))
     std_ret = float(np.std(r_arr, ddof=1)) if len(r_arr) > 1 else 0.0
-    per_trade_sharpe = (mean_ret / std_ret) if std_ret > 0.0 else 0.0
+    per_trade_sharpe = (mean_ret / std_ret) if std_ret > 1e-12 else 0.0
     total_pnl_pct = (equity - 1.0) * 100.0
     calmar_ratio = (total_pnl_pct / max_dd) if max_dd > 0.01 else (10.0 if total_pnl_pct > 0 else 0.0)
 

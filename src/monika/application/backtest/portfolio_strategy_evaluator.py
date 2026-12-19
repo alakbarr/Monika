@@ -68,17 +68,25 @@ class _OpenSlot:
 def _compute_atr14(df: pd.DataFrame) -> list[float]:
     if df.empty:
         return []
-    highs, lows, closes = (
-        df["high"].astype(float).to_numpy(),
-        df["low"].astype(float).to_numpy(),
-        df["close"].astype(float).to_numpy(),
-    )
+    highs = df["high"].to_numpy(dtype=np.float64, copy=False)
+    lows = df["low"].to_numpy(dtype=np.float64, copy=False)
+    closes = df["close"].to_numpy(dtype=np.float64, copy=False)
     n = len(closes)
-    tr = np.empty(n, dtype=float)
+    tr = np.empty(n, dtype=np.float64)
     tr[0] = highs[0] - lows[0]
-    for i in range(1, n):
-        tr[i] = max(highs[i] - lows[i], abs(highs[i] - closes[i - 1]), abs(lows[i] - closes[i - 1]))
-    return [float(np.mean(tr[max(0, i - 13) : i + 1])) for i in range(n)]
+    if n > 1:
+        prev_c = closes[:-1]
+        hl = highs[1:] - lows[1:]
+        hc = np.abs(highs[1:] - prev_c)
+        lc = np.abs(lows[1:] - prev_c)
+        tr[1:] = np.maximum(np.maximum(hl, hc), lc)
+    csum = np.empty(n + 1, dtype=np.float64)
+    csum[0] = 0.0
+    np.cumsum(tr, out=csum[1:])
+    idx = np.arange(n, dtype=np.int64)
+    starts = np.maximum(0, idx - 13)
+    counts = (idx - starts + 1).astype(np.float64)
+    return ((csum[idx + 1] - csum[starts]) / counts).tolist()
 
 
 def _is_rollover_deadzone(ts: datetime, is_24_7: bool) -> bool:

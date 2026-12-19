@@ -158,8 +158,8 @@ pub fn compute_performance_summary(
         }
         variance /= (n - 1) as f64;
     }
-    let (std_return, per_trade_sharpe) = if variance > 0.0 {
-        let std_ret = variance.sqrt();
+    let std_ret = variance.sqrt();
+    let (std_return, per_trade_sharpe) = if std_ret > 1e-12 {
         (std_ret, mean_return / std_ret)
     } else {
         (0.0, 0.0)

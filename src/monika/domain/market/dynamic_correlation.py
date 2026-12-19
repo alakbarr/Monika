@@ -83,6 +83,12 @@ def calculate_pearson_correlation(series_a: list[float], series_b: list[float]) 
     if not series_a or not series_b or len(series_a) != len(series_b) or len(series_a) < 2:
         return 0.0
 
+    from monika.core.native.rust_bridge import pearson_pair_f64
+
+    rust_corr = pearson_pair_f64(series_a, series_b)
+    if rust_corr is not None:
+        return rust_corr
+
     n = len(series_a)
     mean_a = sum(series_a) / n
     mean_b = sum(series_b) / n

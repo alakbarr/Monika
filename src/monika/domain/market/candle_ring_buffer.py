@@ -60,7 +60,12 @@ class CandleRingBuffer:
         if capacity < 2:
             raise ValueError(f"RingBuffer capacity must be >= 2, got {capacity}")
         self.capacity: int = capacity
-        self._buffer: np.ndarray = np.zeros(capacity, dtype=CANDLE_DTYPE)
+        self._ts: np.ndarray = np.zeros(capacity, dtype=np.int64)
+        self._open: np.ndarray = np.zeros(capacity, dtype=np.float64)
+        self._high: np.ndarray = np.zeros(capacity, dtype=np.float64)
+        self._low: np.ndarray = np.zeros(capacity, dtype=np.float64)
+        self._close: np.ndarray = np.zeros(capacity, dtype=np.float64)
+        self._volume: np.ndarray = np.zeros(capacity, dtype=np.float64)
         self._size: int = 0
         self._write_idx: int = 0
         self._lock = threading.RLock()
@@ -88,13 +93,18 @@ class CandleRingBuffer:
             if self._size == 0:
                 return None
             last_idx = (self._write_idx - 1) % self.capacity
-            return int(self._buffer["timestamp"][last_idx])
+            return int(self._ts[last_idx])
 
     def clear(self) -> None:
         with self._lock:
             self._size = 0
             self._write_idx = 0
-            self._buffer.fill(0)
+            self._ts.fill(0)
+            self._open.fill(0.0)
+            self._high.fill(0.0)
+            self._low.fill(0.0)
+            self._close.fill(0.0)
+            self._volume.fill(0.0)
 
     def append_or_update(
         self,
@@ -127,21 +137,29 @@ class CandleRingBuffer:
         with self._lock:
             if self._size > 0:
                 last_idx = (self._write_idx - 1) % self.capacity
-                last_buf_ts = int(self._buffer["timestamp"][last_idx])
+                last_buf_ts = int(self._ts[last_idx])
                 if ts_sec < last_buf_ts:
                     raise ValueError(f"Out-of-order candle timestamp {ts_sec} < latest {last_buf_ts}")
                 if last_buf_ts == ts_sec:
                     # In-place update of current forming bar; preserve positive volume on zero-volume ticks
-                    self._buffer["high"][last_idx] = max(self._buffer["high"][last_idx], high)
-                    self._buffer["low"][last_idx] = min(self._buffer["low"][last_idx], low)
-                    self._buffer["close"][last_idx] = close
-                    if volume > 0.0:
-                        self._buffer["volume"][last_idx] = max(float(self._buffer["volume"][last_idx]), volume)
+                    if high > self._high[last_idx]:
+                        self._high[last_idx] = high
+                    if low < self._low[last_idx]:
+                        self._low[last_idx] = low
+                    self._close[last_idx] = close
+                    if volume > 0.0 and volume > self._volume[last_idx]:
+                        self._volume[last_idx] = volume
                     return
 
             # Append new bar
-            self._buffer[self._write_idx] = (ts_sec, open_, high, low, close, volume)
-            self._write_idx = (self._write_idx + 1) % self.capacity
+            wi = self._write_idx
+            self._ts[wi] = ts_sec
+            self._open[wi] = open_
+            self._high[wi] = high
+            self._low[wi] = low
+            self._close[wi] = close
+            self._volume[wi] = volume
+            self._write_idx = (wi + 1) % self.capacity
             if self._size < self.capacity:
                 self._size += 1
 
@@ -182,7 +200,7 @@ class CandleRingBuffer:
         with self._lock:
             if allow_deeper_reseed and parsed_rows and 0 < self._size < len(parsed_rows):
                 oldest_idx = (self._write_idx - self._size) % self.capacity
-                oldest_buf_ts = int(self._buffer["timestamp"][oldest_idx])
+                oldest_buf_ts = int(self._ts[oldest_idx])
                 latest_buf_ts = self.latest_timestamp
                 if parsed_rows[0][0] < oldest_buf_ts and (latest_buf_ts is None or parsed_rows[-1][0] >= latest_buf_ts):
                     self._size = 0
@@ -206,18 +224,40 @@ class CandleRingBuffer:
             if actual == 0:
                 return np.empty(0, dtype=CANDLE_DTYPE)
 
+            out = np.empty(actual, dtype=CANDLE_DTYPE)
             if self._size < self.capacity:
-                # Buffer has not wrapped yet
-                return self._buffer[self._write_idx - actual : self._write_idx].copy()
+                sl = slice(self._write_idx - actual, self._write_idx)
+                out["timestamp"] = self._ts[sl]
+                out["open"] = self._open[sl]
+                out["high"] = self._high[sl]
+                out["low"] = self._low[sl]
+                out["close"] = self._close[sl]
+                out["volume"] = self._volume[sl]
+                return out
 
             start = (self._write_idx - actual) % self.capacity
             if start + actual <= self.capacity:
-                return self._buffer[start : start + actual].copy()
+                sl = slice(start, start + actual)
+                out["timestamp"] = self._ts[sl]
+                out["open"] = self._open[sl]
+                out["high"] = self._high[sl]
+                out["low"] = self._low[sl]
+                out["close"] = self._close[sl]
+                out["volume"] = self._volume[sl]
+                return out
 
-            # Wrapped around edge
-            part1 = self._buffer[start:]
-            part2 = self._buffer[: self._write_idx]
-            return np.concatenate((part1, part2))
+            first = self.capacity - start
+            for field, src in (
+                ("timestamp", self._ts),
+                ("open", self._open),
+                ("high", self._high),
+                ("low", self._low),
+                ("close", self._close),
+                ("volume", self._volume),
+            ):
+                out[field][:first] = src[start:]
+                out[field][first:] = src[: self._write_idx]
+            return out
 
     def get_latest_dicts(self, count: int = 100) -> list[dict[str, Any]]:
         """

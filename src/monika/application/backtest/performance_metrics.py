@@ -73,9 +73,24 @@ def compute_trade_statistics(
             "is_reliable": False,
         }
 
-    mean = sum(values) / n
-    std = _std(values)
-    per_trade_sharpe = (mean / std) if std > 1e-12 else 0.0
+    if n >= 32:
+        import numpy as np
+
+        from monika.core.native.rust_bridge import sim_performance_summary_f64
+
+        rust_perf = sim_performance_summary_f64(np.asarray(values, dtype=np.float64))
+        if rust_perf is not None:
+            mean = float(rust_perf["mean_return"])
+            std = float(rust_perf["std_return"])
+            per_trade_sharpe = float(rust_perf["per_trade_sharpe"])
+        else:
+            mean = sum(values) / n
+            std = _std(values)
+            per_trade_sharpe = (mean / std) if std > 1e-12 else 0.0
+    else:
+        mean = sum(values) / n
+        std = _std(values)
+        per_trade_sharpe = (mean / std) if std > 1e-12 else 0.0
     t_statistic = per_trade_sharpe * math.sqrt(n)
 
     trades_per_year: float | None = None

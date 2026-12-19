@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 import monika.core.native._alpha_ffi as _alpha_ffi
 import monika.core.native._bundle_ffi as _bundle_ffi
+import monika.core.native._calib_corr_ffi as _calib_corr_ffi
 import monika.core.native._ffi_loader as _ffi_loader
 import monika.core.native._indicators_ffi as _indicators_ffi
 import monika.core.native._portfolio_ffi as _portfolio_ffi
@@ -36,6 +37,16 @@ from monika.core.native._bundle_ffi import (
     BUNDLE_FLAG_YZ_AC1,
     CCanonicalIndicatorConfig,
     compute_canonical_bundle_f64,
+)
+from monika.core.native._calib_corr_ffi import (
+    CWeeklyRobustnessOut,
+    align_multi_asset_i64,
+    ewma_corr_matrix_f64,
+    ewma_corr_pair_f64,
+    fit_isotonic_pav_f64,
+    fit_platt_scaling_f64,
+    pearson_pair_f64,
+    weekly_bootstrap_and_mc_f64,
 )
 from monika.core.native._ffi_loader import (
     CPerformanceSummaryMetrics,
@@ -138,17 +149,28 @@ from monika.core.native._text_ffi import (
 )
 
 if TYPE_CHECKING:
-    from monika.core.native._ffi_loader import (
-        _LIB_INITIALIZED as _LIB_INITIALIZED,
-        _LIB_INSTANCE as _LIB_INSTANCE,
-        _LIB_LOAD_LOCK as _LIB_LOAD_LOCK,
+    from monika.core.native._calib_corr_ffi import (
+        CWeeklyRobustnessOut,
+        align_multi_asset_i64,
+        ewma_corr_matrix_f64,
+        ewma_corr_pair_f64,
+        fit_isotonic_pav_f64,
+        fit_platt_scaling_f64,
+        pearson_pair_f64,
+        weekly_bootstrap_and_mc_f64,
     )
+from monika.core.native._ffi_loader import (
+    _LIB_INITIALIZED as _LIB_INITIALIZED,
+    _LIB_INSTANCE as _LIB_INSTANCE,
+    _LIB_LOAD_LOCK as _LIB_LOAD_LOCK,
+)
 
 _LOADER_STATE_ATTRS: frozenset[str] = frozenset({"_LIB_INITIALIZED", "_LIB_INSTANCE", "_LIB_LOAD_LOCK"})
 _SUBMODULES = (
     _ffi_loader,
     _alpha_ffi,
     _bundle_ffi,
+    _calib_corr_ffi,
     _indicators_ffi,
     _smc_ffi,
     _smc_advanced_ffi,
@@ -170,6 +192,7 @@ __all__ = [
     "CGarch11Result",
     "CPerformanceSummaryMetrics",
     "CSimulatedTradeOutcome",
+    "CWeeklyRobustnessOut",
     "QLIB158_FACTOR_COUNT",
     "QLIB158_FACTOR_INDEX",
     "QLIB158_FACTOR_NAMES",
@@ -178,6 +201,7 @@ __all__ = [
     "_load_library_unlocked",
     "adx_f64",
     "adf_test_f64",
+    "align_multi_asset_i64",
     "alpha_1d_batch_f64",
     "atr_f64",
     "average_ranks_f64",
@@ -198,6 +222,10 @@ __all__ = [
     "dtw_distance_f64",
     "durbin_watson_f64",
     "ema_f64",
+    "ewma_corr_matrix_f64",
+    "ewma_corr_pair_f64",
+    "fit_isotonic_pav_f64",
+    "fit_platt_scaling_f64",
     "eval_equity_paths_f64",
     "find_fvg_f64",
     "find_order_blocks_f64",
@@ -215,6 +243,7 @@ __all__ = [
     "logger",
     "macd_f64",
     "monte_carlo_simulate_f64",
+    "pearson_pair_f64",
     "qlib158_batch_f64",
     "qlib158_factor_count",
     "resample_candles_f64",
@@ -250,6 +279,7 @@ __all__ = [
     "ts_std_f64",
     "ts_sum_f64",
     "vpin_fractional_f64",
+    "weekly_bootstrap_and_mc_f64",
     "wma_f64",
     "yang_zhang_f64",
 ]

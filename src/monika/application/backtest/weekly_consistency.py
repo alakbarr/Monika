@@ -190,13 +190,33 @@ def compute_weekly_and_robustness_metrics(
     profitable_weeks = sum(1 for w in weekly_returns if w > 0.0)
     weekly_arr = np.asarray(weekly_returns, dtype=float)
 
-    # Weekly Block Bootstrap & Welch one-sided t-test
-    rng = np.random.default_rng(seed)
-    boot_pfs = np.empty(max(1, bootstrap_iters), dtype=float)
-    for b_idx in range(max(1, bootstrap_iters)):
-        sample = rng.choice(weekly_arr, size=total_weeks, replace=True)
-        boot_pfs[b_idx] = _profit_factor_from_returns(sample)
-    pf_lcb_95 = float(np.percentile(boot_pfs, 5.0, method="lower"))
+    # Weekly Block Bootstrap & Multiplicative MC (Rust fast-path when available)
+    from monika.core.native.rust_bridge import weekly_bootstrap_and_mc_f64
+
+    returns_arr = np.asarray(returns, dtype=float)
+    rust_wb = weekly_bootstrap_and_mc_f64(
+        weekly_arr,
+        returns_arr,
+        bootstrap_iters=max(1, bootstrap_iters),
+        mc_iters=max(1, mc_iters),
+        ruin_dd_pct=ruin_dd_pct,
+        seed=seed,
+    )
+    mc_var95_dd = 0.0
+    mc_var99_dd = 0.0
+    risk_of_ruin_prob = 0.0
+    if rust_wb is not None:
+        pf_lcb_95 = rust_wb["pf_lcb_95"]
+        mc_var95_dd = rust_wb["mc_var95_dd"]
+        mc_var99_dd = rust_wb["mc_var99_dd"]
+        risk_of_ruin_prob = rust_wb["risk_of_ruin_prob"]
+    else:
+        rng = np.random.default_rng(seed)
+        boot_pfs = np.empty(max(1, bootstrap_iters), dtype=float)
+        for b_idx in range(max(1, bootstrap_iters)):
+            sample = rng.choice(weekly_arr, size=total_weeks, replace=True)
+            boot_pfs[b_idx] = _profit_factor_from_returns(sample)
+        pf_lcb_95 = float(np.percentile(boot_pfs, 5.0, method="lower"))
 
     if total_weeks >= 2:
         w_mean = float(np.mean(weekly_arr))
@@ -221,20 +241,21 @@ def compute_weekly_and_robustness_metrics(
     trimmed_pf = _profit_factor_from_returns(trimmed)
     trimmed_net_ret_pct = (float(np.prod(1.0 + np.asarray(trimmed, dtype=float))) - 1.0) * 100.0
 
-    # Multiplicative Percentage-Return Monte Carlo
-    returns_arr = np.asarray(returns, dtype=float)
-    n_mc = max(1, mc_iters)
-    max_dds = np.empty(n_mc, dtype=float)
-    for m_idx in range(n_mc):
-        perm = rng.permutation(returns_arr)
-        curve = np.cumprod(np.maximum(0.01, 1.0 + perm))
-        peaks = np.maximum(1.0, np.maximum.accumulate(curve))
-        dds_pct = ((peaks - curve) / peaks) * 100.0
-        max_dds[m_idx] = float(np.max(dds_pct))
+    # Multiplicative Percentage-Return Monte Carlo (fallback when Rust disabled)
+    if rust_wb is None:
+        rng = np.random.default_rng(seed + 1)
+        n_mc = max(1, mc_iters)
+        max_dds = np.empty(n_mc, dtype=float)
+        for m_idx in range(n_mc):
+            perm = rng.permutation(returns_arr)
+            curve = np.cumprod(np.maximum(0.01, 1.0 + perm))
+            peaks = np.maximum(1.0, np.maximum.accumulate(curve))
+            dds_pct = ((peaks - curve) / peaks) * 100.0
+            max_dds[m_idx] = float(np.max(dds_pct))
 
-    mc_var95_dd = float(np.percentile(max_dds, 95.0))
-    mc_var99_dd = float(np.percentile(max_dds, 99.0))
-    risk_of_ruin_prob = float(np.mean(max_dds >= ruin_dd_pct))
+        mc_var95_dd = float(np.percentile(max_dds, 95.0))
+        mc_var99_dd = float(np.percentile(max_dds, 99.0))
+        risk_of_ruin_prob = float(np.mean(max_dds >= ruin_dd_pct))
 
     # Regime split
     mid = n_trades // 2

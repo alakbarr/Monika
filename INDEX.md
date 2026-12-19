@@ -1063,6 +1063,16 @@
 #### `__init__.py`
 - **Path**: [`src/monika/core/native/__init__.py`](src/monika/core/native/__init__.py)
 
+#### `_alpha_ffi.py`
+- **Path**: [`src/monika/core/native/_alpha_ffi.py`](src/monika/core/native/_alpha_ffi.py)
+- **Top-Level Functions**:
+  - `register_signatures(lib: Any) -> None`: Register ctypes signatures for Wave 3 cross-sectional and 1D alpha batch kernels.
+  - `cs_rank_2d_f64(arr: Any) -> Optional[np.ndarray]`: Row-wise average percentile rank matching pandas `.rank(axis=1, pct=True)`.
+  - `cs_zscore_2d_f64(arr: Any) -> Optional[np.ndarray]`: Row-wise sample z-score (ddof=1) with exact pandas +/-Inf -> NaN propagation.
+  - `cs_scale_2d_f64(arr: Any, a: float) -> Optional[np.ndarray]`: Row-wise L1 scaling so sum(|x|) == a with exact pandas +/-Inf propagation.
+  - `cs_indneutralize_2d_f64(arr: Any, sector_codes: np.ndarray, n_groups: int) -> Optional[np.ndarray]`: Row-wise sector demeaning in Rust; negative codes leave cells unchanged.
+  - `alpha_1d_batch_f64(opens: Any, highs: Any, lows: Any, ...) -> Optional[tuple[list[str], np.ndarray]]`: Evaluate selected live 1D alpha factors in one multi-core Rust batch call.
+
 #### `_bundle_ffi.py`
 - **Path**: [`src/monika/core/native/_bundle_ffi.py`](src/monika/core/native/_bundle_ffi.py)
 - **Classes**:

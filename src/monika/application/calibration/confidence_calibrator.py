@@ -63,6 +63,12 @@ def fit_platt_scaling(confidences: list[float], outcomes: list[int], max_iter: i
     if n < 5:
         return 1.0, 0.0
 
+    from monika.core.native.rust_bridge import fit_platt_scaling_f64
+
+    rust_platt = fit_platt_scaling_f64(probs, outs, max_iter=max_iter)
+    if rust_platt is not None:
+        return rust_platt
+
     mean_p = sum(probs) / n
     var_p = sum((p - mean_p) ** 2 for p in probs) / n
     logits = [_prob_to_logit(p) for p in probs]
@@ -122,6 +128,12 @@ def fit_isotonic_pav(confidences: list[float], outcomes: list[int]) -> list[dict
     probs, outs = _clean_finite_pairs(confidences, outcomes)
     if not probs:
         return []
+
+    from monika.core.native.rust_bridge import fit_isotonic_pav_f64
+
+    rust_pav = fit_isotonic_pav_f64(probs, outs)
+    if rust_pav is not None:
+        return rust_pav
     pairs = sorted(zip(probs, outs), key=lambda x: x[0])
 
     blocks = [{"w": 1.0, "sum_y": float(y), "min_x": float(x), "max_x": float(x), "mean_y": float(y)} for x, y in pairs]

@@ -1,5 +1,7 @@
 pub mod alpha_1d_batch;
+pub mod calibration;
 pub mod copula;
+pub mod correlation;
 pub mod cross_sectional;
 pub mod diagnostics;
 pub mod distance;
@@ -12,7 +14,9 @@ pub mod rolling_2d;
 pub mod volatility;
 
 pub use alpha_1d_batch::*;
+pub use calibration::*;
 pub use copula::*;
+pub use correlation::*;
 pub use cross_sectional::*;
 pub use diagnostics::*;
 pub use distance::*;

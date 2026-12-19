@@ -83,6 +83,97 @@ pub extern "C" fn monika_sim_align_timeframes_i64(
     })
 }
 
+/// K-way merge multi-asset sorted timestamp union + row-major `(n_syms, grid_len)` index map.
+#[no_mangle]
+pub extern "C" fn monika_align_multi_asset_i64(
+    ts_concat_ptr: *const i64,
+    sym_offsets_ptr: *const usize,
+    n_syms: usize,
+    out_grid_ptr: *mut i64,
+    out_grid_cap: usize,
+    out_grid_len_ptr: *mut usize,
+    out_idx_map_ptr: *mut i64,
+    out_idx_map_cap: usize,
+) -> i32 {
+    use crate::ffi_check::{ranges_disjoint, valid_ptr_len};
+    crate::error::ffi_guard_i32(&mut || {
+        if n_syms == 0 || !valid_ptr_len(sym_offsets_ptr, n_syms + 1) || !valid_ptr_len(out_grid_len_ptr, 1) {
+            return -1;
+        }
+        let offsets = unsafe { std::slice::from_raw_parts(sym_offsets_ptr, n_syms + 1) };
+        if offsets[0] != 0 {
+            return -1;
+        }
+        for s in 0..n_syms {
+            if offsets[s] > offsets[s + 1] {
+                return -1;
+            }
+        }
+        let total_ts = offsets[n_syms];
+        if !valid_ptr_len(ts_concat_ptr, total_ts)
+            || !valid_ptr_len(out_grid_ptr, out_grid_cap)
+            || !valid_ptr_len(out_idx_map_ptr, out_idx_map_cap)
+            || !ranges_disjoint(ts_concat_ptr, total_ts, out_grid_ptr, out_grid_cap)
+        {
+            return -1;
+        }
+        if total_ts == 0 {
+            unsafe { *out_grid_len_ptr = 0 };
+            return 0;
+        }
+        let ts_all = unsafe { std::slice::from_raw_parts(ts_concat_ptr, total_ts) };
+        let mut cursors: Vec<usize> = (0..n_syms).map(|s| offsets[s]).collect();
+        let mut grid: Vec<i64> = Vec::new();
+        let mut idx_rows: Vec<i64> = Vec::new();
+
+        loop {
+            let mut min_ts = i64::MAX;
+            let mut any = false;
+            for s in 0..n_syms {
+                let c = cursors[s];
+                if c < offsets[s + 1] {
+                    let v = ts_all[c];
+                    if !any || v < min_ts {
+                        min_ts = v;
+                        any = true;
+                    }
+                }
+            }
+            if !any {
+                break;
+            }
+            grid.push(min_ts);
+            for s in 0..n_syms {
+                let c = cursors[s];
+                if c < offsets[s + 1] && ts_all[c] == min_ts {
+                    idx_rows.push((c - offsets[s]) as i64);
+                    cursors[s] = c + 1;
+                } else {
+                    idx_rows.push(-1);
+                }
+            }
+        }
+
+        let g_len = grid.len();
+        let Some(needed_map) = g_len.checked_mul(n_syms) else {
+            return -1;
+        };
+        unsafe { *out_grid_len_ptr = g_len };
+        if g_len > out_grid_cap || needed_map > out_idx_map_cap {
+            return -2;
+        }
+        let out_grid = unsafe { std::slice::from_raw_parts_mut(out_grid_ptr, g_len) };
+        out_grid.copy_from_slice(&grid);
+        let out_map = unsafe { std::slice::from_raw_parts_mut(out_idx_map_ptr, needed_map) };
+        for g in 0..g_len {
+            for s in 0..n_syms {
+                out_map[s * g_len + g] = idx_rows[g * n_syms + s];
+            }
+        }
+        0
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
