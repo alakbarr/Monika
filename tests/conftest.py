@@ -681,6 +681,8 @@ def protect_external_boundaries(monkeypatch, request):
 
             monkeypatch.setattr(_grl_mod, "_flush_sleep", _fast_offline_yield)
 
+    _install_fast_create_all_once()
+
     rel_test_path = nodeid.split("::", 1)[0].replace("\\", "/")
     is_e2e_test = rel_test_path.startswith("tests/e2e/")
     if (
@@ -733,11 +735,94 @@ def protect_external_boundaries(monkeypatch, request):
 
 _SCHEMA_TEMPLATE_LOCK = threading.Lock()
 _SCHEMA_TEMPLATE_CONN: sqlite3.Connection | None = None
+_BUILDING_SCHEMA_TEMPLATE = False
+_FAST_CREATE_ALL_INSTALLED = False
+_FAST_CREATE_ALL_SKIP_FILES = (
+    "test_schema_completeness_and_migrations",
+    "test_db.py",
+    "test_db_core_and_models_full_coverage",
+    "test_db_ops_and_migrations_full_coverage",
+    "test_sqlite_concurrency_fix",
+    "test_layer_contracts",
+)
+_ORIG_METADATA_CREATE_ALL = None
+
+
+def _unwrap_sqlite3_conn(dbapi_conn: object) -> sqlite3.Connection | None:
+    if isinstance(dbapi_conn, sqlite3.Connection):
+        return dbapi_conn
+    inner = getattr(dbapi_conn, "_conn", None)
+    if isinstance(inner, sqlite3.Connection):
+        return inner
+    nested = getattr(getattr(dbapi_conn, "_connection", None), "_conn", None)
+    if isinstance(nested, sqlite3.Connection):
+        return nested
+    return None
+
+
+def _install_fast_create_all_once() -> None:
+    """Seed empty SQLite Base.metadata.create_all() calls via worker template backup (~120x faster DDL)."""
+    global _FAST_CREATE_ALL_INSTALLED, _ORIG_METADATA_CREATE_ALL
+    if _FAST_CREATE_ALL_INSTALLED:
+        return
+    if "sqlalchemy" not in sys.modules or "monika.infrastructure.database.models" not in sys.modules:
+        return
+    from sqlalchemy import MetaData
+
+    _FAST_CREATE_ALL_INSTALLED = True
+    _ORIG_METADATA_CREATE_ALL = MetaData.create_all
+
+    def _fast_create_all(self, bind, tables=None, checkfirst: bool = True):
+        if (
+            _BUILDING_SCHEMA_TEMPLATE
+            or tables is not None
+            or not checkfirst
+            or any(tag in _CURRENT_NODEID for tag in _FAST_CREATE_ALL_SKIP_FILES)
+        ):
+            return _ORIG_METADATA_CREATE_ALL(self, bind, tables=tables, checkfirst=checkfirst)
+        if getattr(getattr(bind, "dialect", None), "name", None) != "sqlite":
+            return _ORIG_METADATA_CREATE_ALL(self, bind, tables=tables, checkfirst=checkfirst)
+        from monika.infrastructure.database.models import Base
+
+        if self is not Base.metadata:
+            return _ORIG_METADATA_CREATE_ALL(self, bind, tables=tables, checkfirst=checkfirst)
+
+        def _try_backup_on_conn(sa_conn) -> bool:
+            try:
+                has_table = sa_conn.exec_driver_sql("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").first()
+                if has_table is not None:
+                    return False
+                dbapi_conn = getattr(getattr(sa_conn, "connection", None), "driver_connection", None)
+                if dbapi_conn is None:
+                    dbapi_conn = getattr(getattr(sa_conn, "connection", None), "connection", None)
+                raw_conn = _unwrap_sqlite3_conn(dbapi_conn)
+                if raw_conn is None:
+                    return False
+                if raw_conn.in_transaction:
+                    raw_conn.rollback()
+                tpl_conn = _get_worker_schema_template_conn()
+                with _SCHEMA_TEMPLATE_LOCK:
+                    tpl_conn.backup(raw_conn)
+                return True
+            except sqlite3.Error, AttributeError, ValueError:
+                return False
+
+        if hasattr(bind, "exec_driver_sql"):
+            if _try_backup_on_conn(bind):
+                return None
+            return _ORIG_METADATA_CREATE_ALL(self, bind, tables=tables, checkfirst=checkfirst)
+        if hasattr(bind, "connect"):
+            with bind.connect() as sa_conn:
+                if _try_backup_on_conn(sa_conn):
+                    return None
+        return _ORIG_METADATA_CREATE_ALL(self, bind, tables=tables, checkfirst=checkfirst)
+
+    MetaData.create_all = _fast_create_all
 
 
 def _get_worker_schema_template_conn() -> sqlite3.Connection:
     """Create schema ONCE per worker into an in-memory SQLite template connection."""
-    global _SCHEMA_TEMPLATE_CONN
+    global _SCHEMA_TEMPLATE_CONN, _BUILDING_SCHEMA_TEMPLATE
     with _SCHEMA_TEMPLATE_LOCK:
         if _SCHEMA_TEMPLATE_CONN is None:
             from sqlalchemy import create_engine
@@ -751,7 +836,14 @@ def _get_worker_schema_template_conn() -> sqlite3.Connection:
                 creator=lambda: tpl_conn,
                 poolclass=StaticPool,
             )
-            Base.metadata.create_all(sync_eng)
+            _BUILDING_SCHEMA_TEMPLATE = True
+            try:
+                if _ORIG_METADATA_CREATE_ALL is not None:
+                    _ORIG_METADATA_CREATE_ALL(Base.metadata, sync_eng)
+                else:
+                    Base.metadata.create_all(sync_eng)
+            finally:
+                _BUILDING_SCHEMA_TEMPLATE = False
             _SCHEMA_TEMPLATE_CONN = tpl_conn
             atexit.register(tpl_conn.close)
         return _SCHEMA_TEMPLATE_CONN
