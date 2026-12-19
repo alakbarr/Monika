@@ -1201,3 +1201,167 @@ def test_acp_sandbox_constraints_and_blocked_tool_error_formatting():
     detailed = acp_proto.format_blocked_tool_error({"title": "read_file", "kind": "read"})
     assert detailed.startswith("Unexpected tool invocation blocked in stateless trading sandbox")
     assert "tool=read_file" in detailed and "kind=read" in detailed
+
+
+def test_acp_shutdown_endpoint_watchdog_and_launcher_stop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import contextlib
+    import threading
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    import psutil
+    from monika.infrastructure.auth import antigravity_bridge as ag_bridge
+    from monika.infrastructure.auth import antigravity_bridge_launcher as launcher
+
+    # 1. /v1/admin/shutdown fail-closed (503 missing token, 401 bad token) and 200 valid token
+    shutdown_called = threading.Event()
+
+    class _FakeSrv:
+        def shutdown(self) -> None:
+            shutdown_called.set()
+
+    monkeypatch.setattr(acp_srv, "_BRIDGE_AUTH_TOKEN", None)
+    h_503, _ = _make_handler_instance(path="/v1/admin/shutdown")
+    h_503.do_POST()
+    assert getattr(h_503, "responses_sent") == [503]
+
+    monkeypatch.setattr(acp_srv, "_BRIDGE_AUTH_TOKEN", "secret-tok")
+    h_401, _ = _make_handler_instance(path="/v1/admin/shutdown", headers={"Authorization": "Bearer wrong"})
+    h_401.do_POST()
+    assert getattr(h_401, "responses_sent") == [401]
+
+    h_200, _ = _make_handler_instance(path="/v1/admin/shutdown", headers={"Authorization": "Bearer secret-tok"})
+    setattr(h_200, "server", _FakeSrv())
+    h_200.do_POST()
+    assert getattr(h_200, "responses_sent") == [200]
+    assert shutdown_called.wait(timeout=2.0)
+
+    # 2. parent_watchdog branches: running -> exited, zombie, lookup exception, pre-set stop_event with server=None
+    stop_ev = threading.Event()
+    srv_mock = _FakeSrv()
+    shutdown_called.clear()
+    fake_proc = SimpleNamespace(
+        is_running=lambda: False,
+        status=lambda: "running",
+    )
+    with patch.object(psutil, "Process", return_value=fake_proc):
+        acp_srv.parent_watchdog(1234, stop_ev, server=srv_mock, poll_interval=0.001)
+    assert shutdown_called.is_set() and stop_ev.is_set()
+
+    stop_ev_z = threading.Event()
+    shutdown_called.clear()
+    states = iter([True, True])
+    statuses = iter(["running", psutil.STATUS_ZOMBIE])
+    fake_zombie = SimpleNamespace(is_running=lambda: next(states), status=lambda: next(statuses))
+    with patch.object(psutil, "Process", return_value=fake_zombie):
+        acp_srv.parent_watchdog(1234, stop_ev_z, server=srv_mock, poll_interval=0.001)
+    assert shutdown_called.is_set()
+
+    stop_ev_err = threading.Event()
+    with patch.object(psutil, "Process", side_effect=psutil.NoSuchProcess(1234)):
+        acp_srv.parent_watchdog(1234, stop_ev_err, server=None, poll_interval=0.001)
+    assert stop_ev_err.is_set()
+
+    stop_ev_set = threading.Event()
+    stop_ev_set.set()
+    acp_srv.parent_watchdog(1234, stop_ev_set, server=None, poll_interval=0.001)
+
+    # 3. acp_server.main(["--parent-pid", "999999"]) starts watchdog thread
+    sbx = tmp_path / "sbx_wd"
+    gem = tmp_path / "gem_wd"
+    sbx.mkdir()
+    gem.mkdir()
+    monkeypatch.setattr(acp_srv, "ensure_isolated_sandbox_dir", lambda: sbx)
+    monkeypatch.setattr(acp_srv, "ensure_isolated_gemini_dir", lambda: gem)
+    monkeypatch.setattr(acp_srv._WORKER, "ensure_ready", lambda probe_auth=True: {"authenticated": True})
+    monkeypatch.setattr(acp_srv._WORKER, "shutdown", lambda: None)
+
+    class _LoopSrv:
+        def __init__(self, _addr: Any, _handler: Any) -> None:
+            return None
+
+        def serve_forever(self) -> None:
+            raise KeyboardInterrupt()
+
+        def server_close(self) -> None:
+            return None
+
+        def shutdown(self) -> None:
+            return None
+
+    started_threads: list[str] = []
+
+    class _FakeThread:
+        def __init__(self, *_a: Any, **kw: Any) -> None:
+            started_threads.append(str(kw.get("name")))
+
+        def start(self) -> None:
+            return None
+
+    monkeypatch.setattr(acp_srv, "ThreadingHTTPServer", _LoopSrv)
+    monkeypatch.setattr(acp_srv.threading, "Thread", _FakeThread)
+    monkeypatch.setattr(acp_srv.atexit, "register", lambda _fn: None)
+    assert acp_srv.main(["--parent-pid", "999999"]) == 0
+    assert "acp-parent-watchdog" in started_threads
+
+    # 4. stop_antigravity_bridge branches
+    monkeypatch.setattr(launcher, "_OWNED_BRIDGE_TARGET", None)
+    assert launcher.stop_antigravity_bridge(only_if_owned=True) is False
+    assert launcher.stop_antigravity_bridge("ftp://bad", only_if_owned=False) is False
+    assert launcher.stop_antigravity_bridge("http://example.com:8877/v1", only_if_owned=False) is False
+
+    monkeypatch.setattr(ag_bridge, "get_antigravity_bridge_token", lambda: "tok123")
+    monkeypatch.setattr(ag_bridge, "get_antigravity_sandbox_dir", lambda: sbx)
+    monkeypatch.setattr(ag_bridge.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(
+        ag_bridge.urllib.request,
+        "urlopen",
+        lambda *_a, **_kw: contextlib.nullcontext(),
+    )
+    monkeypatch.setattr(launcher, "_OWNED_BRIDGE_TARGET", ("http://127.0.0.1:8877/v1", 5555))
+    monkeypatch.setattr(ag_bridge, "check_antigravity_bridge_health", lambda *_a, **_kw: {"running": False})
+    assert launcher.stop_antigravity_bridge() is True
+    assert launcher._OWNED_BRIDGE_TARGET is None
+
+    # No token + HTTP error + polling until stopped + different URL leaves owner intact
+    monkeypatch.setattr(ag_bridge, "get_antigravity_bridge_token", lambda: None)
+    monkeypatch.setattr(
+        ag_bridge.urllib.request,
+        "urlopen",
+        lambda *_a, **_kw: (_ for _ in ()).throw(OSError("down")),
+    )
+    monkeypatch.setattr(launcher, "_OWNED_BRIDGE_TARGET", ("http://127.0.0.1:8877/v1", 5555))
+    poll_seq = iter([{"running": True}, {"running": False}])
+    mono_seq = iter([0.0, 0.1, 0.2])
+    monkeypatch.setattr(ag_bridge, "check_antigravity_bridge_health", lambda *_a, **_kw: next(poll_seq))
+    monkeypatch.setattr(ag_bridge.time, "monotonic", lambda: next(mono_seq, 5.0))
+    assert launcher.stop_antigravity_bridge("http://127.0.0.1:8899/v1", only_if_owned=False, timeout=1.0) is True
+    assert launcher._OWNED_BRIDGE_TARGET == ("http://127.0.0.1:8877/v1", 5555)
+
+    # Fallback kill via _kill_tracked_bridge_pid, then via owned_pid (True & False)
+    monkeypatch.setattr(ag_bridge, "check_antigravity_bridge_health", lambda *_a, **_kw: {"running": True})
+    monkeypatch.setattr(ag_bridge.time, "monotonic", lambda: 100.0)
+    monkeypatch.setattr(ag_bridge, "_kill_tracked_bridge_pid", lambda _d: True)
+    assert launcher.stop_antigravity_bridge(timeout=0.0) is True
+    assert launcher._OWNED_BRIDGE_TARGET is None
+
+    monkeypatch.setattr(launcher, "_OWNED_BRIDGE_TARGET", ("http://127.0.0.1:8877/v1", 7777))
+    monkeypatch.setattr(ag_bridge, "_kill_tracked_bridge_pid", lambda _d: False)
+    monkeypatch.setattr(ag_bridge, "_is_antigravity_bridge_pid", lambda _pid: True)
+    monkeypatch.setattr(ag_bridge, "_terminate_pid_tree", lambda _pid: True)
+    assert launcher.stop_antigravity_bridge(timeout=0.0) is True
+
+    monkeypatch.setattr(launcher, "_OWNED_BRIDGE_TARGET", ("http://127.0.0.1:8877/v1", 7777))
+    monkeypatch.setattr(ag_bridge, "_is_antigravity_bridge_pid", lambda _pid: False)
+    assert launcher.stop_antigravity_bridge(timeout=0.0) is False
+
+    # Owner mutated mid-shutdown preserves new owner
+    def _mutate_owner(*_a: Any, **_kw: Any) -> Any:
+        launcher._OWNED_BRIDGE_TARGET = ("http://127.0.0.1:8877/v1", 9999)
+        return contextlib.nullcontext()
+
+    monkeypatch.setattr(launcher, "_OWNED_BRIDGE_TARGET", ("http://127.0.0.1:8877/v1", 1111))
+    monkeypatch.setattr(ag_bridge.urllib.request, "urlopen", _mutate_owner)
+    monkeypatch.setattr(ag_bridge, "check_antigravity_bridge_health", lambda *_a, **_kw: {"running": False})
+    assert launcher.stop_antigravity_bridge() is True
+    assert launcher._OWNED_BRIDGE_TARGET == ("http://127.0.0.1:8877/v1", 9999)
+    monkeypatch.setattr(launcher, "_OWNED_BRIDGE_TARGET", None)

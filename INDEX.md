@@ -6263,6 +6263,7 @@
     - `detect_subscription_provider_flags(env: Optional[dict[str, str]]) -> dict[str, bool]`
     - `configure_llm_rate_limiters(settings: Mapping[str, object]) -> None`
     - `async ensure_runtime_sidecars(settings: Mapping[str, object]) -> None`
+    - `async shutdown_runtime_sidecars() -> None`
     - `async run_mcp_stdio(settings: Mapping[str, object]) -> None`
     - `get_mcp_dispatcher_factory() -> object`
     - `async persist_kill_switch_activation() -> None`
@@ -15570,6 +15571,7 @@
     - `configure_daemon_rate_limiters(settings: Dict[str, Any]) -> None`
     - `configure_alembic_logging() -> None`
     - `async ensure_daemon_sidecars(settings: Dict[str, Any]) -> None`
+    - `async shutdown_daemon_sidecars() -> None`
     - `async run_mcp_stdio(settings: Dict[str, Any]) -> None`
     - `get_mcp_dispatcher_class() -> Any`
     - `create_telegram_notifier() -> Any`
@@ -16498,6 +16500,9 @@
 
 #### `_acp_http_helpers.py` - *HTTP payload codecs, pacing/cooldown checks, and SSE prefix helpers for acp_server.*
 - **Path**: [`src/monika/infrastructure/auth/_acp_http_helpers.py`](src/monika/infrastructure/auth/_acp_http_helpers.py)
+- **Classes**:
+  - `class ShutdownableServer(Protocol)`: Minimal HTTP server protocol required by `parent_watchdog`.
+    - `shutdown() -> None`
 - **Top-Level Functions**:
   - `apply_model_cooldown(state: BridgeState, model_family: str | None, retry_after: int | None) -> int`: Record a bounded cooldown duration for a model family or globally on BridgeState.
   - `build_error_json_body(status_code: int, message: str, code: str) -> dict[str, Any]`: Build OpenAI-compatible JSON error body.
@@ -16506,6 +16511,9 @@
   - `reserve_execution_window_or_error(state: BridgeState, model_family: str) -> tuple[float | None, tuple[int, str, str, int | None] | None]`: Enforce auth halt, cooldowns, hourly budget, and spacing; return wait seconds or HTTP error info.
   - `should_defer_sse_banner_prefix(pending_prefix_chunks: list[tuple[str, str]], kind: str, txt: str) -> bool`: Hold opening SSE chunks while text could still resolve into an upstream error banner.
   - `handle_buffered_tool_chunk() -> tuple[bool, bool, bool, float]`: Emit reasoning chunks or 2s keepalive heartbeats after content clears banner-prefix gating.
+  - `parse_bridge_cli_args(argv: list[str] | None) -> argparse.Namespace`: Parse optional CLI flags passed to the ACP bridge entrypoint.
+  - `parent_watchdog(parent_pid: int, stop_event: threading.Event, server: ShutdownableServer | None, ...) -> None`: Signal graceful HTTP server shutdown if the owning parent process exits.
+  - `handle_admin_shutdown(bridge_auth_token: str | None, check_auth: Callable[[], bool], drain_body: Callable[[], None], ...) -> None`: Validate bearer auth and schedule graceful HTTP server shutdown on a daemon thread.
 
 #### `acp_pool.py` - *Lazy multi-profile worker pool for the multiplexed Antigravity ACP bridge.*
 - **Path**: [`src/monika/infrastructure/auth/acp_pool.py`](src/monika/infrastructure/auth/acp_pool.py)
@@ -16548,7 +16556,7 @@
     - `do_GET() -> None`
     - `do_POST() -> None`
 - **Top-Level Functions**:
-  - `main() -> int`: Start the hardened Antigravity ACP HTTP bridge on loopback only.
+  - `main(argv: list[str] | None) -> int`: Start the hardened Antigravity ACP HTTP bridge on loopback only.
 
 #### `acp_worker.py` - *Persistent stdio JSON-RPC 2.0 worker driving `agy acp` subprocesses.*
 - **Path**: [`src/monika/infrastructure/auth/acp_worker.py`](src/monika/infrastructure/auth/acp_worker.py)
@@ -16586,6 +16594,7 @@
   - `ensure_isolated_sandbox_dir(base_dir: Path | None) -> Path`: Create isolated sandbox working directory with no workspace rule files.
   - `probe_agy_cli_auth_status(timeout: float, profile: Any, profile_id: str) -> dict[str, Any]`: Verify official Antigravity CLI login status via a zero-inference
   - `ensure_antigravity_bridge_running(proxy_url: str | None, wait_seconds: float) -> bool`: Ensure the local ACP `antigravity_bridge_server.py` daemon is running and version-compatible.
+  - `stop_antigravity_bridge(proxy_url: str | None) -> bool`: Gracefully stop the local Antigravity ACP Bridge (HTTP shutdown -> PID tree fallback).
 
 #### `antigravity_profiles.py` - *Isolated multi-profile storage, environment preparation, hygiene checks, and read-only SQLite outcome inspection.*
 - **Path**: [`src/monika/infrastructure/auth/antigravity_profiles.py`](src/monika/infrastructure/auth/antigravity_profiles.py)
@@ -19638,6 +19647,7 @@
     - `detect_subscription_provider_flags(env: Optional[dict[str, str]]) -> dict[str, bool]`
     - `configure_llm_rate_limiters(settings: Mapping[str, object]) -> None`
     - `async ensure_runtime_sidecars(settings: Mapping[str, object]) -> None`
+    - `async shutdown_runtime_sidecars() -> None`
     - `async run_mcp_stdio(settings: Mapping[str, object]) -> None`
     - `get_mcp_dispatcher_factory() -> object`
     - `async persist_kill_switch_activation() -> None`
@@ -20587,6 +20597,7 @@
 - **Top-Level Functions**:
   - `init_timesfm_model(model_id: str, device: str) -> Any`
   - `health() -> Dict[str, Any]`
+  - `shutdown_sidecar() -> Dict[str, str]`: Trigger graceful uvicorn shutdown when requested by the owning Monika daemon.
   - `predict(req: PredictRequest) -> PredictResponse`
   - `parent_watchdog(parent_pid: int, stop_event: threading.Event, server: Optional[_StoppableServer], ...) -> None`: Signal graceful uvicorn server shutdown if parent process exits.
   - `main() -> int`
@@ -20603,6 +20614,7 @@
   - `check_timesfm_sidecar_health(sidecar_url: str, timeout: float) -> bool`: Quick synchronous loopback-validated health check for TimesFM sidecar microservice.
   - `check_timesfm_sidecar_ready(sidecar_url: str, timeout: float) -> tuple[bool, str]`: Probe sidecar `/health` and report `(ready_for_predict, state_label)`.
   - `ensure_timesfm_sidecar_running(sidecar_url: str, wait_seconds: float, device: str, ...) -> bool`: Ensure the local TimesFM 3.0 Sidecar microservice is running.
+  - `stop_timesfm_sidecar(sidecar_url: Optional[str]) -> bool`: Gracefully stop the local TimesFM 3.0 Sidecar (HTTP shutdown -> verified PID fallback).
   - `async predict_via_sidecar_http(sidecar_url: str, sidecar_timeout: float, context: np.ndarray, ...) -> Optional[Dict[str, List[float]]]`: Call isolated out-of-process TimesFM 3.0 HTTP microservice.
 
 ### Folder: `src/monika/infrastructure/network` <a id="folder-srcmonikainfrastructurenetwork"></a>

@@ -13,6 +13,9 @@ from typing import Any
 
 from monika.infrastructure.auth import antigravity_bridge as _bridge
 
+_OWNED_BRIDGE_LOCK = threading.Lock()
+_OWNED_BRIDGE_TARGET: tuple[str, int | None] | None = None
+
 
 def cleanup_ephemeral_session_artifacts(gemini_dir: Path, session_id: str | None = None) -> None:
     """Prune ephemeral ACP conversation DBs and brain directories under isolated `--gemini-dir`."""
@@ -338,7 +341,12 @@ def probe_agy_cli_auth_status(
         shutil.rmtree(probe_tmp, ignore_errors=True)
 
 
-def ensure_antigravity_bridge_running(proxy_url: str | None = None, wait_seconds: float = 12.0) -> bool:
+def ensure_antigravity_bridge_running(
+    proxy_url: str | None = None,
+    wait_seconds: float = 12.0,
+    *,
+    parent_pid: int | None = None,
+) -> bool:
     """
     Ensure the local ACP `antigravity_bridge_server.py` daemon is running and version-compatible.
 
@@ -413,16 +421,25 @@ def ensure_antigravity_bridge_running(proxy_url: str | None = None, wait_seconds
         popen_kwargs: dict[str, Any] = {}
         if sys.platform == "win32":
             creation_flags = getattr(_bridge.subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(
-                _bridge.subprocess, "DETACHED_PROCESS", 0x00000008
+                _bridge.subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200
             )
             popen_kwargs["creationflags"] = creation_flags
         else:
             popen_kwargs["start_new_session"] = True
 
+        effective_parent_pid = os.getpid() if parent_pid is None else int(parent_pid)
+        cmd = [
+            sys.executable,
+            "-m",
+            "monika.infrastructure.auth.acp_server",
+            "--parent-pid",
+            str(effective_parent_pid),
+        ]
+
         try:
             with open(log_path, "ab") as log_file:
-                _bridge.subprocess.Popen(
-                    [sys.executable, "-m", "monika.infrastructure.auth.acp_server"],
+                proc = _bridge.subprocess.Popen(
+                    cmd,
                     cwd=str(repo_root if repo_root.is_dir() else sandbox_dir),
                     env=child_env,
                     stdin=_bridge.subprocess.DEVNULL,
@@ -433,6 +450,11 @@ def ensure_antigravity_bridge_running(proxy_url: str | None = None, wait_seconds
         except OSError as exc:
             _bridge.logger.error("[Antigravity] Failed to spawn bridge server: %s", exc)
             return False
+
+        spawned_pid = getattr(proc, "pid", None)
+        global _OWNED_BRIDGE_TARGET
+        with _OWNED_BRIDGE_LOCK:
+            _OWNED_BRIDGE_TARGET = (target_base, spawned_pid if isinstance(spawned_pid, int) else None)
 
         deadline = _bridge.time.monotonic() + max(wait_seconds, 1.0)
         while _bridge.time.monotonic() < deadline:
@@ -459,3 +481,60 @@ def ensure_antigravity_bridge_running(proxy_url: str | None = None, wait_seconds
 
     _bridge.logger.error("[Antigravity] Timed out waiting for ACP bridge health at %s", target_base)
     return False
+
+
+def stop_antigravity_bridge(
+    proxy_url: str | None = None,
+    *,
+    only_if_owned: bool = True,
+    timeout: float = 3.0,
+) -> bool:
+    """Gracefully stop the local Antigravity ACP Bridge (HTTP shutdown -> PID tree fallback)."""
+    global _OWNED_BRIDGE_TARGET
+
+    with _OWNED_BRIDGE_LOCK:
+        owned = _OWNED_BRIDGE_TARGET
+        if only_if_owned and owned is None:
+            return False
+        target_base_raw = proxy_url if proxy_url is not None else (owned[0] if owned is not None else None)
+        owned_pid = owned[1] if owned is not None and target_base_raw == owned[0] else None
+
+    try:
+        target_base, _, hostname, _ = _bridge._normalize_bridge_urls(target_base_raw)
+    except ValueError as exc:
+        _bridge.logger.error("[Antigravity] Refusing bridge shutdown: %s", exc)
+        return False
+
+    if hostname not in _bridge._LOOPBACK_HOSTS:
+        _bridge.logger.warning("[Antigravity] Refusing shutdown for non-loopback bridge %s", target_base)
+        return False
+
+    shutdown_url = f"{target_base}/admin/shutdown"
+    token = _bridge.get_antigravity_bridge_token()
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+
+    try:
+        req = _bridge.urllib.request.Request(shutdown_url, method="POST", headers=headers, data=b"")
+        with _bridge.urllib.request.urlopen(req, timeout=min(max(timeout, 0.5), 3.0)):
+            pass
+    except Exception as exc:
+        _bridge.logger.debug("[Antigravity] HTTP shutdown notice for %s: %s", target_base, exc)
+
+    deadline = _bridge.time.monotonic() + max(timeout, 0.0)
+    stopped = not _bridge.check_antigravity_bridge_health(target_base, timeout=0.5).get("running")
+    while not stopped and _bridge.time.monotonic() < deadline:
+        _bridge.time.sleep(0.15)
+        stopped = not _bridge.check_antigravity_bridge_health(target_base, timeout=0.5).get("running")
+
+    if not stopped:
+        sandbox_dir = _bridge.get_antigravity_sandbox_dir()
+        killed = _bridge._kill_tracked_bridge_pid(sandbox_dir)
+        if not killed and owned_pid is not None and _bridge._is_antigravity_bridge_pid(owned_pid):
+            killed = _bridge._terminate_pid_tree(owned_pid)
+        stopped = killed
+
+    if owned is not None and owned[0] == target_base:
+        with _OWNED_BRIDGE_LOCK:
+            if _OWNED_BRIDGE_TARGET == owned:
+                _OWNED_BRIDGE_TARGET = None
+    return stopped

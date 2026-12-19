@@ -235,6 +235,10 @@ class OnboardingService:
         await _operator_store().ensure_runtime_sidecars(settings)
 
     @staticmethod
+    async def shutdown_daemon_sidecars() -> None:
+        await _operator_store().shutdown_runtime_sidecars()
+
+    @staticmethod
     async def run_mcp_stdio(settings: Dict[str, Any]) -> None:
         ensure_infra_ports_registered(settings)
         await _operator_store().run_mcp_stdio(settings)

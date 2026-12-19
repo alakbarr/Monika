@@ -26,6 +26,7 @@ from monika.infrastructure.network.http_client_factory import HttpClientFactory,
 logger = logging.getLogger("TradingAgent.TimesFMEngine")
 
 _SIDECAR_SPAWN_LOCK = threading.Lock()
+_OWNED_SIDECAR_TARGET: Optional[tuple[str, Optional[int]]] = None
 _LAST_SIDECAR_SPAWN_TS: float = 0.0
 _SIDECAR_SPAWN_COOLDOWN_SECONDS: float = 60.0
 _SIDECAR_MAX_SPAWN_COOLDOWN_SECONDS: float = 1800.0
@@ -281,11 +282,11 @@ def ensure_timesfm_sidecar_running(
             spawn_env["PYTHONPATH"] = f"{src_root}{os.pathsep}{existing_pp}" if existing_pp else src_root
             spawn_env["PYTHONUTF8"] = "1"
             if os.name == "nt":
-                create_new_process_group = 0x00000200
-                detached_process = 0x00000008
+                create_no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+                create_new_process_group = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
                 proc = subprocess.Popen(
                     cmd,
-                    creationflags=create_new_process_group | detached_process,
+                    creationflags=create_no_window | create_new_process_group,
                     stdout=io_target,
                     stderr=io_target,
                     stdin=subprocess.DEVNULL,
@@ -302,6 +303,13 @@ def ensure_timesfm_sidecar_running(
                     cwd=str(repo_root),
                     env=spawn_env,
                 )
+
+            spawned_pid = getattr(proc, "pid", None)
+            global _OWNED_SIDECAR_TARGET
+            _OWNED_SIDECAR_TARGET = (
+                sidecar_url.strip().rstrip("/"),
+                spawned_pid if isinstance(spawned_pid, int) else None,
+            )
 
             start_wait = time.perf_counter()
             while time.perf_counter() - start_wait < wait_seconds:
@@ -340,6 +348,106 @@ def ensure_timesfm_sidecar_running(
                     logger.debug("[TimesFM] Sidecar log handle close skipped: %s", exc)
 
     return False
+
+
+def _terminate_timesfm_pid(owned_pid: Optional[int]) -> bool:
+    """Terminate a verified TimesFM sidecar process tree using psutil (no console flash)."""
+    run_dir = get_timesfm_run_dir()
+    pid_path = run_dir / ".sidecar.pid"
+    token_path = run_dir / ".sidecar_token"
+    candidate_pid: Optional[int] = None
+    if pid_path.is_file():
+        try:
+            candidate_pid = int(pid_path.read_text(encoding="utf-8").strip())
+        except OSError, ValueError:
+            candidate_pid = None
+    if candidate_pid is None:
+        candidate_pid = owned_pid
+
+    killed = False
+    if candidate_pid is not None and candidate_pid > 0 and candidate_pid != os.getpid():
+        try:
+            import psutil
+
+            proc = psutil.Process(candidate_pid)
+            cmdline = " ".join(proc.cmdline()).lower()
+            if "timesfm" in cmdline:
+                for child in proc.children(recursive=True):
+                    try:
+                        child.terminate()
+                    except psutil.Error:
+                        continue
+                proc.terminate()
+                try:
+                    proc.wait(timeout=1.5)
+                except psutil.TimeoutExpired:
+                    proc.kill()
+                killed = True
+            else:
+                logger.warning(
+                    "[TimesFMEngine] Refusing PID %d cleanup: cmdline is not TimesFM sidecar.",
+                    candidate_pid,
+                )
+        except Exception as exc:
+            logger.debug("[TimesFMEngine] Sidecar PID %s cleanup skipped: %s", candidate_pid, exc)
+
+    if killed:
+        pid_path.unlink(missing_ok=True)
+        token_path.unlink(missing_ok=True)
+    return killed
+
+
+def stop_timesfm_sidecar(
+    sidecar_url: Optional[str] = None,
+    *,
+    only_if_owned: bool = True,
+    timeout: float = 3.0,
+) -> bool:
+    """Gracefully stop the local TimesFM 3.0 Sidecar (HTTP shutdown -> verified PID fallback)."""
+    global _OWNED_SIDECAR_TARGET
+
+    with _SIDECAR_SPAWN_LOCK:
+        owned = _OWNED_SIDECAR_TARGET
+        if only_if_owned and owned is None:
+            return False
+        target_url = (sidecar_url or (owned[0] if owned is not None else "http://127.0.0.1:8002")).strip().rstrip("/")
+        owned_pid = owned[1] if owned is not None and target_url == owned[0] else None
+
+    try:
+        assert_loopback_url(target_url)
+    except Exception as exc:
+        logger.warning(f"[TimesFMEngine] Refusing non-loopback sidecar shutdown URL: {exc}")
+        return False
+
+    import urllib.request
+
+    token_fn = _facade_attr("get_timesfm_sidecar_token", get_timesfm_sidecar_token)
+    token = token_fn()
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    shutdown_url = f"{target_url}/shutdown"
+
+    try:
+        req = urllib.request.Request(shutdown_url, method="POST", headers=headers, data=b"")
+        with urllib.request.urlopen(req, timeout=min(max(timeout, 0.5), 3.0)):
+            pass
+    except Exception as exc:
+        logger.debug("[TimesFMEngine] Sidecar HTTP shutdown notice for %s: %s", target_url, exc)
+
+    health_fn = _facade_attr("check_timesfm_sidecar_health", check_timesfm_sidecar_health)
+    deadline = time.monotonic() + max(timeout, 0.0)
+    stopped = not health_fn(target_url, timeout=0.5)
+    while not stopped and time.monotonic() < deadline:
+        time.sleep(0.15)
+        stopped = not health_fn(target_url, timeout=0.5)
+
+    if not stopped:
+        stopped = _terminate_timesfm_pid(owned_pid)
+
+    if owned is not None and owned[0] == target_url:
+        with _SIDECAR_SPAWN_LOCK:
+            if _OWNED_SIDECAR_TARGET == owned:
+                _OWNED_SIDECAR_TARGET = None
+    return stopped
 
 
 async def predict_via_sidecar_http(
@@ -419,5 +527,6 @@ __all__ = [
     "is_sidecar_circuit_open",
     "predict_via_sidecar_http",
     "reset_sidecar_circuit",
+    "stop_timesfm_sidecar",
     "trip_sidecar_circuit",
 ]

@@ -245,7 +245,9 @@ def spawn_daemon_background(mode: str = "paper", config_path: Optional[str] = No
     creationflags = 0
     start_new_session = False
     if sys.platform == "win32":
-        creationflags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200
+        )
     else:
         start_new_session = True
 

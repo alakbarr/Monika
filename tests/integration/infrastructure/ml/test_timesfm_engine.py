@@ -266,6 +266,7 @@ def test_ensure_timesfm_sidecar_running_already_healthy():
 
 
 def test_ensure_timesfm_sidecar_running_spawns_process():
+    import os
     from unittest.mock import MagicMock, patch
     from monika.infrastructure.ml.timesfm_engine import ensure_timesfm_sidecar_running
 
@@ -283,6 +284,11 @@ def test_ensure_timesfm_sidecar_running_spawns_process():
             assert "monika.infrastructure.ml.timesfm.server" in call_args
             assert "--port" in call_args
             assert call_args[call_args.index("--port") + 1] == "8002"
+            if os.name == "nt":
+                flags = mock_popen.call_args.kwargs["creationflags"]
+                assert flags & 0x08000000
+                assert flags & 0x00000200
+                assert not (flags & 0x00000008)
 
 
 def test_ensure_timesfm_sidecar_running_dynamic_port():

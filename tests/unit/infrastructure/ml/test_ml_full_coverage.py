@@ -835,3 +835,121 @@ def test_timesfm_server_all_branches(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
     srv_mod._model = None
     srv_mod._SIDECAR_AUTH_TOKEN = ""
+
+
+def test_timesfm_shutdown_endpoint_and_stop_helper(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import contextlib
+    import threading
+    from types import SimpleNamespace
+    import psutil
+    from fastapi.testclient import TestClient
+    import monika.infrastructure.ml.timesfm.server as srv_mod
+    import monika.infrastructure.ml.timesfm.sidecar as sidecar_mod
+
+    # 1. Server /shutdown endpoint auth & behavior (with and without active server/event)
+    monkeypatch.setattr(srv_mod, "_SIDECAR_AUTH_TOKEN", "tfm-secret")
+    fake_srv = SimpleNamespace(should_exit=False)
+    ev = threading.Event()
+    monkeypatch.setattr(srv_mod, "_active_server", fake_srv)
+    monkeypatch.setattr(srv_mod, "_active_stop_event", ev)
+    client = TestClient(srv_mod.app)
+    assert client.post("/shutdown").status_code == 401
+    res = client.post("/shutdown", headers={"Authorization": "Bearer tfm-secret"})
+    assert res.status_code == 200 and res.json() == {"status": "shutting_down"}
+    assert fake_srv.should_exit is True and ev.is_set() is True
+
+    monkeypatch.setattr(srv_mod, "_active_server", None)
+    monkeypatch.setattr(srv_mod, "_active_stop_event", None)
+    res_none = client.post("/shutdown", headers={"Authorization": "Bearer tfm-secret"})
+    assert res_none.status_code == 200
+
+    # 2. stop_timesfm_sidecar branches
+    monkeypatch.setenv("MONIKA_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(sidecar_mod, "_OWNED_SIDECAR_TARGET", None)
+    assert sidecar_mod.stop_timesfm_sidecar(only_if_owned=True) is False
+    assert sidecar_mod.stop_timesfm_sidecar("http://evil.com:8002", only_if_owned=False) is False
+
+    monkeypatch.setattr(sidecar_mod, "get_timesfm_sidecar_token", lambda: "tfm-tok")
+    monkeypatch.setattr("urllib.request.urlopen", lambda *_a, **_kw: contextlib.nullcontext())
+    monkeypatch.setattr(sidecar_mod, "_OWNED_SIDECAR_TARGET", ("http://127.0.0.1:8002", 4242))
+    monkeypatch.setattr(
+        "monika.infrastructure.ml.timesfm_engine.check_timesfm_sidecar_health", lambda *_a, **_kw: False
+    )
+    assert sidecar_mod.stop_timesfm_sidecar() is True
+    assert sidecar_mod._OWNED_SIDECAR_TARGET is None
+
+    # No token + HTTP error + polling until stopped + different URL keeps owner
+    monkeypatch.setattr(sidecar_mod, "get_timesfm_sidecar_token", lambda: None)
+    monkeypatch.setattr("urllib.request.urlopen", lambda *_a, **_kw: (_ for _ in ()).throw(OSError("down")))
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    monkeypatch.setattr(sidecar_mod, "_OWNED_SIDECAR_TARGET", ("http://127.0.0.1:8002", 4242))
+    poll_seq = iter([True, False])
+    mono_seq = iter([0.0, 0.1, 0.2])
+    monkeypatch.setattr(
+        "monika.infrastructure.ml.timesfm_engine.check_timesfm_sidecar_health", lambda *_a, **_kw: next(poll_seq)
+    )
+    monkeypatch.setattr(sidecar_mod.time, "monotonic", lambda: next(mono_seq, 5.0))
+    assert sidecar_mod.stop_timesfm_sidecar("http://127.0.0.1:9099", only_if_owned=False, timeout=1.0) is True
+    assert sidecar_mod._OWNED_SIDECAR_TARGET == ("http://127.0.0.1:8002", 4242)
+
+    # Owner mutated mid-shutdown preserves new owner
+    def _mutate_owner(*_a: object, **_kw: object) -> object:
+        sidecar_mod._OWNED_SIDECAR_TARGET = ("http://127.0.0.1:8002", 8888)
+        return contextlib.nullcontext()
+
+    monkeypatch.setattr("urllib.request.urlopen", _mutate_owner)
+    monkeypatch.setattr(
+        "monika.infrastructure.ml.timesfm_engine.check_timesfm_sidecar_health", lambda *_a, **_kw: False
+    )
+    assert sidecar_mod.stop_timesfm_sidecar() is True
+    assert sidecar_mod._OWNED_SIDECAR_TARGET == ("http://127.0.0.1:8002", 8888)
+
+    # Fallback _terminate_timesfm_pid branches via stop_timesfm_sidecar
+    run_dir = sidecar_mod.get_timesfm_run_dir()
+    run_dir.mkdir(parents=True, exist_ok=True)
+    pid_path = run_dir / ".sidecar.pid"
+    tok_path = run_dir / ".sidecar_token"
+    monkeypatch.setattr("monika.infrastructure.ml.timesfm_engine.check_timesfm_sidecar_health", lambda *_a, **_kw: True)
+    monkeypatch.setattr(sidecar_mod.time, "monotonic", lambda: 100.0)
+
+    # Invalid pid file -> fallback to owned_pid=None -> returns False
+    pid_path.write_text("not-an-int", encoding="utf-8")
+    monkeypatch.setattr(sidecar_mod, "_OWNED_SIDECAR_TARGET", ("http://127.0.0.1:8002", None))
+    assert sidecar_mod.stop_timesfm_sidecar(timeout=0.0) is False
+
+    # Valid pid file with non-timesfm cmdline -> refuses fail-closed
+    pid_path.write_text("33333", encoding="utf-8")
+    with patch.object(psutil, "Process", return_value=SimpleNamespace(cmdline=lambda: ["notepad.exe"])):
+        assert sidecar_mod._terminate_timesfm_pid(None) is False
+
+    # Valid pid file raising NoSuchProcess
+    with patch.object(psutil, "Process", side_effect=psutil.NoSuchProcess(33333)):
+        assert sidecar_mod._terminate_timesfm_pid(None) is False
+
+    # Missing pid file uses owned_pid; kills children (one raises psutil.Error) and proc (wait timeout -> kill)
+    pid_path.unlink(missing_ok=True)
+    tok_path.write_text("secret", encoding="utf-8")
+    pid_path.write_text("44444", encoding="utf-8")
+    ok_child = MagicMock()
+    err_child = MagicMock()
+    err_child.terminate.side_effect = psutil.NoSuchProcess(1)
+    proc_mock = MagicMock()
+    proc_mock.cmdline.return_value = ["python", "-m", "monika.infrastructure.ml.timesfm.server"]
+    proc_mock.children.return_value = [err_child, ok_child]
+    proc_mock.wait.side_effect = psutil.TimeoutExpired(1.5)
+    with patch.object(psutil, "Process", return_value=proc_mock):
+        assert sidecar_mod._terminate_timesfm_pid(None) is True
+    ok_child.terminate.assert_called_once()
+    proc_mock.terminate.assert_called_once()
+    proc_mock.kill.assert_called_once()
+    assert not pid_path.exists() and not tok_path.exists()
+
+    # Clean wait without timeout using owned_pid when pid file absent
+    proc_clean = MagicMock()
+    proc_clean.cmdline.return_value = ["python", "-m", "monika.infrastructure.ml.timesfm.server"]
+    proc_clean.children.return_value = []
+    with patch.object(psutil, "Process", return_value=proc_clean):
+        assert sidecar_mod._terminate_timesfm_pid(55555) is True
+    proc_clean.kill.assert_not_called()
+
+    monkeypatch.setattr(sidecar_mod, "_OWNED_SIDECAR_TARGET", None)

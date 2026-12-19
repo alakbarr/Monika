@@ -85,43 +85,42 @@ async def _acli_run(args: Any) -> None:
 
     OnboardingService.configure_daemon_rate_limiters(settings)
     await OnboardingService.ensure_daemon_sidecars(settings)
-
-    global_startup_watchdog.report_progress("container_bootstrap", lease_seconds=60.0)
-    container = bootstrap_application(
-        settings=settings,
-        overrides=build_interface_overrides(is_dry_run=is_dry_run),
-    )
-
-    global_startup_watchdog.report_progress("database_initialization", lease_seconds=60.0)
-    logger.info("Initializing database...")
-    await cli_main.init_db()
-    await OnboardingService.warm_startup_caches()
-
-    standby_mode = False
-    if allow_onboarding and mode != "live" and not has_configured_llm_provider():
-        standby_mode = True
-        logger.info("[Onboarding] No LLM credentials configured yet; launching in Onboarding Standby Mode.")
-
-    if not standby_mode:
-        global_startup_watchdog.report_progress("startup_health_checks", lease_seconds=120.0)
-        logger.info("Running startup health checks...")
-        checks_ok = await cli_main.run_startup_checks(settings)
-        if not checks_ok:
-            if allow_onboarding and mode != "live":
-                standby_mode = True
-                logger.warning("[Onboarding] Startup checks incomplete; falling back to Onboarding Standby Mode.")
-            else:
-                logger.critical("Startup checks failed. Aborting.")
-                await cli_main.close_db()
-                sys.exit(1)
-
-    global_startup_watchdog.report_progress("agent_instantiation", lease_seconds=60.0)
-    agent_kwargs: dict[str, Any] = {"settings": settings, "dry_run": is_dry_run, "container": container}
-    if standby_mode:
-        agent_kwargs["standby_mode"] = True
-    agent = cli_main.TradingAgent(**agent_kwargs)
     try:
+        global_startup_watchdog.report_progress("container_bootstrap", lease_seconds=60.0)
+        container = bootstrap_application(
+            settings=settings,
+            overrides=build_interface_overrides(is_dry_run=is_dry_run),
+        )
+
+        global_startup_watchdog.report_progress("database_initialization", lease_seconds=60.0)
+        logger.info("Initializing database...")
+        await cli_main.init_db()
+        await OnboardingService.warm_startup_caches()
+
+        standby_mode = False
+        if allow_onboarding and mode != "live" and not has_configured_llm_provider():
+            standby_mode = True
+            logger.info("[Onboarding] No LLM credentials configured yet; launching in Onboarding Standby Mode.")
+
+        if not standby_mode:
+            global_startup_watchdog.report_progress("startup_health_checks", lease_seconds=120.0)
+            logger.info("Running startup health checks...")
+            checks_ok = await cli_main.run_startup_checks(settings)
+            if not checks_ok:
+                if allow_onboarding and mode != "live":
+                    standby_mode = True
+                    logger.warning("[Onboarding] Startup checks incomplete; falling back to Onboarding Standby Mode.")
+                else:
+                    logger.critical("Startup checks failed. Aborting.")
+                    sys.exit(1)
+
+        global_startup_watchdog.report_progress("agent_instantiation", lease_seconds=60.0)
+        agent_kwargs: dict[str, Any] = {"settings": settings, "dry_run": is_dry_run, "container": container}
+        if standby_mode:
+            agent_kwargs["standby_mode"] = True
+        agent = cli_main.TradingAgent(**agent_kwargs)
         global_startup_watchdog.report_progress("agent_lifecycle_start", lease_seconds=90.0)
         await agent.start()
     finally:
         await cli_main.close_db()
+        await OnboardingService.shutdown_daemon_sidecars()

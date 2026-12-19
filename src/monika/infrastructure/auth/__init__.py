@@ -9,6 +9,7 @@ OAuth and Subscription Credential Management for Monika Trading Agent.
 from monika.infrastructure.auth.antigravity_bridge_launcher import (
     ensure_antigravity_bridge_running,
     probe_agy_cli_auth_status,
+    stop_antigravity_bridge,
 )
 from monika.infrastructure.auth.antigravity_bridge import (
     BRIDGE_PROTOCOL_VERSION,
@@ -165,4 +166,5 @@ __all__ = [
     "resolve_profile_paths",
     "save_oauth_account",
     "save_oauth_tokens",
+    "stop_antigravity_bridge",
 ]

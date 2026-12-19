@@ -21,6 +21,7 @@ from monika.infrastructure.ml.timesfm.sidecar import (
     is_sidecar_circuit_open,
     predict_via_sidecar_http,
     reset_sidecar_circuit,
+    stop_timesfm_sidecar,
     trip_sidecar_circuit,
 )
 
@@ -42,5 +43,6 @@ __all__ = [
     "predict_via_sidecar_http",
     "reset_sidecar_circuit",
     "save_neural_forecast",
+    "stop_timesfm_sidecar",
     "trip_sidecar_circuit",
 ]

@@ -116,6 +116,9 @@ class _FakeOperatorStore2C:
     async def ensure_runtime_sidecars(self, settings: Mapping[str, object]) -> None:
         return None
 
+    async def shutdown_runtime_sidecars(self) -> None:
+        return None
+
     async def run_mcp_stdio(self, settings: Mapping[str, object]) -> None:
         return None
 
@@ -1057,6 +1060,7 @@ async def test_config_management_and_onboarding_services_full_coverage(
         onb_mod.OnboardingService.configure_daemon_rate_limiters({})
         onb_mod.OnboardingService.configure_alembic_logging()
         await onb_mod.OnboardingService.ensure_daemon_sidecars({})
+        await onb_mod.OnboardingService.shutdown_daemon_sidecars()
         monkeypatch.setattr(onb_mod, "ensure_infra_ports_registered", lambda s: None)
         await onb_mod.OnboardingService.run_mcp_stdio({})
         assert onb_mod.OnboardingService.get_mcp_dispatcher_class()() == {"dispatcher": True}

@@ -7,11 +7,14 @@
 
 from __future__ import annotations
 
+import argparse
 import collections
 import json
+import logging
 import random
+import threading
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Protocol
 
 from monika.infrastructure.auth.acp_protocol import (
     BridgeState,
@@ -173,3 +176,77 @@ def handle_buffered_tool_chunk(
         headers_sent, sent_role = emit_delta({})
         last_hb_mono = now
     return headers_sent, sent_role, streamed_reasoning, last_hb_mono
+
+
+class ShutdownableServer(Protocol):
+    """Minimal HTTP server protocol required by `parent_watchdog`."""
+
+    def shutdown(self) -> None: ...
+
+
+def parse_bridge_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse optional CLI flags passed to the ACP bridge entrypoint."""
+    parser = argparse.ArgumentParser(description="Monika Antigravity ACP Bridge")
+    parser.add_argument(
+        "--parent-pid",
+        type=int,
+        default=None,
+        help="Parent PID to monitor for automatic shutdown",
+    )
+    args, _unknown = parser.parse_known_args(argv)
+    return args
+
+
+def parent_watchdog(
+    parent_pid: int,
+    stop_event: threading.Event,
+    server: ShutdownableServer | None = None,
+    poll_interval: float = 2.0,
+) -> None:
+    """Signal graceful HTTP server shutdown if the owning parent process exits."""
+    import psutil
+
+    bridge_logger = logging.getLogger("monika.antigravity_bridge")
+    while not stop_event.wait(poll_interval):
+        try:
+            proc = psutil.Process(parent_pid)
+            if not proc.is_running() or proc.status() == psutil.STATUS_ZOMBIE:
+                bridge_logger.warning(
+                    "Parent process %d terminated. Requesting graceful ACP bridge shutdown.",
+                    parent_pid,
+                )
+                break
+        except Exception:
+            bridge_logger.warning(
+                "Parent process %d not found. Requesting graceful ACP bridge shutdown.",
+                parent_pid,
+            )
+            break
+
+    stop_event.set()
+    if server is not None:
+        server.shutdown()
+
+
+def handle_admin_shutdown(
+    bridge_auth_token: str | None,
+    check_auth: Callable[[], bool],
+    drain_body: Callable[[], None],
+    send_json: Callable[[int, dict[str, Any]], None],
+    send_error: Callable[..., None],
+    shutdown_fn: Callable[[], None],
+) -> None:
+    """Validate bearer auth and schedule graceful HTTP server shutdown on a daemon thread."""
+    if not bridge_auth_token:
+        drain_body()
+        send_error(
+            503,
+            "503 service unavailable: Antigravity bridge token not initialized",
+            code="bridge_token_missing",
+        )
+        return
+    if not check_auth():
+        return
+    drain_body()
+    send_json(200, {"status": "shutting_down", "message": "Antigravity ACP Bridge stopping."})
+    threading.Thread(target=shutdown_fn, daemon=True, name="acp-bridge-shutdown").start()

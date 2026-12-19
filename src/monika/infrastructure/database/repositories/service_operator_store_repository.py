@@ -246,6 +246,23 @@ class SqlAlchemyServiceOperatorStoreRepository:
         except Exception as exc:
             logger.warning("[EA-Sync] Notice while syncing AIAgent_EA: %s", exc)
 
+    async def shutdown_runtime_sidecars(self) -> None:
+        try:
+            from monika.infrastructure.auth.antigravity_bridge_launcher import stop_antigravity_bridge
+
+            async with asyncio.timeout(5.0):
+                await asyncio.to_thread(stop_antigravity_bridge)
+        except Exception as exc:
+            logger.warning("[Antigravity] Notice while stopping Antigravity Bridge: %s", exc)
+
+        try:
+            from monika.infrastructure.ml.timesfm_engine import stop_timesfm_sidecar
+
+            async with asyncio.timeout(5.0):
+                await asyncio.to_thread(stop_timesfm_sidecar)
+        except Exception as exc:
+            logger.warning("[TimesFM] Notice while stopping TimesFM Sidecar: %s", exc)
+
     async def run_mcp_stdio(self, settings: Mapping[str, object]) -> None:
         from monika.infrastructure.mcp.dispatcher import MonikaMcpDispatcher
 

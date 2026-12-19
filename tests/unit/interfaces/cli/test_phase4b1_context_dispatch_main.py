@@ -210,11 +210,22 @@ async def test_context_all_branches(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     assert ctx_mod.is_daemon_running("http://127.0.0.1:8000") is False
 
     # spawn_daemon_background branches (win32 and linux)
-    monkeypatch.setattr(ctx_mod.subprocess, "Popen", lambda *a, **kw: SimpleNamespace(pid=777))
+    seen_popen_kwargs: list[dict[str, object]] = []
+
+    def _capture_popen(*a: object, **kw: object) -> SimpleNamespace:
+        seen_popen_kwargs.append(dict(kw))
+        return SimpleNamespace(pid=777)
+
+    monkeypatch.setattr(ctx_mod.subprocess, "Popen", _capture_popen)
     with monkeypatch.context() as mp:
         mp.setattr(ctx_mod.sys, "platform", "win32")
         mp.setenv("PYTHONPATH", "")
         assert ctx_mod.spawn_daemon_background(mode="live", config_path="cfg.yaml") == 777
+        win_flags = seen_popen_kwargs[-1]["creationflags"]
+        assert isinstance(win_flags, int)
+        assert win_flags & 0x08000000
+        assert win_flags & 0x00000200
+        assert not (win_flags & 0x00000008)
         mp.setattr(ctx_mod.sys, "platform", "linux")
         mp.setenv("PYTHONPATH", str(tmp_path))
         assert ctx_mod.spawn_daemon_background(mode="paper") == 777

@@ -17,6 +17,7 @@ import logging
 import select
 import socket
 import subprocess
+import threading
 import time
 from typing import Any
 import uuid
@@ -25,7 +26,10 @@ from monika.infrastructure.auth._acp_http_helpers import (
     apply_model_cooldown,
     build_error_json_body,
     build_models_list_payload,
+    handle_admin_shutdown,
     handle_buffered_tool_chunk,
+    parent_watchdog,
+    parse_bridge_cli_args,
     parse_json_request_body,
     reserve_execution_window_or_error,
     should_defer_sse_banner_prefix,
@@ -255,6 +259,17 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
             self._drain_request_body()
             info = _POOL.refresh_from_catalog(force=True, default_state=_STATE)
             self._send_json(200, info)
+            return
+
+        if path == "/v1/admin/shutdown":
+            handle_admin_shutdown(
+                _BRIDGE_AUTH_TOKEN,
+                self._check_bearer_auth,
+                self._drain_request_body,
+                self._send_json,
+                self._send_error_json,
+                lambda: self.server.shutdown(),
+            )
             return
 
         if path not in ("/chat/completions", "/v1/chat/completions"):
@@ -664,9 +679,11 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
         )
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     """Start the hardened Antigravity ACP HTTP bridge on loopback only."""
     global _BRIDGE_AUTH_TOKEN
+
+    args = parse_bridge_cli_args(argv)
 
     logging.basicConfig(
         level=logging.INFO,
@@ -695,8 +712,10 @@ def main() -> int:
         daemon_threads = True
 
     server = _ReusableThreadingHTTPServer(("127.0.0.1", PORT), AntigravityBridgeHandler)
+    stop_event = threading.Event()
 
     def _cleanup() -> None:
+        stop_event.set()
         try:
             _WORKER.shutdown()
             _POOL.shutdown_all()
@@ -705,6 +724,13 @@ def main() -> int:
             safe_unlink_private_file(run_dir / ".bridge_token")
 
     atexit.register(_cleanup)
+    if args.parent_pid:
+        threading.Thread(
+            target=parent_watchdog,
+            args=(args.parent_pid, stop_event, server),
+            daemon=True,
+            name="acp-parent-watchdog",
+        ).start()
     logger.info(
         "Antigravity ACP Bridge v%s listening on http://127.0.0.1:%d/v1 (transport=acp, sandbox=%s)",
         BRIDGE_PROTOCOL_VERSION,
@@ -761,6 +787,7 @@ __all__ = [
     "get_antigravity_gemini_dir",
     "get_antigravity_sandbox_dir",
     "main",
+    "parent_watchdog",
     "resolve_model_with_effort",
     "subprocess",
     "write_bridge_token",

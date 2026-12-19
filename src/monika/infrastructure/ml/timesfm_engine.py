@@ -19,6 +19,7 @@ from monika.infrastructure.ml.timesfm import (
     get_timesfm_sidecar_token,
     is_sidecar_circuit_open,
     reset_sidecar_circuit,
+    stop_timesfm_sidecar,
     trip_sidecar_circuit,
 )
 
@@ -33,5 +34,6 @@ __all__ = [
     "get_timesfm_sidecar_token",
     "is_sidecar_circuit_open",
     "reset_sidecar_circuit",
+    "stop_timesfm_sidecar",
     "trip_sidecar_circuit",
 ]

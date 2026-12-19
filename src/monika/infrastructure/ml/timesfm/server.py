@@ -46,6 +46,8 @@ _model_load_error: Optional[str] = None
 _device = "cpu"
 _model_id = "google/timesfm-3.0-pytorch"
 _SIDECAR_AUTH_TOKEN: str = ""
+_active_server: Optional[_StoppableServer] = None
+_active_stop_event: Optional[threading.Event] = None
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _MAX_CONTEXT_POINTS = 4096
 _MAX_HORIZON_STEPS = 168
@@ -208,6 +210,16 @@ def health() -> Dict[str, Any]:
     }
 
 
+@app.post("/shutdown", dependencies=[Depends(_verify_bearer_token)])
+def shutdown_sidecar() -> Dict[str, str]:
+    """Trigger graceful uvicorn shutdown when requested by the owning Monika daemon."""
+    if _active_server is not None:
+        _active_server.should_exit = True
+    if _active_stop_event is not None:
+        _active_stop_event.set()
+    return {"status": "shutting_down"}
+
+
 @app.post("/predict", response_model=PredictResponse, dependencies=[Depends(_verify_bearer_token)])
 def predict(req: PredictRequest) -> PredictResponse:
     global _model
@@ -311,7 +323,7 @@ def parent_watchdog(
 
 
 def main() -> int:
-    global _SIDECAR_AUTH_TOKEN, _device, _model_id
+    global _SIDECAR_AUTH_TOKEN, _active_server, _active_stop_event, _device, _model_id
 
     logging.basicConfig(
         level=logging.INFO,
@@ -357,6 +369,8 @@ def main() -> int:
 
     config = uvicorn.Config(app, host=args.host, port=args.port, log_level="info")
     server = uvicorn.Server(config)
+    _active_server = server
+    _active_stop_event = stop_event
 
     if args.parent_pid:
         t = threading.Thread(
@@ -369,6 +383,8 @@ def main() -> int:
     try:
         server.run()
     finally:
+        _active_server = None
+        _active_stop_event = None
         _cleanup()
     return 0
 

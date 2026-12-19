@@ -1236,9 +1236,18 @@ async def test_openai_client_completion_flow_chat_and_subproviders(monkeypatch: 
             assert nr_mod.is_9router_alive() is False
 
         with monkeypatch.context() as mp:
+            import os
+
+            seen_nr_kwargs: list[dict[str, object]] = []
             mp.setattr("shutil.which", lambda name: "/usr/bin/9router" if name == "9router" else None)
-            mp.setattr("subprocess.Popen", lambda *_a, **_kw: None)
+            mp.setattr("subprocess.Popen", lambda *_a, **kw: seen_nr_kwargs.append(dict(kw)))
             assert nr_mod._spawn_9router_process() is True
+            if os.name == "nt":
+                nr_flags = seen_nr_kwargs[-1]["creationflags"]
+                assert isinstance(nr_flags, int)
+                assert nr_flags & 0x08000000
+                assert nr_flags & 0x00000200
+                assert not (nr_flags & 0x00000008)
             mp.setattr(
                 "shutil.which",
                 lambda name: "/usr/bin/npx.cmd" if name == "npx.cmd" else ("/usr/bin/npx" if name == "npx" else None),

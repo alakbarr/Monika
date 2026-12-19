@@ -115,6 +115,9 @@ class _FakeOpStore2D:
     async def ensure_runtime_sidecars(self, settings: Mapping[str, object]) -> None:
         return None
 
+    async def shutdown_runtime_sidecars(self) -> None:
+        return None
+
     async def run_mcp_stdio(self, settings: Mapping[str, object]) -> None:
         return None
 

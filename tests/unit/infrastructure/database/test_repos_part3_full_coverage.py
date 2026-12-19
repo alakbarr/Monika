@@ -3225,6 +3225,18 @@ async def test_service_operator_and_token_audit_repositories(
     )
     await op_repo.ensure_runtime_sidecars({"timesfm": {"enabled": True, "mode": "sidecar"}})
 
+    stopped_calls: list[str] = []
+    monkeypatch.setattr(agy_launcher_mod, "stop_antigravity_bridge", lambda: stopped_calls.append("agy") or True)
+    monkeypatch.setattr(tfm_mod, "stop_timesfm_sidecar", lambda: stopped_calls.append("tfm") or True)
+    await op_repo.shutdown_runtime_sidecars()
+    assert stopped_calls == ["agy", "tfm"]
+
+    monkeypatch.setattr(
+        agy_launcher_mod, "stop_antigravity_bridge", lambda: (_ for _ in ()).throw(RuntimeError("agy stop err"))
+    )
+    monkeypatch.setattr(tfm_mod, "stop_timesfm_sidecar", lambda: (_ for _ in ()).throw(RuntimeError("tfm stop err")))
+    await op_repo.shutdown_runtime_sidecars()
+
     import monika.infrastructure.mcp.dispatcher as mcp_disp_mod
 
     async def _noop_stdio(self: Any) -> None:

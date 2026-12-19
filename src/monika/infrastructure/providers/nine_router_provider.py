@@ -287,11 +287,11 @@ def _spawn_9router_process() -> bool:
 
     logger.info(f"[9Router] Starting 9Router AI Gateway automatically: {' '.join(cmd)}...")
     if os.name == "nt":
-        CREATE_NEW_PROCESS_GROUP = 0x00000200
-        DETACHED_PROCESS = 0x00000008
+        create_no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        create_new_process_group = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
         subprocess.Popen(
             cmd,
-            creationflags=CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS,
+            creationflags=create_no_window | create_new_process_group,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             stdin=subprocess.DEVNULL,

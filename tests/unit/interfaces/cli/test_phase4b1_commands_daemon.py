@@ -358,7 +358,13 @@ async def test_daemon_positions_and_runner_all_branches(monkeypatch: pytest.Monk
     async def ok_checks(s: object) -> bool:
         return True
 
+    sidecar_shutdowns: list[str] = []
+
+    async def track_shutdown() -> None:
+        sidecar_shutdowns.append("shutdown")
+
     monkeypatch.setattr(onb_mod.OnboardingService, "ensure_daemon_sidecars", staticmethod(noop_sidecars))
+    monkeypatch.setattr(onb_mod.OnboardingService, "shutdown_daemon_sidecars", staticmethod(track_shutdown))
     monkeypatch.setattr(boot_mod, "bootstrap_application", lambda **kw: SimpleNamespace())
     monkeypatch.setattr(rw_mod, "build_interface_overrides", lambda is_dry_run=True: {})
     monkeypatch.setattr(cli_main, "close_db", noop_close, raising=False)
@@ -369,6 +375,7 @@ async def test_daemon_positions_and_runner_all_branches(monkeypatch: pytest.Monk
         await daemon_run_mod._acli_run(SimpleNamespace(mode="live", confirm_live=False, auto_execute=True))
     assert e_chk.value.code == 1
     assert os.environ.get("PAPER_TRADING_MODE") == "false"
+    assert len(sidecar_shutdowns) == 1
 
     # trial paper run through agent.start()
     monkeypatch.chdir(tmp_path)
@@ -387,3 +394,4 @@ async def test_daemon_positions_and_runner_all_branches(monkeypatch: pytest.Monk
     await daemon_run_mod._acli_run(SimpleNamespace(mode="paper"))
     assert started == ["started"]
     assert os.environ.get("PAPER_TRADING_MODE") == "true"
+    assert len(sidecar_shutdowns) == 2

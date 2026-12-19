@@ -240,6 +240,14 @@ def test_ensure_antigravity_bridge_running_stale_pid_and_spawn(tmp_path: Path):
         assert ag_launcher.ensure_antigravity_bridge_running("http://127.0.0.1:8899/v1", wait_seconds=2.0) is True
         mock_kill.assert_called_once_with(424242, kill_process_group=False)
         assert mock_popen.called
+        spawn_cmd = mock_popen.call_args.args[0]
+        assert "--parent-pid" in spawn_cmd
+        assert spawn_cmd[spawn_cmd.index("--parent-pid") + 1].isdigit()
+        if os.name == "nt":
+            flags = mock_popen.call_args.kwargs["creationflags"]
+            assert flags & 0x08000000
+            assert flags & 0x00000200
+            assert not (flags & 0x00000008)
         spawn_env = mock_popen.call_args.kwargs["env"]
         assert spawn_env["ANTIGRAVITY_PORT"] == "8899"
         assert spawn_env["ANTIGRAVITY_CLI_PATH"] == str(fake_agy)

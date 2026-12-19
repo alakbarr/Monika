@@ -385,6 +385,7 @@ def terminate_pid_tree(pid: int | None, *, kill_process_group: bool = False) -> 
                 stderr=subprocess.DEVNULL,
                 timeout=5,
                 check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
             )
             return True
         if kill_process_group:
