@@ -347,15 +347,19 @@ async def test_adversarial_dashboard_endpoints_end_to_end(
                 key="skill_attribution_valid_skill",
                 value=json.dumps({"skill_name": "valid_skill", "win_rate": float("nan")}),
             ),
-            CentralBankRateExpectation(bank="ECB", meeting_date="2026-12-18", current_rate=3.25),
-            CentralBankRateExpectation(bank="FED", meeting_date="2026-12-18", current_rate=0.0),
+            CentralBankRateExpectation(
+                bank="ECB", meeting_date=(base_t + timedelta(days=30)).strftime("%Y-%m-%d"), current_rate=3.25
+            ),
+            CentralBankRateExpectation(
+                bank="FED", meeting_date=(base_t + timedelta(days=30)).strftime("%Y-%m-%d"), current_rate=0.0
+            ),
             FedWatchProbability(
-                meeting_date="2026-12-18",
+                meeting_date=(base_t + timedelta(days=30)).strftime("%Y-%m-%d"),
                 probabilities_json=json.dumps({"current_rate_ref": "4.25", "hold": 0.9}),
                 fetched_at=base_t,
             ),
             FedWatchProbability(
-                meeting_date="2027-01-28",
+                meeting_date=(base_t + timedelta(days=60)).strftime("%Y-%m-%d"),
                 probabilities_json=json.dumps({"current_rate_ref": "bad", "hold": 0.8}),
                 fetched_at=base_t,
             ),
