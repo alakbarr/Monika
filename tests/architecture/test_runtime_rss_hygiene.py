@@ -64,3 +64,32 @@ print("WAVE1_RSS_CLEAN")
     proc = _run_clean_subprocess(script)
     assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
     assert "WAVE1_RSS_CLEAN" in proc.stdout
+
+
+def test_wave5_and_wave6_zero_matplotlib_and_lazy_adapters() -> None:
+    script = """
+import sys
+import numpy as np
+from monika.infrastructure.adapters import FileAlphaCatalogAdapter
+from monika.application.analytics.chart_generator import generate_equity_curve_chart
+from monika.application.analytics import _institutional_chart_renderer, _workspace_chart_renderer
+from monika.application.analysis.validators import multi_tf_chart_renderer, chart_visual_auditor
+from monika.core.native.rust_bridge import render_candlestick_png_f64, render_multi_tf_png_f64
+
+assert FileAlphaCatalogAdapter is not None
+buf_empty, _ = generate_equity_curve_chart([], title="EMPTY")
+assert buf_empty.getvalue()[:8] == b"\\x89PNG\\r\\n\\x1a\\n"
+buf_eq, _ = generate_equity_curve_chart([{"equity": float(10000 + i * 25)} for i in range(10)], title="EQ")
+assert buf_eq.getvalue()[:8] == b"\\x89PNG\\r\\n\\x1a\\n"
+closes = np.linspace(100.0, 110.0, 20)
+p = {"opens": closes - 0.2, "highs": closes + 0.5, "lows": closes - 0.5, "closes": closes, "title": "EURUSD H1"}
+assert render_candlestick_png_f64(p, width=640, height=360)[:8] == b"\\x89PNG\\r\\n\\x1a\\n"
+assert render_multi_tf_png_f64([p, p, p, p], width=800, height=600, header="MTF")[:8] == b"\\x89PNG\\r\\n\\x1a\\n"
+
+for forbidden in ("matplotlib", "mplfinance", "playwright", "bs4", "arch", "scipy", "statsmodels"):
+    assert forbidden not in sys.modules, f"{forbidden} was eagerly imported!"
+print("WAVE5_6_RSS_CLEAN")
+"""
+    proc = _run_clean_subprocess(script)
+    assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
+    assert "WAVE5_6_RSS_CLEAN" in proc.stdout

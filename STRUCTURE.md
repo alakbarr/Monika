@@ -1137,7 +1137,9 @@ Monika/
 │       │   │   │   │   │   └── turnover.rs
 │       │   │   │   │   ├── security/
 │       │   │   │   │   │   ├── injection_prefilter.rs
-│       │   │   │   │   │   └── mod.rs
+│       │   │   │   │   │   ├── log_redactor.rs
+│       │   │   │   │   │   ├── mod.rs
+│       │   │   │   │   │   └── terminal_prefilter.rs
 │       │   │   │   │   ├── simulation/
 │       │   │   │   │   │   ├── alignment.rs
 │       │   │   │   │   │   ├── metrics.rs
@@ -1168,9 +1170,13 @@ Monika/
 │       │   │   │   │   │   ├── rolling_2d.rs
 │       │   │   │   │   │   └── volatility.rs
 │       │   │   │   │   ├── text/
+│       │   │   │   │   │   ├── dedup.rs
+│       │   │   │   │   │   ├── doc_score.rs
 │       │   │   │   │   │   ├── html_strip.rs
 │       │   │   │   │   │   ├── jaccard.rs
-│       │   │   │   │   │   └── mod.rs
+│       │   │   │   │   │   ├── mod.rs
+│       │   │   │   │   │   ├── news_verify.rs
+│       │   │   │   │   │   └── telegram_html.rs
 │       │   │   │   │   ├── error.rs
 │       │   │   │   │   ├── ffi_check.rs
 │       │   │   │   │   ├── lib.rs
@@ -1188,6 +1194,7 @@ Monika/
 │       │   │   ├── _qlib_ffi.py
 │       │   │   ├── _quant_ffi.py
 │       │   │   ├── _risk_ffi.py
+│       │   │   ├── _security_ffi.py
 │       │   │   ├── _smc_advanced_ffi.py
 │       │   │   ├── _smc_ffi.py
 │       │   │   ├── _stats_ffi.py
@@ -4722,4 +4729,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 466 | **Total Tracked Files**: 4225
+**Total Tracked Directories**: 466 | **Total Tracked Files**: 4232

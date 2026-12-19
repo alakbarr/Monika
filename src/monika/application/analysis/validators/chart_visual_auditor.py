@@ -8,9 +8,6 @@ from collections.abc import Mapping, Sequence
 import io
 from typing import Any, Optional
 
-import matplotlib.patches as patches
-import matplotlib.pyplot as plt
-import mplfinance as mpf
 import pandas as pd
 
 from monika.application.analysis.validators._decision_validator_helpers import (
@@ -19,7 +16,7 @@ from monika.application.analysis.validators._decision_validator_helpers import (
 )
 from monika.application.analysis.validators.multi_tf_chart_renderer import render_multi_tf_chart_png
 from monika.application.analytics._institutional_chart_renderer import (
-    TV_DARK_STYLE,
+    _get_tv_dark_style,
     _normalize_ohlcv_df,
 )
 from monika.core.primitives.decision_primitives import (
@@ -126,6 +123,14 @@ def render_zoma_chart_png(
 
     if len(df) < 2:
         return None, {"symbol": symbol, "direction": dir_up, "error": "insufficient_ohlcv_bars"}
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.patches as patches
+    import matplotlib.pyplot as plt
+    import mplfinance as mpf
+
     if len(df) > max_bars:
         df = df.iloc[-max_bars:]
 
@@ -151,7 +156,7 @@ def render_zoma_chart_png(
     fig, axes = mpf.plot(
         df,
         type="candle",
-        style=TV_DARK_STYLE,
+        style=_get_tv_dark_style(),
         addplot=addplots,
         volume=False,
         figsize=(9.0, 5.0),

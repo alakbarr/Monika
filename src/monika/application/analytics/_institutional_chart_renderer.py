@@ -20,15 +20,11 @@ import html
 import io
 import logging
 import math
-from typing import Any, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Optional, Sequence
 
-import matplotlib
+if TYPE_CHECKING:
+    TV_DARK_STYLE: Any
 
-matplotlib.use("Agg")
-import matplotlib.lines as mlines
-import matplotlib.patches as patches
-import matplotlib.pyplot as plt
-import mplfinance as mpf
 import numpy as np
 import pandas as pd
 
@@ -37,31 +33,50 @@ from monika.domain.indicators.classic import compute_moving_averages
 
 logger = logging.getLogger("TradingAgent.ChartRenderer")
 
-TV_DARK_STYLE = mpf.make_mpf_style(
-    base_mpf_style="nightclouds",
-    marketcolors=mpf.make_marketcolors(
-        up="#26A69A",
-        down="#EF5350",
-        wick={"up": "#26A69A", "down": "#EF5350"},
-        edge={"up": "#26A69A", "down": "#EF5350"},
-        volume={"up": "#26A69A", "down": "#EF5350"},
-    ),
-    gridcolor="#252A36",
-    gridstyle=":",
-    y_on_right=True,
-    rc={
-        "font.size": 8,
-        "axes.titlesize": 10,
-        "axes.labelsize": 8,
-        "xtick.labelsize": 7.5,
-        "ytick.labelsize": 7.5,
-        "figure.facecolor": "#131722",
-        "axes.facecolor": "#131722",
-        "axes.edgecolor": "#2A2E39",
-        "xtick.color": "#9598A1",
-        "ytick.color": "#9598A1",
-    },
-)
+
+def _get_tv_dark_style() -> Any:
+    cached = globals().get("TV_DARK_STYLE")
+    if cached is not None:
+        return cached
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import mplfinance as mpf
+
+    style = mpf.make_mpf_style(
+        base_mpf_style="nightclouds",
+        marketcolors=mpf.make_marketcolors(
+            up="#26A69A",
+            down="#EF5350",
+            wick={"up": "#26A69A", "down": "#EF5350"},
+            edge={"up": "#26A69A", "down": "#EF5350"},
+            volume={"up": "#26A69A", "down": "#EF5350"},
+        ),
+        gridcolor="#252A36",
+        gridstyle=":",
+        y_on_right=True,
+        rc={
+            "font.size": 8,
+            "axes.titlesize": 10,
+            "axes.labelsize": 8,
+            "xtick.labelsize": 7.5,
+            "ytick.labelsize": 7.5,
+            "figure.facecolor": "#131722",
+            "axes.facecolor": "#131722",
+            "axes.edgecolor": "#2A2E39",
+            "xtick.color": "#9598A1",
+            "ytick.color": "#9598A1",
+        },
+    )
+    globals()["TV_DARK_STYLE"] = style
+    return style
+
+
+def __getattr__(name: str) -> Any:
+    if name == "TV_DARK_STYLE":
+        return _get_tv_dark_style()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 _EMA_STYLES: dict[int, tuple[str, float]] = {
     20: ("#F5B700", 1.25),
@@ -298,6 +313,15 @@ def generate_institutional_smc_chart(
                 visible_emas[p] = pd.Series(tail_vals, index=df.index)
 
     add_plots: list[Any] = []
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.lines as mlines
+    import matplotlib.patches as patches
+    import matplotlib.pyplot as plt
+    import mplfinance as mpf
+
+    tv_style = _get_tv_dark_style()
     if indicators:
         for name, values in indicators.items():
             if len(values) == len(df):
@@ -317,7 +341,7 @@ def generate_institutional_smc_chart(
 
     plot_kwargs: dict[str, Any] = {
         "type": "candle",
-        "style": TV_DARK_STYLE,
+        "style": tv_style,
         "volume": has_volume,
         "figsize": (11.2, 6.4),
         "returnfig": True,

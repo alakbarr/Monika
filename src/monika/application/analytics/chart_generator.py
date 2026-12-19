@@ -12,23 +12,29 @@ Gaya tampilan gelap (dark theme) yang selaras dengan terminal trading.
 
 import io
 import logging
+from typing import TYPE_CHECKING, Any
 
+if TYPE_CHECKING:
+    DARK_STYLE: Any
 
-import matplotlib
-
-matplotlib.use("Agg")  # Headless mode — wajib sebelum import mplfinance
-import matplotlib.pyplot as plt
 import pandas as pd
 
 from monika.application.analytics._institutional_chart_renderer import (
     AnnotatedChartBuffer,
-    TV_DARK_STYLE,
     generate_institutional_smc_chart,
 )
 
 logger = logging.getLogger("TradingAgent.ChartGenerator")
 
-DARK_STYLE = TV_DARK_STYLE
+
+def __getattr__(name: str) -> Any:
+    if name == "DARK_STYLE":
+        from monika.application.analytics._institutional_chart_renderer import _get_tv_dark_style
+
+        val = _get_tv_dark_style()
+        globals()["DARK_STYLE"] = val
+        return val
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def generate_candlestick_chart(
@@ -122,6 +128,16 @@ def generate_equity_curve_chart(
     """
 
     if not records:
+        from monika.core.native.rust_bridge import render_equity_png_f64
+
+        png_empty = render_equity_png_f64(None, width=1000, height=500, title=title)
+        if png_empty is not None:
+            return io.BytesIO(png_empty), None
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
         fig, ax = plt.subplots(figsize=(10, 5), facecolor="#131722")
         ax.set_facecolor("#131722")
         ax.text(0.5, 0.5, "No closed trades recorded yet", color="#888888", ha="center", va="center")
@@ -143,6 +159,29 @@ def generate_equity_curve_chart(
         df["equity"] = initial + df["pnl"].cumsum()
 
     equity = df["equity"].values
+    from monika.core.native.rust_bridge import render_equity_png_f64
+
+    png_bytes = render_equity_png_f64(equity, width=1200, height=640, title=title)
+    if png_bytes is not None:
+        buf = io.BytesIO(png_bytes)
+        saved_path = None
+        if save_to_disk:
+            from monika.core.paths import get_data_dir
+            import monika.core.primitives.clock as clock
+
+            out_dir = get_data_dir() / "charts"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            ts_str = clock.now().strftime("%Y%m%d_%H%M%S")
+            saved_path = str(out_dir / f"equity_curve_{ts_str}.png")
+            with open(saved_path, "wb") as f:
+                f.write(png_bytes)
+        return buf, saved_path
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
     peak = pd.Series(equity).cummax()
     dd_pct = (equity - peak) / peak * 100.0
 

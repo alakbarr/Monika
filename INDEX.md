@@ -1186,6 +1186,19 @@
   - `sim_trade_outcome_f64(direction: int, entry_price: float, sl: float, ...) -> Optional[dict[str, Any]]`: Simulates zero-lookahead forward intra-bar trade outcome.
   - `sim_batch_trade_outcomes_f64(directions: Sequence[int] | np.ndarray, signal_bar_indices: Sequence[int] | np.ndarray, entry_prices: Sequence[float] | np.ndarray, ...) -> Optional[list[dict[str, Any]]]`: Batch zero-lookahead forward intra-bar trade outcome simulation across one OHLCV series.
 
+#### `_security_ffi.py`
+- **Path**: [`src/monika/core/native/_security_ffi.py`](src/monika/core/native/_security_ffi.py)
+- **Top-Level Functions**:
+  - `register_signatures(lib: Any) -> None`: Register ctypes signatures for Wave 5 security and text kernels.
+  - `log_redact_needs_scan_utf8(text: str) -> Optional[bool]`: Return False if guaranteed clean of static redaction regexes, True if candidate, None on fallback.
+  - `terminal_guard_needs_check_utf8(cmd: str) -> Optional[bool]`: Return False if guaranteed clean of hardline blocklist triggers, True if candidate, None on fallback.
+  - `dedup_titles_utf8(titles: Sequence[str], threshold: float) -> Optional[list[bool]]`: Inverted-index polarity-aware title deduplication returning keep mask.
+  - `cluster_lessons_utf8(texts: Sequence[str], threshold: float) -> Optional[list[int]]`: Cluster lessons using Overlap/Simpson mean similarity across all cluster members.
+  - `currency_tags_utf8(text: str) -> Optional[list[str]]`: Extract canonical currency/asset tags using single-pass Aho-Corasick automaton.
+  - `keyword_classify_batch_utf8(texts: Sequence[str], shock_keywords: Sequence[str], high_keywords: Sequence[str]) -> Optional[tuple[list[int], list[list[str]]]]`: Batch-classify news impact (0=LOW, 1=MEDIUM, 2=HIGH) and currency tags via Aho-Corasick.
+  - `strip_unicode_emojis_utf8(text: str) -> Optional[str]`: Strip ONLY the 16 Unicode emoji ranges matching EMOJI_PATTERN.
+  - `score_sections_utf8(rel_path_low: str, headings_low: Sequence[str], bodies_low: Sequence[str], ...) -> Optional[list[float]]`: Score pre-lowercased markdown sections matching `doc_index_tool.py`.
+
 #### `_smc_advanced_ffi.py`
 - **Path**: [`src/monika/core/native/_smc_advanced_ffi.py`](src/monika/core/native/_smc_advanced_ffi.py)
 - **Top-Level Functions**:

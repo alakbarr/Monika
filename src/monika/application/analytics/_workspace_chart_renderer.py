@@ -10,12 +10,6 @@ from datetime import UTC, datetime
 import io
 from typing import Any, Optional
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.patches as patches
-import matplotlib.pyplot as plt
-import mplfinance as mpf
 import numpy as np
 import pandas as pd
 
@@ -40,18 +34,36 @@ from monika.domain.indicators.technical import (
     compute_yang_zhang_volatility,
 )
 
-DARK_STYLE = mpf.make_mpf_style(
-    base_mpf_style="nightclouds",
-    rc={
-        "font.size": 8,
-        "axes.titlesize": 10,
-        "axes.labelsize": 8,
-        "xtick.labelsize": 7,
-        "ytick.labelsize": 7,
-        "figure.facecolor": "#131722",
-        "axes.facecolor": "#131722",
-    },
-)
+
+def _get_dark_style() -> Any:
+    cached = globals().get("DARK_STYLE")
+    if cached is not None:
+        return cached
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import mplfinance as mpf
+
+    style = mpf.make_mpf_style(
+        base_mpf_style="nightclouds",
+        rc={
+            "font.size": 8,
+            "axes.titlesize": 10,
+            "axes.labelsize": 8,
+            "xtick.labelsize": 7,
+            "ytick.labelsize": 7,
+            "figure.facecolor": "#131722",
+            "axes.facecolor": "#131722",
+        },
+    )
+    globals()["DARK_STYLE"] = style
+    return style
+
+
+def __getattr__(name: str) -> Any:
+    if name == "DARK_STYLE":
+        return _get_dark_style()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def generate_configured_workspace_chart(
@@ -77,6 +89,15 @@ def generate_configured_workspace_chart(
     if ohlcv_rows is None or len(ohlcv_rows) < 2:
         count = len(ohlcv_rows) if ohlcv_rows is not None else 0
         raise ValueError(f"Insufficient OHLCV data for {symbol} ({count} candles)")
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.patches as patches
+    import matplotlib.pyplot as plt
+    import mplfinance as mpf
+
+    dark_style = _get_dark_style()
 
     df = pd.DataFrame(ohlcv_rows)
     col_map: dict[str, str] = {}
@@ -339,7 +360,7 @@ def generate_configured_workspace_chart(
 
     plot_kwargs: dict[str, Any] = {
         "type": "candle",
-        "style": DARK_STYLE,
+        "style": dark_style,
         "volume": False,
         "figsize": (12.8, max(7.2, fig_h + 1.2)) if hd_profile else (11, fig_h),
         "returnfig": True,
@@ -556,6 +577,8 @@ def _resolve_drawing_x(df: pd.DataFrame, raw_time: Any) -> float:
 
 
 def _render_user_drawings(main_ax: Any, df: pd.DataFrame, drawings: list[dict[str, Any]]) -> int:
+    import matplotlib.patches as patches
+
     """Composite persisted user drawings (horizontal, trendline, ray, rect, fib, text) onto main axis."""
     rendered = 0
     x_right = max(1.0, float(len(df) - 0.5))

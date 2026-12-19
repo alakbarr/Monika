@@ -12,16 +12,10 @@ import io
 import math
 from typing import Any, Mapping, Optional, Sequence
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.patches as patches
-import matplotlib.pyplot as plt
-import mplfinance as mpf
 import pandas as pd
 
 from monika.application.analytics._institutional_chart_renderer import (
-    TV_DARK_STYLE,
+    _get_tv_dark_style,
     _normalize_ohlcv_df,
     _to_naive_utc,
 )
@@ -129,6 +123,9 @@ def _plot_tf_panel(
         _plot_empty_panel(ax, tf_name)
         return {"bars": 0}
 
+    import matplotlib.patches as patches
+    import mplfinance as mpf
+
     df = df_full.iloc[-max_bars:] if len(df_full) > max_bars else df_full
     n_bars = len(df)
     closes_full = pd.Series(df_full["Close"].astype(float).tolist())
@@ -153,7 +150,7 @@ def _plot_tf_panel(
     mpf.plot(
         df,
         type="candle",
-        style=TV_DARK_STYLE,
+        style=_get_tv_dark_style(),
         ax=ax,
         volume=False,
         show_nontrading=False,
@@ -257,6 +254,11 @@ def render_multi_tf_chart_png(
     telemetry_summary: Optional[Mapping[str, Any]] = None,
 ) -> tuple[Optional[str], dict[str, Any]]:
     """Render 4-panel (D1 + H4 + H1 + M15) causal TradingView-dark chart and return `(b64_png, manifest)`."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
     sliced: dict[str, Optional[pd.DataFrame]] = {}
     tfs_available: list[str] = []
     for tf_name, max_bars, _ in _TF_PANEL_ORDER:

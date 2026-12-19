@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 import monika.core.native._alpha_ffi as _alpha_ffi
 import monika.core.native._bundle_ffi as _bundle_ffi
 import monika.core.native._calib_corr_ffi as _calib_corr_ffi
+import monika.core.native._charts_ffi as _charts_ffi
 import monika.core.native._ffi_loader as _ffi_loader
 import monika.core.native._indicators_ffi as _indicators_ffi
 import monika.core.native._portfolio_ffi as _portfolio_ffi
@@ -48,6 +49,16 @@ from monika.core.native._calib_corr_ffi import (
     fit_platt_scaling_f64,
     pearson_pair_f64,
     weekly_bootstrap_and_mc_f64,
+)
+from monika.core.native._charts_ffi import (
+    CChartCandlePanel,
+    CChartHLine,
+    CChartMarker,
+    CChartOverlayLine,
+    CChartZoneRect,
+    render_candlestick_png_f64,
+    render_equity_png_f64,
+    render_multi_tf_png_f64,
 )
 from monika.core.native._ffi_loader import (
     CPerformanceSummaryMetrics,
@@ -171,11 +182,21 @@ from monika.core.native._text_ffi import (
 )
 
 if TYPE_CHECKING:
-    from monika.core.native._ffi_loader import (
-        _LIB_INITIALIZED as _LIB_INITIALIZED,
-        _LIB_INSTANCE as _LIB_INSTANCE,
-        _LIB_LOAD_LOCK as _LIB_LOAD_LOCK,
+    from monika.core.native._charts_ffi import (
+        CChartCandlePanel,
+        CChartHLine,
+        CChartMarker,
+        CChartOverlayLine,
+        CChartZoneRect,
+        render_candlestick_png_f64,
+        render_equity_png_f64,
+        render_multi_tf_png_f64,
     )
+from monika.core.native._ffi_loader import (
+    _LIB_INITIALIZED as _LIB_INITIALIZED,
+    _LIB_INSTANCE as _LIB_INSTANCE,
+    _LIB_LOAD_LOCK as _LIB_LOAD_LOCK,
+)
 
 _LOADER_STATE_ATTRS: frozenset[str] = frozenset({"_LIB_INITIALIZED", "_LIB_INSTANCE", "_LIB_LOAD_LOCK"})
 _SUBMODULES = (
@@ -183,6 +204,7 @@ _SUBMODULES = (
     _alpha_ffi,
     _bundle_ffi,
     _calib_corr_ffi,
+    _charts_ffi,
     _indicators_ffi,
     _security_ffi,
     _smc_ffi,
@@ -202,6 +224,11 @@ __all__ = [
     "BUNDLE_FLAG_OBV",
     "BUNDLE_FLAG_YZ_AC1",
     "CCanonicalIndicatorConfig",
+    "CChartCandlePanel",
+    "CChartHLine",
+    "CChartMarker",
+    "CChartOverlayLine",
+    "CChartZoneRect",
     "CCY_BIT_NAMES",
     "CGarch11Result",
     "CPerformanceSummaryMetrics",
@@ -263,6 +290,9 @@ __all__ = [
     "pearson_pair_f64",
     "qlib158_batch_f64",
     "qlib158_factor_count",
+    "render_candlestick_png_f64",
+    "render_equity_png_f64",
+    "render_multi_tf_png_f64",
     "resample_candles_f64",
     "rolling_corr_f64",
     "rsi_f64",
