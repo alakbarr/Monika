@@ -425,7 +425,6 @@ fn eval_qlib158_into(
     }
 
     let any_fam = |fam: usize| -> bool { (0..5).any(|wi| slot_of[9 + fam * 5 + wi] >= 0) };
-    let any_win_fam = |wi: usize, fam: usize| -> bool { slot_of[9 + fam * 5 + wi] >= 0 };
 
     let need_dc = any_fam(20) || any_fam(21) || any_fam(22);
     let dc = if need_dc { build_diff(close) } else { Vec::new() };
@@ -497,233 +496,224 @@ fn eval_qlib158_into(
         Vec::new()
     };
 
-    for (wi, &w) in QLIB158_WINDOWS.iter().enumerate() {
-        let w_f = w as f64;
+    let out_addr = out.as_mut_ptr() as usize;
+    let slot_of_ref = &slot_of;
+    let up_ref = &up_arr;
+    let dn_ref = &dn_arr;
+    let dc_ref = &dc;
+    let dv_ref = &dv;
+    let logv_ref = &logv;
+    let cret_ref = &c_ret;
+    let logvr_ref = &logvr;
+    let arv_ref = &arv;
+    let min_wi_chunk = if n >= 512 { 1 } else { 5 };
 
-        let s_roc = slot_of[9 + wi];
-        if s_roc >= 0 {
-            let su = s_roc as usize;
-            let row = &mut out[su * n..(su + 1) * n];
-            row.fill(f64::NAN);
-            for i in w..n {
-                row[i] = safe_div(close[i], close[i - w]) - 1.0;
-            }
-        }
-
-        let s_beta = slot_of[9 + 3 * 5 + wi];
-        if s_beta >= 0 {
-            let su = s_beta as usize;
-            let row = &mut out[su * n..(su + 1) * n];
-            row.fill(f64::NAN);
-            for i in w..n {
-                row[i] = safe_div(close[i] - close[i - w], close[i]) / w_f;
-            }
-        }
-
-        let need_c_mean = any_win_fam(wi, 1) || any_win_fam(wi, 2) || any_win_fam(wi, 5);
-        let need_c_std = any_win_fam(wi, 2);
-        if need_c_mean {
-            let (c_mean, c_std) = rolling_mean_std(close, w, need_c_std);
-            if slot_of[9 + 5 + wi] >= 0 {
-                let su = slot_of[9 + 5 + wi] as usize;
-                let row = &mut out[su * n..(su + 1) * n];
-                for i in 0..n {
-                    row[i] = safe_div(c_mean[i], close[i]);
-                }
-            }
-            if slot_of[9 + 2 * 5 + wi] >= 0 {
-                let su = slot_of[9 + 2 * 5 + wi] as usize;
-                let row = &mut out[su * n..(su + 1) * n];
-                for i in 0..n {
-                    row[i] = safe_div(c_std[i], close[i]);
-                }
-            }
-            if slot_of[9 + 5 * 5 + wi] >= 0 {
-                let su = slot_of[9 + 5 * 5 + wi] as usize;
-                let row = &mut out[su * n..(su + 1) * n];
-                for i in 0..n {
-                    row[i] = safe_div(close[i] - c_mean[i], close[i]);
-                }
-            }
-        }
-
-        if slot_of[9 + 4 * 5 + wi] >= 0 {
-            let su = slot_of[9 + 4 * 5 + wi] as usize;
-            compute_rsqr(close, w, &mut out[su * n..(su + 1) * n]);
-        }
-
-        let need_h = any_win_fam(wi, 6) || any_win_fam(wi, 11) || any_win_fam(wi, 12) || any_win_fam(wi, 14);
-        let need_l = any_win_fam(wi, 7) || any_win_fam(wi, 11) || any_win_fam(wi, 13) || any_win_fam(wi, 14);
-        let (h_max, h_arg) = if need_h {
-            rolling_extrema_and_arg(high, w, true)
-        } else {
-            (Vec::new(), Vec::new())
+    crate::parallel::parallel_for_chunks(QLIB158_WINDOWS.len(), min_wi_chunk, |wi_start, wi_end| {
+        // SAFETY: Each slot_of[9 + fam * 5 + wi] holds a strictly unique row index assigned above.
+        let row_mut = |su: usize| -> &mut [f64] {
+            unsafe { slice::from_raw_parts_mut((out_addr as *mut f64).add(su * n), n) }
         };
-        let (l_min, l_arg) = if need_l {
-            rolling_extrema_and_arg(low, w, false)
-        } else {
-            (Vec::new(), Vec::new())
-        };
+        for wi in wi_start..wi_end {
+            let w = QLIB158_WINDOWS[wi];
+            let w_f = w as f64;
+            let any_win_fam_l = |fam: usize| -> bool { slot_of_ref[9 + fam * 5 + wi] >= 0 };
 
-        if slot_of[9 + 6 * 5 + wi] >= 0 {
-            let su = slot_of[9 + 6 * 5 + wi] as usize;
-            let row = &mut out[su * n..(su + 1) * n];
-            for i in 0..n {
-                row[i] = safe_div(h_max[i], close[i]);
-            }
-        }
-        if slot_of[9 + 7 * 5 + wi] >= 0 {
-            let su = slot_of[9 + 7 * 5 + wi] as usize;
-            let row = &mut out[su * n..(su + 1) * n];
-            for i in 0..n {
-                row[i] = safe_div(l_min[i], close[i]);
-            }
-        }
-        if slot_of[9 + 11 * 5 + wi] >= 0 {
-            let su = slot_of[9 + 11 * 5 + wi] as usize;
-            let row = &mut out[su * n..(su + 1) * n];
-            for i in 0..n {
-                row[i] = if close[i].is_finite() {
-                    safe_div(close[i] - l_min[i], h_max[i] - l_min[i])
-                } else {
-                    f64::NAN
-                };
-            }
-        }
-        if slot_of[9 + 12 * 5 + wi] >= 0 {
-            let su = slot_of[9 + 12 * 5 + wi] as usize;
-            let row = &mut out[su * n..(su + 1) * n];
-            for i in 0..n {
-                row[i] = h_arg[i] / w_f;
-            }
-        }
-        if slot_of[9 + 13 * 5 + wi] >= 0 {
-            let su = slot_of[9 + 13 * 5 + wi] as usize;
-            let row = &mut out[su * n..(su + 1) * n];
-            for i in 0..n {
-                row[i] = l_arg[i] / w_f;
-            }
-        }
-        if slot_of[9 + 14 * 5 + wi] >= 0 {
-            let su = slot_of[9 + 14 * 5 + wi] as usize;
-            let row = &mut out[su * n..(su + 1) * n];
-            for i in 0..n {
-                row[i] = (h_arg[i] - l_arg[i]) / w_f;
-            }
-        }
-
-        let need_q80 = any_win_fam(wi, 8);
-        let need_q20 = any_win_fam(wi, 9);
-        if need_q80 || need_q20 {
-            let (q80, q20) = rolling_quantiles(close, w, need_q80, need_q20);
-            if need_q80 {
-                let su = slot_of[9 + 8 * 5 + wi] as usize;
-                let row = &mut out[su * n..(su + 1) * n];
-                for i in 0..n {
-                    row[i] = safe_div(q80[i], close[i]);
+            let s_roc = slot_of_ref[9 + wi];
+            if s_roc >= 0 {
+                let row = row_mut(s_roc as usize);
+                row.fill(f64::NAN);
+                for i in w..n {
+                    row[i] = safe_div(close[i], close[i - w]) - 1.0;
                 }
             }
-            if need_q20 {
-                let su = slot_of[9 + 9 * 5 + wi] as usize;
-                let row = &mut out[su * n..(su + 1) * n];
-                for i in 0..n {
-                    row[i] = safe_div(q20[i], close[i]);
+
+            let s_beta = slot_of_ref[9 + 3 * 5 + wi];
+            if s_beta >= 0 {
+                let row = row_mut(s_beta as usize);
+                row.fill(f64::NAN);
+                for i in w..n {
+                    row[i] = safe_div(close[i] - close[i - w], close[i]) / w_f;
                 }
             }
-        }
 
-        if slot_of[9 + 10 * 5 + wi] >= 0 {
-            let su = slot_of[9 + 10 * 5 + wi] as usize;
-            compute_rank(close, w, &mut out[su * n..(su + 1) * n]);
-        }
-        if slot_of[9 + 15 * 5 + wi] >= 0 {
-            let su = slot_of[9 + 15 * 5 + wi] as usize;
-            compute_corr(close, &logv, w, &mut out[su * n..(su + 1) * n]);
-        }
-        if slot_of[9 + 16 * 5 + wi] >= 0 {
-            let su = slot_of[9 + 16 * 5 + wi] as usize;
-            compute_corr(&c_ret, &logvr, w, &mut out[su * n..(su + 1) * n]);
-        }
-
-        let need_up_w = any_win_fam(wi, 17) || any_win_fam(wi, 19);
-        let need_dn_w = any_win_fam(wi, 18) || any_win_fam(wi, 19);
-        if need_up_w || need_dn_w {
-            let up_m = if need_up_w { rolling_mean_std(&up_arr, w, false).0 } else { Vec::new() };
-            let dn_m = if need_dn_w { rolling_mean_std(&dn_arr, w, false).0 } else { Vec::new() };
-            if slot_of[9 + 17 * 5 + wi] >= 0 {
-                let su = slot_of[9 + 17 * 5 + wi] as usize;
-                out[su * n..(su + 1) * n].copy_from_slice(&up_m);
-            }
-            if slot_of[9 + 18 * 5 + wi] >= 0 {
-                let su = slot_of[9 + 18 * 5 + wi] as usize;
-                out[su * n..(su + 1) * n].copy_from_slice(&dn_m);
-            }
-            if slot_of[9 + 19 * 5 + wi] >= 0 {
-                let su = slot_of[9 + 19 * 5 + wi] as usize;
-                let row = &mut out[su * n..(su + 1) * n];
-                for i in 0..n {
-                    row[i] = up_m[i] - dn_m[i];
+            let need_c_mean = any_win_fam_l(1) || any_win_fam_l(2) || any_win_fam_l(5);
+            let need_c_std = any_win_fam_l(2);
+            if need_c_mean {
+                let (c_mean, c_std) = rolling_mean_std(close, w, need_c_std);
+                if slot_of_ref[9 + 5 + wi] >= 0 {
+                    let row = row_mut(slot_of_ref[9 + 5 + wi] as usize);
+                    for i in 0..n {
+                        row[i] = safe_div(c_mean[i], close[i]);
+                    }
+                }
+                if slot_of_ref[9 + 2 * 5 + wi] >= 0 {
+                    let row = row_mut(slot_of_ref[9 + 2 * 5 + wi] as usize);
+                    for i in 0..n {
+                        row[i] = safe_div(c_std[i], close[i]);
+                    }
+                }
+                if slot_of_ref[9 + 5 * 5 + wi] >= 0 {
+                    let row = row_mut(slot_of_ref[9 + 5 * 5 + wi] as usize);
+                    for i in 0..n {
+                        row[i] = safe_div(close[i] - c_mean[i], close[i]);
+                    }
                 }
             }
-        }
 
-        if slot_of[9 + 20 * 5 + wi] >= 0 {
-            let su = slot_of[9 + 20 * 5 + wi] as usize;
-            compute_diff_ratios(&dc, w, 0, &mut out[su * n..(su + 1) * n]);
-        }
-        if slot_of[9 + 21 * 5 + wi] >= 0 {
-            let su = slot_of[9 + 21 * 5 + wi] as usize;
-            compute_diff_ratios(&dc, w, 1, &mut out[su * n..(su + 1) * n]);
-        }
-        if slot_of[9 + 22 * 5 + wi] >= 0 {
-            let su = slot_of[9 + 22 * 5 + wi] as usize;
-            compute_diff_ratios(&dc, w, 2, &mut out[su * n..(su + 1) * n]);
-        }
+            if slot_of_ref[9 + 4 * 5 + wi] >= 0 {
+                compute_rsqr(close, w, row_mut(slot_of_ref[9 + 4 * 5 + wi] as usize));
+            }
 
-        let need_v_mean = any_win_fam(wi, 23) || any_win_fam(wi, 24);
-        let need_v_std = any_win_fam(wi, 24);
-        if need_v_mean {
-            let (v_mean, v_std) = rolling_mean_std(volume, w, need_v_std);
-            if slot_of[9 + 23 * 5 + wi] >= 0 {
-                let su = slot_of[9 + 23 * 5 + wi] as usize;
-                let row = &mut out[su * n..(su + 1) * n];
+            let need_h = any_win_fam_l(6) || any_win_fam_l(11) || any_win_fam_l(12) || any_win_fam_l(14);
+            let need_l = any_win_fam_l(7) || any_win_fam_l(11) || any_win_fam_l(13) || any_win_fam_l(14);
+            let (h_max, h_arg) = if need_h {
+                rolling_extrema_and_arg(high, w, true)
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            let (l_min, l_arg) = if need_l {
+                rolling_extrema_and_arg(low, w, false)
+            } else {
+                (Vec::new(), Vec::new())
+            };
+
+            if slot_of_ref[9 + 6 * 5 + wi] >= 0 {
+                let row = row_mut(slot_of_ref[9 + 6 * 5 + wi] as usize);
                 for i in 0..n {
-                    let denom = if volume[i].is_finite() { volume[i] + 1e-12 } else { f64::NAN };
-                    row[i] = safe_div(v_mean[i], denom);
+                    row[i] = safe_div(h_max[i], close[i]);
                 }
             }
-            if slot_of[9 + 24 * 5 + wi] >= 0 {
-                let su = slot_of[9 + 24 * 5 + wi] as usize;
-                let row = &mut out[su * n..(su + 1) * n];
+            if slot_of_ref[9 + 7 * 5 + wi] >= 0 {
+                let row = row_mut(slot_of_ref[9 + 7 * 5 + wi] as usize);
                 for i in 0..n {
-                    let denom = if volume[i].is_finite() { volume[i] + 1e-12 } else { f64::NAN };
-                    row[i] = safe_div(v_std[i], denom);
+                    row[i] = safe_div(l_min[i], close[i]);
                 }
             }
-        }
+            if slot_of_ref[9 + 11 * 5 + wi] >= 0 {
+                let row = row_mut(slot_of_ref[9 + 11 * 5 + wi] as usize);
+                for i in 0..n {
+                    row[i] = if close[i].is_finite() {
+                        safe_div(close[i] - l_min[i], h_max[i] - l_min[i])
+                    } else {
+                        f64::NAN
+                    };
+                }
+            }
+            if slot_of_ref[9 + 12 * 5 + wi] >= 0 {
+                let row = row_mut(slot_of_ref[9 + 12 * 5 + wi] as usize);
+                for i in 0..n {
+                    row[i] = h_arg[i] / w_f;
+                }
+            }
+            if slot_of_ref[9 + 13 * 5 + wi] >= 0 {
+                let row = row_mut(slot_of_ref[9 + 13 * 5 + wi] as usize);
+                for i in 0..n {
+                    row[i] = l_arg[i] / w_f;
+                }
+            }
+            if slot_of_ref[9 + 14 * 5 + wi] >= 0 {
+                let row = row_mut(slot_of_ref[9 + 14 * 5 + wi] as usize);
+                for i in 0..n {
+                    row[i] = (h_arg[i] - l_arg[i]) / w_f;
+                }
+            }
 
-        if slot_of[9 + 25 * 5 + wi] >= 0 {
-            let su = slot_of[9 + 25 * 5 + wi] as usize;
-            let (am, a_std) = rolling_mean_std(&arv, w, true);
-            let row = &mut out[su * n..(su + 1) * n];
-            for i in 0..n {
-                row[i] = safe_div(a_std[i], am[i]);
+            let need_q80 = any_win_fam_l(8);
+            let need_q20 = any_win_fam_l(9);
+            if need_q80 || need_q20 {
+                let (q80, q20) = rolling_quantiles(close, w, need_q80, need_q20);
+                if need_q80 {
+                    let row = row_mut(slot_of_ref[9 + 8 * 5 + wi] as usize);
+                    for i in 0..n {
+                        row[i] = safe_div(q80[i], close[i]);
+                    }
+                }
+                if need_q20 {
+                    let row = row_mut(slot_of_ref[9 + 9 * 5 + wi] as usize);
+                    for i in 0..n {
+                        row[i] = safe_div(q20[i], close[i]);
+                    }
+                }
+            }
+
+            if slot_of_ref[9 + 10 * 5 + wi] >= 0 {
+                compute_rank(close, w, row_mut(slot_of_ref[9 + 10 * 5 + wi] as usize));
+            }
+            if slot_of_ref[9 + 15 * 5 + wi] >= 0 {
+                compute_corr(close, logv_ref, w, row_mut(slot_of_ref[9 + 15 * 5 + wi] as usize));
+            }
+            if slot_of_ref[9 + 16 * 5 + wi] >= 0 {
+                compute_corr(cret_ref, logvr_ref, w, row_mut(slot_of_ref[9 + 16 * 5 + wi] as usize));
+            }
+
+            let need_up_w = any_win_fam_l(17) || any_win_fam_l(19);
+            let need_dn_w = any_win_fam_l(18) || any_win_fam_l(19);
+            if need_up_w || need_dn_w {
+                let up_m = if need_up_w { rolling_mean_std(up_ref, w, false).0 } else { Vec::new() };
+                let dn_m = if need_dn_w { rolling_mean_std(dn_ref, w, false).0 } else { Vec::new() };
+                if slot_of_ref[9 + 17 * 5 + wi] >= 0 {
+                    row_mut(slot_of_ref[9 + 17 * 5 + wi] as usize).copy_from_slice(&up_m);
+                }
+                if slot_of_ref[9 + 18 * 5 + wi] >= 0 {
+                    row_mut(slot_of_ref[9 + 18 * 5 + wi] as usize).copy_from_slice(&dn_m);
+                }
+                if slot_of_ref[9 + 19 * 5 + wi] >= 0 {
+                    let row = row_mut(slot_of_ref[9 + 19 * 5 + wi] as usize);
+                    for i in 0..n {
+                        row[i] = up_m[i] - dn_m[i];
+                    }
+                }
+            }
+
+            if slot_of_ref[9 + 20 * 5 + wi] >= 0 {
+                compute_diff_ratios(dc_ref, w, 0, row_mut(slot_of_ref[9 + 20 * 5 + wi] as usize));
+            }
+            if slot_of_ref[9 + 21 * 5 + wi] >= 0 {
+                compute_diff_ratios(dc_ref, w, 1, row_mut(slot_of_ref[9 + 21 * 5 + wi] as usize));
+            }
+            if slot_of_ref[9 + 22 * 5 + wi] >= 0 {
+                compute_diff_ratios(dc_ref, w, 2, row_mut(slot_of_ref[9 + 22 * 5 + wi] as usize));
+            }
+
+            let need_v_mean = any_win_fam_l(23) || any_win_fam_l(24);
+            let need_v_std = any_win_fam_l(24);
+            if need_v_mean {
+                let (v_mean, v_std) = rolling_mean_std(volume, w, need_v_std);
+                if slot_of_ref[9 + 23 * 5 + wi] >= 0 {
+                    let row = row_mut(slot_of_ref[9 + 23 * 5 + wi] as usize);
+                    for i in 0..n {
+                        let denom = if volume[i].is_finite() { volume[i] + 1e-12 } else { f64::NAN };
+                        row[i] = safe_div(v_mean[i], denom);
+                    }
+                }
+                if slot_of_ref[9 + 24 * 5 + wi] >= 0 {
+                    let row = row_mut(slot_of_ref[9 + 24 * 5 + wi] as usize);
+                    for i in 0..n {
+                        let denom = if volume[i].is_finite() { volume[i] + 1e-12 } else { f64::NAN };
+                        row[i] = safe_div(v_std[i], denom);
+                    }
+                }
+            }
+
+            if slot_of_ref[9 + 25 * 5 + wi] >= 0 {
+                let (am, a_std) = rolling_mean_std(arv_ref, w, true);
+                let row = row_mut(slot_of_ref[9 + 25 * 5 + wi] as usize);
+                for i in 0..n {
+                    row[i] = safe_div(a_std[i], am[i]);
+                }
+            }
+
+            if slot_of_ref[9 + 26 * 5 + wi] >= 0 {
+                compute_diff_ratios(dv_ref, w, 0, row_mut(slot_of_ref[9 + 26 * 5 + wi] as usize));
+            }
+            if slot_of_ref[9 + 27 * 5 + wi] >= 0 {
+                compute_diff_ratios(dv_ref, w, 1, row_mut(slot_of_ref[9 + 27 * 5 + wi] as usize));
+            }
+            if slot_of_ref[9 + 28 * 5 + wi] >= 0 {
+                compute_diff_ratios(dv_ref, w, 2, row_mut(slot_of_ref[9 + 28 * 5 + wi] as usize));
             }
         }
-
-        if slot_of[9 + 26 * 5 + wi] >= 0 {
-            let su = slot_of[9 + 26 * 5 + wi] as usize;
-            compute_diff_ratios(&dv, w, 0, &mut out[su * n..(su + 1) * n]);
-        }
-        if slot_of[9 + 27 * 5 + wi] >= 0 {
-            let su = slot_of[9 + 27 * 5 + wi] as usize;
-            compute_diff_ratios(&dv, w, 1, &mut out[su * n..(su + 1) * n]);
-        }
-        if slot_of[9 + 28 * 5 + wi] >= 0 {
-            let su = slot_of[9 + 28 * 5 + wi] as usize;
-            compute_diff_ratios(&dv, w, 2, &mut out[su * n..(su + 1) * n]);
-        }
-    }
+    });
 }
 
 /// Safe Tier 1 Rust API for fused batch Qlib-158 evaluation.

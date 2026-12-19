@@ -43,5 +43,14 @@ def compute(panel: dict | pd.DataFrame) -> pd.DataFrame | pd.Series:
     """Return inverse 60-day return-skewness cross-sectional z-score per stock."""
     close = panel["close"]
     daily_ret = safe_div(close - close.shift(1), close.shift(1))
+    if isinstance(daily_ret, pd.DataFrame) and len(daily_ret) >= 60:
+        import numpy as np
+
+        from monika.core.native.rust_bridge import ts_skew_2d_f64
+
+        rust_skew = ts_skew_2d_f64(daily_ret.to_numpy(dtype=np.float64, na_value=np.nan, copy=False), 60)
+        if rust_skew is not None:
+            skew = pd.DataFrame(rust_skew, index=daily_ret.index, columns=daily_ret.columns)
+            return cross_sectional_zscore(-skew)
     skew = daily_ret.rolling(window=60, min_periods=60).skew()
     return cross_sectional_zscore(-skew)

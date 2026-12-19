@@ -79,80 +79,95 @@ pub fn correlation_rewiring(
 
     let min_obs_event = (min_coverage * (event_window as f64)).ceil() as usize;
     let min_obs_calm = (min_coverage * (calm_window as f64)).ceil() as usize;
+    let t_start = warmup - 1;
+    let n_active = n_rows.saturating_sub(t_start);
+    let n_threads = crate::parallel::resolve_thread_count(n_active, 8);
+    let chunk_rows = n_active.div_ceil(n_threads.max(1));
 
-    // Pre-allocate scratch buffers once outside the bar loop (zero per-bar allocations).
-    let mut ev_scaled = vec![0.0; event_window * n_cols];
-    let mut ca_scaled = vec![0.0; calm_window * n_cols];
-    let mut ev_valid = vec![false; n_cols];
-    let mut ca_valid = vec![false; n_cols];
-    let mut row_sums = vec![0.0; n_cols];
-    let mut row_counts = vec![0usize; n_cols];
+    if n_active > 0 {
+        let active_scores = &mut scores[t_start * n_cols..];
+        std::thread::scope(|s| {
+            for (ci, score_chunk) in active_scores.chunks_mut(chunk_rows * n_cols).enumerate() {
+                let row_base = t_start + ci * chunk_rows;
+                let row_cnt = score_chunk.len() / n_cols;
+                s.spawn(move || {
+                    let mut ev_scaled = vec![0.0; event_window * n_cols];
+                    let mut ca_scaled = vec![0.0; calm_window * n_cols];
+                    let mut ev_valid = vec![false; n_cols];
+                    let mut ca_valid = vec![false; n_cols];
+                    let mut row_sums = vec![0.0; n_cols];
+                    let mut row_counts = vec![0usize; n_cols];
 
-    for t in (warmup - 1)..n_rows {
-        let ev_start = t + 1 - event_window;
-        let ca_start = t + 1 - warmup;
+                    for lt in 0..row_cnt {
+                        let t = row_base + lt;
+                        let ev_start = t + 1 - event_window;
+                        let ca_start = t + 1 - warmup;
 
-        prepare_scaled_columns(
-            returns,
-            n_cols,
-            ev_start,
-            event_window,
-            min_obs_event,
-            &mut ev_scaled,
-            &mut ev_valid,
-        );
-        prepare_scaled_columns(
-            returns,
-            n_cols,
-            ca_start,
-            calm_window,
-            min_obs_calm,
-            &mut ca_scaled,
-            &mut ca_valid,
-        );
+                        prepare_scaled_columns(
+                            returns,
+                            n_cols,
+                            ev_start,
+                            event_window,
+                            min_obs_event,
+                            &mut ev_scaled,
+                            &mut ev_valid,
+                        );
+                        prepare_scaled_columns(
+                            returns,
+                            n_cols,
+                            ca_start,
+                            calm_window,
+                            min_obs_calm,
+                            &mut ca_scaled,
+                            &mut ca_valid,
+                        );
 
-        row_sums.fill(0.0);
-        row_counts.fill(0);
+                        row_sums.fill(0.0);
+                        row_counts.fill(0);
 
-        for i in 0..n_cols {
-            if !ev_valid[i] || !ca_valid[i] {
-                continue;
+                        for i in 0..n_cols {
+                            if !ev_valid[i] || !ca_valid[i] {
+                                continue;
+                            }
+                            let ev_i = &ev_scaled[i * event_window..(i + 1) * event_window];
+                            let ca_i = &ca_scaled[i * calm_window..(i + 1) * calm_window];
+                            for j in (i + 1)..n_cols {
+                                if !ev_valid[j] || !ca_valid[j] {
+                                    continue;
+                                }
+                                let ev_j = &ev_scaled[j * event_window..(j + 1) * event_window];
+                                let ca_j = &ca_scaled[j * calm_window..(j + 1) * calm_window];
+
+                                let mut corr_ev = 0.0;
+                                for r in 0..event_window {
+                                    corr_ev += ev_i[r] * ev_j[r];
+                                }
+                                let mut corr_ca = 0.0;
+                                for r in 0..calm_window {
+                                    corr_ca += ca_i[r] * ca_j[r];
+                                }
+
+                                let delta = (corr_ev - corr_ca).abs();
+                                if delta.is_finite() {
+                                    row_sums[i] += delta;
+                                    row_counts[i] += 1;
+                                    row_sums[j] += delta;
+                                    row_counts[j] += 1;
+                                }
+                            }
+                        }
+
+                        let row_out = &mut score_chunk[lt * n_cols..(lt + 1) * n_cols];
+                        for i in 0..n_cols {
+                            let cnt = row_counts[i];
+                            if cnt >= min_peers && cnt > 0 {
+                                row_out[i] = row_sums[i] / (cnt as f64);
+                            }
+                        }
+                    }
+                });
             }
-            let ev_i = &ev_scaled[i * event_window..(i + 1) * event_window];
-            let ca_i = &ca_scaled[i * calm_window..(i + 1) * calm_window];
-            for j in (i + 1)..n_cols {
-                if !ev_valid[j] || !ca_valid[j] {
-                    continue;
-                }
-                let ev_j = &ev_scaled[j * event_window..(j + 1) * event_window];
-                let ca_j = &ca_scaled[j * calm_window..(j + 1) * calm_window];
-
-                let mut corr_ev = 0.0;
-                for r in 0..event_window {
-                    corr_ev += ev_i[r] * ev_j[r];
-                }
-                let mut corr_ca = 0.0;
-                for r in 0..calm_window {
-                    corr_ca += ca_i[r] * ca_j[r];
-                }
-
-                let delta = (corr_ev - corr_ca).abs();
-                if delta.is_finite() {
-                    row_sums[i] += delta;
-                    row_counts[i] += 1;
-                    row_sums[j] += delta;
-                    row_counts[j] += 1;
-                }
-            }
-        }
-
-        let row_out = &mut scores[t * n_cols..(t + 1) * n_cols];
-        for i in 0..n_cols {
-            let cnt = row_counts[i];
-            if cnt >= min_peers && cnt > 0 {
-                row_out[i] = row_sums[i] / (cnt as f64);
-            }
-        }
+        });
     }
 
     Ok(scores)

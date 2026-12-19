@@ -29,6 +29,14 @@ def register_signatures(lib: ctypes.CDLL) -> None:
         lib.monika_average_ranks_f64.argtypes = [f64_p, c_sz, f64_p]
         lib.monika_average_ranks_f64.restype = c_i32
 
+    if hasattr(lib, "monika_ts_skew_2d_f64"):
+        _ffi_loader.bind_fast_fn(
+            lib,
+            "monika_ts_skew_2d_f64",
+            c_i32,
+            (ctypes.c_void_p, c_sz, c_sz, c_sz, ctypes.c_void_p, c_sz),
+        )
+
 
 def kendall_tau_f64(x: np.ndarray, y: np.ndarray) -> Optional[float]:
     """Compute exact Kendall's tau-a `(C - D) / (n * (n - 1) / 2)` via native Rust kernel."""
@@ -78,10 +86,33 @@ def average_ranks_f64(arr: np.ndarray) -> Optional[np.ndarray]:
     return None
 
 
+def ts_skew_2d_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]:
+    """Rolling Fisher-Pearson sample skewness per column matching pandas `.rolling(w).skew()`."""
+    lib = _ffi_loader._load_library()
+    if lib is None or not hasattr(lib, "monika_ts_skew_2d_f64") or window < 3:
+        return None
+    packed = _ffi_loader.as_contiguous_f64(arr, ndim=2)
+    if packed is None:
+        return None
+    mat, mat_ptr = packed
+    n_rows, n_cols = int(mat.shape[0]), int(mat.shape[1])
+    total = n_rows * n_cols
+    out = np.empty((n_rows, n_cols), dtype=np.float64)
+    fn = _ffi_loader.bind_fast_fn(
+        lib,
+        "monika_ts_skew_2d_f64",
+        ctypes.c_int32,
+        (ctypes.c_void_p, ctypes.c_size_t, ctypes.c_size_t, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t),
+    )
+    rc = int(fn(mat_ptr, n_rows, n_cols, int(window), int(out.ctypes.data) if total else 0, total))
+    return out if rc == 0 else None
+
+
 __all__ = [
     "average_ranks_f64",
     "kendall_tau_f64",
     "register_signatures",
+    "ts_skew_2d_f64",
 ]
 
 

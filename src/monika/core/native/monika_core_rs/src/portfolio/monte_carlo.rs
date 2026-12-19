@@ -302,54 +302,72 @@ pub extern "C" fn monika_monte_carlo_simulate_f64(
         return -1;
     }
 
-    let mut rng = SplitMix64::new(seed ^ 0xA5A5_5A5A_F0F0_0F0F);
-    let mut buf = returns.to_vec();
     let ruin_barrier = initial_equity * (1.0 - ruin_drawdown_pct);
-    let mut ruin_count: usize = 0;
     let b_size = block_size.max(2).min(n_trades);
+    let n_threads = crate::parallel::resolve_thread_count(num_simulations, 64);
+    let chunk = num_simulations.div_ceil(n_threads);
+    let ruin_total = std::sync::atomic::AtomicUsize::new(0);
 
-    for sim in 0..num_simulations {
-        let mut tracker = McPathTracker::new(initial_equity);
+    std::thread::scope(|s| {
+        for (ci, (dd_chunk, eq_chunk)) in out_max_dds
+            .chunks_mut(chunk)
+            .zip(out_final_eqs.chunks_mut(chunk))
+            .enumerate()
+        {
+            let sim_base = ci * chunk;
+            let ruin_ref = &ruin_total;
+            s.spawn(move || {
+                let mut buf = vec![0.0_f64; n_trades];
+                let mut local_ruin = 0usize;
+                for local_i in 0..dd_chunk.len() {
+                    let sim = sim_base + local_i;
+                    // Thread-count invariant per-path PRNG seed.
+                    let mut rng = SplitMix64::new(
+                        seed ^ 0xA5A5_5A5A_F0F0_0F0F ^ (sim as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+                    );
+                    let mut tracker = McPathTracker::new(initial_equity);
 
-        if mode_code == 0 {
-            // Permutation (Fisher-Yates in-place shuffle)
-            for i in (1..n_trades).rev() {
-                let j = rng.next_usize(i + 1);
-                buf.swap(i, j);
-            }
-            for &r in &buf {
-                tracker.step(r);
-            }
-        } else if mode_code == 1 {
-            // Bootstrap with replacement
-            for _ in 0..n_trades {
-                tracker.step(returns[rng.next_usize(n_trades)]);
-            }
-        } else {
-            // Circular Block Bootstrap
-            let mut generated = 0usize;
-            while generated < n_trades {
-                let start_idx = rng.next_usize(n_trades);
-                for b in 0..b_size {
-                    if generated >= n_trades {
-                        break;
+                    if mode_code == 0 {
+                        buf.copy_from_slice(returns);
+                        for i in (1..n_trades).rev() {
+                            let j = rng.next_usize(i + 1);
+                            buf.swap(i, j);
+                        }
+                        for &r in &buf {
+                            tracker.step(r);
+                        }
+                    } else if mode_code == 1 {
+                        for _ in 0..n_trades {
+                            tracker.step(returns[rng.next_usize(n_trades)]);
+                        }
+                    } else {
+                        let mut generated = 0usize;
+                        while generated < n_trades {
+                            let start_idx = rng.next_usize(n_trades);
+                            for b in 0..b_size {
+                                if generated >= n_trades {
+                                    break;
+                                }
+                                tracker.step(returns[(start_idx + b) % n_trades]);
+                                generated += 1;
+                            }
+                        }
                     }
-                    tracker.step(returns[(start_idx + b) % n_trades]);
-                    generated += 1;
-                }
-            }
-        }
 
-        let (final_eq, max_dd, min_eq) = tracker.finish();
-        out_final_eqs[sim] = final_eq;
-        out_max_dds[sim] = max_dd * 100.0;
-        if max_dd >= ruin_drawdown_pct || min_eq < ruin_barrier {
-            ruin_count += 1;
+                    let (final_eq, max_dd, min_eq) = tracker.finish();
+                    eq_chunk[local_i] = final_eq;
+                    dd_chunk[local_i] = max_dd * 100.0;
+                    if max_dd >= ruin_drawdown_pct || min_eq < ruin_barrier {
+                        local_ruin += 1;
+                    }
+                }
+                ruin_ref.fetch_add(local_ruin, std::sync::atomic::Ordering::Relaxed);
+            });
         }
-    }
+    });
 
     unsafe {
-        *out_ruin_count_ptr = ruin_count;
+        *out_ruin_count_ptr = ruin_total.load(std::sync::atomic::Ordering::Relaxed);
     }
     0
     })

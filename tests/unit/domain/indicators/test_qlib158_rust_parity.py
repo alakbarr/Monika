@@ -155,7 +155,7 @@ def test_qlib_ffi_register_fail_closed_and_disable_env(monkeypatch: pytest.Monke
     assert not hasattr(empty_ns, "monika_qlib158_batch_f64")
 
     full_ns = types.SimpleNamespace(
-        monika_qlib158_factor_count=types.SimpleNamespace(),
+        monika_qlib158_factor_count=lambda: _qlib_ffi.QLIB158_FACTOR_COUNT,
         monika_qlib158_batch_f64=types.SimpleNamespace(),
     )
     _qlib_ffi.register_signatures(full_ns)

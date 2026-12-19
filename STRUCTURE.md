@@ -1114,6 +1114,7 @@ Monika/
 │       │   │   │   │   └── win_linker.cmd
 │       │   │   │   ├── src/
 │       │   │   │   │   ├── indicators/
+│       │   │   │   │   │   ├── bundle.rs
 │       │   │   │   │   │   ├── mod.rs
 │       │   │   │   │   │   ├── moving_averages.rs
 │       │   │   │   │   │   ├── oscillators.rs
@@ -1143,6 +1144,7 @@ Monika/
 │       │   │   │   │   │   ├── mod.rs
 │       │   │   │   │   │   └── trade_outcome.rs
 │       │   │   │   │   ├── smc/
+│       │   │   │   │   │   ├── advanced.rs
 │       │   │   │   │   │   ├── fvg.rs
 │       │   │   │   │   │   ├── mod.rs
 │       │   │   │   │   │   ├── order_blocks.rs
@@ -1171,12 +1173,14 @@ Monika/
 │       │   │   │   ├── Cargo.lock
 │       │   │   │   └── Cargo.toml
 │       │   │   ├── __init__.py
+│       │   │   ├── _bundle_ffi.py
 │       │   │   ├── _ffi_loader.py
 │       │   │   ├── _indicators_ffi.py
 │       │   │   ├── _portfolio_ffi.py
 │       │   │   ├── _qlib_ffi.py
 │       │   │   ├── _quant_ffi.py
 │       │   │   ├── _risk_ffi.py
+│       │   │   ├── _smc_advanced_ffi.py
 │       │   │   ├── _smc_ffi.py
 │       │   │   ├── _stats_ffi.py
 │       │   │   ├── _text_ffi.py
@@ -4710,4 +4714,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 466 | **Total Tracked Files**: 4213
+**Total Tracked Directories**: 466 | **Total Tracked Files**: 4217

@@ -642,3 +642,117 @@ def test_wave2_ffi_error_and_retry_branches(monkeypatch):
         )
         is None
     )
+
+
+def test_wave3_mc_thread_invariance(monkeypatch):
+    rng = np.random.default_rng(314)
+    returns = rng.normal(0.001, 0.02, size=80)
+    for mode in (0, 1, 2):
+        baseline = None
+        for n_thr in ("1", "2", "4", "8"):
+            monkeypatch.setenv("MONIKA_RUST_THREADS", n_thr)
+            res = monte_carlo_simulate_f64(
+                returns,
+                num_simulations=256,
+                initial_equity=10000.0,
+                ruin_drawdown_pct=0.25,
+                mode_code=mode,
+                block_size=4,
+                seed=777,
+            )
+            assert res is not None
+            if baseline is None:
+                baseline = res
+            else:
+                np.testing.assert_array_equal(res[0], baseline[0])
+                np.testing.assert_array_equal(res[1], baseline[1])
+                assert res[2] == baseline[2]
+
+
+def test_wave3_cross_sectional_skew_and_alpha1d_parity(monkeypatch):
+    from monika.core.native import _alpha_ffi, _ffi_loader, _stats_ffi
+    from monika.domain.indicators.alpha_zoo.registry import FactorRegistry
+    from monika.domain.indicators.primitives.cross_sectional import industry_neutralize, rank, scale, zscore
+
+    rng = np.random.default_rng(99)
+    arr = rng.normal(5.0, 2.0, size=(30, 6))
+    arr[2, 1] = np.nan
+    arr[5, 2] = np.inf
+    arr[8, :] = 3.0
+    df = pd.DataFrame(arr, columns=list("ABCDEF"))
+    sector_static = pd.DataFrame([["Tech", "Tech", "Fin", "Fin", "Ind", "Ind"]] * 30, columns=df.columns)
+
+    for fn in (rank, zscore, scale):
+        monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+        r_df = fn(df)
+        monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+        f_df = fn(df)
+        np.testing.assert_allclose(r_df.to_numpy(), f_df.to_numpy(), atol=1e-12, equal_nan=True)
+
+    monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+    rn = industry_neutralize(df, {"sector": sector_static})
+    monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+    fn_df = industry_neutralize(df, {"sector": sector_static})
+    np.testing.assert_allclose(rn.to_numpy(), fn_df.to_numpy(), atol=1e-12, equal_nan=True)
+
+    # Skewness parity (including constant window)
+    monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+    sk_arr = rng.normal(0.0, 1.0, size=(80, 3))
+    sk_arr[10:25, 0] = 4.0
+    sk_df = pd.DataFrame(sk_arr, columns=["A", "B", "C"])
+    r_skew = _stats_ffi.ts_skew_2d_f64(sk_arr, 10)
+    f_skew = sk_df.rolling(10, min_periods=10).skew().to_numpy()
+    assert r_skew is not None
+    assert r_skew[20, 0] == 0.0
+    np.testing.assert_allclose(r_skew[25:, :], f_skew[25:, :], atol=1e-9, equal_nan=True)
+    assert _stats_ffi.ts_skew_2d_f64(sk_arr, 2) is None
+    assert _stats_ffi.ts_skew_2d_f64(np.array([1.0, 2.0]), 5) is None
+
+    # All 27 live 1D alpha factors parity vs FactorRegistry.compute(strict_masking=True)
+    n = 280
+    idx = pd.date_range("2024-01-01", periods=n, freq="1D", tz="UTC")
+    close = 100.0 + np.cumsum(rng.normal(0.05, 1.2, size=n))
+    open_ = close + rng.normal(0.0, 0.4, size=n)
+    high = np.maximum(open_, close) + rng.uniform(0.2, 1.2, size=n)
+    low = np.minimum(open_, close) - rng.uniform(0.2, 1.2, size=n)
+    vol = rng.uniform(500.0, 2000.0, size=n)
+    vwap = (high + low + close) / 3.0
+    ohlcv = pd.DataFrame(
+        {"open": open_, "high": high, "low": low, "close": close, "volume": vol, "vwap": vwap},
+        index=idx,
+    )
+    a_res = _alpha_ffi.alpha_1d_batch_f64(
+        open_, high, low, close, vol, list(_alpha_ffi.ALPHA1D_FACTOR_NAMES), vwap=vwap
+    )
+    assert a_res is not None
+    names, mat = a_res
+    assert len(names) == 27 and mat.shape == (27, n)
+    for row_i, fname in enumerate(names):
+        py_series = FactorRegistry.compute(fname, ohlcv, strict_masking=True)
+        py_arr = py_series.to_numpy(dtype=np.float64, na_value=np.nan)
+        np.testing.assert_allclose(mat[row_i], py_arr, rtol=1e-5, atol=1e-5, equal_nan=True)
+
+    # _alpha_ffi error/edge branches for 100% coverage
+    import types
+
+    _alpha_ffi.register_signatures(types.SimpleNamespace())
+    assert _alpha_ffi.cs_rank_2d_f64(np.array([1.0, 2.0])) is None
+    assert _alpha_ffi.cs_scale_2d_f64(np.array([1.0, 2.0])) is None
+    assert _alpha_ffi.cs_indneutralize_2d_f64(np.array([1.0, 2.0]), np.array([0], dtype=np.int32), 1) is None
+    assert _alpha_ffi.cs_indneutralize_2d_f64(arr, np.array([0], dtype=np.int32), 1, is_static=True) is None
+    assert _alpha_ffi.alpha_1d_batch_f64(open_, high, low, close, vol, ["nonexistent_factor"]) is None
+    assert _alpha_ffi.alpha_1d_batch_f64(open_.reshape(2, -1), high, low, close, vol, ["alpha101_006"]) is None
+    assert _alpha_ffi.alpha_1d_batch_f64(open_[:5], high, low, close, vol, ["alpha101_006"]) is None
+    assert _alpha_ffi.alpha_1d_batch_f64(open_, high, low, close, vol, ["alpha101_006"], vwap=vwap[:5]) is None
+
+    def _fail(*_a):
+        return -1
+
+    monkeypatch.setattr(_ffi_loader, "_load_library", lambda: types.SimpleNamespace(monika_alpha_1d_batch_f64=_fail))
+    assert _alpha_ffi.alpha_1d_batch_f64(open_, high, low, close, vol, ["alpha101_006"]) is None
+    monkeypatch.setattr(_ffi_loader, "_load_library", lambda: None)
+    assert _alpha_ffi.cs_rank_2d_f64(arr) is None
+    assert _alpha_ffi.cs_scale_2d_f64(arr) is None
+    assert _alpha_ffi.cs_indneutralize_2d_f64(arr, np.zeros(6, dtype=np.int32), 1) is None
+    assert _alpha_ffi.alpha_1d_batch_f64(open_, high, low, close, vol, ["alpha101_006"]) is None
+    assert _stats_ffi.ts_skew_2d_f64(sk_arr, 10) is None

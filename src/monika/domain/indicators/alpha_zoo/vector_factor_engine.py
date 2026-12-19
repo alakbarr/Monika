@@ -182,19 +182,21 @@ class VectorFactorEngine(metaclass=ContainerSingletonMeta):
         ]
 
         qlib_row_map: Dict[str, np.ndarray] = {}
+        from monika.core.native.rust_bridge import ALPHA1D_FACTOR_INDEX, alpha_1d_batch_f64
+
+        n_rows = len(df_eval)
+        nan_placeholder: Optional[np.ndarray] = None
+
+        def _col_array(col: str) -> np.ndarray:
+            nonlocal nan_placeholder
+            if col in df_eval.columns:
+                return df_eval[col].to_numpy(dtype=np.float64, na_value=np.nan, copy=False)
+            if nan_placeholder is None:
+                nan_placeholder = np.full(n_rows, np.nan, dtype=np.float64)
+            return nan_placeholder
+
         qlib_metas = [m for m in eligible_metas if m.name in QLIB158_FACTOR_INDEX]
         if qlib_metas:
-            n_rows = len(df_eval)
-            nan_placeholder: Optional[np.ndarray] = None
-
-            def _col_array(col: str) -> np.ndarray:
-                nonlocal nan_placeholder
-                if col in df_eval.columns:
-                    return df_eval[col].to_numpy(dtype=np.float64, na_value=np.nan, copy=False)
-                if nan_placeholder is None:
-                    nan_placeholder = np.full(n_rows, np.nan, dtype=np.float64)
-                return nan_placeholder
-
             batch_res = qlib158_batch_f64(
                 _col_array("open"),
                 _col_array("high"),
@@ -206,6 +208,23 @@ class VectorFactorEngine(metaclass=ContainerSingletonMeta):
             if batch_res is not None:
                 ordered_names, batch_matrix = batch_res
                 qlib_row_map = {name: batch_matrix[idx] for idx, name in enumerate(ordered_names)}
+
+        alpha1d_metas = [m for m in eligible_metas if m.name in ALPHA1D_FACTOR_INDEX]
+        if alpha1d_metas:
+            vwap_arr = _col_array("vwap") if "vwap" in df_eval.columns else None
+            a1d_res = alpha_1d_batch_f64(
+                _col_array("open"),
+                _col_array("high"),
+                _col_array("low"),
+                _col_array("close"),
+                _col_array("volume"),
+                [m.name for m in alpha1d_metas],
+                vwap=vwap_arr,
+            )
+            if a1d_res is not None:
+                a_names, a_mat = a1d_res
+                for idx, name in enumerate(a_names):
+                    qlib_row_map[name] = a_mat[idx]
 
         base_panel: Optional[Dict[str, pd.DataFrame]] = None
 

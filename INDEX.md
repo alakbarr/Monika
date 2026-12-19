@@ -1063,6 +1063,14 @@
 #### `__init__.py`
 - **Path**: [`src/monika/core/native/__init__.py`](src/monika/core/native/__init__.py)
 
+#### `_bundle_ffi.py`
+- **Path**: [`src/monika/core/native/_bundle_ffi.py`](src/monika/core/native/_bundle_ffi.py)
+- **Classes**:
+  - `class CCanonicalIndicatorConfig(ctypes.Structure)`: C-ABI struct matching `indicators::bundle::CCanonicalIndicatorConfig`.
+- **Top-Level Functions**:
+  - `register_signatures(lib: Any) -> None`: Register ctypes signature for canonical indicator bundle kernel.
+  - `compute_canonical_bundle_f64(opens: Any, highs: Any, lows: Any, ...) -> Optional[dict[str, np.ndarray]]`: Compute canonical OHLCV indicators in a single zero-copy Rust call.
+
 #### `_ffi_loader.py`
 - **Path**: [`src/monika/core/native/_ffi_loader.py`](src/monika/core/native/_ffi_loader.py)
 - **Classes**:
@@ -1154,6 +1162,14 @@
   - `sim_trade_outcome_f64(direction: int, entry_price: float, sl: float, ...) -> Optional[dict[str, Any]]`: Simulates zero-lookahead forward intra-bar trade outcome.
   - `sim_batch_trade_outcomes_f64(directions: Sequence[int] | np.ndarray, signal_bar_indices: Sequence[int] | np.ndarray, entry_prices: Sequence[float] | np.ndarray, ...) -> Optional[list[dict[str, Any]]]`: Batch zero-lookahead forward intra-bar trade outcome simulation across one OHLCV series.
 
+#### `_smc_advanced_ffi.py`
+- **Path**: [`src/monika/core/native/_smc_advanced_ffi.py`](src/monika/core/native/_smc_advanced_ffi.py)
+- **Top-Level Functions**:
+  - `register_signatures(lib: Any) -> None`: Register ctypes signatures for Wave 2C advanced SMC kernels.
+  - `detect_equal_levels_f64(prices: Any, tolerances: Any) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]`: Cluster equal-high/equal-low pools in Rust; returns (group_ids, avg_prices, last_tols, counts).
+  - `detect_breaker_blocks_f64(highs: Any, lows: Any, closes: Any, ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]`: Detect broken order blocks distinguishing BREAKER_BLOCK (swept=1) vs MITIGATION_BLOCK (swept=0).
+  - `smc_rasterize_active_masks_i64(bar_ts_ns: np.ndarray, start_ts_ns: np.ndarray, dirs: np.ndarray) -> Optional[tuple[np.ndarray, np.ndarray]]`: Rasterize SMC active zones/pulses into (bull_mask, bear_mask) float64 arrays in O((N+M) log N).
+
 #### `_smc_ffi.py`
 - **Path**: [`src/monika/core/native/_smc_ffi.py`](src/monika/core/native/_smc_ffi.py)
 - **Top-Level Functions**:
@@ -1172,6 +1188,7 @@
   - `register_signatures(lib: ctypes.CDLL) -> None`: Register ctypes argtypes and restype for copula and rank statistics kernels.
   - `kendall_tau_f64(x: np.ndarray, y: np.ndarray) -> Optional[float]`: Compute exact Kendall's tau-a `(C - D) / (n * (n - 1) / 2)` via native Rust kernel.
   - `average_ranks_f64(arr: np.ndarray) -> Optional[np.ndarray]`: Compute 1-based average ranks via native Rust kernel (NaN-free finite 1D array).
+  - `ts_skew_2d_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling Fisher-Pearson sample skewness per column matching pandas `.rolling(w).skew()`.
 
 #### `_text_ffi.py` - *Zero-copy/minimal-copy ctypes wrappers for native text and security kernels.*
 - **Path**: [`src/monika/core/native/_text_ffi.py`](src/monika/core/native/_text_ffi.py)

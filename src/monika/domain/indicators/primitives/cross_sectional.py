@@ -43,6 +43,11 @@ def rank(df: Any) -> Any: ...
 def rank(df: Any) -> Any:
     """Percentile rank strictly across assets per timestamp (axis=1). Warmup/NaN preserved."""
     multi = _validate_multi_asset_df(df, "rank")
+    from monika.core.native.rust_bridge import cs_rank_2d_f64
+
+    rust_out = cs_rank_2d_f64(multi.to_numpy(dtype=np.float64, na_value=np.nan, copy=False))
+    if rust_out is not None:
+        return pd.DataFrame(rust_out, index=multi.index, columns=multi.columns)
     return multi.rank(axis=1, method="average", pct=True, na_option="keep")
 
 
@@ -54,6 +59,11 @@ def zscore(df: Any) -> Any:
     """Cross-sectional z-score per timestamp (axis=1, ddof=1). Zero std -> NaN."""
     multi = _validate_multi_asset_df(df, "zscore")
     df_f = _as_float(multi)
+    from monika.core.native.rust_bridge import cs_zscore_2d_f64
+
+    rust_out = cs_zscore_2d_f64(df_f.to_numpy(dtype=np.float64, na_value=np.nan, copy=False))
+    if rust_out is not None:
+        return pd.DataFrame(rust_out, index=df_f.index, columns=df_f.columns)
     mean = df_f.mean(axis=1, skipna=True)
     std = df_f.std(axis=1, ddof=1, skipna=True)
     res = df_f.sub(mean, axis=0).div(std.where(std > 0), axis=0)
@@ -68,6 +78,11 @@ def scale(df: Any, a: float = 1.0) -> Any:
     """Cross-sectional L1 normalization per timestamp (axis=1) so sum(|x|) == a."""
     multi = _validate_multi_asset_df(df, "scale")
     df_f = _as_float(multi)
+    from monika.core.native.rust_bridge import cs_scale_2d_f64
+
+    rust_out = cs_scale_2d_f64(df_f.to_numpy(dtype=np.float64, na_value=np.nan, copy=False), a=float(a))
+    if rust_out is not None:
+        return pd.DataFrame(rust_out, index=df_f.index, columns=df_f.columns)
     abs_sum = df_f.abs().sum(axis=1, skipna=True)
     abs_sum = abs_sum.where(abs_sum > 0)
     res = df_f.mul(a).div(abs_sum, axis=0)
@@ -97,9 +112,14 @@ def industry_neutralize(x: pd.DataFrame | pd.Series, panel: Any) -> pd.DataFrame
         return pd.DataFrame(arr, index=x.index, columns=x.columns)
 
     sec_arr = sector_df.to_numpy()
+    from monika.core.native.rust_bridge import cs_indneutralize_2d_f64
+
     if n_rows == 1 or bool(np.all(sec_arr == sec_arr[0:1])):
         codes, _ = pd.factorize(sec_arr[0], sort=False)
         n_grp = int(codes.max()) + 1 if codes.size > 0 else 0
+        rust_out = cs_indneutralize_2d_f64(arr, codes, n_grp, is_static=True)
+        if rust_out is not None:
+            return pd.DataFrame(rust_out, index=x.index, columns=x.columns)
         for g in range(n_grp):
             mask = codes == g
             grp_vals = arr[:, mask]
@@ -109,6 +129,13 @@ def industry_neutralize(x: pd.DataFrame | pd.Series, panel: Any) -> pd.DataFrame
             means = np.divide(sums, cnt, out=np.zeros(n_rows, dtype=np.float64), where=cnt > 0)
             arr[:, mask] = np.where(cnt[:, None] > 0, grp_vals - means[:, None], grp_vals)
         return pd.DataFrame(arr, index=x.index, columns=x.columns)
+
+    flat_codes, _ = pd.factorize(sec_arr.ravel(), sort=False)
+    flat_codes = flat_codes.reshape(n_rows, n_cols)
+    n_grp = int(flat_codes.max()) + 1 if flat_codes.size > 0 else 0
+    rust_dyn = cs_indneutralize_2d_f64(arr, flat_codes, n_grp, is_static=False)
+    if rust_dyn is not None:
+        return pd.DataFrame(rust_dyn, index=x.index, columns=x.columns)
 
     for i in range(n_rows):
         row = arr[i]

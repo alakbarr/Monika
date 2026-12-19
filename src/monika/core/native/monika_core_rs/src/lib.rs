@@ -13,6 +13,7 @@ pub mod error;
 pub mod ffi_check;
 pub mod indicators;
 pub mod microstructure;
+pub mod parallel;
 pub mod portfolio;
 pub mod security;
 pub mod simulation;

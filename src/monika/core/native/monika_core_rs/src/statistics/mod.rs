@@ -1,4 +1,6 @@
+pub mod alpha_1d_batch;
 pub mod copula;
+pub mod cross_sectional;
 pub mod diagnostics;
 pub mod distance;
 pub mod evt_gpd;
@@ -9,7 +11,9 @@ pub mod rolling;
 pub mod rolling_2d;
 pub mod volatility;
 
+pub use alpha_1d_batch::*;
 pub use copula::*;
+pub use cross_sectional::*;
 pub use diagnostics::*;
 pub use distance::*;
 pub use evt_gpd::*;

@@ -108,22 +108,44 @@ pub fn ts_op_2d(data: &[f64], n_rows: usize, n_cols: usize, window: usize, op_co
         return Err(MonikaError::InvalidWindow);
     }
 
-    let mut out = Vec::with_capacity(total);
-    for c in 0..n_cols {
-        let col = &data[c * n_rows..(c + 1) * n_rows];
-        let col_res = match op_code {
-            0 => ts_rank(col, window)?,
-            1 => decay_linear(col, window)?,
-            2 => ts_argmax(col, window)?,
-            3 => ts_argmin(col, window)?,
-            4 => ts_mean(col, window)?,
-            5 => ts_sum(col, window)?,
-            6 => ts_std(col, window)?,
-            7 => ts_max(col, window)?,
-            8 => ts_min(col, window)?,
-            _ => ts_prod(col, window)?,
-        };
-        out.extend_from_slice(&col_res);
+    let mut out = vec![f64::NAN; total];
+    let n_threads = crate::parallel::resolve_thread_count(n_cols, 4);
+    let cols_per_chunk = n_cols.div_ceil(n_threads);
+    let had_err = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|s| {
+        for (ci, out_chunk) in out.chunks_mut(cols_per_chunk * n_rows).enumerate() {
+            let c_base = ci * cols_per_chunk;
+            let c_cnt = out_chunk.len() / n_rows;
+            let err_ref = &had_err;
+            s.spawn(move || {
+                for lc in 0..c_cnt {
+                    let c = c_base + lc;
+                    let col = &data[c * n_rows..(c + 1) * n_rows];
+                    let res = match op_code {
+                        0 => ts_rank(col, window),
+                        1 => decay_linear(col, window),
+                        2 => ts_argmax(col, window),
+                        3 => ts_argmin(col, window),
+                        4 => ts_mean(col, window),
+                        5 => ts_sum(col, window),
+                        6 => ts_std(col, window),
+                        7 => ts_max(col, window),
+                        8 => ts_min(col, window),
+                        _ => ts_prod(col, window),
+                    };
+                    match res {
+                        Ok(col_res) => out_chunk[lc * n_rows..(lc + 1) * n_rows].copy_from_slice(&col_res),
+                        Err(_) => {
+                            err_ref.store(true, std::sync::atomic::Ordering::Relaxed);
+                            return;
+                        }
+                    }
+                }
+            });
+        }
+    });
+    if had_err.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err(MonikaError::InvalidWindow);
     }
     Ok(out)
 }
@@ -147,18 +169,40 @@ pub fn ts_pair_2d(
         return Err(MonikaError::InvalidWindow);
     }
 
-    let mut out = Vec::with_capacity(total);
-    for c in 0..n_cols {
-        let start = c * n_rows;
-        let end = start + n_rows;
-        let xc = &x[start..end];
-        let yc = &y[start..end];
-        let col_res = if op_code == 0 {
-            rolling_corr(xc, yc, window)?
-        } else {
-            rolling_cov(xc, yc, window)?
-        };
-        out.extend_from_slice(&col_res);
+    let mut out = vec![f64::NAN; total];
+    let n_threads = crate::parallel::resolve_thread_count(n_cols, 4);
+    let cols_per_chunk = n_cols.div_ceil(n_threads);
+    let had_err = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|s| {
+        for (ci, out_chunk) in out.chunks_mut(cols_per_chunk * n_rows).enumerate() {
+            let c_base = ci * cols_per_chunk;
+            let c_cnt = out_chunk.len() / n_rows;
+            let err_ref = &had_err;
+            s.spawn(move || {
+                for lc in 0..c_cnt {
+                    let c = c_base + lc;
+                    let start = c * n_rows;
+                    let end = start + n_rows;
+                    let xc = &x[start..end];
+                    let yc = &y[start..end];
+                    let res = if op_code == 0 {
+                        rolling_corr(xc, yc, window)
+                    } else {
+                        rolling_cov(xc, yc, window)
+                    };
+                    match res {
+                        Ok(col_res) => out_chunk[lc * n_rows..(lc + 1) * n_rows].copy_from_slice(&col_res),
+                        Err(_) => {
+                            err_ref.store(true, std::sync::atomic::Ordering::Relaxed);
+                            return;
+                        }
+                    }
+                }
+            });
+        }
+    });
+    if had_err.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err(MonikaError::InvalidWindow);
     }
     Ok(out)
 }

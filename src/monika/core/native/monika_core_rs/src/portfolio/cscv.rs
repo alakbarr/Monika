@@ -104,81 +104,104 @@ pub extern "C" fn monika_cscv_pbo_from_chunks_f64(
         }
     }
 
-    let mut seen_parts = vec![false; n_partitions];
-    let mut is_sum = vec![0.0_f64; n_strats];
-    let mut is_sq = vec![0.0_f64; n_strats];
-    let mut oos_sr = vec![f64::NEG_INFINITY; n_strats];
-    let mut underperforming: isize = 0;
+    let n_threads = crate::parallel::resolve_thread_count(n_combos, 16);
+    let chunk = n_combos.div_ceil(n_threads);
+    let had_err = std::sync::atomic::AtomicBool::new(false);
+    let under_total = std::sync::atomic::AtomicIsize::new(0);
+    let tot_sums_ref = &tot_sums;
+    let tot_sq_ref = &tot_sq_sums;
 
-    for combo_idx in 0..n_combos {
-        is_sum.fill(0.0);
-        is_sq.fill(0.0);
-        seen_parts.fill(false);
-        let mut is_n: usize = 0;
-        let combo_slice = &is_combos[combo_idx * half_s..(combo_idx + 1) * half_s];
-        for &c_idx in combo_slice {
-            if c_idx >= n_partitions || seen_parts[c_idx] {
-                return -1;
-            }
-            seen_parts[c_idx] = true;
-            is_n += chunk_counts[c_idx];
-            let base = c_idx * n_strats;
-            for j in 0..n_strats {
-                is_sum[j] += chunk_sums[base + j];
-                is_sq[j] += chunk_sq_sums[base + j];
-            }
-        }
-        if is_n <= 1 || tot_count <= is_n + 1 {
-            return -1;
-        }
-        let oos_n = tot_count - is_n;
-        let is_nf = is_n as f64;
-        let oos_nf = oos_n as f64;
+    std::thread::scope(|s| {
+        for (ci, rank_chunk) in out_ranks.chunks_mut(chunk).enumerate() {
+            let combo_base = ci * chunk;
+            let err_ref = &had_err;
+            let under_ref = &under_total;
+            s.spawn(move || {
+                let mut seen_parts = vec![false; n_partitions];
+                let mut is_sum = vec![0.0_f64; n_strats];
+                let mut is_sq = vec![0.0_f64; n_strats];
+                let mut oos_sr = vec![f64::NEG_INFINITY; n_strats];
+                let mut local_under: isize = 0;
 
-        let mut best_is_strat: usize = 0;
-        let mut best_is_sr = f64::NEG_INFINITY;
+                for local_i in 0..rank_chunk.len() {
+                    let combo_idx = combo_base + local_i;
+                    is_sum.fill(0.0);
+                    is_sq.fill(0.0);
+                    seen_parts.fill(false);
+                    let mut is_n: usize = 0;
+                    let combo_slice = &is_combos[combo_idx * half_s..(combo_idx + 1) * half_s];
+                    for &c_idx in combo_slice {
+                        if c_idx >= n_partitions || seen_parts[c_idx] {
+                            err_ref.store(true, std::sync::atomic::Ordering::Relaxed);
+                            return;
+                        }
+                        seen_parts[c_idx] = true;
+                        is_n += chunk_counts[c_idx];
+                        let base = c_idx * n_strats;
+                        for j in 0..n_strats {
+                            is_sum[j] += chunk_sums[base + j];
+                            is_sq[j] += chunk_sq_sums[base + j];
+                        }
+                    }
+                    if is_n <= 1 || tot_count <= is_n + 1 {
+                        err_ref.store(true, std::sync::atomic::Ordering::Relaxed);
+                        return;
+                    }
+                    let oos_n = tot_count - is_n;
+                    let is_nf = is_n as f64;
+                    let oos_nf = oos_n as f64;
 
-        for j in 0..n_strats {
-            let mean_is = is_sum[j] / is_nf;
-            let var_is = ((is_sq[j] - (is_sum[j] * mean_is)) / (is_nf - 1.0)).max(0.0);
-            let std_is = var_is.sqrt();
-            let sr_is = if std_is > 1e-12 { mean_is / std_is } else { f64::NEG_INFINITY };
-            if sr_is > best_is_sr {
-                best_is_sr = sr_is;
-                best_is_strat = j;
-            }
+                    let mut best_is_strat: usize = 0;
+                    let mut best_is_sr = f64::NEG_INFINITY;
 
-            let sum_oos = tot_sums[j] - is_sum[j];
-            let sq_oos = tot_sq_sums[j] - is_sq[j];
-            let mean_oos = sum_oos / oos_nf;
-            let var_oos = ((sq_oos - (sum_oos * mean_oos)) / (oos_nf - 1.0)).max(0.0);
-            let std_oos = var_oos.sqrt();
-            oos_sr[j] = if std_oos > 1e-12 { mean_oos / std_oos } else { f64::NEG_INFINITY };
-        }
+                    for j in 0..n_strats {
+                        let mean_is = is_sum[j] / is_nf;
+                        let var_is = ((is_sq[j] - (is_sum[j] * mean_is)) / (is_nf - 1.0)).max(0.0);
+                        let std_is = var_is.sqrt();
+                        let sr_is = if std_is > 1e-12 { mean_is / std_is } else { f64::NEG_INFINITY };
+                        if sr_is > best_is_sr {
+                            best_is_sr = sr_is;
+                            best_is_strat = j;
+                        }
 
-        let target_oos = oos_sr[best_is_strat];
-        let mut valid_count = 0usize;
-        let mut le_count = 0usize;
-        for &val in &oos_sr {
-            if val.is_finite() {
-                valid_count += 1;
-                if val <= target_oos {
-                    le_count += 1;
+                        let sum_oos = tot_sums_ref[j] - is_sum[j];
+                        let sq_oos = tot_sq_ref[j] - is_sq[j];
+                        let mean_oos = sum_oos / oos_nf;
+                        let var_oos = ((sq_oos - (sum_oos * mean_oos)) / (oos_nf - 1.0)).max(0.0);
+                        let std_oos = var_oos.sqrt();
+                        oos_sr[j] = if std_oos > 1e-12 { mean_oos / std_oos } else { f64::NEG_INFINITY };
+                    }
+
+                    let target_oos = oos_sr[best_is_strat];
+                    let mut valid_count = 0usize;
+                    let mut le_count = 0usize;
+                    for &val in &oos_sr {
+                        if val.is_finite() {
+                            valid_count += 1;
+                            if val <= target_oos {
+                                le_count += 1;
+                            }
+                        }
+                    }
+                    let rank = if valid_count > 0 {
+                        (le_count as f64) / (valid_count as f64)
+                    } else {
+                        0.5
+                    };
+                    rank_chunk[local_i] = rank;
+                    if rank <= 0.50 {
+                        local_under += 1;
+                    }
                 }
-            }
+                under_ref.fetch_add(local_under, std::sync::atomic::Ordering::Relaxed);
+            });
         }
-        let rank = if valid_count > 0 {
-            (le_count as f64) / (valid_count as f64)
-        } else {
-            0.5
-        };
-        out_ranks[combo_idx] = rank;
-        if rank <= 0.50 {
-            underperforming += 1;
-        }
-    }
+    });
 
-    underperforming
+    if had_err.load(std::sync::atomic::Ordering::Relaxed) {
+        return -1;
+    }
+    under_total.load(std::sync::atomic::Ordering::Relaxed)
     })
 }
 

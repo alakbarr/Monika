@@ -9,6 +9,7 @@ import sys
 import types
 from typing import TYPE_CHECKING
 
+import monika.core.native._alpha_ffi as _alpha_ffi
 import monika.core.native._bundle_ffi as _bundle_ffi
 import monika.core.native._ffi_loader as _ffi_loader
 import monika.core.native._indicators_ffi as _indicators_ffi
@@ -20,6 +21,15 @@ import monika.core.native._smc_advanced_ffi as _smc_advanced_ffi
 import monika.core.native._smc_ffi as _smc_ffi
 import monika.core.native._stats_ffi as _stats_ffi
 import monika.core.native._text_ffi as _text_ffi
+from monika.core.native._alpha_ffi import (
+    ALPHA1D_FACTOR_INDEX,
+    ALPHA1D_FACTOR_NAMES,
+    alpha_1d_batch_f64,
+    cs_indneutralize_2d_f64,
+    cs_rank_2d_f64,
+    cs_scale_2d_f64,
+    cs_zscore_2d_f64,
+)
 from monika.core.native._bundle_ffi import (
     BUNDLE_FLAG_EXTENDED,
     BUNDLE_FLAG_OBV,
@@ -119,6 +129,7 @@ from monika.core.native._smc_ffi import (
 from monika.core.native._stats_ffi import (
     average_ranks_f64,
     kendall_tau_f64,
+    ts_skew_2d_f64,
 )
 from monika.core.native._text_ffi import (
     jaccard_matrix_u64,
@@ -136,6 +147,7 @@ if TYPE_CHECKING:
 _LOADER_STATE_ATTRS: frozenset[str] = frozenset({"_LIB_INITIALIZED", "_LIB_INSTANCE", "_LIB_LOAD_LOCK"})
 _SUBMODULES = (
     _ffi_loader,
+    _alpha_ffi,
     _bundle_ffi,
     _indicators_ffi,
     _smc_ffi,
@@ -149,6 +161,8 @@ _SUBMODULES = (
 )
 
 __all__ = [
+    "ALPHA1D_FACTOR_INDEX",
+    "ALPHA1D_FACTOR_NAMES",
     "BUNDLE_FLAG_EXTENDED",
     "BUNDLE_FLAG_OBV",
     "BUNDLE_FLAG_YZ_AC1",
@@ -164,12 +178,17 @@ __all__ = [
     "_load_library_unlocked",
     "adx_f64",
     "adf_test_f64",
+    "alpha_1d_batch_f64",
     "atr_f64",
     "average_ranks_f64",
     "bollinger_bands_f64",
     "compute_canonical_bundle_f64",
     "correlation_edge_density_f64",
     "correlation_rewiring_f64",
+    "cs_indneutralize_2d_f64",
+    "cs_rank_2d_f64",
+    "cs_scale_2d_f64",
+    "cs_zscore_2d_f64",
     "cscv_pbo_from_chunks_f64",
     "decay_linear_f64",
     "detect_breaker_blocks_f64",
@@ -227,6 +246,7 @@ __all__ = [
     "scan_text_prefilter",
     "strip_html_utf8",
     "ts_resi_rsqr_2d_f64",
+    "ts_skew_2d_f64",
     "ts_std_f64",
     "ts_sum_f64",
     "vpin_fractional_f64",
