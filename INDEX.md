@@ -485,6 +485,18 @@
   - `class UIConfig(SubscriptableConfig)`
   - `class UiPreferencesConfig(SubscriptableConfig)`: Typed persistent dashboard UI preferences (isolated from CLI TUI theme config).
 
+#### `_schemas_timesfm.py` - *TimesFM 3.0 Pydantic configuration sub-schemas (extracted from _schemas_trading.py).*
+- **Path**: [`src/monika/core/config/_schemas_timesfm.py`](src/monika/core/config/_schemas_timesfm.py)
+- **Classes**:
+  - `class TimesFMExpectancyGateConfig(_TimesFMSubConfig)`
+  - `class TimesFMScheduleProfileConfig(_TimesFMSubConfig)`
+  - `class TimesFMConformalConfig(_TimesFMSubConfig)`
+  - `class TimesFMMeanReversionGateConfig(_TimesFMSubConfig)`
+  - `class TimesFMSizingConfig(_TimesFMSubConfig)`
+  - `class TimesFMDynamicExitConfig(_TimesFMSubConfig)`
+  - `class TimesFMVolShockConfig(_TimesFMSubConfig)`
+  - `class TimesFMConfig(_TimesFMSubConfig)`
+
 #### `_schemas_trading.py` - *Pydantic Schemas for strongly-typed configuration validation (H6, M-3, M-4, Wave 5 strict extra='forbid').*
 - **Path**: [`src/monika/core/config/_schemas_trading.py`](src/monika/core/config/_schemas_trading.py)
 - **Classes**:
@@ -6679,6 +6691,11 @@
   - `async resolve_instrument_spec_dynamic(mt5_client: Any, session: Any, symbol: str, ...) -> InstrumentSpec | None`: Resolve instrument spec dynamically from live MT5 or DB-adjusted defaults.
   - `resolve_instrument_spec_sync(mt5_client: Any, symbol: str) -> InstrumentSpec | None`: Resolve instrument specification synchronously from broker client or default SSOT.
 
+#### `_timesfm_sizing.py` - *Bounded TimesFM 3.0 & Cross-Asset Vol-Shock sizing helper (extracted from _sizing_core.py).*
+- **Path**: [`src/monika/domain/risk/_timesfm_sizing.py`](src/monika/domain/risk/_timesfm_sizing.py)
+- **Top-Level Functions**:
+  - `async apply_timesfm_sizing_multiplier(session: Any, symbol: str, direction: str, ...) -> tuple[float, float | None]`: Apply bounded TimesFM 3.0 sizing & Cross-Asset Vol-Shock throttle on both AI & quant paths.
+
 #### `approval_hub.py` - *Human-in-the-Loop (HITL) Interactive Approval Hub & 4-Tier Security Gate.*
 - **Path**: [`src/monika/domain/risk/approval_hub.py`](src/monika/domain/risk/approval_hub.py)
 - **Classes**:
@@ -6915,6 +6932,19 @@
   - `async resume_trading_state(gate: Any, session: Any) -> None`: Manually resume trading via RiskRepositoryPort with emergency kill-switch guard.
   - `async build_current_scorecard(gate: Any, session: Any, symbol: str, ...) -> dict[str, Any]`: Generate deterministic Risk Gate scorecard evaluation for live inspection.
   - `async fetch_current_risk_state(session: Any | None, settings: dict | None) -> dict`: Return portfolio risk & drawdown status snapshot via RiskRepositoryPort.
+
+#### `timesfm_math.py` - *Pure domain math primitives for TimesFM 3.0 SOTA calibration, 3-frame scoring, and risk gates.*
+- **Path**: [`src/monika/domain/risk/timesfm_math.py`](src/monika/domain/risk/timesfm_math.py)
+- **Top-Level Functions**:
+  - `compute_yang_zhang_log_vol(open_px: Sequence[float] | np.ndarray, high_px: Sequence[float] | np.ndarray, low_px: Sequence[float] | np.ndarray, ...) -> np.ndarray`: Compute causal per-bar Yang-Zhang log-volatility proxy from OHLC arrays.
+  - `compute_robust_wilder_atr(df: Any, fallback_atr: float) -> float`: Compute winsorized Wilder ATR(14) with anti-spike floor from OHLCV DataFrame (safe on mocks).
+  - `compute_ols_beta_causal(stock_lp: Sequence[float] | np.ndarray, bench_lp: Sequence[float] | np.ndarray, window: int) -> float`: Compute strictly causal OLS beta of stock log-returns on benchmark, clamped to [0.0, 3.0].
+  - `compute_trade_tail_metrics(quantiles: Mapping[str, Sequence[float]], entry_price: float, stop_loss: float, ...) -> dict[str, float]`: Compute dimensionless tail/elasticity metrics for mean-reversion gate, sizing, and exits.
+  - `compute_3frame_composite_score(lp_metrics: Mapping[str, float], joint_metrics: Mapping[str, float], idio_metrics: Mapping[str, float]) -> dict[str, float]`: Fuse Univariate LogPrice, Joint 2D [Stock, US500], and Idiosyncratic Residual metrics.
+  - `evaluate_causal_wf_decision() -> tuple[bool, float, str]`: Evaluate strictly causal expanding walk-forward gate & smooth sigmoid multiplier.
+  - `compute_cross_asset_vol_shock_multiplier(benchmark_vol_ratios: Mapping[str, float], shock_cfg: Mapping[str, Any] | None) -> tuple[float, dict[str, Any]]`: Compute portfolio throttle multiplier when benchmark TimesFM volatility ratios spike.
+  - `compute_safe_partial_lots(total_volume: float, fraction: float, lot_step: float, ...) -> float`: Round partial close lots DOWN to broker lot_step; return 0.0 if either leg drops below min_lot.
+  - `validate_residual_diagnostics(actual: Sequence[float] | np.ndarray, predicted: Sequence[float] | np.ndarray) -> dict[str, Any]`: Run Rust-accelerated Durbin-Watson & Ljung-Box diagnostics on realized forecast residuals.
 
 #### `trade_proposal.py` - *File: risk/trade_proposal.py*
 - **Path**: [`src/monika/domain/risk/trade_proposal.py`](src/monika/domain/risk/trade_proposal.py)
@@ -16984,7 +17014,7 @@
     - `get_common_path() -> str` - *Return path to MT5 common files directory as string.*
     - `async run_forever() -> None` - *Tulis heartbeat setiap HEARTBEAT_INTERVAL_SECONDS terus-menerus.*
     - `stop() -> None`
-    - `check_ea_alive(stale_threshold_seconds: Optional[float], expected_magic: Optional[int]) -> tuple[bool, int]` - *Periksa apakah EA baru-baru ini menulis file heartbeat-nya (EA masih aktif).*
+    - `check_ea_alive(stale_threshold_seconds: Optional[float], expected_magic: Optional[int], log_stale_warning: bool) -> tuple[bool, int]` - *Periksa apakah EA baru-baru ini menulis file heartbeat-nya (EA masih aktif).*
     - `set_watchdog_factory(factory: Callable[..., Any]) -> None`
     - `get_watchdog(check_interval_seconds: float) -> Any` - *PR-16: Returns an active EAWatchdog instance bound to this manager.*
 - **Top-Level Functions**:
@@ -20555,6 +20585,27 @@
 #### `__init__.py` - *Modular TimesFM 3.0 forecasting package.*
 - **Path**: [`src/monika/infrastructure/ml/timesfm/__init__.py`](src/monika/infrastructure/ml/timesfm/__init__.py)
 
+#### `calibration.py` - *Online calibration, hedge pooling, split-tail ACI, and causal expanding WF tracker for TimesFM 3.0.*
+- **Path**: [`src/monika/infrastructure/ml/timesfm/calibration.py`](src/monika/infrastructure/ml/timesfm/calibration.py)
+- **Classes**:
+  - `class CausalExpandingScoreTracker`: Persists daily 3-frame composite scores in SystemConfig with strict `< today` reads.
+    - `__init__(entries: list[tuple[str, float]] | None) -> None`
+    - `prior_scores(trade_date_iso: str) -> list[float]` - *Return all finite scores strictly earlier than `trade_date_iso` (YYYY-MM-DD).*
+    - `record_batch(trade_date_iso: str, scores: Sequence[float]) -> None` - *Append today's evaluated scores AFTER all same-day decisions finish.*
+    - `to_json() -> str`
+    - `from_json(raw: str | None) -> CausalExpandingScoreTracker`
+    - `async load(session: AsyncSession) -> CausalExpandingScoreTracker`
+    - `async save(session: AsyncSession) -> None`
+- **Top-Level Functions**:
+  - `pinball_loss_bps(actual_ret: float, q_ret: Sequence[float] | np.ndarray) -> float`: Compute discrete multi-quantile Pinball Loss in basis points.
+  - `build_sota_pool_quantiles() -> dict[str, list[float]]`: Combine LogRet + Yang-Zhang NeuralVol [t6] + CrossYZ into calibrated quantile price paths.
+  - `update_split_tail_and_hedge_state(state: Mapping[str, Any] | None) -> dict[str, Any]`: Perform one strictly causal Split-Tail Asymmetric ACI + Online Hedge update step.
+  - `async load_calibration_state(session: AsyncSession, symbol: str, timeframe: str) -> dict[str, Any]`: Load per-(symbol, timeframe) calibration state JSON from SystemConfig.
+  - `async save_calibration_state(session: AsyncSession, symbol: str, timeframe: str, ...) -> None`: Atomically upsert per-(symbol, timeframe) calibration state into SystemConfig.
+  - `evaluate_and_update_calibration_state(state: Mapping[str, Any]) -> dict[str, Any]`: Update Split-Tail ACI, Hedge weights, and Rust residual white-noise diagnostics.
+  - `compute_context_log_returns_and_yz(df: Any, max_len: int) -> tuple[np.ndarray, np.ndarray]`: Extract aligned causal log-returns and Yang-Zhang log-vol arrays from an OHLCV DataFrame.
+  - `utc_date_iso(dt: datetime) -> str`: Format a datetime into canonical YYYY-MM-DD UTC date string.
+
 #### `engine.py` - *TimesFM 3.0 multivariate forecasting engine core.*
 - **Path**: [`src/monika/infrastructure/ml/timesfm/engine.py`](src/monika/infrastructure/ml/timesfm/engine.py)
 - **Classes**:
@@ -20622,6 +20673,14 @@
   - `stop_timesfm_sidecar(sidecar_url: Optional[str]) -> bool`: Gracefully stop the local TimesFM 3.0 Sidecar (HTTP shutdown -> verified PID fallback).
   - `async predict_via_sidecar_http(sidecar_url: str, sidecar_timeout: float, context: np.ndarray, ...) -> Optional[Dict[str, List[float]]]`: Call isolated out-of-process TimesFM 3.0 HTTP microservice with 401 token-refresh retry.
   - `async predict_batch_via_sidecar_http(sidecar_url: str, sidecar_timeout: float, items: List[Dict[str, Any]]) -> Optional[List[Dict[str, List[float]]]]`: Call TimesFM sidecar `/predict_batch` (1D + native 2D), with clean 404 fallback to `/predict`.
+
+#### `sota_pipeline.py` - *SOTA TimesFM 3.0 orchestration pipeline (Hedge Pool, closed-loop calibration, 3-frame batch gate).*
+- **Path**: [`src/monika/infrastructure/ml/timesfm/sota_pipeline.py`](src/monika/infrastructure/ml/timesfm/sota_pipeline.py)
+- **Top-Level Functions**:
+  - `async compute_sota_pool_via_sidecar(engine: Any, session: AsyncSession, symbol: str, ...) -> Optional[Dict[str, List[float]]]`: Run Pure-TimesFM Online Hedge Pool (LogRet + Yang-Zhang [t6] + CrossYZ) via `/predict_batch`.
+  - `async update_realized_calibration(engine: Any, session: AsyncSession, symbol: str, ...) -> None`: Strictly causal closed-loop Split-Tail ACI + Rust residual update from realized DB bars.
+  - `async evaluate_equity_candidates_3frame_batch(engine: Any, session: AsyncSession, candidates: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]`: Evaluate 09:30 ET equity candidates across 3 market-neutral TimesFM frames in 1 batch.
+  - `async apply_equity_3frame_gate_and_rerank(engine: Any, session: AsyncSession, pending_routes: List[Tuple[float, float, str, List[Any], float, Any]]) -> List[Tuple[float, float, str, List[Any], float, Any]]`: Apply 3-frame market-neutral causal WF gate & 50/50 blend slot re-ranking.
 
 ### Folder: `src/monika/infrastructure/network` <a id="folder-srcmonikainfrastructurenetwork"></a>
 

@@ -1050,6 +1050,7 @@ Monika/
 │       │   │   ├── _operator_surfaces.py
 │       │   │   ├── _schemas_orchestration.py
 │       │   │   ├── _schemas_platform.py
+│       │   │   ├── _schemas_timesfm.py
 │       │   │   ├── _schemas_trading.py
 │       │   │   ├── _section_resolvers.py
 │       │   │   ├── _strategy_profile_catalog.py
@@ -1784,6 +1785,7 @@ Monika/
 │       │   │   ├── _quant_sleeve_sizing.py
 │       │   │   ├── _sizing_core.py
 │       │   │   ├── _sizing_spec_resolver.py
+│       │   │   ├── _timesfm_sizing.py
 │       │   │   ├── approval_hub.py
 │       │   │   ├── approval_transport.py
 │       │   │   ├── correlation_matrix.py
@@ -1799,6 +1801,7 @@ Monika/
 │       │   │   ├── risk_gate.py
 │       │   │   ├── risk_rule_plugin.py
 │       │   │   ├── risk_state_manager.py
+│       │   │   ├── timesfm_math.py
 │       │   │   └── trade_proposal.py
 │       │   └── __init__.py
 │       ├── infrastructure/
@@ -2190,12 +2193,14 @@ Monika/
 │       │   ├── ml/
 │       │   │   ├── timesfm/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── calibration.py
 │       │   │   │   ├── engine.py
 │       │   │   │   ├── in_process.py
 │       │   │   │   ├── quantiles.py
 │       │   │   │   ├── repository.py
 │       │   │   │   ├── server.py
-│       │   │   │   └── sidecar.py
+│       │   │   │   ├── sidecar.py
+│       │   │   │   └── sota_pipeline.py
 │       │   │   ├── __init__.py
 │       │   │   └── timesfm_engine.py
 │       │   ├── network/
@@ -3767,6 +3772,7 @@ Monika/
 │   │   │   │   ├── test_scheduler_risk_position_full_coverage.py
 │   │   │   │   ├── test_scraper_runner.py
 │   │   │   │   ├── test_synthesis_hypothesis_lineage.py
+│   │   │   │   ├── test_timesfm_v3_wiring.py
 │   │   │   │   ├── test_trailing_stop_manager.py
 │   │   │   │   ├── test_trigger_checker.py
 │   │   │   │   ├── test_unified_cron_outbox.py
@@ -4064,6 +4070,7 @@ Monika/
 │   │   │       ├── test_six_pillars_verification.py
 │   │   │       ├── test_subsystem5_risk_and_dom.py
 │   │   │       ├── test_timesfm_decoupled_risk_gate.py
+│   │   │       ├── test_timesfm_math_and_sizing.py
 │   │   │       ├── test_trade_proposal.py
 │   │   │       └── test_w3d_fortress_security.py
 │   │   ├── infrastructure/
@@ -4293,7 +4300,8 @@ Monika/
 │   │   │   │   └── test_mcp_servers_full_coverage.py
 │   │   │   ├── ml/
 │   │   │   │   ├── test_ml_full_coverage.py
-│   │   │   │   └── test_timesfm_resilience.py
+│   │   │   │   ├── test_timesfm_resilience.py
+│   │   │   │   └── test_timesfm_v3_calibration_and_batch.py
 │   │   │   ├── network/
 │   │   │   │   ├── test_curl_cffi_client.py
 │   │   │   │   ├── test_http_client_factory.py
@@ -4744,4 +4752,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 467 | **Total Tracked Files**: 4246
+**Total Tracked Directories**: 467 | **Total Tracked Files**: 4254
