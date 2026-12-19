@@ -375,3 +375,48 @@ class TestDB:
         assert captured_kwargs[-1]["max_overflow"] == 15
         monkeypatch.setattr(db_mod, "engine", None)
         monkeypatch.setattr(db_mod, "_engine_loop", None)
+
+    @pytest.mark.asyncio
+    async def test_dispose_replaced_engine_respects_closed_loop(self, monkeypatch, db_session):
+        """Replacing cached engine calls dispose(close=False) for closed loops and close=True for open loops."""
+        _ = db_session
+        from types import SimpleNamespace
+
+        dispose_calls: list[bool] = []
+
+        class _FakeSyncEngine:
+            def dispose(self, *, close: bool = True) -> None:
+                dispose_calls.append(close)
+
+        class _FakeAsyncEngine:
+            def __init__(self) -> None:
+                self.sync_engine = _FakeSyncEngine()
+
+        class _FakeLoop:
+            def __init__(self, closed: bool) -> None:
+                self._closed = closed
+
+            def is_closed(self) -> bool:
+                return self._closed
+
+        # 1) get_engine() replacing an engine whose loop is closed -> dispose(close=False)
+        monkeypatch.setattr(db_mod, "engine", _FakeAsyncEngine())
+        monkeypatch.setattr(db_mod, "_engine_loop", _FakeLoop(closed=True))
+        monkeypatch.setattr(db_mod, "_async_session_factory", None)
+        monkeypatch.setattr(db_mod, "create_async_engine", lambda *_a, **_kw: _FakeAsyncEngine())
+        monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://u:p@localhost:5432/monika")
+        db_mod.get_engine()
+        assert dispose_calls == [False]
+
+        # 2) get_sessionmaker() replacing an engine whose loop is still open -> dispose(close=True)
+        monkeypatch.setattr(db_mod, "engine", _FakeAsyncEngine())
+        monkeypatch.setattr(db_mod, "_engine_loop", _FakeLoop(closed=False))
+        monkeypatch.setattr(db_mod, "_async_session_factory", SimpleNamespace())
+        monkeypatch.setattr(db_mod, "async_sessionmaker", lambda **_kw: SimpleNamespace(ok=True))
+        sm = db_mod.get_sessionmaker()
+        assert sm.ok is True
+        assert dispose_calls == [False, True]
+
+        monkeypatch.setattr(db_mod, "engine", None)
+        monkeypatch.setattr(db_mod, "_engine_loop", None)
+        monkeypatch.setattr(db_mod, "_async_session_factory", None)

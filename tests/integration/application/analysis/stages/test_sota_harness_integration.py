@@ -58,6 +58,13 @@ async def test_main_startup_checks_with_preflight(mock_connect, mock_anthropic, 
     mock_session_local = MagicMock()
     mock_session_local.return_value.__aenter__.return_value = mock_session
     monkeypatch.setattr(database_db, "AsyncSessionLocal", mock_session_local)
+    fake_dialect = MagicMock()
+    fake_dialect.name = "postgresql"
+    fake_engine = MagicMock()
+    fake_engine.connect = mock_connect
+    fake_engine.dialect = fake_dialect
+    fake_engine.url = "postgresql+asyncpg://test"
+    monkeypatch.setattr(database_db, "get_engine", lambda: fake_engine)
 
     mock_client = AsyncMock()
     mock_anthropic.return_value = mock_client

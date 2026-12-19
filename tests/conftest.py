@@ -356,6 +356,11 @@ def _reset_singletons() -> None:
             from monika.application.graph.nodes.debate.helpers import sync_facade_patches
 
             sync_facade_patches()
+
+        if "monika.application.execution.service.order_executor" in sys.modules:
+            from monika.application.execution.service.order_executor import _EXECUTED_ANALYSIS_IDS
+
+            _EXECUTED_ANALYSIS_IDS.clear()
     finally:
         container_logger.setLevel(prev_container_level)
 
@@ -575,6 +580,39 @@ def _install_network_blockers_once() -> None:
     asyncio.BaseEventLoop.sock_connect = _guarded_sock_connect
 
 
+_ASYNCPG_BLOCKERS_INSTALLED = False
+
+
+def _install_asyncpg_blockers_once() -> None:
+    global _ASYNCPG_BLOCKERS_INSTALLED
+    if _ASYNCPG_BLOCKERS_INSTALLED:
+        return
+    try:
+        import asyncpg as _real_asyncpg
+    except ImportError:
+        _ASYNCPG_BLOCKERS_INSTALLED = True
+        return
+    if not isinstance(_real_asyncpg, types.ModuleType):
+        return
+    _ASYNCPG_BLOCKERS_INSTALLED = True
+
+    _orig_connect = _real_asyncpg.connect
+    _orig_create_pool = _real_asyncpg.create_pool
+
+    async def _guarded_asyncpg_connect(*args: object, **kwargs: object):
+        if _NET_BLOCK_ACTIVE:
+            raise RuntimeError(f"Offline test environment: live asyncpg.connect blocked in '{_CURRENT_NODEID}'")
+        return await _orig_connect(*args, **kwargs)
+
+    async def _guarded_asyncpg_create_pool(*args: object, **kwargs: object):
+        if _NET_BLOCK_ACTIVE:
+            raise RuntimeError(f"Offline test environment: live asyncpg.create_pool blocked in '{_CURRENT_NODEID}'")
+        return await _orig_create_pool(*args, **kwargs)
+
+    _real_asyncpg.connect = _guarded_asyncpg_connect
+    _real_asyncpg.create_pool = _guarded_asyncpg_create_pool
+
+
 def _install_mt5_blockers_once() -> None:
     global _MT5_BLOCKERS_INSTALLED
     if _MT5_BLOCKERS_INSTALLED:
@@ -635,6 +673,7 @@ def protect_external_boundaries(monkeypatch, request):
     is_live = request.node.get_closest_marker("live") is not None
     is_network = request.node.get_closest_marker("network") is not None
     _install_network_blockers_once()
+    _install_asyncpg_blockers_once()
     prev_net = _NET_BLOCK_ACTIVE
     _NET_BLOCK_ACTIVE = not is_live and not is_network
 

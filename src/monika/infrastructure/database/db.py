@@ -237,6 +237,14 @@ def resolve_effective_database_url(settings: Optional[dict[str, Any]] = None) ->
     return db_url
 
 
+def _dispose_replaced_engine(old_engine: Any, old_loop: Any) -> None:
+    is_closed = getattr(old_loop, "is_closed", None)
+    try:
+        old_engine.sync_engine.dispose(close=not (callable(is_closed) and is_closed()))
+    except Exception as exc:
+        logger.debug("Disposing replaced cached engine skipped: %s", exc)
+
+
 def get_engine():
     """Lazy engine factory with connection pooling (thread-safe)."""
     global engine, _engine_loop, _async_session_factory
@@ -246,16 +254,15 @@ def get_engine():
         current_loop = None
 
     with _engine_lock:
-        if engine is not None:
-            if _engine_loop is not None and current_loop is not None and _engine_loop is not current_loop:
-                old_engine = engine
-                engine = None
-                _engine_loop = None
-                _async_session_factory = None
-                try:
-                    old_engine.sync_engine.dispose(close=True)
-                except Exception as exc:
-                    logger.debug("Disposing replaced cached engine skipped: %s", exc)
+        if (
+            engine is not None
+            and _engine_loop is not None
+            and current_loop is not None
+            and _engine_loop is not current_loop
+        ):
+            old_engine, old_loop = engine, _engine_loop
+            engine = _engine_loop = _async_session_factory = None
+            _dispose_replaced_engine(old_engine, old_loop)
 
         if engine is None:
             db_url = resolve_effective_database_url()
@@ -376,15 +383,10 @@ def get_sessionmaker():
 
     with _engine_lock:
         if _engine_loop is not None and current_loop is not None and _engine_loop is not current_loop:
-            old_engine = engine
-            _async_session_factory = None
-            engine = None
-            _engine_loop = None
+            old_engine, old_loop = engine, _engine_loop
+            _async_session_factory = engine = _engine_loop = None
             if old_engine is not None:
-                try:
-                    old_engine.sync_engine.dispose(close=True)
-                except Exception as exc:
-                    logger.debug("Disposing stale engine in create_async_sessionmaker skipped: %s", exc)
+                _dispose_replaced_engine(old_engine, old_loop)
 
         if _async_session_factory is None:
             eng = get_engine()

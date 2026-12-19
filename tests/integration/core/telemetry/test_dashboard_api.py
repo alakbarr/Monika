@@ -43,8 +43,10 @@ async def async_client(real_db_factory):
 
 
 class TestDashboardAPI:
-    @patch("monika.infrastructure.database.db.engine")
-    def test_get_health(self, mock_engine):
+    @patch("monika.infrastructure.database.db.get_engine")
+    def test_get_health(self, mock_get_engine):
+        mock_engine = MagicMock()
+        mock_get_engine.return_value = mock_engine
         mock_conn = AsyncMock()
         mock_engine.connect.return_value.__aenter__.return_value = mock_conn
 

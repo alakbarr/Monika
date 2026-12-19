@@ -930,6 +930,11 @@ async def test_stage1_prefetcher_all_branches(db_session) -> None:
         with (
             patch.object(bundler3.executor, "execute", side_effect=_exec_err_ry),
             patch(
+                "monika.application.analysis.prefetch.stage1_prefetcher.get_brent_crude_price",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+            patch(
                 "monika.application.analysis.prefetch.sentiment_aggregator.SentimentAggregator.aggregate_sentiment",
                 side_effect=RuntimeError("sym err"),
             ),
@@ -1856,6 +1861,11 @@ async def test_prefetch_core_remaining_edge_branches(db_session, tmp_path) -> No
         with (
             patch.object(b1.executor, "execute", side_effect=_exec_s1_a),
             patch(
+                "monika.application.analysis.prefetch.stage1_prefetcher.get_brent_crude_price",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+            patch(
                 "monika.application.validation.data_validator.validate_data_freshness",
                 new_callable=AsyncMock,
                 return_value={"ready": True},
@@ -1871,7 +1881,14 @@ async def test_prefetch_core_remaining_edge_branches(db_session, tmp_path) -> No
             assert bund_a["real_yield_context"]["real_us10y_yield_pct"] is None
 
         register_macro_data_port_factory(lambda _s: _S1MacroPort(fail=True))
-        with patch.object(b1.executor, "execute", side_effect=_exec_s1_a):
+        with (
+            patch.object(b1.executor, "execute", side_effect=_exec_s1_a),
+            patch(
+                "monika.application.analysis.prefetch.stage1_prefetcher.get_brent_crude_price",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+        ):
             await b1.prefetch_all_data()
 
         # fedwatch comparison exception + treasury 10Y_INFLATION + yields=[] + _synthesize_tier1_terminal edge inputs + _compress_json None/list
@@ -1890,6 +1907,11 @@ async def test_prefetch_core_remaining_edge_branches(db_session, tmp_path) -> No
             patch.object(b1.executor, "execute", side_effect=_exec_s1_b),
             patch.object(b1, "CROSS_ASSET_MOMENTUM_SYMBOLS", None),
             patch(
+                "monika.application.analysis.prefetch.stage1_prefetcher.get_brent_crude_price",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+            patch(
                 "monika.application.validation.data_validator.validate_data_freshness",
                 new_callable=AsyncMock,
                 return_value={"ready": True},
@@ -1902,7 +1924,14 @@ async def test_prefetch_core_remaining_edge_branches(db_session, tmp_path) -> No
                 return ["not-a-dict"]
             return {"error": "skip"}
 
-        with patch.object(b1.executor, "execute", side_effect=_exec_s1_c):
+        with (
+            patch.object(b1.executor, "execute", side_effect=_exec_s1_c),
+            patch(
+                "monika.application.analysis.prefetch.stage1_prefetcher.get_brent_crude_price",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+        ):
             await b1.prefetch_all_data()
 
         async def _exec_s1_d(name: str, inp: dict):
@@ -1910,7 +1939,14 @@ async def test_prefetch_core_remaining_edge_branches(db_session, tmp_path) -> No
                 return {"yields_by_tenor": "not-a-dict"}
             return {"error": "skip"}
 
-        with patch.object(b1.executor, "execute", side_effect=_exec_s1_d):
+        with (
+            patch.object(b1.executor, "execute", side_effect=_exec_s1_d),
+            patch(
+                "monika.application.analysis.prefetch.stage1_prefetcher.get_brent_crude_price",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+        ):
             await b1.prefetch_all_data()
 
         term = b1._synthesize_tier1_terminal(

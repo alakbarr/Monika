@@ -411,11 +411,21 @@ async def test_evaluate_hypothesis_plateau_failure_preserves_parameters(mock_set
 
 
 @pytest.mark.asyncio
-async def test_alpha_discovery_skips_redundant_fold_plateau_opt_and_research_lock_reused(mock_settings, db_session):
+async def test_alpha_discovery_skips_redundant_fold_plateau_opt_and_research_lock_reused(
+    mock_settings, db_session, monkeypatch
+):
     """When plateau pre-optimization ran, run_walk_forward receives param_specs=None; research lock is reused per loop."""
-    _ = db_session
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    import monika.infrastructure.database.db as db_mod
     from monika.application.analysis.calculators.quant_plateau_optimizer import PlateauOptimizationResult
     from monika.application.scheduler.alpha_discovery_scheduler import get_research_compute_lock
+
+    monkeypatch.setattr(
+        db_mod,
+        "AsyncSessionLocal",
+        async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False),
+    )
 
     lock1 = get_research_compute_lock()
     lock2 = get_research_compute_lock()
