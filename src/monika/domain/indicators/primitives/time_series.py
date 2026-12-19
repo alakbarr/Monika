@@ -40,6 +40,14 @@ def ts_rank(df: Any, n: int) -> Any:
 
     is_series = isinstance(df, pd.Series)
     s_name = df.name if is_series else None
+    if is_series:
+        from monika.core.native.rust_bridge import ts_rank_f64
+
+        s_arr = df.to_numpy(dtype=np.float64, copy=False)
+        if s_arr.size >= n:
+            fast_1d = ts_rank_f64(s_arr, n)
+            if fast_1d is not None:
+                return pd.Series(fast_1d, index=df.index, name=s_name)
     input_df = df.to_frame() if is_series else (df if isinstance(df, pd.DataFrame) else pd.DataFrame(df))
 
     arr = input_df.to_numpy(dtype=np.float64)
@@ -337,6 +345,14 @@ def ts_argmax(df: Any, n: int) -> Any:
         raise ValueError(f"ts_argmax window must be >= 1, got {n}")
     is_series = isinstance(df, pd.Series)
     s_name = df.name if is_series else None
+    if is_series:
+        from monika.core.native.rust_bridge import ts_argmax_f64
+
+        s_arr = df.to_numpy(dtype=np.float64, copy=False)
+        if s_arr.size >= n:
+            fast_1d = ts_argmax_f64(s_arr, n)
+            if fast_1d is not None:
+                return pd.Series(fast_1d, index=df.index, name=s_name)
     input_df = df.to_frame() if is_series else (df if isinstance(df, pd.DataFrame) else pd.DataFrame(df))
     arr = input_df.to_numpy(dtype=np.float64)
 
@@ -374,6 +390,14 @@ def ts_argmin(df: Any, n: int) -> Any:
         raise ValueError(f"ts_argmin window must be >= 1, got {n}")
     is_series = isinstance(df, pd.Series)
     s_name = df.name if is_series else None
+    if is_series:
+        from monika.core.native.rust_bridge import ts_argmin_f64
+
+        s_arr = df.to_numpy(dtype=np.float64, copy=False)
+        if s_arr.size >= n:
+            fast_1d = ts_argmin_f64(s_arr, n)
+            if fast_1d is not None:
+                return pd.Series(fast_1d, index=df.index, name=s_name)
     input_df = df.to_frame() if is_series else (df if isinstance(df, pd.DataFrame) else pd.DataFrame(df))
     arr = input_df.to_numpy(dtype=np.float64)
 
@@ -436,6 +460,14 @@ def decay_linear(df: Any, n: int) -> Any:
 
     is_series = isinstance(df, pd.Series)
     s_name = df.name if is_series else None
+    if is_series:
+        from monika.core.native.rust_bridge import decay_linear_f64
+
+        s_arr = df.to_numpy(dtype=np.float64, copy=False)
+        if s_arr.size >= n:
+            fast_1d = decay_linear_f64(s_arr, n)
+            if fast_1d is not None:
+                return pd.Series(fast_1d, index=df.index, name=s_name)
     input_df = df.to_frame() if is_series else (df if isinstance(df, pd.DataFrame) else pd.DataFrame(df))
     arr = input_df.to_numpy(dtype=np.float64)
     T, C = arr.shape

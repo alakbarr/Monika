@@ -1131,6 +1131,20 @@
   - `qlib158_factor_count() -> Optional[int]`: Query native Rust kernel for compiled Qlib-158 factor slot count.
   - `qlib158_batch_f64(open_arr: np.ndarray, high_arr: np.ndarray, low_arr: np.ndarray, ...) -> Optional[Tuple[Tuple[str, ...], np.ndarray]]`: Evaluate selected (or all 154) Qlib-158 factors in one native C-ABI call.
 
+#### `_quant_ffi.py`
+- **Path**: [`src/monika/core/native/_quant_ffi.py`](src/monika/core/native/_quant_ffi.py)
+- **Classes**:
+  - `class CGarch11Result(ctypes.Structure)`: C-ABI struct matching `statistics::garch::CGarch11Result`.
+- **Top-Level Functions**:
+  - `register_signatures(lib: Any) -> None`: Register ctypes signatures for Wave 1 quantitative statistics and portfolio kernels.
+  - `garch11_fit_f64(returns: Any) -> Optional[dict[str, float | bool]]`: Fit GARCH(1,1) with analytical-gradient BFGS in pure Rust (zero `arch` RSS).
+  - `gpd_fit_mle_f64(exceedances: Any) -> Optional[tuple[float, float]]`: Fit Generalized Pareto Distribution MLE via scale-normalized Grimshaw (1993) in pure Rust.
+  - `adf_test_f64(series: Any) -> Optional[tuple[float, float, int]]`: Run Augmented Dickey-Fuller test (constant regression) matching `statsmodels.adfuller`.
+  - `ljung_box_f64(residuals: Any, lags: Sequence[int]) -> Optional[tuple[np.ndarray, np.ndarray]]`: Compute Ljung-Box Q statistics and chi-squared p-values in pure Rust.
+  - `durbin_watson_f64(residuals: Any) -> Optional[float]`: Compute Durbin-Watson autocorrelation statistic in pure Rust.
+  - `solve_max_sharpe_f64(cov_matrix: Any, expected_returns: Any) -> Optional[tuple[np.ndarray, bool]]`: Solve bounded-simplex max-Sharpe portfolio using pure-Rust Barzilai-Borwein PGD.
+  - `solve_hrp_f64(cov_matrix: Any) -> Optional[np.ndarray]`: Compute Hierarchical Risk Parity weights using pure-Rust WPGMA + bisection.
+
 #### `_risk_ffi.py`
 - **Path**: [`src/monika/core/native/_risk_ffi.py`](src/monika/core/native/_risk_ffi.py)
 - **Top-Level Functions**:

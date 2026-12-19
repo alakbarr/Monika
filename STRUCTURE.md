@@ -1126,6 +1126,8 @@ Monika/
 │       │   │   │   │   ├── portfolio/
 │       │   │   │   │   │   ├── cscv.rs
 │       │   │   │   │   │   ├── graph.rs
+│       │   │   │   │   │   ├── hrp.rs
+│       │   │   │   │   │   ├── mean_variance.rs
 │       │   │   │   │   │   ├── mod.rs
 │       │   │   │   │   │   ├── monte_carlo.rs
 │       │   │   │   │   │   ├── prng.rs
@@ -1148,7 +1150,10 @@ Monika/
 │       │   │   │   │   │   └── swings.rs
 │       │   │   │   │   ├── statistics/
 │       │   │   │   │   │   ├── copula.rs
+│       │   │   │   │   │   ├── diagnostics.rs
 │       │   │   │   │   │   ├── distance.rs
+│       │   │   │   │   │   ├── evt_gpd.rs
+│       │   │   │   │   │   ├── garch.rs
 │       │   │   │   │   │   ├── mod.rs
 │       │   │   │   │   │   ├── qlib158.rs
 │       │   │   │   │   │   ├── resampling.rs
@@ -1170,6 +1175,7 @@ Monika/
 │       │   │   ├── _indicators_ffi.py
 │       │   │   ├── _portfolio_ffi.py
 │       │   │   ├── _qlib_ffi.py
+│       │   │   ├── _quant_ffi.py
 │       │   │   ├── _risk_ffi.py
 │       │   │   ├── _smc_ffi.py
 │       │   │   ├── _stats_ffi.py
@@ -2905,6 +2911,7 @@ Monika/
 │   │   ├── test_regime_and_factor_parity.py
 │   │   ├── test_risk_contract_sync.py
 │   │   ├── test_role_parity_wiring_and_cron.py
+│   │   ├── test_runtime_rss_hygiene.py
 │   │   ├── test_rust_kernels_parity.py
 │   │   ├── test_rust_risk_parity.py
 │   │   ├── test_rust_simulation_parity.py
@@ -4703,4 +4710,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 466 | **Total Tracked Files**: 4206
+**Total Tracked Directories**: 466 | **Total Tracked Files**: 4213

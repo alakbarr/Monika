@@ -244,57 +244,122 @@ def compute_causal_indicator_matrix(
     volume = _col_series(df, "volume") if "volume" in df.columns else pd.Series(0.0, index=df.index, dtype=float)
     n = len(df)
 
-    series_map: dict[str, list[float | None]] = {
-        "open": _series_to_nullable_list(open_),
-        "high": _series_to_nullable_list(high),
-        "low": _series_to_nullable_list(low),
-        "close": _series_to_nullable_list(close),
-        "volume": _series_to_nullable_list(volume),
-        "atr_14": _series_to_nullable_list(compute_atr(high, low, close, period=14)),
-        "rsi_14": _series_to_nullable_list(compute_rsi(close, period=14)),
-        "vwap": _series_to_nullable_list(compute_vwap(high, low, close, volume)),
-        "obv": _series_to_nullable_list(compute_obv(close, volume)),
-    }
+    from monika.core.native._ffi_loader import index_to_local_day_codes_i64, index_to_utc_ns_i64
+    from monika.core.native.rust_bridge import (
+        BUNDLE_FLAG_EXTENDED,
+        BUNDLE_FLAG_OBV,
+        compute_canonical_bundle_f64,
+        smc_rasterize_active_masks_i64,
+    )
 
-    mas = compute_moving_averages(close, sma_periods=(20, 50, 200), ema_periods=(9, 21, 50, 200))
-    for k, ser in mas.items():
-        series_map[k.lower()] = _series_to_nullable_list(ser)
+    day_codes = index_to_local_day_codes_i64(df.index)
+    bundle = compute_canonical_bundle_f64(
+        open_.to_numpy(dtype=np.float64, copy=False),
+        high.to_numpy(dtype=np.float64, copy=False),
+        low.to_numpy(dtype=np.float64, copy=False),
+        close.to_numpy(dtype=np.float64, copy=False),
+        volume.to_numpy(dtype=np.float64, copy=False),
+        day_codes=day_codes,
+        sma_periods=(20, 50, 200),
+        ema_periods=(9, 21, 50, 200),
+        flags=BUNDLE_FLAG_OBV | BUNDLE_FLAG_EXTENDED,
+    )
 
-    macd_l, macd_s, macd_h = compute_macd(close, fast=12, slow=26, signal=9)
-    series_map["macd_12_26_9"] = _series_to_nullable_list(macd_l)
-    series_map["macd_signal_12_26_9"] = _series_to_nullable_list(macd_s)
-    series_map["macd_hist_12_26_9"] = _series_to_nullable_list(macd_h)
+    if bundle is not None:
 
-    bb_u, bb_m, bb_l, bb_pb, _ = compute_bollinger_bands(close, period=20, std_dev=2.0)
-    series_map["bb_upper_20_2.0"] = _series_to_nullable_list(bb_u)
-    series_map["bb_middle_20_2.0"] = _series_to_nullable_list(bb_m)
-    series_map["bb_lower_20_2.0"] = _series_to_nullable_list(bb_l)
-    series_map["bb_pct_b_20_2.0"] = _series_to_nullable_list(bb_pb)
+        def _arr_to_nullable(a: np.ndarray) -> list[float | None]:
+            return [float(x) if math.isfinite(x) else None for x in a]
 
-    adx_s, pdi_s, ndi_s = compute_adx(high, low, close, period=14)
-    series_map["adx_14"] = _series_to_nullable_list(adx_s)
-    series_map["plus_di_14"] = _series_to_nullable_list(pdi_s)
-    series_map["minus_di_14"] = _series_to_nullable_list(ndi_s)
+        series_map: dict[str, list[float | None]] = {
+            "open": _series_to_nullable_list(open_),
+            "high": _series_to_nullable_list(high),
+            "low": _series_to_nullable_list(low),
+            "close": _series_to_nullable_list(close),
+            "volume": _series_to_nullable_list(volume),
+            "atr_14": _arr_to_nullable(bundle["atr"]),
+            "rsi_14": _arr_to_nullable(bundle["rsi"]),
+            "vwap": _arr_to_nullable(bundle["vwap"]),
+            "obv": _arr_to_nullable(bundle["obv"]),
+            "sma_20": _arr_to_nullable(bundle["sma_20"]),
+            "sma_50": _arr_to_nullable(bundle["sma_50"]),
+            "sma_200": _arr_to_nullable(bundle["sma_200"]),
+            "ema_9": _arr_to_nullable(bundle["ema_9"]),
+            "ema_21": _arr_to_nullable(bundle["ema_21"]),
+            "ema_50": _arr_to_nullable(bundle["ema_50"]),
+            "ema_200": _arr_to_nullable(bundle["ema_200"]),
+            "macd_12_26_9": _arr_to_nullable(bundle["macd"]),
+            "macd_signal_12_26_9": _arr_to_nullable(bundle["macd_signal"]),
+            "macd_hist_12_26_9": _arr_to_nullable(bundle["macd_hist"]),
+            "bb_upper_20_2.0": _arr_to_nullable(bundle["bb_upper"]),
+            "bb_middle_20_2.0": _arr_to_nullable(bundle["bb_middle"]),
+            "bb_lower_20_2.0": _arr_to_nullable(bundle["bb_lower"]),
+            "bb_pct_b_20_2.0": _arr_to_nullable(bundle["bb_pct_b"]),
+            "adx_14": _arr_to_nullable(bundle["adx"]),
+            "plus_di_14": _arr_to_nullable(bundle["plus_di"]),
+            "minus_di_14": _arr_to_nullable(bundle["minus_di"]),
+            "stoch_k_14_3": _arr_to_nullable(bundle["stoch_k"]),
+            "stoch_d_14_3": _arr_to_nullable(bundle["stoch_d"]),
+            "supertrend_10_3.0": _arr_to_nullable(bundle["supertrend"]),
+            "supertrend_dir_10_3.0": _arr_to_nullable(bundle["supertrend_dir"]),
+            "donchian_upper_20": _arr_to_nullable(bundle["donchian_upper"]),
+            "donchian_lower_20": _arr_to_nullable(bundle["donchian_lower"]),
+            "keltner_upper_20_2.0": _arr_to_nullable(bundle["keltner_upper"]),
+            "keltner_lower_20_2.0": _arr_to_nullable(bundle["keltner_lower"]),
+            "ichimoku_tenkan": _arr_to_nullable(bundle["ichimoku_tenkan"]),
+            "ichimoku_kijun": _arr_to_nullable(bundle["ichimoku_kijun"]),
+        }
+    else:
+        series_map = {
+            "open": _series_to_nullable_list(open_),
+            "high": _series_to_nullable_list(high),
+            "low": _series_to_nullable_list(low),
+            "close": _series_to_nullable_list(close),
+            "volume": _series_to_nullable_list(volume),
+            "atr_14": _series_to_nullable_list(compute_atr(high, low, close, period=14)),
+            "rsi_14": _series_to_nullable_list(compute_rsi(close, period=14)),
+            "vwap": _series_to_nullable_list(compute_vwap(high, low, close, volume)),
+            "obv": _series_to_nullable_list(compute_obv(close, volume)),
+        }
 
-    sk, sd = compute_stochastic(high, low, close, k_period=14, d_period=3)
-    series_map["stoch_k_14_3"] = _series_to_nullable_list(sk)
-    series_map["stoch_d_14_3"] = _series_to_nullable_list(sd)
+        mas = compute_moving_averages(close, sma_periods=(20, 50, 200), ema_periods=(9, 21, 50, 200))
+        for k, ser in mas.items():
+            series_map[k.lower()] = _series_to_nullable_list(ser)
 
-    st_lvl, st_dir = compute_supertrend(high, low, close, period=10, multiplier=3.0)
-    series_map["supertrend_10_3.0"] = _series_to_nullable_list(st_lvl)
-    series_map["supertrend_dir_10_3.0"] = _series_to_nullable_list(st_dir)
+        macd_l, macd_s, macd_h = compute_macd(close, fast=12, slow=26, signal=9)
+        series_map["macd_12_26_9"] = _series_to_nullable_list(macd_l)
+        series_map["macd_signal_12_26_9"] = _series_to_nullable_list(macd_s)
+        series_map["macd_hist_12_26_9"] = _series_to_nullable_list(macd_h)
 
-    d_u, _, d_l = compute_donchian_channels(high, low, close, window=20)
-    series_map["donchian_upper_20"] = _series_to_nullable_list(d_u)
-    series_map["donchian_lower_20"] = _series_to_nullable_list(d_l)
+        bb_u, bb_m, bb_l, bb_pb, _ = compute_bollinger_bands(close, period=20, std_dev=2.0)
+        series_map["bb_upper_20_2.0"] = _series_to_nullable_list(bb_u)
+        series_map["bb_middle_20_2.0"] = _series_to_nullable_list(bb_m)
+        series_map["bb_lower_20_2.0"] = _series_to_nullable_list(bb_l)
+        series_map["bb_pct_b_20_2.0"] = _series_to_nullable_list(bb_pb)
 
-    k_u, _, k_l = compute_keltner_channels(high, low, close, window=20, window_atr=10, multiplier=2.0)
-    series_map["keltner_upper_20_2.0"] = _series_to_nullable_list(k_u)
-    series_map["keltner_lower_20_2.0"] = _series_to_nullable_list(k_l)
+        adx_s, pdi_s, ndi_s = compute_adx(high, low, close, period=14)
+        series_map["adx_14"] = _series_to_nullable_list(adx_s)
+        series_map["plus_di_14"] = _series_to_nullable_list(pdi_s)
+        series_map["minus_di_14"] = _series_to_nullable_list(ndi_s)
 
-    ichi = compute_ichimoku_series(high, low, close)
-    series_map["ichimoku_tenkan"] = _series_to_nullable_list(ichi["tenkan_sen"])
-    series_map["ichimoku_kijun"] = _series_to_nullable_list(ichi["kijun_sen"])
+        sk, sd = compute_stochastic(high, low, close, k_period=14, d_period=3)
+        series_map["stoch_k_14_3"] = _series_to_nullable_list(sk)
+        series_map["stoch_d_14_3"] = _series_to_nullable_list(sd)
+
+        st_lvl, st_dir = compute_supertrend(high, low, close, period=10, multiplier=3.0)
+        series_map["supertrend_10_3.0"] = _series_to_nullable_list(st_lvl)
+        series_map["supertrend_dir_10_3.0"] = _series_to_nullable_list(st_dir)
+
+        d_u, _, d_l = compute_donchian_channels(high, low, close, window=20)
+        series_map["donchian_upper_20"] = _series_to_nullable_list(d_u)
+        series_map["donchian_lower_20"] = _series_to_nullable_list(d_l)
+
+        k_u, _, k_l = compute_keltner_channels(high, low, close, window=20, window_atr=10, multiplier=2.0)
+        series_map["keltner_upper_20_2.0"] = _series_to_nullable_list(k_u)
+        series_map["keltner_lower_20_2.0"] = _series_to_nullable_list(k_l)
+
+        ichi = compute_ichimoku_series(high, low, close)
+        series_map["ichimoku_tenkan"] = _series_to_nullable_list(ichi["tenkan_sen"])
+        series_map["ichimoku_kijun"] = _series_to_nullable_list(ichi["kijun_sen"])
     series_map.update(_compute_causal_htf_series(df, open_, high, low, close, timeframe))
 
     # Custom parameterized requests from visual rules
@@ -363,12 +428,61 @@ def compute_causal_indicator_matrix(
                 series_map[f"keltner_upper_{win}_{mult}"] = _series_to_nullable_list(ku)
                 series_map[f"keltner_lower_{win}_{mult}"] = _series_to_nullable_list(kl)
 
-    # Strictly causal SMC active binary series
-    ts_list = [_as_utc_dt(t) for t in df.index]
+    # Strictly causal SMC active binary series (O((N+M) log N) Rust rasterizer with Python fallback)
+    bar_ts_ns = index_to_utc_ns_i64(df.index)
     fvgs = find_fvg(df, symbol, timeframe)
     obs = find_order_blocks(df, symbol, timeframe)
     sh, sl = find_swings(df, swing_window=5)
     breaks = detect_structure_breaks(df, sh, sl, symbol, timeframe)
+
+    def _dt_to_ns(dt: Any) -> int:
+        return int(pd.Timestamp(_as_utc_dt(dt)).as_unit("ns").value)
+
+    fvg_st = np.array([_dt_to_ns(f.formed_at) for f in fvgs], dtype=np.int64)
+    fvg_en = np.array(
+        [_dt_to_ns(f.filled_at) if f.filled_at is not None else np.iinfo(np.int64).max for f in fvgs],
+        dtype=np.int64,
+    )
+    fvg_dr = np.array([1 if f.direction == "bullish" else 2 for f in fvgs], dtype=np.uint8)
+    fvg_masks = smc_rasterize_active_masks_i64(bar_ts_ns, fvg_st, fvg_dr, end_ts_ns=fvg_en)
+
+    ob_st = np.array([_dt_to_ns(o.confirmed_at or o.formed_at) for o in obs], dtype=np.int64)
+    ob_en = np.array(
+        [_dt_to_ns(o.mitigated_at) if o.mitigated_at is not None else np.iinfo(np.int64).max for o in obs],
+        dtype=np.int64,
+    )
+    ob_dr = np.array([1 if o.direction == "bullish" else 2 for o in obs], dtype=np.uint8)
+    ob_masks = smc_rasterize_active_masks_i64(bar_ts_ns, ob_st, ob_dr, end_ts_ns=ob_en)
+
+    bos_items = [b for b in breaks if b.type != "ChoCH"]
+    choch_items = [b for b in breaks if b.type == "ChoCH"]
+    bos_masks = smc_rasterize_active_masks_i64(
+        bar_ts_ns,
+        np.array([_dt_to_ns(b.formed_at) for b in bos_items], dtype=np.int64),
+        np.array([1 if b.direction == "bullish" else 2 for b in bos_items], dtype=np.uint8),
+        start_bar_lag=5,
+        fixed_pulse_bars=5,
+    )
+    choch_masks = smc_rasterize_active_masks_i64(
+        bar_ts_ns,
+        np.array([_dt_to_ns(b.formed_at) for b in choch_items], dtype=np.int64),
+        np.array([1 if b.direction == "bullish" else 2 for b in choch_items], dtype=np.uint8),
+        start_bar_lag=5,
+        fixed_pulse_bars=5,
+    )
+
+    if fvg_masks is not None and ob_masks is not None and bos_masks is not None and choch_masks is not None:
+        series_map["smc_bullish_fvg"] = fvg_masks[0].tolist()
+        series_map["smc_bearish_fvg"] = fvg_masks[1].tolist()
+        series_map["smc_bullish_ob"] = ob_masks[0].tolist()
+        series_map["smc_bearish_ob"] = ob_masks[1].tolist()
+        series_map["smc_bullish_bos"] = bos_masks[0].tolist()
+        series_map["smc_bearish_bos"] = bos_masks[1].tolist()
+        series_map["smc_bullish_choch"] = choch_masks[0].tolist()
+        series_map["smc_bearish_choch"] = choch_masks[1].tolist()
+        return series_map
+
+    ts_list = [_as_utc_dt(t) for t in df.index]
 
     bull_fvg: list[float | None] = [0.0] * n
     bear_fvg: list[float | None] = [0.0] * n

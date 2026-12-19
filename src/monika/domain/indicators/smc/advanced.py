@@ -191,6 +191,29 @@ def _cluster_equal_levels(
     """Greedily cluster sorted price levels within per-swing tolerance into EQH/EQL pools."""
     k = len(prices)
     pools: List[EqualPoolResult] = []
+    if k >= min_touches >= 2:
+        from monika.core.native.rust_bridge import detect_equal_levels_f64
+
+        rust_eq = detect_equal_levels_f64(prices, tols, min_touches=min_touches)
+        if rust_eq is not None:
+            group_ids, avg_prices, last_tols, counts = rust_eq
+            for gid in range(len(counts)):
+                members = np.flatnonzero(group_ids == gid)
+                swing_times = (
+                    [str(times[int(index_positions[m])]) for m in members]
+                    if index_positions is not None
+                    else [str(times[m]) for m in members]
+                )
+                pools.append(
+                    EqualPoolResult(
+                        pool_type=label,
+                        price_level=round(float(avg_prices[gid]), 5),
+                        touch_count=int(counts[gid]),
+                        tolerance_pips=round(float(last_tols[gid]) * pip_factor, 2),
+                        swing_times=swing_times,
+                    )
+                )
+            return pools
     used = np.zeros(k, dtype=bool)
     for i in range(k):
         if used[i]:

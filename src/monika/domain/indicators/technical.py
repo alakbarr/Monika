@@ -260,6 +260,93 @@ class TechnicalIndicatorCalculator:
 
         result: dict[datetime, list[dict[str, Any]]] = {ts: [] for ts in keys}
 
+        from monika.core.native.rust_bridge import (
+            BUNDLE_FLAG_OBV,
+            BUNDLE_FLAG_YZ_AC1,
+            compute_canonical_bundle_f64,
+        )
+
+        vol_arr = df["volume"].to_numpy(dtype=np.float64, copy=False)
+        has_pos_vol = bool(len(vol_arr) > 0 and (vol_arr > 0).any())
+        b_flags = BUNDLE_FLAG_YZ_AC1 | (BUNDLE_FLAG_OBV if has_pos_vol else 0)
+        bundle = compute_canonical_bundle_f64(
+            df["open"].to_numpy(dtype=np.float64, copy=False),
+            df["high"].to_numpy(dtype=np.float64, copy=False),
+            df["low"].to_numpy(dtype=np.float64, copy=False),
+            df["close"].to_numpy(dtype=np.float64, copy=False),
+            vol_arr,
+            sma_periods=tuple(self.ma_periods),
+            ema_periods=tuple(self.ma_periods),
+            n_tail=n_target,
+            flags=b_flags,
+            rsi_period=self.rsi_period,
+            macd_fast=self.macd_fast,
+            macd_slow=self.macd_slow,
+            macd_signal=self.macd_signal,
+            bb_period=self.bb_period,
+            bb_std=float(self.bb_std),
+            stoch_k=self.stoch_k,
+            stoch_d=self.stoch_d,
+            atr_period=self.atr_period,
+            adx_period=self.adx_period,
+            yz_window=20,
+            ac1_window=20,
+        )
+        if bundle is not None:
+            for period in self.ma_periods:
+                _append_scalar_series(
+                    result, keys, f"SMA_{period}", pd.Series(bundle[f"sma_{period}"]), n_target, 5, include_json
+                )
+                _append_scalar_series(
+                    result, keys, f"EMA_{period}", pd.Series(bundle[f"ema_{period}"]), n_target, 5, include_json
+                )
+            _append_scalar_series(
+                result, keys, f"RSI_{self.rsi_period}", pd.Series(bundle["rsi"]), n_target, 2, include_json
+            )
+            _append_macd(
+                result,
+                keys,
+                pd.Series(bundle["macd"]),
+                pd.Series(bundle["macd_signal"]),
+                pd.Series(bundle["macd_hist"]),
+                n_target,
+                include_json,
+            )
+            _append_bollinger(
+                result,
+                keys,
+                pd.Series(bundle["bb_upper"]),
+                pd.Series(bundle["bb_middle"]),
+                pd.Series(bundle["bb_lower"]),
+                pd.Series(bundle["bb_pct_b"]),
+                pd.Series(bundle["bb_width"]),
+                n_target,
+                include_json,
+            )
+            _append_stochastic(
+                result, keys, pd.Series(bundle["stoch_k"]), pd.Series(bundle["stoch_d"]), n_target, include_json
+            )
+            if has_pos_vol:
+                _append_scalar_series(result, keys, "OBV", pd.Series(bundle["obv"]), n_target, 2, include_json)
+            _append_scalar_series(
+                result, keys, f"ATR_{self.atr_period}", pd.Series(bundle["atr"]), n_target, 5, include_json
+            )
+            _append_adx(
+                result,
+                keys,
+                self.adx_period,
+                pd.Series(bundle["adx"]),
+                pd.Series(bundle["plus_di"]),
+                pd.Series(bundle["minus_di"]),
+                n_target,
+                include_json,
+            )
+            _append_scalar_series(
+                result, keys, "YANG_ZHANG_VOL_20", pd.Series(bundle["yang_zhang"]), n_target, 6, include_json
+            )
+            _append_scalar_series(result, keys, "AC1_20", pd.Series(bundle["ac1"]), n_target, 4, include_json)
+            return result
+
         close = pd.Series(df["close"])
         high = pd.Series(df["high"])
         low = pd.Series(df["low"])

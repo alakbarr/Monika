@@ -221,6 +221,7 @@ def detect_breaker_blocks(
             elif "high" in kind:
                 high_swings.append((s_ts, price))
 
+    ob_meta: list[tuple[str, float, float, int, int]] = []
     for ob in order_blocks:
         ob_type = str(
             getattr(ob, "type", "")
@@ -241,10 +242,8 @@ def detect_breaker_blocks(
             or (ob.get("time") or ob.get("formed_at") or ob.get("timestamp", "") if isinstance(ob, dict) else "")
             or ""
         )
-
         if not price_low or not price_high:
             continue
-
         if not ob_time:
             start_pos = 0
         elif can_bisect:
@@ -257,14 +256,80 @@ def detect_breaker_blocks(
             if df_after_ob.empty:
                 continue
             start_pos = len(df) - len(df_after_ob)
-
         if start_pos >= len(closes_all):
             continue
-        close_arr = closes_all[start_pos:]
         is_bull = "bull" in ob_type.lower()
         is_bear = (not is_bull) and ("bear" in ob_type.lower())
         if not is_bull and not is_bear:
             continue
+        ob_meta.append((ob_time, price_low, price_high, start_pos, 1 if is_bull else 2))
+
+    if ob_meta:
+        from monika.core.native._ffi_loader import index_to_utc_ns_i64
+        from monika.core.native.rust_bridge import detect_breaker_blocks_f64
+
+        i64_min = int(np.iinfo(np.int64).min)
+        if has_dt_index and not df.index.hasnans:
+            bar_ts_ns = index_to_utc_ns_i64(df.index)
+        else:
+            bar_ts_ns = np.array(
+                [i64_min if d is None else int(pd.Timestamp(d).as_unit("ns").value) for d in idx_dts],
+                dtype=np.int64,
+            )
+        ls_ts_ns = np.array(
+            [i64_min if d is None else int(pd.Timestamp(d).as_unit("ns").value) for d, _ in low_swings],
+            dtype=np.int64,
+        )
+        ls_prices = np.array([p for _, p in low_swings], dtype=np.float64)
+        hs_ts_ns = np.array(
+            [i64_min if d is None else int(pd.Timestamp(d).as_unit("ns").value) for d, _ in high_swings],
+            dtype=np.int64,
+        )
+        hs_prices = np.array([p for _, p in high_swings], dtype=np.float64)
+        sp_arr = np.array([m[3] for m in ob_meta], dtype=np.uintp)
+        dr_arr = np.array([m[4] for m in ob_meta], dtype=np.uint8)
+        oh_arr = np.array([m[2] for m in ob_meta], dtype=np.float64)
+        ol_arr = np.array([m[1] for m in ob_meta], dtype=np.float64)
+        rust_res = detect_breaker_blocks_f64(
+            highs_arr,
+            lows_arr,
+            closes_all,
+            bar_ts_ns,
+            sp_arr,
+            dr_arr,
+            oh_arr,
+            ol_arr,
+            low_swing_ts_ns=ls_ts_ns,
+            low_swing_prices=ls_prices,
+            high_swing_ts_ns=hs_ts_ns,
+            high_swing_prices=hs_prices,
+        )
+        if rust_res is not None:
+            o_idx, o_brk, o_dir, o_ret, o_swp = rust_res
+            for j in range(len(o_idx)):
+                ob_time, price_low, price_high, _, _ = ob_meta[int(o_idx[j])]
+                swept = bool(o_swp[j])
+                retested = bool(o_ret[j])
+                new_dir = int(o_dir[j])
+                breakers.append(
+                    BreakerBlockResult(
+                        breaker_detected=True,
+                        block_type="BREAKER_BLOCK" if swept else "MITIGATION_BLOCK",
+                        direction="BEARISH_RESISTANCE" if new_dir == 2 else "BULLISH_SUPPORT",
+                        price_low=round(price_low, 5),
+                        price_high=round(price_high, 5),
+                        original_ob_time=ob_time,
+                        broken_at=str(df.index[int(o_brk[j])]),
+                        retested=retested,
+                        liquidity_swept=swept,
+                        strength=(1.3 if swept else 1.0) * (1.2 if retested else 1.0),
+                    )
+                )
+            return breakers
+
+    for ob_time, price_low, price_high, start_pos, ob_dir in ob_meta:
+        close_arr = closes_all[start_pos:]
+        is_bull = ob_dir == 1
 
         hits = np.flatnonzero(close_arr < price_low) if is_bull else np.flatnonzero(close_arr > price_high)
         if len(hits) == 0:

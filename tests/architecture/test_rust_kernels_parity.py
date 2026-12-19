@@ -316,3 +316,329 @@ def test_sma_nan_recovery_and_yang_zhang_non_finite():
     assert np.isnan(yz_bad[14:19]).all()
     # Once corrupted bar leaves the window at index 19, Yang-Zhang recovers cleanly
     assert np.allclose(yz_bad[19:], 0.0)
+
+
+def test_wave2_canonical_bundle_dst_vwap_and_guards(monkeypatch):
+    from monika.core.native._bundle_ffi import (
+        BUNDLE_FLAG_EXTENDED,
+        BUNDLE_FLAG_OBV,
+        BUNDLE_FLAG_YZ_AC1,
+        compute_canonical_bundle_f64,
+    )
+    from monika.core.native._ffi_loader import index_to_local_day_codes_i64
+
+    idx = pd.date_range("2025-11-01 20:00", periods=120, freq="1h", tz="US/Eastern")
+    rng = np.random.default_rng(2025)
+    closes = 100.0 + np.cumsum(rng.normal(0.0, 0.5, size=120))
+    opens = closes - rng.normal(0.0, 0.2, size=120)
+    highs = np.maximum(opens, closes) + rng.uniform(0.1, 0.8, size=120)
+    lows = np.minimum(opens, closes) - rng.uniform(0.1, 0.8, size=120)
+    vols = rng.uniform(100.0, 1000.0, size=120)
+    day_codes = index_to_local_day_codes_i64(idx)
+    assert day_codes is not None
+
+    monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+    res = compute_canonical_bundle_f64(
+        opens, highs, lows, closes, vols, day_codes=day_codes, sma_periods=(10, 20), ema_periods=(9, 21)
+    )
+    assert res is not None
+    assert set(res.keys()) >= {
+        "sma_10",
+        "sma_20",
+        "ema_9",
+        "ema_21",
+        "rsi",
+        "macd",
+        "bb_pct_b",
+        "bb_width",
+        "obv",
+        "yang_zhang",
+        "ac1",
+        "vwap",
+        "supertrend",
+        "donchian_upper",
+        "keltner_upper",
+        "ichimoku_tenkan",
+    }
+    # Verify local-TZ DST VWAP resets on first bar of each US/Eastern calendar day
+    typical = (highs + lows + closes) / 3.0
+    day_changes = np.flatnonzero(np.diff(day_codes) != 0) + 1
+    assert len(day_changes) >= 3
+    for dc in day_changes:
+        assert res["vwap"][dc] == pytest.approx(typical[dc], abs=1e-10)
+
+    # Tail slicing & reduced flag mask
+    tail = compute_canonical_bundle_f64(
+        opens,
+        highs,
+        lows,
+        closes,
+        vols,
+        sma_periods=(),
+        ema_periods=(),
+        n_tail=10,
+        flags=0,
+    )
+    assert tail is not None
+    assert tail["rsi"].shape == (10,)
+    assert "vwap" not in tail and "obv" not in tail and "yang_zhang" not in tail
+    np.testing.assert_allclose(tail["rsi"], res["rsi"][-10:], equal_nan=True)
+
+    # Fail-closed invalid inputs
+    assert compute_canonical_bundle_f64(opens[:5], highs, lows, closes, vols) is None
+    assert compute_canonical_bundle_f64(np.array([]), np.array([]), np.array([]), np.array([]), np.array([])) is None
+    assert compute_canonical_bundle_f64(opens, highs, lows, closes, vols, n_tail=0) is None
+    assert compute_canonical_bundle_f64(opens, highs, lows, closes, vols, day_codes=day_codes[:5]) is None
+
+    # Minimal OBV + YZ/AC1 only flags
+    mid = compute_canonical_bundle_f64(opens, highs, lows, closes, vols, flags=BUNDLE_FLAG_OBV | BUNDLE_FLAG_YZ_AC1)
+    assert mid is not None and "obv" in mid and "yang_zhang" in mid and "vwap" not in mid
+    ext = compute_canonical_bundle_f64(opens, highs, lows, closes, vols, flags=BUNDLE_FLAG_EXTENDED)
+    assert ext is not None and "vwap" in ext and "obv" not in ext
+
+    # Verify TechnicalIndicatorCalculator._compute_all parity Rust vs fallback
+    from monika.domain.indicators.technical import TechnicalIndicatorCalculator
+
+    df = pd.DataFrame({"open": opens, "high": highs, "low": lows, "close": closes, "volume": vols}, index=idx)
+    calc = TechnicalIndicatorCalculator()
+    ti_rust = calc._compute_all(df, include_json=False)
+    monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+    ti_fb = calc._compute_all(df, include_json=False)
+    last_ts = max(ti_rust.keys())
+    rust_map = {e["name"]: e["value"] for e in ti_rust[last_ts]}
+    fb_map = {e["name"]: e["value"] for e in ti_fb[last_ts]}
+    assert set(rust_map.keys()) == set(fb_map.keys())
+    for key in ("RSI_14", "ATR_14", "OBV"):
+        assert key in rust_map
+        assert rust_map[key] == pytest.approx(fb_map[key], rel=1e-4, abs=1e-4)
+
+
+def test_wave2_smc_advanced_and_order_blocks_parity(monkeypatch):
+    from monika.core.native._smc_advanced_ffi import (
+        detect_breaker_blocks_f64,
+        detect_equal_levels_f64,
+        smc_rasterize_active_masks_i64,
+    )
+    from monika.domain.indicators.smc.order_blocks import detect_breaker_blocks
+
+    monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+    prices = np.array([100.0, 100.02, 105.0, 100.01, 105.02], dtype=np.float64)
+    tols = np.full(5, 0.05, dtype=np.float64)
+    eq = detect_equal_levels_f64(prices, tols, min_touches=2)
+    assert eq is not None
+    gids, avgs, _ltols, cnts = eq
+    assert cnts.tolist() == [3, 2]
+    assert gids.tolist() == [0, 0, 1, 0, 1]
+    assert avgs[0] == pytest.approx(100.01, abs=1e-9)
+    assert detect_equal_levels_f64(prices, tols[:2]) is None
+    assert detect_equal_levels_f64(prices, tols, min_touches=1) is None
+    assert detect_equal_levels_f64(np.array([], dtype=np.float64), np.array([], dtype=np.float64)) is not None
+
+    # Rasterizer interval + pulse + empty guards
+    bar_ts = np.arange(10, dtype=np.int64) * 10
+    r_int = smc_rasterize_active_masks_i64(
+        bar_ts,
+        np.array([10, 30], dtype=np.int64),
+        np.array([1, 2], dtype=np.uint8),
+        end_ts_ns=np.array([40, np.iinfo(np.int64).max], dtype=np.int64),
+    )
+    assert r_int is not None
+    bull, bear = r_int
+    assert bull.tolist() == [0, 1, 1, 1, 0, 0, 0, 0, 0, 0]
+    assert bear.tolist() == [0, 0, 0, 1, 1, 1, 1, 1, 1, 1]
+
+    r_pulse = smc_rasterize_active_masks_i64(
+        bar_ts,
+        np.array([10], dtype=np.int64),
+        np.array([1], dtype=np.uint8),
+        start_bar_lag=5,
+        fixed_pulse_bars=5,
+    )
+    assert r_pulse is not None
+    assert r_pulse[0].tolist() == [0, 0, 0, 0, 0, 0, 1, 1, 1, 1]
+    assert smc_rasterize_active_masks_i64(bar_ts, np.array([10], dtype=np.int64), np.array([1], dtype=np.uint8)) is None
+    assert (
+        smc_rasterize_active_masks_i64(
+            np.array([], dtype=np.int64), np.array([], dtype=np.int64), np.array([], dtype=np.uint8), fixed_pulse_bars=5
+        )
+        is not None
+    )
+
+    # Breaker blocks: empty swings guard + Rust vs Python parity
+    idx = pd.date_range("2025-01-01", periods=10, freq="1h", tz="UTC")
+    df = pd.DataFrame(
+        {
+            "high": [102, 101, 100, 99, 100.5, 99.5, 101, 102, 101, 100],
+            "low": [100, 99, 98, 97, 98.5, 98, 99, 100, 99, 98],
+            "close": [101, 100, 98.5, 97.5, 99, 98.8, 100.2, 101.5, 100, 99],
+        },
+        index=idx,
+    )
+    obs = [{"type": "bullish", "price_low": 99.0, "price_high": 101.0, "time": str(idx[0])}]
+    swings = [
+        {"type": "swing_low", "price": 99.0, "time": str(idx[0])},
+        {"type": "swing_low", "price": 97.0, "time": str(idx[1])},
+    ]
+    br_rust = detect_breaker_blocks(df, obs, swings=swings)
+    monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+    br_fb = detect_breaker_blocks(df, obs, swings=swings)
+    assert len(br_rust) == len(br_fb) == 1
+    assert br_rust[0] == br_fb[0]
+    monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+    empty_sw = detect_breaker_blocks_f64(
+        df["high"].to_numpy(dtype=np.float64),
+        df["low"].to_numpy(dtype=np.float64),
+        df["close"].to_numpy(dtype=np.float64),
+        idx.as_unit("ns").asi8,
+        np.array([1], dtype=np.uintp),
+        np.array([1], dtype=np.uint8),
+        np.array([101.0], dtype=np.float64),
+        np.array([99.0], dtype=np.float64),
+    )
+    assert empty_sw is not None and int(empty_sw[4][0]) == 0
+
+
+def test_wave2_time_series_1d_fast_paths(monkeypatch):
+    from monika.domain.indicators.primitives.time_series import decay_linear, ts_argmax, ts_argmin, ts_rank
+
+    for n_len in (3, 5, 20):
+        rng = np.random.default_rng(100 + n_len)
+        s = pd.Series(rng.normal(10.0, 2.0, size=n_len), name="x")
+        for fn in (ts_rank, ts_argmax, ts_argmin, decay_linear):
+            monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+            r_out = fn(s, 5)
+            monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+            f_out = fn(s, 5)
+            np.testing.assert_allclose(
+                r_out.to_numpy(dtype=float), f_out.to_numpy(dtype=float), atol=1e-9, equal_nan=True
+            )
+
+
+def test_wave2_ffi_error_and_retry_branches(monkeypatch):
+    import ctypes as _ct
+    import types
+
+    from monika.core.native import _bundle_ffi, _ffi_loader, _smc_advanced_ffi
+
+    empty_lib = types.SimpleNamespace()
+    _bundle_ffi.register_signatures(empty_lib)
+    _smc_advanced_ffi.register_signatures(empty_lib)
+
+    arr1d = np.arange(10, dtype=np.float64)
+    assert _bundle_ffi.compute_canonical_bundle_f64(arr1d.reshape(2, 5), arr1d, arr1d, arr1d, arr1d) is None
+
+    def _always_fail(*_args):
+        return -1
+
+    stub_bundle_fail = types.SimpleNamespace(monika_compute_canonical_bundle_f64=_always_fail)
+    monkeypatch.setattr(_ffi_loader, "_load_library", lambda: stub_bundle_fail)
+    assert _bundle_ffi.compute_canonical_bundle_f64(arr1d, arr1d, arr1d, arr1d, arr1d) is None
+
+    stub_smc_fail = types.SimpleNamespace(
+        monika_detect_equal_levels_f64=_always_fail,
+        monika_detect_breaker_blocks_f64=_always_fail,
+        monika_smc_rasterize_active_masks_i64=_always_fail,
+    )
+    monkeypatch.setattr(_ffi_loader, "_load_library", lambda: stub_smc_fail)
+    assert _smc_advanced_ffi.detect_equal_levels_f64(arr1d, arr1d, min_touches=2) is None
+    assert (
+        _smc_advanced_ffi.detect_breaker_blocks_f64(
+            arr1d.reshape(2, 5),
+            arr1d,
+            arr1d,
+            np.arange(10, dtype=np.int64),
+            np.array([0], dtype=np.uintp),
+            np.array([1], dtype=np.uint8),
+            np.array([2.0]),
+            np.array([1.0]),
+        )
+        is None
+    )
+    assert (
+        _smc_advanced_ffi.detect_breaker_blocks_f64(
+            arr1d,
+            arr1d[:5],
+            arr1d,
+            np.arange(10, dtype=np.int64),
+            np.array([0], dtype=np.uintp),
+            np.array([1], dtype=np.uint8),
+            np.array([2.0]),
+            np.array([1.0]),
+        )
+        is None
+    )
+    assert (
+        _smc_advanced_ffi.detect_breaker_blocks_f64(
+            arr1d,
+            arr1d,
+            arr1d,
+            np.arange(10, dtype=np.int64),
+            np.array([0], dtype=np.uintp),
+            np.array([1], dtype=np.uint8),
+            np.array([2.0]),
+            np.array([1.0]),
+            low_swing_ts_ns=np.array([1, 2], dtype=np.int64),
+            low_swing_prices=np.array([1.0]),
+        )
+        is None
+    )
+    assert (
+        _smc_advanced_ffi.detect_breaker_blocks_f64(
+            arr1d,
+            arr1d,
+            arr1d,
+            np.arange(10, dtype=np.int64),
+            np.array([0], dtype=np.uintp),
+            np.array([1], dtype=np.uint8),
+            np.array([2.0]),
+            np.array([1.0]),
+        )
+        is None
+    )
+    ts = np.arange(10, dtype=np.int64)
+    assert (
+        _smc_advanced_ffi.smc_rasterize_active_masks_i64(
+            ts, np.array([1, 2], dtype=np.int64), np.array([1], dtype=np.uint8), fixed_pulse_bars=2
+        )
+        is None
+    )
+    assert (
+        _smc_advanced_ffi.smc_rasterize_active_masks_i64(
+            ts,
+            np.array([1], dtype=np.int64),
+            np.array([1], dtype=np.uint8),
+            end_ts_ns=np.array([1, 2], dtype=np.int64),
+        )
+        is None
+    )
+    assert (
+        _smc_advanced_ffi.smc_rasterize_active_masks_i64(
+            ts, np.array([1], dtype=np.int64), np.array([1], dtype=np.uint8), fixed_pulse_bars=2
+        )
+        is None
+    )
+
+    state = {"calls": 0}
+
+    def _eq_retry(*args):
+        out_ng_ptr = _ct.cast(args[9], _ct.POINTER(_ct.c_size_t))
+        state["calls"] += 1
+        if state["calls"] == 1:
+            out_ng_ptr[0] = 2
+            return -2
+        out_ng_ptr[0] = 1
+        return 0
+
+    stub_retry = types.SimpleNamespace(monika_detect_equal_levels_f64=_eq_retry)
+    monkeypatch.setattr(_ffi_loader, "_load_library", lambda: stub_retry)
+    retried = _smc_advanced_ffi.detect_equal_levels_f64(arr1d, arr1d, min_touches=2)
+    assert retried is not None and len(retried[3]) == 1
+
+    monkeypatch.setattr(_ffi_loader, "_load_library", lambda: None)
+    assert _smc_advanced_ffi.detect_equal_levels_f64(arr1d, arr1d, min_touches=2) is None
+    assert (
+        _smc_advanced_ffi.smc_rasterize_active_masks_i64(
+            ts, np.array([1], dtype=np.int64), np.array([1], dtype=np.uint8), fixed_pulse_bars=2
+        )
+        is None
+    )

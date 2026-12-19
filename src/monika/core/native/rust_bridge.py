@@ -9,15 +9,24 @@ import sys
 import types
 from typing import TYPE_CHECKING
 
+import monika.core.native._bundle_ffi as _bundle_ffi
 import monika.core.native._ffi_loader as _ffi_loader
 import monika.core.native._indicators_ffi as _indicators_ffi
 import monika.core.native._portfolio_ffi as _portfolio_ffi
 import monika.core.native._qlib_ffi as _qlib_ffi
 import monika.core.native._quant_ffi as _quant_ffi
 import monika.core.native._risk_ffi as _risk_ffi
+import monika.core.native._smc_advanced_ffi as _smc_advanced_ffi
 import monika.core.native._smc_ffi as _smc_ffi
 import monika.core.native._stats_ffi as _stats_ffi
 import monika.core.native._text_ffi as _text_ffi
+from monika.core.native._bundle_ffi import (
+    BUNDLE_FLAG_EXTENDED,
+    BUNDLE_FLAG_OBV,
+    BUNDLE_FLAG_YZ_AC1,
+    CCanonicalIndicatorConfig,
+    compute_canonical_bundle_f64,
+)
 from monika.core.native._ffi_loader import (
     CPerformanceSummaryMetrics,
     CSimulatedTradeOutcome,
@@ -93,6 +102,11 @@ from monika.core.native._risk_ffi import (
     sim_batch_trade_outcomes_f64,
     sim_trade_outcome_f64,
 )
+from monika.core.native._smc_advanced_ffi import (
+    detect_breaker_blocks_f64,
+    detect_equal_levels_f64,
+    smc_rasterize_active_masks_i64,
+)
 from monika.core.native._smc_ffi import (
     detect_structure_breaks_f64,
     find_fvg_f64,
@@ -122,8 +136,10 @@ if TYPE_CHECKING:
 _LOADER_STATE_ATTRS: frozenset[str] = frozenset({"_LIB_INITIALIZED", "_LIB_INSTANCE", "_LIB_LOAD_LOCK"})
 _SUBMODULES = (
     _ffi_loader,
+    _bundle_ffi,
     _indicators_ffi,
     _smc_ffi,
+    _smc_advanced_ffi,
     _risk_ffi,
     _portfolio_ffi,
     _stats_ffi,
@@ -133,6 +149,10 @@ _SUBMODULES = (
 )
 
 __all__ = [
+    "BUNDLE_FLAG_EXTENDED",
+    "BUNDLE_FLAG_OBV",
+    "BUNDLE_FLAG_YZ_AC1",
+    "CCanonicalIndicatorConfig",
     "CGarch11Result",
     "CPerformanceSummaryMetrics",
     "CSimulatedTradeOutcome",
@@ -147,10 +167,13 @@ __all__ = [
     "atr_f64",
     "average_ranks_f64",
     "bollinger_bands_f64",
+    "compute_canonical_bundle_f64",
     "correlation_edge_density_f64",
     "correlation_rewiring_f64",
     "cscv_pbo_from_chunks_f64",
     "decay_linear_f64",
+    "detect_breaker_blocks_f64",
+    "detect_equal_levels_f64",
     "detect_structure_breaks_f64",
     "donchian_f64",
     "dtw_distance_f64",
@@ -184,6 +207,7 @@ __all__ = [
     "sim_performance_summary_f64",
     "sim_trade_outcome_f64",
     "sma_f64",
+    "smc_rasterize_active_masks_i64",
     "solve_hrp_f64",
     "solve_max_sharpe_f64",
     "solve_risk_parity_f64",
