@@ -2932,6 +2932,7 @@ Monika/
 │   │   ├── test_docs_parity.py
 │   │   ├── test_domain_ports_compliance.py
 │   │   ├── test_ea_bridge_contract.py
+│   │   ├── test_engineering_ratchets.py
 │   │   ├── test_env_example_parity.py
 │   │   ├── test_factor_primitives_rust_parity.py
 │   │   ├── test_god_object_decomposition_audit.py
@@ -4601,6 +4602,7 @@ Monika/
 │   │   ├── ADR-004-canonical-sqlite-and-state-directory.md
 │   │   └── ADR-005-unified-api-v1-and-openapi-contract-sync.md
 │   ├── architecture/
+│   │   ├── ENGINEERING_STANDARDS.md
 │   │   └── OVERVIEW.md
 │   ├── audits/
 │   │   ├── FASE_10_AUDIT_REPORT.md
@@ -4693,6 +4695,7 @@ Monika/
 │   │   └── monika_chat_agent_500_implementation_plan.md
 │   ├── quality/
 │   │   ├── baseline.json
+│   │   ├── function_loc_ratchet.json
 │   │   └── monika_chat_agent_test_matrix_500.md
 │   ├── ux-audit/
 │   │   ├── evidence/
@@ -4766,4 +4769,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 467 | **Total Tracked Files**: 4268
+**Total Tracked Directories**: 467 | **Total Tracked Files**: 4271
