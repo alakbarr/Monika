@@ -1,4 +1,4 @@
-.PHONY: install run run-windows test test-fast test-smart test-coverage e2e smoke lint format lint-imports typecheck frontend cargo cargo-cov docs-check clean
+.PHONY: install run run-windows test test-fast test-smart test-coverage e2e smoke lint format lint-imports arch-guards typecheck frontend cargo cargo-cov tauri-test docs-check clean
 
 ifeq ($(OS),Windows_NT)
 PYTHON ?= venv\Scripts\python.exe
@@ -51,6 +51,11 @@ format:
 lint-imports:
 	$(LINT_IMPORTS)
 
+arch-guards:
+	$(LINT_IMPORTS)
+	$(PYTHON) tests/architecture/test_layer_contracts.py
+	$(PYTHON) tests/architecture/test_engineering_ratchets.py
+
 typecheck:
 	npx pyright
 
@@ -63,6 +68,9 @@ cargo:
 
 cargo-cov:
 	cd src/monika/core/native/monika_core_rs && cargo llvm-cov --fail-under-lines 100 --fail-under-regions 100
+
+tauri-test:
+	cargo test --manifest-path apps/monika-native/src-tauri/Cargo.toml
 
 docs-check:
 	$(PYTHON) scripts/generate_ast_docs.py --check

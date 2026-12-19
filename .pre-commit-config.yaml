@@ -28,3 +28,10 @@ repos:
         language: system
         pass_filenames: false
         files: ^src/monika/infrastructure/brokers/ea_bridge/AIAgent_EA\.mq5$
+
+      - id: monika-arch-guards
+        name: run Monika AST layer contracts and engineering ratchets
+        entry: python -c "import os,subprocess,sys; env=dict(os.environ,PYTHONPATH='.;src' if os.name=='nt' else '.:src'); py=r'venv\Scripts\python.exe' if os.path.isfile(r'venv\Scripts\python.exe') else ('venv/bin/python' if os.path.isfile('venv/bin/python') else sys.executable); r1=subprocess.call([py,'tests/architecture/test_layer_contracts.py'],env=env); r2=subprocess.call([py,'tests/architecture/test_engineering_ratchets.py'],env=env); raise SystemExit(r1 or r2)"
+        language: system
+        pass_filenames: false
+        files: ^(AGENTS\.md|GEMINI\.md|src/monika/.*\.py|frontend/src/.*\.tsx?|apps/monika-native/src-tauri/src/.*\.rs|docs/quality/function_loc_ratchet\.json)$

@@ -187,16 +187,41 @@ select = [
     "B039",
     "B904",
     "F401",
+    "F602",
     "F841",
+    "RUF006",
+    "PLE",
+    "PLW0120",
+    "PLW0127",
+    "PLW0128",
+    "PLW0129",
+    "PLW0131",
+    "PLW0245",
+    "PLW0711",
+    "ASYNC100",
+    "ASYNC105",
+    "ASYNC110",
+    "ASYNC115",
+    "ASYNC116",
+    "ASYNC210",
+    "ASYNC220",
+    "ASYNC221",
+    "ASYNC222",
     "ASYNC230",
     "ASYNC240",
+    "ASYNC250",
     "DTZ",
+    "S106",
+    "S107",
     "S110",
     "S112",
+    "S301",
+    "S307",
+    "S602",
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["ASYNC230", "ASYNC240", "DTZ", "F841"]
+"tests/**" = ["ASYNC110", "ASYNC221", "ASYNC230", "ASYNC240", "DTZ", "F841", "RUF006", "S106", "S107", "S602"]
 "scripts/**" = ["ASYNC230", "ASYNC240", "F841", "S110"]
 "docs/**" = ["F401"]
 "packages/**" = ["F401", "F841", "S110"]

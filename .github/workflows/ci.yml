@@ -54,9 +54,15 @@ jobs:
 
       - name: Run Domain Purity AST Guards
         env:
-          PYTHONPATH: src
+          PYTHONPATH: .:src
         run: |
           python tests/architecture/test_layer_contracts.py
+
+      - name: Run Cross-Stack Engineering Ratchets
+        env:
+          PYTHONPATH: .:src
+        run: |
+          python tests/architecture/test_engineering_ratchets.py
 
       - name: Verify Documentation Synchronization
         run: |

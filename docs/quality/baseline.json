@@ -16,8 +16,21 @@
       "missing_imports_suppressions": 0
     },
     "import_linter": {
-      "contracts_enforced": 20,
+      "contracts_enforced": 21,
       "contracts_broken": 0
+    },
+    "engineering_ratchets": {
+      "agents_md_max_bytes": 22000,
+      "duplicate_public_classes": 0,
+      "module_level_async_primitives": 0,
+      "new_function_loc_ceiling": 250,
+      "dead_rust_ffi_exports": 0,
+      "unregistered_tauri_commands": 0,
+      "tauri_prod_unwraps": 0,
+      "frontend_tauri_invoke_mismatches": 0,
+      "frontend_ws_route_mismatches": 0,
+      "frontend_orphan_modules": 0,
+      "frontend_unsanitized_dom_sinks": 0
     },
     "rust_native": {
       "crate": "monika_core_rs",

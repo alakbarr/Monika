@@ -126,6 +126,7 @@ def test_ci_and_makefile_hardening_invariants() -> None:
     assert "docker-build-smoke" in jobs
     assert "test_rust_risk_parity.py" in ci_text
     assert "test_rust_simulation_parity.py" in ci_text
+    assert "test_engineering_ratchets.py" in ci_text
 
     pyproject_data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert pyproject_data["tool"]["coverage"]["run"]["branch"] is True
@@ -141,6 +142,8 @@ def test_ci_and_makefile_hardening_invariants() -> None:
         "--max-old-space-size=4096",
         "PYTHONIOENCODING",
         "lint-imports:",
+        "arch-guards:",
+        "tauri-test:",
         "frontend:",
         "cargo:",
         "cargo-cov:",
