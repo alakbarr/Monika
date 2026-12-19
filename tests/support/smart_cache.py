@@ -109,17 +109,32 @@ def compute_global_salt(repo_root: Path) -> str:
 
 
 class FileHasher:
-    """Per-invocation memoized SHA-256 file hasher."""
+    """Per-invocation memoized SHA-256 hasher optionally backed by SQLite (mtime_ns, size) stat cache."""
 
-    def __init__(self, repo_root: Path) -> None:
+    def __init__(self, repo_root: Path, stat_cache: dict[str, tuple[int, int, str]] | None = None) -> None:
         self.repo_root = repo_root.resolve()
         self._cache: dict[str, str] = {}
+        self._stat_cache: dict[str, tuple[int, int, str]] = stat_cache if stat_cache is not None else {}
+        self.dirty_stats: dict[str, tuple[int, int, str]] = {}
 
     def digest(self, rel_posix: str) -> str:
         cached = self._cache.get(rel_posix)
         if cached is not None:
             return cached
-        val = _sha256_file(self.repo_root / rel_posix)
+        fp = self.repo_root / rel_posix
+        try:
+            st = fp.stat()
+        except OSError:
+            self._cache[rel_posix] = "MISSING"
+            return "MISSING"
+        prev = self._stat_cache.get(rel_posix)
+        if prev is not None and prev[0] == st.st_mtime_ns and prev[1] == st.st_size:
+            val = prev[2]
+        else:
+            val = _sha256_file(fp)
+            entry = (st.st_mtime_ns, st.st_size, val)
+            self._stat_cache[rel_posix] = entry
+            self.dirty_stats[rel_posix] = entry
         self._cache[rel_posix] = val
         return val
 
@@ -284,7 +299,79 @@ def _open_db(db_path: Path) -> sqlite3.Connection:
         )
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS file_stat_cache (
+            rel_path TEXT PRIMARY KEY,
+            mtime_ns INTEGER NOT NULL,
+            size INTEGER NOT NULL,
+            sha256 TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS static_deps_cache (
+            rel_path TEXT PRIMARY KEY,
+            mtime_ns INTEGER NOT NULL,
+            size INTEGER NOT NULL,
+            deps_json TEXT NOT NULL,
+            is_sentinel INTEGER NOT NULL
+        )
+        """
+    )
     return conn
+
+
+def _load_stat_caches(
+    conn: sqlite3.Connection,
+) -> tuple[dict[str, tuple[int, int, str]], dict[str, tuple[int, int, set[str], bool]]]:
+    file_stats = {
+        row[0]: (int(row[1]), int(row[2]), str(row[3]))
+        for row in conn.execute("SELECT rel_path, mtime_ns, size, sha256 FROM file_stat_cache").fetchall()
+    }
+    static_stats: dict[str, tuple[int, int, set[str], bool]] = {}
+    for rel, mtime_ns, size, deps_json, is_sent in conn.execute(
+        "SELECT rel_path, mtime_ns, size, deps_json, is_sentinel FROM static_deps_cache"
+    ).fetchall():
+        try:
+            deps_set = set(json.loads(deps_json))
+        except ValueError:
+            continue
+        static_stats[str(rel)] = (int(mtime_ns), int(size), deps_set, bool(is_sent))
+    return file_stats, static_stats
+
+
+def _flush_stat_caches(
+    conn: sqlite3.Connection,
+    dirty_hashes: dict[str, tuple[int, int, str]],
+    dirty_static: dict[str, tuple[int, int, set[str], bool]],
+) -> None:
+    if dirty_hashes:
+        conn.executemany(
+            """
+            INSERT INTO file_stat_cache (rel_path, mtime_ns, size, sha256)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(rel_path) DO UPDATE SET
+                mtime_ns = excluded.mtime_ns,
+                size = excluded.size,
+                sha256 = excluded.sha256
+            """,
+            [(rel, m, sz, sha) for rel, (m, sz, sha) in dirty_hashes.items()],
+        )
+    if dirty_static:
+        conn.executemany(
+            """
+            INSERT INTO static_deps_cache (rel_path, mtime_ns, size, deps_json, is_sentinel)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(rel_path) DO UPDATE SET
+                mtime_ns = excluded.mtime_ns,
+                size = excluded.size,
+                deps_json = excluded.deps_json,
+                is_sentinel = excluded.is_sentinel
+            """,
+            [(rel, m, sz, json.dumps(sorted(deps)), int(sent)) for rel, (m, sz, deps, sent) in dirty_static.items()],
+        )
 
 
 def compute_static_closure(
@@ -292,8 +379,10 @@ def compute_static_closure(
     seed_files: set[str],
     mod_map: dict[str, str],
     direct_cache: dict[str, tuple[set[str], bool]],
+    static_stat_cache: dict[str, tuple[int, int, set[str], bool]] | None = None,
+    dirty_static: dict[str, tuple[int, int, set[str], bool]] | None = None,
 ) -> tuple[set[str], bool]:
-    """Expand transitive static AST dependencies from seed_files."""
+    """Expand transitive static AST dependencies from seed_files with optional stat-keyed memoization."""
     visited: set[str] = set()
     queue = list(seed_files)
     is_sentinel = False
@@ -303,7 +392,25 @@ def compute_static_closure(
             continue
         visited.add(cur)
         if cur not in direct_cache:
-            direct_cache[cur] = extract_direct_deps(repo_root, cur, mod_map)
+            cached_pair: tuple[set[str], bool] | None = None
+            st_cur = None
+            if static_stat_cache is not None:
+                try:
+                    st_cur = (repo_root / cur).stat()
+                    prev = static_stat_cache.get(cur)
+                    if prev is not None and prev[0] == st_cur.st_mtime_ns and prev[1] == st_cur.st_size:
+                        cached_pair = (prev[2], prev[3])
+                except OSError:
+                    cached_pair = (set(), True)
+            if cached_pair is not None:
+                direct_cache[cur] = cached_pair
+            else:
+                parsed = extract_direct_deps(repo_root, cur, mod_map)
+                direct_cache[cur] = parsed
+                if st_cur is not None and dirty_static is not None and static_stat_cache is not None:
+                    entry = (st_cur.st_mtime_ns, st_cur.st_size, parsed[0], parsed[1])
+                    static_stat_cache[cur] = entry
+                    dirty_static[cur] = entry
         deps, sent = direct_cache[cur]
         if sent and cur in seed_files:
             is_sentinel = True
@@ -351,6 +458,44 @@ def plan_smart_run(repo_root: Path, all_test_files: list[str]) -> SmartPlan:
                 row[0]: (row[1], row[2], row[3])
                 for row in conn.execute("SELECT test_file, deps_json, merkle_sha, outcome FROM file_deps").fetchall()
             }
+            file_stats, static_stats = _load_stat_caches(conn)
+
+            hasher = FileHasher(repo_root, stat_cache=file_stats)
+            mod_map = build_module_map(repo_root)
+            direct_cache: dict[str, tuple[set[str], bool]] = {}
+            dirty_static: dict[str, tuple[int, int, set[str], bool]] = {}
+            to_run: list[str] = []
+            merkle_map: dict[str, str] = {}
+            cached_count = 0
+
+            for rel in all_test_files:
+                row = stored_rows.get(rel)
+                if row is None:
+                    to_run.append(rel)
+                    continue
+                deps_json, prev_sha, prev_outcome = row
+                if prev_outcome != "passed":
+                    to_run.append(rel)
+                    continue
+                try:
+                    dyn_deps = set(json.loads(deps_json))
+                except ValueError:
+                    to_run.append(rel)
+                    continue
+                static_deps, is_sentinel = compute_static_closure(
+                    repo_root, {rel}, mod_map, direct_cache, static_stats, dirty_static
+                )
+                all_deps = (dyn_deps | static_deps) - {rel}
+                cur_sha = compute_merkle_sha(rel, all_deps, global_salt, hasher, is_sentinel=is_sentinel)
+                merkle_map[rel] = cur_sha
+                if cur_sha == prev_sha:
+                    cached_count += 1
+                else:
+                    to_run.append(rel)
+
+            if hasher.dirty_stats or dirty_static:
+                with conn:
+                    _flush_stat_caches(conn, hasher.dirty_stats, dirty_static)
         finally:
             conn.close()
     except (sqlite3.Error, OSError, ValueError) as exc:
@@ -363,36 +508,6 @@ def plan_smart_run(repo_root: Path, all_test_files: list[str]) -> SmartPlan:
             merkle_map={},
             baseline_commit="unknown",
         )
-
-    hasher = FileHasher(repo_root)
-    mod_map = build_module_map(repo_root)
-    direct_cache: dict[str, tuple[set[str], bool]] = {}
-    to_run: list[str] = []
-    merkle_map: dict[str, str] = {}
-    cached_count = 0
-
-    for rel in all_test_files:
-        row = stored_rows.get(rel)
-        if row is None:
-            to_run.append(rel)
-            continue
-        deps_json, prev_sha, prev_outcome = row
-        if prev_outcome != "passed":
-            to_run.append(rel)
-            continue
-        try:
-            dyn_deps = set(json.loads(deps_json))
-        except ValueError:
-            to_run.append(rel)
-            continue
-        static_deps, is_sentinel = compute_static_closure(repo_root, {rel}, mod_map, direct_cache)
-        all_deps = (dyn_deps | static_deps) - {rel}
-        cur_sha = compute_merkle_sha(rel, all_deps, global_salt, hasher, is_sentinel=is_sentinel)
-        merkle_map[rel] = cur_sha
-        if cur_sha == prev_sha:
-            cached_count += 1
-        else:
-            to_run.append(rel)
 
     return SmartPlan(
         mode="smart",
@@ -422,13 +537,18 @@ def update_smart_cache(
 
     conn = _open_db(repo_root / CACHE_DB_REL)
     try:
+        file_stats, static_stats = _load_stat_caches(conn)
+        hasher = FileHasher(repo_root, stat_cache=file_stats)
+        dirty_static: dict[str, tuple[int, int, set[str], bool]] = {}
         rows_to_upsert: list[tuple[str, str, str, str, float, str]] = []
         for rel, info in file_results.items():
             raw_deps = info.get("deps")
             dyn_deps = {str(d) for d in raw_deps} if isinstance(raw_deps, list) else set()
             # Filter out stale/missing paths outside repo
             dyn_deps = {d for d in dyn_deps if d != rel and (repo_root / d).is_file()}
-            static_deps, is_sentinel = compute_static_closure(repo_root, {rel}, mod_map, direct_cache)
+            static_deps, is_sentinel = compute_static_closure(
+                repo_root, {rel}, mod_map, direct_cache, static_stats, dirty_static
+            )
             all_deps = sorted((dyn_deps | static_deps) - {rel})
             outcome = str(info.get("outcome", "failed"))
             duration_s = float(info.get("duration_s", 0.0))
@@ -451,6 +571,7 @@ def update_smart_cache(
                 """,
                 rows_to_upsert,
             )
+            _flush_stat_caches(conn, hasher.dirty_stats, dirty_static)
             conn.execute(
                 "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 ("global_salt", global_salt),

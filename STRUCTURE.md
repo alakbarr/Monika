@@ -3139,7 +3139,9 @@ Monika/
 │   │   ├── __init__.py
 │   │   ├── ast_index.py
 │   │   ├── golden_news_classification.py
-│   │   └── replay_provider.py
+│   │   ├── monika_fast_plugin.py
+│   │   ├── replay_provider.py
+│   │   └── smart_cache.py
 │   ├── unit/
 │   │   ├── application/
 │   │   │   ├── agent/
@@ -4475,6 +4477,7 @@ Monika/
 │   │   ├── perf/
 │   │   │   └── test_microstructure_perf.py
 │   │   └── scripts/
+│   │       ├── test_fast_pytest_and_smart_cache.py
 │   │       ├── test_phase4d_db_repair_and_calendar.py
 │   │       ├── test_phase4d_entrypoints_and_audits.py
 │   │       ├── test_phase4d_evidence_and_funnel.py
@@ -4539,6 +4542,7 @@ Monika/
 │   ├── compile_alphas_to_catalog.py
 │   ├── download_timesfm_weights.py
 │   ├── evaluate_gate_filter_pnl.py
+│   ├── fast_pytest.py
 │   ├── generate_ast_docs.py
 │   ├── generate_benchmark_leaderboard.py
 │   ├── generate_design_tokens.py
@@ -4558,7 +4562,8 @@ Monika/
 │   ├── timesfm_sidecar.py
 │   ├── update_economic_calendar.py
 │   ├── ux_audit_baseline_scan.py
-│   └── weekly_evaluation.py
+│   ├── weekly_evaluation.py
+│   └── wsl_zygote_pytest.py
 │   ├── docker-compose.vps.yml
 │   ├── Dockerfile.mt5-wine
 │   ├── entrypoint_mt5.sh
@@ -4739,4 +4744,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 467 | **Total Tracked Files**: 4241
+**Total Tracked Directories**: 467 | **Total Tracked Files**: 4246
