@@ -137,17 +137,40 @@ def run_sync_sqlite_migrations(target_url: str) -> None:
 
 
 async def run_async_migrations() -> None:
-    """Create async Engine for non-SQLite backends (e.g. PostgreSQL) and run migrations."""
+    """Create async Engine, guard SQLite FK batch rebuilds when called directly, and run migrations."""
     connectable = async_engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
     )
+
+    is_sqlite = connectable.dialect.name == "sqlite"
+    if is_sqlite:
+
+        @event.listens_for(connectable.sync_engine, "connect")
+        def _sqlite_migration_connect_pragma(dbapi_connection, _connection_record) -> None:
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=OFF")
+            cursor.execute("PRAGMA legacy_alter_table=OFF")
+            cursor.close()
+
     try:
         async with connectable.connect() as connection:
             await connection.run_sync(do_run_migrations)
             if connection.in_transaction():
                 await connection.commit()
+
+        if is_sqlite:
+            async with connectable.connect() as check_conn:
+                fk_res = await check_conn.exec_driver_sql("PRAGMA foreign_key_check")
+                violations = fk_res.fetchall()
+                await check_conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+                if check_conn.in_transaction():
+                    await check_conn.rollback()
+                if violations:
+                    raise RuntimeError(
+                        f"Alembic migration left {len(violations)} SQLite foreign key violation(s): {violations[:5]}"
+                    )
     finally:
         await connectable.dispose()
 
@@ -161,7 +184,7 @@ def _run_async_migrations_in_new_loop() -> None:
 
 def run_migrations_online() -> None:
     """Run migrations in 'online' mode (sync sqlite3 fast path for SQLite; async engine for PostgreSQL)."""
-    if url.startswith("sqlite"):
+    if url.startswith("sqlite") and getattr(context, "_proxy", None) is not None:
         run_sync_sqlite_migrations(url)
         return
 

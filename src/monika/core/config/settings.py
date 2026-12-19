@@ -337,14 +337,14 @@ _YAML_FILE_CACHE: dict[str, tuple[bytes, dict[str, Any]]] = {}
 def load_yaml_dict_fast(path: str) -> dict[str, Any]:
     """Load a YAML mapping using libyaml CSafeLoader with content-hashed deep-copy caching."""
     abs_path = os.path.abspath(path)
-    with open(abs_path, "rb") as fh:
-        raw_bytes = fh.read()
-    digest = hashlib.blake2b(raw_bytes, digest_size=16).digest()
+    with open(path, "r", encoding="utf-8") as fh:
+        raw_text = fh.read()
+    digest = hashlib.blake2b(raw_text.encode("utf-8"), digest_size=16).digest()
     with _YAML_CACHE_LOCK:
         cached = _YAML_FILE_CACHE.get(abs_path)
         if cached is not None and cached[0] == digest:
             return copy.deepcopy(cached[1])
-    raw_loaded = yaml.load(raw_bytes.decode("utf-8"), Loader=_YAML_LOADER)
+    raw_loaded = yaml.load(raw_text, Loader=_YAML_LOADER)
     parsed = dict(raw_loaded) if isinstance(raw_loaded, dict) else {}
     with _YAML_CACHE_LOCK:
         if len(_YAML_FILE_CACHE) > 256:

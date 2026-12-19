@@ -1,4 +1,4 @@
-.PHONY: install run run-windows test test-coverage e2e smoke lint format lint-imports typecheck frontend cargo cargo-cov docs-check clean
+.PHONY: install run run-windows test test-fast test-smart test-coverage e2e smoke lint format lint-imports typecheck frontend cargo cargo-cov docs-check clean
 
 ifeq ($(OS),Windows_NT)
 PYTHON ?= venv\Scripts\python.exe
@@ -25,6 +25,12 @@ run-windows:
 
 test:
 	$(PYTHON) -m pytest tests -n auto --dist worksteal -q -m "not live and not network"
+
+test-fast:
+	$(PYTHON) scripts/fast_pytest.py --cold
+
+test-smart:
+	$(PYTHON) scripts/fast_pytest.py --smart
 
 test-coverage:
 	$(PYTHON) -m pytest tests -n auto --dist worksteal -q -m "not live and not network" --cov=src/monika --cov-branch --cov-report=term-missing:skip-covered --cov-fail-under=100

@@ -3137,6 +3137,7 @@ Monika/
 │   │           └── test_telegram_enhancements.py
 │   ├── support/
 │   │   ├── __init__.py
+│   │   ├── ast_index.py
 │   │   ├── golden_news_classification.py
 │   │   └── replay_provider.py
 │   ├── unit/
@@ -4738,4 +4739,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 467 | **Total Tracked Files**: 4240
+**Total Tracked Directories**: 467 | **Total Tracked Files**: 4241

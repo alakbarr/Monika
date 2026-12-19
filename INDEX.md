@@ -18431,7 +18431,7 @@
   - `run_migrations_offline() -> None`: Run migrations in 'offline' mode.
   - `do_run_migrations(connection: Connection) -> None`
   - `run_sync_sqlite_migrations(target_url: str) -> None`: Run SQLite migrations directly on sync sqlite3 driver to avoid aiosqlite thread/greenlet overhead.
-  - `async run_async_migrations() -> None`: Create async Engine for non-SQLite backends (e.g. PostgreSQL) and run migrations.
+  - `async run_async_migrations() -> None`: Create async Engine, guard SQLite FK batch rebuilds when called directly, and run migrations.
   - `run_migrations_online() -> None`: Run migrations in 'online' mode (sync sqlite3 fast path for SQLite; async engine for PostgreSQL).
 
 ### Folder: `src/monika/infrastructure/database/migrations/versions` <a id="folder-srcmonikainfrastructuredatabasemigrationsversions"></a>

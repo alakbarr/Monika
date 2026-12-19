@@ -1,0 +1,495 @@
+"""Content-addressed Merkle dependency graph and cache for honest incremental pytest runs.
+
+Fail-closed guarantees:
+- Global salt covers Python version/platform, conftest.py files, pytest.ini, pyproject.toml,
+  alembic.ini, config/settings.example.yaml, Alembic migrations, OpenAPI schema artifacts,
+  native Rust binaries, and the fast runner/cache implementation itself.
+- Any global salt change, missing/corrupt DB, new test file, missing dynamic dep record,
+  or prior failure forces execution (or full cold fallback).
+- Repo-scanning tests (architecture/, e2e/, or glob/rglob/os.walk users) carry a full
+  repository manifest dependency so new/changed files always trigger them.
+"""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+GRAPH_VERSION = "1"
+CACHE_DB_REL = Path(".pytest_cache") / "monika_depgraph.sqlite"
+DURATIONS_REL = Path(".pytest_cache") / "monika_file_durations.json"
+_MONIKA_STR_RE = re.compile(r"monika(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
+_FS_SCAN_TOKENS = ("rglob(", "os.walk(", ".glob(")
+
+
+@dataclass(frozen=True)
+class SmartPlan:
+    """Deterministic execution plan produced by `plan_smart_run`."""
+
+    mode: str  # "smart" | "cold_fallback"
+    fallback_reason: str
+    to_run: tuple[str, ...]
+    cached_count: int
+    global_salt: str
+    merkle_map: dict[str, str]
+    baseline_commit: str
+
+
+def _sha256_file(path: Path) -> str:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return "MISSING"
+
+
+def _git_short_head(repo_root: Path) -> str:
+    try:
+        res = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            return res.stdout.strip()
+    except OSError, subprocess.SubprocessError:
+        pass
+    return "unknown"
+
+
+def compute_global_salt(repo_root: Path) -> str:
+    """Compute SHA-256 invalidation salt over test harness, configs, migrations, OpenAPI, and native binaries."""
+    hasher = hashlib.sha256()
+    hasher.update(f"graph_v={GRAPH_VERSION}|py={sys.version}|plat={sys.platform}\n".encode("utf-8"))
+
+    fixed_files = (
+        "pytest.ini",
+        "pyproject.toml",
+        "alembic.ini",
+        "config/settings.example.yaml",
+        "tests/conftest.py",
+        "tests/integration/interfaces/dashboard/conftest.py",
+        "tests/support/smart_cache.py",
+        "tests/support/monika_fast_plugin.py",
+        "scripts/fast_pytest.py",
+        "frontend/src/types/openapi.json",
+        "frontend/src/types/openapi.ts",
+    )
+    for rel in fixed_files:
+        fp = repo_root / rel
+        hasher.update(f"file:{rel}:{_sha256_file(fp)}\n".encode("utf-8"))
+
+    mig_dir = repo_root / "src" / "monika" / "infrastructure" / "database" / "migrations" / "versions"
+    if mig_dir.is_dir():
+        for fp in sorted(mig_dir.glob("*.py")):
+            rel = fp.relative_to(repo_root).as_posix()
+            hasher.update(f"mig:{rel}:{_sha256_file(fp)}\n".encode("utf-8"))
+
+    native_dir = repo_root / "src" / "monika" / "core" / "native"
+    if native_dir.is_dir():
+        for ext in ("*.dll", "*.so", "*.dylib"):
+            for fp in sorted(native_dir.rglob(ext)):
+                if "target" in fp.parts and "release" not in fp.parts:
+                    continue
+                rel = fp.relative_to(repo_root).as_posix()
+                hasher.update(f"bin:{rel}:{_sha256_file(fp)}\n".encode("utf-8"))
+
+    return hasher.hexdigest()
+
+
+class FileHasher:
+    """Per-invocation memoized SHA-256 file hasher."""
+
+    def __init__(self, repo_root: Path) -> None:
+        self.repo_root = repo_root.resolve()
+        self._cache: dict[str, str] = {}
+
+    def digest(self, rel_posix: str) -> str:
+        cached = self._cache.get(rel_posix)
+        if cached is not None:
+            return cached
+        val = _sha256_file(self.repo_root / rel_posix)
+        self._cache[rel_posix] = val
+        return val
+
+    def repo_manifest_digest(self) -> str:
+        cached = self._cache.get("<repo_manifest>")
+        if cached is not None:
+            return cached
+        hasher = hashlib.sha256()
+        for sub in ("src/monika", "scripts", "config", "deploy", "tests/support"):
+            root = self.repo_root / sub
+            if not root.is_dir():
+                continue
+            for fp in sorted(root.rglob("*")):
+                if not fp.is_file() or "__pycache__" in fp.parts or fp.suffix in (".pyc", ".pyo"):
+                    continue
+                rel = fp.relative_to(self.repo_root).as_posix()
+                try:
+                    st = fp.stat()
+                except OSError:
+                    continue
+                hasher.update(f"{rel}:{st.st_mtime_ns}:{st.st_size}\n".encode("utf-8"))
+        val = hasher.hexdigest()
+        self._cache["<repo_manifest>"] = val
+        return val
+
+
+def build_module_map(repo_root: Path) -> dict[str, str]:
+    """Map dotted Python module names under src/, scripts/, and tests/ to repo-relative POSIX paths."""
+    mod_map: dict[str, str] = {}
+    roots = (
+        (repo_root / "src", repo_root / "src"),
+        (repo_root / "scripts", repo_root),
+        (repo_root / "tests", repo_root),
+    )
+    for scan_root, base_root in roots:
+        if not scan_root.is_dir():
+            continue
+        for fp in sorted(scan_root.rglob("*.py")):
+            if "__pycache__" in fp.parts:
+                continue
+            rel_repo = fp.relative_to(repo_root).as_posix()
+            rel_mod = fp.relative_to(base_root).with_suffix("")
+            parts = list(rel_mod.parts)
+            if parts and parts[-1] == "__init__":
+                parts = parts[:-1]
+            if parts:
+                mod_map[".".join(parts)] = rel_repo
+    return mod_map
+
+
+def _resolve_dotted(cand: str, mod_map: dict[str, str], out: set[str]) -> None:
+    if cand in mod_map:
+        out.add(mod_map[cand])
+        parts = cand.split(".")
+        while len(parts) > 1:
+            parts.pop()
+            parent = ".".join(parts)
+            if parent in mod_map:
+                out.add(mod_map[parent])
+        return
+    parts = cand.split(".")
+    while len(parts) > 1:
+        parts.pop()
+        parent = ".".join(parts)
+        if parent in mod_map:
+            out.add(mod_map[parent])
+
+
+def extract_direct_deps(
+    repo_root: Path,
+    rel_posix: str,
+    mod_map: dict[str, str],
+) -> tuple[set[str], bool]:
+    """Extract direct local Python module dependencies and whether file performs repo-wide scanning."""
+    path = repo_root / rel_posix
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return set(), True
+
+    is_sentinel = rel_posix.startswith(("tests/architecture/", "tests/e2e/")) or any(
+        tok in text for tok in _FS_SCAN_TOKENS
+    )
+    deps: set[str] = set()
+    try:
+        tree = ast.parse(text, filename=rel_posix)
+    except SyntaxError:
+        return deps, True
+
+    own_mod = ""
+    if rel_posix.startswith("src/"):
+        rel_src = rel_posix[4:]
+        parts = list(Path(rel_src).with_suffix("").parts)
+        if parts and parts[-1] == "__init__":
+            parts = parts[:-1]
+        own_mod = ".".join(parts)
+    else:
+        parts = list(Path(rel_posix).with_suffix("").parts)
+        if parts and parts[-1] == "__init__":
+            parts = parts[:-1]
+        own_mod = ".".join(parts)
+    is_pkg = path.name == "__init__.py"
+    pkg_parts = own_mod.split(".") if is_pkg else own_mod.split(".")[:-1]
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                _resolve_dotted(alias.name, mod_map, deps)
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level > 0:
+                up = node.level - 1
+                prefix = pkg_parts if up == 0 else pkg_parts[: max(0, len(pkg_parts) - up)]
+                base = ".".join(prefix + ([base] if base else []))
+            if base:
+                _resolve_dotted(base, mod_map, deps)
+                for alias in node.names:
+                    if alias.name != "*":
+                        _resolve_dotted(f"{base}.{alias.name}", mod_map, deps)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and "monika." in node.value:
+            for match in _MONIKA_STR_RE.findall(node.value):
+                _resolve_dotted(match, mod_map, deps)
+
+    deps.discard(rel_posix)
+    return deps, is_sentinel
+
+
+def compute_merkle_sha(
+    test_file: str,
+    deps: set[str],
+    global_salt: str,
+    hasher: FileHasher,
+    *,
+    is_sentinel: bool,
+) -> str:
+    """Compute SHA-256 Merkle digest for a single test file over its full dependency closure."""
+    h = hashlib.sha256()
+    h.update(f"salt:{global_salt}\n".encode("utf-8"))
+    h.update(f"self:{test_file}:{hasher.digest(test_file)}\n".encode("utf-8"))
+    if is_sentinel:
+        h.update(f"manifest:{hasher.repo_manifest_digest()}\n".encode("utf-8"))
+    for dep in sorted(deps):
+        h.update(f"dep:{dep}:{hasher.digest(dep)}\n".encode("utf-8"))
+    return h.hexdigest()
+
+
+def _open_db(db_path: Path) -> sqlite3.Connection:
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path), timeout=10.0)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=10000")
+    conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS file_deps (
+            test_file TEXT PRIMARY KEY,
+            deps_json TEXT NOT NULL,
+            merkle_sha TEXT NOT NULL,
+            outcome TEXT NOT NULL,
+            duration_s REAL NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    return conn
+
+
+def compute_static_closure(
+    repo_root: Path,
+    seed_files: set[str],
+    mod_map: dict[str, str],
+    direct_cache: dict[str, tuple[set[str], bool]],
+) -> tuple[set[str], bool]:
+    """Expand transitive static AST dependencies from seed_files."""
+    visited: set[str] = set()
+    queue = list(seed_files)
+    is_sentinel = False
+    while queue:
+        cur = queue.pop()
+        if cur in visited:
+            continue
+        visited.add(cur)
+        if cur not in direct_cache:
+            direct_cache[cur] = extract_direct_deps(repo_root, cur, mod_map)
+        deps, sent = direct_cache[cur]
+        if sent and cur in seed_files:
+            is_sentinel = True
+        for dep in deps:
+            if dep not in visited:
+                queue.append(dep)
+    visited -= seed_files
+    return visited, is_sentinel
+
+
+def plan_smart_run(repo_root: Path, all_test_files: list[str]) -> SmartPlan:
+    """Compare current Merkle hashes against the last green baseline and decide which files must execute."""
+    repo_root = repo_root.resolve()
+    global_salt = compute_global_salt(repo_root)
+    db_path = repo_root / CACHE_DB_REL
+    baseline_commit = "unknown"
+
+    if not db_path.is_file():
+        return SmartPlan(
+            mode="cold_fallback",
+            fallback_reason="no dependency cache found yet (first run builds baseline)",
+            to_run=tuple(all_test_files),
+            cached_count=0,
+            global_salt=global_salt,
+            merkle_map={},
+            baseline_commit=baseline_commit,
+        )
+
+    try:
+        conn = _open_db(db_path)
+        try:
+            meta_rows = dict(conn.execute("SELECT key, value FROM meta").fetchall())
+            if meta_rows.get("global_salt") != global_salt or meta_rows.get("graph_version") != GRAPH_VERSION:
+                return SmartPlan(
+                    mode="cold_fallback",
+                    fallback_reason="global invalidation salt changed (conftest/config/migrations/native/runner)",
+                    to_run=tuple(all_test_files),
+                    cached_count=0,
+                    global_salt=global_salt,
+                    merkle_map={},
+                    baseline_commit=meta_rows.get("last_commit", "unknown"),
+                )
+            baseline_commit = meta_rows.get("last_commit", "unknown")
+            stored_rows = {
+                row[0]: (row[1], row[2], row[3])
+                for row in conn.execute("SELECT test_file, deps_json, merkle_sha, outcome FROM file_deps").fetchall()
+            }
+        finally:
+            conn.close()
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        return SmartPlan(
+            mode="cold_fallback",
+            fallback_reason=f"cache unreadable ({exc})",
+            to_run=tuple(all_test_files),
+            cached_count=0,
+            global_salt=global_salt,
+            merkle_map={},
+            baseline_commit="unknown",
+        )
+
+    hasher = FileHasher(repo_root)
+    mod_map = build_module_map(repo_root)
+    direct_cache: dict[str, tuple[set[str], bool]] = {}
+    to_run: list[str] = []
+    merkle_map: dict[str, str] = {}
+    cached_count = 0
+
+    for rel in all_test_files:
+        row = stored_rows.get(rel)
+        if row is None:
+            to_run.append(rel)
+            continue
+        deps_json, prev_sha, prev_outcome = row
+        if prev_outcome != "passed":
+            to_run.append(rel)
+            continue
+        try:
+            dyn_deps = set(json.loads(deps_json))
+        except ValueError:
+            to_run.append(rel)
+            continue
+        static_deps, is_sentinel = compute_static_closure(repo_root, {rel}, mod_map, direct_cache)
+        all_deps = (dyn_deps | static_deps) - {rel}
+        cur_sha = compute_merkle_sha(rel, all_deps, global_salt, hasher, is_sentinel=is_sentinel)
+        merkle_map[rel] = cur_sha
+        if cur_sha == prev_sha:
+            cached_count += 1
+        else:
+            to_run.append(rel)
+
+    return SmartPlan(
+        mode="smart",
+        fallback_reason="",
+        to_run=tuple(to_run),
+        cached_count=cached_count,
+        global_salt=global_salt,
+        merkle_map=merkle_map,
+        baseline_commit=baseline_commit,
+    )
+
+
+def update_smart_cache(
+    repo_root: Path,
+    global_salt: str,
+    file_results: dict[str, dict[str, object]],
+    *,
+    full_cold_run: bool,
+) -> None:
+    """Persist Merkle hashes and dynamic+static dependencies for executed test files."""
+    repo_root = repo_root.resolve()
+    hasher = FileHasher(repo_root)
+    mod_map = build_module_map(repo_root)
+    direct_cache: dict[str, tuple[set[str], bool]] = {}
+    now_iso = datetime.now(UTC).isoformat()
+    commit = _git_short_head(repo_root)
+
+    conn = _open_db(repo_root / CACHE_DB_REL)
+    try:
+        rows_to_upsert: list[tuple[str, str, str, str, float, str]] = []
+        for rel, info in file_results.items():
+            raw_deps = info.get("deps")
+            dyn_deps = {str(d) for d in raw_deps} if isinstance(raw_deps, list) else set()
+            # Filter out stale/missing paths outside repo
+            dyn_deps = {d for d in dyn_deps if d != rel and (repo_root / d).is_file()}
+            static_deps, is_sentinel = compute_static_closure(repo_root, {rel}, mod_map, direct_cache)
+            all_deps = sorted((dyn_deps | static_deps) - {rel})
+            outcome = str(info.get("outcome", "failed"))
+            duration_s = float(info.get("duration_s", 0.0))
+            merkle_sha = compute_merkle_sha(rel, set(all_deps), global_salt, hasher, is_sentinel=is_sentinel)
+            rows_to_upsert.append((rel, json.dumps(all_deps), merkle_sha, outcome, duration_s, now_iso))
+
+        with conn:
+            if full_cold_run:
+                conn.execute("DELETE FROM file_deps")
+            conn.executemany(
+                """
+                INSERT INTO file_deps (test_file, deps_json, merkle_sha, outcome, duration_s, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(test_file) DO UPDATE SET
+                    deps_json = excluded.deps_json,
+                    merkle_sha = excluded.merkle_sha,
+                    outcome = excluded.outcome,
+                    duration_s = excluded.duration_s,
+                    updated_at = excluded.updated_at
+                """,
+                rows_to_upsert,
+            )
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                ("global_salt", global_salt),
+            )
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                ("graph_version", GRAPH_VERSION),
+            )
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                ("last_commit", commit),
+            )
+    finally:
+        conn.close()
+
+
+def load_file_durations(repo_root: Path) -> dict[str, float]:
+    """Load persisted per-file historical durations for LPT shard balancing."""
+    target = repo_root / DURATIONS_REL
+    if not target.is_file():
+        return {}
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return {str(k): max(0.0, float(v)) for k, v in data.items()}
+    except OSError, ValueError, TypeError:
+        pass
+    return {}
+
+
+def save_file_durations(repo_root: Path, updates: dict[str, float]) -> None:
+    """Atomically merge and persist per-file durations."""
+    merged = load_file_durations(repo_root)
+    merged.update({k: round(max(0.0, float(v)), 4) for k, v in updates.items()})
+    target = repo_root / DURATIONS_REL
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(merged, indent=None, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, target)
+    except OSError:
+        return
