@@ -85,25 +85,27 @@ def test_self_healing_snap_volume_fails_closed_below_min_lot():
 
 
 def test_rust_bridge_fails_closed_without_python_fallback_on_c_error():
+    import numpy as np
+
     from monika.core.native import _ffi_loader
 
     fake_lib = MagicMock()
-    fake_lib.monika_risk_calculate_lots_f64 = MagicMock(return_value=-1)
-    fake_lib.monika_risk_validate_sl_tp_f64 = MagicMock(return_value=-2)
+    fake_lib.monika_eval_equity_paths_f64 = MagicMock(return_value=-1)
+    fake_lib.monika_monte_carlo_simulate_f64 = MagicMock(return_value=-2)
 
     prev_init = _ffi_loader._LIB_INITIALIZED
     prev_inst = _ffi_loader._LIB_INSTANCE
     try:
         _ffi_loader._LIB_INITIALIZED = True
         _ffi_loader._LIB_INSTANCE = fake_lib
-        lots = rust_bridge.risk_calculate_lots_f64(10000.0, 1.0, 20.0, 10.0, 0.01, 0.01, 5.0)
-        sl_tp = rust_bridge.risk_validate_sl_tp_f64(1, 1.1000, 1.0950, 1.1100, 0.0001)
+        eq_res = rust_bridge.eval_equity_paths_f64(np.array([[0.01, -0.01]]), 10000.0, 0.30)
+        mc_res = rust_bridge.monte_carlo_simulate_f64(np.array([0.01, -0.01]), 10, 10000.0, 0.30)
     finally:
         _ffi_loader._LIB_INITIALIZED = prev_init
         _ffi_loader._LIB_INSTANCE = prev_inst
 
-    assert lots is None
-    assert sl_tp is None
+    assert eq_res is None
+    assert mc_res is None
 
 
 @pytest.mark.asyncio

@@ -18,7 +18,6 @@ import monika.core.native._smc_ffi as _smc_ffi
 import monika.core.native._stats_ffi as _stats_ffi
 import monika.core.native._text_ffi as _text_ffi
 from monika.core.native._ffi_loader import (
-    CCircuitBreakerStatus,
     CPerformanceSummaryMetrics,
     CSimulatedTradeOutcome,
     _get_shared_lib_path,
@@ -60,10 +59,8 @@ from monika.core.native._indicators_ffi import (
     yang_zhang_f64,
 )
 from monika.core.native._portfolio_ffi import (
-    NativeRingBufferHandle,
     correlation_edge_density_f64,
     correlation_rewiring_f64,
-    create_native_ring_buffer,
     cscv_pbo_from_chunks_f64,
     resample_candles_f64,
     sim_align_timeframes_i64,
@@ -82,10 +79,6 @@ from monika.core.native._qlib_ffi import (
 from monika.core.native._risk_ffi import (
     eval_equity_paths_f64,
     monte_carlo_simulate_f64,
-    risk_calculate_lots_f64,
-    risk_drawdown_breaker_f64,
-    risk_round_lot_down_f64,
-    risk_validate_sl_tp_f64,
     sim_batch_trade_outcomes_f64,
     sim_trade_outcome_f64,
 )
@@ -119,10 +112,8 @@ _LOADER_STATE_ATTRS: frozenset[str] = frozenset({"_LIB_INITIALIZED", "_LIB_INSTA
 _SUBMODULES = (_ffi_loader, _indicators_ffi, _smc_ffi, _risk_ffi, _portfolio_ffi, _stats_ffi, _qlib_ffi, _text_ffi)
 
 __all__ = [
-    "CCircuitBreakerStatus",
     "CPerformanceSummaryMetrics",
     "CSimulatedTradeOutcome",
-    "NativeRingBufferHandle",
     "QLIB158_FACTOR_COUNT",
     "QLIB158_FACTOR_INDEX",
     "QLIB158_FACTOR_NAMES",
@@ -135,7 +126,6 @@ __all__ = [
     "bollinger_bands_f64",
     "correlation_edge_density_f64",
     "correlation_rewiring_f64",
-    "create_native_ring_buffer",
     "cscv_pbo_from_chunks_f64",
     "decay_linear_f64",
     "detect_structure_breaks_f64",
@@ -159,10 +149,6 @@ __all__ = [
     "qlib158_batch_f64",
     "qlib158_factor_count",
     "resample_candles_f64",
-    "risk_calculate_lots_f64",
-    "risk_drawdown_breaker_f64",
-    "risk_round_lot_down_f64",
-    "risk_validate_sl_tp_f64",
     "rolling_corr_f64",
     "rsi_f64",
     "sim_align_timeframes_i64",

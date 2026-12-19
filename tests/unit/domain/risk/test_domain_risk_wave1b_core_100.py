@@ -113,11 +113,10 @@ def test_invariants_and_mode_resolver_100() -> None:
 
 
 def test_position_math_and_correlation_matrix_100() -> None:
-    # round_lots_down pure-Python fallback
-    with patch("monika.core.native.rust_bridge.risk_round_lot_down_f64", side_effect=RuntimeError("no native")):
-        assert round_lots_down(0.005, 0.01) == 0.0
-        assert round_lots_down(0.123, 0.01) == 0.12
-        assert round_lots_down(2.7, 1.0) == 2.0
+    # round_lots_down Decimal floor rounding
+    assert round_lots_down(0.005, 0.01) == 0.0
+    assert round_lots_down(0.123, 0.01) == 0.12
+    assert round_lots_down(2.7, 1.0) == 2.0
     assert round_lots_down(1e26, 0.01) > 0.0
 
     # compute_proposal_risk_metrics invalid numerics & zero quantized stop distance fallback

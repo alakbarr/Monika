@@ -36,15 +36,24 @@ for %%A in (%*) do (
     if /i "%%~A"=="/DLL" set "IS_DLL=1"
 )
 
+for %%F in ("%SHIM_SRC%") do set "SHIM_KEY=%%~zF_%%~tF"
+set "SHIM_KEY=%SHIM_KEY: =_%"
+set "SHIM_KEY=%SHIM_KEY::=%"
+set "SHIM_KEY=%SHIM_KEY:/=%"
+set "SHIM_KEY=%SHIM_KEY:-=%"
+set "SHIM_KEY=%SHIM_KEY:.=%"
 if "%IS_DLL%"=="1" (
     set "CFG_FLAG=dll_entry"
-    set "SHIM_OBJ=%OBJ_DIR%\crt_dll.obj"
+    set "SHIM_PREFIX=crt_dll_"
+    set "SHIM_OBJ=%OBJ_DIR%\crt_dll_%SHIM_KEY%.obj"
 ) else (
     set "CFG_FLAG=exe_entry"
-    set "SHIM_OBJ=%OBJ_DIR%\crt_exe.obj"
+    set "SHIM_PREFIX=crt_exe_"
+    set "SHIM_OBJ=%OBJ_DIR%\crt_exe_%SHIM_KEY%.obj"
 )
 
 if not exist "%SHIM_OBJ%" (
+    del /q "%OBJ_DIR%\%SHIM_PREFIX%*.obj" 2>nul
     rustc --crate-type rlib --emit=obj --edition 2021 -C opt-level=2 -C panic=abort --cfg %CFG_FLAG% "%SHIM_SRC%" -o "%SHIM_OBJ%"
     if errorlevel 1 exit /b !errorlevel!
 )

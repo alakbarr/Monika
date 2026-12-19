@@ -78,6 +78,13 @@ def register_signatures(lib: ctypes.CDLL) -> None:
     if hasattr(lib, "monika_qlib158_factor_count"):
         lib.monika_qlib158_factor_count.argtypes = []
         lib.monika_qlib158_factor_count.restype = c_sz
+        native_count = int(lib.monika_qlib158_factor_count())
+        if native_count != QLIB158_FACTOR_COUNT:
+            _ffi_loader.logger.warning(
+                "Qlib-158 ABI slot count mismatch: native=%d python=%d",
+                native_count,
+                QLIB158_FACTOR_COUNT,
+            )
 
     if hasattr(lib, "monika_qlib158_batch_f64"):
         lib.monika_qlib158_batch_f64.argtypes = [

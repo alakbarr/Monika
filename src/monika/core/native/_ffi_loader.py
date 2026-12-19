@@ -14,7 +14,9 @@ import sys
 import tempfile
 import threading
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
+
+import numpy as np
 
 logger = logging.getLogger("TradingAgent.RustBridge")
 
@@ -65,15 +67,72 @@ class CPerformanceSummaryMetrics(ctypes.Structure):
     ]
 
 
-class CCircuitBreakerStatus(ctypes.Structure):
-    """C-ABI structure for drawdown circuit breaker evaluation."""
+_F64_DTYPE = np.dtype("=f8")
+_I64_DTYPE = np.dtype("=i8")
+_I32_DTYPE = np.dtype("=i4")
 
-    _fields_ = [
-        ("is_breached", ctypes.c_int32),
-        ("breach_reason", ctypes.c_int32),
-        ("current_drawdown_pct", ctypes.c_double),
-        ("daily_drawdown_pct", ctypes.c_double),
-    ]
+
+def bind_fast_fn(lib: Any, name: str, restype: Any, argtypes: tuple[Any, ...]) -> Any:
+    """Bind raw CFUNCTYPE cached on the CDLL instance; falls back cleanly for mock test libs.
+
+    CRITICAL: For pointer arguments passed as raw `int` addresses from `as_contiguous_f64`,
+    `argtypes` MUST declare `ctypes.c_void_p` (NEVER `ctypes.POINTER(ctypes.c_double)`),
+    otherwise `CFUNCTYPE` raises `ctypes.ArgumentError`.
+    """
+    if not isinstance(lib, ctypes.CDLL):
+        return getattr(lib, name)
+    cache: dict[str, Any] | None = getattr(lib, "_monika_fast_fns", None)
+    if cache is None:
+        cache = {}
+        setattr(lib, "_monika_fast_fns", cache)
+    fn = cache.get(name)
+    if fn is None:
+        raw = getattr(lib, name)
+        addr = ctypes.cast(raw, ctypes.c_void_p).value
+        if addr is None:
+            return raw
+        fn_type = ctypes.CFUNCTYPE(restype, *argtypes)
+        fn = fn_type(int(addr))
+        cache[name] = fn
+    return fn
+
+
+def as_contiguous_f64(arr: Any, *, ndim: int = 1) -> Optional[tuple[np.ndarray, int]]:
+    """Return (owning_c_contiguous_native_f64_array, aligned_ptr_int) or None on bad ndim."""
+    if isinstance(arr, np.ndarray) and arr.dtype == _F64_DTYPE and arr.flags.c_contiguous and arr.ndim == ndim:
+        ptr = int(arr.ctypes.data)
+        if arr.size == 0 or (ptr & 7) == 0:
+            return arr, ptr
+    conv = np.ascontiguousarray(arr, dtype=_F64_DTYPE)
+    if conv.ndim != ndim:
+        return None
+    ptr = int(conv.ctypes.data)
+    if conv.size > 0 and (ptr & 7) != 0:
+        conv = conv.copy()
+        ptr = int(conv.ctypes.data)
+    return conv, ptr
+
+
+def index_to_utc_ns_i64(index: Any) -> np.ndarray:
+    """Pandas 2.x/3.x safe UTC nanosecond int64 extraction (never raw .asi8!)."""
+    import pandas as pd
+
+    dt_idx = pd.DatetimeIndex(index)
+    if dt_idx.tz is None:
+        dt_idx = dt_idx.tz_localize("UTC")
+    else:
+        dt_idx = dt_idx.tz_convert("UTC")
+    return np.ascontiguousarray(dt_idx.as_unit("ns").asi8, dtype=_I64_DTYPE)
+
+
+def index_to_local_day_codes_i64(index: Any) -> Optional[np.ndarray]:
+    """Return integer local calendar day ordinals matching pandas DatetimeIndex.date, or None if non-datetime."""
+    import pandas as pd
+
+    if not isinstance(index, pd.DatetimeIndex):
+        return None
+    naive = index.tz_localize(None) if index.tz is not None else index
+    return np.ascontiguousarray(naive.to_numpy(dtype="datetime64[D]").astype(_I64_DTYPE))
 
 
 def _get_shared_lib_path() -> Optional[Path]:

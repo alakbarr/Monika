@@ -156,7 +156,15 @@ class XTIPairsReadiness(EdgeStrategy):
                     )
                 rationale += f" Stationarity confirmed (ADF p={p_val:.3f} <= {adf_max_p:.2f})."
             except Exception as adf_err:
-                logger.debug(f"ADF test failed in xti_pairs (non-fatal): {adf_err}")
+                logger.warning("ADF test failed in xti_pairs (fail-closed): %s", adf_err)
+                return EdgeSignal(
+                    self.strategy_id,
+                    symbol,
+                    None,
+                    False,
+                    0.0,
+                    rationale=f"{rationale} [REJECTED: ADF stationarity check failed closed ({type(adf_err).__name__})]",
+                )
 
         # TimesFM 3.0 Multivariate Confirmation for Oil Spread
         tfm_meta = {}

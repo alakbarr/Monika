@@ -129,10 +129,25 @@ class SystemDoctor:
             self._record("Supervisor", "Primary-Daemon", "INFO", "No active primary daemon PID lock.")
 
         # 5. Native Rust Accelerator status check
-        from monika.core.native.rust_bridge import is_rust_accelerator_available
+        from monika.core.native.rust_bridge import (
+            QLIB158_FACTOR_COUNT,
+            is_rust_accelerator_available,
+            qlib158_factor_count,
+        )
 
         if is_rust_accelerator_available():
-            self._record("Environment", "Native-Accelerator", "OK", "Rust C-ABI native kernel (monika_core_rs) active.")
+            native_qlib = qlib158_factor_count()
+            if native_qlib is not None and native_qlib != QLIB158_FACTOR_COUNT:
+                self._record(
+                    "Environment",
+                    "Native-Accelerator",
+                    "WARN",
+                    f"Rust C-ABI Qlib-158 count drift: native={native_qlib}, python={QLIB158_FACTOR_COUNT}.",
+                )
+            else:
+                self._record(
+                    "Environment", "Native-Accelerator", "OK", "Rust C-ABI native kernel (monika_core_rs) active."
+                )
         else:
             self._record(
                 "Environment",

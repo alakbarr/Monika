@@ -10,11 +10,10 @@
 //! Exposes both safe, idiomatic Rust APIs (`Result<T, MonikaError>`) and zero-cost `#[no_mangle] pub extern "C"` ABI functions for Python ctypes integration.
 
 pub mod error;
+pub mod ffi_check;
 pub mod indicators;
-pub mod market;
 pub mod microstructure;
 pub mod portfolio;
-pub mod risk;
 pub mod security;
 pub mod simulation;
 pub mod smc;
@@ -22,8 +21,6 @@ pub mod statistics;
 pub mod text;
 
 pub use error::*;
-pub use market::*;
-pub use risk::*;
 pub use security::*;
 pub use simulation::*;
 pub use text::*;

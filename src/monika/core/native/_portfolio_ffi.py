@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import ctypes
-import logging
 import math
 from typing import Any, Optional
 
@@ -30,7 +29,6 @@ def register_signatures(lib: ctypes.CDLL) -> None:
     c_sz = ctypes.c_size_t
     c_f64 = ctypes.c_double
     c_i32 = ctypes.c_int32
-    c_void_p = ctypes.c_void_p
 
     lib.monika_cscv_pbo_from_chunks_f64.argtypes = [f64_p, f64_p, usize_p, c_sz, c_sz, usize_p, c_sz, c_sz, f64_p]
     lib.monika_cscv_pbo_from_chunks_f64.restype = ctypes.c_ssize_t
@@ -75,49 +73,6 @@ def register_signatures(lib: ctypes.CDLL) -> None:
         c_sz,
     ]
     lib.monika_resample_candles_f64.restype = ctypes.c_ssize_t
-
-    if hasattr(lib, "monika_ring_buffer_create"):
-        lib.monika_ring_buffer_create.argtypes = [c_sz]
-        lib.monika_ring_buffer_create.restype = c_void_p
-
-        lib.monika_ring_buffer_free.argtypes = [c_void_p]
-        lib.monika_ring_buffer_free.restype = None
-
-        lib.monika_ring_buffer_clear.argtypes = [c_void_p]
-        lib.monika_ring_buffer_clear.restype = c_i32
-
-        lib.monika_ring_buffer_size.argtypes = [c_void_p]
-        lib.monika_ring_buffer_size.restype = c_sz
-
-        lib.monika_ring_buffer_latest_timestamp.argtypes = [c_void_p, i64_p]
-        lib.monika_ring_buffer_latest_timestamp.restype = c_i32
-
-        lib.monika_ring_buffer_append_or_update.argtypes = [
-            c_void_p,
-            ctypes.c_int64,
-            c_f64,
-            c_f64,
-            c_f64,
-            c_f64,
-            c_f64,
-        ]
-        lib.monika_ring_buffer_append_or_update.restype = c_i32
-
-        lib.monika_ring_buffer_get_latest_candles.argtypes = [c_void_p, c_sz, c_void_p, c_sz]
-        lib.monika_ring_buffer_get_latest_candles.restype = c_sz
-
-        lib.monika_ring_buffer_get_latest_arrays.argtypes = [
-            c_void_p,
-            c_sz,
-            i64_p,
-            f64_p,
-            f64_p,
-            f64_p,
-            f64_p,
-            f64_p,
-            c_sz,
-        ]
-        lib.monika_ring_buffer_get_latest_arrays.restype = c_sz
 
     if hasattr(lib, "monika_sim_align_timeframes_i64"):
         lib.monika_sim_align_timeframes_i64.argtypes = [i64_p, c_sz, i64_p, c_sz, i64_p]
@@ -388,127 +343,6 @@ def resample_candles_f64(
         out_c[:actual_cnt].copy(),
         out_v[:actual_cnt].copy(),
     )
-
-
-class NativeRingBufferHandle:
-    """Wrapper around raw pointer to NativeCandleRingBuffer with deterministic cleanup."""
-
-    def __init__(self, capacity: int):
-        lib = _ffi_loader._load_library()
-        if lib is None or not hasattr(lib, "monika_ring_buffer_create"):
-            raise RuntimeError("Native ring buffer not available in loaded Rust library")
-        self._lib = lib
-        self._ptr = lib.monika_ring_buffer_create(ctypes.c_size_t(capacity))
-        if not self._ptr:
-            raise RuntimeError("Failed to allocate native ring buffer")
-
-    def __del__(self):
-        if hasattr(self, "_ptr") and self._ptr and hasattr(self, "_lib"):
-            try:
-                self._lib.monika_ring_buffer_free(self._ptr)
-            except Exception as exc:
-                logging.getLogger(__name__).debug("Rust ring buffer release skipped: %s", exc)
-            self._ptr = None
-
-    def clear(self) -> None:
-        if self._ptr:
-            self._lib.monika_ring_buffer_clear(self._ptr)
-
-    def size(self) -> int:
-        if not self._ptr:
-            return 0
-        return int(self._lib.monika_ring_buffer_size(self._ptr))
-
-    def latest_timestamp(self) -> Optional[int]:
-        if not self._ptr:
-            return None
-        out_ts = ctypes.c_int64(0)
-        res = self._lib.monika_ring_buffer_latest_timestamp(self._ptr, ctypes.byref(out_ts))
-        return int(out_ts.value) if res == 0 else None
-
-    def append_or_update(
-        self,
-        timestamp: int,
-        open_: float,
-        high: float,
-        low: float,
-        close: float,
-        volume: float,
-    ) -> bool:
-        if not self._ptr:
-            return False
-        res = self._lib.monika_ring_buffer_append_or_update(
-            self._ptr,
-            ctypes.c_int64(int(timestamp)),
-            ctypes.c_double(float(open_)),
-            ctypes.c_double(float(high)),
-            ctypes.c_double(float(low)),
-            ctypes.c_double(float(close)),
-            ctypes.c_double(float(volume)),
-        )
-        return res == 0
-
-    def get_latest_candles(self, count: int, out_array: np.ndarray) -> int:
-        """Copies directly into a NumPy structured array with CANDLE_DTYPE."""
-        if not self._ptr or count <= 0 or len(out_array) == 0:
-            return 0
-        read_count = self._lib.monika_ring_buffer_get_latest_candles(
-            self._ptr,
-            ctypes.c_size_t(count),
-            ctypes.c_void_p(out_array.ctypes.data),
-            ctypes.c_size_t(len(out_array)),
-        )
-        return int(read_count)
-
-    def get_latest_arrays(self, count: int) -> Optional[dict[str, np.ndarray]]:
-        """Copies latest candles directly into contiguous 1D column arrays."""
-        if not self._ptr:
-            return None
-        max_out = min(max(int(count), 0), self.size())
-        if max_out == 0:
-            return {
-                "timestamp": np.empty(0, dtype=np.int64),
-                "open": np.empty(0, dtype=np.float64),
-                "high": np.empty(0, dtype=np.float64),
-                "low": np.empty(0, dtype=np.float64),
-                "close": np.empty(0, dtype=np.float64),
-                "volume": np.empty(0, dtype=np.float64),
-            }
-        out_ts = np.empty(max_out, dtype=np.int64)
-        out_o = np.empty(max_out, dtype=np.float64)
-        out_h = np.empty(max_out, dtype=np.float64)
-        out_l = np.empty(max_out, dtype=np.float64)
-        out_c = np.empty(max_out, dtype=np.float64)
-        out_v = np.empty(max_out, dtype=np.float64)
-        actual = int(
-            self._lib.monika_ring_buffer_get_latest_arrays(
-                self._ptr,
-                ctypes.c_size_t(max_out),
-                out_ts.ctypes.data_as(_I64_P),
-                out_o.ctypes.data_as(_F64_P),
-                out_h.ctypes.data_as(_F64_P),
-                out_l.ctypes.data_as(_F64_P),
-                out_c.ctypes.data_as(_F64_P),
-                out_v.ctypes.data_as(_F64_P),
-                ctypes.c_size_t(max_out),
-            )
-        )
-        return {
-            "timestamp": out_ts[:actual],
-            "open": out_o[:actual],
-            "high": out_h[:actual],
-            "low": out_l[:actual],
-            "close": out_c[:actual],
-            "volume": out_v[:actual],
-        }
-
-
-def create_native_ring_buffer(capacity: int) -> Optional[NativeRingBufferHandle]:
-    """Factory creating an accelerated native ring buffer handle, or None if unavailable."""
-    try:
-        return NativeRingBufferHandle(capacity)
-    except Exception:
-        return None
 
 
 def sim_align_timeframes_i64(

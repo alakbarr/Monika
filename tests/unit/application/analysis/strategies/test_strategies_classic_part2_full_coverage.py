@@ -1006,8 +1006,14 @@ async def test_smc_smt_metals_connors_tri_and_xti_pairs(db_session, tmp_path, mo
     monkeypatch.setattr(xpr_std, "get_historical_candles", AsyncMock(side_effect=[brent_20, xti_20_buy]))
     assert (await xpr_std.evaluate(db_session, "XTIUSD", xpr_cfg, as_of=now)).direction == "buy"
 
-    # TimesFM counter-skew caution on sell + adfuller exception path
+    # adfuller exception path MUST fail closed (safety invariant: no counter-trend without stationarity proof)
     monkeypatch.setattr(st_mod, "adfuller", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("adf fail")))
+    monkeypatch.setattr(xpr_std, "get_historical_candles", AsyncMock(side_effect=[brent_20, xti_20]))
+    adf_err_sig = await xpr_std.evaluate(db_session, "XTIUSD", xpr_cfg, as_of=now)
+    assert adf_err_sig.valid is False and adf_err_sig.direction is None
+
+    # TimesFM counter-skew caution on sell (with stationary ADF)
+    monkeypatch.setattr(st_mod, "adfuller", lambda *_a, **_k: (0.0, 0.01))
     monkeypatch.setattr(
         "monika.domain.ports.runtime_ports.get_timesfm_engine",
         lambda: (

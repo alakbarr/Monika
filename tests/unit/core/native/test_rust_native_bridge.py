@@ -25,7 +25,6 @@ from monika.core.native.rust_bridge import (
     atr_f64,
     bollinger_bands_f64,
     correlation_edge_density_f64,
-    create_native_ring_buffer,
     cscv_pbo_from_chunks_f64,
     decay_linear_f64,
     detect_structure_breaks_f64,
@@ -43,7 +42,6 @@ from monika.core.native.rust_bridge import (
     keltner_channels_f64,
     kyle_lambda_ols_f64,
     macd_f64,
-    NativeRingBufferHandle,
     resample_candles_f64,
     rolling_corr_f64,
     rsi_f64,
@@ -827,49 +825,95 @@ class TestRustEdgeCasesAndFailClosed:
 
 
 class TestNativeCandleRingBufferBridge:
-    def test_native_ring_buffer_creation_and_append(self):
-        from monika.core.native.rust_bridge import create_native_ring_buffer
-        from monika.domain.market.candle_ring_buffer import CandleRingBuffer, CANDLE_DTYPE
+    def test_candle_ring_buffer_numpy_and_fast_ffi_helpers(self, monkeypatch):
+        import ctypes
 
-        handle = create_native_ring_buffer(5)
-        assert handle is not None
-        assert handle.size() == 0
-        assert handle.latest_timestamp() is None
+        from monika.core.native import _qlib_ffi
+        from monika.domain.market.candle_ring_buffer import CandleRingBuffer
 
-        # Append candles
-        handle.append_or_update(1000, 10.0, 12.0, 9.0, 11.0, 100.0)
-        handle.append_or_update(1060, 11.0, 13.0, 10.5, 12.5, 150.0)
-        assert handle.size() == 2
-        assert handle.latest_timestamp() == 1060
-
-        # Retrieve structured numpy array
-        out = np.zeros(2, dtype=CANDLE_DTYPE)
-        read = handle.get_latest_candles(2, out)
-        assert read == 2
-        assert out["timestamp"][0] == 1000
-        assert out["timestamp"][1] == 1060
-        assert out["close"][1] == 12.5
-
-        # Test through CandleRingBuffer high-level class (single zero-copy NumPy buffer)
         buf = CandleRingBuffer(capacity=5)
         assert not buf.is_native_accelerated
         buf.append_or_update(1000, 10.0, 12.0, 9.0, 11.0, 100.0)
         buf.append_or_update(1060, 11.0, 13.0, 10.5, 12.5, 150.0)
         assert len(buf) == 2
         assert buf.latest_timestamp == 1060
-
         latest = buf.get_latest(2)
         assert len(latest) == 2
         assert latest["timestamp"][0] == 1000
         assert latest["timestamp"][1] == 1060
         assert latest["close"][1] == 12.5
 
-        arrays = handle.get_latest_arrays(2)
-        assert arrays is not None
-        assert list(arrays["timestamp"]) == [1000, 1060]
-        assert list(arrays["close"]) == [11.0, 12.5]
-        empty_arrays = handle.get_latest_arrays(0)
-        assert empty_arrays is not None and len(empty_arrays["timestamp"]) == 0
+        # bind_fast_fn: mock fallback + CDLL cache miss/hit
+        class _MockLib:
+            def foo(self, x):
+                return x + 1
+
+        assert ffi_loader.bind_fast_fn(_MockLib(), "foo", ctypes.c_int32, (ctypes.c_int32,))(4) == 5
+        real_lib = ffi_loader._load_library()
+        assert real_lib is not None
+        fn1 = ffi_loader.bind_fast_fn(real_lib, "monika_qlib158_factor_count", ctypes.c_size_t, ())
+        fn2 = ffi_loader.bind_fast_fn(real_lib, "monika_qlib158_factor_count", ctypes.c_size_t, ())
+        assert fn1 is fn2
+        assert int(fn1()) == _qlib_ffi.QLIB158_FACTOR_COUNT
+
+        # as_contiguous_f64: aligned fast path, bad ndim, non-contiguous, misaligned buffer
+        aligned = np.array([1.0, 2.0, 3.0], dtype="=f8")
+        res_ok = ffi_loader.as_contiguous_f64(aligned, ndim=1)
+        assert res_ok is not None and res_ok[0] is aligned and (res_ok[1] & 7) == 0
+        assert ffi_loader.as_contiguous_f64(np.zeros((2, 2), dtype="=f8"), ndim=1) is None
+        non_contig = aligned[::2]
+        res_nc = ffi_loader.as_contiguous_f64(non_contig, ndim=1)
+        assert res_nc is not None and res_nc[0].flags.c_contiguous
+        empty_arr = np.empty(0, dtype="=f8")
+        assert ffi_loader.as_contiguous_f64(empty_arr, ndim=1) is not None
+        raw_buf = memoryview(bytearray(40))[1:]
+        misaligned = np.ndarray(shape=(4,), dtype="=f8", buffer=raw_buf)
+        misaligned[:] = [1.0, 2.0, 3.0, 4.0]
+        res_ma = ffi_loader.as_contiguous_f64(misaligned, ndim=1)
+        assert res_ma is not None and (res_ma[1] & 7) == 0
+        np.testing.assert_array_equal(res_ma[0], misaligned)
+        # Non-contiguous copy that is still misaligned -> covers copy() realignment branch
+        orig_ascontig = np.ascontiguousarray
+        monkeypatch.setattr(ffi_loader.np, "ascontiguousarray", lambda _a, dtype=None: misaligned)
+        res_ma2 = ffi_loader.as_contiguous_f64([1.0, 2.0, 3.0, 4.0], ndim=1)
+        monkeypatch.setattr(ffi_loader.np, "ascontiguousarray", orig_ascontig)
+        assert res_ma2 is not None and (res_ma2[1] & 7) == 0
+
+        # index_to_utc_ns_i64 & index_to_local_day_codes_i64 (naive, UTC, US/Eastern, us unit, non-datetime)
+        idx_naive = pd.date_range("2025-03-09 01:00", periods=3, freq="h").as_unit("us")
+        idx_utc = pd.date_range("2025-03-09 01:00", periods=3, freq="h", tz="UTC").as_unit("ns")
+        idx_est = pd.date_range("2025-03-09 01:00", periods=3, freq="h", tz="US/Eastern").as_unit("us")
+        ns_naive = ffi_loader.index_to_utc_ns_i64(idx_naive)
+        ns_utc = ffi_loader.index_to_utc_ns_i64(idx_utc)
+        ns_est = ffi_loader.index_to_utc_ns_i64(idx_est)
+        np.testing.assert_array_equal(ns_naive, ns_utc)
+        assert ns_est[0] != ns_utc[0]
+        day_codes = ffi_loader.index_to_local_day_codes_i64(idx_est)
+        assert day_codes is not None and len(day_codes) == 3 and len(set(day_codes.tolist())) == 1
+        day_codes_naive = ffi_loader.index_to_local_day_codes_i64(idx_naive)
+        assert day_codes_naive is not None
+        np.testing.assert_array_equal(day_codes, day_codes_naive)
+        assert ffi_loader.index_to_local_day_codes_i64(pd.RangeIndex(3)) is None
+        # Verify addr=None branch in bind_fast_fn
+        monkeypatch.setattr(ctypes, "cast", lambda _raw, _tp: ctypes.c_void_p(None))
+        assert ffi_loader.bind_fast_fn(real_lib, "monika_sma_f64", ctypes.c_int32, ()) is real_lib.monika_sma_f64
+
+        # qlib158_factor_count ABI mismatch warning branch + doctor WARN check
+        class _DriftCountFn:
+            def __call__(self):
+                return 999
+
+        class _DriftQlibLib:
+            def __init__(self):
+                self.monika_qlib158_factor_count = _DriftCountFn()
+
+        _qlib_ffi.register_signatures(_DriftQlibLib())
+        from monika.application.diagnostics.doctor import SystemDoctor
+
+        doc = SystemDoctor(fix=False, live_probes=False)
+        monkeypatch.setattr(rb, "qlib158_factor_count", lambda: 999)
+        doc.check_runtime_environment({})
+        assert any(d.name == "Native-Accelerator" and d.status == "WARN" for d in doc.diagnostics)
 
 
 def test_rust_bridge_respects_monika_rust_lib_path_override(tmp_path, monkeypatch):
@@ -1148,9 +1192,6 @@ def test_keltner_wma_ring_buffer_and_indicator_fail_closed_branches(monkeypatch)
     assert wma_f64(c, 5) is None
     assert dtw_distance_f64(c, o, radius=2) is None
     assert adx_f64(h, l, c, period=5) is None
-    assert create_native_ring_buffer(5) is None
-    with pytest.raises(RuntimeError, match="Native ring buffer not available"):
-        NativeRingBufferHandle(5)
 
     from monika.domain.market.candle_ring_buffer import CandleRingBuffer
 
@@ -1245,23 +1286,7 @@ def test_portfolio_and_smc_wrappers_fallback_parity_and_fail_closed(monkeypatch)
         is None
     )
 
-    # RingBuffer handle edge paths
-    assert create_native_ring_buffer(1) is None
-    h_rb = create_native_ring_buffer(3)
-    assert h_rb is not None
-    assert h_rb.append_or_update(100, float("nan"), 12.0, 9.0, 11.0, 10.0) is False
-    empty_out = np.zeros(0, dtype=[("timestamp", "i8")])
-    assert h_rb.get_latest_candles(1, empty_out) == 0
-    h_rb.clear()
-    h_rb._ptr = None
-    assert h_rb.size() == 0
-    assert h_rb.latest_timestamp() is None
-    assert h_rb.append_or_update(100, 10.0, 12.0, 9.0, 11.0, 10.0) is False
-    assert h_rb.get_latest_candles(1, np.zeros(1, dtype=[("timestamp", "i8")])) == 0
-    assert h_rb.get_latest_arrays(1) is None
-    h_rb.clear()
-
-    # Portfolio optional register_signatures + __del__ error + alloc null
+    # Portfolio optional register_signatures
     class _PortCallable:
         def __call__(self, *_args):
             return 0
@@ -1279,23 +1304,6 @@ def test_portfolio_and_smc_wrappers_fallback_parity_and_fail_closed(monkeypatch)
             },
         )()
     )
-
-    class _BadAllocLib:
-        def monika_ring_buffer_create(self, _cap):
-            return 0
-
-        def monika_ring_buffer_free(self, _ptr):
-            raise RuntimeError("free error")
-
-    with monkeypatch.context() as mp:
-        mp.setattr(ffi_loader, "_load_library", lambda: _BadAllocLib())
-        with pytest.raises(RuntimeError, match="Failed to allocate"):
-            NativeRingBufferHandle(5)
-    bad_del = NativeRingBufferHandle.__new__(NativeRingBufferHandle)
-    bad_del._lib = _BadAllocLib()
-    bad_del._ptr = 12345
-    bad_del.__del__()
-    assert bad_del._ptr is None
 
     # SMC Rust + Fallback Parity & Fail-Closed (Swings, FVG, Order Blocks, SR Zones, Structure Breaks, Wick FVG)
     closes = np.array([100.0, 102.0, 99.0, 105.0, 95.0, 100.0, 106.0, 94.0], dtype=np.float64)

@@ -1,9 +1,8 @@
 #![no_std]
 #![allow(non_snake_case, non_upper_case_globals)]
 
-use core::arch::global_asm;
+use core::arch::{asm, global_asm};
 
-#[cfg(exe_entry)]
 extern "system" {
     fn ExitProcess(exit_code: u32) -> !;
 }
@@ -92,61 +91,82 @@ pub extern "C" fn __CxxFrameHandler3(
 
 #[no_mangle]
 pub extern "C" fn _CxxThrowException(_p_exception: *const u8, _p_throw_info: *const u8) -> ! {
-    #[cfg(exe_entry)]
-    unsafe {
-        ExitProcess(101)
-    }
-    #[cfg(not(exe_entry))]
-    loop {
-        core::hint::spin_loop();
-    }
+    unsafe { ExitProcess(101) }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn memcpy(dst: *mut u8, src: *const u8, n: usize) -> *mut u8 {
-    let mut i = 0;
-    while i < n {
-        core::ptr::write_volatile(dst.add(i), core::ptr::read_volatile(src.add(i)));
-        i += 1;
+    if n > 0 {
+        asm!(
+            "rep movsb",
+            inout("rdi") dst => _,
+            inout("rsi") src => _,
+            inout("rcx") n => _,
+            options(nostack, preserves_flags),
+        );
     }
     dst
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn memmove(dst: *mut u8, src: *const u8, n: usize) -> *mut u8 {
+    if n == 0 || dst as usize == src as usize {
+        return dst;
+    }
     if (dst as usize) < (src as usize) {
-        let mut i = 0;
-        while i < n {
-            core::ptr::write_volatile(dst.add(i), core::ptr::read_volatile(src.add(i)));
-            i += 1;
-        }
-    } else if (dst as usize) > (src as usize) {
-        let mut i = n;
-        while i > 0 {
-            i -= 1;
-            core::ptr::write_volatile(dst.add(i), core::ptr::read_volatile(src.add(i)));
-        }
+        asm!(
+            "rep movsb",
+            inout("rdi") dst => _,
+            inout("rsi") src => _,
+            inout("rcx") n => _,
+            options(nostack, preserves_flags),
+        );
+    } else {
+        let d = dst.add(n - 1);
+        let s = src.add(n - 1);
+        // NOTE: Do NOT pass preserves_flags because std/cld modify DF.
+        asm!(
+            "std",
+            "rep movsb",
+            "cld",
+            inout("rdi") d => _,
+            inout("rsi") s => _,
+            inout("rcx") n => _,
+            options(nostack),
+        );
     }
     dst
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn memset(dst: *mut u8, c: i32, n: usize) -> *mut u8 {
-    let byte = c as u8;
-    let mut i = 0;
-    while i < n {
-        core::ptr::write_volatile(dst.add(i), byte);
-        i += 1;
+    if n > 0 {
+        let byte = c as u8;
+        asm!(
+            "rep stosb",
+            inout("rdi") dst => _,
+            inout("rcx") n => _,
+            in("al") byte,
+            options(nostack, preserves_flags),
+        );
     }
     dst
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn memcmp(a: *const u8, b: *const u8, n: usize) -> i32 {
-    let mut i = 0;
+    let mut i = 0usize;
+    while i + 8 <= n {
+        let wa = core::ptr::read_unaligned(a.add(i) as *const u64);
+        let wb = core::ptr::read_unaligned(b.add(i) as *const u64);
+        if wa != wb {
+            break;
+        }
+        i += 8;
+    }
     while i < n {
-        let av = core::ptr::read_volatile(a.add(i));
-        let bv = core::ptr::read_volatile(b.add(i));
+        let av = *a.add(i);
+        let bv = *b.add(i);
         if av != bv {
             return (av as i32) - (bv as i32);
         }

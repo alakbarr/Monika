@@ -39,6 +39,24 @@ where
     }
 }
 
+/// Non-generic i32 C-ABI panic guard (avoids monomorphization bloat for 100% branch coverage).
+#[inline(never)]
+pub fn ffi_guard_i32(f: &mut dyn FnMut() -> i32) -> i32 {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(val) => val,
+        Err(_) => -1,
+    }
+}
+
+/// Non-generic f64 C-ABI panic guard (avoids monomorphization bloat for 100% branch coverage).
+#[inline(never)]
+pub fn ffi_guard_f64(fallback: f64, f: &mut dyn FnMut() -> f64) -> f64 {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(val) => val,
+        Err(_) => fallback,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,10 +86,16 @@ mod tests {
     fn test_ffi_guard_catches_panic_and_preserves_ok() {
         assert_eq!(ffi_guard(-1, || 0), 0);
         assert_eq!(ffi_guard(99, || 42), 42);
+        assert_eq!(ffi_guard_i32(&mut || 0), 0);
+        assert_eq!(ffi_guard_f64(-1.0, &mut || 3.5), 3.5);
         #[cfg(not(monika_crt_shim))]
         {
             let panicked = ffi_guard(-1, || -> i32 { panic!("simulated ffi panic") });
             assert_eq!(panicked, -1);
+            let panicked_i32 = ffi_guard_i32(&mut || -> i32 { panic!("simulated i32 panic") });
+            assert_eq!(panicked_i32, -1);
+            let panicked_f64 = ffi_guard_f64(-99.0, &mut || -> f64 { panic!("simulated f64 panic") });
+            assert_eq!(panicked_f64, -99.0);
         }
     }
 }

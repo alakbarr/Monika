@@ -1118,9 +1118,6 @@ Monika/
 │       │   │   │   │   │   ├── moving_averages.rs
 │       │   │   │   │   │   ├── oscillators.rs
 │       │   │   │   │   │   └── volatility.rs
-│       │   │   │   │   ├── market/
-│       │   │   │   │   │   ├── mod.rs
-│       │   │   │   │   │   └── ring_buffer.rs
 │       │   │   │   │   ├── microstructure/
 │       │   │   │   │   │   ├── cvd.rs
 │       │   │   │   │   │   ├── kyle_lambda.rs
@@ -1135,10 +1132,6 @@ Monika/
 │       │   │   │   │   │   ├── rewiring.rs
 │       │   │   │   │   │   ├── risk_parity.rs
 │       │   │   │   │   │   └── turnover.rs
-│       │   │   │   │   ├── risk/
-│       │   │   │   │   │   ├── drawdown_guard.rs
-│       │   │   │   │   │   ├── mod.rs
-│       │   │   │   │   │   └── sizing.rs
 │       │   │   │   │   ├── security/
 │       │   │   │   │   │   ├── injection_prefilter.rs
 │       │   │   │   │   │   └── mod.rs
@@ -4708,4 +4701,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4209
+**Total Tracked Directories**: 466 | **Total Tracked Files**: 4204

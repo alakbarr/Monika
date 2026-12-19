@@ -1068,9 +1068,12 @@
 - **Classes**:
   - `class CSimulatedTradeOutcome(ctypes.Structure)`: C-ABI structure for simulated trade outcome results.
   - `class CPerformanceSummaryMetrics(ctypes.Structure)`: C-ABI structure for backtest performance summary metrics.
-  - `class CCircuitBreakerStatus(ctypes.Structure)`: C-ABI structure for drawdown circuit breaker evaluation.
 - **Top-Level Functions**:
   - `register_signature_binder(binder: Callable[[ctypes.CDLL], None]) -> None`: Register a C-ABI ctypes signature binder, applying immediately if library is already loaded.
+  - `bind_fast_fn(lib: Any, name: str, restype: Any, ...) -> Any`: Bind raw CFUNCTYPE cached on the CDLL instance; falls back cleanly for mock test libs.
+  - `as_contiguous_f64(arr: Any) -> Optional[tuple[np.ndarray, int]]`: Return (owning_c_contiguous_native_f64_array, aligned_ptr_int) or None on bad ndim.
+  - `index_to_utc_ns_i64(index: Any) -> np.ndarray`: Pandas 2.x/3.x safe UTC nanosecond int64 extraction (never raw .asi8!).
+  - `index_to_local_day_codes_i64(index: Any) -> Optional[np.ndarray]`: Return integer local calendar day ordinals matching pandas DatetimeIndex.date, or None if non-datetime.
   - `is_rust_accelerator_available() -> bool`: Check if the native Rust accelerator is compiled, loadable, and enabled.
 
 #### `_indicators_ffi.py`
@@ -1109,15 +1112,6 @@
 
 #### `_portfolio_ffi.py`
 - **Path**: [`src/monika/core/native/_portfolio_ffi.py`](src/monika/core/native/_portfolio_ffi.py)
-- **Classes**:
-  - `class NativeRingBufferHandle`: Wrapper around raw pointer to NativeCandleRingBuffer with deterministic cleanup.
-    - `__init__(capacity: int)`
-    - `clear() -> None`
-    - `size() -> int`
-    - `latest_timestamp() -> Optional[int]`
-    - `append_or_update(timestamp: int, open_: float, high: float, ...) -> bool`
-    - `get_latest_candles(count: int, out_array: np.ndarray) -> int` - *Copies directly into a NumPy structured array with CANDLE_DTYPE.*
-    - `get_latest_arrays(count: int) -> Optional[dict[str, np.ndarray]]` - *Copies latest candles directly into contiguous 1D column arrays.*
 - **Top-Level Functions**:
   - `register_signatures(lib: ctypes.CDLL) -> None`: Register ctypes argtypes and restype for portfolio, market data, and ring-buffer kernels.
   - `cscv_pbo_from_chunks_f64(chunk_sums: np.ndarray, chunk_sq_sums: np.ndarray, chunk_counts: np.ndarray, ...) -> Optional[tuple[int, np.ndarray]]`: Compute CSCV Combinatorial Purged Cross-Validation PBO using Rust kernel.
@@ -1125,7 +1119,6 @@
   - `solve_turnover_aware_f64(expected_returns: np.ndarray, cov_matrix: np.ndarray, prev_weights: np.ndarray, ...) -> Optional[np.ndarray]`: Solves turnover-aware quadratic portfolio utility in Rust.
   - `correlation_edge_density_f64(returns_matrix: np.ndarray, threshold: float) -> Optional[float]`: Computes pairwise Pearson correlation upper-triangle and returns edge density >= threshold.
   - `resample_candles_f64(timestamps: np.ndarray, opens: np.ndarray, highs: np.ndarray, ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]`: Resamples contiguous OHLCV arrays by integer aggregation factor.
-  - `create_native_ring_buffer(capacity: int) -> Optional[NativeRingBufferHandle]`: Factory creating an accelerated native ring buffer handle, or None if unavailable.
   - `sim_align_timeframes_i64(primary_timestamps: np.ndarray, secondary_timestamps: np.ndarray) -> Optional[np.ndarray]`: Monotonic multi-timeframe timestamp alignment for zero-lookahead backtesting.
   - `sim_performance_summary_f64(returns: np.ndarray) -> Optional[dict[str, Any]]`: Computes performance summary metrics: win rate, profit factor, max drawdown,
   - `sim_equity_and_drawdown_f64(returns: np.ndarray) -> Optional[tuple[np.ndarray, np.ndarray, float]]`: Computes compound equity curve, drawdown percentage curve, and maximum drawdown percentage.
@@ -1146,10 +1139,6 @@
   - `monte_carlo_simulate_f64(returns: np.ndarray, num_simulations: int, initial_equity: float, ...) -> Optional[tuple[np.ndarray, np.ndarray, int]]`: Run high-speed Monte Carlo simulations (IID bootstrap or stationary block bootstrap) in Rust.
   - `sim_trade_outcome_f64(direction: int, entry_price: float, sl: float, ...) -> Optional[dict[str, Any]]`: Simulates zero-lookahead forward intra-bar trade outcome.
   - `sim_batch_trade_outcomes_f64(directions: Sequence[int] | np.ndarray, signal_bar_indices: Sequence[int] | np.ndarray, entry_prices: Sequence[float] | np.ndarray, ...) -> Optional[list[dict[str, Any]]]`: Batch zero-lookahead forward intra-bar trade outcome simulation across one OHLCV series.
-  - `risk_round_lot_down_f64(raw: float, step: float) -> float`: Rounds lot size down to the nearest lot_step (fail closed, never round up).
-  - `risk_calculate_lots_f64(equity: float, risk_pct: float, sl_distance_pips: float, ...) -> Optional[float]`: Calculates quantized lot size adhering to risk budget and broker lot boundaries.
-  - `risk_validate_sl_tp_f64(direction: int, entry_price: float, stop_loss: float, ...) -> Optional[tuple[float, float, float]]`: Validates SL/TP against entry price.
-  - `risk_drawdown_breaker_f64(current_equity: float, peak_equity: float, daily_start_equity: float, ...) -> Optional[dict[str, Any]]`: Evaluates real-time drawdown against peak and daily starting equity.
 
 #### `_smc_ffi.py`
 - **Path**: [`src/monika/core/native/_smc_ffi.py`](src/monika/core/native/_smc_ffi.py)

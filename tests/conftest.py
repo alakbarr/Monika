@@ -24,6 +24,8 @@ if str(_src_dir) not in sys.path:
 
 
 _worker_id = os.environ.get("PYTEST_XDIST_WORKER", "master")
+if "PYTEST_XDIST_WORKER" in os.environ and "MONIKA_RUST_THREADS" not in os.environ:
+    os.environ["MONIKA_RUST_THREADS"] = "1"
 os.environ.setdefault("PTB_TIMEDELTA", "1")
 os.environ.setdefault("MONIKA_ISOLATE_LOGS", "1")
 
