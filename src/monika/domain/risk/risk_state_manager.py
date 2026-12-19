@@ -83,49 +83,59 @@ def apply_parameter_update(gate: Any, new_risk_cfg: dict[str, Any]) -> None:
     if not isinstance(cfg, dict):
         return
 
-    ttl_secs = cfg.get("ttl_seconds")
-    expires_at = cfg.get("expires_at")
-    if ttl_secs is not None or expires_at is not None:
-        now_ts = time.time()
-        target_exp = float(expires_at) if expires_at is not None else now_ts + float(ttl_secs or 0.0)
-        if not gate._risk_override_baseline:
-            cur_risk = dict(gate.settings.get("trading", {}).get("risk", {})) if isinstance(gate.settings, dict) else {}
-            gate._risk_override_baseline = cur_risk
-        gate._risk_override_expires_at = target_exp
+    import threading as _threading
 
-    if "max_daily_drawdown_percent" in cfg:
-        gate.max_daily_drawdown_pct = float(cfg["max_daily_drawdown_percent"])
-    for w_key in ("max_weekly_drawdown_percent", "max_weekly_drawdown_pct"):
-        if w_key in cfg and cfg[w_key] is not None:
-            gate.max_weekly_drawdown_pct = float(cfg[w_key])
-            break
-    if "max_portfolio_heat_pct" in cfg:
-        gate.max_portfolio_heat_pct = float(cfg["max_portfolio_heat_pct"])
-    if "max_concurrent_positions" in cfg:
-        gate.max_concurrent = int(cfg["max_concurrent_positions"])
-    if "max_daily_trades" in cfg:
-        gate.max_daily_trades = int(cfg["max_daily_trades"])
-    if "us_equity_max_concurrent" in cfg:
-        gate.us_equity_max_concurrent = int(cfg["us_equity_max_concurrent"])
-    if "metals_max_concurrent" in cfg:
-        gate.metals_max_concurrent = int(cfg["metals_max_concurrent"])
-    if "metals_risk_multiplier" in cfg:
-        gate.metals_risk_multiplier = float(cfg["metals_risk_multiplier"])
-    if "slot_decay_weights" in cfg and isinstance(cfg["slot_decay_weights"], list):
-        gate.slot_decay_weights = [float(w) for w in cfg["slot_decay_weights"]]
-    for r_key in ("risk_percent_per_trade", "max_risk_per_trade_percent", "risk_per_trade_pct"):
-        if r_key in cfg and cfg[r_key] is not None:
-            gate.max_risk_pct = float(cfg[r_key])
-            break
-    if "correlation_limit" in cfg:
-        gate.correlation_limit = int(cfg["correlation_limit"])
-    if "news_window_minutes" in cfg:
-        gate.news_window_minutes = int(cfg["news_window_minutes"])
-    if "correlation_threshold" in cfg and hasattr(gate, "dynamic_correlation_matrix"):
-        gate.dynamic_correlation_matrix.correlation_threshold = float(cfg["correlation_threshold"])
+    lock = getattr(gate, "_override_lock", None)
+    if lock is None:
+        lock = _threading.RLock()
+        gate._override_lock = lock
+    with lock:
+        ttl_secs = cfg.get("ttl_seconds")
+        expires_at = cfg.get("expires_at")
+        if ttl_secs is not None or expires_at is not None:
+            now_ts = time.time()
+            target_exp = float(expires_at) if expires_at is not None else now_ts + float(ttl_secs or 0.0)
+            if not gate._risk_override_baseline:
+                cur_risk = (
+                    dict(gate.settings.get("trading", {}).get("risk", {})) if isinstance(gate.settings, dict) else {}
+                )
+                gate._risk_override_baseline = cur_risk
+            gate._risk_override_expires_at = target_exp
 
-    if isinstance(gate.settings, dict):
-        gate.settings.setdefault("trading", {}).setdefault("risk", {}).update(cfg)
+        if "max_daily_drawdown_percent" in cfg:
+            gate.max_daily_drawdown_pct = float(cfg["max_daily_drawdown_percent"])
+        for w_key in ("max_weekly_drawdown_percent", "max_weekly_drawdown_pct"):
+            if w_key in cfg and cfg[w_key] is not None:
+                gate.max_weekly_drawdown_pct = float(cfg[w_key])
+                break
+        if "max_portfolio_heat_pct" in cfg:
+            gate.max_portfolio_heat_pct = float(cfg["max_portfolio_heat_pct"])
+        if "max_concurrent_positions" in cfg:
+            gate.max_concurrent = int(cfg["max_concurrent_positions"])
+        if "max_daily_trades" in cfg:
+            gate.max_daily_trades = int(cfg["max_daily_trades"])
+        if "us_equity_max_concurrent" in cfg:
+            gate.us_equity_max_concurrent = int(cfg["us_equity_max_concurrent"])
+        if "metals_max_concurrent" in cfg:
+            gate.metals_max_concurrent = int(cfg["metals_max_concurrent"])
+        if "metals_risk_multiplier" in cfg:
+            gate.metals_risk_multiplier = float(cfg["metals_risk_multiplier"])
+        if "slot_decay_weights" in cfg and isinstance(cfg["slot_decay_weights"], list):
+            gate.slot_decay_weights = [float(w) for w in cfg["slot_decay_weights"]]
+        for r_key in ("risk_percent_per_trade", "max_risk_per_trade_percent", "risk_per_trade_pct"):
+            if r_key in cfg and cfg[r_key] is not None:
+                gate.max_risk_pct = float(cfg[r_key])
+                break
+        if "correlation_limit" in cfg:
+            gate.correlation_limit = int(cfg["correlation_limit"])
+        if "news_window_minutes" in cfg:
+            gate.news_window_minutes = int(cfg["news_window_minutes"])
+        if "correlation_threshold" in cfg and hasattr(gate, "dynamic_correlation_matrix"):
+            gate.dynamic_correlation_matrix.correlation_threshold = float(cfg["correlation_threshold"])
+
+        if isinstance(gate.settings, dict):
+            gate.settings.setdefault("trading", {}).setdefault("risk", {}).update(cfg)
+        gate._override_generation = int(getattr(gate, "_override_generation", 0)) + 1
     logger.info(
         f"[RiskGate] Risk parameters hot-reloaded: "
         f"max_risk={gate.max_risk_pct}%, max_daily_dd={gate.max_daily_drawdown_pct}%, "
@@ -136,18 +146,26 @@ def apply_parameter_update(gate: Any, new_risk_cfg: dict[str, Any]) -> None:
 
 def clear_expired_override(gate: Any, now_ts: float | None = None) -> bool:
     """Expire temporary TTL risk overrides automatically and restore baseline values."""
-    if gate._risk_override_expires_at is None:
-        return False
-    cur_ts = now_ts if now_ts is not None else time.time()
-    if cur_ts < gate._risk_override_expires_at:
-        return False
-    baseline = dict(gate._risk_override_baseline)
-    gate._risk_override_expires_at = None
-    gate._risk_override_baseline = {}
-    if baseline:
-        if isinstance(gate.settings, dict):
-            gate.settings.setdefault("trading", {}).setdefault("risk", {}).update(baseline)
-        gate.update_parameters(baseline)
+    import threading as _threading
+
+    lock = getattr(gate, "_override_lock", None)
+    if lock is None:
+        lock = _threading.RLock()
+        gate._override_lock = lock
+    with lock:
+        if gate._risk_override_expires_at is None:
+            return False
+        cur_ts = now_ts if now_ts is not None else time.time()
+        if cur_ts < gate._risk_override_expires_at:
+            return False
+        baseline = dict(gate._risk_override_baseline)
+        gate._risk_override_expires_at = None
+        gate._risk_override_baseline = {}
+        if baseline:
+            if isinstance(gate.settings, dict):
+                gate.settings.setdefault("trading", {}).setdefault("risk", {}).update(baseline)
+            gate.update_parameters(baseline)
+        gate._override_generation = int(getattr(gate, "_override_generation", 0)) + 1
     logger.info("[RiskGate] Expired TTL risk_override cleanly and restored baseline risk parameters.")
     return True
 
@@ -158,17 +176,22 @@ async def sync_override_from_db(gate: Any, session: Any) -> None:
         repo = gate.data_provider()
         if repo is None:
             return
+        gen_before = int(getattr(gate, "_override_generation", 0))
         raw_val = await repo.get_system_config_value("risk_override", default=None, session=session)
         if not raw_val:
             return
         payload = json.loads(raw_val) if isinstance(raw_val, str) else raw_val
         if not isinstance(payload, dict):
             return
+        # Drop stale DB read if an in-memory update happened concurrently.
+        if int(getattr(gate, "_override_generation", 0)) != gen_before:
+            return
+        now_ts = time.time()
         expires_at = payload.get("expires_at")
-        if expires_at is not None and float(expires_at) <= time.time():
+        if expires_at is not None and float(expires_at) <= now_ts:
             if hasattr(repo, "get_and_clear_risk_override"):
                 await repo.get_and_clear_risk_override(session=session)
-            gate.clear_expired_override_if_needed(now_ts=time.time() + 1.0)
+            gate.clear_expired_override_if_needed(now_ts=now_ts)
             return
         gate.update_parameters(payload)
     except Exception as exc:

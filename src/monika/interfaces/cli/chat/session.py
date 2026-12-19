@@ -52,35 +52,41 @@ def acquire_cli_session_lock(session_id: str) -> Optional[int]:
 
     import psutil
 
+    from monika.core.primitives.file_lock import FileLockGuard
+
     safe_id = re.sub(r"[^a-zA-Z0-9_\-]", "_", session_id)
-    lock_file = get_data_dir() / "locks" / f"cli_chat_{safe_id}.pid"
+    locks_dir = get_data_dir() / "locks"
+    lock_file = locks_dir / f"cli_chat_{safe_id}.pid"
+    mutex_file = locks_dir / f"cli_chat_{safe_id}.lock"
     current_pid = os.getpid()
 
-    if lock_file.exists():
-        try:
-            content = lock_file.read_text(encoding="utf-8").strip()
-            if content:
-                existing_pid = int(content)
-                if existing_pid != current_pid and psutil.pid_exists(existing_pid):
-                    try:
-                        proc = psutil.Process(existing_pid)
-                        if proc.is_running() and "python" in proc.name().lower():
-                            return existing_pid
-                    except (psutil.NoSuchProcess, psutil.AccessDenied) as exc:
-                        logger.debug("Stale CLI chat session PID %s check skipped: %s", existing_pid, exc)
-        except Exception as exc:
-            logger.debug("CLI chat session lock read skipped: %s", exc)
-
     try:
-        lock_file.parent.mkdir(parents=True, exist_ok=True)
-        lock_file.write_text(str(current_pid), encoding="utf-8")
+        with FileLockGuard(mutex_file, timeout=2.0):
+            if lock_file.exists():
+                try:
+                    content = lock_file.read_text(encoding="utf-8").strip()
+                    if content:
+                        existing_pid = int(content)
+                        if existing_pid != current_pid and psutil.pid_exists(existing_pid):
+                            try:
+                                proc = psutil.Process(existing_pid)
+                                if proc.is_running() and "python" in proc.name().lower():
+                                    return existing_pid
+                            except (psutil.NoSuchProcess, psutil.AccessDenied) as exc:
+                                logger.debug("Stale CLI chat session PID %s check skipped: %s", existing_pid, exc)
+                except Exception as exc:
+                    logger.debug("CLI chat session lock read skipped: %s", exc)
+
+            lock_file.parent.mkdir(parents=True, exist_ok=True)
+            lock_file.write_text(str(current_pid), encoding="utf-8")
 
         def _cleanup():
             try:
-                if lock_file.exists():
-                    c = lock_file.read_text(encoding="utf-8").strip()
-                    if c == str(current_pid):
-                        lock_file.unlink(missing_ok=True)
+                with FileLockGuard(mutex_file, timeout=1.0):
+                    if lock_file.exists():
+                        c = lock_file.read_text(encoding="utf-8").strip()
+                        if c == str(current_pid):
+                            lock_file.unlink(missing_ok=True)
             except Exception as exc:
                 logger.debug("Failed removing stale CLI chat session lock: %s", exc)
 
@@ -94,13 +100,18 @@ def release_cli_session_lock(session_id: str) -> None:
     """Release the CLI chat session lockfile."""
     import re
 
+    from monika.core.primitives.file_lock import FileLockGuard
+
     safe_id = re.sub(r"[^a-zA-Z0-9_\-]", "_", session_id)
-    lock_file = get_data_dir() / "locks" / f"cli_chat_{safe_id}.pid"
+    locks_dir = get_data_dir() / "locks"
+    lock_file = locks_dir / f"cli_chat_{safe_id}.pid"
+    mutex_file = locks_dir / f"cli_chat_{safe_id}.lock"
     try:
-        if lock_file.exists():
-            c = lock_file.read_text(encoding="utf-8").strip()
-            if c == str(os.getpid()):
-                lock_file.unlink(missing_ok=True)
+        with FileLockGuard(mutex_file, timeout=1.0):
+            if lock_file.exists():
+                c = lock_file.read_text(encoding="utf-8").strip()
+                if c == str(os.getpid()):
+                    lock_file.unlink(missing_ok=True)
     except Exception as exc:
         logger.debug("Failed releasing owned CLI chat lock file: %s", exc)
 

@@ -363,16 +363,19 @@ export const api = {
     apiPost<TaskRoleUpdateResponse>('/benchmark/apply-winner', req),
   marketCandles: (symbol: string, timeframe = 'H4', count = 150) =>
     apiGet<MarketCandlesResponse>(`/market/candles/${encodeURIComponent(symbol)}?timeframe=${encodeURIComponent(timeframe)}&count=${count}`),
-  previewManualOrder: (req: {
-    symbol: string;
-    direction: 'buy' | 'sell' | 'BUY' | 'SELL';
-    volume?: number;
-    price?: number;
-    sl?: number;
-    tp?: number;
-    order_type?: string;
-    expiration_utc?: string | null;
-  }) => apiPost<ManualOrderPreviewResponse>('/orders/preview', req),
+  previewManualOrder: (
+    req: {
+      symbol: string;
+      direction: 'buy' | 'sell' | 'BUY' | 'SELL';
+      volume?: number;
+      price?: number;
+      sl?: number;
+      tp?: number;
+      order_type?: string;
+      expiration_utc?: string | null;
+    },
+    options?: { signal?: AbortSignal },
+  ) => apiPost<ManualOrderPreviewResponse>('/orders/preview', req, options),
   submitManualOrder: (req: {
     symbol: string;
     direction: 'buy' | 'sell' | 'BUY' | 'SELL';

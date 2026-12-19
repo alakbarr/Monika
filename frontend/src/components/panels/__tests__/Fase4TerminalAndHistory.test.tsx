@@ -140,6 +140,9 @@ describe('Fase 4B Terminal Workspace, Pending Orders, Closed Trade History & Qua
         order_type: 'buy_limit',
         price: 1.08,
         expiration_utc: '2026-12-31T12:00:00.000Z',
+      }),
+      expect.objectContaining({
+        signal: expect.any(AbortSignal),
       })
     );
 

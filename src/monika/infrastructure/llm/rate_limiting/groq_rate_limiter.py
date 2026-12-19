@@ -13,9 +13,10 @@ import threading
 import time
 from collections import defaultdict, deque
 from pathlib import Path
-from typing import Any, ClassVar, Optional
+from typing import ClassVar, Optional
 
 from monika.core.paths import get_data_dir
+from monika.core.primitives.async_locks import LoopBoundAsyncLock
 
 logger = logging.getLogger("TradingAgent.GroqRateLimiter")
 
@@ -87,21 +88,12 @@ class GroqRateLimiter:
     _rpm_windows: ClassVar[dict] = defaultdict(deque)
     _daily_counts: ClassVar[dict] = {}
     _cooldowns: ClassVar[dict] = {}
-    _lock: ClassVar[Optional[asyncio.Lock]] = None
-    _lock_loop: ClassVar[Any] = None
+    _locks_proxy: ClassVar[LoopBoundAsyncLock] = LoopBoundAsyncLock()
     _loaded_from_disk: ClassVar[bool] = False
 
     @classmethod
     def _get_lock(cls) -> asyncio.Lock:
-        try:
-            current_loop = asyncio.get_running_loop()
-        except RuntimeError:
-            current_loop = None
-
-        if cls._lock is None or cls._lock_loop != current_loop:
-            cls._lock = asyncio.Lock()
-            cls._lock_loop = current_loop
-        return cls._lock
+        return cls._locks_proxy.get()
 
     @classmethod
     def _ensure_loaded(cls):
@@ -168,7 +160,8 @@ class GroqRateLimiter:
         key_id = _hash_key_id(api_key)
         key_tuple = (model, key_id)
         until = time.time() + cooldown_seconds
-        cls._cooldowns[key_tuple] = until
+        with _STATE_IO_LOCK:
+            cls._cooldowns[key_tuple] = until
         cls._save_state()
         logger.warning(f"Groq [{key_id}] cooldown marked for {model} until {time.ctime(until)} ({cooldown_seconds}s)")
 

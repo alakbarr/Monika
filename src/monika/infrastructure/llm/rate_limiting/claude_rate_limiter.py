@@ -4,7 +4,6 @@ import logging
 import threading
 import time
 from typing import ClassVar
-import weakref
 
 logger = logging.getLogger("TradingAgent.ClaudeRateLimiter")
 
@@ -12,8 +11,10 @@ logger = logging.getLogger("TradingAgent.ClaudeRateLimiter")
 class ClaudeRateLimiter:
     """Sliding-window monotonic rate limiter for Claude API calls, partitioned by credential hash."""
 
+    from monika.core.primitives.async_locks import LoopBoundAsyncLock
+
     _sync_lock: ClassVar[threading.RLock] = threading.RLock()
-    _locks: ClassVar[weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]] = weakref.WeakKeyDictionary()
+    _locks: ClassVar[LoopBoundAsyncLock] = LoopBoundAsyncLock()
     _call_times: ClassVar[dict[str, list[float]]] = {}
     _token_history: ClassVar[dict[str, list[tuple[float, int]]]] = {}
     _last_session_start: ClassVar[dict[str, float]] = {}
@@ -32,13 +33,7 @@ class ClaudeRateLimiter:
 
     @classmethod
     def _get_lock(cls) -> asyncio.Lock:
-        loop = asyncio.get_running_loop()
-        with cls._sync_lock:
-            lock = cls._locks.get(loop)
-            if lock is None:
-                lock = asyncio.Lock()
-                cls._locks[loop] = lock
-            return lock
+        return cls._locks.get()
 
     @classmethod
     async def acquire_session_slot(

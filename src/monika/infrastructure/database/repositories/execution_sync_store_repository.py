@@ -352,6 +352,40 @@ class SqlAlchemyExecutionSyncStoreRepository(ExecutionSyncStorePort):
             logging.getLogger(__name__).debug("Savepoint reconciled position insert skipped: %s", exc)
         return True
 
+    async def claim_position_closed(
+        self,
+        position_id: int,
+        *,
+        closed_at: datetime,
+        exit_price: Optional[float] = None,
+        exit_reason: Optional[str] = None,
+        pnl: Optional[float] = None,
+        accounting_status: Optional[str] = None,
+        tx: Optional[object] = None,
+    ) -> bool:
+        """Atomically transition a Position from ``open`` to ``closed`` (rowcount == 1)."""
+        from sqlalchemy import update
+
+        session: Any = tx
+        if session is None:
+            return False
+        values: dict[str, Any] = {"status": "closed", "closed_at": closed_at}
+        if isinstance(exit_price, (int, float)) and not isinstance(exit_price, bool) and float(exit_price) > 0:
+            values["exit_price"] = float(exit_price)
+        if isinstance(exit_reason, str):
+            values["exit_reason"] = exit_reason[:50]
+        if isinstance(pnl, (int, float)) and not isinstance(pnl, bool):
+            values["pnl"] = float(pnl)
+        if isinstance(accounting_status, str):
+            values["accounting_status"] = accounting_status
+        res = await session.execute(
+            update(Position)
+            .where(Position.id == int(position_id), Position.status == "open")
+            .values(**values)
+            .execution_options(synchronize_session=False)
+        )
+        return int(getattr(res, "rowcount", 0) or 0) == 1
+
     async def cancel_pending_orders_on_kill(
         self,
         *,

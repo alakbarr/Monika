@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, X } from 'lucide-react';
 import { api } from '../../../../lib/api';
 import { formatErrorMessage } from '../../../../lib/safeCollection';
@@ -30,15 +30,19 @@ export const DiscoveryBrowserModal: React.FC<DiscoveryBrowserModalProps> = ({
   const [syncing, setSyncing] = useState(false);
   const [importing, setImporting] = useState(false);
 
+  const loadSeqRef = useRef(0);
   const loadDiscovery = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     try {
       const res = await api.modelDiscovery();
+      if (seq !== loadSeqRef.current) return;
       setProvidersMap(res.providers || {});
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       onError(formatErrorMessage(err));
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
   }, [onError]);
 
@@ -47,6 +51,9 @@ export const DiscoveryBrowserModal: React.FC<DiscoveryBrowserModalProps> = ({
     setProviderFilter(initialProvider || 'all');
     setSelected([]);
     void loadDiscovery();
+    return () => {
+      loadSeqRef.current += 1;
+    };
   }, [isOpen, initialProvider, loadDiscovery]);
 
   const providerIds = useMemo(() => Object.keys(providersMap).sort(), [providersMap]);

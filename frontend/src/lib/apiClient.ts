@@ -170,6 +170,23 @@ function resolveCredentialsMode(url: string): RequestCredentials {
   return url.startsWith('/') ? 'same-origin' : 'omit';
 }
 
+function combineAbortSignals(a?: AbortSignal, b?: AbortSignal): AbortSignal | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.any === 'function') {
+    return AbortSignal.any([a, b]);
+  }
+  const ctrl = new AbortController();
+  const abort = () => ctrl.abort();
+  if (a.aborted || b.aborted) {
+    ctrl.abort();
+    return ctrl.signal;
+  }
+  a.addEventListener('abort', abort, { once: true });
+  b.addEventListener('abort', abort, { once: true });
+  return ctrl.signal;
+}
+
 async function performFetch(
   url: string,
   init: RequestInit,
@@ -178,8 +195,8 @@ async function performFetch(
   const certPinSha256 =
     opts && 'certPinSha256' in opts ? opts.certPinSha256 : nodeRegistry.getActiveNode()?.certPinSha256;
   const bridge = getNativeBridge();
-  const resolvedSignal =
-    init.signal ?? (opts?.attachActiveSignal === false ? undefined : nodeRegistry.getActiveAbortSignal());
+  const activeSignal = opts?.attachActiveSignal === false ? undefined : nodeRegistry.getActiveAbortSignal();
+  const resolvedSignal = combineAbortSignals(init.signal ?? undefined, activeSignal);
   const finalInit: RequestInit =
     resolvedSignal !== undefined ? { ...init, signal: resolvedSignal } : { ...init };
 
@@ -218,12 +235,14 @@ async function apiRequest<T>(
   method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   endpoint: string,
   body?: unknown,
+  options?: { signal?: AbortSignal },
 ): Promise<T> {
   const url = resolveApiUrl(endpoint);
   const init: RequestInit = {
     method,
     headers: getHeaders({ isMutation: true, endpoint }),
     credentials: resolveCredentialsMode(url),
+    ...(options?.signal ? { signal: options.signal } : {}),
   };
   if (body !== undefined) {
     init.body = JSON.stringify(body);
@@ -238,8 +257,8 @@ async function apiRequest<T>(
   return res.json() as Promise<T>;
 }
 
-export const apiPost = <T>(endpoint: string, body?: unknown): Promise<T> =>
-  apiRequest<T>('POST', endpoint, body);
+export const apiPost = <T>(endpoint: string, body?: unknown, options?: { signal?: AbortSignal }): Promise<T> =>
+  apiRequest<T>('POST', endpoint, body, options);
 
 export const apiPut = <T>(endpoint: string, body?: unknown): Promise<T> =>
   apiRequest<T>('PUT', endpoint, body);
@@ -267,6 +286,8 @@ export async function apiPostForm<T>(endpoint: string, formData: FormData): Prom
   return res.json() as Promise<T>;
 }
 
+let inFlightLocalSession: Promise<boolean> | null = null;
+
 export async function ensureLocalSessionToken(): Promise<boolean> {
   if (getStoredToken()) return true;
   if (nodeRegistry.isZeroNodeIdle()) return false;
@@ -274,6 +295,7 @@ export async function ensureLocalSessionToken(): Promise<boolean> {
   if (activeNode && (activeNode.mode === 'vps' || activeNode.authKind === 'device_token')) {
     return false;
   }
+  if (inFlightLocalSession) return inFlightLocalSession;
 
   const url = resolveApiUrl('/auth/local-session');
   const init: RequestInit = {
@@ -284,12 +306,13 @@ export async function ensureLocalSessionToken(): Promise<boolean> {
     init.signal = nodeRegistry.getActiveAbortSignal();
   }
 
-  try {
-    const res = await performFetch(url, init, { attachActiveSignal: false });
-    return res.ok;
-  } catch {
-    return false;
-  }
+  inFlightLocalSession = performFetch(url, init, { attachActiveSignal: false })
+    .then((res) => res.ok)
+    .catch(() => false)
+    .finally(() => {
+      inFlightLocalSession = null;
+    });
+  return inFlightLocalSession;
 }
 
 export async function requestNodeDirect<T>(

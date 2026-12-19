@@ -1012,6 +1012,7 @@ pub fn prepare_share_file_request(
 pub struct MobileBridgeRuntime {
     relock_guard: BiometricRelockGuard,
     invoker: OnceLock<Arc<dyn AndroidBridgeInvoker>>,
+    session_op_lock: std::sync::Mutex<()>,
 }
 
 impl Default for MobileBridgeRuntime {
@@ -1025,6 +1026,7 @@ impl MobileBridgeRuntime {
         Self {
             relock_guard: BiometricRelockGuard::default(),
             invoker: OnceLock::new(),
+            session_op_lock: std::sync::Mutex::new(()),
         }
     }
 
@@ -1037,6 +1039,10 @@ impl MobileBridgeRuntime {
     }
 
     pub fn check_session_lock(&self) -> Result<SessionLockSnapshot, MobileBridgeError> {
+        let _guard = self
+            .session_op_lock
+            .lock()
+            .map_err(|_| MobileBridgeError::BridgeUnavailable("Session lock poisoned".to_string()))?;
         if let Some(invoker) = self.invoker.get() {
             let native_state = invoker.get_lifecycle_state()?;
             return self.relock_guard.sync_from_native(&native_state);
@@ -1045,6 +1051,10 @@ impl MobileBridgeRuntime {
     }
 
     pub fn lock_session(&self) -> Result<SessionLockSnapshot, MobileBridgeError> {
+        let _guard = self
+            .session_op_lock
+            .lock()
+            .map_err(|_| MobileBridgeError::BridgeUnavailable("Session lock poisoned".to_string()))?;
         if let Some(invoker) = self.invoker.get() {
             let _ = invoker.lock_session()?;
         }
@@ -1052,6 +1062,10 @@ impl MobileBridgeRuntime {
     }
 
     pub fn unlock_session(&self, verified: bool) -> Result<SessionLockSnapshot, MobileBridgeError> {
+        let _guard = self
+            .session_op_lock
+            .lock()
+            .map_err(|_| MobileBridgeError::BridgeUnavailable("Session lock poisoned".to_string()))?;
         let snapshot = self.relock_guard.verify_unlock(verified)?;
         if verified && !snapshot.locked {
             if let Some(invoker) = self.invoker.get() {

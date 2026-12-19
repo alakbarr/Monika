@@ -132,13 +132,24 @@ class InfrastructureOrderIdempotencyAdapter(OrderIdempotencyPort):
     async def mark_completed(
         self,
         key: str,
-        ticket: int,
+        ticket: Optional[int],
         metadata: Optional[Mapping[str, object]] = None,
     ) -> None:
         await self._guard.mark_completed(key, ticket=ticket, metadata=dict(metadata) if metadata else None)
 
     async def mark_failed(self, key: str, error: str) -> None:
         await self._guard.mark_failed(key, error=error)
+
+    async def mark_ambiguous(
+        self,
+        key: str,
+        reason: str,
+        metadata: Optional[Mapping[str, object]] = None,
+    ) -> None:
+        await self._guard.mark_ambiguous(key, reason, metadata=dict(metadata) if metadata else None)
+
+    async def release_if_unsettled(self, key: str) -> None:
+        await self._guard.release_if_unsettled(key)
 
     async def release_lock(self, key: str) -> None:
         await self._guard.release_lock(key)

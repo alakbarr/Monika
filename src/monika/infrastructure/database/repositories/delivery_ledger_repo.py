@@ -11,7 +11,9 @@ import logging
 import time
 from typing import Any, Callable, Optional, Sequence
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.core.security.log_redactor import redact_sensitive_text
 from monika.domain.ports.delivery_ledger_port import (
@@ -22,7 +24,7 @@ from monika.domain.ports.delivery_ledger_port import (
     extract_flood_wait,
     html_to_plain_summary,
 )
-from monika.infrastructure.database.db import AsyncSessionLocal
+from monika.infrastructure.database.db import AsyncSessionLocal, get_write_session
 from monika.infrastructure.database.domain_models.system import DeliveryRecord
 
 logger = logging.getLogger("TradingAgent.Infra.DeliveryLedgerRepo")
@@ -60,6 +62,11 @@ class SqlAlchemyDeliveryLedgerRepository:
     def generate_idempotency_key(platform: str, recipient_id: str, content: str) -> str:
         return compute_idempotency_key(platform, recipient_id, content)
 
+    def _write_session_cm(self) -> Any:
+        if self._session_factory is AsyncSessionLocal:
+            return get_write_session()
+        return self._session_factory()
+
     async def register_intent(
         self,
         idempotency_key: str,
@@ -73,7 +80,7 @@ class SqlAlchemyDeliveryLedgerRepository:
         p_hash = hashlib.sha256(payload_str.encode("utf-8")).hexdigest()
         now = time.time()
 
-        async with self._session_factory() as session:
+        async with self._write_session_cm() as session:
             existing = await session.get(DeliveryRecord, idempotency_key)
             if existing is not None:
                 entry = _row_to_entry(existing)
@@ -94,32 +101,53 @@ class SqlAlchemyDeliveryLedgerRepository:
                 payload_json=payload_str[:16000],
                 flood_not_before=0.0,
             )
-            session.add(rec)
-            await session.commit()
-            return True, _row_to_entry(rec)
+            try:
+                if isinstance(session, AsyncSession):
+                    async with session.begin_nested():
+                        session.add(rec)
+                        await session.flush()
+                else:
+                    session.add(rec)
+                await session.commit()
+                return True, _row_to_entry(rec)
+            except IntegrityError:
+                await session.rollback()
+                raced = await session.get(DeliveryRecord, idempotency_key)
+                if raced is None:
+                    raise
+                entry = _row_to_entry(raced)
+                return (entry.status != DeliveryStatus.DELIVERED), entry
 
     async def mark_delivered(self, idempotency_key: str) -> None:
         now = time.time()
-        async with self._session_factory() as session:
-            rec = await session.get(DeliveryRecord, idempotency_key)
-            if rec is None:
-                return
-            rec.status = DeliveryStatus.DELIVERED.value
-            rec.delivered_at = now
-            rec.updated_at = now
-            rec.attempts = int(rec.attempts or 0) + 1
+        async with self._write_session_cm() as session:
+            await session.execute(
+                update(DeliveryRecord)
+                .where(DeliveryRecord.idempotency_key == idempotency_key)
+                .values(
+                    status=DeliveryStatus.DELIVERED.value,
+                    delivered_at=now,
+                    updated_at=now,
+                    attempts=func.coalesce(DeliveryRecord.attempts, 0) + 1,
+                )
+                .execution_options(synchronize_session=False)
+            )
             await session.commit()
 
     async def mark_flood_delayed(self, idempotency_key: str, wait_seconds: float) -> None:
         now = time.time()
         not_before = now + max(float(wait_seconds), 1.0) + 0.5
-        async with self._session_factory() as session:
-            rec = await session.get(DeliveryRecord, idempotency_key)
-            if rec is None:
-                return
-            rec.flood_not_before = not_before
-            rec.updated_at = now
-            rec.error_message = f"Flood control wait: {wait_seconds:.1f}s"
+        async with self._write_session_cm() as session:
+            await session.execute(
+                update(DeliveryRecord)
+                .where(DeliveryRecord.idempotency_key == idempotency_key)
+                .values(
+                    flood_not_before=not_before,
+                    updated_at=now,
+                    error_message=f"Flood control wait: {wait_seconds:.1f}s",
+                )
+                .execution_options(synchronize_session=False)
+            )
             await session.commit()
 
     async def mark_failed(self, idempotency_key: str, error: str) -> DeliveryStatus:
@@ -129,17 +157,36 @@ class SqlAlchemyDeliveryLedgerRepository:
             return DeliveryStatus.FAILED
 
         now = time.time()
-        async with self._session_factory() as session:
-            rec = await session.get(DeliveryRecord, idempotency_key)
-            if rec is None:
+        async with self._write_session_cm() as session:
+            res = await session.execute(
+                update(DeliveryRecord)
+                .where(DeliveryRecord.idempotency_key == idempotency_key)
+                .values(
+                    attempts=func.coalesce(DeliveryRecord.attempts, 0) + 1,
+                    updated_at=now,
+                    error_message=str(error)[:500],
+                )
+                .execution_options(synchronize_session=False)
+            )
+            if getattr(res, "rowcount", 0) == 0:
+                await session.commit()
                 return DeliveryStatus.FAILED
-            attempts = int(rec.attempts or 0) + 1
-            max_attempts = int(rec.max_attempts or 3)
+            rec = (
+                await session.execute(
+                    select(DeliveryRecord.attempts, DeliveryRecord.max_attempts).where(
+                        DeliveryRecord.idempotency_key == idempotency_key
+                    )
+                )
+            ).first()
+            attempts = int((rec[0] if rec else 1) or 1)
+            max_attempts = int((rec[1] if rec else 3) or 3)
             new_status = DeliveryStatus.DEAD_LETTER if attempts >= max_attempts else DeliveryStatus.FAILED
-            rec.status = new_status.value
-            rec.attempts = attempts
-            rec.updated_at = now
-            rec.error_message = str(error)[:500]
+            await session.execute(
+                update(DeliveryRecord)
+                .where(DeliveryRecord.idempotency_key == idempotency_key)
+                .values(status=new_status.value, updated_at=now)
+                .execution_options(synchronize_session=False)
+            )
             await session.commit()
             return new_status
 

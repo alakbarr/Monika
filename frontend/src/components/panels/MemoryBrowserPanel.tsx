@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { ConfirmModal } from '../ui/ConfirmModal';
 import { api } from '../../lib/api';
 import type {
@@ -43,7 +43,9 @@ export const MemoryBrowserPanel: React.FC = () => {
     viewMode === 'all' || viewMode === 'profitable' || viewMode === 'losses' || viewMode === 'whatif';
   const showContextFilters = viewMode !== 'agent_memories' && viewMode !== 'core_layers';
 
+  const fetchSeqRef = useRef(0);
   const fetchMemory = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
     if (viewMode === 'agent_memories' || viewMode === 'core_layers') {
       setLoading(false);
       return;
@@ -52,15 +54,18 @@ export const MemoryBrowserPanel: React.FC = () => {
     try {
       if (searchQuery.trim().length >= 2) {
         const res = await api.memorySearch(searchQuery.trim(), selectedSymbol === 'ALL' ? undefined : selectedSymbol);
+        if (seq !== fetchSeqRef.current) return;
         setSearchResults(res);
       } else {
         setSearchResults(null);
         if (viewMode === 'playbooks') {
           const pData = await api.memoryPlaybooks(50);
+          if (seq !== fetchSeqRef.current) return;
           const pList = Array.isArray(pData) ? pData : [];
           setPlaybooks(selectedSymbol === 'ALL' ? pList : pList.filter((p) => p.symbol === selectedSymbol));
         } else if (viewMode === 'lessons') {
           const lData = await api.memoryLessons({ symbol: selectedSymbol === 'ALL' ? undefined : selectedSymbol, limit: 50 });
+          if (seq !== fetchSeqRef.current) return;
           setLessons(Array.isArray(lData) ? lData : []);
         } else {
           const rData = await api.memoryReflections({
@@ -69,18 +74,23 @@ export const MemoryBrowserPanel: React.FC = () => {
             whatif_only: viewMode === 'whatif' ? true : undefined,
             limit: 50,
           });
+          if (seq !== fetchSeqRef.current) return;
           setReflections(Array.isArray(rData) ? rData : []);
         }
       }
     } catch (err) {
+      if (seq !== fetchSeqRef.current) return;
       console.error('Failed to load memory data:', err);
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) setLoading(false);
     }
   }, [searchQuery, selectedSymbol, viewMode]);
 
   useEffect(() => {
     void fetchMemory();
+    return () => {
+      fetchSeqRef.current += 1;
+    };
   }, [fetchMemory]);
 
   const openPlaybookHistory = async (symbol: string) => {

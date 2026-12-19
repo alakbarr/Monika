@@ -14,7 +14,7 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any, AsyncContextManager, Dict, List, Optional
-from weakref import WeakKeyDictionary
+from monika.core.primitives.async_locks import LoopBoundAsyncLock
 
 from monika.application.analysis.calculators.quant_plateau_optimizer import (
     ParameterSpec,
@@ -26,17 +26,12 @@ from monika.domain.ports.scheduler_research_store_port import SchedulerResearchS
 
 logger = logging.getLogger("TradingAgent.AlphaDiscoveryScheduler")
 
-_RESEARCH_COMPUTE_LOCKS: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKeyDictionary()
+_RESEARCH_COMPUTE_LOCKS = LoopBoundAsyncLock()
 
 
 def get_research_compute_lock() -> asyncio.Lock:
     """Return a per-event-loop lock serializing heavy AlphaDiscovery and StrategySynthesis compute cycles."""
-    loop = asyncio.get_running_loop()
-    lock = _RESEARCH_COMPUTE_LOCKS.get(loop)
-    if lock is None:
-        lock = asyncio.Lock()
-        _RESEARCH_COMPUTE_LOCKS[loop] = lock
-    return lock
+    return _RESEARCH_COMPUTE_LOCKS.get()
 
 
 def _research_store() -> SchedulerResearchStorePort:

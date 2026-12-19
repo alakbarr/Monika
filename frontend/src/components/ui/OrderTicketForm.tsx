@@ -87,6 +87,9 @@ export const OrderTicketForm: React.FC<OrderTicketFormProps> = ({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const previewReqIdRef = useRef<number>(0);
+  const previewAbortRef = useRef<AbortController | null>(null);
+  const submittingRef = useRef<boolean>(false);
   const previewAuthBlocked =
     variant === 'docked' && !hasToken && !isAuthenticated;
   const isMarket = executionMode === 'market';
@@ -157,37 +160,59 @@ export const OrderTicketForm: React.FC<OrderTicketFormProps> = ({
       if (!symbol.trim() || volume <= 0) return;
       const pNum = price.trim() === '' ? undefined : Number(price);
       if (!isMarket && (pNum === undefined || Number.isNaN(pNum) || pNum <= 0)) {
+        previewReqIdRef.current += 1;
         setPreview(null);
         setError(null);
         return;
       }
 
+      const reqId = ++previewReqIdRef.current;
+      const controller = new AbortController();
+      previewAbortRef.current = controller;
       setPreviewing(true);
+      setPreview(null);
       setError(null);
       try {
         const slNum = sl.trim() === '' ? undefined : Number(sl);
         const tpNum = tp.trim() === '' ? undefined : Number(tp);
-        const res = await api.previewManualOrder({
-          symbol: symbol.trim().toUpperCase(),
-          direction: direction.toLowerCase() as 'buy' | 'sell',
-          volume,
-          order_type: normalizedOrderType,
-          price: pNum !== undefined && !Number.isNaN(pNum) ? pNum : undefined,
-          sl: slNum !== undefined && !Number.isNaN(slNum) ? slNum : undefined,
-          tp: tpNum !== undefined && !Number.isNaN(tpNum) ? tpNum : undefined,
-          expiration_utc: parsedExpirationIso,
-        });
+        const res = await api.previewManualOrder(
+          {
+            symbol: symbol.trim().toUpperCase(),
+            direction: direction.toLowerCase() as 'buy' | 'sell',
+            volume,
+            order_type: normalizedOrderType,
+            price: pNum !== undefined && !Number.isNaN(pNum) ? pNum : undefined,
+            sl: slNum !== undefined && !Number.isNaN(slNum) ? slNum : undefined,
+            tp: tpNum !== undefined && !Number.isNaN(tpNum) ? tpNum : undefined,
+            expiration_utc: parsedExpirationIso,
+          },
+          { signal: controller.signal }
+        );
+        if (reqId !== previewReqIdRef.current || controller.signal.aborted) return;
         setPreview(res);
       } catch (err: unknown) {
+        if (
+          reqId !== previewReqIdRef.current ||
+          controller.signal.aborted ||
+          (err instanceof Error && err.name === 'AbortError')
+        ) {
+          return;
+        }
         setPreview(null);
         setError(err instanceof Error ? err.message : 'Preview failed — order submission blocked');
       } finally {
-        setPreviewing(false);
+        if (reqId === previewReqIdRef.current) {
+          setPreviewing(false);
+        }
       }
     }, 350);
 
     return () => {
       if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
+      if (previewAbortRef.current) {
+        previewAbortRef.current.abort();
+        previewAbortRef.current = null;
+      }
     };
   }, [
     isOpen,
@@ -235,10 +260,12 @@ export const OrderTicketForm: React.FC<OrderTicketFormProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     if (!canSubmit || !preview?.preview_token) {
       setError('Order blocked: valid RiskGate preview and HMAC token required.');
       return;
     }
+    submittingRef.current = true;
     setSubmitting(true);
     setError(null);
     setSuccessMsg(null);
@@ -263,6 +290,7 @@ export const OrderTicketForm: React.FC<OrderTicketFormProps> = ({
 
       if (res.status === 'ok' || res.status === 'success') {
         const ticketDisplay = res.ticket || 'Placed';
+        setPreview(null);
         setSuccessMsg(
           isMarket
             ? `Order executed successfully! Ticket: ${ticketDisplay}`
@@ -276,6 +304,7 @@ export const OrderTicketForm: React.FC<OrderTicketFormProps> = ({
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to submit manual order.');
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };

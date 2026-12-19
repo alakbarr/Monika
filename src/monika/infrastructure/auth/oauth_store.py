@@ -22,16 +22,13 @@ import tempfile
 import threading
 import time
 from typing import Any, AsyncIterator, Iterator
-import weakref
-
+from monika.core.primitives.async_locks import LoopBoundAsyncResource
 from monika.core.security.credential_vault import vault
 
 logger = logging.getLogger(__name__)
 
 _VAULT_ACCOUNT_LOCK = threading.RLock()
-_ASYNC_AUTH_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]] = (
-    weakref.WeakKeyDictionary()
-)
+_ASYNC_AUTH_LOCKS: LoopBoundAsyncResource[dict[str, asyncio.Lock]] = LoopBoundAsyncResource(dict)
 
 
 def _get_lock_file_path(name: str) -> Path:
@@ -116,11 +113,7 @@ def cross_process_auth_lock(name: str, timeout_seconds: float = 30.0) -> Iterato
 @asynccontextmanager
 async def async_auth_refresh_lock(name: str, timeout_seconds: float = 30.0) -> AsyncIterator[None]:
     """Event-loop-safe async lock + non-deadlocking bounded OS advisory lock for OAuth refresh."""
-    loop = asyncio.get_running_loop()
-    loop_locks = _ASYNC_AUTH_LOCKS.get(loop)
-    if loop_locks is None:
-        loop_locks = {}
-        _ASYNC_AUTH_LOCKS[loop] = loop_locks
+    loop_locks = _ASYNC_AUTH_LOCKS.get()
     async_lock = loop_locks.get(name)
     if async_lock is None:
         async_lock = asyncio.Lock()

@@ -7,7 +7,6 @@ and emergency kill-switch state to eliminate tick-path database query storms.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import threading
 import time
@@ -41,7 +40,9 @@ class ActivePositionStateCache:
         self._last_kill_refresh_mono: float = 0.0
         self._generation: int = 0
         self._state_lock: threading.Lock = threading.Lock()
-        self._lock: asyncio.Lock = asyncio.Lock()
+        from monika.core.primitives.async_locks import LoopBoundAsyncLock
+
+        self._lock = LoopBoundAsyncLock()
 
     @staticmethod
     def _normalize(symbol: str) -> str:
@@ -85,13 +86,18 @@ class ActivePositionStateCache:
                 self._open_symbols.add(norm)
                 self._generation += 1
 
-    def mark_symbol_closed(self, symbol: str) -> None:
-        """Remove a symbol from open and orphan tracking."""
+    def mark_symbol_closed(self, symbol: str, *, expected_generation: Optional[int] = None) -> bool:
+        """Remove a symbol from open and orphan tracking; returns False if generation changed."""
         norm = self._normalize(symbol)
         with self._state_lock:
+            if expected_generation is not None and self._generation != expected_generation:
+                self._last_refresh_mono = 0.0
+                self._last_positions_refresh_mono = 0.0
+                return False
             self._open_symbols.discard(norm)
             self._orphan_symbols.discard(norm)
             self._generation += 1
+            return True
 
     def update_snapshot(
         self,
@@ -99,10 +105,27 @@ class ActivePositionStateCache:
         orphan_symbols: Optional[Set[str]] = None,
         kill_switch_active: Optional[bool] = None,
         disk_kill_active: Optional[bool] = None,
-    ) -> None:
-        """Synchronously update the snapshot without extending stale kill-switch TTLs."""
+        *,
+        expected_generation: Optional[int] = None,
+    ) -> bool:
+        """Update snapshot with optional generation-guarded fail-closed conservative merge."""
         now = time.monotonic()
         with self._state_lock:
+            if expected_generation is not None and self._generation != expected_generation:
+                # RC-06: Conservative merge never drops newly opened symbols or latched kill-switch.
+                if open_symbols is not None:
+                    self._open_symbols |= {self._normalize(s) for s in open_symbols if s}
+                if orphan_symbols is not None:
+                    self._orphan_symbols |= {self._normalize(s) for s in orphan_symbols if s}
+                if kill_switch_active is not None:
+                    self._kill_switch_active = self._kill_switch_active or bool(kill_switch_active)
+                if disk_kill_active is not None:
+                    self._disk_kill_active = self._disk_kill_active or bool(disk_kill_active)
+                self._last_refresh_mono = 0.0
+                self._last_positions_refresh_mono = 0.0
+                self._generation += 1
+                return False
+
             if open_symbols is not None:
                 self._open_symbols = {self._normalize(s) for s in open_symbols if s}
                 self._last_positions_refresh_mono = now
@@ -116,6 +139,7 @@ class ActivePositionStateCache:
                 self._disk_kill_active = bool(disk_kill_active)
                 self._last_kill_refresh_mono = now
             self._generation += 1
+            return True
 
     @property
     def kill_switch_active(self) -> bool:
@@ -182,21 +206,21 @@ class ActivePositionStateCache:
             target_factory = store.open_tx if session_factory is None else session_factory
 
             try:
+                with self._state_lock:
+                    gen_before = self._generation
                 async with target_factory() as session:
                     snap = await store.fetch_position_cache_snapshot(is_paper=eff_is_paper, tx=session)
 
                 new_open: Set[str] = {self._normalize(s) for s in snap.open_symbols if self._normalize(s)}
                 new_orphan: Set[str] = {self._normalize(s) for s in snap.orphan_symbols if self._normalize(s)}
 
-                self._open_symbols = new_open
-                self._orphan_symbols = new_orphan
-                self._disk_kill_active = disk_flag
-                self._kill_switch_active = snap.db_kill_active
-                now = time.monotonic()
-                self._last_positions_refresh_mono = now
-                self._last_kill_refresh_mono = now
-                self._last_refresh_mono = now
-                self._generation += 1
+                self.update_snapshot(
+                    open_symbols=new_open,
+                    orphan_symbols=new_orphan,
+                    kill_switch_active=snap.db_kill_active,
+                    disk_kill_active=disk_flag,
+                    expected_generation=gen_before,
+                )
             except Exception as e:
                 logger.warning(f"[ActivePositionStateCache] Refresh failed (failing closed): {e}")
                 self._last_refresh_mono = 0.0

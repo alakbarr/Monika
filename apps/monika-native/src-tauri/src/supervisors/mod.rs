@@ -269,6 +269,12 @@ pub fn load_or_create_node_identity(
     paths: &MonikaHomePaths,
     mode: DeploymentMode,
 ) -> Result<NodeIdentity, String> {
+    static IDENTITY_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    let _guard = IDENTITY_LOCK
+        .get_or_init(|| std::sync::Mutex::new(()))
+        .lock()
+        .map_err(|_| "Node identity lock poisoned".to_string())?;
+
     let id_path = paths.node_identity_path();
     if let Ok(raw) = fs::read_to_string(&id_path) {
         if let Ok(parsed) = serde_json::from_str::<NodeIdentity>(&raw) {
@@ -295,7 +301,7 @@ pub fn load_or_create_node_identity(
         fs::create_dir_all(parent).map_err(|err| err.to_string())?;
     }
     let json = serde_json::to_string_pretty(&identity).map_err(|err| err.to_string())?;
-    let tmp_path = id_path.with_extension("json.tmp");
+    let tmp_path = id_path.with_extension(format!("json.{}.{hex_suffix}.tmp", std::process::id()));
     fs::write(&tmp_path, json).map_err(|err| err.to_string())?;
     fs::rename(&tmp_path, &id_path).map_err(|err| err.to_string())?;
     Ok(identity)
@@ -439,6 +445,10 @@ impl AppSupervisors {
 
     pub async fn start_all(&self) -> Result<(), String> {
         let _guard = self.lifecycle_lock.lock().await;
+        self.start_all_locked().await
+    }
+
+    async fn start_all_locked(&self) -> Result<(), String> {
         self.set_last_error(None);
         let logs_dir = self.paths.logs_dir();
 
@@ -645,13 +655,18 @@ impl AppSupervisors {
     }
 
     pub async fn restart_all(&self) -> Result<(), String> {
-        self.graceful_stop_all().await;
-        self.start_all().await
+        let _guard = self.lifecycle_lock.lock().await;
+        self.graceful_stop_all_locked().await;
+        self.start_all_locked().await
     }
 
     /// Deterministic G39 teardown order: Engine (graceful <=10s) -> Tunnel -> PostgreSQL (`pg_ctl stop -m fast`).
     pub async fn graceful_stop_all(&self) {
         let _guard = self.lifecycle_lock.lock().await;
+        self.graceful_stop_all_locked().await;
+    }
+
+    async fn graceful_stop_all_locked(&self) {
         let logs_dir = self.paths.logs_dir();
         append_launcher_log(&logs_dir, "INFO", "Supervisor graceful_stop_all invoked");
         self.engine.graceful_stop().await;

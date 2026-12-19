@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { QrCode, RefreshCw, Settings2, Smartphone, Trash2, Wifi } from 'lucide-react';
 import { api } from '../../lib/api';
@@ -20,10 +20,13 @@ export const RemoteDevicesCard: React.FC<RemoteDevicesCardProps> = ({ onOpenSetu
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
+  const loadSeqRef = useRef(0);
   const loadRemoteState = useCallback(async () => {
     if (!isAuthenticated || nodeRegistry.isZeroNodeIdle()) return;
+    const seq = ++loadSeqRef.current;
     try {
       const [devRes, tunRes] = await Promise.all([api.remoteDevices(), api.tunnelStatus()]);
+      if (seq !== loadSeqRef.current) return;
       setDevices(devRes.devices ?? []);
       setTunnel(tunRes);
     } catch {
@@ -33,6 +36,9 @@ export const RemoteDevicesCard: React.FC<RemoteDevicesCardProps> = ({ onOpenSetu
 
   useEffect(() => {
     void loadRemoteState();
+    return () => {
+      loadSeqRef.current += 1;
+    };
   }, [loadRemoteState]);
 
   const handleGenerateQr = async () => {

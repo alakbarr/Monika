@@ -513,51 +513,112 @@ async def _write_risk_state_pnl_delta(
     max_daily_drawdown_pct: float,
     today_start: datetime,
 ) -> Dict[str, Any]:
-    state = (
+    from sqlalchemy import update
+    from sqlalchemy.exc import IntegrityError
+    from monika.infrastructure.database import db as db_mod
+
+    bind = session.get_bind()
+    dialect_name = getattr(getattr(bind, "dialect", None), "name", "")
+    is_pg = dialect_name == "postgresql"
+
+    async with db_mod.transactional_advisory_lock(
+        session,
+        lock_key="risk_state_daily_update",
+        wait_timeout=2.0,
+        upgrade_sqlite_write=True,
+    ) as lock_ok:
+        if not lock_ok:
+            raise RuntimeError("Failed acquiring risk_state_daily_update lock (fail-closed)")
+
+        stmt = select(RiskState).where(RiskState.date >= today_start).order_by(RiskState.date.desc()).limit(1)
+        if is_pg:
+            stmt = stmt.with_for_update()
+        state = (await session.execute(stmt)).scalar_one_or_none()
+        if state is None:
+            new_state = RiskState(
+                date=clock.now(),
+                daily_pnl=0.0,
+                current_drawdown=0.0,
+                trading_paused=False,
+            )
+            try:
+                async with session.begin_nested():
+                    session.add(new_state)
+                    await session.flush()
+                state = new_state
+            except IntegrityError:
+                state = (await session.execute(stmt)).scalar_one()
+
+        # Atomic SQL delta update (prevents lost updates across concurrent sessions/processes)
+        delta_val = float(pnl_delta)
+        new_daily_pnl = float(state.daily_pnl or 0.0) + delta_val
+        cur_dd = float(state.current_drawdown or 0.0)
+        new_dd = new_daily_pnl if new_daily_pnl < cur_dd else cur_dd
+        upd_values: Dict[str, Any] = {
+            "daily_pnl": func.coalesce(RiskState.daily_pnl, 0.0) + delta_val,
+            "current_drawdown": func.min(
+                func.coalesce(RiskState.current_drawdown, 0.0),
+                func.coalesce(RiskState.daily_pnl, 0.0) + delta_val,
+            )
+            if dialect_name == "sqlite"
+            else new_dd,
+        }
         await session.execute(
-            select(RiskState).where(RiskState.date >= today_start).order_by(RiskState.date.desc()).limit(1)
+            update(RiskState)
+            .where(RiskState.id == state.id)
+            .values(**upd_values)
+            .execution_options(synchronize_session=False)
         )
-    ).scalar_one_or_none()
-    if state is None:
-        state = RiskState(
-            date=clock.now(),
-            daily_pnl=0.0,
-            current_drawdown=0.0,
-            trading_paused=False,
-        )
-        session.add(state)
+        await session.refresh(state)
+        eff_daily_pnl = float(state.daily_pnl or 0.0)
+        eff_dd = float(state.current_drawdown or 0.0)
 
-    state.daily_pnl = float(state.daily_pnl or 0.0) + pnl_delta
-    if state.daily_pnl < float(state.current_drawdown or 0.0):
-        state.current_drawdown = state.daily_pnl
+        newly_paused = False
+        drawdown_pct: Optional[float]
+        pause_reason: Optional[str] = state.reason
+        if equity is None or not math.isfinite(equity) or equity <= 0:
+            drawdown_pct = None
+            if not state.trading_paused:
+                pause_reason = "Auto-paused: missing/non-positive equity (fail-closed)"
+                res_pause = await session.execute(
+                    update(RiskState)
+                    .where(RiskState.id == state.id, RiskState.trading_paused.is_(False))
+                    .values(trading_paused=True, reason=pause_reason)
+                    .execution_options(synchronize_session=False)
+                )
+                newly_paused = int(getattr(res_pause, "rowcount", 0) or 0) == 1
+        else:
+            if getattr(state, "starting_equity", None) is None:
+                await session.execute(
+                    update(RiskState)
+                    .where(RiskState.id == state.id, RiskState.starting_equity.is_(None))
+                    .values(starting_equity=float(equity))
+                    .execution_options(synchronize_session=False)
+                )
+                state.starting_equity = float(equity)
+            drawdown_pct = (abs(eff_dd) / float(equity) * 100.0) if eff_dd < 0 else 0.0
+            if drawdown_pct >= max_daily_drawdown_pct and not state.trading_paused:
+                pause_reason = f"Auto-paused: daily drawdown {drawdown_pct:.2f}% >= limit {max_daily_drawdown_pct}%"
+                res_pause = await session.execute(
+                    update(RiskState)
+                    .where(RiskState.id == state.id, RiskState.trading_paused.is_(False))
+                    .values(trading_paused=True, reason=pause_reason)
+                    .execution_options(synchronize_session=False)
+                )
+                newly_paused = int(getattr(res_pause, "rowcount", 0) or 0) == 1
 
-    newly_paused = False
-    drawdown_pct: Optional[float]
-    if equity is None or not math.isfinite(equity) or equity <= 0:
-        drawdown_pct = None
-        if not state.trading_paused:
+        if newly_paused:
             state.trading_paused = True
-            state.reason = "Auto-paused: missing/non-positive equity (fail-closed)"
-            newly_paused = True
-    else:
-        if getattr(state, "starting_equity", None) is None:
-            state.starting_equity = float(equity)
-        drawdown_pct = (
-            (abs(float(state.current_drawdown)) / float(equity) * 100.0) if state.current_drawdown < 0 else 0.0
-        )
-        if drawdown_pct >= max_daily_drawdown_pct and not state.trading_paused:
-            state.trading_paused = True
-            state.reason = f"Auto-paused: daily drawdown {drawdown_pct:.2f}% >= limit {max_daily_drawdown_pct}%"
-            newly_paused = True
+            state.reason = pause_reason
 
-    await session.flush()
-    return {
-        "daily_pnl": float(state.daily_pnl),
-        "current_drawdown": float(state.current_drawdown),
-        "drawdown_pct": drawdown_pct,
-        "newly_paused": newly_paused,
-        "reason": state.reason,
-    }
+        await session.flush()
+        return {
+            "daily_pnl": eff_daily_pnl,
+            "current_drawdown": eff_dd,
+            "drawdown_pct": drawdown_pct,
+            "newly_paused": newly_paused,
+            "reason": state.reason,
+        }
 
 
 async def get_and_clear_risk_override(
@@ -568,14 +629,30 @@ async def get_and_clear_risk_override(
     return await repo._run_write(session, repo._write_consume_risk_override)
 
 
-async def _write_consume_risk_override(repo: Any, session: AsyncSession) -> Optional[Dict[str, Any]]:
-    cfg = (await session.execute(select(SystemConfig).where(SystemConfig.key == "risk_override"))).scalar_one_or_none()
+async def _write_consume_risk_override(
+    repo: Any,
+    session: AsyncSession,
+    expected_value: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    stmt = select(SystemConfig).where(SystemConfig.key == "risk_override")
+    if session.bind is not None and session.bind.dialect.name == "postgresql":
+        stmt = stmt.with_for_update()
+    cfg = (await session.execute(stmt)).scalar_one_or_none()
     if not cfg or not cfg.value:
+        return None
+    if expected_value is not None and cfg.value != expected_value:
         return None
     try:
         payload = json.loads(cfg.value)
     except ValueError:
         payload = None
-    await session.delete(cfg)
+    from sqlalchemy import delete as _sa_delete
+
+    await session.execute(
+        _sa_delete(SystemConfig).where(
+            SystemConfig.key == "risk_override",
+            SystemConfig.value == cfg.value,
+        )
+    )
     await session.flush()
     return payload if isinstance(payload, dict) else None

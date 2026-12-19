@@ -461,6 +461,7 @@ pub struct TunnelSupervisor {
     lan_proxy: Arc<AsyncMutex<Option<LanTlsProxy>>>,
     cloudflared_child: Arc<AsyncMutex<Option<Child>>>,
     mdns_daemon: Arc<AsyncMutex<Option<(ServiceDaemon, String)>>>,
+    lifecycle_lock: Arc<AsyncMutex<()>>,
 }
 
 impl fmt::Debug for TunnelSupervisor {
@@ -484,6 +485,7 @@ impl TunnelSupervisor {
             lan_proxy: Arc::new(AsyncMutex::new(None)),
             cloudflared_child: Arc::new(AsyncMutex::new(None)),
             mdns_daemon: Arc::new(AsyncMutex::new(None)),
+            lifecycle_lock: Arc::new(AsyncMutex::new(())),
         }
     }
 
@@ -507,6 +509,9 @@ impl TunnelSupervisor {
         node_id: &str,
         cloudflare_token: Option<&str>,
     ) -> TunnelSnapshot {
+        let _guard = self.lifecycle_lock.lock().await;
+        // RC-22: Stop any previously running proxy/mDNS/cloudflared before starting replacements.
+        self.stop_locked().await;
         let ts = probe_tailscale();
         let net_profile = detect_windows_network_profile();
         let state = read_tunnel_state(tls_dir);
@@ -596,6 +601,11 @@ impl TunnelSupervisor {
     }
 
     pub async fn stop(&self) {
+        let _guard = self.lifecycle_lock.lock().await;
+        self.stop_locked().await;
+    }
+
+    async fn stop_locked(&self) {
         if let Some(proxy) = self.lan_proxy.lock().await.take() {
             proxy.stop();
         }

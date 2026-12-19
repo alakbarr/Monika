@@ -108,12 +108,18 @@ class AnalysisSubmissionComponent(_ExecutionServiceBase):
         **kwargs,
     ) -> ExecutionResult:
         """Executes order under transactional advisory lock and records post-trade audit trails."""
-        from monika.application.execution.service.executors._analysis_order_builder import make_unexecuted_result
+        from monika.application.execution.service.executors._analysis_order_builder import (
+            make_unexecuted_result,
+            build_final_execution_result_and_notify,
+            process_broker_submission_outcome,
+            record_post_execution_plan_and_trajectory,
+            verify_pre_trade_evidence_assertions,
+        )
         from monika.application.execution.service.order_executor import (
             _EXECUTION_LOCK,
             is_analysis_executed,
-            transactional_advisory_lock,
         )
+        from monika.application.execution.service.submission_gateway import OrderSubmissionGateway
 
         order_store = resolve_port("execution_order_store", ExecutionOrderStorePort)
         broker_gateway = resolve_port("broker_gateway_port", BrokerGatewayPort)
@@ -170,8 +176,47 @@ class AnalysisSubmissionComponent(_ExecutionServiceBase):
             except Exception as exc:
                 logger.debug("[%s] Ignoring invalid trailing override JSON: %s", symbol, exc)
 
-        # Fase 2: Execution (dengan DB transactional advisory lock, singkat)
-        async with transactional_advisory_lock(session, lock_key=f"exec_{symbol}") as is_locked:
+        # Pre-lock checks: evidence assertions & rate throttler run outside portfolio/symbol locks
+        ev_failure = await verify_pre_trade_evidence_assertions(
+            self,
+            session=session,
+            analysis=analysis,
+            ctx=ctx,
+        )
+        if ev_failure is not None:
+            return ev_failure
+
+        throttler = getattr(self, "rate_throttler", None)
+        if throttler is not None:
+            throttle_verdict = await throttler.wait_and_acquire(timeout=5.0)
+            if not throttle_verdict.allowed:
+                elapsed = (datetime.now(timezone.utc) - start).total_seconds() * 1000
+                logger.warning(f"[RateThrottler] Analysis order throttled for {symbol}: {throttle_verdict.reason}")
+                return make_unexecuted_result(
+                    symbol=symbol,
+                    analysis_id=analysis.id,
+                    decision=decision,
+                    sizing=sizing,
+                    checks_passed=verdict.checks_passed,
+                    checks_failed=verdict.checks_failed + ["order_rate_throttled"],
+                    rejection_reasons=[
+                        f"Order rate throttled: {throttle_verdict.reason}. Retry after {throttle_verdict.retry_after}s"
+                    ],
+                    timestamp=start,
+                    elapsed_ms=elapsed,
+                    mt5_error=f"Throttled: {throttle_verdict.reason}",
+                    risk_approved=False,
+                )
+
+        # Fase 2: Canonical DAG locks (Level 2A _EXECUTION_LOCK -> Level 2B exec_portfolio_global -> Level 3 exec_{SYM})
+        exec_lock = getattr(self, "_execution_lock", None) or _EXECUTION_LOCK
+        async with OrderSubmissionGateway.acquire_symbol_locks(
+            session,
+            [symbol],
+            include_portfolio_lock=True,
+            exec_lock=exec_lock,
+            auto_release_idempotency=False,
+        ) as is_locked:
             if not is_locked:
                 return make_unexecuted_result(
                     symbol=symbol,
@@ -319,24 +364,7 @@ class AnalysisSubmissionComponent(_ExecutionServiceBase):
                     risk_approved=False,
                 )
 
-            from monika.application.execution.service.executors._analysis_order_builder import (
-                make_unexecuted_result,
-                build_final_execution_result_and_notify,
-                process_broker_submission_outcome,
-                record_post_execution_plan_and_trajectory,
-                verify_pre_trade_evidence_assertions,
-            )
-
-            ev_failure = await verify_pre_trade_evidence_assertions(
-                self,
-                session=session,
-                analysis=analysis,
-                ctx=ctx,
-            )
-            if ev_failure is not None:
-                return ev_failure
-
-            # Langkah 3: Eksekusi MT5 / Broker Adapter
+            # Evidence assertions already verified pre-lock above; proceed directly to Order creation
             comment = f"AI#{analysis.id}"
             max_spread_mult = self.settings.get("execution", {}).get("max_spread_multiplier", {}).get(symbol, 10.0)
 
@@ -378,41 +406,11 @@ class AnalysisSubmissionComponent(_ExecutionServiceBase):
             )
             await order_store.flush_tx(tx=session)
 
-            throttler = getattr(self, "rate_throttler", None)
-            if throttler is not None:
-                throttle_verdict = await throttler.wait_and_acquire(timeout=5.0)
-                if not throttle_verdict.allowed:
-                    elapsed = (datetime.now(timezone.utc) - start).total_seconds() * 1000
-                    logger.warning(f"[RateThrottler] Analysis order throttled for {symbol}: {throttle_verdict.reason}")
-                    await self._transition_order_state(
-                        session,
-                        order,
-                        OrderStatus.REJECTED,
-                        reason=f"Order rate throttled: {throttle_verdict.reason}",
-                    )
-                    return make_unexecuted_result(
-                        symbol=symbol,
-                        analysis_id=analysis.id,
-                        decision=decision,
-                        sizing=sizing,
-                        checks_passed=verdict.checks_passed,
-                        checks_failed=verdict.checks_failed + ["order_rate_throttled"],
-                        rejection_reasons=[
-                            f"Order rate throttled: {throttle_verdict.reason}. Retry after {throttle_verdict.retry_after}s"
-                        ],
-                        timestamp=start,
-                        elapsed_ms=elapsed,
-                        mt5_error=f"Throttled: {throttle_verdict.reason}",
-                        risk_approved=False,
-                    )
-
-            exec_lock = getattr(self, "_execution_lock", None) or _EXECUTION_LOCK
-            await exec_lock.acquire()
             is_pending: bool = False
             mt5_result: dict[str, Any] = {}
             position_id: Optional[int] = None
-            try:
-                # R-1: Race condition pre-MT5 position re-check under global execution mutex
+            if True:
+                # R-1: Race condition pre-MT5 position re-check under canonical portfolio+symbol locks
                 try:
                     re_check_open_count, re_check_pending_orders = await order_store.count_active_exposure(
                         is_paper=is_paper_mode,
@@ -549,6 +547,15 @@ class AnalysisSubmissionComponent(_ExecutionServiceBase):
                     get_or_create_node_identity().node_tag,
                     comment,
                 )
+                # RC-40: Commit Order(SUBMITTED) on file-backed SQLite before broker RPC so no write lock spans I/O.
+                commit_intent_fn = getattr(order_store, "commit_sqlite_intent_if_durable", None)
+                if callable(commit_intent_fn):
+                    import inspect as _inspect
+
+                    ci_res = commit_intent_fn(tx=session)
+                    if _inspect.isawaitable(ci_res):
+                        await ci_res
+
                 try:
                     if self.broker_adapter is None:
                         raise RuntimeError("Broker adapter is not initialized")
@@ -621,8 +628,6 @@ class AnalysisSubmissionComponent(_ExecutionServiceBase):
                     t_override_json=str(t_override_json) if t_override_json else None,
                     order_store=order_store,
                 )
-            finally:
-                exec_lock.release()
 
             await record_post_execution_plan_and_trajectory(
                 self,

@@ -5,14 +5,14 @@ Guarantees at-most-once execution for all trade proposals and orders across rest
 network reconnects, and concurrent scheduler triggers.
 """
 
-import asyncio
-import hashlib
-import json
-import logging
-import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
+import hashlib
+import inspect
+import json
+import logging
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from monika.core.container import (
@@ -20,6 +20,7 @@ from monika.core.container import (
     clear_container_singleton,
     resolve_container_singleton,
 )
+from monika.core.primitives.async_locks import LoopBoundAsyncLock
 
 logger = logging.getLogger("TradingAgent.Execution.IdempotencyGuard")
 
@@ -28,7 +29,17 @@ class IdempotencyState(str, Enum):
     IN_FLIGHT = "IN_FLIGHT"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
+    AMBIGUOUS_RECONCILE = "AMBIGUOUS_RECONCILE"
     EXPIRED = "EXPIRED"
+
+
+_NON_RECLAIMABLE_LIVE_STATES = frozenset(
+    {
+        IdempotencyState.IN_FLIGHT.value,
+        IdempotencyState.COMPLETED.value,
+        IdempotencyState.FAILED.value,
+    }
+)
 
 
 @dataclass
@@ -45,6 +56,8 @@ class IdempotencyRecord:
     metadata: Dict[str, Any] = field(default_factory=dict)
 
     def is_expired(self, now: Optional[float] = None) -> bool:
+        if self.state == IdempotencyState.AMBIGUOUS_RECONCILE:
+            return False
         t = now or time.time()
         return self.expires_at > 0 and t > self.expires_at
 
@@ -58,10 +71,12 @@ class IdempotencyGuard(metaclass=ContainerSingletonMeta):
     _singleton_key = "singleton:idempotency_guard"
     DEFAULT_TTL_SECONDS = 90.0  # In-flight timeout window
     COMPLETION_COOLDOWN_SECONDS = 300.0  # Retain completed keys for 5 minutes
+    FAILURE_COOLDOWN_SECONDS = 30.0  # Retain definitive rejection cooldown for 30 seconds
+    AMBIGUOUS_HOLD_SECONDS = 3600.0  # DB display TTL; AMBIGUOUS_RECONCILE never auto-expires
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._records: Dict[str, IdempotencyRecord] = {}
-        self._lock = asyncio.Lock()
+        self._lock = LoopBoundAsyncLock()
 
     @classmethod
     def generate_key(
@@ -88,11 +103,24 @@ class IdempotencyGuard(metaclass=ContainerSingletonMeta):
             raw = f"aid_{analysis_id}_{sym}_{dir_clean}"
             return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
-        # Time-bucketed hash (quantized to 15-min intervals)
         bucket = int(time.time() // (time_bucket_minutes * 60))
         px_quant = round(entry_price, 4)
         raw = f"quant_{sym}_{dir_clean}_{px_quant}_{bucket}"
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+
+    @staticmethod
+    def _rejection_for_record(key: str, record: IdempotencyRecord, now: float, *, from_db: bool = False) -> str:
+        if record.state == IdempotencyState.AMBIGUOUS_RECONCILE:
+            suffix = " in database" if from_db else ""
+            return f"Order {key} is AMBIGUOUS_RECONCILE{suffix}; broker reconciliation required"
+        if record.state == IdempotencyState.COMPLETED:
+            return f"Order {key} already COMPLETED with MT5 ticket #{record.ticket}"
+        if record.state == IdempotencyState.FAILED:
+            remaining = max(0.0, record.expires_at - now)
+            return f"Order {key} is in FAILED cooldown ({remaining:.1f}s remaining)"
+        if from_db:
+            return f"Order {key} is already IN_FLIGHT in database"
+        return f"Order {key} is already IN_FLIGHT (created {now - record.created_at:.1f}s ago)"
 
     async def acquire_lock(
         self,
@@ -106,20 +134,19 @@ class IdempotencyGuard(metaclass=ContainerSingletonMeta):
         """
         Attempts to acquire execution exclusivity for a given idempotency key.
         Fails closed when DB persistence fails unless ``require_durable=False``.
-        Returns:
-            (acquired: bool, rejection_reason: Optional[str])
+        Uses SQLite ``BEGIN IMMEDIATE`` + atomic CAS ``UPDATE`` + ``SAVEPOINT`` insert
+        to eliminate cross-process TOCTOU reclamation races.
         """
         now = time.time()
         async with self._lock:
-            # Clean expired records
             self._cleanup_expired(now)
 
             record = self._records.get(key)
-            if record:
-                if record.state == IdempotencyState.IN_FLIGHT and not record.is_expired(now):
-                    return False, f"Order {key} is already IN_FLIGHT (created {now - record.created_at:.1f}s ago)"
-                if record.state == IdempotencyState.COMPLETED and not record.is_expired(now):
-                    return False, f"Order {key} already COMPLETED with MT5 ticket #{record.ticket}"
+            if record is not None:
+                if record.state == IdempotencyState.AMBIGUOUS_RECONCILE:
+                    return False, self._rejection_for_record(key, record, now)
+                if record.state.value in _NON_RECLAIMABLE_LIVE_STATES and not record.is_expired(now):
+                    return False, self._rejection_for_record(key, record, now)
 
             sym_clean = symbol.strip().upper()
             dir_clean = direction.strip().upper()
@@ -135,14 +162,13 @@ class IdempotencyGuard(metaclass=ContainerSingletonMeta):
                 ).encode("utf-8")
             ).hexdigest()
 
-            # Acquire durable transactional lock in PostgreSQL/SQLAlchemy before broker write
             try:
-                from sqlalchemy import select
+                from sqlalchemy import or_, select, update
                 from sqlalchemy.exc import IntegrityError
                 from monika.infrastructure.database.db import get_session
                 from monika.infrastructure.database.domain_models.system import IdempotencyInFlight
 
-                async with get_session() as session:
+                async with get_session(immediate_write=True) as session:
                     bind = getattr(session, "bind", None) or (
                         session.get_bind() if hasattr(session, "get_bind") else None
                     )
@@ -150,72 +176,104 @@ class IdempotencyGuard(metaclass=ContainerSingletonMeta):
                     stmt = select(IdempotencyInFlight).where(IdempotencyInFlight.idempotency_key == key)
                     if is_pg:
                         stmt = stmt.with_for_update()
-                    res = await session.execute(stmt)
-                    db_row = res.scalar_one_or_none()
+                    db_row = (await session.execute(stmt)).scalar_one_or_none()
                     if db_row is not None:
+                        db_status = str(db_row.status or "")
                         db_exp = db_row.expires_at
                         if db_exp.tzinfo is None:
                             db_exp = db_exp.replace(tzinfo=timezone.utc)
-                        if (
-                            db_row.status
-                            in (
-                                IdempotencyState.IN_FLIGHT.value,
-                                IdempotencyState.COMPLETED.value,
+                        db_created = db_row.created_at
+                        if db_created.tzinfo is None:
+                            db_created = db_created.replace(tzinfo=timezone.utc)
+
+                        is_ambiguous = db_status == IdempotencyState.AMBIGUOUS_RECONCILE.value
+                        is_live = db_status in _NON_RECLAIMABLE_LIVE_STATES and db_exp.timestamp() > now
+                        if is_ambiguous or is_live:
+                            state_enum = (
+                                IdempotencyState.AMBIGUOUS_RECONCILE if is_ambiguous else IdempotencyState(db_status)
                             )
-                            and db_exp.timestamp() > now
-                        ):
-                            db_created = db_row.created_at
-                            if db_created.tzinfo is None:
-                                db_created = db_created.replace(tzinfo=timezone.utc)
-                            self._records[key] = IdempotencyRecord(
+                            hydrated = IdempotencyRecord(
                                 key=key,
                                 symbol=db_row.symbol,
                                 direction=db_row.action,
-                                state=IdempotencyState(db_row.status),
+                                state=state_enum,
                                 ticket=db_row.ticket,
                                 nonce=getattr(db_row, "nonce", None) or nonce_val,
                                 created_at=db_created.timestamp(),
                                 expires_at=db_exp.timestamp(),
                                 metadata=metadata or {},
                             )
-                            if db_row.status == IdempotencyState.COMPLETED.value:
-                                return False, f"Order {key} already COMPLETED with MT5 ticket #{db_row.ticket}"
-                            return False, f"Order {key} is already IN_FLIGHT in database"
-                        db_row.symbol = sym_clean
-                        db_row.action = dir_clean
-                        db_row.status = IdempotencyState.IN_FLIGHT.value
-                        db_row.ticket = None
+                            self._records[key] = hydrated
+                            return False, self._rejection_for_record(key, hydrated, now, from_db=True)
+
+                        # Atomic optimistic CAS reclaim (prevents multi-process SQLite TOCTOU).
+                        update_values: Dict[str, Any] = {
+                            "symbol": sym_clean,
+                            "action": dir_clean,
+                            "status": IdempotencyState.IN_FLIGHT.value,
+                            "ticket": None,
+                            "payload_hash": payload_hash,
+                            "created_at": now_dt,
+                            "expires_at": exp_dt,
+                        }
                         if hasattr(db_row, "nonce"):
-                            db_row.nonce = nonce_val
-                        db_row.payload_hash = payload_hash
-                        db_row.created_at = now_dt
-                        db_row.expires_at = exp_dt
-                    else:
-                        session.add(
-                            IdempotencyInFlight(
-                                idempotency_key=key,
-                                symbol=sym_clean,
-                                action=dir_clean,
-                                status=IdempotencyState.IN_FLIGHT.value,
-                                ticket=None,
-                                nonce=nonce_val,
-                                payload_hash=payload_hash,
-                                created_at=now_dt,
-                                expires_at=exp_dt,
+                            update_values["nonce"] = nonce_val
+                        cas_stmt = (
+                            update(IdempotencyInFlight)
+                            .where(
+                                IdempotencyInFlight.idempotency_key == key,
+                                IdempotencyInFlight.status != IdempotencyState.AMBIGUOUS_RECONCILE.value,
+                                or_(
+                                    IdempotencyInFlight.expires_at <= now_dt,
+                                    IdempotencyInFlight.status == IdempotencyState.EXPIRED.value,
+                                ),
                             )
+                            .values(**update_values)
+                            .execution_options(synchronize_session=False)
                         )
-                    try:
+                        cas_res = await session.execute(cas_stmt)
+                        raw_rc = getattr(cas_res, "rowcount", None)
+                        if isinstance(raw_rc, int) and not isinstance(raw_rc, bool) and raw_rc != 1:
+                            await session.rollback()
+                            return False, f"Order {key} concurrent database lock conflict"
                         await session.commit()
-                    except IntegrityError:
-                        await session.rollback()
-                        return False, f"Order {key} concurrent database lock conflict"
+                    else:
+                        new_row = IdempotencyInFlight(
+                            idempotency_key=key,
+                            symbol=sym_clean,
+                            action=dir_clean,
+                            status=IdempotencyState.IN_FLIGHT.value,
+                            ticket=None,
+                            nonce=nonce_val,
+                            payload_hash=payload_hash,
+                            created_at=now_dt,
+                            expires_at=exp_dt,
+                        )
+                        try:
+                            from sqlalchemy.ext.asyncio import AsyncSession
+
+                            sess_obj: object = session
+                            if isinstance(sess_obj, AsyncSession):
+                                async with sess_obj.begin_nested():
+                                    sess_obj.add(new_row)
+                                    await sess_obj.flush()
+                            else:
+                                session.add(new_row)
+                                flush_fn = getattr(sess_obj, "flush", None)
+                                if callable(flush_fn):
+                                    flush_res = flush_fn()
+                                    if inspect.isawaitable(flush_res):
+                                        await flush_res
+                            await session.commit()
+                        except IntegrityError:
+                            await session.rollback()
+                            return False, f"Order {key} concurrent database lock conflict"
             except Exception as db_err:
                 if require_durable:
                     logger.error(f"DB lock acquisition failed-closed for idempotency key {key}: {db_err}")
                     return False, f"DB_UNAVAILABLE: {db_err}"
                 logger.debug(f"DB lock acquisition skipped (require_durable=False) for {key}: {db_err}")
 
-            # Acquire exclusivity in memory
             self._records[key] = IdempotencyRecord(
                 key=key,
                 symbol=sym_clean,
@@ -229,12 +287,17 @@ class IdempotencyGuard(metaclass=ContainerSingletonMeta):
             logger.info(f"[{symbol}] Idempotency lock acquired for key={key} (TTL={ttl_seconds}s)")
             return True, None
 
-    async def mark_completed(self, key: str, ticket: int, metadata: Optional[Dict[str, Any]] = None) -> None:
-        """Marks in-flight order as executed with assigned broker ticket."""
+    async def mark_completed(
+        self,
+        key: str,
+        ticket: Optional[int],
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Marks in-flight order as executed with assigned broker ticket (or None for synthetic paper)."""
         now = time.time()
         async with self._lock:
             rec = self._records.get(key)
-            if rec:
+            if rec is not None:
                 rec.state = IdempotencyState.COMPLETED
                 rec.ticket = ticket
                 rec.expires_at = now + self.COMPLETION_COOLDOWN_SECONDS
@@ -254,20 +317,25 @@ class IdempotencyGuard(metaclass=ContainerSingletonMeta):
                 self._records[key] = rec
             logger.info(f"Idempotency key={key} marked COMPLETED (ticket=#{ticket})")
 
-            # Persist completion to DB across restarts
             try:
+                from sqlalchemy import update
                 from monika.infrastructure.database.db import get_session
                 from monika.infrastructure.database.domain_models.system import IdempotencyInFlight
 
                 now_dt = datetime.fromtimestamp(now, tz=timezone.utc)
                 exp_dt = datetime.fromtimestamp(now + self.COMPLETION_COOLDOWN_SECONDS, tz=timezone.utc)
-                async with get_session() as session:
-                    db_row = await session.get(IdempotencyInFlight, key)
-                    if db_row is not None:
-                        db_row.status = IdempotencyState.COMPLETED.value
-                        db_row.ticket = ticket
-                        db_row.expires_at = exp_dt
-                    else:
+                async with get_session(immediate_write=True) as session:
+                    upd = await session.execute(
+                        update(IdempotencyInFlight)
+                        .where(IdempotencyInFlight.idempotency_key == key)
+                        .values(
+                            status=IdempotencyState.COMPLETED.value,
+                            ticket=ticket,
+                            expires_at=exp_dt,
+                        )
+                        .execution_options(synchronize_session=False)
+                    )
+                    if int(getattr(upd, "rowcount", 0) or 0) == 0:
                         payload_hash = hashlib.sha256(
                             json.dumps(
                                 {"symbol": rec.symbol, "direction": rec.direction, "ticket": ticket},
@@ -296,49 +364,196 @@ class IdempotencyGuard(metaclass=ContainerSingletonMeta):
                 )
 
     async def mark_failed(self, key: str, error: str) -> None:
-        """Marks in-flight order as failed."""
+        """Marks in-flight order as definitively rejected with cooldown preventing rapid retry."""
         now = time.time()
         async with self._lock:
             rec = self._records.get(key)
-            if rec:
+            if rec is not None and rec.state in (
+                IdempotencyState.COMPLETED,
+                IdempotencyState.AMBIGUOUS_RECONCILE,
+            ):
+                logger.warning(f"Ignoring mark_failed for protected idempotency key={key} in state={rec.state.value}")
+                return
+            if rec is not None:
                 rec.state = IdempotencyState.FAILED
                 rec.error = error
-                # Short cooldown on failure (30s) before allowing retry
-                rec.expires_at = now + 30.0
+                rec.expires_at = now + self.FAILURE_COOLDOWN_SECONDS
             logger.warning(f"Idempotency key={key} marked FAILED: {error}")
 
             try:
+                from sqlalchemy import update
                 from monika.infrastructure.database.db import get_session
                 from monika.infrastructure.database.domain_models.system import IdempotencyInFlight
 
-                exp_dt = datetime.fromtimestamp(now + 30.0, tz=timezone.utc)
-                async with get_session() as session:
-                    db_row = await session.get(IdempotencyInFlight, key)
-                    if db_row is not None:
-                        db_row.status = IdempotencyState.FAILED.value
-                        db_row.expires_at = exp_dt
-                        await session.commit()
+                exp_dt = datetime.fromtimestamp(now + self.FAILURE_COOLDOWN_SECONDS, tz=timezone.utc)
+                async with get_session(immediate_write=True) as session:
+                    await session.execute(
+                        update(IdempotencyInFlight)
+                        .where(
+                            IdempotencyInFlight.idempotency_key == key,
+                            IdempotencyInFlight.status.notin_(
+                                (
+                                    IdempotencyState.COMPLETED.value,
+                                    IdempotencyState.AMBIGUOUS_RECONCILE.value,
+                                )
+                            ),
+                        )
+                        .values(status=IdempotencyState.FAILED.value, expires_at=exp_dt)
+                        .execution_options(synchronize_session=False)
+                    )
+                    await session.commit()
             except Exception as db_err:
                 logger.debug(f"DB mark_failed for idempotency key {key} non-fatal: {db_err}")
 
-    async def release_lock(self, key: str) -> None:
-        """Explicitly releases lock (e.g. if order was rejected by RiskGate before sending)."""
+    async def mark_ambiguous(self, key: str, reason: str, metadata: Optional[Dict[str, Any]] = None) -> None:
+        """Lock key fail-closed until broker reconciliation proves whether the order landed."""
+        now = time.time()
         async with self._lock:
-            if key in self._records:
+            rec = self._records.get(key)
+            if rec is not None and rec.state == IdempotencyState.COMPLETED:
+                logger.warning(f"Keeping COMPLETED state for key={key} despite ambiguous signal: {reason}")
+                return
+            if rec is not None:
+                rec.state = IdempotencyState.AMBIGUOUS_RECONCILE
+                rec.error = reason
+                rec.expires_at = now + self.AMBIGUOUS_HOLD_SECONDS
+                rec.metadata["needs_reconcile"] = True
+                if metadata:
+                    rec.metadata.update(metadata)
+            else:
+                rec_meta = dict(metadata or {})
+                rec_meta["needs_reconcile"] = True
+                rec = IdempotencyRecord(
+                    key=key,
+                    symbol="UNKNOWN",
+                    direction="UNKNOWN",
+                    state=IdempotencyState.AMBIGUOUS_RECONCILE,
+                    created_at=now,
+                    expires_at=now + self.AMBIGUOUS_HOLD_SECONDS,
+                    error=reason,
+                    metadata=rec_meta,
+                )
+                self._records[key] = rec
+            logger.critical(f"Idempotency key={key} locked as AMBIGUOUS_RECONCILE: {reason}")
+
+            try:
+                from sqlalchemy import update
+                from monika.infrastructure.database.db import get_session
+                from monika.infrastructure.database.domain_models.system import IdempotencyInFlight
+
+                now_dt = datetime.fromtimestamp(now, tz=timezone.utc)
+                exp_dt = datetime.fromtimestamp(now + self.AMBIGUOUS_HOLD_SECONDS, tz=timezone.utc)
+                async with get_session(immediate_write=True) as session:
+                    upd = await session.execute(
+                        update(IdempotencyInFlight)
+                        .where(
+                            IdempotencyInFlight.idempotency_key == key,
+                            IdempotencyInFlight.status != IdempotencyState.COMPLETED.value,
+                        )
+                        .values(status=IdempotencyState.AMBIGUOUS_RECONCILE.value, expires_at=exp_dt)
+                        .execution_options(synchronize_session=False)
+                    )
+                    if int(getattr(upd, "rowcount", 0) or 0) == 0:
+                        existing = await session.get(IdempotencyInFlight, key)
+                        if existing is None:
+                            payload_hash = hashlib.sha256(
+                                json.dumps(
+                                    {"symbol": rec.symbol, "direction": rec.direction, "reason": reason},
+                                    sort_keys=True,
+                                    default=str,
+                                ).encode("utf-8")
+                            ).hexdigest()
+                            session.add(
+                                IdempotencyInFlight(
+                                    idempotency_key=key,
+                                    symbol=rec.symbol,
+                                    action=rec.direction,
+                                    status=IdempotencyState.AMBIGUOUS_RECONCILE.value,
+                                    ticket=None,
+                                    payload_hash=payload_hash,
+                                    created_at=now_dt,
+                                    expires_at=exp_dt,
+                                )
+                            )
+                    await session.commit()
+            except Exception as db_err:
+                logger.critical(f"CRITICAL: DB persist failed for AMBIGUOUS_RECONCILE key={key}: {db_err}")
+
+    async def release_lock(self, key: str, *, force: bool = False) -> bool:
+        """Release lock unless protected by COMPLETED or AMBIGUOUS_RECONCILE (unless ``force=True``)."""
+        async with self._lock:
+            rec = self._records.get(key)
+            if (
+                not force
+                and rec is not None
+                and rec.state
+                in (
+                    IdempotencyState.COMPLETED,
+                    IdempotencyState.AMBIGUOUS_RECONCILE,
+                )
+            ):
+                logger.warning(f"Refusing to release protected idempotency key={key} in state={rec.state.value}")
+                return False
+
+            removed_mem = key in self._records
+            if removed_mem:
                 del self._records[key]
                 logger.debug(f"Idempotency lock released for key={key}")
 
             try:
+                from sqlalchemy import delete
                 from monika.infrastructure.database.db import get_session
                 from monika.infrastructure.database.domain_models.system import IdempotencyInFlight
 
-                async with get_session() as session:
-                    db_row = await session.get(IdempotencyInFlight, key)
-                    if db_row is not None:
-                        await session.delete(db_row)
-                        await session.commit()
+                async with get_session(immediate_write=True) as session:
+                    del_stmt = delete(IdempotencyInFlight).where(IdempotencyInFlight.idempotency_key == key)
+                    if not force:
+                        del_stmt = del_stmt.where(
+                            IdempotencyInFlight.status.notin_(
+                                (
+                                    IdempotencyState.COMPLETED.value,
+                                    IdempotencyState.AMBIGUOUS_RECONCILE.value,
+                                )
+                            )
+                        )
+                    res = await session.execute(del_stmt.execution_options(synchronize_session=False))
+                    await session.commit()
+                    return removed_mem or int(getattr(res, "rowcount", 0) or 0) > 0
             except Exception as db_err:
                 logger.debug(f"DB delete for idempotency key {key} non-fatal: {db_err}")
+                return removed_mem
+
+    async def release_if_unsettled(self, key: str) -> bool:
+        """Release only strict IN_FLIGHT keys; preserves COMPLETED, FAILED, and AMBIGUOUS_RECONCILE."""
+        async with self._lock:
+            rec = self._records.get(key)
+            if rec is not None and rec.state != IdempotencyState.IN_FLIGHT:
+                return False
+
+            removed_mem = rec is not None
+            if removed_mem:
+                del self._records[key]
+                logger.debug(f"Unsettled IN_FLIGHT idempotency lock released for key={key}")
+
+            try:
+                from sqlalchemy import delete
+                from monika.infrastructure.database.db import get_session
+                from monika.infrastructure.database.domain_models.system import IdempotencyInFlight
+
+                async with get_session(immediate_write=True) as session:
+                    res = await session.execute(
+                        delete(IdempotencyInFlight)
+                        .where(
+                            IdempotencyInFlight.idempotency_key == key,
+                            IdempotencyInFlight.status == IdempotencyState.IN_FLIGHT.value,
+                        )
+                        .execution_options(synchronize_session=False)
+                    )
+                    await session.commit()
+                    return removed_mem or int(getattr(res, "rowcount", 0) or 0) > 0
+            except Exception as db_err:
+                logger.debug(f"DB release_if_unsettled for idempotency key {key} non-fatal: {db_err}")
+                return removed_mem
 
     async def reconcile_with_broker(
         self,
@@ -346,24 +561,28 @@ class IdempotencyGuard(metaclass=ContainerSingletonMeta):
         pending_orders: Optional[List[Dict[str, Any]]] = None,
     ) -> int:
         """
-        Reconciles DB-loaded & in-memory IN_FLIGHT keys against live broker positions and pending orders.
-        Matches by ticket metadata, exact correlation nonce (m:<nonce>), or bounded position timestamp.
+        Reconciles DB-loaded & in-memory IN_FLIGHT / AMBIGUOUS_RECONCILE keys against live broker state.
+        Matches strictly by broker ticket or >=8-char correlation nonce (m:<nonce>).
         """
         now = time.time()
         reconciled_count = 0
         async with self._lock:
-            # Hydrate IN_FLIGHT keys from durable DB store across process restarts
             try:
                 from sqlalchemy import select
                 from monika.infrastructure.database.db import get_session
                 from monika.infrastructure.database.domain_models.system import IdempotencyInFlight
 
-                async with get_session() as session:
+                async with get_session(read_only=True) as session:
                     rows = (
                         (
                             await session.execute(
                                 select(IdempotencyInFlight).where(
-                                    IdempotencyInFlight.status == IdempotencyState.IN_FLIGHT.value
+                                    IdempotencyInFlight.status.in_(
+                                        (
+                                            IdempotencyState.IN_FLIGHT.value,
+                                            IdempotencyState.AMBIGUOUS_RECONCILE.value,
+                                        )
+                                    )
                                 )
                             )
                         )
@@ -378,7 +597,7 @@ class IdempotencyGuard(metaclass=ContainerSingletonMeta):
                                 key=row.idempotency_key,
                                 symbol=row.symbol,
                                 direction=row.action,
-                                state=IdempotencyState.IN_FLIGHT,
+                                state=IdempotencyState(row.status),
                                 ticket=row.ticket,
                                 nonce=getattr(row, "nonce", None),
                                 created_at=c_ts,
@@ -397,7 +616,7 @@ class IdempotencyGuard(metaclass=ContainerSingletonMeta):
             matched_records: list[IdempotencyRecord] = []
 
             for key, rec in list(self._records.items()):
-                if rec.state == IdempotencyState.IN_FLIGHT:
+                if rec.state in (IdempotencyState.IN_FLIGHT, IdempotencyState.AMBIGUOUS_RECONCILE):
                     t = rec.metadata.get("ticket") or rec.ticket
                     matched_ticket: Optional[int] = None
                     if t and int(t) in active_tickets:
@@ -413,29 +632,30 @@ class IdempotencyGuard(metaclass=ContainerSingletonMeta):
                                     if cand_t:
                                         matched_ticket = int(cand_t)
                                         break
-                        # Fail closed when neither broker ticket nor >=8-char correlation nonce matches:
-                        # never fall back to fuzzy symbol+direction+120s timestamp matching.
                     if matched_ticket:
                         rec.state = IdempotencyState.COMPLETED
                         rec.ticket = matched_ticket
                         rec.expires_at = now + self.COMPLETION_COOLDOWN_SECONDS
+                        rec.metadata.pop("needs_reconcile", None)
                         matched_records.append(rec)
                         reconciled_count += 1
-                        logger.info(f"[Reconcile] In-flight key={key} matched live broker ticket=#{matched_ticket}")
+                        logger.info(f"[Reconcile] Key={key} matched live broker ticket=#{matched_ticket}")
 
             if matched_records:
                 try:
+                    from sqlalchemy import update
                     from monika.infrastructure.database.db import get_session
                     from monika.infrastructure.database.domain_models.system import IdempotencyInFlight
 
                     exp_dt = datetime.fromtimestamp(now + self.COMPLETION_COOLDOWN_SECONDS, tz=timezone.utc)
-                    async with get_session() as session:
+                    async with get_session(immediate_write=True) as session:
                         for rec in matched_records:
-                            db_row = await session.get(IdempotencyInFlight, rec.key)
-                            if db_row is not None:
-                                db_row.status = IdempotencyState.COMPLETED.value
-                                db_row.ticket = rec.ticket
-                                db_row.expires_at = exp_dt
+                            await session.execute(
+                                update(IdempotencyInFlight)
+                                .where(IdempotencyInFlight.idempotency_key == rec.key)
+                                .values(status=IdempotencyState.COMPLETED.value, ticket=rec.ticket, expires_at=exp_dt)
+                                .execution_options(synchronize_session=False)
+                            )
                         await session.commit()
                 except Exception as persist_err:
                     for rec in matched_records:
@@ -445,7 +665,7 @@ class IdempotencyGuard(metaclass=ContainerSingletonMeta):
         return reconciled_count
 
     def _cleanup_expired(self, now: float) -> None:
-        """Evicts expired records from dictionary."""
+        """Evicts expired non-ambiguous records from dictionary."""
         to_delete = [k for k, r in self._records.items() if r.is_expired(now)]
         for k in to_delete:
             del self._records[k]

@@ -68,6 +68,7 @@ class SimulatedBrokerAdapter(BrokerAdapter):
         self.current_prices.clear()
         self.deal_history.clear()
         self._next_ticket = 100001
+        self._state_lock: Any = None
 
     def _effective_leverage(self, symbol: str) -> float:
         """Apply conservative 1:5 CFD leverage for US Equities while preserving account leverage for FX/Metals."""
@@ -364,6 +365,28 @@ class SimulatedBrokerAdapter(BrokerAdapter):
 
         symbol = order.symbol
         tick = await self.get_tick(symbol)
+        return await self._submit_order_with_tick(order, tick, raw_expiration, **kwargs)
+
+    def _get_state_lock(self) -> Any:
+        from monika.core.primitives.async_locks import LoopBoundAsyncLock
+
+        lk = getattr(self, "_state_lock", None)
+        if lk is None:
+            lk = LoopBoundAsyncLock()
+            self._state_lock = lk
+        return lk
+
+    async def _submit_order_with_tick(
+        self, order: Any, tick: dict[str, Any], raw_expiration: Any, **kwargs: Any
+    ) -> dict:
+        async with self._get_state_lock():
+            direction = (order.direction or "").lower().strip()
+            symbol = order.symbol
+            return self._submit_order_locked(order, direction, symbol, tick, raw_expiration, **kwargs)
+
+    def _submit_order_locked(
+        self, order: Any, direction: str, symbol: str, tick: dict[str, Any], raw_expiration: Any, **kwargs: Any
+    ) -> dict:
 
         order_type = self._normalize_pending_kind(order.order_type or "MARKET")
         req_price = order.requested_price
@@ -495,8 +518,10 @@ class SimulatedBrokerAdapter(BrokerAdapter):
         return res
 
     async def get_positions(self) -> List[dict]:
+        async with self._get_state_lock():
+            snapshot = [dict(p) for p in self.positions.values()]
         res = []
-        for pos in self.positions.values():
+        for pos in snapshot:
             sym = pos["symbol"]
             tick = await self.get_tick(sym)
             contract_size = _get_contract_size(sym)
@@ -513,10 +538,13 @@ class SimulatedBrokerAdapter(BrokerAdapter):
         return res
 
     async def get_account_info(self) -> dict:
+        async with self._get_state_lock():
+            snapshot = [dict(p) for p in self.positions.values()]
+            balance_snap = float(self.balance)
         total_unrealized = 0.0
         used_margin = 0.0
 
-        for pos in self.positions.values():
+        for pos in snapshot:
             used_margin += pos.get("margin", 0.0)
             sym = pos["symbol"]
             tick = await self.get_tick(sym)
@@ -528,12 +556,12 @@ class SimulatedBrokerAdapter(BrokerAdapter):
                 unrealized = (pos["open_price"] - tick["ask"]) * contract_size * vol
             total_unrealized += unrealized
 
-        equity = self.balance + total_unrealized
+        equity = balance_snap + total_unrealized
         free_margin = max(0.0, equity - used_margin)
         margin_level = (equity / used_margin * 100.0) if used_margin > 0 else 0.0
 
         return {
-            "balance": round(self.balance, 2),
+            "balance": round(balance_snap, 2),
             "equity": round(equity, 2),
             "margin": round(used_margin, 2),
             "free_margin": round(free_margin, 2),
@@ -542,16 +570,17 @@ class SimulatedBrokerAdapter(BrokerAdapter):
         }
 
     async def close_position(self, ticket: int, lots: Optional[float] = None) -> dict:
-        if ticket not in self.positions:
-            return {
-                "success": False,
-                "ticket": ticket,
-                "price": 0.0,
-                "pnl": 0.0,
-                "error": f"Position #{ticket} not found",
-            }
+        async with self._get_state_lock():
+            if ticket not in self.positions:
+                return {
+                    "success": False,
+                    "ticket": ticket,
+                    "price": 0.0,
+                    "pnl": 0.0,
+                    "error": f"Position #{ticket} not found",
+                }
+            pos_peek = dict(self.positions[ticket])
 
-        pos = self.positions[ticket]
         if lots is not None:
             try:
                 lots_f = float(lots)
@@ -572,75 +601,88 @@ class SimulatedBrokerAdapter(BrokerAdapter):
                     "error": f"Invalid close volume type: {lots}",
                 }
 
-        symbol = pos["symbol"]
+        symbol = pos_peek["symbol"]
         contract_size = _get_contract_size(symbol)
+        # RC-05: Fetch tick OUTSIDE _state_lock, then re-verify & mutate atomically (zero await inside lock).
         tick = await self.get_tick(symbol)
 
-        vol_to_close = float(lots) if (lots is not None and 0 < float(lots) < pos["volume"]) else pos["volume"]
+        async with self._get_state_lock():
+            if ticket not in self.positions:
+                return {
+                    "success": False,
+                    "ticket": ticket,
+                    "price": 0.0,
+                    "pnl": 0.0,
+                    "error": f"Position #{ticket} not found",
+                }
+            pos = self.positions[ticket]
+            vol_to_close = float(lots) if (lots is not None and 0 < float(lots) < pos["volume"]) else pos["volume"]
 
-        pos_type = str(pos.get("type") or pos.get("direction") or "buy").lower()
-        open_price = float(pos.get("open_price") or pos.get("entry_price") or tick.get("bid", 1.0))
+            pos_type = str(pos.get("type") or pos.get("direction") or "buy").lower()
+            open_price = float(pos.get("open_price") or pos.get("entry_price") or tick.get("bid", 1.0))
 
-        if pos_type == "buy":
-            exit_price = tick.get("bid", open_price)
-            diff = exit_price - open_price
-        else:
-            exit_price = tick.get("ask", open_price)
-            diff = open_price - exit_price
+            if pos_type == "buy":
+                exit_price = tick.get("bid", open_price)
+                diff = exit_price - open_price
+            else:
+                exit_price = tick.get("ask", open_price)
+                diff = open_price - exit_price
 
-        realized_pnl = round(diff * contract_size * vol_to_close, 2)
-        self.balance = round(self.balance + realized_pnl, 2)
+            realized_pnl = round(diff * contract_size * vol_to_close, 2)
+            self.balance = round(self.balance + realized_pnl, 2)
 
-        if vol_to_close >= pos["volume"]:
-            del self.positions[ticket]
-        else:
-            from monika.domain.risk.position_math import quantize_volume_down
-
-            rem_raw = float(Decimal(str(pos["volume"])) - Decimal(str(vol_to_close)))
-            try:
-                pos["volume"] = quantize_volume_down(rem_raw, step=0.01, min_vol=0.01, max_vol=float(pos["volume"]))
-            except ValueError:
+            if vol_to_close >= pos["volume"]:
                 del self.positions[ticket]
             else:
-                pos["margin"] = (pos["volume"] * contract_size * pos["open_price"]) / self._effective_leverage(symbol)
+                from monika.domain.risk.position_math import quantize_volume_down
 
-        logger.info(
-            f"[SimulatedBrokerAdapter] CLOSED #{ticket}: {symbol} {vol_to_close} lots @ {exit_price} "
-            f"(PnL: ${realized_pnl:+.2f}, New Balance: ${self.balance:.2f})"
-        )
-        close_ts = clock.now()
-        self.deal_history.append(
-            {
+                rem_raw = float(Decimal(str(pos["volume"])) - Decimal(str(vol_to_close)))
+                try:
+                    pos["volume"] = quantize_volume_down(rem_raw, step=0.01, min_vol=0.01, max_vol=float(pos["volume"]))
+                except ValueError:
+                    del self.positions[ticket]
+                else:
+                    pos["margin"] = (pos["volume"] * contract_size * pos["open_price"]) / self._effective_leverage(
+                        symbol
+                    )
+
+            logger.info(
+                f"[SimulatedBrokerAdapter] CLOSED #{ticket}: {symbol} {vol_to_close} lots @ {exit_price} "
+                f"(PnL: ${realized_pnl:+.2f}, New Balance: ${self.balance:.2f})"
+            )
+            close_ts = clock.now()
+            self.deal_history.append(
+                {
+                    "ticket": ticket,
+                    "order": ticket,
+                    "position_id": ticket,
+                    "symbol": symbol,
+                    "type": 1 if pos_type == "buy" else 0,
+                    "type_label": "sell" if pos_type == "buy" else "buy",
+                    "entry": 1,
+                    "entry_label": "out",
+                    "volume": vol_to_close,
+                    "price": round(exit_price, 5),
+                    "profit": realized_pnl,
+                    "commission": 0.0,
+                    "swap": 0.0,
+                    "fee": 0.0,
+                    "reason": 3,
+                    "reason_label": "expert",
+                    "magic": 0,
+                    "comment": "sim_close",
+                    "time": close_ts.isoformat(),
+                }
+            )
+
+            return {
+                "success": True,
                 "ticket": ticket,
-                "order": ticket,
-                "position_id": ticket,
-                "symbol": symbol,
-                "type": 1 if pos_type == "buy" else 0,
-                "type_label": "sell" if pos_type == "buy" else "buy",
-                "entry": 1,
-                "entry_label": "out",
-                "volume": vol_to_close,
                 "price": round(exit_price, 5),
-                "profit": realized_pnl,
-                "commission": 0.0,
-                "swap": 0.0,
-                "fee": 0.0,
-                "reason": 3,
-                "reason_label": "expert",
-                "magic": 0,
-                "comment": "sim_close",
-                "time": close_ts.isoformat(),
+                "pnl": realized_pnl,
+                "closed_volume": vol_to_close,
+                "error": None,
             }
-        )
-
-        return {
-            "success": True,
-            "ticket": ticket,
-            "price": round(exit_price, 5),
-            "pnl": realized_pnl,
-            "closed_volume": vol_to_close,
-            "error": None,
-        }
 
     async def get_deal_history(
         self,
@@ -662,7 +704,8 @@ class SimulatedBrokerAdapter(BrokerAdapter):
         return results
 
     async def close_all_positions(self, comment: str = "KillSwitch") -> dict:
-        tickets = list(self.positions.keys())
+        async with self._get_state_lock():
+            tickets = list(self.positions.keys())
         closed = 0
         failed = 0
         errors = []

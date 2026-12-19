@@ -276,60 +276,69 @@ class DockerTerminalBackend(BaseTerminalBackend):
         except Exception as exc:
             logger.debug(f"[DockerBackend] Failed rm -f '{container_name}': {exc}")
 
+    def _get_session_lock(self, clean_sid: str) -> asyncio.Lock:
+        from monika.core.primitives.async_locks import LoopBoundKeyedLocks
+
+        if not hasattr(self, "_session_locks"):
+            self._session_locks = LoopBoundKeyedLocks(max_keys=256)
+        return self._session_locks.get(clean_sid)
+
     async def get_or_create_session_container(self, session_id: str) -> Optional[str]:
         """Ensure an isolated hardened persistent container exists and passes security inspection."""
         clean_sid = _validate_token(session_id, _SAFE_SESSION_RE, "session_id")
         if not await self.aprobe_daemon() or not self._docker_bin:
             return None
 
-        container_name = f"monika-sandbox-{clean_sid}"
-        if clean_sid in self._active_containers:
-            insp = await asyncio.create_subprocess_exec(
+        async with self._get_session_lock(clean_sid):
+            container_name = f"monika-sandbox-{clean_sid}"
+            if clean_sid in self._active_containers:
+                insp = await asyncio.create_subprocess_exec(
+                    self._docker_bin,
+                    "inspect",
+                    "-f",
+                    "{{.State.Running}}|{{.HostConfig.NetworkMode}}|{{.HostConfig.ReadonlyRootfs}}",
+                    container_name,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                out_b, _ = await insp.communicate()
+                parts = out_b.decode("utf-8", errors="replace").strip().lower().split("|")
+                if insp.returncode == 0 and parts == ["true", "none", "true"]:
+                    return container_name
+                self._active_containers.pop(clean_sid, None)
+
+            await self._force_remove_container(container_name)
+
+            docker_cmd = [
                 self._docker_bin,
-                "inspect",
+                *self._hardened_run_flags(container_name, detached=True, interactive=False),
+                self.image,
+                "tail",
                 "-f",
-                "{{.State.Running}}|{{.HostConfig.NetworkMode}}|{{.HostConfig.ReadonlyRootfs}}",
-                container_name,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            out_b, _ = await insp.communicate()
-            parts = out_b.decode("utf-8", errors="replace").strip().lower().split("|")
-            if insp.returncode == 0 and parts == ["true", "none", "true"]:
-                return container_name
-            self._active_containers.pop(clean_sid, None)
-
-        await self._force_remove_container(container_name)
-
-        docker_cmd = [
-            self._docker_bin,
-            *self._hardened_run_flags(container_name, detached=True, interactive=False),
-            self.image,
-            "tail",
-            "-f",
-            "/dev/null",
-        ]
-        try:
-            run_proc = await asyncio.create_subprocess_exec(
-                *docker_cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            async with asyncio.timeout(15.0):
-                _, _ = await run_proc.communicate()
-            if run_proc.returncode == 0:
-                self._active_containers[clean_sid] = container_name
-                logger.info(f"[DockerBackend] Launched hardened persistent container: {container_name}")
-                return container_name
-        except Exception as exc:
-            logger.debug(f"[DockerBackend] Failed launching persistent container '{container_name}': {exc}")
-        return None
+                "/dev/null",
+            ]
+            try:
+                run_proc = await asyncio.create_subprocess_exec(
+                    *docker_cmd,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                async with asyncio.timeout(15.0):
+                    _, _ = await run_proc.communicate()
+                if run_proc.returncode == 0:
+                    self._active_containers[clean_sid] = container_name
+                    logger.info(f"[DockerBackend] Launched hardened persistent container: {container_name}")
+                    return container_name
+            except Exception as exc:
+                logger.debug(f"[DockerBackend] Failed launching persistent container '{container_name}': {exc}")
+            return None
 
     async def stop_session_container(self, session_id: str) -> None:
         """Terminate and remove persistent container for `session_id`."""
         clean_sid = _validate_token(session_id, _SAFE_SESSION_RE, "session_id")
-        c_name = self._active_containers.pop(clean_sid, None) or f"monika-sandbox-{clean_sid}"
-        await self._force_remove_container(c_name)
+        async with self._get_session_lock(clean_sid):
+            c_name = self._active_containers.pop(clean_sid, None) or f"monika-sandbox-{clean_sid}"
+            await self._force_remove_container(c_name)
 
     def is_alive(self) -> bool:
         if not self.is_docker_available() or not self._docker_bin:
@@ -455,9 +464,12 @@ class DockerTerminalBackend(BaseTerminalBackend):
                 except Exception as exc:
                     logger.debug("[DockerSandbox] Killing timed-out exec proc skipped: %s", exc)
             # Destroy container unconditionally on timeout so orphan loop/fork bombs cannot survive
-            await self._force_remove_container(container_name)
             if eff_session:
-                self._active_containers.pop(eff_session, None)
+                async with self._get_session_lock(eff_session):
+                    await self._force_remove_container(container_name)
+                    self._active_containers.pop(eff_session, None)
+            else:
+                await self._force_remove_container(container_name)
             return DockerExecResult(
                 stdout="",
                 stderr=f"Docker container timed out after {timeout} seconds.",

@@ -233,11 +233,19 @@ impl KeystoreService {
     pub fn set(&self, key: &str, value: &str) -> Result<(), KeystoreError> {
         validate_key(key)?;
         validate_value(value)?;
+        let _guard = self
+            .mint_lock
+            .lock()
+            .map_err(|_| KeystoreError::Backend("Keystore mint lock poisoned".to_string()))?;
         self.backend.set(&self.service_name, key, value)
     }
 
     pub fn delete(&self, key: &str) -> Result<(), KeystoreError> {
         validate_key(key)?;
+        let _guard = self
+            .mint_lock
+            .lock()
+            .map_err(|_| KeystoreError::Backend("Keystore mint lock poisoned".to_string()))?;
         self.backend.delete(&self.service_name, key)
     }
 

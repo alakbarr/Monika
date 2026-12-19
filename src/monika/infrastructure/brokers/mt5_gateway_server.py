@@ -19,7 +19,6 @@ import os
 import re
 import socket
 import time
-from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -198,60 +197,10 @@ def _validate_screenshot_filename(raw_path: Optional[str], symbol: str) -> str:
     return clean
 
 
-@dataclass
-class _IdempotencyEntry:
-    state: Literal["IN_FLIGHT", "COMPLETED"]
-    expires_at: float
-    result: Optional[Dict[str, Any]] = None
-
-
-class GatewayIdempotencyCache:
-    """Async-safe TTL idempotency cache preventing duplicate remote order submissions."""
-
-    def __init__(
-        self,
-        *,
-        inflight_ttl_seconds: float = 90.0,
-        completed_ttl_seconds: float = 300.0,
-        max_entries: int = 4096,
-    ) -> None:
-        self._inflight_ttl = float(inflight_ttl_seconds)
-        self._completed_ttl = float(completed_ttl_seconds)
-        self._max_entries = max(16, int(max_entries))
-        self._entries: Dict[str, _IdempotencyEntry] = {}
-        self._lock = asyncio.Lock()
-
-    def _prune_unlocked(self, now: float) -> None:
-        expired = [k for k, v in self._entries.items() if v.expires_at <= now]
-        for k in expired:
-            self._entries.pop(k, None)
-        while len(self._entries) >= self._max_entries:
-            oldest_key = next(iter(self._entries))
-            self._entries.pop(oldest_key, None)
-
-    async def begin(self, key: str) -> tuple[Literal["ACQUIRED", "IN_FLIGHT", "COMPLETED"], Optional[Dict[str, Any]]]:
-        now = time.monotonic()
-        async with self._lock:
-            self._prune_unlocked(now)
-            existing = self._entries.get(key)
-            if existing is not None:
-                if existing.state == "COMPLETED" and existing.result is not None:
-                    return "COMPLETED", dict(existing.result)
-                return "IN_FLIGHT", None
-            self._entries[key] = _IdempotencyEntry(state="IN_FLIGHT", expires_at=now + self._inflight_ttl)
-            return "ACQUIRED", None
-
-    async def complete(self, key: str, result: Dict[str, Any]) -> None:
-        async with self._lock:
-            self._entries[key] = _IdempotencyEntry(
-                state="COMPLETED",
-                expires_at=time.monotonic() + self._completed_ttl,
-                result=dict(result),
-            )
-
-    async def release(self, key: str) -> None:
-        async with self._lock:
-            self._entries.pop(key, None)
+from monika.infrastructure.brokers._gateway_idempotency import (
+    GatewayIdempotencyCache as GatewayIdempotencyCache,
+    _IdempotencyEntry as _IdempotencyEntry,
+)
 
 
 class GatewaySubmitOrderRequest(BaseModel):
@@ -421,6 +370,11 @@ def create_gateway_app(
             state, cached = await idem_cache.begin(idem_key)
             if state == "COMPLETED" and cached is not None:
                 return cached
+            if state == "AMBIGUOUS_RECONCILE":
+                raise HTTPException(
+                    status_code=409,
+                    detail="Order with this idempotency key is ambiguous and requires reconciliation",
+                )
             if state == "IN_FLIGHT":
                 raise HTTPException(status_code=409, detail="Order with this idempotency key is already in flight")
 
@@ -448,18 +402,23 @@ def create_gateway_app(
         try:
             res = await _run_broker(broker.submit_order(order_req, **submit_kwargs))
         except HTTPException as exc:
-            if idem_key and exc.status_code != 504:
-                await idem_cache.release(idem_key)
-            raise
-        except Exception:
             if idem_key:
-                await idem_cache.release(idem_key)
+                if exc.status_code in (409, 502, 503, 504):
+                    await idem_cache.mark_ambiguous(idem_key, str(exc.detail))
+                else:
+                    await idem_cache.release(idem_key)
+            raise
+        except Exception as exc:
+            if idem_key:
+                await idem_cache.mark_ambiguous(idem_key, f"Post-dispatch exception: {exc}")
             raise
 
         safe_res = dict(_to_json_safe(res)) if isinstance(res, dict) else {"success": False, "error": "Invalid result"}
         if idem_key:
             if safe_res.get("success"):
                 await idem_cache.complete(idem_key, safe_res)
+            elif safe_res.get("ambiguous") or safe_res.get("reconciliation_required"):
+                await idem_cache.mark_ambiguous(idem_key, str(safe_res.get("error") or "Ambiguous broker result"))
             else:
                 await idem_cache.release(idem_key)
         return safe_res

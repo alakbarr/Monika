@@ -18,7 +18,6 @@ from contextvars import ContextVar
 import logging
 import os
 from typing import Any, Optional
-import weakref
 
 from monika.core.config.antigravity_spec import validate_profile_id
 from monika.infrastructure.auth import antigravity_bridge as _antigravity_bridge
@@ -30,15 +29,15 @@ from monika.infrastructure.providers.base_provider import (
 from monika.infrastructure.providers.circuit_breaker import HOT_PATH_ROLES
 from monika.infrastructure.providers.openai_provider import OpenAIProvider
 
+from monika.core.primitives.async_locks import LoopBoundAsyncResource
+
 logger = logging.getLogger("TradingAgent.AntigravityProvider")
 
 _SENTINEL_BRIDGE_TOKEN = "antigravity_local_token"
 _HELD_ANTIGRAVITY_SLOTS: ContextVar[frozenset[tuple[str, str]]] = ContextVar(
     "_held_antigravity_slots", default=frozenset()
 )
-_PROFILE_SEMAPHORES: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple[str, str], asyncio.Semaphore]] = (
-    weakref.WeakKeyDictionary()
-)
+_PROFILE_SEMAPHORES: LoopBoundAsyncResource[dict[tuple[str, str], asyncio.Semaphore]] = LoopBoundAsyncResource(dict)
 
 
 class AntigravityProvider(OpenAIProvider):
@@ -116,9 +115,8 @@ class AntigravityProvider(OpenAIProvider):
         max_concurrent: int = 2,
     ) -> asyncio.Semaphore:
         """Return an event-loop-scoped semaphore coordinating concurrent Antigravity bridge turns."""
-        loop = asyncio.get_running_loop()
         limit = max(1, min(4, int(max_concurrent)))
-        loop_map = _PROFILE_SEMAPHORES.setdefault(loop, {})
+        loop_map = _PROFILE_SEMAPHORES.get()
         key = (str(base_url or DEFAULT_ANTIGRAVITY_PROXY_URL).rstrip("/"), str(profile_id or "default"))
         sem = loop_map.get(key)
         if sem is None:

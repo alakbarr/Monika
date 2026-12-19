@@ -22,6 +22,7 @@ from datetime import datetime
 from typing import Any, Optional
 
 from monika.core.container import resolve_port
+from monika.core.primitives.async_locks import LoopBoundAsyncLock
 from monika.application.execution.service.base import _ExecutionServiceBase
 from monika.domain.ports.execution_store_port import ExecutionOrderStorePort
 from monika.domain.ports.notification_port import NotificationPort
@@ -125,34 +126,28 @@ def mark_analysis_executed(analysis_id: Any, is_paper: bool, ts: Optional[float]
 
 
 class _LoopBoundLockProxy:
-    """Thread-safe and event-loop-safe proxy for asyncio.Lock."""
+    """Thread-safe and event-loop-safe proxy backed by ``LoopBoundAsyncLock`` (zero GC leaks)."""
 
     def __init__(self) -> None:
-        self._locks: dict[Optional[asyncio.AbstractEventLoop], asyncio.Lock] = {}
+        self._inner = LoopBoundAsyncLock()
 
     def _get_lock(self) -> asyncio.Lock:
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            loop = None
-        if loop not in self._locks:
-            self._locks[loop] = asyncio.Lock()
-        return self._locks[loop]
+        return self._inner.get()
 
     async def acquire(self) -> bool:
-        return await self._get_lock().acquire()
+        return await self._inner.acquire()
 
     def release(self) -> None:
-        self._get_lock().release()
+        self._inner.release()
 
     def locked(self) -> bool:
-        return self._get_lock().locked()
+        return self._inner.locked()
 
     async def __aenter__(self) -> Any:
-        return await self._get_lock().__aenter__()
+        return await self._inner.__aenter__()
 
     async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> Any:
-        return await self._get_lock().__aexit__(exc_type, exc_val, exc_tb)
+        return await self._inner.__aexit__(exc_type, exc_val, exc_tb)
 
 
 _EXECUTION_LOCK = _LoopBoundLockProxy()

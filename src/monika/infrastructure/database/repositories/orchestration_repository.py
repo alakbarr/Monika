@@ -27,7 +27,7 @@ from monika.infrastructure.database.repositories._common import open_repository_
 
 
 def _open_tx(tx_opener: Optional[object] = None) -> AsyncContextManager[Any]:
-    return open_repository_tx(tx_opener=tx_opener, default_opener=lambda: db_mod.AsyncSessionLocal())
+    return open_repository_tx(tx_opener=tx_opener, default_opener=db_mod.get_write_session)
 
 
 def _serialize_lease(row: OrchestrationLease) -> dict[str, object]:
@@ -128,12 +128,17 @@ class SqlAlchemyOrchestrationRepository(OrchestrationStorePort):
         metadata_json: Optional[str] = None,
         tx_opener: Optional[object] = None,
     ) -> tuple[bool, int, dict[str, object]]:
+        from sqlalchemy import update
+
         now = _utcnow()
         new_expiry = now + timedelta(seconds=max(5, int(ttl_seconds)))
         async with _open_tx(tx_opener) as session:
-            existing = (
-                await session.execute(select(OrchestrationLease).where(OrchestrationLease.lease_key == lease_key))
-            ).scalar_one_or_none()
+            bind = getattr(session, "get_bind", lambda: None)()
+            is_pg = getattr(getattr(bind, "dialect", None), "name", None) == "postgresql"
+            sel = select(OrchestrationLease).where(OrchestrationLease.lease_key == lease_key)
+            if is_pg:
+                sel = sel.with_for_update()
+            existing = (await session.execute(sel)).scalar_one_or_none()
             if existing is None:
                 row = OrchestrationLease(
                     lease_key=lease_key,
@@ -144,8 +149,10 @@ class SqlAlchemyOrchestrationRepository(OrchestrationStorePort):
                     expires_at=new_expiry,
                     metadata_json=metadata_json,
                 )
-                session.add(row)
                 try:
+                    async with session.begin_nested():
+                        session.add(row)
+                        await session.flush()
                     await session.commit()
                     await session.refresh(row)
                     return True, int(row.fencing_token), _serialize_lease(row)
@@ -164,29 +171,64 @@ class SqlAlchemyOrchestrationRepository(OrchestrationStorePort):
                         _serialize_lease(raced),
                     )
 
-            exp_utc = ensure_utc(existing.expires_at)
-            is_expired = exp_utc is None or exp_utc <= now
+            prev_token = int(existing.fencing_token)
             if str(existing.owner_id) == owner_id:
-                existing.heartbeat_at = now
-                existing.expires_at = new_expiry
+                vals: dict[str, Any] = {"heartbeat_at": now, "expires_at": new_expiry}
                 if metadata_json is not None:
-                    existing.metadata_json = metadata_json
+                    vals["metadata_json"] = metadata_json
+                res = await session.execute(
+                    update(OrchestrationLease)
+                    .where(
+                        OrchestrationLease.lease_key == lease_key,
+                        OrchestrationLease.owner_id == owner_id,
+                    )
+                    .values(**vals)
+                    .execution_options(synchronize_session=False)
+                )
+                if int(getattr(res, "rowcount", 0) or 0) == 1:
+                    await session.commit()
+                    await session.refresh(existing)
+                    return True, int(existing.fencing_token), _serialize_lease(existing)
+                await session.rollback()
+                raced = (
+                    await session.execute(select(OrchestrationLease).where(OrchestrationLease.lease_key == lease_key))
+                ).scalar_one_or_none()
+                return (
+                    (str(raced.owner_id) == owner_id, int(raced.fencing_token), _serialize_lease(raced))
+                    if raced is not None
+                    else (False, 0, {})
+                )
+
+            # RC-20: Atomic CAS takeover requiring exact fencing_token & expired lease.
+            cas_res = await session.execute(
+                update(OrchestrationLease)
+                .where(
+                    OrchestrationLease.lease_key == lease_key,
+                    OrchestrationLease.expires_at <= now,
+                    OrchestrationLease.fencing_token == prev_token,
+                )
+                .values(
+                    owner_id=owner_id,
+                    fencing_token=prev_token + 1,
+                    acquired_at=now,
+                    heartbeat_at=now,
+                    expires_at=new_expiry,
+                    metadata_json=metadata_json,
+                )
+                .execution_options(synchronize_session=False)
+            )
+            if int(getattr(cas_res, "rowcount", 0) or 0) == 1:
                 await session.commit()
                 await session.refresh(existing)
                 return True, int(existing.fencing_token), _serialize_lease(existing)
 
-            if is_expired:
-                existing.owner_id = owner_id
-                existing.fencing_token = int(existing.fencing_token) + 1
-                existing.acquired_at = now
-                existing.heartbeat_at = now
-                existing.expires_at = new_expiry
-                existing.metadata_json = metadata_json
-                await session.commit()
-                await session.refresh(existing)
-                return True, int(existing.fencing_token), _serialize_lease(existing)
-
-            return False, int(existing.fencing_token), _serialize_lease(existing)
+            await session.rollback()
+            holder = (
+                await session.execute(select(OrchestrationLease).where(OrchestrationLease.lease_key == lease_key))
+            ).scalar_one_or_none()
+            if holder is None:
+                return False, 0, {}
+            return False, int(holder.fencing_token), _serialize_lease(holder)
 
     async def release_lease(
         self,

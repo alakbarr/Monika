@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { EmptyState } from '../ui/EmptyState';
 import { DecisionDossierModal } from './DecisionDossierModal';
 import { api } from '../../lib/api';
@@ -76,7 +76,9 @@ export const ClosedTradesHistoryPanel: React.FC = () => {
     date_to: dateTo ? `${dateTo}T23:59:59Z` : undefined,
   }), [mode, source, symbol, strategyId, dateFrom, dateTo]);
 
+  const fetchSeqRef = useRef(0);
   const fetchHistory = useCallback(async (pageOffset: number) => {
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -85,18 +87,23 @@ export const ClosedTradesHistoryPanel: React.FC = () => {
         limit: PAGE_SIZE,
         offset: pageOffset,
       });
+      if (seq !== fetchSeqRef.current) return;
       setItems(res.items ?? []);
       setTotal(res.total ?? (res.items ?? []).length);
     } catch (err) {
+      if (seq !== fetchSeqRef.current) return;
       setError(err instanceof Error ? err.message : 'Unable to load closed trades.');
       setItems([]);
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) setLoading(false);
     }
   }, [buildFilterParams]);
 
   useEffect(() => {
     void fetchHistory(offset);
+    return () => {
+      fetchSeqRef.current += 1;
+    };
   }, [fetchHistory, offset]);
 
   const handleResetFilters = () => {

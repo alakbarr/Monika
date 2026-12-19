@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Fingerprint, RefreshCw, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { fmt } from '../../lib/formatters';
@@ -15,6 +15,7 @@ export const MobilePositionsApprovals: React.FC = () => {
 
   const [triggers, setTriggers] = useState<TradeTriggerItem[]>([]);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const busyKeyRef = useRef<string | null>(null);
   const [confirmApproveTrigger, setConfirmApproveTrigger] = useState<TradeTriggerItem | null>(null);
   const [confirmCloseTicket, setConfirmCloseTicket] = useState<number | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -34,7 +35,10 @@ export const MobilePositionsApprovals: React.FC = () => {
   }, [loadApprovals, activeNodeId]);
 
   const executeApproval = async (trigger: TradeTriggerItem) => {
-    setBusyKey(`approve:${trigger.id}`);
+    const key = `approve:${trigger.id}`;
+    if (busyKeyRef.current !== null) return;
+    busyKeyRef.current = key;
+    setBusyKey(key);
     setMessage(null);
     try {
       const cond = parseTriggerCondition(trigger.trigger_type, trigger.condition);
@@ -48,6 +52,7 @@ export const MobilePositionsApprovals: React.FC = () => {
     } catch (err) {
       setMessage({ ok: false, text: err instanceof Error ? err.message : 'Trade approval failed.' });
     } finally {
+      busyKeyRef.current = null;
       setBusyKey(null);
     }
   };
@@ -70,7 +75,10 @@ export const MobilePositionsApprovals: React.FC = () => {
   };
 
   const handleBreakeven = async (ticket: number) => {
-    setBusyKey(`be:${ticket}`);
+    const key = `be:${ticket}`;
+    if (busyKeyRef.current !== null) return;
+    busyKeyRef.current = key;
+    setBusyKey(key);
     setMessage(null);
     try {
       await api.ensureLocalSession();
@@ -80,13 +88,17 @@ export const MobilePositionsApprovals: React.FC = () => {
     } catch (err) {
       setMessage({ ok: false, text: err instanceof Error ? err.message : 'Breakeven failed.' });
     } finally {
+      busyKeyRef.current = null;
       setBusyKey(null);
     }
   };
 
   const handleClosePosition = async (ticket: number) => {
+    const key = `close:${ticket}`;
+    if (busyKeyRef.current !== null) return;
+    busyKeyRef.current = key;
     setConfirmCloseTicket(null);
-    setBusyKey(`close:${ticket}`);
+    setBusyKey(key);
     setMessage(null);
     try {
       await api.ensureLocalSession();
@@ -96,6 +108,7 @@ export const MobilePositionsApprovals: React.FC = () => {
     } catch (err) {
       setMessage({ ok: false, text: err instanceof Error ? err.message : 'Close position failed.' });
     } finally {
+      busyKeyRef.current = null;
       setBusyKey(null);
     }
   };

@@ -6,7 +6,7 @@ use serde::Serialize;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 pub const PG_PORT_START: u16 = 5433;
 pub const PG_PORT_END: u16 = 5499;
@@ -572,6 +572,7 @@ pub struct PostgresSupervisor {
     snapshot: Arc<RwLock<PostgresSnapshot>>,
     active_pgdata: Arc<RwLock<Option<PathBuf>>>,
     active_bin_dir: Arc<RwLock<Option<PathBuf>>>,
+    lifecycle_lock: Mutex<()>,
 }
 
 impl fmt::Debug for PostgresSupervisor {
@@ -593,6 +594,7 @@ impl PostgresSupervisor {
             snapshot: Arc::new(RwLock::new(PostgresSnapshot::default())),
             active_pgdata: Arc::new(RwLock::new(None)),
             active_bin_dir: Arc::new(RwLock::new(None)),
+            lifecycle_lock: Mutex::new(()),
         }
     }
 
@@ -682,36 +684,54 @@ impl PostgresSupervisor {
         password: &str,
         port_range: (u16, u16),
     ) -> Result<(u16, String), PostgresError> {
-        let port = allocate_free_loopback_port(port_range.0, port_range.1)
-            .map_err(|err| PostgresError::NoFreePort(err.to_string()))?;
+        let _guard = self
+            .lifecycle_lock
+            .lock()
+            .map_err(|_| PostgresError::Io("Postgres lifecycle lock poisoned".to_string()))?;
+        let max_attempts = 3usize;
+        let mut last_err: Option<PostgresError> = None;
+        for attempt in 0..max_attempts {
+            let port = allocate_free_loopback_port(port_range.0, port_range.1)
+                .map_err(|err| PostgresError::NoFreePort(err.to_string()))?;
 
-        self.set_snapshot(PostgresSnapshot {
-            status: PostgresStatusKind::Starting,
-            port: Some(port),
-            used_restricted_token: false,
-            last_error: None,
-        });
+            self.set_snapshot(PostgresSnapshot {
+                status: PostgresStatusKind::Starting,
+                port: Some(port),
+                used_restricted_token: false,
+                last_error: None,
+            });
 
-        match self.start_inner(pg_bin_dir, pgdata_dir, logs_dir, password, port) {
-            Ok((used_restricted, url)) => {
-                self.set_snapshot(PostgresSnapshot {
-                    status: PostgresStatusKind::Running,
-                    port: Some(port),
-                    used_restricted_token: used_restricted,
-                    last_error: None,
-                });
-                Ok((port, url))
-            }
-            Err(err) => {
-                self.set_snapshot(PostgresSnapshot {
-                    status: PostgresStatusKind::Failed,
-                    port: None,
-                    used_restricted_token: false,
-                    last_error: Some(err.to_string()),
-                });
-                Err(err)
+            match self.start_inner(pg_bin_dir, pgdata_dir, logs_dir, password, port) {
+                Ok((used_restricted, url)) => {
+                    self.set_snapshot(PostgresSnapshot {
+                        status: PostgresStatusKind::Running,
+                        port: Some(port),
+                        used_restricted_token: used_restricted,
+                        last_error: None,
+                    });
+                    return Ok((port, url));
+                }
+                Err(err) => {
+                    let msg = err.to_string().to_ascii_lowercase();
+                    let is_port_conflict = msg.contains("address already in use")
+                        || msg.contains("could not bind")
+                        || msg.contains("port") && msg.contains("in use");
+                    last_err = Some(err);
+                    if is_port_conflict && attempt + 1 < max_attempts {
+                        continue;
+                    }
+                    break;
+                }
             }
         }
+        let err = last_err.unwrap_or_else(|| PostgresError::Io("Postgres failed to start".to_string()));
+        self.set_snapshot(PostgresSnapshot {
+            status: PostgresStatusKind::Failed,
+            port: None,
+            used_restricted_token: false,
+            last_error: Some(err.to_string()),
+        });
+        Err(err)
     }
 
     fn start_inner(
@@ -768,10 +788,23 @@ impl PostgresSupervisor {
             }
         }
 
-        fs::write(pgdata_dir.join("postgresql.conf"), render_postgresql_conf(port))
-            .map_err(|err| PostgresError::Io(err.to_string()))?;
-        fs::write(pgdata_dir.join("pg_hba.conf"), render_pg_hba_conf())
-            .map_err(|err| PostgresError::Io(err.to_string()))?;
+        let write_atomic = |target: &Path, content: &str| -> Result<(), PostgresError> {
+            let mut nonce = [0u8; 8];
+            let _ = getrandom::getrandom(&mut nonce);
+            let tmp = target.with_extension(format!(
+                "tmp.{}.{:016x}",
+                std::process::id(),
+                u64::from_le_bytes(nonce)
+            ));
+            fs::write(&tmp, content).map_err(|err| PostgresError::Io(err.to_string()))?;
+            if let Err(err) = fs::rename(&tmp, target) {
+                let _ = fs::remove_file(&tmp);
+                return Err(PostgresError::Io(err.to_string()));
+            }
+            Ok(())
+        };
+        write_atomic(&pgdata_dir.join("postgresql.conf"), &render_postgresql_conf(port))?;
+        write_atomic(&pgdata_dir.join("pg_hba.conf"), &render_pg_hba_conf())?;
 
         let pg_ctl = Self::exe_path(pg_bin_dir, "pg_ctl");
         let pgdata_str = pgdata_dir.display().to_string();
@@ -893,8 +926,12 @@ impl PostgresSupervisor {
     }
 
     pub fn stop(&self) -> Result<(), PostgresError> {
-        let pgdata = self.active_pgdata.write().ok().and_then(|mut g| g.take());
-        let bin_dir = self.active_bin_dir.write().ok().and_then(|mut g| g.take());
+        let _guard = self
+            .lifecycle_lock
+            .lock()
+            .map_err(|_| PostgresError::Io("Postgres lifecycle lock poisoned".to_string()))?;
+        let pgdata = self.active_pgdata.read().ok().and_then(|g| g.clone());
+        let bin_dir = self.active_bin_dir.read().ok().and_then(|g| g.clone());
         if let (Some(pgdata_dir), Some(bin)) = (pgdata, bin_dir) {
             let pg_ctl = Self::exe_path(&bin, "pg_ctl");
             let pgdata_str = pgdata_dir.display().to_string();
@@ -905,11 +942,18 @@ impl PostgresSupervisor {
                 Some(&bin),
             )?;
             if out.exit_code != 0 {
+                // RC-22: Preserve active_pgdata/active_bin_dir so callers can retry stopping.
                 return Err(PostgresError::CommandFailed(format!(
                     "pg_ctl stop exited {}: {}",
                     out.exit_code, out.stderr
                 )));
             }
+        }
+        if let Ok(mut g) = self.active_pgdata.write() {
+            *g = None;
+        }
+        if let Ok(mut g) = self.active_bin_dir.write() {
+            *g = None;
         }
         self.set_snapshot(PostgresSnapshot {
             status: PostgresStatusKind::Stopped,

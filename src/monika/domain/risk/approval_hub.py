@@ -73,6 +73,14 @@ class ApprovalHub(metaclass=ContainerSingletonMeta):
 
     @classmethod
     def reset_instance(cls) -> None:
+        from monika.core.container import ServiceContainer
+
+        with cls._instance_lock:
+            existing = ServiceContainer.get_instance().get("singleton:approval_hub")
+            if existing is not None:
+                task = getattr(existing, "_drain_task", None)
+                if task is not None and not task.done():
+                    task.cancel()
         clear_container_singleton("singleton:approval_hub", lock=cls._instance_lock)
 
     def __init__(
@@ -106,23 +114,52 @@ class ApprovalHub(metaclass=ContainerSingletonMeta):
         self._state_lock = threading.RLock()
         self._mandate_repo: Any | None = None
         self._persist_tasks: set[asyncio.Task[Any]] = set()
+        self._mandate_version: int = 0
+        self._persisted_mandate_version: int = 0
+        self._persist_lock_registry: Any | None = None
+        self._drain_task: asyncio.Task[Any] | None = None
+
+    def _get_persist_lock(self) -> Any:
+        from monika.core.primitives.async_locks import LoopBoundAsyncLock
+
+        if self._persist_lock_registry is None:
+            self._persist_lock_registry = LoopBoundAsyncLock()
+        return self._persist_lock_registry
 
     def bind_mandate_repository(self, repo: Any) -> None:
         """Attach persistence repository so mandate issue/revoke survives restarts."""
         with self._state_lock:
             self._mandate_repo = repo
 
+    async def _drain_mandate_persist(self, repo: Any) -> None:
+        """RC-07: Single serialized drain task guarantees monotonic mandate state persistence."""
+        async with self._get_persist_lock():
+            while True:
+                with self._state_lock:
+                    target_ver = self._mandate_version
+                    if self._persisted_mandate_version >= target_ver:
+                        return
+                await self.persist_mandate_state(repo)
+                with self._state_lock:
+                    self._persisted_mandate_version = max(self._persisted_mandate_version, target_ver)
+
     def _schedule_mandate_persist(self) -> None:
-        repo = self._mandate_repo
-        if repo is None:
-            return
+        with self._state_lock:
+            repo = self._mandate_repo
+            if repo is None:
+                return
+            self._mandate_version += 1
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return
-        task = loop.create_task(self.persist_mandate_state(repo))
-        self._persist_tasks.add(task)
-        task.add_done_callback(self._persist_tasks.discard)
+        with self._state_lock:
+            if self._drain_task is not None and not self._drain_task.done():
+                return
+            task = loop.create_task(self._drain_mandate_persist(repo))
+            self._drain_task = task
+            self._persist_tasks.add(task)
+            task.add_done_callback(self._persist_tasks.discard)
 
     def _effective_secrets(self, secret_override: str | bytes | None = None) -> tuple[bytes, bytes | None, str]:
         if secret_override is not None:

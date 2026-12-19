@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import sys
+import threading
 import time
 from typing import Any, Optional
 
@@ -22,10 +23,23 @@ class FileLockGuard:
     Never unlinks the lockfile on exit to avoid POSIX inode-split races.
     """
 
-    def __init__(self, lock_path: Path | str, timeout: float = 5.0):
+    def __init__(
+        self,
+        lock_path: Path | str,
+        timeout: float = 5.0,
+        cancel_event: Optional[threading.Event] = None,
+    ):
         self.lock_path = Path(lock_path)
         self.timeout = float(timeout)
+        self._cancel_event = cancel_event
         self._fd: Optional[int] = None
+
+    def _close_fd(self) -> None:
+        if self._fd is not None:
+            try:
+                os.close(self._fd)
+            finally:
+                self._fd = None
 
     def __enter__(self) -> FileLockGuard:
         start_time = time.monotonic()
@@ -33,6 +47,9 @@ class FileLockGuard:
         self._fd = os.open(str(self.lock_path), os.O_CREAT | os.O_RDWR)
 
         while True:
+            if self._cancel_event is not None and self._cancel_event.is_set():
+                self._close_fd()
+                raise InterruptedError(f"FileLockGuard acquisition cancelled for {self.lock_path}")
             try:
                 if sys.platform == "win32":
                     import msvcrt
@@ -51,11 +68,11 @@ class FileLockGuard:
                         fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 return self
             except (BlockingIOError, OSError) as exc:
+                if self._cancel_event is not None and self._cancel_event.is_set():
+                    self._close_fd()
+                    raise InterruptedError(f"FileLockGuard acquisition cancelled for {self.lock_path}") from exc
                 if time.monotonic() - start_time >= self.timeout:
-                    try:
-                        os.close(self._fd)
-                    finally:
-                        self._fd = None
+                    self._close_fd()
                     raise TimeoutError(f"Could not acquire lock on {self.lock_path} within {self.timeout}s") from exc
                 time.sleep(0.05)
 

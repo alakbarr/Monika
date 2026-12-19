@@ -348,36 +348,35 @@ class TestRiskGate:
         assert "trading_not_paused" in verdict_paused.checks_failed
 
     @pytest.mark.asyncio
-    async def test_update_risk_state(self, settings):
+    async def test_update_risk_state(self, settings, db_session):
+        from sqlalchemy import select
+        from monika.infrastructure.database.models import RiskState
+
         gate = RiskGate(settings)
 
-        # Scenario 1: New risk state
-        mock_session = self._setup_mock_session(None)
-        mock_session.add = MagicMock()
-
-        await gate.update_risk_state(mock_session, -100.0, 10000.0)
-
-        added_state = mock_session.add.call_args[0][0]
+        # Scenario 1: New risk state (atomic SQL delta update on real DB)
+        await gate.update_risk_state(db_session, -100.0, 10000.0)
+        added_state = (await db_session.execute(select(RiskState).order_by(RiskState.id.desc()).limit(1))).scalar_one()
         assert added_state.daily_pnl == -100.0
         assert added_state.current_drawdown == -100.0
         assert not added_state.trading_paused
 
         # Scenario 2: Existing risk state exceeding max limit
-        existing_state = MagicMock()
-        existing_state.daily_pnl = -250.0
-        existing_state.current_drawdown = -250.0
-        existing_state.trading_paused = False
-        mock_session.execute.return_value.scalar_one_or_none.return_value = existing_state
+        added_state.daily_pnl = -250.0
+        added_state.current_drawdown = -250.0
+        added_state.trading_paused = False
+        await db_session.flush()
 
         with patch("monika.infrastructure.notifications.telegram_notifier.AgentNotifier") as mock_notifier:
             mock_notifier.return_value.send_critical = AsyncMock()
             # -100 pnl -> total drawdown = -350 -> 3.5% >= 3.0%
-            await gate.update_risk_state(mock_session, -100.0, 10000.0)
+            await gate.update_risk_state(db_session, -100.0, 10000.0)
+            await db_session.refresh(added_state)
 
-            assert existing_state.daily_pnl == -350.0
-            assert existing_state.current_drawdown == -350.0
-            assert existing_state.trading_paused
-            assert "Auto-paused" in existing_state.reason
+            assert added_state.daily_pnl == -350.0
+            assert added_state.current_drawdown == -350.0
+            assert added_state.trading_paused
+            assert "Auto-paused" in added_state.reason
             mock_notifier.return_value.send_critical.assert_awaited_once()
 
     @pytest.mark.asyncio

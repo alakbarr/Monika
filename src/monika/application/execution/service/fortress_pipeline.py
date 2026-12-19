@@ -18,7 +18,19 @@ logger = logging.getLogger("TradingAgent.Execution.FortressPipeline")
 T = TypeVar("T")
 
 _AMBIGUOUS_RETCODES = frozenset({-1, 10011, 10012, 10031})
-_AMBIGUOUS_ERROR_TOKENS = ("timeout", "timed out", "disconnect", "connection", "network")
+_AMBIGUOUS_ERROR_TOKENS = (
+    "timeout",
+    "timed out",
+    "disconnect",
+    "connection",
+    "network",
+    "already in flight",
+    "gateway error 502",
+    "gateway error 503",
+    "gateway error 504",
+    "gateway error 409",
+    "ambiguous",
+)
 
 
 class FortressAdmissionPipeline:
@@ -74,7 +86,10 @@ class FortressAdmissionPipeline:
         """Return True if broker failure outcome is ambiguous and requires reconciliation."""
         if not isinstance(mt5_result, dict):
             return True
-        if mt5_result.get("reconciliation_required"):
+        if mt5_result.get("reconciliation_required") or mt5_result.get("ambiguous"):
+            return True
+        status_str = str(mt5_result.get("status") or "").strip().upper()
+        if status_str.startswith("AMBIGUOUS"):
             return True
         retcode = mt5_result.get("retcode")
         if retcode in _AMBIGUOUS_RETCODES:

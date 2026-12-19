@@ -287,6 +287,14 @@ class MT5RemoteGatewayAdapter(BrokerAdapter):
             return data
         err_msg = err or "Invalid response from gateway"
         logger.error(f"[MT5RemoteGatewayAdapter] submit_order failed: {err_msg}")
+        if _status in (0, 409, 502, 503, 504):
+            return {
+                "success": False,
+                "status": "AMBIGUOUS_GATEWAY_FAILURE",
+                "ambiguous": True,
+                "reconciliation_required": True,
+                "error": err_msg,
+            }
         return {"success": False, "error": err_msg}
 
     async def cancel_order(self, client_order_id: str) -> bool:

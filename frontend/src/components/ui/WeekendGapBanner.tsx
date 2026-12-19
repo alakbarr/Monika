@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { api } from '../../lib/api';
 import { ConfirmModal } from './ConfirmModal';
@@ -14,6 +14,7 @@ export const WeekendGapBanner: React.FC = () => {
   const [dismissedUntil, setDismissedUntil] = useState<number | null>(null);
   const [confirmOpen, setConfirmOpen] = useState<boolean>(false);
   const [flattening, setFlattening] = useState<boolean>(false);
+  const flatteningRef = useRef<boolean>(false);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
 
   const nonCryptoPositions = useMemo(() => {
@@ -77,6 +78,8 @@ export const WeekendGapBanner: React.FC = () => {
   const totalFloatingPnl = nonCryptoPositions.reduce((acc, p) => acc + (p.floating_pnl || 0), 0);
 
   const handleFlatten = async () => {
+    if (flatteningRef.current) return;
+    flatteningRef.current = true;
     setFlattening(true);
     try {
       const results = await Promise.allSettled(
@@ -101,6 +104,7 @@ export const WeekendGapBanner: React.FC = () => {
     } catch (err: unknown) {
       setFeedbackMsg(`Partial or failed close: ${err instanceof Error ? err.message : 'Network error'}`);
     } finally {
+      flatteningRef.current = false;
       setFlattening(false);
       setConfirmOpen(false);
     }

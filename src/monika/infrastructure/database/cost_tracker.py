@@ -469,29 +469,80 @@ class CostTracker:
         )
 
         bucket_key = f"budget_pause_{bucket}"
-        bucket_pause_cfg = (
-            await session.execute(select(SystemConfig).where(SystemConfig.key == bucket_key))
-        ).scalar_one_or_none()
-        pause_cfg = (
-            await session.execute(select(SystemConfig).where(SystemConfig.key == "budget_pause"))
-        ).scalar_one_or_none()
+        from contextlib import nullcontext
+
+        from sqlalchemy.exc import IntegrityError
+        from monika.infrastructure.database.db import transactional_advisory_lock
+
+        def _is_pg_session() -> bool:
+            get_bind_fn = getattr(session, "get_bind", None)
+            bind_obj = get_bind_fn() if callable(get_bind_fn) else getattr(session, "bind", None)
+            return getattr(getattr(bind_obj, "dialect", None), "name", None) == "postgresql"
+
+        async def _upsert_pause_cfg(cfg_key: str, target_val: str) -> None:
+            existing_stmt = select(SystemConfig).where(SystemConfig.key == cfg_key)
+            if _is_pg_session():
+                existing_stmt = existing_stmt.with_for_update()
+            row = (await session.execute(existing_stmt)).scalar_one_or_none()
+            if row is not None:
+                row.value = target_val
+                return
+            try:
+                async with session.begin_nested():
+                    session.add(SystemConfig(key=cfg_key, value=target_val))
+                    await session.flush()
+            except IntegrityError:
+                raced_stmt = select(SystemConfig).where(SystemConfig.key == cfg_key)
+                if _is_pg_session():
+                    raced_stmt = raced_stmt.with_for_update()
+                raced = (await session.execute(raced_stmt)).scalar_one_or_none()
+                if raced is not None:
+                    raced.value = target_val
+
+        lock_ctx = (
+            transactional_advisory_lock(session, f"cost_budget_pause_{bucket}")
+            if callable(getattr(session, "get_bind", None))
+            else nullcontext(True)
+        )
+        async with lock_ctx:
+            if should_pause:
+                await _upsert_pause_cfg(bucket_key, "true")
+                if bucket == "trading":
+                    await _upsert_pause_cfg("budget_pause", "true")
+                await session.commit()
+                CostTracker._cached_pause_by_bucket[bucket] = (True, now)
+                CostTracker._cache_invalidated = False
+                if bucket == "trading":
+                    CostTracker._cached_pause_state = True
+                    CostTracker._cached_pause_time = now
+            else:
+                # Auto-clear lingering budget_pause when cost is safely within budget or enforce=False
+                committed = False
+                b_stmt = select(SystemConfig).where(SystemConfig.key == bucket_key)
+                p_stmt = select(SystemConfig).where(SystemConfig.key == "budget_pause")
+                if _is_pg_session():
+                    b_stmt = b_stmt.with_for_update()
+                    p_stmt = p_stmt.with_for_update()
+                bucket_pause_cfg = (await session.execute(b_stmt)).scalar_one_or_none()
+                pause_cfg = (await session.execute(p_stmt)).scalar_one_or_none()
+                if bucket_pause_cfg and bucket_pause_cfg.value == "true":
+                    bucket_pause_cfg.value = "false"
+                    committed = True
+                if bucket == "trading" and pause_cfg and pause_cfg.value == "true":
+                    pause_cfg.value = "false"
+                    committed = True
+                if committed:
+                    await session.commit()
+                    logger.info(
+                        f"Budget pause auto-cleared [{bucket}]: MTD ${mtd_cost:.4f}/${budget_usd:.2f}, Weekly ${weekly_cost_usd:.4f}/${weekly_budget_usd:.2f}, Daily ${daily_cost_usd:.4f}/${daily_budget_usd:.2f}"
+                    )
+                CostTracker._cached_pause_by_bucket[bucket] = (False, now)
+                CostTracker._cache_invalidated = False
+                if bucket == "trading":
+                    CostTracker._cached_pause_state = False
+                    CostTracker._cached_pause_time = now
 
         if should_pause:
-            if bucket_pause_cfg:
-                bucket_pause_cfg.value = "true"
-            else:
-                session.add(SystemConfig(key=bucket_key, value="true"))
-            if bucket == "trading":
-                if pause_cfg:
-                    pause_cfg.value = "true"
-                else:
-                    session.add(SystemConfig(key="budget_pause", value="true"))
-            await session.commit()
-            CostTracker._cached_pause_by_bucket[bucket] = (True, now)
-            CostTracker._cache_invalidated = False
-            if bucket == "trading":
-                CostTracker._cached_pause_state = True
-                CostTracker._cached_pause_time = now
             if is_daily_budget_exceeded and not is_monthly_budget_exceeded:
                 await _dispatch_critical(
                     "daily_usd_exceeded",
@@ -502,25 +553,6 @@ class CostTracker:
                     "weekly_usd_exceeded",
                     f"[STOP] <b>WEEKLY SPEND CIRCUIT BREAKER TRIPPED</b>\nWeekly AI spend (${weekly_cost_usd:.2f}) reached weekly limit (${weekly_budget_usd:.2f}). Pausing paid models; continuing with free models.",
                 )
-        else:
-            # Auto-clear lingering budget_pause when cost is safely within budget or enforce=False
-            committed = False
-            if bucket_pause_cfg and bucket_pause_cfg.value == "true":
-                bucket_pause_cfg.value = "false"
-                committed = True
-            if bucket == "trading" and pause_cfg and pause_cfg.value == "true":
-                pause_cfg.value = "false"
-                committed = True
-            if committed:
-                await session.commit()
-                logger.info(
-                    f"Budget pause auto-cleared [{bucket}]: MTD ${mtd_cost:.4f}/${budget_usd:.2f}, Weekly ${weekly_cost_usd:.4f}/${weekly_budget_usd:.2f}, Daily ${daily_cost_usd:.4f}/${daily_budget_usd:.2f}"
-                )
-            CostTracker._cached_pause_by_bucket[bucket] = (False, now)
-            CostTracker._cache_invalidated = False
-            if bucket == "trading":
-                CostTracker._cached_pause_state = False
-                CostTracker._cached_pause_time = now
 
         return {
             "mtd_cost": mtd_cost,

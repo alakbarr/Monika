@@ -28,7 +28,9 @@ logger = logging.getLogger("Benchmark.Runner")
 # run_agent()/UnifiedAgentLoop memakai ToolExecutor yang di-patch class-level
 # (lihat db_access.guarded_tool_executor) -> WAJIB diserialkan supaya tidak
 # race antar model yang jalan paralel.
-_AGENT_LOCK = asyncio.Lock()
+from monika.core.primitives.async_locks import LoopBoundAsyncLock
+
+_AGENT_LOCK = LoopBoundAsyncLock()
 
 
 async def ensure_tables():

@@ -81,7 +81,7 @@ class PairedOrderComponent(_ExecutionServiceBase):
 
         spread_risk = self.settings.get("trading", {}).get("risk", {}).get("risk_percent_per_trade", 1.0)
         async with OrderSubmissionGateway.acquire_symbol_locks(
-            session, [primary.symbol, hedge.symbol], idem_guard=guard, idem_key=idem_key
+            session, [primary.symbol, hedge.symbol], idem_guard=guard, idem_key=idem_key, include_portfolio_lock=True
         ) as is_locked:
             if not is_locked:
                 return {"success": False, "reason": "Concurrent execution locked by another process/worker."}
@@ -273,9 +273,13 @@ class PairedOrderComponent(_ExecutionServiceBase):
                 details={"pair_group_id": pair_group_id, "leg": 1},
             )
             await order_store.flush_tx(tx=session)
+            commit_intent_fn = getattr(order_store, "commit_sqlite_intent_if_durable", None)
+            if callable(commit_intent_fn):
+                import inspect as _inspect
 
-            if hasattr(self, "rate_throttler") and self.rate_throttler:
-                await self.rate_throttler.wait_and_acquire()
+                ci_res = commit_intent_fn(tx=session)
+                if _inspect.isawaitable(ci_res):
+                    await ci_res
 
             try:
                 if adapter is not None:
@@ -336,15 +340,7 @@ class PairedOrderComponent(_ExecutionServiceBase):
                                 context_name=f"pair_l1_{order_primary.client_order_id}_{primary.symbol}",
                             )
                         else:
-                            result_primary = await self.mt5.place_order(
-                                primary.symbol,
-                                primary.decision,
-                                sizing_primary.recommended_lots,
-                                None,
-                                primary.stop_loss,
-                                primary.take_profit,
-                                comment=leg1_comment,
-                            )
+                            raise AbortRequested("EffectGate is not initialized — failing closed")
             except AbortRequested as abort_err:
                 logger.warning(f"[EffectGate] Paired LEG1 blocked for {primary.symbol}: {abort_err}")
                 await self._transition_order_state(
@@ -365,6 +361,14 @@ class PairedOrderComponent(_ExecutionServiceBase):
                 primary.execution_status = "failed"
                 primary.execution_notes = f"Primary leg failed: {result_primary.get('error')}"
                 await order_store.commit_tx(tx=session)
+                if OrderSubmissionGateway.is_ambiguous_result(result_primary):
+                    await OrderSubmissionGateway.mark_idempotency_ambiguous(
+                        guard, idem_key, str(result_primary.get("error") or "Ambiguous paired LEG1 outcome")
+                    )
+                else:
+                    await OrderSubmissionGateway.mark_idempotency_failed(
+                        guard, idem_key, str(result_primary.get("error") or "Paired LEG1 failed")
+                    )
                 return {"success": False, "reason": primary.execution_notes}
             else:
                 await self._transition_order_state(
@@ -408,9 +412,13 @@ class PairedOrderComponent(_ExecutionServiceBase):
                 details={"pair_group_id": pair_group_id, "leg": 2},
             )
             await order_store.flush_tx(tx=session)
+            commit_intent_fn = getattr(order_store, "commit_sqlite_intent_if_durable", None)
+            if callable(commit_intent_fn):
+                import inspect as _inspect
 
-            if hasattr(self, "rate_throttler") and self.rate_throttler:
-                await self.rate_throttler.wait_and_acquire()
+                ci_res = commit_intent_fn(tx=session)
+                if _inspect.isawaitable(ci_res):
+                    await ci_res
 
             try:
                 from monika.core.security.device_tokens import (
@@ -461,15 +469,7 @@ class PairedOrderComponent(_ExecutionServiceBase):
                                 context_name=f"pair_l2_{order_hedge.client_order_id}_{hedge.symbol}",
                             )
                         else:
-                            result_hedge = await self.mt5.place_order(
-                                hedge.symbol,
-                                hedge.decision,
-                                sizing_hedge.recommended_lots,
-                                None,
-                                hedge.stop_loss,
-                                hedge.take_profit,
-                                comment=leg2_comment,
-                            )
+                            raise AbortRequested("EffectGate is not initialized — failing closed")
             except AbortRequested as abort_err:
                 logger.warning(f"[EffectGate] Paired LEG2 blocked for {hedge.symbol}: {abort_err}")
                 await self._transition_order_state(
@@ -537,6 +537,9 @@ class PairedOrderComponent(_ExecutionServiceBase):
                 hedge.execution_status = "failed"
                 hedge.execution_notes = f"Hedge failed: {result_hedge.get('error')}"
                 await order_store.commit_tx(tx=session)
+                await OrderSubmissionGateway.mark_idempotency_failed(
+                    guard, idem_key, f"Hedge leg failed: {result_hedge.get('error')}"
+                )
                 return {"success": False, "reason": "Hedge leg failed, rollback processed"}
             else:
                 await self._transition_order_state(
@@ -587,6 +590,7 @@ class PairedOrderComponent(_ExecutionServiceBase):
                                 )
                 raise
 
+        await OrderSubmissionGateway.mark_idempotency_completed(guard, idem_key, ticket=result_primary.get("ticket"))
         logger.info(f"[OK] Paired trade executed: {primary.symbol}+{hedge.symbol} [group={pair_group_id[:8]}]")
         return {"success": True, "tickets": [result_primary["ticket"], result_hedge["ticket"]]}
 

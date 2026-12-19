@@ -12,7 +12,7 @@ from pathlib import Path
 import threading
 import time
 from typing import Any, Dict, Optional, Sequence
-from weakref import WeakKeyDictionary
+from monika.core.primitives.async_locks import LoopBoundAsyncLock
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import ChannelVersions, Checkpoint, CheckpointMetadata
@@ -41,7 +41,7 @@ class SqliteCheckpointSaver(InMemorySaver):
         self._put_counter: int = 0
         self.load_limit: int = max(1, int(load_limit))
         self._state_lock = threading.RLock()
-        self._async_locks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKeyDictionary()
+        self._async_locks = LoopBoundAsyncLock()
         self._explicit_db_path = Path(db_path) if (db_path is not None and str(db_path) != ":memory:") else db_path
         if self._explicit_db_path is None:
             from monika.infrastructure.database.db import get_canonical_db_path
@@ -70,13 +70,7 @@ class SqliteCheckpointSaver(InMemorySaver):
             logger.debug("[SqliteCheckpointer] Quick check note: %s", exc)
 
     def _get_async_lock(self) -> asyncio.Lock:
-        loop = asyncio.get_running_loop()
-        with self._state_lock:
-            lock = self._async_locks.get(loop)
-            if lock is None:
-                lock = asyncio.Lock()
-                self._async_locks[loop] = lock
-            return lock
+        return self._async_locks.get()
 
     def prune_disk_checkpoints(self, max_threads: int = 50, retention_days: Optional[int] = 3) -> int:
         deleted_count = 0

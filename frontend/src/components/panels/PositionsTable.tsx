@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Skeleton } from '../ui/Skeleton';
 import { ManualOrderDrawer } from '../ui/ManualOrderDrawer';
 import { EmptyState } from '../ui/EmptyState';
@@ -52,6 +52,11 @@ export const PositionsTable: React.FC = () => {
   const [batchCloseConfirmOpen, setBatchCloseConfirmOpen] = useState(false);
   const [dossierPos, setDossierPos] = useState<Position | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const closingRef = useRef(false);
+  const batchClosingRef = useRef(false);
+  const modifyingRef = useRef(false);
+  const bulkBeRef = useRef(false);
+  const beTicketsRef = useRef<Set<number>>(new Set());
 
   const open = positions.filter((p) => p.status === 'open');
   const closed = positions.filter((p) => p.status === 'closed');
@@ -75,12 +80,14 @@ export const PositionsTable: React.FC = () => {
   };
 
   const handleConfirmModify = async (targetPos: Position) => {
+    if (modifyingRef.current) return;
     const ticket = targetPos.mt5_ticket;
     if (!ticket) {
       setActionMsg(`Position #${targetPos.id} has no MT5 ticket.`);
       setEditingPos(null);
       return;
     }
+    modifyingRef.current = true;
     setIsModifying(true);
     setActionMsg(null);
     try {
@@ -96,6 +103,7 @@ export const PositionsTable: React.FC = () => {
     } catch (err: unknown) {
       setActionMsg(`Failed to modify position: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
+      modifyingRef.current = false;
       setIsModifying(false);
       setEditingPos(null);
     }
@@ -107,6 +115,8 @@ export const PositionsTable: React.FC = () => {
       setActionMsg(`Position #${pos.id} has no MT5 ticket.`);
       return;
     }
+    if (beTicketsRef.current.has(ticket)) return;
+    beTicketsRef.current.add(ticket);
     sounds.playClick('toggle');
     try {
       await api.breakevenPosition(ticket);
@@ -114,10 +124,14 @@ export const PositionsTable: React.FC = () => {
       await fetchAll();
     } catch (err: unknown) {
       setActionMsg(`Failed to set Break-Even: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      beTicketsRef.current.delete(ticket);
     }
   };
 
   const handleBulkBreakeven = async () => {
+    if (bulkBeRef.current) return;
+    bulkBeRef.current = true;
     setIsBulkBeRunning(true);
     sounds.playClick('toggle');
     try {
@@ -127,6 +141,7 @@ export const PositionsTable: React.FC = () => {
     } catch (err: unknown) {
       setActionMsg(`Bulk Break-Even failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
+      bulkBeRef.current = false;
       setIsBulkBeRunning(false);
     }
   };
@@ -139,6 +154,8 @@ export const PositionsTable: React.FC = () => {
   };
 
   const handleConfirmClose = async (targetPos: Position) => {
+    if (closingRef.current) return;
+    closingRef.current = true;
     setIsClosing(true);
     setActionMsg(null);
     try {
@@ -166,12 +183,15 @@ export const PositionsTable: React.FC = () => {
     } catch (err: unknown) {
       setActionMsg(`Failed to close position: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
+      closingRef.current = false;
       setIsClosing(false);
       setClosingPos(null);
     }
   };
 
   const handleConfirmBatchClose = async () => {
+    if (batchClosingRef.current) return;
+    batchClosingRef.current = true;
     setIsBatchClosing(true);
     setActionMsg(null);
     sounds.playClick('toggle');
@@ -183,6 +203,7 @@ export const PositionsTable: React.FC = () => {
     } catch (err: unknown) {
       setActionMsg(`Batch close failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
+      batchClosingRef.current = false;
       setIsBatchClosing(false);
       setBatchCloseConfirmOpen(false);
     }

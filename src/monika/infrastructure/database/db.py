@@ -3,33 +3,23 @@
 # ==============================================================================
 
 import asyncio
-import contextvars
 import logging
 import os
 import threading
-from contextlib import asynccontextmanager, contextmanager
-import weakref
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, AsyncGenerator, Iterator, Optional, Union
+from typing import TYPE_CHECKING, Any, AsyncGenerator, Optional, Union
 
 from dotenv import load_dotenv
 from sqlalchemy import text
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-_FAST_BUSY_TIMEOUT_MS: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar(
-    "_FAST_BUSY_TIMEOUT_MS", default=None
+
+from monika.infrastructure.database._sqlite_concurrency import (
+    _FAST_BUSY_TIMEOUT_MS as _FAST_BUSY_TIMEOUT_MS,
+    sqlite_fast_busy_timeout as sqlite_fast_busy_timeout,
 )
-
-
-@contextmanager
-def sqlite_fast_busy_timeout(timeout_ms: int = 5) -> Iterator[None]:
-    """Temporarily clamp SQLite busy_timeout for emergency fail-fast writes."""
-    token = _FAST_BUSY_TIMEOUT_MS.set(max(1, int(timeout_ms)))
-    try:
-        yield
-    finally:
-        _FAST_BUSY_TIMEOUT_MS.reset(token)
 
 
 from monika.infrastructure.database.models import Base
@@ -355,22 +345,22 @@ def get_engine():
                     cursor.execute("PRAGMA journal_size_limit=67108864")
                     cursor.close()
 
-                @event.listens_for(new_engine.sync_engine, "begin")
-                def _sqlite_begin_immediate(conn):
-                    opts = conn.get_execution_options()
-                    if opts.get("read_only", False):
-                        conn.exec_driver_sql("BEGIN DEFERRED")
-                        return
-                    if opts.get("immediate_write", False):
-                        conn.exec_driver_sql("BEGIN IMMEDIATE")
-                        return
-                    # Read-only / unmarked sessions stay DEFERRED; explicit write sessions opt into BEGIN IMMEDIATE
-                    conn.exec_driver_sql("BEGIN DEFERRED")
+                _configure_async_sqlite_listeners(new_engine.sync_engine)
 
             _engine_loop = current_loop
             engine = new_engine
 
     return engine
+
+
+from monika.infrastructure.database._sqlite_concurrency import (
+    _ExecutionLocksDict as _ExecutionLocksDict,
+    _LoopBoundWriteLocks as _LoopBoundWriteLocks,
+    _configure_async_sqlite_listeners as _configure_async_sqlite_listeners,
+    _sqlite_begin_dispatch as _sqlite_begin_dispatch,
+    attach_sqlite_dml_tracker as attach_sqlite_dml_tracker,
+    refresh_sqlite_session_for_write as refresh_sqlite_session_for_write,
+)
 
 
 def get_sessionmaker():
@@ -506,7 +496,7 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
         yield session
 
 
-_SQLITE_WRITE_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
+_SQLITE_WRITE_LOCKS = _LoopBoundWriteLocks()
 _FALLBACK_SQLITE_WRITE_LOCK: Optional[asyncio.Lock] = None
 
 
@@ -634,54 +624,16 @@ async def get_write_session() -> AsyncGenerator[AsyncSession, None]:
                 raise
 
 
-class _ExecutionLocksDict(dict):
-    """
-    Dict mapping (loop, numeric_key) -> asyncio.Lock, with fallback lookup by numeric_key
-    to maintain backward compatibility with callers and tests querying by integer key.
-    """
-
-    def __contains__(self, key: Any) -> bool:
-        if super().__contains__(key):
-            return True
-        if isinstance(key, int):
-            try:
-                loop = asyncio.get_running_loop()
-                if (loop, key) in self:
-                    return True
-            except RuntimeError as exc:
-                logger.debug("Event loop lookup skipped in _PerLoopKeyedLocks.__contains__: %s", exc)
-            return any(k[1] == key for k in self.keys() if isinstance(k, tuple) and len(k) == 2)
-        return False
-
-    def __getitem__(self, key: Any) -> asyncio.Lock:
-        if super().__contains__(key):
-            return super().__getitem__(key)
-        if isinstance(key, int):
-            try:
-                loop = asyncio.get_running_loop()
-                if (loop, key) in self:
-                    return super().__getitem__((loop, key))
-            except RuntimeError as exc:
-                logger.debug("Event loop lookup skipped in _PerLoopKeyedLocks.__getitem__: %s", exc)
-            for k, v in self.items():
-                if isinstance(k, tuple) and len(k) == 2 and k[1] == key:
-                    return v
-        return super().__getitem__(key)
-
-    def setdefault(self, key: Any, default: Any = None) -> asyncio.Lock:
-        if key not in self and len(self) >= 512:
-            unlocked = [k for k, lk in list(self.items()) if isinstance(lk, asyncio.Lock) and not lk.locked()]
-            for uk in unlocked[:256]:
-                self.pop(uk, None)
-        return super().setdefault(key, default)
-
-
 _IN_MEMORY_EXECUTION_LOCKS: dict[Any, asyncio.Lock] = _ExecutionLocksDict()
 
 
 @asynccontextmanager
 async def transactional_advisory_lock(
-    session: AsyncSession, lock_key: Union[int, str] = 778899
+    session: AsyncSession,
+    lock_key: Union[int, str] = 778899,
+    *,
+    wait_timeout: float = 0.0,
+    upgrade_sqlite_write: bool = False,
 ) -> AsyncGenerator[bool, None]:
     """
     Acquires a PostgreSQL transaction-level advisory lock (pg_try_advisory_xact_lock).
@@ -690,6 +642,7 @@ async def transactional_advisory_lock(
     Falls back to cross-process file lock and in-memory asyncio.Lock for SQLite/mock test environments.
     """
     import hashlib
+    import time
 
     from sqlalchemy import text
 
@@ -705,14 +658,21 @@ async def transactional_advisory_lock(
 
     if dialect_name == "postgresql":
         acquired = False
+        deadline = time.monotonic() + max(0.0, float(wait_timeout))
         try:
-            res = await session.execute(text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": numeric_key})
-            val = res.scalar() if hasattr(res, "scalar") else None
-            acquired = val is True
-            if not acquired:
-                logger.warning(
-                    f"[DB] Could not acquire PostgreSQL transaction-scoped advisory lock {numeric_key} (concurrent execution active)."
-                )
+            while True:
+                res = await session.execute(text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": numeric_key})
+                val = res.scalar() if hasattr(res, "scalar") else None
+                acquired = val is True
+                if acquired:
+                    break
+                if time.monotonic() >= deadline:
+                    logger.warning(
+                        f"[DB] Could not acquire PostgreSQL transaction-scoped advisory lock {numeric_key} "
+                        "(concurrent execution active)."
+                    )
+                    break
+                await asyncio.sleep(0.025)
         except Exception as e:
             logger.critical(f"[DB] PostgreSQL advisory lock failed with error: {e}. BLOCKING execution (Fail-Closed).")
             acquired = False
@@ -725,6 +685,9 @@ async def transactional_advisory_lock(
         return
     else:
         loop = asyncio.get_running_loop()
+        for k in list(_IN_MEMORY_EXECUTION_LOCKS.keys()):
+            if isinstance(k, tuple) and len(k) == 2 and hasattr(k[0], "is_closed") and k[0].is_closed():
+                _IN_MEMORY_EXECUTION_LOCKS.pop(k, None)
         lock = _IN_MEMORY_EXECUTION_LOCKS.setdefault((loop, numeric_key), asyncio.Lock())
         async with lock:
             from monika.core.paths import get_data_dir
@@ -733,26 +696,50 @@ async def transactional_advisory_lock(
             lock_dir = get_data_dir() / "locks"
             lock_dir.mkdir(parents=True, exist_ok=True)
             lock_file = lock_dir / f"advisory_{numeric_key}.lock"
-            guard = None
+            eff_timeout = max(1.0, float(wait_timeout)) if wait_timeout > 0 else 1.0
+            holder_lock = threading.Lock()
+            cancel_flag = threading.Event()
+            acquired_box: list[Optional[FileLockGuard]] = [None]
+
+            def _acquire_guard() -> bool:
+                g = FileLockGuard(lock_file, timeout=eff_timeout, cancel_event=cancel_flag)
+                g.__enter__()
+                with holder_lock:
+                    if cancel_flag.is_set():
+                        g.__exit__(None, None, None)
+                        return False
+                    acquired_box[0] = g
+                return True
+
+            def _release_guard() -> None:
+                with holder_lock:
+                    g = acquired_box[0]
+                    acquired_box[0] = None
+                if g is not None:
+                    g.__exit__(None, None, None)
+
             try:
-
-                def _acquire_guard():
-                    return FileLockGuard(lock_file, timeout=1.0).__enter__()
-
-                guard = await asyncio.to_thread(_acquire_guard)
+                ok = await asyncio.to_thread(_acquire_guard)
+            except asyncio.CancelledError:
+                with holder_lock:
+                    cancel_flag.set()
+                await asyncio.shield(asyncio.to_thread(_release_guard))
+                raise
             except Exception as lock_err:
                 logger.warning(f"[DB] Could not acquire cross-process advisory file lock {numeric_key}: {lock_err}")
                 yield False
                 return
 
+            if not ok:
+                yield False
+                return
+
             try:
+                if upgrade_sqlite_write:
+                    await refresh_sqlite_session_for_write(session, immediate_write=True)
                 yield True
             finally:
-
-                def _release_guard():
-                    guard.__exit__(None, None, None)
-
-                await asyncio.to_thread(_release_guard)
+                await asyncio.shield(asyncio.to_thread(_release_guard))
 
 
 async def close_db() -> None:
@@ -760,9 +747,13 @@ async def close_db() -> None:
     global engine, _engine_loop, _async_session_factory, _FALLBACK_SQLITE_WRITE_LOCK
     from monika.infrastructure.database.sync_engine import dispose_sync_engines
 
-    _SQLITE_WRITE_LOCKS.clear()
-    _FALLBACK_SQLITE_WRITE_LOCK = None
-    _IN_MEMORY_EXECUTION_LOCKS.clear()
+    _SQLITE_WRITE_LOCKS.clear_unlocked()
+    if _FALLBACK_SQLITE_WRITE_LOCK is not None and not _FALLBACK_SQLITE_WRITE_LOCK.locked():
+        _FALLBACK_SQLITE_WRITE_LOCK = None
+    for k, lk in list(_IN_MEMORY_EXECUTION_LOCKS.items()):
+        is_closed_loop = isinstance(k, tuple) and len(k) == 2 and hasattr(k[0], "is_closed") and k[0].is_closed()
+        if is_closed_loop or not lk.locked():
+            _IN_MEMORY_EXECUTION_LOCKS.pop(k, None)
     dispose_sync_engines()
     with _engine_lock:
         eng = engine

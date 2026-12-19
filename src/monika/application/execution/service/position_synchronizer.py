@@ -128,6 +128,40 @@ class PositionSynchronizerComponent(_ExecutionServiceBase):
                     elif reason == DEAL_REASON_TP:
                         logger.info(f"TAKE PROFIT HIT for ticket {pos.mt5_ticket}. PnL: {pos.pnl}")
 
+                    # RC-32: Claim open->closed atomically before updating daily RiskState or TradeOutcome
+                    claimed_close = True
+                    if getattr(pos, "id", None) is not None:
+                        claim_fn = getattr(sync_store, "claim_position_closed", None)
+                        if callable(claim_fn):
+                            try:
+                                import inspect as _inspect
+
+                                claim_res = claim_fn(
+                                    int(pos.id),
+                                    closed_at=pos.closed_at or clock.now(),
+                                    exit_price=getattr(pos, "exit_price", None),
+                                    exit_reason=getattr(pos, "exit_reason", None),
+                                    pnl=getattr(pos, "pnl", None),
+                                    accounting_status=getattr(pos, "accounting_status", None),
+                                    tx=session,
+                                )
+                                claimed_close = bool(await claim_res if _inspect.isawaitable(claim_res) else claim_res)
+                            except Exception as claim_err:
+                                logger.error(
+                                    "[Sync] Failed atomic close claim for position id=%s ticket=%s (failing closed): %s",
+                                    getattr(pos, "id", None),
+                                    pos.mt5_ticket,
+                                    claim_err,
+                                )
+                                claimed_close = False
+                    if not claimed_close:
+                        logger.info(
+                            "[Sync] Skipping duplicate close accounting for position id=%s ticket=%s (already claimed)",
+                            getattr(pos, "id", None),
+                            pos.mt5_ticket,
+                        )
+                        continue
+
                     # Update risk state for ALL natural closures (SL/TP/other)
                     if pos.pnl is not None:
                         try:
@@ -424,6 +458,10 @@ class PositionSynchronizerComponent(_ExecutionServiceBase):
                     await order_store.commit_tx(tx=session)
                     return {"success": True, "paper": True}
 
+            effect_gate = getattr(self, "effect_gate", None)
+            if effect_gate is not None and getattr(effect_gate, "is_aborted", False):
+                return {"success": False, "error": f"EffectGate aborted modification for ticket {ticket}"}
+
             throttler = getattr(self, "rate_throttler", None)
             if throttler is not None:
                 throttle_verdict = await throttler.acquire()
@@ -439,34 +477,40 @@ class PositionSynchronizerComponent(_ExecutionServiceBase):
                     }
 
             adapter = getattr(self, "broker_adapter", None)
-            if adapter is not None and hasattr(adapter, "modify_position"):
-                result = await adapter.modify_position(ticket, sl=sl, tp=tp)
-            else:
-                result = await self.mt5.modify_position(ticket, sl=sl, tp=tp)
-        async with get_session() as session:
-            pos_symbol = "UNKNOWN"
-            db_pos = await sync_store.get_position_by_ticket(ticket, tx=session)
-            if result.get("success"):
-                if db_pos:
-                    pos_symbol = db_pos.symbol or "UNKNOWN"
-                    if sl is not None:
-                        db_pos.sl = sl
-                    if tp is not None:
-                        db_pos.tp = tp
-            elif db_pos and db_pos.symbol:
-                pos_symbol = db_pos.symbol
+            try:
+                async with asyncio.timeout(10.0):
+                    if adapter is not None and hasattr(adapter, "modify_position"):
+                        result = await adapter.modify_position(ticket, sl=sl, tp=tp)
+                    else:
+                        result = await self.mt5.modify_position(ticket, sl=sl, tp=tp)
+            except TimeoutError:
+                return {"success": False, "error": f"Position modification timed out after 10.0s for ticket {ticket}"}
 
-            sync_store.add_order_log(
-                action="modify",
-                symbol=pos_symbol,
-                params_json=json.dumps({"ticket": ticket, "sl": sl, "tp": tp}),
-                requested_by=requested_by,
-                approved_by="execution_service" if result.get("success") else "REJECTED",
-                result_json=json.dumps(result),
-                tx=session,
-            )
-            await order_store.commit_tx(tx=session)
-        return result
+            # RC-18: Persist SL/TP & OrderLog INSIDE ticket_lock to preserve Monotonic SL Guard
+            async with get_session() as session:
+                pos_symbol = "UNKNOWN"
+                db_pos = await sync_store.get_position_by_ticket(ticket, tx=session)
+                if result.get("success"):
+                    if db_pos:
+                        pos_symbol = db_pos.symbol or "UNKNOWN"
+                        if sl is not None:
+                            db_pos.sl = sl
+                        if tp is not None:
+                            db_pos.tp = tp
+                elif db_pos and db_pos.symbol:
+                    pos_symbol = db_pos.symbol
+
+                sync_store.add_order_log(
+                    action="modify",
+                    symbol=pos_symbol,
+                    params_json=json.dumps({"ticket": ticket, "sl": sl, "tp": tp}),
+                    requested_by=requested_by,
+                    approved_by="execution_service" if result.get("success") else "REJECTED",
+                    result_json=json.dumps(result),
+                    tx=session,
+                )
+                await order_store.commit_tx(tx=session)
+            return result
 
     async def apply_immediate_breakeven(
         self,
@@ -479,8 +523,17 @@ class PositionSynchronizerComponent(_ExecutionServiceBase):
             self, only_profit=only_profit, symbol=symbol, requested_by=requested_by, ticket=ticket
         )
 
-    async def reconcile_inflight_orders(self) -> dict:
-        return await _reconcile_inflight_orders_helper(self)
+    async def reconcile_inflight_orders(
+        self,
+        *,
+        cold_boot: bool = False,
+        inflight_grace_seconds: float = 30.0,
+    ) -> dict:
+        return await _reconcile_inflight_orders_helper(
+            self,
+            cold_boot=cold_boot,
+            inflight_grace_seconds=inflight_grace_seconds,
+        )
 
 
 PositionSynchronizerMixin = PositionSynchronizerComponent

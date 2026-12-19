@@ -111,6 +111,39 @@ async def apply_immediate_breakeven(
                     skipped.append({"ticket": ticket_id, "symbol": pos.symbol, "reason": "Position close in progress"})
                     continue
 
+                # RC-35: Re-read fresh Position SL inside ticket_lock and enforce Monotonic SL
+                # so breakeven never widens a trailing profit lock backward to entry!
+                fresh_pos = pos
+                if pos.mt5_ticket is not None and hasattr(sync_store, "get_position_by_ticket"):
+                    reloaded = await sync_store.get_position_by_ticket(pos.mt5_ticket, tx=session)
+                    if reloaded is not None:
+                        fresh_pos = reloaded
+                if getattr(fresh_pos, "status", "open") != "open":
+                    skipped.append({"ticket": ticket_id, "symbol": pos.symbol, "reason": "Position already closed"})
+                    continue
+                raw_sl = getattr(fresh_pos, "sl", None)
+                fresh_sl = float(raw_sl) if raw_sl is not None else None
+                if fresh_sl is not None:
+                    if direction == "buy" and fresh_sl >= eff_be_price:
+                        skipped.append(
+                            {
+                                "ticket": ticket_id,
+                                "symbol": pos.symbol,
+                                "reason": "SL already at/above BE",
+                            }
+                        )
+                        continue
+                    if direction == "sell" and fresh_sl <= eff_be_price:
+                        skipped.append(
+                            {
+                                "ticket": ticket_id,
+                                "symbol": pos.symbol,
+                                "reason": "SL already at/below BE",
+                            }
+                        )
+                        continue
+                pos = fresh_pos
+
                 if getattr(pos, "is_paper", False):
                     pos.sl = eff_be_price
                     ana_id = getattr(pos, "analysis_id", None)
@@ -212,13 +245,22 @@ async def apply_immediate_breakeven(
         }
 
 
-async def reconcile_inflight_orders(synchronizer: Any) -> dict:
-    """Reconcile in-flight orders stuck in INTENT_COMMITTED or SUBMITTED state (C-4)."""
+async def reconcile_inflight_orders(
+    synchronizer: Any,
+    *,
+    cold_boot: bool = False,
+    inflight_grace_seconds: float = 30.0,
+) -> dict:
+    """Reconcile in-flight orders stuck in INTENT_COMMITTED or SUBMITTED state (C-4 / RC-35)."""
     from monika.application.execution.service import position_synchronizer as _ps
 
     _ps.logger.info("[Recovery] Scanning for in-flight orders (INTENT_COMMITTED, SUBMITTED)...")
     reconciled_count = 0
     interrupted_count = 0
+    pending_notifications: list[str] = []
+    claimed_broker_tickets: set[int] = set()
+    claimed_pending_tickets: set[int] = set()
+    now_utc = datetime.now(timezone.utc)
 
     sync_store = _ps.resolve_port("execution_sync_store", _ps.ExecutionSyncStorePort)
     order_store = _ps.resolve_port("execution_order_store", _ps.ExecutionOrderStorePort)
@@ -260,6 +302,21 @@ async def reconcile_inflight_orders(synchronizer: Any) -> dict:
             }
 
         for order in inflight_orders:
+            # RC-35: During runtime reconciliation, never terminate orders still inside grace window.
+            if not cold_boot and inflight_grace_seconds > 0:
+                created_ref = getattr(order, "updated_at", None) or getattr(order, "created_at", None)
+                if created_ref is not None:
+                    ref_utc = (
+                        created_ref if created_ref.tzinfo is not None else created_ref.replace(tzinfo=timezone.utc)
+                    )
+                    if (now_utc - ref_utc).total_seconds() < float(inflight_grace_seconds):
+                        _ps.logger.debug(
+                            "[Recovery] Deferring recent in-flight order %s within grace window (%.1fs)",
+                            order.client_order_id,
+                            inflight_grace_seconds,
+                        )
+                        continue
+
             matched_pos = None
             order_dir = (order.direction or "").lower()
             order_vol = float(order.requested_volume or 0.0)
@@ -267,6 +324,9 @@ async def reconcile_inflight_orders(synchronizer: Any) -> dict:
             order_cid = str(getattr(order, "client_order_id", "") or "").strip()
             if order_cid:
                 for bp in broker_positions:
+                    bp_ticket_raw = bp.get("ticket")
+                    if bp_ticket_raw is not None and int(bp_ticket_raw) in claimed_broker_tickets:
+                        continue
                     bp_cid = str(bp.get("client_order_id") or "").strip()
                     bp_comment = str(bp.get("comment") or "")
                     if bp_cid == order_cid or order_cid in bp_comment:
@@ -275,6 +335,9 @@ async def reconcile_inflight_orders(synchronizer: Any) -> dict:
 
             if matched_pos is None:
                 for bp in broker_positions:
+                    bp_ticket_raw = bp.get("ticket")
+                    if bp_ticket_raw is not None and int(bp_ticket_raw) in claimed_broker_tickets:
+                        continue
                     bp_sym = bp.get("symbol", "")
                     raw_type = bp.get("type")
                     bp_type = str(
@@ -285,6 +348,9 @@ async def reconcile_inflight_orders(synchronizer: Any) -> dict:
                     if bp_sym == order.symbol and bp_type == order_dir and abs(bp_vol - order_vol) < 0.001:
                         matched_pos = bp
                         break
+
+            if matched_pos and matched_pos.get("ticket") is not None:
+                claimed_broker_tickets.add(int(matched_pos["ticket"]))
 
             if matched_pos:
                 ticket = matched_pos.get("ticket")
@@ -343,19 +409,18 @@ async def reconcile_inflight_orders(synchronizer: Any) -> dict:
                     )
 
                 reconciled_count += 1
-                try:
-                    notifier = _ps.AgentNotifier()
-                    await notifier.send_critical(
-                        f"[PERINGATAN] <b>IN-FLIGHT ORDER RECONCILED</b>\n"
-                        f"Order <code>{order.client_order_id}</code> ({order.symbol} {order_dir.upper()} {order_vol} lots)\n"
-                        f"terbukti sudah dieksekusi di broker (Ticket: <code>{ticket}</code> @ {fill_price}).\n"
-                        f"Status order disinkronkan ke FILLED."
-                    )
-                except Exception as exc:
-                    _ps.logger.debug("Reconciled order notification failed for ticket %s: %s", ticket, exc)
+                pending_notifications.append(
+                    f"[PERINGATAN] <b>IN-FLIGHT ORDER RECONCILED</b>\n"
+                    f"Order <code>{order.client_order_id}</code> ({order.symbol} {order_dir.upper()} {order_vol} lots)\n"
+                    f"terbukti sudah dieksekusi di broker (Ticket: <code>{ticket}</code> @ {fill_price}).\n"
+                    f"Status order disinkronkan ke FILLED."
+                )
             else:
                 matched_pending = None
                 for bo in broker_orders:
+                    bo_ticket_raw = bo.get("ticket")
+                    if bo_ticket_raw is not None and int(bo_ticket_raw) in claimed_pending_tickets:
+                        continue
                     bo_sym = bo.get("symbol", "")
                     bo_vol = float(bo.get("volume", 0.0) or bo.get("volume_initial", 0.0))
                     if bo_sym == order.symbol and abs(bo_vol - order_vol) < 0.001:
@@ -364,6 +429,8 @@ async def reconcile_inflight_orders(synchronizer: Any) -> dict:
 
                 if matched_pending:
                     pending_ticket = matched_pending.get("ticket")
+                    if pending_ticket is not None:
+                        claimed_pending_tickets.add(int(pending_ticket))
                     _ps.logger.info(
                         f"[Recovery] In-flight order {order.client_order_id} ({order.symbol}) "
                         f"FOUND as pending order at broker (ticket={pending_ticket}). Retaining SUBMITTED status."
@@ -387,18 +454,22 @@ async def reconcile_inflight_orders(synchronizer: Any) -> dict:
                         details={"reconciled": False, "replay_policy": order.replay_policy},
                     )
                     interrupted_count += 1
-                    try:
-                        notifier = _ps.AgentNotifier()
-                        await notifier.send_critical(
-                            f" <b>IN-FLIGHT ORDER INTERRUPTED</b>\n"
-                            f"Order <code>{order.client_order_id}</code> ({order.symbol} {order_dir.upper()})\n"
-                            f"berada dalam status in-flight saat crash/restart.\n"
-                            f"Tidak ditemukan di broker. Diberi status INTERRUPTED (tidak di-re-execute)."
-                        )
-                    except Exception as exc:
-                        _ps.logger.debug("Interrupted order notification failed for %s: %s", order.client_order_id, exc)
+                    pending_notifications.append(
+                        f" <b>IN-FLIGHT ORDER INTERRUPTED</b>\n"
+                        f"Order <code>{order.client_order_id}</code> ({order.symbol} {order_dir.upper()})\n"
+                        f"berada dalam status in-flight saat crash/restart.\n"
+                        f"Tidak ditemukan di broker. Diberi status INTERRUPTED (tidak di-re-execute)."
+                    )
 
         await order_store.commit_tx(tx=session)
+
+    # RC-35: Dispatch Telegram alerts AFTER DB commit so network awaits never hold DB transactions.
+    for msg in pending_notifications:
+        try:
+            notifier = _ps.AgentNotifier()
+            await notifier.send_critical(msg)
+        except Exception as exc:
+            _ps.logger.debug("In-flight reconciliation notification failed: %s", exc)
 
     _ps.logger.info(
         f"[Recovery] In-flight reconciliation finished: "

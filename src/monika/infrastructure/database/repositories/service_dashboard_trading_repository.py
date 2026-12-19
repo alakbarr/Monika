@@ -147,6 +147,26 @@ class SqlAlchemyServiceDashboardTradingRepository:
         session: Any = tx
         return (await session.execute(select(AssetAnalysis).where(AssetAnalysis.id == trade_id))).scalar_one_or_none()
 
+    async def claim_trigger_for_approval(
+        self,
+        *,
+        trade_id: int,
+        allowed_statuses: tuple[str, ...] = ("pending", "pending_approval"),
+        new_status: str = "executing",
+        tx: object,
+    ) -> bool:
+        """Atomically claim a TradeTrigger for HITL execution (rowcount == 1)."""
+        from sqlalchemy import update
+
+        session: Any = tx
+        res = await session.execute(
+            update(TradeTrigger)
+            .where(TradeTrigger.id == int(trade_id), TradeTrigger.status.in_(allowed_statuses))
+            .values(status=new_status)
+            .execution_options(synchronize_session=False)
+        )
+        return int(getattr(res, "rowcount", 0) or 0) == 1
+
     async def finalize_trigger_approval(
         self,
         *,

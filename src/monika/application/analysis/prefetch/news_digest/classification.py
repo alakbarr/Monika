@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import time
-import weakref
 from datetime import timedelta
 from typing import Any
 
@@ -40,17 +39,14 @@ from monika.application.analysis.prefetch.news_digest.helpers import (
 )
 
 
-_CLASSIFICATION_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
+from monika.core.primitives.async_locks import LoopBoundAsyncLock
+
+_CLASSIFICATION_LOCKS = LoopBoundAsyncLock()
 
 
 def get_news_classification_lock() -> asyncio.Lock:
     """Return the event-loop-scoped lock serializing classify_unscored_news passes."""
-    loop = asyncio.get_running_loop()
-    lock = _CLASSIFICATION_LOCKS.get(loop)
-    if lock is None:
-        lock = asyncio.Lock()
-        _CLASSIFICATION_LOCKS[loop] = lock
-    return lock
+    return _CLASSIFICATION_LOCKS.get()
 
 
 class NewsClassificationComponent(_NewsDigestBase):

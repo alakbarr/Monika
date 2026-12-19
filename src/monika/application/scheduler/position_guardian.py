@@ -133,6 +133,7 @@ class PositionGuardian:
 
             # Get open and orphan_pending_close positions
             store = _trade_store()
+            gen_before = getattr(self.state_cache, "generation", None)
             all_active_positions: list[Any] = await store.list_positions_by_status(
                 statuses=["open", "orphan_pending_close"],
                 tx=session,
@@ -151,12 +152,21 @@ class PositionGuardian:
                 for p in all_active_positions
                 if getattr(p, "status", "") == "orphan_pending_close" and getattr(p, "symbol", None)
             }
-            self.state_cache.update_snapshot(
-                open_symbols=open_syms,
-                orphan_symbols=orphan_syms,
-                kill_switch_active=kill_active,
-                disk_kill_active=disk_kill_active,
-            )
+            if gen_before is not None:
+                self.state_cache.update_snapshot(
+                    open_symbols=open_syms,
+                    orphan_symbols=orphan_syms,
+                    kill_switch_active=kill_active,
+                    disk_kill_active=disk_kill_active,
+                    expected_generation=gen_before,
+                )
+            else:
+                self.state_cache.update_snapshot(
+                    open_symbols=open_syms,
+                    orphan_symbols=orphan_syms,
+                    kill_switch_active=kill_active,
+                    disk_kill_active=disk_kill_active,
+                )
 
             if not all_active_positions:
                 return {"checked": True, "action_taken": False, "positions_checked": 0}

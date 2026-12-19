@@ -19,6 +19,7 @@ from typing import Any, AsyncContextManager, Optional
 from monika.application.scheduler import _trigger_actions, _trigger_evaluators
 from monika.core.config.strategy_profiles import is_classic_stage2_disabled
 from monika.core.primitives import clock as clock
+from monika.core.primitives.async_locks import LoopBoundAsyncLock
 from monika.domain.ports.scheduler_trigger_store_port import SchedulerTriggerStorePort
 
 logger = logging.getLogger("TradingAgent.TriggerChecker")
@@ -106,6 +107,12 @@ class TriggerChecker:
         Returns:
             Dict hasil cek (jumlah fired, aset direanalisis, dll).
         """
+        if not hasattr(self, "_run_lock"):
+            self._run_lock = LoopBoundAsyncLock()
+        async with self._run_lock:
+            return await self._run_once_locked()
+
+    async def _run_once_locked(self) -> dict:
         async with get_session() as session:
             await self._expire_stale_triggers(session)
             pending = await self._get_pending_triggers(session)
@@ -162,6 +169,23 @@ class TriggerChecker:
                                 )
                                 continue
                         async with get_session() as session:
+                            claim_fn = getattr(store, "claim_trigger_for_execution", None)
+                            if callable(claim_fn):
+                                import inspect as _inspect
+
+                                claim_res = claim_fn(
+                                    trigger_id=trigger.id,
+                                    allowed_statuses=("pending",),
+                                    new_status="fired",
+                                    fired_at=datetime.now(timezone.utc),
+                                    tx=session,
+                                )
+                                claimed = bool(await claim_res if _inspect.isawaitable(claim_res) else claim_res)
+                                if not claimed:
+                                    logger.info(
+                                        f"[TriggerChecker] Skipping trigger {trigger.id}: already claimed concurrently."
+                                    )
+                                    continue
                             symbol = await self._fire_trigger(session, trigger)
                         fired_count += 1
 

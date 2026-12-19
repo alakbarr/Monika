@@ -16,7 +16,6 @@ import tempfile
 import threading
 import time
 from typing import Any, Callable, Optional
-import weakref
 
 from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError
 from monika.infrastructure.llm.rate_limiting.streaming import (
@@ -251,17 +250,12 @@ class OpenCodeACPWorker:
         self._active_turns: int = 0
         self._request_count: int = 0
         self._recycle_pending: bool = False
-        self._loop_semaphores: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
-            weakref.WeakKeyDictionary()
-        )
+        from monika.core.primitives.async_locks import LoopBoundAsyncSemaphore
+
+        self._loop_semaphores = LoopBoundAsyncSemaphore(self._max_concurrent_sessions)
 
     def _get_loop_semaphore(self) -> asyncio.Semaphore:
-        loop = asyncio.get_running_loop()
-        sem = self._loop_semaphores.get(loop)
-        if sem is None:
-            sem = asyncio.Semaphore(self._max_concurrent_sessions)
-            self._loop_semaphores[loop] = sem
-        return sem
+        return self._loop_semaphores.get()
 
     def _next_rpc_id(self) -> int:
         with self._proc_lock:

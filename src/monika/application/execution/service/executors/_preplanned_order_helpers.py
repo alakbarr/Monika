@@ -42,8 +42,8 @@ async def evaluate_gate_and_submit_preplanned(
     from monika.application.execution.service.order_executor import (
         ExecutionResult,
         mark_analysis_executed,
-        transactional_advisory_lock,
     )
+    from monika.application.execution.service.submission_gateway import OrderSubmissionGateway
 
     order_store = _pe.resolve_port("execution_order_store", _pe.ExecutionOrderStorePort)
     analysis_obj = None
@@ -118,8 +118,38 @@ async def evaluate_gate_and_submit_preplanned(
         await executor._log_result(session, res, eff_analysis_id)
         return res
 
-    # 4. Immediate execution via transactional advisory lock
-    async with transactional_advisory_lock(session, lock_key=f"exec_{symbol}") as is_locked:
+    # Run rate throttler outside portfolio/symbol locks
+    throttler = getattr(executor, "rate_throttler", None)
+    if throttler is not None:
+        throttle_verdict = await throttler.wait_and_acquire(timeout=5.0)
+        if not throttle_verdict.allowed:
+            elapsed = (_pe.clock.now() - start).total_seconds() * 1000
+            _pe.logger.warning(f"[RateThrottler] Preplanned order throttled for {symbol}: {throttle_verdict.reason}")
+            return ExecutionResult(
+                symbol=symbol,
+                analysis_id=eff_analysis_id,
+                decision=decision,
+                sizing=sizing,
+                risk_approved=False,
+                risk_checks_passed=verdict.checks_passed,
+                risk_checks_failed=verdict.checks_failed + ["order_rate_throttled"],
+                risk_rejection_reasons=[
+                    f"Order rate throttled: {throttle_verdict.reason}. Retry after {throttle_verdict.retry_after}s"
+                ],
+                executed=False,
+                mt5_ticket=None,
+                executed_price=None,
+                executed_lots=None,
+                mt5_error=f"Throttled: {throttle_verdict.reason}",
+                position_id=None,
+                timestamp=start,
+                elapsed_ms=elapsed,
+            )
+
+    # 4. Canonical portfolio + symbol advisory locks (strict DAG order)
+    async with OrderSubmissionGateway.acquire_symbol_locks(
+        session, [symbol], include_portfolio_lock=True, auto_release_idempotency=False
+    ) as is_locked:
         if not is_locked:
             elapsed = (_pe.clock.now() - start).total_seconds() * 1000
             return ExecutionResult(
@@ -356,40 +386,14 @@ async def evaluate_gate_and_submit_preplanned(
         except Exception as e:
             _pe.logger.debug(f"Event store emit order.intent failed: {e}")
 
-        throttler = getattr(executor, "rate_throttler", None)
-        if throttler is not None:
-            throttle_verdict = await throttler.wait_and_acquire(timeout=5.0)
-            if not throttle_verdict.allowed:
-                elapsed = (_pe.clock.now() - start).total_seconds() * 1000
-                _pe.logger.warning(
-                    f"[RateThrottler] Preplanned order throttled for {symbol}: {throttle_verdict.reason}"
-                )
-                await executor._transition_order_state(
-                    session,
-                    order,
-                    _pe.OrderStatus.REJECTED,
-                    reason=f"Order rate throttled: {throttle_verdict.reason}",
-                )
-                return ExecutionResult(
-                    symbol=symbol,
-                    analysis_id=eff_analysis_id,
-                    decision=decision,
-                    sizing=sizing,
-                    risk_approved=False,
-                    risk_checks_passed=verdict.checks_passed,
-                    risk_checks_failed=verdict.checks_failed + ["order_rate_throttled"],
-                    risk_rejection_reasons=[
-                        f"Order rate throttled: {throttle_verdict.reason}. Retry after {throttle_verdict.retry_after}s"
-                    ],
-                    executed=False,
-                    mt5_ticket=None,
-                    executed_price=None,
-                    executed_lots=None,
-                    mt5_error=f"Throttled: {throttle_verdict.reason}",
-                    position_id=None,
-                    timestamp=start,
-                    elapsed_ms=elapsed,
-                )
+        # RC-40: Commit Order(SUBMITTED) on file-backed SQLite before broker RPC.
+        commit_intent_fn = getattr(order_store, "commit_sqlite_intent_if_durable", None)
+        if callable(commit_intent_fn):
+            import inspect as _inspect
+
+            ci_res = commit_intent_fn(tx=session)
+            if _inspect.isawaitable(ci_res):
+                await ci_res
 
         try:
             if executor.broker_adapter is None:
@@ -573,9 +577,24 @@ async def evaluate_gate_and_submit_preplanned(
             retcode = mt5_result.get("retcode")
             is_ambiguous = (
                 bool(mt5_result.get("reconciliation_required"))
+                or bool(mt5_result.get("ambiguous"))
+                or str(mt5_result.get("status") or "").strip().upper().startswith("AMBIGUOUS")
                 or retcode in (-1, 10011, 10012, 10031)
                 or any(
-                    tok in err_text.lower() for tok in ("timeout", "timed out", "disconnect", "connection", "network")
+                    tok in err_text.lower()
+                    for tok in (
+                        "timeout",
+                        "timed out",
+                        "disconnect",
+                        "connection",
+                        "network",
+                        "already in flight",
+                        "gateway error 502",
+                        "gateway error 503",
+                        "gateway error 504",
+                        "gateway error 409",
+                        "ambiguous",
+                    )
                 )
             )
             if is_ambiguous:

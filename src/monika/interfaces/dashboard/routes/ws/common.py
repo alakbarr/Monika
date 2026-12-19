@@ -42,6 +42,28 @@ MAX_ACTIVE_WEBSOCKETS = 100
 _VALID_SESSION_ID_RE = re.compile(r"^[a-zA-Z0-9:_-]{1,96}$")
 _FALLBACK_WS_SECURITY: WeakKeyDictionary[object, tuple[str, Optional[str]]] = WeakKeyDictionary()
 _DEVICE_WS_CONNECTIONS: dict[str, set[WebSocket]] = {}
+_PENDING_WS_RESERVATIONS: set[object] = set()
+
+
+def try_reserve_ws_slot(websocket: object, active_set: set[Any], *, limit: int = MAX_ACTIVE_WEBSOCKETS) -> bool:
+    """Synchronously reserve a WebSocket capacity slot before accept()/auth awaits (RC-14)."""
+    if websocket in active_set or websocket in _PENDING_WS_RESERVATIONS:
+        return True
+    if (len(active_set) + len(_PENDING_WS_RESERVATIONS)) >= int(limit):
+        return False
+    _PENDING_WS_RESERVATIONS.add(websocket)
+    return True
+
+
+def promote_ws_reservation(websocket: Any, active_set: set[Any]) -> None:
+    """Promote a reserved slot into ``active_set`` once handshake authentication succeeds."""
+    _PENDING_WS_RESERVATIONS.discard(websocket)
+    active_set.add(websocket)
+
+
+def release_ws_reservation(websocket: object) -> None:
+    """Release an unpromoted pending WebSocket reservation on auth failure, cancel, or disconnect."""
+    _PENDING_WS_RESERVATIONS.discard(websocket)
 
 
 def register_device_ws(device_id: Optional[str], websocket: WebSocket) -> None:

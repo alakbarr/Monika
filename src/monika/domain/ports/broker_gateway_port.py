@@ -136,7 +136,7 @@ class OrderIdempotencyPort(Protocol):
     async def mark_completed(
         self,
         key: str,
-        ticket: int,
+        ticket: Optional[int],
         metadata: Optional[Mapping[str, object]] = None,
     ) -> None:
         """Record successful broker ticket completion for `key`."""

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BookOpen, ExternalLink, RefreshCw, Search, X } from 'lucide-react';
 import { api } from '../../../lib/api';
 import { fmt } from '../../../lib/formatters';
@@ -34,7 +34,9 @@ export const NewsFeedWorkspace: React.FC = () => {
   const [fetchingFull, setFetchingFull] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
 
+  const loadSeqRef = useRef(0);
   const loadFeed = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setErrorMsg(null);
     try {
@@ -48,18 +50,23 @@ export const NewsFeedWorkspace: React.FC = () => {
         limit: 25,
         offset,
       });
+      if (seq !== loadSeqRef.current) return;
       setItems(asArray<NewsFeedItem>(res.items));
       setSources(asArray<string>(res.sources));
       setTotal(res.total ?? 0);
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       setErrorMsg(formatErrorMessage(err));
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
   }, [sourceFilter, impactFilter, symbolFilter, searchQuery, excludeTwitter, offset]);
 
   useEffect(() => {
     void loadFeed();
+    return () => {
+      loadSeqRef.current += 1;
+    };
   }, [loadFeed]);
 
   const handleOpenArticle = (item: NewsFeedItem) => {

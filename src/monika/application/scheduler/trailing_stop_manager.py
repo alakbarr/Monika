@@ -114,6 +114,7 @@ class TrailingStopManager:
 
             eff_dry = bool(getattr(self.execution_service, "dry_run", False)) if self.execution_service else False
             eff_is_paper = resolve_paper_trading_enabled(self.settings, dry_run=eff_dry)
+            gen_before = getattr(self.state_cache, "generation", None)
             if prefetched_positions is not None:
                 open_positions = [
                     p for p in prefetched_positions if bool(getattr(p, "is_paper", False)) == eff_is_paper
@@ -131,7 +132,10 @@ class TrailingStopManager:
             from monika.domain.market.instrument_identity import canonical_tick_symbol
 
             open_symbols = {canonical_tick_symbol(p.symbol) for p in open_positions if getattr(p, "symbol", None)}
-            self.state_cache.update_snapshot(open_symbols=open_symbols)
+            if gen_before is not None:
+                self.state_cache.update_snapshot(open_symbols=open_symbols, expected_generation=gen_before)
+            else:
+                self.state_cache.update_snapshot(open_symbols=open_symbols)
 
             if not open_positions:
                 await self.order_emulator.sync_positions([])
@@ -424,6 +428,7 @@ class TrailingStopManager:
         store = _trade_store()
         try:
             async with get_session() as session:
+                gen_before = getattr(self.state_cache, "generation", None)
                 positions: list[Any] = await store.list_positions_by_status(
                     statuses=["open"],
                     is_paper=bool(eff_is_paper),
@@ -432,7 +437,10 @@ class TrailingStopManager:
                 )
 
                 if not positions:
-                    self.state_cache.mark_symbol_closed(sym_clean)
+                    if gen_before is not None:
+                        self.state_cache.mark_symbol_closed(sym_clean, expected_generation=gen_before)
+                    else:
+                        self.state_cache.mark_symbol_closed(sym_clean)
                     return
 
                 self.state_cache.mark_symbol_open(sym_clean)

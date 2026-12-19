@@ -181,6 +181,7 @@ class ProposalOrderComponent(_ExecutionServiceBase):
         }
 
         lock_settled = False
+        dispatched_to_preplanned = False
         try:
             # Mandatory RiskGate proposal check before admission
             risk_gate = getattr(self, "gate", None) or getattr(self, "risk_gate", None)
@@ -297,6 +298,7 @@ class ProposalOrderComponent(_ExecutionServiceBase):
                     elapsed_ms=elapsed,
                 )
 
+            dispatched_to_preplanned = True
             res = await self.execute_preplanned_order(
                 session=session,
                 symbol=proposal.symbol,
@@ -315,18 +317,38 @@ class ProposalOrderComponent(_ExecutionServiceBase):
             except Exception as hook_err:
                 logger.debug(f"[OrderExecutor] post_order hook notice: {hook_err}")
 
+            from monika.application.execution.service.submission_gateway import OrderSubmissionGateway
+
             lock_settled = True
-            if res.executed and res.mt5_ticket:
-                await guard.mark_completed(idem_key, ticket=res.mt5_ticket)
+            checks_failed = list(getattr(res, "risk_checks_failed", []) or [])
+            is_ambiguous = (
+                "broker_submit_timeout_reconciliation_required" in checks_failed
+                or OrderSubmissionGateway.is_ambiguous_result({"error": res.mt5_error or ""})
+            )
+            if res.executed:
+                await OrderSubmissionGateway.mark_idempotency_completed(guard, idem_key, ticket=res.mt5_ticket)
+            elif is_ambiguous:
+                await OrderSubmissionGateway.mark_idempotency_ambiguous(
+                    guard, idem_key, res.mt5_error or "Ambiguous proposal execution outcome"
+                )
             elif not res.risk_approved:
-                await guard.release_lock(idem_key)
+                await OrderSubmissionGateway.release_idempotency_if_unsettled(guard, idem_key)
             else:
-                await guard.mark_failed(idem_key, error=res.mt5_error or "Order execution failed")
+                await OrderSubmissionGateway.mark_idempotency_failed(
+                    guard, idem_key, res.mt5_error or "Order execution failed"
+                )
 
             return res
         finally:
             if not lock_settled:
-                await guard.release_lock(idem_key)
+                from monika.application.execution.service.submission_gateway import OrderSubmissionGateway
+
+                if dispatched_to_preplanned:
+                    await OrderSubmissionGateway.mark_idempotency_ambiguous(
+                        guard, idem_key, "Proposal execution aborted/raised after dispatch"
+                    )
+                else:
+                    await OrderSubmissionGateway.release_idempotency_if_unsettled(guard, idem_key)
 
 
 ProposalOrderMixin = ProposalOrderComponent

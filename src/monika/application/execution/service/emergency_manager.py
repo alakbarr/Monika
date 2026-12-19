@@ -5,13 +5,14 @@ from contextlib import nullcontext
 import json
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Optional
 
 import monika.core.primitives.clock as clock
 from monika.core.container import resolve_port
 from monika.application.execution.service._emergency_kill_helpers import (
     cancel_pending_orders_before_flatten,
     cleanup_orphaned_paper_trades_on_kill,
+    claim_position_closed_safe,
     disarm_sentinels_and_rearm_db_on_failure,
     is_db_lock_or_timeout as _is_db_lock_or_timeout,
     is_kill_switch_db_locked_hint,
@@ -27,6 +28,11 @@ from monika.application.execution.service._emergency_paper_close import (
 )
 from monika.application.execution.service.base import _ExecutionServiceBase
 from monika.core.config.settings import get_paper_trading_config, resolve_mt5_magic
+from monika.core.primitives.async_locks import (
+    LoopBoundAsyncLock,
+    LoopBoundKeyedLocks,
+    ReentrantAsyncLock,
+)
 from monika.domain.ports.execution_store_port import (
     ExecutionOrderStorePort,
     ExecutionSyncStorePort,
@@ -62,35 +68,8 @@ def AgentNotifier() -> NotificationPort:
     return resolve_port("notification_port", NotificationPort)
 
 
-class _ReentrantAsyncLock(asyncio.Lock):
-    """An asyncio Lock that allows re-entrant acquisition by the same asyncio.Task."""
-
-    def __init__(self):
-        super().__init__()
-        self._owner: Optional[asyncio.Task] = None
-        self._count: int = 0
-
-    async def acquire(self) -> Literal[True]:
-        current = asyncio.current_task()
-        if self._owner is current:
-            self._count += 1
-            return True
-        await super().acquire()
-        self._owner = current
-        self._count = 1
-        return True
-
-    def release(self) -> None:
-        current = asyncio.current_task()
-        if self._owner is not current:
-            raise RuntimeError("Cannot release an un-acquired lock or lock owned by another task")
-        self._count -= 1
-        if self._count == 0:
-            self._owner = None
-            super().release()
-
-    def locked(self) -> bool:
-        return super().locked()
+class _ReentrantAsyncLock(ReentrantAsyncLock):
+    """Backward-compatible alias inheriting canonical core ``ReentrantAsyncLock``."""
 
 
 def _compute_holding_hours(closed_at: Optional[datetime], opened_at: Optional[datetime]) -> float:
@@ -106,14 +85,14 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
     """Mixin untuk penutupan posisi darurat dan kill-switch proteksi modal."""
 
     def get_ticket_lock(self, ticket: int) -> asyncio.Lock:
-        """Get or create canonical per-ticket mutex lock to synchronize order actions."""
-        if not hasattr(self, "_ticket_locks"):
-            self._ticket_locks = {}
-        if len(self._ticket_locks) >= 500:
+        """Get or create canonical loop-safe re-entrant per-ticket mutex lock."""
+        if hasattr(self, "_ticket_locks") and isinstance(self._ticket_locks, dict) and len(self._ticket_locks) >= 500:
             unlocked = [t for t, lk in self._ticket_locks.items() if not lk.locked()]
             for t in unlocked[:250]:
                 self._ticket_locks.pop(t, None)
-        return self._ticket_locks.setdefault(ticket, _ReentrantAsyncLock())
+        if not hasattr(self, "_ticket_lock_registry"):
+            self._ticket_lock_registry = LoopBoundKeyedLocks(lock_factory=_ReentrantAsyncLock, max_keys=512)
+        return self._ticket_lock_registry.get(int(ticket))
 
     async def close_position_by_ticket(
         self,
@@ -130,8 +109,11 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
         if not hasattr(self, "_closing_tickets"):
             self._closing_tickets = set()
 
-        if ticket_lock.locked():
-            logger.warning(f"Position {ticket} lock already held, skipping duplicate close request from {requested_by}")
+        # RC-18: Never reject just because modify_position_sl_tp holds ticket_lock — wait for it!
+        if ticket in self._closing_tickets:
+            logger.warning(
+                f"Position {ticket} close already in progress, skipping duplicate request from {requested_by}"
+            )
             return {"success": False, "error": f"Close already in progress for ticket {ticket}"}
 
         try:
@@ -181,11 +163,30 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
                     logger.critical(f"Liquidation timed out after 15.0s for ticket {ticket}")
                     result = {"success": False, "error": f"Liquidation timed out after 15.0s for ticket {ticket}"}
 
+                # Fetch equity outside final DB write transaction to keep SQLite lock brief.
+                pre_fetched_equity: Optional[float] = None
+                if result.get("success") and result.get("profit") is not None:
+                    raw_eq = await self._get_equity()
+                    if asyncio.iscoroutine(raw_eq):
+                        raw_eq = await raw_eq
+                    try:
+                        pre_fetched_equity = float(raw_eq) if raw_eq is not None else None
+                    except TypeError, ValueError:
+                        pre_fetched_equity = None
+                    if not pre_fetched_equity or pre_fetched_equity <= 0:
+                        if self.dry_run:
+                            pre_fetched_equity = float(
+                                get_paper_trading_config(self.settings).get("initial_balance", 10000.0)
+                            )
+                        else:
+                            pre_fetched_equity = None
+
                 async with get_session() as session:
                     # Update DB position record
                     db_pos = await sync_store.get_position_by_ticket(ticket, tx=session)
 
                     if db_pos and result.get("success"):
+                        was_open = getattr(db_pos, "status", "open") == "open"
                         is_partial = await apply_live_ticket_close_accounting(
                             db_pos=db_pos,
                             ticket=ticket,
@@ -198,29 +199,24 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
                             logger=logger,
                         )
 
-                        # Update risk state
-                        if result.get("profit") is not None:
-                            equity = await self._get_equity()
-                            if asyncio.iscoroutine(equity):
-                                equity = await equity
-                            try:
-                                equity = float(equity) if equity is not None else None
-                            except TypeError, ValueError:
-                                equity = None
-                            if not equity or equity <= 0:
-                                if self.dry_run:
-                                    equity = float(
-                                        get_paper_trading_config(self.settings).get("initial_balance", 10000.0)
-                                    )
-                                else:
-                                    equity = None
+                        # RC-32: Atomically claim open->closed transition before updating RiskState PnL/drawdown
+                        claimed_full_close = await claim_position_closed_safe(
+                            sync_store=sync_store,
+                            db_pos=db_pos,
+                            is_partial=is_partial,
+                            was_open=was_open,
+                            session=session,
+                        )
+
+                        # Update risk state ONLY if this caller won the transition claim (zero double-counting)
+                        if claimed_full_close and result.get("profit") is not None:
                             await self.gate.update_risk_state(
                                 session=session,
                                 pnl_delta=result["profit"],
-                                equity=equity,
+                                equity=pre_fetched_equity,
                             )
 
-                        if db_pos.analysis_id and not is_partial:
+                        if claimed_full_close and db_pos.analysis_id and not is_partial:
                             try:
                                 from monika.application.analysis.memory.outcome_linker import OutcomeLinker
 
@@ -429,7 +425,7 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
         import asyncio
 
         if not hasattr(self, "_kill_lock"):
-            self._kill_lock = asyncio.Lock()
+            self._kill_lock = LoopBoundAsyncLock()
 
         async with self._kill_lock:
             logger.critical(f"KILL SWITCH ACTIVATED: {reason}")
@@ -522,9 +518,25 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
                                 for pos in open_db_positions:
                                     is_paper_pos = getattr(pos, "is_paper", False) or getattr(self, "dry_run", False)
                                     if is_paper_pos or not pos.mt5_ticket:
-                                        close_res = await self._close_paper_position(
-                                            temp_session, pos, requested_by="kill_switch", reason=reason
-                                        )
+                                        p_ticket = getattr(pos, "mt5_ticket", None) or getattr(pos, "id", None)
+                                        if p_ticket is not None and hasattr(self, "get_ticket_lock"):
+                                            try:
+                                                async with asyncio.timeout(1.0):
+                                                    async with self.get_ticket_lock(int(p_ticket)):
+                                                        close_res = await self._close_paper_position(
+                                                            temp_session,
+                                                            pos,
+                                                            requested_by="kill_switch",
+                                                            reason=reason,
+                                                        )
+                                            except TimeoutError:
+                                                close_res = await self._close_paper_position(
+                                                    temp_session, pos, requested_by="kill_switch", reason=reason
+                                                )
+                                        else:
+                                            close_res = await self._close_paper_position(
+                                                temp_session, pos, requested_by="kill_switch", reason=reason
+                                            )
                                         paper_closed_count += 1
                                         rec_id = close_res.get("paper_record_id")
                                         if rec_id is not None:
@@ -766,7 +778,12 @@ class EmergencyManagerComponent(_ExecutionServiceBase):
                         continue
                     if filter_type == "loss_only" and pnl >= 0:
                         continue
-                    await self._close_paper_position(session, db_pos, requested_by=requested_by, reason=reason)
+                    p_ticket = getattr(db_pos, "mt5_ticket", None) or getattr(db_pos, "id", None)
+                    if p_ticket is not None and hasattr(self, "get_ticket_lock"):
+                        async with self.get_ticket_lock(int(p_ticket)):
+                            await self._close_paper_position(session, db_pos, requested_by=requested_by, reason=reason)
+                    else:
+                        await self._close_paper_position(session, db_pos, requested_by=requested_by, reason=reason)
                     closed_tickets.append(f"paper_{db_pos.id}")
 
         return {

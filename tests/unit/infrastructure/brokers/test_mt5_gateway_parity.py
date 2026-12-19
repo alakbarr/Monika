@@ -445,6 +445,8 @@ def test_gateway_idempotency_cache_helpers() -> None:
         await cache.complete("k1", {"success": True, "ticket": 1})
         assert await cache.begin("k1") == ("COMPLETED", {"success": True, "ticket": 1})
         await cache.release("k1")
+        assert await cache.begin("k1") == ("COMPLETED", {"success": True, "ticket": 1})
+        await cache.release("k1", force=True)
         assert await cache.begin("k1") == ("ACQUIRED", None)
 
         # Fill capacity >= max_entries=16 and force expiry pruning
@@ -718,11 +720,16 @@ async def test_gateway_auth_errors_edge_branches_and_fail_closed_paths(
         assert err_no_idem["success"] is False
         err_sub = await adapter.submit_order({"symbol": "EURUSD", "volume": 0.1, "client_order_id": "exc_1"})
         assert err_sub["success"] is False
+        assert err_sub.get("ambiguous") is True
+        err_ambig_retry = await adapter.submit_order({"symbol": "EURUSD", "volume": 0.1, "client_order_id": "exc_1"})
+        assert "409" in err_ambig_retry["error"]
         broker.raise_on_submit = HTTPException(status_code=400, detail="Bad broker params")
-        err_http = await adapter.submit_order({"symbol": "EURUSD", "volume": 0.1, "client_order_id": "exc_1"})
+        err_http = await adapter.submit_order({"symbol": "EURUSD", "volume": 0.1, "client_order_id": "exc_http_400"})
         assert "400" in err_http["error"]
         broker.raise_on_submit = None
-        ok_after_exc = await adapter.submit_order({"symbol": "EURUSD", "volume": 0.1, "client_order_id": "exc_1"})
+        ok_after_exc = await adapter.submit_order(
+            {"symbol": "EURUSD", "volume": 0.1, "client_order_id": "exc_http_400"}
+        )
         assert ok_after_exc["success"] is True
 
         # Timeout (504) keeps ambiguity lock -> concurrent/second retry gets 409 conflict

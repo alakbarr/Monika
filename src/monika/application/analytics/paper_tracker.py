@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import weakref
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -39,23 +38,19 @@ from monika.domain.ports.analytics_store_port import (
     PaperTrackerStorePort,
     PaperTradeView,
 )
+from monika.core.primitives.async_locks import LoopBoundAsyncLock
 from monika.domain.ports.notification_port import NotificationPort
 
 logger = logging.getLogger("TradingAgent.PaperTracker")
 
-_PAPER_TRACKER_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
+_PAPER_TRACKER_LOCK = LoopBoundAsyncLock()
 _get_paper_initial_balance = get_paper_initial_balance
 _savepoint_ctx = savepoint_ctx
 
 
 def _get_paper_tracker_lock() -> asyncio.Lock:
-    """Return a loop-scoped AsyncIO lock so tests across event loops never clash."""
-    loop = asyncio.get_running_loop()
-    lock = _PAPER_TRACKER_LOCKS.get(loop)
-    if lock is None:
-        lock = asyncio.Lock()
-        _PAPER_TRACKER_LOCKS[loop] = lock
-    return lock
+    """Return a loop-scoped AsyncIO lock without Python 3.14 WeakKeyDictionary GC leaks."""
+    return _PAPER_TRACKER_LOCK.get()
 
 
 class PaperTracker:

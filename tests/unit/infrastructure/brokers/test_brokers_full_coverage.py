@@ -1016,9 +1016,15 @@ async def test_idempotency_guard_full_coverage_real_sqlite(
         state=IdempotencyState.FAILED,
         expires_at=time.time() + 60.0,
     )
+    ok_fail_cooldown, reason_fail_cd = await guard.acquire_lock("failed_k", "EURUSD", "BUY")
+    assert ok_fail_cooldown is False
+    assert "FAILED cooldown" in (reason_fail_cd or "")
+    assert "expired_k" not in guard._records
+
+    # Once FAILED cooldown expires, re-acquisition succeeds
+    guard._records["failed_k"].expires_at = time.time() - 1.0
     ok_fail_reacq, _ = await guard.acquire_lock("failed_k", "EURUSD", "BUY", metadata={"nonce": "abcd1234ef"})
     assert ok_fail_reacq is True
-    assert "expired_k" not in guard._records
 
     # In-memory IN_FLIGHT and COMPLETED blocks
     ok_dup, reason_dup = await guard.acquire_lock("failed_k", "EURUSD", "BUY")

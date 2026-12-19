@@ -55,10 +55,20 @@ pub fn classify_ws_url(raw_url: &str) -> Result<(Url, crate::pinned_transport::T
     Ok((parsed, policy))
 }
 
-#[derive(Default)]
 pub struct PinnedWsManager {
     next_id: AtomicU64,
     sessions: Arc<RwLock<HashMap<u64, mpsc::UnboundedSender<WsCommand>>>>,
+    conn_permits: Arc<tokio::sync::Semaphore>,
+}
+
+impl Default for PinnedWsManager {
+    fn default() -> Self {
+        Self {
+            next_id: AtomicU64::new(0),
+            sessions: Arc::new(RwLock::new(HashMap::new())),
+            conn_permits: Arc::new(tokio::sync::Semaphore::new(MAX_ACTIVE_WS_CONNECTIONS)),
+        }
+    }
 }
 
 enum WsCommand {
@@ -85,12 +95,10 @@ impl PinnedWsManager {
         )
         .map_err(|e| e.to_string())?;
 
-        {
-            let guard = self.sessions.read().await;
-            if guard.len() >= MAX_ACTIVE_WS_CONNECTIONS {
-                return Err("Maximum active pinned WebSocket connections reached".to_string());
-            }
-        }
+        // RC-23: Acquire RAII semaphore permit BEFORE awaiting network connect (zero TOCTOU/leak).
+        let permit = Arc::clone(&self.conn_permits)
+            .try_acquire_owned()
+            .map_err(|_| "Maximum active pinned WebSocket connections reached".to_string())?;
 
         let connector = match tls_cfg_opt {
             Some(cfg) => Connector::Rustls(Arc::new(cfg)),
@@ -128,6 +136,7 @@ impl PinnedWsManager {
         );
 
         tauri::async_runtime::spawn(async move {
+            let _ws_permit = permit;
             let (mut write, mut read) = ws_stream.split();
             let mut close_code: Option<u16> = None;
             let mut close_reason: Option<String> = None;

@@ -332,7 +332,7 @@ async def run_cold_start_preflight(agent, max_wait_sec: float = 30.0) -> dict:
         if agent.execution_service:
             await agent.execution_service.sync_positions()
             if hasattr(agent.execution_service, "reconcile_inflight_orders"):
-                await agent.execution_service.reconcile_inflight_orders()
+                await agent.execution_service.reconcile_inflight_orders(cold_boot=True)
         pam = getattr(broker_client, "pending_action_manager", None)
         if pam is not None and hasattr(pam, "reconcile_at_boot"):
             active_broker = getattr(getattr(agent, "execution_service", None), "broker_adapter", None) or broker_client

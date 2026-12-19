@@ -20,6 +20,7 @@ from typing import Any, Dict, Optional, Tuple
 
 import monika.core.primitives.clock as clock
 from monika.core.container import resolve_port
+from monika.application.execution.effect_gate import AbortRequested
 from monika.application.execution.service.base import _ExecutionServiceBase
 from monika.domain.entities.order_status import OrderStatus
 from monika.domain.execution.order_creator import OrderCreator
@@ -138,7 +139,12 @@ class TrancheOrderComponent(_ExecutionServiceBase):
         group_id = uuid.uuid4().hex[:12]
         tranche_group_id = f"tranche_{group_id}"
 
-        async with OrderSubmissionGateway.acquire_symbol_locks(session, [symbol], idem_guard=guard, idem_key=idem_key):
+        async with OrderSubmissionGateway.acquire_symbol_locks(
+            session, [symbol], idem_guard=guard, idem_key=idem_key, include_portfolio_lock=True
+        ) as is_locked:
+            if not is_locked:
+                return {"success": False, "reason": "Concurrent execution locked by another process/worker."}
+
             # Check RiskGate INSIDE lock (with tranche pair_group_id for multi-leg duplicate bypass)
             verdict = await self.gate.check(
                 session=session,
@@ -202,9 +208,13 @@ class TrancheOrderComponent(_ExecutionServiceBase):
                     details={"analysis_id": analysis.id, "group_id": tranche_group_id},
                 )
                 await order_store.flush_tx(tx=session)
+                commit_intent_fn = getattr(order_store, "commit_sqlite_intent_if_durable", None)
+                if callable(commit_intent_fn):
+                    import inspect as _inspect
 
-                if hasattr(self, "rate_throttler") and self.rate_throttler:
-                    await self.rate_throttler.wait_and_acquire()
+                    ci_res = commit_intent_fn(tx=session)
+                    if _inspect.isawaitable(ci_res):
+                        await ci_res
 
                 adapter = getattr(self, "broker_adapter", None)
                 effect_gate = getattr(self, "effect_gate", None)
@@ -262,15 +272,7 @@ class TrancheOrderComponent(_ExecutionServiceBase):
                                     context_name=f"tranche_l{leg_num}_{order.client_order_id}_{symbol}",
                                 )
                             else:
-                                res = await self.mt5.place_order(
-                                    symbol=symbol,
-                                    order_type=decision,
-                                    volume=lots,
-                                    price=None,
-                                    sl=sl_price,
-                                    tp=tp,
-                                    comment=tranche_comment,
-                                )
+                                raise AbortRequested("EffectGate is not initialized — failing closed")
                 except Exception as submit_err:
                     logger.error(f"Tranche leg {leg_num} submission failed: {submit_err}")
                     res = {"success": False, "error": str(submit_err)}
@@ -298,6 +300,14 @@ class TrancheOrderComponent(_ExecutionServiceBase):
             order_leg1, res_leg1 = await _submit_tranche_leg(1, lots_1, tp_price, "L1")
             if not res_leg1.get("success"):
                 await order_store.commit_tx(tx=session)
+                if OrderSubmissionGateway.is_ambiguous_result(res_leg1):
+                    await OrderSubmissionGateway.mark_idempotency_ambiguous(
+                        guard, idem_key, str(res_leg1.get("error") or "Ambiguous tranche LEG1 outcome")
+                    )
+                else:
+                    await OrderSubmissionGateway.mark_idempotency_failed(
+                        guard, idem_key, str(res_leg1.get("error") or "Leg 1 order failed")
+                    )
                 return {"success": False, "reason": f"Leg 1 order failed: {res_leg1.get('error')}"}
 
             order_leg2, res_leg2 = await _submit_tranche_leg(2, lots_2, tp_2, "L2")
@@ -375,6 +385,9 @@ class TrancheOrderComponent(_ExecutionServiceBase):
                         f"Leg 2 order failed ({res_leg2.get('error')}). Leg 1 rolled back successfully."
                     )
                     await order_store.commit_tx(tx=session)
+                    await OrderSubmissionGateway.mark_idempotency_failed(
+                        guard, idem_key, f"Leg 2 order failed: {res_leg2.get('error')}"
+                    )
                     return {"success": False, "reason": f"Leg 2 order failed: {res_leg2.get('error')}"}
 
             # Save both positions to DB with pair_group_id safely wrapped
@@ -447,6 +460,7 @@ class TrancheOrderComponent(_ExecutionServiceBase):
                 return {"success": False, "reason": f"Database save failed: {db_save_err}"}
 
             mark_analysis_executed(analysis.id, bool(getattr(self, "dry_run", True)))
+            await OrderSubmissionGateway.mark_idempotency_completed(guard, idem_key, ticket=res_leg1.get("ticket"))
 
             logger.info(
                 f"[OK] Multi-leg Tranche executed: {symbol} {decision.upper()} "

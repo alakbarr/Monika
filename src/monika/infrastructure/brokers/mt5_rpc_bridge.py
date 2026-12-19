@@ -254,7 +254,12 @@ class _MT5RpcHandler(socketserver.BaseRequestHandler):
                 kwargs = {str(k): _deserialize_value(v) for k, v in raw_kwargs.items()}
                 try:
                     fn = getattr(srv.mt5_module, method)
-                    res = fn(*args, **kwargs)
+                    mt5_lock = getattr(srv, "_mt5_lock", None)
+                    if mt5_lock is not None:
+                        with mt5_lock:
+                            res = fn(*args, **kwargs)
+                    else:
+                        res = fn(*args, **kwargs)
                     _send_frame(sock, {"ok": True, "result": _serialize_value(res)})
                 except Exception as exc:
                     _send_frame(sock, {"ok": False, "error": str(exc)})
@@ -281,6 +286,7 @@ class MT5AuthenticatedRpcServer(socketserver.ThreadingMixIn, socketserver.TCPSer
     ) -> None:
         eff_secret, eff_ca, eff_cert, eff_key = _resolve_auth_config(secret, tls_ca, tls_cert, tls_key)
         self.mt5_module = mt5_module
+        self._mt5_lock = threading.Lock()
         self.secret = eff_secret
         self.timeout = max(1.0, float(timeout))
         self.stop_requested = False
@@ -375,8 +381,17 @@ class MT5AuthenticatedRpcClient:
                 "args": [_serialize_value(a) for a in args],
                 "kwargs": {str(k): _serialize_value(v) for k, v in kwargs.items()},
             }
-            _send_frame(sock, payload)
-            resp = _recv_frame(sock)
+            try:
+                _send_frame(sock, payload)
+                resp = _recv_frame(sock)
+            except Exception:
+                # RC-36: Close & reset socket on any timeout/framing/IO error to prevent stale reply desync.
+                try:
+                    sock.close()
+                except OSError as exc:
+                    logger.debug("MT5 RPC socket reset close skipped: %s", exc)
+                self._sock = None
+                raise
             if not resp.get("ok"):
                 raise ConnectionError(str(resp.get("error") or f"MT5 RPC call '{method}' failed"))
             return _deserialize_value(resp.get("result"))

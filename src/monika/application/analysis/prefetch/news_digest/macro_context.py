@@ -13,7 +13,6 @@ from datetime import datetime, timedelta
 import json
 import re
 from typing import Any, Optional
-import weakref
 
 import monika.core.primitives.clock as clock
 from monika.core.primitives.clock import ensure_utc
@@ -35,7 +34,9 @@ from monika.application.analysis.prefetch.news_digest.helpers import (
 )
 
 
-_MACRO_CACHE_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
+from monika.core.primitives.async_locks import LoopBoundAsyncLock
+
+_MACRO_CACHE_LOCKS = LoopBoundAsyncLock()
 
 _macro_context_cache: Optional[str] = None
 _macro_context_cache_time: Optional[datetime] = None
@@ -45,12 +46,7 @@ _last_known_breaking_id: Optional[int] = None
 
 def get_macro_cache_lock() -> asyncio.Lock:
     """Return the event-loop-scoped lock serializing macro context cache operations."""
-    loop = asyncio.get_running_loop()
-    lock = _MACRO_CACHE_LOCKS.get(loop)
-    if lock is None:
-        lock = asyncio.Lock()
-        _MACRO_CACHE_LOCKS[loop] = lock
-    return lock
+    return _MACRO_CACHE_LOCKS.get()
 
 
 def invalidate_global_macro_context_cache() -> None:

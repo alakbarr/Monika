@@ -109,6 +109,8 @@ interface DashboardState {
 
 let pendingTicks: Record<string, Record<string, unknown>> = {};
 let tickRafId: number | null = null;
+let fetchQuickSeq = 0;
+let fetchAllSeq = 0;
 
 export const useDashboardStore = create<DashboardState>((set, get) => ({
   health: null,
@@ -199,6 +201,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
   fetchQuick: async () => {
     if (nodeRegistry.isZeroNodeIdle()) return;
     const startGen = nodeRegistry.getSwitchGeneration();
+    const mySeq = ++fetchQuickSeq;
     try {
       const [overview, positions, activity, health] = await Promise.allSettled([
         api.overview(),
@@ -206,7 +209,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
         api.activity(30),
         api.health(),
       ]);
-      if (nodeRegistry.getSwitchGeneration() !== startGen) return;
+      if (nodeRegistry.getSwitchGeneration() !== startGen || mySeq !== fetchQuickSeq) return;
       const rejectedCount = [overview, positions, activity, health].filter((r) => r.status === 'rejected').length;
       if (rejectedCount === 4) {
         set({ error: 'Connection lost. Backend unreachable.' });
@@ -221,7 +224,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
         });
       }
     } catch {
-      if (nodeRegistry.getSwitchGeneration() !== startGen) return;
+      if (nodeRegistry.getSwitchGeneration() !== startGen || mySeq !== fetchQuickSeq) return;
       set({ error: 'Connection lost. Retrying...' });
     }
   },
@@ -232,20 +235,21 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
       return;
     }
     const startGen = nodeRegistry.getSwitchGeneration();
+    const mySeq = ++fetchAllSeq;
     const entryTab = get().activeTab;
     if (get().overview === null) {
       set({ loading: true });
     }
     try {
       await get().fetchAuthStatus();
-      if (nodeRegistry.getSwitchGeneration() !== startGen) return;
+      if (nodeRegistry.getSwitchGeneration() !== startGen || mySeq !== fetchAllSeq) return;
       const [overview, positions, riskState, health] = await Promise.allSettled([
         api.overview(),
         api.positions('all'),
         api.risk(),
         api.health(),
       ]);
-      if (nodeRegistry.getSwitchGeneration() !== startGen) return;
+      if (nodeRegistry.getSwitchGeneration() !== startGen || mySeq !== fetchAllSeq) return;
 
       const criticalFailures = [overview, positions, health].filter((r) => r.status === 'rejected');
       const errorMessage =
@@ -304,7 +308,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
             decisionDist,
             analysisQuality,
           ]) => {
-            if (nodeRegistry.getSwitchGeneration() !== startGen) return;
+            if (nodeRegistry.getSwitchGeneration() !== startGen || mySeq !== fetchAllSeq) return;
             set((state) => ({
               activity: activity.status === 'fulfilled' && Array.isArray(activity.value) ? activity.value : state.activity,
               analyses: analyses.status === 'fulfilled' && Array.isArray(analyses.value) ? analyses.value : state.analyses,
@@ -323,12 +327,14 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
         )
         .catch(() => {});
     } catch {
-      if (nodeRegistry.getSwitchGeneration() !== startGen) return;
+      if (nodeRegistry.getSwitchGeneration() !== startGen || mySeq !== fetchAllSeq) return;
       set({ loading: false, error: 'Failed to load dashboard data.' });
     }
   },
 
   resetForNodeSwitch: () => {
+    fetchQuickSeq += 1;
+    fetchAllSeq += 1;
     pendingTicks = {};
     if (tickRafId !== null) {
       window.cancelAnimationFrame?.(tickRafId);

@@ -68,55 +68,67 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
     if should_abort:
         return
 
-    if len(_active_websockets) >= MAX_ACTIVE_WEBSOCKETS:
+    from monika.interfaces.dashboard.routes.ws.common import (
+        promote_ws_reservation,
+        release_ws_reservation,
+        try_reserve_ws_slot,
+    )
+
+    if not try_reserve_ws_slot(websocket, _active_websockets, limit=MAX_ACTIVE_WEBSOCKETS):
         logger.warning(f"[Dashboard WS] Max concurrent WebSocket limit ({MAX_ACTIVE_WEBSOCKETS}) reached")
         await close_ws_safely(websocket, code=1013, reason="Server busy: WebSocket connection limit reached")
         return
 
-    await websocket.accept()
+    promoted = False
+    try:
+        await websocket.accept()
 
-    if not authenticated:
-        try:
-            raw_auth = await asyncio.wait_for(websocket.receive_text(), timeout=10.0)
-            auth_msg = fast_json.loads(raw_auth)
-            if auth_msg.get("type") == "authenticate":
-                if auth_msg.get("ticket"):
-                    ticket_payload = ticket_mgr.validate_and_consume(auth_msg["ticket"])
-                    if ticket_payload:
-                        device_id = ticket_payload.device_id
-                        authenticated = True
-                    else:
-                        await websocket.close(code=1008, reason="Unauthorized: Expired or invalid ticket")
-                        return
-                else:
-                    token = auth_msg.get("token") or auth_msg.get("api_key") or ""
-                    auth_res = await verify_ws_owner_credential(str(token), is_localhost=is_localhost)
-                    if not auth_res.authenticated:
-                        raise PermissionError("Invalid or missing API key")
-                    device_id = auth_res.device_id
-                    authenticated = True
-            else:
-                await websocket.close(code=1008, reason="Unauthorized: Expected authenticate message")
-                return
-        except WebSocketDisconnect:
-            return
-        except (asyncio.TimeoutError, fast_json.JSONDecodeError, PermissionError) as auth_err:
-            err_detail = (
-                str(auth_err)
-                if str(auth_err)
-                else f"{type(auth_err).__name__} (timed out waiting for authenticate message)"
-            )
-            logger.warning(f"[Dashboard WS] Handshake auth failed from {client_host}: {err_detail}")
+        if not authenticated:
             try:
-                await websocket.close(code=1008, reason="Unauthorized: Authentication handshake failed")
-            except Exception as exc:
-                logger.debug("[Dashboard WS] Failed closing unauthenticated live_feed socket: %s", exc)
-            return
+                raw_auth = await asyncio.wait_for(websocket.receive_text(), timeout=10.0)
+                auth_msg = fast_json.loads(raw_auth)
+                if auth_msg.get("type") == "authenticate":
+                    if auth_msg.get("ticket"):
+                        ticket_payload = ticket_mgr.validate_and_consume(auth_msg["ticket"])
+                        if ticket_payload:
+                            device_id = ticket_payload.device_id
+                            authenticated = True
+                        else:
+                            await websocket.close(code=1008, reason="Unauthorized: Expired or invalid ticket")
+                            return
+                    else:
+                        token = auth_msg.get("token") or auth_msg.get("api_key") or ""
+                        auth_res = await verify_ws_owner_credential(str(token), is_localhost=is_localhost)
+                        if not auth_res.authenticated:
+                            raise PermissionError("Invalid or missing API key")
+                        device_id = auth_res.device_id
+                        authenticated = True
+                else:
+                    await websocket.close(code=1008, reason="Unauthorized: Expected authenticate message")
+                    return
+            except WebSocketDisconnect:
+                return
+            except (asyncio.TimeoutError, fast_json.JSONDecodeError, PermissionError) as auth_err:
+                err_detail = (
+                    str(auth_err)
+                    if str(auth_err)
+                    else f"{type(auth_err).__name__} (timed out waiting for authenticate message)"
+                )
+                logger.warning(f"[Dashboard WS] Handshake auth failed from {client_host}: {err_detail}")
+                try:
+                    await websocket.close(code=1008, reason="Unauthorized: Authentication handshake failed")
+                except Exception as exc:
+                    logger.debug("[Dashboard WS] Failed closing unauthenticated live_feed socket: %s", exc)
+                return
 
-    queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=1000)
-    _active_websockets.add(websocket)
-    _client_queues[websocket] = queue
-    register_device_ws(device_id, websocket)
+        queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=1000)
+        promote_ws_reservation(websocket, _active_websockets)
+        promoted = True
+        _client_queues[websocket] = queue
+        register_device_ws(device_id, websocket)
+    finally:
+        if not promoted:
+            release_ws_reservation(websocket)
 
     async def _send_worker() -> None:
         try:

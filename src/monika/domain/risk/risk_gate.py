@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
@@ -106,6 +107,7 @@ class RiskGate:
         self.max_risk_pct: float = _rd.resolve_risk_pct_per_trade(risk_cfg)
         self._risk_override_baseline: dict[str, Any] = {}
         self._risk_override_expires_at: float | None = None
+        self._override_lock, self._override_generation = threading.RLock(), 0
         self._pending_auto_unpause: dict[str, Any] | None = None
         self._mt5 = mt5_client
         self.flash_crash_detector = flash_crash_detector

@@ -42,7 +42,7 @@ class SqlAlchemySchedulerTriggerRepository(SchedulerTriggerStorePort):
                 async with db_mod.get_session(read_only=True) as session:
                     yield session
             else:
-                async with db_mod.get_session() as session:
+                async with db_mod.get_session(immediate_write=True) as session:
                     yield session
 
         return _scope()
@@ -63,7 +63,34 @@ class SqlAlchemySchedulerTriggerRepository(SchedulerTriggerStorePort):
         vals: dict[str, Any] = {"status": status}
         if fired_at is not None:
             vals["fired_at"] = fired_at
-        await session.execute(update(TradeTrigger).where(TradeTrigger.id == trigger_id).values(**vals))
+        await session.execute(
+            update(TradeTrigger)
+            .where(TradeTrigger.id == trigger_id)
+            .values(**vals)
+            .execution_options(synchronize_session=False)
+        )
+
+    async def claim_trigger_for_execution(
+        self,
+        *,
+        trigger_id: int,
+        allowed_statuses: Sequence[str] = ("pending",),
+        new_status: str = "fired",
+        fired_at: Optional[datetime] = None,
+        tx: object,
+    ) -> bool:
+        """Atomically transition TradeTrigger from allowed_statuses -> new_status (rowcount == 1)."""
+        session: Any = tx
+        vals: dict[str, Any] = {"status": new_status}
+        if fired_at is not None:
+            vals["fired_at"] = fired_at
+        res = await session.execute(
+            update(TradeTrigger)
+            .where(TradeTrigger.id == int(trigger_id), TradeTrigger.status.in_(tuple(allowed_statuses)))
+            .values(**vals)
+            .execution_options(synchronize_session=False)
+        )
+        return int(getattr(res, "rowcount", 0) or 0) == 1
 
     async def update_trigger_condition(
         self,

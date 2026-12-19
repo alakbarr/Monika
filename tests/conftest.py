@@ -309,6 +309,11 @@ def _reset_singletons() -> None:
                     sink._flusher_task.cancel()
                 telemetry_sinks._GLOBAL_BATCHED_SINK = None
 
+        if "monika.interfaces.dashboard.routes.ws.common" in sys.modules:
+            from monika.interfaces.dashboard.routes.ws import common as ws_common
+
+            ws_common._PENDING_WS_RESERVATIONS.clear()
+
         if "monika.core.telemetry.sinks" in sys.modules:
             from monika.core.telemetry.sinks import set_telemetry_sink
 
@@ -917,6 +922,10 @@ def _configure_sqlite_sync_engine(sync_engine, *, wal_mode: bool = False) -> Non
             conn.exec_driver_sql("BEGIN IMMEDIATE")
         else:
             conn.exec_driver_sql("BEGIN DEFERRED")
+
+    from monika.infrastructure.database.db import attach_sqlite_dml_tracker
+
+    attach_sqlite_dml_tracker(sync_engine)
 
 
 @pytest_asyncio.fixture

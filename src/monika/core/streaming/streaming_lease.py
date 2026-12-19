@@ -23,7 +23,6 @@ import logging
 import time
 from typing import Any
 import uuid
-import weakref
 
 logger = logging.getLogger(__name__)
 
@@ -54,24 +53,13 @@ class StreamWriterLeaseCoordinator:
     def __init__(self, default_duration_sec: float = 30.0):
         self.default_duration_sec = default_duration_sec
         self._active_leases: dict[str, LeaseRecord] = {}
-        self._loop_master_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
-            weakref.WeakKeyDictionary()
-        )
-        self._loop_surface_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]] = (
-            weakref.WeakKeyDictionary()
-        )
+        from monika.core.primitives.async_locks import LoopBoundAsyncLock, LoopBoundAsyncResource
+
+        self._loop_master_locks: LoopBoundAsyncLock = LoopBoundAsyncLock()
+        self._loop_surface_locks: LoopBoundAsyncResource[dict[str, asyncio.Lock]] = LoopBoundAsyncResource(dict)
 
     def _get_loop_state(self) -> tuple[asyncio.Lock, dict[str, asyncio.Lock]]:
-        loop = asyncio.get_running_loop()
-        master_lock = self._loop_master_locks.get(loop)
-        if master_lock is None:
-            master_lock = asyncio.Lock()
-            self._loop_master_locks[loop] = master_lock
-        surface_locks = self._loop_surface_locks.get(loop)
-        if surface_locks is None:
-            surface_locks = {}
-            self._loop_surface_locks[loop] = surface_locks
-        return master_lock, surface_locks
+        return self._loop_master_locks.get(), self._loop_surface_locks.get()
 
     async def _get_surface_lock(self, surface_id: str) -> tuple[asyncio.Lock, dict[str, asyncio.Lock], asyncio.Lock]:
         master_lock, surface_locks = self._get_loop_state()

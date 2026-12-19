@@ -18,13 +18,12 @@ import logging
 import math
 import os
 import secrets
-import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Mapping, Optional
-from weakref import WeakKeyDictionary
+from monika.core.primitives.async_locks import LoopBoundAsyncLock
 
 from monika.core.container import resolve_port
 from monika.domain.ports.service_trading_store_port import ServiceTradingStorePort
@@ -80,24 +79,10 @@ class _LoopBoundOrderLock:
     """Thread-safe and event-loop-safe asyncio.Lock proxy."""
 
     def __init__(self) -> None:
-        self._guard = threading.Lock()
-        self._locks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKeyDictionary()
-        self._fallback_lock: Optional[asyncio.Lock] = None
+        self._proxy = LoopBoundAsyncLock()
 
     def _resolve(self) -> asyncio.Lock:
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            with self._guard:
-                if self._fallback_lock is None:
-                    self._fallback_lock = asyncio.Lock()
-                return self._fallback_lock
-        with self._guard:
-            lock = self._locks.get(loop)
-            if lock is None:
-                lock = asyncio.Lock()
-                self._locks[loop] = lock
-            return lock
+        return self._proxy.get()
 
     async def acquire(self) -> bool:
         return await self._resolve().acquire()

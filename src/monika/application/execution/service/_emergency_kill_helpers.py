@@ -355,3 +355,34 @@ async def persist_circuit_breaker_transition(
         except Exception as notif_err:
             logger.debug(f"Circuit breaker notification failed: {notif_err}")
     return {"success": True, "action": "paused", "reason": reason, "cooldown": cooldown_seconds}
+
+
+async def claim_position_closed_safe(
+    *,
+    sync_store: Any,
+    db_pos: Any,
+    is_partial: bool,
+    was_open: bool,
+    session: Any,
+) -> bool:
+    """Atomically claim open->closed transition before mutating RiskState PnL/drawdown (RC-32)."""
+    import inspect as _inspect
+
+    raw_pos_id = getattr(db_pos, "id", None)
+    if is_partial and was_open:
+        return True
+    if is_partial or not was_open or raw_pos_id is None:
+        return False
+    claim_fn = getattr(sync_store, "claim_position_closed", None)
+    if not callable(claim_fn):
+        return True
+    claim_res = claim_fn(
+        int(raw_pos_id),
+        closed_at=db_pos.closed_at or clock.now(),
+        exit_price=getattr(db_pos, "exit_price", None),
+        exit_reason=getattr(db_pos, "exit_reason", None),
+        pnl=getattr(db_pos, "pnl", None),
+        accounting_status=getattr(db_pos, "accounting_status", None),
+        tx=session,
+    )
+    return bool(await claim_res if _inspect.isawaitable(claim_res) else claim_res)

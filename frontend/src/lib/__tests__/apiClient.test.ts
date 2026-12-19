@@ -468,4 +468,56 @@ describe('apiClient token storage and HTTP helpers', () => {
       'API GET /remote/node/identity: 500',
     );
   });
+
+  it('combines abort signals cleanly when AbortSignal.any is unavailable', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const activeCtrl = new AbortController();
+    vi.spyOn(nodeRegistry, 'getActiveAbortSignal').mockReturnValue(activeCtrl.signal);
+    const nativeCaller = new AbortController();
+    await apiPost('/api/v1/test', { a: 0 }, { signal: nativeCaller.signal });
+    const nativeCombined = fetchMock.mock.calls[0][1].signal as AbortSignal;
+    expect(nativeCombined.aborted).toBe(false);
+    nativeCaller.abort();
+    expect(nativeCombined.aborted).toBe(true);
+
+    const origAny = (AbortSignal as unknown as { any?: unknown }).any;
+    Object.defineProperty(AbortSignal, 'any', { configurable: true, value: undefined });
+    try {
+      const caller1 = new AbortController();
+      await apiPost('/api/v1/test', { a: 1 }, { signal: caller1.signal });
+      const combined1 = fetchMock.mock.calls[1][1].signal as AbortSignal;
+      expect(combined1.aborted).toBe(false);
+      caller1.abort();
+      expect(combined1.aborted).toBe(true);
+
+      const caller2 = new AbortController();
+      caller2.abort();
+      await apiPost('/api/v1/test', { a: 2 }, { signal: caller2.signal });
+      const combined2 = fetchMock.mock.calls[2][1].signal as AbortSignal;
+      expect(combined2.aborted).toBe(true);
+    } finally {
+      Object.defineProperty(AbortSignal, 'any', { configurable: true, value: origAny });
+    }
+  });
+
+  it('coalesces concurrent ensureLocalSessionToken calls and resets on error', async () => {
+    let resolveFetch!: (val: unknown) => void;
+    const fetchMock = vi.fn().mockImplementation(
+      () => new Promise((res) => { resolveFetch = res; }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const p1 = ensureLocalSessionToken();
+    const p2 = ensureLocalSessionToken();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    resolveFetch({ ok: true, status: 200 });
+    expect(await Promise.all([p1, p2])).toEqual([true, true]);
+
+    fetchMock.mockRejectedValueOnce(new Error('network down'));
+    expect(await ensureLocalSessionToken()).toBe(false);
+  });
 });

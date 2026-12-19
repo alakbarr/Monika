@@ -174,11 +174,31 @@ class SqlAlchemyDevicePairingRepository:
                     break
 
             if matched is not None:
-                matched.consumed_at = now
+                upd_res = await sess.execute(
+                    update(PairingChallenge)
+                    .where(
+                        PairingChallenge.id == matched.id,
+                        PairingChallenge.consumed_at.is_(None),
+                        PairingChallenge.expires_at > now,
+                        PairingChallenge.attempts < max(1, int(max_attempts)),
+                    )
+                    .values(consumed_at=now)
+                    .execution_options(synchronize_session=False)
+                )
+                if int(getattr(upd_res, "rowcount", 0) or 0) != 1:
+                    return False, None, "OTP challenge already consumed or expired."
                 return True, matched.id, "OTP verified."
 
-            for cand in rows:
-                cand.attempts = int(cand.attempts or 0) + 1
+            cand_ids = [cand.id for cand in rows]
+            await sess.execute(
+                update(PairingChallenge)
+                .where(
+                    PairingChallenge.id.in_(cand_ids),
+                    PairingChallenge.consumed_at.is_(None),
+                )
+                .values(attempts=PairingChallenge.attempts + 1)
+                .execution_options(synchronize_session=False)
+            )
             return False, None, "Invalid OTP pairing code."
 
     async def create_device(
@@ -366,22 +386,47 @@ class SqlAlchemyAccountLeaseRepository:
         holder_mode: str,
         ttl_seconds: int = 90,
     ) -> tuple[bool, Optional[AccountLeaseDTO]]:
+        from sqlalchemy import or_
+        from sqlalchemy.exc import IntegrityError
+
         now = datetime.now(timezone.utc)
         exp = now + timedelta(seconds=max(10, int(ttl_seconds)))
         clean_key = account_key.strip()[:160]
         async with self._write_tx() as sess:
-            existing = await sess.get(AccountExecutionLease, clean_key)
+            # RC-19: Attempt atomic CAS UPDATE first (no prior SELECT snapshot pinning on SQLite WAL!).
+            cas_res = await sess.execute(
+                update(AccountExecutionLease)
+                .where(
+                    AccountExecutionLease.account_key == clean_key,
+                    or_(
+                        AccountExecutionLease.holder_node_id == holder_node_id[:64],
+                        AccountExecutionLease.expires_at <= now,
+                    ),
+                )
+                .values(
+                    holder_node_id=holder_node_id[:64],
+                    holder_node_tag=holder_node_tag[:8],
+                    holder_label=holder_label[:120],
+                    holder_mode=holder_mode[:16],
+                    heartbeat_at=now,
+                    expires_at=exp,
+                )
+                .execution_options(synchronize_session=False)
+            )
+            if int(getattr(cas_res, "rowcount", 0) or 0) == 1:
+                row_upd = (
+                    await sess.execute(
+                        select(AccountExecutionLease).where(AccountExecutionLease.account_key == clean_key)
+                    )
+                ).scalar_one()
+                await sess.refresh(row_upd)
+                return True, _to_lease_dto(row_upd)
+
+            existing = (
+                await sess.execute(select(AccountExecutionLease).where(AccountExecutionLease.account_key == clean_key))
+            ).scalar_one_or_none()
             if existing is not None:
-                existing_exp = _ensure_utc(existing.expires_at) or now
-                if existing.holder_node_id != holder_node_id and existing_exp > now:
-                    return False, _to_lease_dto(existing)
-                existing.holder_node_id = holder_node_id[:64]
-                existing.holder_node_tag = holder_node_tag[:8]
-                existing.holder_label = holder_label[:120]
-                existing.holder_mode = holder_mode[:16]
-                existing.heartbeat_at = now
-                existing.expires_at = exp
-                return True, _to_lease_dto(existing)
+                return False, _to_lease_dto(existing)
 
             row = AccountExecutionLease(
                 account_key=clean_key,
@@ -393,8 +438,18 @@ class SqlAlchemyAccountLeaseRepository:
                 heartbeat_at=now,
                 expires_at=exp,
             )
-            sess.add(row)
-            return True, _to_lease_dto(row)
+            try:
+                async with sess.begin_nested():
+                    sess.add(row)
+                    await sess.flush()
+                return True, _to_lease_dto(row)
+            except IntegrityError:
+                holder = (
+                    await sess.execute(
+                        select(AccountExecutionLease).where(AccountExecutionLease.account_key == clean_key)
+                    )
+                ).scalar_one_or_none()
+                return False, (_to_lease_dto(holder) if holder is not None else None)
 
     async def renew_lease(
         self,
@@ -405,21 +460,38 @@ class SqlAlchemyAccountLeaseRepository:
     ) -> tuple[bool, Optional[AccountLeaseDTO]]:
         now = datetime.now(timezone.utc)
         exp = now + timedelta(seconds=max(10, int(ttl_seconds)))
+        clean_key = account_key.strip()[:160]
         async with self._write_tx() as sess:
-            existing = await sess.get(AccountExecutionLease, account_key.strip()[:160])
-            if existing is None or existing.holder_node_id != holder_node_id:
+            cas_res = await sess.execute(
+                update(AccountExecutionLease)
+                .where(
+                    AccountExecutionLease.account_key == clean_key,
+                    AccountExecutionLease.holder_node_id == holder_node_id[:64],
+                )
+                .values(heartbeat_at=now, expires_at=exp)
+                .execution_options(synchronize_session=False)
+            )
+            existing = await sess.get(AccountExecutionLease, clean_key)
+            if int(getattr(cas_res, "rowcount", 0) or 0) != 1:
                 return False, (_to_lease_dto(existing) if existing is not None else None)
-            existing.heartbeat_at = now
-            existing.expires_at = exp
-            return True, _to_lease_dto(existing)
+            if existing is not None:
+                await sess.refresh(existing)
+            return True, (_to_lease_dto(existing) if existing is not None else None)
 
     async def release_lease(self, *, account_key: str, holder_node_id: str) -> bool:
+        from sqlalchemy import delete
+
+        clean_key = account_key.strip()[:160]
         async with self._write_tx() as sess:
-            existing = await sess.get(AccountExecutionLease, account_key.strip()[:160])
-            if existing is None or existing.holder_node_id != holder_node_id:
-                return False
-            await sess.delete(existing)
-            return True
+            res = await sess.execute(
+                delete(AccountExecutionLease)
+                .where(
+                    AccountExecutionLease.account_key == clean_key,
+                    AccountExecutionLease.holder_node_id == holder_node_id[:64],
+                )
+                .execution_options(synchronize_session=False)
+            )
+            return int(getattr(res, "rowcount", 0) or 0) > 0
 
     async def inspect_lease(self, *, account_key: Optional[str] = None) -> Optional[AccountLeaseDTO]:
         now = datetime.now(timezone.utc)

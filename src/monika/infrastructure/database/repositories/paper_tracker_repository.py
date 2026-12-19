@@ -191,15 +191,18 @@ class SqlAlchemyPaperTrackerRepository(PaperTrackerStorePort):
             )
         ).scalar_one_or_none()
         if pos is not None:
-            pos.status = "closed"
             eff_closed = closed_at.replace(tzinfo=UTC) if closed_at.tzinfo is None else closed_at
             opened = pos.opened_at.replace(tzinfo=UTC) if pos.opened_at.tzinfo is None else pos.opened_at
-            pos.opened_at = opened
             if eff_closed < opened:
                 eff_closed = opened
-            pos.closed_at = eff_closed
-            pos.pnl = pnl_usd
-            pos.sl = stop_loss
+            # RC-37: Conditional atomic open->closed claim avoids double-close overwrites.
+            await session.execute(
+                update(Position)
+                .where(Position.id == pos.id, Position.status == "open")
+                .values(status="closed", closed_at=eff_closed, pnl=pnl_usd, sl=stop_loss)
+                .execution_options(synchronize_session=False)
+            )
+            await session.refresh(pos)
 
         try:
             from monika.infrastructure.database.safe_ops import isolated_savepoint

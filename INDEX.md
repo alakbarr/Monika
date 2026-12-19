@@ -1498,7 +1498,7 @@
 - **Path**: [`src/monika/core/primitives/file_lock.py`](src/monika/core/primitives/file_lock.py)
 - **Classes**:
   - `class FileLockGuard`: Cross-platform file locking guard for exclusive file/database operations.
-    - `__init__(lock_path: Path | str, timeout: float)`
+    - `__init__(lock_path: Path | str, timeout: float, cancel_event: Optional[threading.Event])`
 
 #### `liveness_context.py` - *Task-local ContextVar storage for TurnLivenessWatchdog across concurrent turns.*
 - **Path**: [`src/monika/core/primitives/liveness_context.py`](src/monika/core/primitives/liveness_context.py)
@@ -4930,7 +4930,7 @@
   - `class OrderIdempotencyPort(Protocol)`: Pure domain port guarding against duplicate broker order submissions.
     - `generate_key() -> str` - *Compute deterministic idempotency key for an order intent.*
     - `async acquire_lock(key: str, symbol: str, direction: str) -> tuple[bool, Optional[str]]` - *Acquire exclusive submission lock for `key`; returns `(acquired, rejection_reason)`.*
-    - `async mark_completed(key: str, ticket: int, metadata: Optional[Mapping[str, object]]) -> None` - *Record successful broker ticket completion for `key`.*
+    - `async mark_completed(key: str, ticket: Optional[int], metadata: Optional[Mapping[str, object]]) -> None` - *Record successful broker ticket completion for `key`.*
     - `async mark_failed(key: str, error: str) -> None` - *Record terminal failure for `key`.*
     - `async release_lock(key: str) -> None` - *Release an in-flight idempotency lock.*
   - `class OrderRateThrottlerPort(Protocol)`: Pure domain port enforcing broker submission rate limits.
@@ -13572,6 +13572,7 @@
   - `async disarm_sentinels_and_rearm_db_on_failure() -> dict[str, Any]`: Disarm local kill sentinels post-commit; fail closed by re-arming DB kill_switch on failure.
   - `async cancel_pending_orders_before_flatten() -> None`: Quiesce orderbook before liquidation by canceling resting pending orders.
   - `async persist_circuit_breaker_transition() -> dict[str, Any]`: Persist circuit breaker activation or per-component recovery atomically.
+  - `async claim_position_closed_safe() -> bool`: Atomically claim open->closed transition before mutating RiskState PnL/drawdown (RC-32).
 
 #### `_emergency_paper_close.py` - *Pure paper-position closure accounting and UTC holding-hours helpers for EmergencyManager.*
 - **Path**: [`src/monika/application/execution/service/_emergency_paper_close.py`](src/monika/application/execution/service/_emergency_paper_close.py)
@@ -13585,7 +13586,7 @@
 - **Path**: [`src/monika/application/execution/service/_position_breakeven_reconciler.py`](src/monika/application/execution/service/_position_breakeven_reconciler.py)
 - **Top-Level Functions**:
   - `async apply_immediate_breakeven(synchronizer: Any, only_profit: bool, symbol: Optional[str], ...) -> BreakevenActionResult`: Moves Stop Loss to entry price (Breakeven) on open positions.
-  - `async reconcile_inflight_orders(synchronizer: Any) -> dict`: Reconcile in-flight orders stuck in INTENT_COMMITTED or SUBMITTED state (C-4).
+  - `async reconcile_inflight_orders(synchronizer: Any) -> dict`: Reconcile in-flight orders stuck in INTENT_COMMITTED or SUBMITTED state (C-4 / RC-35).
 
 #### `base.py` - *Base typing infrastructure for modular execution service mixins.*
 - **Path**: [`src/monika/application/execution/service/base.py`](src/monika/application/execution/service/base.py)
@@ -13596,7 +13597,7 @@
 - **Path**: [`src/monika/application/execution/service/emergency_manager.py`](src/monika/application/execution/service/emergency_manager.py)
 - **Classes**:
   - `class EmergencyManagerComponent(_ExecutionServiceBase)`: Mixin untuk penutupan posisi darurat dan kill-switch proteksi modal.
-    - `get_ticket_lock(ticket: int) -> asyncio.Lock` - *Get or create canonical per-ticket mutex lock to synchronize order actions.*
+    - `get_ticket_lock(ticket: int) -> asyncio.Lock` - *Get or create canonical loop-safe re-entrant per-ticket mutex lock.*
     - `async close_position_by_ticket(ticket: int, requested_by: str, reason: str, ...) -> dict` - *Menutup posisi spesifik berdasarkan tiket MT5 (penuh atau sebagian).*
     - `async close_paper_position(session: object, db_pos: PositionRecordView, requested_by: str, ...) -> dict` - *Public entrypoint to synthetically close a paper position.*
     - `async trigger_circuit_breaker(reason: str, cooldown_seconds: int) -> dict` - *Aktifkan atau pulihkan karantina trading otomatis per komponen.*
@@ -13700,8 +13701,12 @@
   - `class OrderSubmissionGateway`: Unified fortress gateway protecting all order execution paths.
     - `check_estop() -> Optional[str]`
     - `async acquire_idempotency(guard: Any) -> Tuple[bool, str, Optional[str]]`
-    - `async release_idempotency(guard: Any, idem_key: str) -> None`
-    - `async acquire_symbol_locks(session: Any, symbols: Sequence[str]) -> AsyncIterator[bool]` - *Acquire transactional advisory locks in canonical lexicographical order to prevent deadlocks.*
+    - `async mark_idempotency_completed(guard: Any, idem_key: str) -> None`
+    - `async mark_idempotency_failed(guard: Any, idem_key: str, error: str) -> None`
+    - `async mark_idempotency_ambiguous(guard: Any, idem_key: str, reason: str) -> None`
+    - `async release_idempotency_if_unsettled(guard: Any, idem_key: str) -> None` - *Release only strict IN_FLIGHT keys; never delete COMPLETED, FAILED, or AMBIGUOUS_RECONCILE.*
+    - `async release_idempotency(guard: Any, idem_key: str) -> None` - *Backward-compatible wrapper delegating to non-destructive ``release_idempotency_if_unsettled``.*
+    - `async acquire_symbol_locks(session: Any, symbols: Sequence[str]) -> AsyncIterator[bool]` - *Acquire canonical entry locks in strict DAG order (Level 2A -> Level 2B -> Level 3).*
     - `async admit_broker_effect(effect_gate: Any, effect_fn: Callable[[], Coroutine[Any, Any, T]]) -> T`
     - `is_ambiguous_result(mt5_result: Any) -> bool`
 - **Top-Level Functions**:
@@ -14945,8 +14950,8 @@
     - `is_fresh(now_mono: Optional[float]) -> bool` - *Returns True if cache was refreshed within ttl_seconds.*
     - `invalidate() -> None` - *Force the cache to be considered stale immediately.*
     - `mark_symbol_open(symbol: str) -> None` - *Record a symbol as having an active position.*
-    - `mark_symbol_closed(symbol: str) -> None` - *Remove a symbol from open and orphan tracking.*
-    - `update_snapshot(open_symbols: Optional[Set[str]], orphan_symbols: Optional[Set[str]], kill_switch_active: Optional[bool], ...) -> None` - *Synchronously update the snapshot without extending stale kill-switch TTLs.*
+    - `mark_symbol_closed(symbol: str) -> bool` - *Remove a symbol from open and orphan tracking; returns False if generation changed.*
+    - `update_snapshot(open_symbols: Optional[Set[str]], orphan_symbols: Optional[Set[str]], kill_switch_active: Optional[bool], ...) -> bool` - *Update snapshot with optional generation-guarded fail-closed conservative merge.*
     - `kill_switch_active() -> bool` - *True if either database or disk kill switch is latched.*
     - `disk_kill_active() -> bool` - *True if physical kill_switch.flag exists on disk.*
     - `has_any_open_positions() -> bool` - *True if there is at least one tracked open position.*
@@ -16263,8 +16268,10 @@
     - `__init__(guard: Optional[IdempotencyGuard]) -> None`
     - `generate_key() -> str`
     - `async acquire_lock(key: str, symbol: str, direction: str) -> tuple[bool, Optional[str]]`
-    - `async mark_completed(key: str, ticket: int, metadata: Optional[Mapping[str, object]]) -> None`
+    - `async mark_completed(key: str, ticket: Optional[int], metadata: Optional[Mapping[str, object]]) -> None`
     - `async mark_failed(key: str, error: str) -> None`
+    - `async mark_ambiguous(key: str, reason: str, metadata: Optional[Mapping[str, object]]) -> None`
+    - `async release_if_unsettled(key: str) -> None`
     - `async release_lock(key: str) -> None`
   - `class InfrastructureOrderRateThrottlerAdapter(OrderRateThrottlerPort)`: Concrete OrderRateThrottlerPort wrapping RateThrottler.
     - `__init__(throttler: Optional[RateThrottler]) -> None`
@@ -16767,13 +16774,15 @@
   - `class IdempotencyRecord`
     - `is_expired(now: Optional[float]) -> bool`
   - `class IdempotencyGuard`: In-memory and DB-backed idempotency sentinel preventing duplicate order placement.
-    - `__init__()`
+    - `__init__() -> None`
     - `generate_key(symbol: str, direction: str, entry_price: float, ...) -> str` - *Derives a deterministic idempotency key.*
     - `async acquire_lock(key: str, symbol: str, direction: str, ...) -> Tuple[bool, Optional[str]]` - *Attempts to acquire execution exclusivity for a given idempotency key.*
-    - `async mark_completed(key: str, ticket: int, metadata: Optional[Dict[str, Any]]) -> None` - *Marks in-flight order as executed with assigned broker ticket.*
-    - `async mark_failed(key: str, error: str) -> None` - *Marks in-flight order as failed.*
-    - `async release_lock(key: str) -> None` - *Explicitly releases lock (e.g. if order was rejected by RiskGate before sending).*
-    - `async reconcile_with_broker(open_positions: List[Dict[str, Any]], pending_orders: Optional[List[Dict[str, Any]]]) -> int` - *Reconciles DB-loaded & in-memory IN_FLIGHT keys against live broker positions and pending orders.*
+    - `async mark_completed(key: str, ticket: Optional[int], metadata: Optional[Dict[str, Any]]) -> None` - *Marks in-flight order as executed with assigned broker ticket (or None for synthetic paper).*
+    - `async mark_failed(key: str, error: str) -> None` - *Marks in-flight order as definitively rejected with cooldown preventing rapid retry.*
+    - `async mark_ambiguous(key: str, reason: str, metadata: Optional[Dict[str, Any]]) -> None` - *Lock key fail-closed until broker reconciliation proves whether the order landed.*
+    - `async release_lock(key: str) -> bool` - *Release lock unless protected by COMPLETED or AMBIGUOUS_RECONCILE (unless ``force=True``).*
+    - `async release_if_unsettled(key: str) -> bool` - *Release only strict IN_FLIGHT keys; preserves COMPLETED, FAILED, and AMBIGUOUS_RECONCILE.*
+    - `async reconcile_with_broker(open_positions: List[Dict[str, Any]], pending_orders: Optional[List[Dict[str, Any]]]) -> int` - *Reconciles DB-loaded & in-memory IN_FLIGHT / AMBIGUOUS_RECONCILE keys against live broker state.*
     - `get_instance() -> 'IdempotencyGuard'`
     - `reset() -> None`
 - **Top-Level Functions**:
@@ -16842,11 +16851,6 @@
 - **Path**: [`src/monika/infrastructure/brokers/mt5_gateway_server.py`](src/monika/infrastructure/brokers/mt5_gateway_server.py)
 - **Classes**:
   - `class MT5GatewayConfigError(ValueError)`: Raised when MT5 Execution Gateway configuration violates fail-closed security rules.
-  - `class GatewayIdempotencyCache`: Async-safe TTL idempotency cache preventing duplicate remote order submissions.
-    - `__init__() -> None`
-    - `async begin(key: str) -> tuple[Literal['ACQUIRED', 'IN_FLIGHT', 'COMPLETED'], Optional[Dict[str, Any]]]`
-    - `async complete(key: str, result: Dict[str, Any]) -> None`
-    - `async release(key: str) -> None`
   - `class GatewaySubmitOrderRequest(BaseModel)`
   - `class GatewayModifyOrderRequest(BaseModel)`
   - `class GatewayClosePositionRequest(BaseModel)`
@@ -18058,7 +18062,6 @@
 #### `db.py`
 - **Path**: [`src/monika/infrastructure/database/db.py`](src/monika/infrastructure/database/db.py)
 - **Top-Level Functions**:
-  - `sqlite_fast_busy_timeout(timeout_ms: int) -> Iterator[None]`: Temporarily clamp SQLite busy_timeout for emergency fail-fast writes.
   - `get_database_url() -> str`: Retrieve configured database connection URL lazily.
   - `is_running_under_test_suite() -> bool`: Check if process or active root logger is attached to a test runner.
   - `verify_safe_database_url(url: str) -> None`: Ensure test runner doesn't accidentally connect to production database.
@@ -19007,6 +19010,8 @@
     - `open_transaction() -> AsyncContextManager[object]`
     - `emergency_lock_scope(busy_timeout_ms: int) -> Iterator[None]` - *Clamp SQLite lock wait timeout during emergency kill-switch persistence.*
     - `acquire_advisory_lock(key: str) -> AsyncContextManager[bool]`
+    - `async refresh_tx_for_write() -> bool` - *Release any stale read snapshot on a clean file-backed SQLite AsyncSession.*
+    - `async commit_sqlite_intent_if_durable() -> bool` - *Commit Order(SUBMITTED) pre-dispatch on file-backed SQLite so broker RPC holds no DB write lock.*
     - `add_record(record: object) -> None`
     - `async flush_tx() -> None`
     - `async commit_tx() -> None`
@@ -19053,6 +19058,7 @@
     - `async count_today_sl_hits() -> int`
     - `async list_inflight_orders() -> list[OrderRecordView]`
     - `async ensure_reconciled_position(fields: Mapping[str, object]) -> bool`
+    - `async claim_position_closed(position_id: int) -> bool` - *Atomically transition a Position from ``open`` to ``closed`` (rowcount == 1).*
     - `async cancel_pending_orders_on_kill() -> int`
 
 #### `graph_repository.py` - *SQLAlchemy Concrete Repository for GraphStorePort (PR R3.5 Slice D2).*
@@ -19520,6 +19526,7 @@
     - `open_tx() -> AsyncContextManager[object]`
     - `async commit_tx(tx: object) -> None`
     - `async update_trigger_status() -> None`
+    - `async claim_trigger_for_execution() -> bool` - *Atomically transition TradeTrigger from allowed_statuses -> new_status (rowcount == 1).*
     - `async update_trigger_condition() -> None`
     - `async expire_stale_triggers() -> int`
     - `async list_pending_triggers_with_analysis() -> list[object]`
@@ -19630,6 +19637,7 @@
     - `async record_tactical_directive() -> None`
     - `async get_trade_trigger_by_id(trade_id: int) -> Optional[object]`
     - `async get_asset_analysis_by_id(trade_id: int) -> Optional[object]`
+    - `async claim_trigger_for_approval() -> bool` - *Atomically claim a TradeTrigger for HITL execution (rowcount == 1).*
     - `async finalize_trigger_approval() -> None`
 
 #### `service_market_store_repository.py` - *Concrete SQLAlchemy implementation of `ServiceMarketStorePort` (PR R3.2 Wave A).*
@@ -23002,6 +23010,9 @@
     - `async flush(final: bool) -> None`
     - `async stream_text(text: str) -> None` - *Streams text smoothly through the coalescing buffer at ~30 FPS.*
 - **Top-Level Functions**:
+  - `try_reserve_ws_slot(websocket: object, active_set: set[Any]) -> bool`: Synchronously reserve a WebSocket capacity slot before accept()/auth awaits (RC-14).
+  - `promote_ws_reservation(websocket: Any, active_set: set[Any]) -> None`: Promote a reserved slot into ``active_set`` once handshake authentication succeeds.
+  - `release_ws_reservation(websocket: object) -> None`: Release an unpromoted pending WebSocket reservation on auth failure, cancel, or disconnect.
   - `register_device_ws(device_id: Optional[str], websocket: WebSocket) -> None`: Register an authenticated WebSocket under its `device_id` for instant revocation.
   - `unregister_device_ws(websocket: WebSocket, device_id: Optional[str]) -> None`: Remove a disconnected WebSocket from the active per-device registry.
   - `get_active_ws_count_for_device(device_id: str) -> int`: Return number of open WebSocket channels linked to `device_id`.

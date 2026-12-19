@@ -400,7 +400,27 @@ async def reconcile_positions(
             closing_active = hasattr(reconciler.execution_service, "_closing_tickets") and db_pos.mt5_ticket in getattr(
                 reconciler.execution_service, "_closing_tickets", set()
             )
-            if db_pos.pnl is not None and reconciler.execution_service and not closing_active:
+            # RC-32: Atomically claim open->closed transition before updating RiskState PnL/drawdown
+            claimed_close = True
+            if getattr(db_pos, "id", None) is not None and not closing_active:
+                claim_fn = getattr(store, "claim_position_closed", None)
+                if callable(claim_fn):
+                    import inspect as _inspect
+
+                    claim_res = claim_fn(
+                        position_id=int(db_pos.id),
+                        closed_at=db_pos.closed_at or now_utc,
+                        exit_price=getattr(db_pos, "exit_price", None),
+                        exit_reason=getattr(db_pos, "exit_reason", None),
+                        pnl=getattr(db_pos, "pnl", None),
+                        accounting_status=getattr(db_pos, "accounting_status", None),
+                        tx=session,
+                    )
+                    claimed_close = bool(await claim_res if _inspect.isawaitable(claim_res) else claim_res)
+            elif closing_active:
+                claimed_close = False
+
+            if db_pos.pnl is not None and reconciler.execution_service and claimed_close:
                 try:
                     gate = getattr(reconciler.execution_service, "gate", None)
                     if gate and hasattr(gate, "update_risk_state"):

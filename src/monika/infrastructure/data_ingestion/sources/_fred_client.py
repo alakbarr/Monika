@@ -6,7 +6,6 @@ import asyncio
 from collections.abc import Awaitable, Callable
 import time
 from typing import Any, Optional
-import weakref
 
 import aiohttp
 
@@ -80,12 +79,10 @@ class FREDClientCoordinator(metaclass=ContainerSingletonMeta):
 
         self._next_allowed_ts: float = 0.0
         self._cooldown_until: float = 0.0
-        self._semaphores: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
-            weakref.WeakKeyDictionary()
-        )
-        self._pace_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
-            weakref.WeakKeyDictionary()
-        )
+        from monika.core.primitives.async_locks import LoopBoundAsyncLock, LoopBoundAsyncSemaphore
+
+        self._semaphores: LoopBoundAsyncSemaphore = LoopBoundAsyncSemaphore(self.max_concurrent)
+        self._pace_locks: LoopBoundAsyncLock = LoopBoundAsyncLock()
         self._obs_cache: BoundedLRUCache[tuple[int, str], tuple[list[dict[str, Any]], int]] = BoundedLRUCache(
             maxsize=256,
             default_ttl_seconds=FRED_DEFAULT_DAILY_TTL_SECONDS,
@@ -111,7 +108,9 @@ class FREDClientCoordinator(metaclass=ContainerSingletonMeta):
             new_conc = max(1, int(max_concurrent))
             if new_conc != self.max_concurrent:
                 self.max_concurrent = new_conc
-                self._semaphores.clear()
+                from monika.core.primitives.async_locks import LoopBoundAsyncSemaphore
+
+                self._semaphores = LoopBoundAsyncSemaphore(self.max_concurrent)
         if min_interval_seconds is not None:
             self.base_interval_seconds = max(0.0, float(min_interval_seconds))
             self.max_interval_seconds = max(self.base_interval_seconds * 4.0, self.base_interval_seconds)
@@ -125,18 +124,12 @@ class FREDClientCoordinator(metaclass=ContainerSingletonMeta):
         return base * (1.0 + stagger)
 
     def _get_semaphore(self, loop: asyncio.AbstractEventLoop) -> asyncio.Semaphore:
-        sem = self._semaphores.get(loop)
-        if sem is None:
-            sem = asyncio.Semaphore(self.max_concurrent)
-            self._semaphores[loop] = sem
-        return sem
+        _ = loop
+        return self._semaphores.get()
 
     def _get_pace_lock(self, loop: asyncio.AbstractEventLoop) -> asyncio.Lock:
-        lock = self._pace_locks.get(loop)
-        if lock is None:
-            lock = asyncio.Lock()
-            self._pace_locks[loop] = lock
-        return lock
+        _ = loop
+        return self._pace_locks.get()
 
     def _on_congestion(self, _status: int, retry_after: Optional[float]) -> None:
         now = time.monotonic()

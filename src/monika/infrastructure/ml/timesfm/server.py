@@ -484,14 +484,24 @@ def main() -> int:
     _device = str(args.device)
     _model_id = str(args.model_id)
 
+    from monika.core.primitives.file_lock import FileLockGuard
+
+    run_dir = _resolve_run_dir()
+    lock_guard = FileLockGuard(run_dir / ".sidecar.lock", timeout=1.0)
+    try:
+        lock_guard.__enter__()
+    except TimeoutError:
+        logger.error("Another TimesFM sidecar instance already holds %s", run_dir / ".sidecar.lock")
+        return 3
+
+    my_pid = str(os.getpid())
     try:
         _assert_port_available(str(args.host), int(args.port))
     except RuntimeError as bind_err:
+        lock_guard.__exit__(None, None, None)
         logger.error(str(bind_err))
         return 3
 
-    run_dir = _resolve_run_dir()
-    my_pid = str(os.getpid())
     _SIDECAR_AUTH_TOKEN = _init_sidecar_auth_token(run_dir)
     pid_path = run_dir / ".sidecar.pid"
     pid_path.write_text(my_pid, encoding="utf-8")
@@ -529,6 +539,7 @@ def main() -> int:
         _active_server = None
         _active_stop_event = None
         _cleanup()
+        lock_guard.__exit__(None, None, None)
     return 0
 
 

@@ -2,8 +2,8 @@
 
 import asyncio
 import logging
+import threading
 from typing import Any, Optional
-from weakref import WeakKeyDictionary
 
 logger = logging.getLogger("TradingAgent.LLMClient")
 
@@ -11,10 +11,18 @@ logger = logging.getLogger("TradingAgent.LLMClient")
 class TokenFlushWorkerRuntime:
     """Manages per-event-loop background token usage queues and flush tasks."""
 
-    _queues: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Queue[Any]] = WeakKeyDictionary()
-    _flush_tasks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Task[Any]] = WeakKeyDictionary()
+    _guard = threading.Lock()
+    _queues: dict[asyncio.AbstractEventLoop, asyncio.Queue[Any]] = {}
+    _flush_tasks: dict[asyncio.AbstractEventLoop, asyncio.Task[Any]] = {}
     _queue: Optional[asyncio.Queue[Any]] = None
     _flush_task: Optional[asyncio.Task[Any]] = None
+
+    @classmethod
+    def _prune_closed_locked(cls) -> None:
+        for lp in [k for k in cls._queues if k.is_closed()]:
+            cls._queues.pop(lp, None)
+        for lp in [k for k in cls._flush_tasks if k.is_closed()]:
+            cls._flush_tasks.pop(lp, None)
 
     @classmethod
     def get_queue(cls) -> asyncio.Queue[Any]:
@@ -25,17 +33,19 @@ class TokenFlushWorkerRuntime:
                 cls._queue = asyncio.Queue(maxsize=5000)
             return cls._queue
 
-        q = cls._queues.get(loop)
-        if q is None:
-            q = asyncio.Queue(maxsize=5000)
-            cls._queues[loop] = q
-        task = cls._flush_tasks.get(loop)
-        if task is None or task.done():
-            task = loop.create_task(_flush_token_usage_worker(q))
-            cls._flush_tasks[loop] = task
-        cls._queue = q
-        cls._flush_task = task
-        return q
+        with cls._guard:
+            cls._prune_closed_locked()
+            q = cls._queues.get(loop)
+            if q is None:
+                q = asyncio.Queue(maxsize=5000)
+                cls._queues[loop] = q
+            task = cls._flush_tasks.get(loop)
+            if task is None or task.done():
+                task = loop.create_task(_flush_token_usage_worker(q))
+                cls._flush_tasks[loop] = task
+            cls._queue = q
+            cls._flush_task = task
+            return q
 
     @classmethod
     async def flush_and_stop(cls, timeout: float = 5.0) -> int:

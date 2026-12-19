@@ -56,9 +56,51 @@ class SqlAlchemyExecutionOrderStoreRepository(ExecutionOrderStorePort):
         with db_mod.sqlite_fast_busy_timeout(busy_timeout_ms):
             yield
 
-    def acquire_advisory_lock(self, key: str, *, tx: Optional[object] = None) -> AsyncContextManager[bool]:
+    def acquire_advisory_lock(
+        self,
+        key: str,
+        *,
+        tx: Optional[object] = None,
+        wait_timeout: float = 0.0,
+        upgrade_sqlite_write: bool = False,
+    ) -> AsyncContextManager[bool]:
         session: Any = tx
-        return db_mod.transactional_advisory_lock(session, lock_key=key)
+        return db_mod.transactional_advisory_lock(
+            session,
+            lock_key=key,
+            wait_timeout=wait_timeout,
+            upgrade_sqlite_write=upgrade_sqlite_write,
+        )
+
+    async def refresh_tx_for_write(
+        self,
+        *,
+        tx: Optional[object] = None,
+        immediate_write: bool = False,
+    ) -> bool:
+        """Release any stale read snapshot on a clean file-backed SQLite AsyncSession."""
+        return await db_mod.refresh_sqlite_session_for_write(tx, immediate_write=immediate_write)
+
+    async def commit_sqlite_intent_if_durable(self, *, tx: Optional[object] = None) -> bool:
+        """Commit Order(SUBMITTED) pre-dispatch on file-backed SQLite so broker RPC holds no DB write lock."""
+        from sqlalchemy.ext.asyncio import AsyncSession
+
+        session: Any = tx
+        if not isinstance(session, AsyncSession):
+            return False
+        bind_fn = getattr(session, "get_bind", None)
+        if not callable(bind_fn):
+            return False
+        bind = bind_fn()
+        if getattr(getattr(bind, "dialect", None), "name", "") != "sqlite":
+            return False
+        url_str = str(getattr(bind, "url", "") or "")
+        if not url_str or ":memory:" in url_str:
+            return False
+        if session.in_nested_transaction():
+            return False
+        await session.commit()
+        return True
 
     def add_record(self, record: object, *, tx: Optional[object] = None) -> None:
         session: Any = tx

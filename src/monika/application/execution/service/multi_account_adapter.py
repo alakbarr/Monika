@@ -282,12 +282,21 @@ class MultiAccountBrokerAdapter:
                     "error": res.get("error"),
                 }
                 lock_settled = True
-                if outcome["success"] and slave_ticket is not None:
-                    await guard.mark_completed(slave_idem_key, ticket=int(slave_ticket))
-                elif outcome["success"]:
-                    await guard.release_lock(slave_idem_key)
+                if outcome["success"]:
+                    await guard.mark_completed(
+                        slave_idem_key, ticket=int(slave_ticket) if slave_ticket is not None else None
+                    )
                 else:
-                    await guard.mark_failed(slave_idem_key, error=str(outcome.get("error") or "Slave order rejected"))
+                    from monika.application.execution.service.submission_gateway import OrderSubmissionGateway
+
+                    if OrderSubmissionGateway.is_ambiguous_result(res):
+                        await OrderSubmissionGateway.mark_idempotency_ambiguous(
+                            guard, slave_idem_key, str(outcome.get("error") or "Ambiguous slave outcome")
+                        )
+                    else:
+                        await guard.mark_failed(
+                            slave_idem_key, error=str(outcome.get("error") or "Slave order rejected")
+                        )
                 await _record_slave_order_log(
                     acc_id,
                     slave_lot,
@@ -297,21 +306,37 @@ class MultiAccountBrokerAdapter:
                 return acc_id, outcome
             except AbortRequested as abort_err:
                 lock_settled = True
-                await guard.release_lock(slave_idem_key)
+                rel_fn = getattr(guard, "release_if_unsettled", None)
+                if callable(rel_fn):
+                    import inspect as _inspect
+
+                    rel_res = rel_fn(slave_idem_key)
+                    if _inspect.isawaitable(rel_res):
+                        await rel_res
+                else:
+                    await guard.release_lock(slave_idem_key)
                 err_outcome = {"success": False, "error": f"Slave EffectGate aborted: {abort_err}"}
                 await _record_slave_order_log(acc_id, 0.0, err_outcome, "REJECTED")
                 return acc_id, err_outcome
             except Exception as e:
                 if lock_acquired and not lock_settled:
                     lock_settled = True
-                    await guard.mark_failed(slave_idem_key, error=str(e))
+                    from monika.application.execution.service.submission_gateway import OrderSubmissionGateway
+
+                    await OrderSubmissionGateway.mark_idempotency_ambiguous(
+                        guard, slave_idem_key, f"Slave dispatch exception: {e}"
+                    )
                 logger.error(f"[MultiAccount] Error copying to slave {acc_id}: {e}")
                 return acc_id, {"success": False, "error": str(e)}
             finally:
                 if lock_acquired and not lock_settled:
-                    await guard.release_lock(slave_idem_key)
+                    from monika.application.execution.service.submission_gateway import OrderSubmissionGateway
 
-        tasks = [_replicate_to_slave(acc_id, adapter) for acc_id, adapter in self.slaves.items()]
+                    await OrderSubmissionGateway.mark_idempotency_ambiguous(
+                        guard, slave_idem_key, "Slave dispatch cancelled or interrupted"
+                    )
+
+        tasks = [_replicate_to_slave(acc_id, adapter) for acc_id, adapter in list(self.slaves.items())]
         results = await asyncio.gather(*tasks, return_exceptions=False)
         for acc_id, res in results:
             replication_results[acc_id] = res
@@ -323,7 +348,7 @@ class MultiAccountBrokerAdapter:
         """Cancel order across master and all slave accounts."""
         master = self._ensure_master()
         results = [await master.cancel_order(client_order_id)]
-        for slave in self.slaves.values():
+        for slave in list(self.slaves.values()):
             results.append(await slave.cancel_order(client_order_id))
         return any(results)
 
@@ -345,7 +370,7 @@ class MultiAccountBrokerAdapter:
             tp=tp,
             expiration_utc=expiration_utc,
         )
-        for slave in self.slaves.values():
+        for slave in list(self.slaves.values()):
             await slave.modify_pending_order(
                 ticket_or_id,
                 price=price,
@@ -365,7 +390,7 @@ class MultiAccountBrokerAdapter:
             o_tagged["account_role"] = "master"
             all_orders.append(o_tagged)
 
-        for acc_id, slave in self.slaves.items():
+        for acc_id, slave in list(self.slaves.items()):
             try:
                 slave_orders = await slave.get_orders(symbol)
                 for so in slave_orders:
@@ -387,7 +412,7 @@ class MultiAccountBrokerAdapter:
             p_tagged["account_role"] = "master"
             all_positions.append(p_tagged)
 
-        for acc_id, slave in self.slaves.items():
+        for acc_id, slave in list(self.slaves.items()):
             try:
                 slave_pos = await slave.get_positions()
                 for sp in slave_pos:
@@ -415,7 +440,8 @@ class MultiAccountBrokerAdapter:
             "master": master_info,
         }
 
-        for acc_id, slave in self.slaves.items():
+        slaves_snapshot = list(self.slaves.items())
+        for acc_id, slave in slaves_snapshot:
             try:
                 s_info = await slave.get_account_info()
                 accounts_detail[f"slave_{acc_id}"] = s_info
@@ -428,7 +454,7 @@ class MultiAccountBrokerAdapter:
 
         return {
             "is_multi_account": True,
-            "total_accounts": 1 + len(self.slaves),
+            "total_accounts": 1 + len(slaves_snapshot),
             "balance": round(total_balance, 2),
             "equity": round(total_equity, 2),
             "margin": round(total_margin, 2),
@@ -445,7 +471,7 @@ class MultiAccountBrokerAdapter:
         correlated_map = self._ticket_correlations.get(int(ticket), {})
         copy_tag = f"Copy:{ticket}"
         slave_close_tasks = []
-        for acc_id, slave in self.slaves.items():
+        for acc_id, slave in list(self.slaves.items()):
 
             async def _close_slave(slv: BrokerPort, aid: str) -> None:
                 try:
@@ -476,7 +502,7 @@ class MultiAccountBrokerAdapter:
         """
         master = self._ensure_master()
         tasks = [master.close_all_positions(comment)]
-        for slave in self.slaves.values():
+        for slave in list(self.slaves.values()):
             tasks.append(slave.close_all_positions(comment))
 
         results = await asyncio.gather(*tasks, return_exceptions=True)

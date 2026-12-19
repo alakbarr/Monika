@@ -212,12 +212,24 @@ async def websocket_agents_room(websocket: WebSocket) -> None:
         await close_ws_safely(websocket, code=1008, reason="Unauthorized: Owner authentication required")
         return
 
-    if len(_active_websockets) >= MAX_ACTIVE_WEBSOCKETS:
+    from monika.interfaces.dashboard.routes.ws.common import (
+        promote_ws_reservation,
+        release_ws_reservation,
+        try_reserve_ws_slot,
+    )
+
+    if not try_reserve_ws_slot(websocket, _active_websockets, limit=MAX_ACTIVE_WEBSOCKETS):
         await websocket.close(code=1013, reason="Server busy: WebSocket connection limit reached")
         return
 
-    await websocket.accept()
-    _active_websockets.add(websocket)
+    promoted = False
+    try:
+        await websocket.accept()
+        promote_ws_reservation(websocket, _active_websockets)
+        promoted = True
+    finally:
+        if not promoted:
+            release_ws_reservation(websocket)
     try:
         await websocket.send_json(
             {

@@ -182,85 +182,97 @@ async def websocket_agent_chat(
     if should_abort:
         return
 
-    if len(_active_websockets) >= MAX_ACTIVE_WEBSOCKETS:
+    from monika.interfaces.dashboard.routes.ws.common import (
+        promote_ws_reservation,
+        release_ws_reservation,
+        try_reserve_ws_slot,
+    )
+
+    if not try_reserve_ws_slot(websocket, _active_websockets, limit=MAX_ACTIVE_WEBSOCKETS):
         await websocket.close(code=1013, reason="Server busy: WebSocket connection limit reached")
         return
 
-    requested_sid_param = websocket.query_params.get("session_id")
-    session_id = ""
-    if authenticated:
-        ok_sid, session_id, sid_err = authorize_ws_chat_session(requested_sid_param, principal_uid)
-        if not ok_sid:
-            await websocket.close(code=1008, reason=sid_err)
-            return
+    promoted = False
+    try:
+        requested_sid_param = websocket.query_params.get("session_id")
+        session_id = ""
+        if authenticated:
+            ok_sid, session_id, sid_err = authorize_ws_chat_session(requested_sid_param, principal_uid)
+            if not ok_sid:
+                await websocket.close(code=1008, reason=sid_err)
+                return
 
-    await websocket.accept()
+        await websocket.accept()
 
-    if not authenticated:
-        try:
-            raw_auth = await asyncio.wait_for(websocket.receive_text(), timeout=10.0)
-            auth_msg = fast_json.loads(raw_auth)
-            if auth_msg.get("type") == "authenticate":
-                if auth_msg.get("ticket"):
-                    ticket_payload = ticket_mgr.validate_and_consume(auth_msg["ticket"])
-                    if ticket_payload:
+        if not authenticated:
+            try:
+                raw_auth = await asyncio.wait_for(websocket.receive_text(), timeout=10.0)
+                auth_msg = fast_json.loads(raw_auth)
+                if auth_msg.get("type") == "authenticate":
+                    if auth_msg.get("ticket"):
+                        ticket_payload = ticket_mgr.validate_and_consume(auth_msg["ticket"])
+                        if ticket_payload:
+                            attach_ws_security_state(
+                                websocket,
+                                fingerprint=ticket_payload.fingerprint,
+                                device_id=ticket_payload.device_id,
+                            )
+                            principal_uid = ticket_payload.user_id
+                            device_id = ticket_payload.device_id
+                            authenticated = True
+                        else:
+                            await websocket.close(code=1008, reason="Unauthorized: Expired or invalid ticket")
+                            return
+                    else:
+                        token = auth_msg.get("token") or auth_msg.get("api_key") or ""
+                        auth_res = await verify_ws_owner_credential(str(token), is_localhost=is_localhost)
+                        if not auth_res.authenticated:
+                            raise PermissionError("Invalid authentication token")
                         attach_ws_security_state(
                             websocket,
-                            fingerprint=ticket_payload.fingerprint,
-                            device_id=ticket_payload.device_id,
+                            fingerprint=auth_res.fingerprint,
+                            device_id=auth_res.device_id,
                         )
-                        principal_uid = ticket_payload.user_id
-                        device_id = ticket_payload.device_id
+                        principal_uid = auth_res.principal_id
+                        device_id = auth_res.device_id
                         authenticated = True
-                    else:
-                        await websocket.close(code=1008, reason="Unauthorized: Expired or invalid ticket")
-                        return
                 else:
-                    token = auth_msg.get("token") or auth_msg.get("api_key") or ""
-                    auth_res = await verify_ws_owner_credential(str(token), is_localhost=is_localhost)
-                    if not auth_res.authenticated:
-                        raise PermissionError("Invalid authentication token")
-                    attach_ws_security_state(
-                        websocket,
-                        fingerprint=auth_res.fingerprint,
-                        device_id=auth_res.device_id,
-                    )
-                    principal_uid = auth_res.principal_id
-                    device_id = auth_res.device_id
-                    authenticated = True
-            else:
-                await websocket.close(code=1008, reason="Unauthorized: Expected authenticate message")
+                    await websocket.close(code=1008, reason="Unauthorized: Expected authenticate message")
+                    return
+            except WebSocketDisconnect:
                 return
-        except WebSocketDisconnect:
-            return
-        except asyncio.TimeoutError, fast_json.JSONDecodeError, PermissionError:
-            try:
-                await websocket.close(code=1008, reason="Unauthorized: Authentication handshake failed")
-            except Exception as exc:
-                logger.debug("Failed closing unauthorized AgentChat websocket: %s", exc)
-            return
+            except asyncio.TimeoutError, fast_json.JSONDecodeError, PermissionError:
+                try:
+                    await websocket.close(code=1008, reason="Unauthorized: Authentication handshake failed")
+                except Exception as exc:
+                    logger.debug("Failed closing unauthorized AgentChat websocket: %s", exc)
+                return
 
-        ok_sid, session_id, sid_err = authorize_ws_chat_session(requested_sid_param, principal_uid)
-        if not ok_sid:
-            await websocket.close(code=1008, reason=sid_err)
-            return
+            ok_sid, session_id, sid_err = authorize_ws_chat_session(requested_sid_param, principal_uid)
+            if not ok_sid:
+                await websocket.close(code=1008, reason=sid_err)
+                return
 
-    from monika.core.config.settings import load_settings
+        from monika.core.config.settings import load_settings
 
-    eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
-    raw_dep_settings = resolve_container_dependency(eff_container, "settings", get_dashboard_dependency)
-    loaded_cfg: dict[str, Any] = {}
-    try:
-        loaded_cfg = await asyncio.to_thread(load_settings)
-    except Exception as _cfg_err:
-        logger.debug(f"[AgentChat WS] Failed to load settings: {_cfg_err}")
+        eff_container = container if isinstance(container, ServiceContainer) else resolve_dashboard_container()
+        raw_dep_settings = resolve_container_dependency(eff_container, "settings", get_dashboard_dependency)
+        loaded_cfg: dict[str, Any] = {}
+        try:
+            loaded_cfg = await asyncio.to_thread(load_settings)
+        except Exception as _cfg_err:
+            logger.debug(f"[AgentChat WS] Failed to load settings: {_cfg_err}")
 
-    tier_models = extract_tier_models(loaded_cfg)
+        tier_models = extract_tier_models(loaded_cfg)
 
-    turn_task: Optional[asyncio.Task[Any]] = None
-    active_agent: Optional[Any] = None
-    _active_websockets.add(websocket)
-    register_device_ws(device_id, websocket)
+        turn_task: Optional[asyncio.Task[Any]] = None
+        active_agent: Optional[Any] = None
+        promote_ws_reservation(websocket, _active_websockets)
+        promoted = True
+        register_device_ws(device_id, websocket)
+    finally:
+        if not promoted:
+            release_ws_reservation(websocket)
 
     try:
         await websocket.send_json(

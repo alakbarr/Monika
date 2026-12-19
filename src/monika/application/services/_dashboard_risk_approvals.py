@@ -346,11 +346,66 @@ async def approve_trade(
                 }
             if risk_gate and hasattr(risk_gate, "is_trading_paused") and await risk_gate.is_trading_paused(session):
                 return 400, {"status": "rejected", "message": "Trading is paused by RiskGate."}
+            claim_fn = getattr(store, "claim_trigger_for_approval", None)
+            commit_fn = getattr(session, "commit", None)
+            prior_status = str(getattr(trigger, "status", None) or "pending_approval")
+            if callable(claim_fn):
+                import inspect as _inspect
+
+                claim_res = claim_fn(
+                    trade_id=trade_id,
+                    allowed_statuses=("pending", "pending_approval"),
+                    new_status="executing",
+                    tx=session,
+                )
+                claimed = bool(await claim_res if _inspect.isawaitable(claim_res) else claim_res)
+                if not claimed:
+                    return 409, {
+                        "status": "rejected",
+                        "message": f"TradeTrigger #{trade_id} is already being processed or executed.",
+                    }
+                if callable(commit_fn):
+                    cm_res = commit_fn()
+                    if _inspect.isawaitable(cm_res):
+                        await cm_res
             exec_res_info: Dict[str, Any] = {}
             analysis_id_raw = getattr(trigger, "asset_analysis_id", None)
             if exec_svc and hasattr(exec_svc, "execute_by_analysis_id") and analysis_id_raw is not None:
-                exec_res = await exec_svc.execute_by_analysis_id(int(analysis_id_raw))
+                try:
+                    exec_res = await exec_svc.execute_by_analysis_id(int(analysis_id_raw))
+                except Exception:
+                    if callable(claim_fn):
+                        import inspect as _inspect
+
+                        rb_res = claim_fn(
+                            trade_id=trade_id,
+                            allowed_statuses=("executing",),
+                            new_status=prior_status,
+                            tx=session,
+                        )
+                        if _inspect.isawaitable(rb_res):
+                            await rb_res
+                        if callable(commit_fn):
+                            cm_res = commit_fn()
+                            if _inspect.isawaitable(cm_res):
+                                await cm_res
+                    raise
                 if not getattr(exec_res, "executed", False):
+                    if callable(claim_fn):
+                        import inspect as _inspect
+
+                        rb_res = claim_fn(
+                            trade_id=trade_id,
+                            allowed_statuses=("executing",),
+                            new_status=prior_status,
+                            tx=session,
+                        )
+                        if _inspect.isawaitable(rb_res):
+                            await rb_res
+                        if callable(commit_fn):
+                            cm_res = commit_fn()
+                            if _inspect.isawaitable(cm_res):
+                                await cm_res
                     reasons = "; ".join(getattr(exec_res, "risk_rejection_reasons", []) or []) or getattr(
                         exec_res, "mt5_error", "Rejected by RiskGate"
                     )

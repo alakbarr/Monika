@@ -30,8 +30,10 @@ async def _fetch_with_retry(fetcher: Any) -> Any:
         return await fetcher.fetch()
 
 
-_MYFXBOOK_LOCK = asyncio.Lock()
-_FXSSI_LOCK = asyncio.Lock()
+from monika.core.primitives.async_locks import LoopBoundAsyncLock
+
+_MYFXBOOK_LOCK = LoopBoundAsyncLock()
+_FXSSI_LOCK = LoopBoundAsyncLock()
 
 
 def _extract_sentiment_from_cached_json(

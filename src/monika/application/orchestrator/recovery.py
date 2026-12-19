@@ -443,7 +443,7 @@ class AgentRecoveryComponent:
 
                     # 1a. Reconcile in-flight orders and disk PendingAction markers before completing recovery
                     try:
-                        inflight_res = await self.execution_service.reconcile_inflight_orders()
+                        inflight_res = await self.execution_service.reconcile_inflight_orders(cold_boot=True)
                         if inflight_res.get("total", 0) > 0:
                             logger.info(f"[Recovery] In-flight orders processed: {inflight_res}")
                     except Exception as inflight_err:

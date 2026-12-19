@@ -87,6 +87,9 @@ class SSRFEnforcingProxy:
         self.allowed_loopback_ports: Set[int] = {validate_scoped_dev_port(p) for p in (allowed_loopback_ports or ())}
         self._server: Optional[asyncio.AbstractServer] = None
         self.port: int = 0
+        from monika.core.primitives.async_locks import LoopBoundAsyncLock
+
+        self._lifecycle_lock = LoopBoundAsyncLock()
         self._conn_semaphore: asyncio.Semaphore = asyncio.Semaphore(_MAX_CONCURRENT_CONNECTIONS)
         self._dns_resolver: SSRFPinningResolver = SSRFPinningResolver(cache_ttl_seconds=60.0)
 
@@ -105,20 +108,22 @@ class SSRFEnforcingProxy:
         return f"http://127.0.0.1:{self.port}"
 
     async def start(self) -> int:
-        if self._server is not None:
+        async with self._lifecycle_lock:
+            if self._server is not None:
+                return self.port
+            self._conn_semaphore = asyncio.Semaphore(_MAX_CONCURRENT_CONNECTIONS)
+            self._server = await asyncio.start_server(self._handle_client, "127.0.0.1", 0)
+            sock = self._server.sockets[0]
+            self.port = int(sock.getsockname()[1])
             return self.port
-        self._conn_semaphore = asyncio.Semaphore(_MAX_CONCURRENT_CONNECTIONS)
-        self._server = await asyncio.start_server(self._handle_client, "127.0.0.1", 0)
-        sock = self._server.sockets[0]
-        self.port = int(sock.getsockname()[1])
-        return self.port
 
     async def stop(self) -> None:
-        if self._server is not None:
-            self._server.close()
-            await self._server.wait_closed()
-            self._server = None
-            self.port = 0
+        async with self._lifecycle_lock:
+            if self._server is not None:
+                self._server.close()
+                await self._server.wait_closed()
+                self._server = None
+                self.port = 0
 
     def _check_proxy_auth(self, headers: dict[str, str]) -> bool:
         if not self.require_auth:

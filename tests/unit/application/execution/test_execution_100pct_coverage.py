@@ -1017,7 +1017,7 @@ async def test_position_sync_breakeven_and_emergency_100pct(
         )
     )
     with patch.object(ps_mod, "AgentNotifier", return_value=SimpleNamespace(send_critical=AsyncMock())):
-        rec1 = await svc_be.reconcile_inflight_orders()
+        rec1 = await svc_be.reconcile_inflight_orders(cold_boot=True)
         assert rec1["reconciled"] == 3
 
     # mt5 without get_orders + adapter with get_orders matching pending orders
@@ -1036,7 +1036,7 @@ async def test_position_sync_breakeven_and_emergency_100pct(
         ),
     )
     with patch.object(ps_mod, "AgentNotifier", return_value=SimpleNamespace(send_critical=AsyncMock())):
-        rec2 = await svc_be.reconcile_inflight_orders()
+        rec2 = await svc_be.reconcile_inflight_orders(cold_boot=True)
         assert rec2["reconciled"] == 2
         assert o_pend_notkt.mt5_ticket == 7704
 
@@ -1241,7 +1241,7 @@ async def test_position_sync_breakeven_and_emergency_100pct(
         def locked(self) -> bool:
             return False
 
-    svc_em._ticket_locks[7002] = _ClosingLock()
+    monkeypatch.setattr(svc_em, "get_ticket_lock", lambda _t: _ClosingLock())
     assert (await svc_em.close_position_by_ticket(7002))["success"] is False
 
     # Live close with gate=None & analysis_id=None
@@ -1446,7 +1446,7 @@ async def test_position_sync_breakeven_and_emergency_100pct(
         "AgentNotifier",
         return_value=SimpleNamespace(send_critical=AsyncMock(side_effect=RuntimeError("crit err"))),
     ):
-        rec_en = await svc_no_quote.reconcile_inflight_orders()
+        rec_en = await svc_no_quote.reconcile_inflight_orders(cold_boot=True)
         assert rec_en["reconciled"] == 1 and rec_en["interrupted"] == 1
 
     # - sync_positions matching volume (no partial update), HB stale crit raises & outer HB raises, modify sl=None tp=1.12
@@ -2398,7 +2398,7 @@ async def test_analysis_pipeline_100pct(bound_db, monkeypatch: pytest.MonkeyPatc
     for idx_r, (mode_k, expected_chk) in enumerate(
         (
             ("max_pos", "pre_mt5_position_recheck"),
-            ("conflict", "pre_mt5_duplicate_guard"),
+            ("conflict", "pre_mt5_symbol_recheck"),
             ("conc", "pre_mt5_concentration_recheck"),
             ("err", "pre_mt5_recheck_exception"),
         )
@@ -2575,6 +2575,16 @@ async def test_paired_preplanned_proposal_tranche_100pct(bound_db) -> None:
         source_strategy_id="pair_ng",
     )
     assert (await svc.execute_paired_analyses(bound_db, p_ok_ng, an_h_ng, "pg_9", 10000.0))["success"] is False
+
+    # Clear idempotency cooldown from pg_9 before exercising the effect_gate-present path on the same analysis
+    from sqlalchemy import delete as _sa_delete
+    from monika.infrastructure.database.domain_models.system import IdempotencyInFlight as _IdemModel
+
+    IdempotencyGuard.get_instance()._records.clear()
+    if getattr(svc, "idempotency_guard", None) is not None:
+        svc.idempotency_guard._records.clear()
+    await bound_db.execute(_sa_delete(_IdemModel))
+    await bound_db.commit()
 
     # adapter=None, dry_run=False, effect_gate present -> uses OrderSubmissionGateway.admit_broker_effect on both legs
     svc.broker_adapter = None
@@ -3001,9 +3011,13 @@ async def test_paired_preplanned_proposal_tranche_100pct(bound_db) -> None:
     svc.effect_gate = None
     assert (await svc.execute_tranche_order(bound_db, an_tr_ok, account_equity=10000.0))["success"] is False
 
-    # dry_run=False, adapter=None, effect_gate=None, leg1 ticket=None & leg2 fail
+    # dry_run=False, adapter=None, effect_gate present, leg1 ticket=None & leg2 fail
+    svc.idempotency_guard._records.clear()
+    await bound_db.execute(_sa_delete(_IdemModel))
+    await bound_db.commit()
     svc.broker_adapter = None
     svc.dry_run = False
+    svc.effect_gate = EffectGate()
     svc.mt5 = SimpleNamespace(
         place_order=AsyncMock(
             side_effect=[{"success": True, "ticket": None, "price": 1.10}, {"success": False, "error": "l2 fail"}]

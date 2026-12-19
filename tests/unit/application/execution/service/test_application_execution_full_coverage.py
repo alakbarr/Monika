@@ -795,11 +795,11 @@ async def test_emergency_manager_full_coverage(bound_db: Any, monkeypatch: pytes
     lk = svc.get_ticket_lock(999)
     assert len(svc._ticket_locks) < 500
 
-    # Lock already locked
-    await lk.acquire()
+    # Duplicate close in progress rejects (RC-18: modifying SL waits instead of false-rejecting)
+    svc._closing_tickets = {999}
     res_locked = await svc.close_position_by_ticket(999)
     assert res_locked["success"] is False
-    lk.release()
+    svc._closing_tickets.clear()
 
     # Already closed in DB & Paper position close via close_position_by_ticket
     bound_db.add(
@@ -1517,7 +1517,7 @@ async def test_position_synchronizer_full_coverage(bound_db: Any, monkeypatch: p
                 AsyncMock(side_effect=RuntimeError("crit err")),
             ),
         ):
-            rec_ok = await ps.reconcile_inflight_orders()
+            rec_ok = await ps.reconcile_inflight_orders(cold_boot=True)
             assert rec_ok["reconciled"] == 1
             assert rec_ok["interrupted"] == 1
     finally:
@@ -2403,6 +2403,15 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage(bound_
         with patch.object(
             oe_mod, "AgentNotifier", return_value=MagicMock(send_critical=AsyncMock(side_effect=RuntimeError("n err")))
         ):
+            from sqlalchemy import delete as _sa_delete
+            from monika.application.execution.effect_gate import EffectGate
+            from monika.infrastructure.brokers.idempotency_guard import IdempotencyGuard
+            from monika.infrastructure.database.domain_models.system import IdempotencyInFlight as _IdemModel
+
+            IdempotencyGuard.get_instance()._records.clear()
+            await bound_db.execute(_sa_delete(_IdemModel))
+            await bound_db.commit()
+            svc.effect_gate = EffectGate()
             res_pair_orph = await svc.execute_paired_analyses(bound_db, p_an_1d, h_an_1d, "pg_orph_1", 10000.0)
             assert res_pair_orph["success"] is False
             assert p_an_1d.execution_status == "orphan_emergency"
@@ -3441,6 +3450,16 @@ async def test_application_execution_remaining_143_lines_coverage(
     await _clear_active_db_state(bound_db)
     svc.settings["trading"].pop("force_live_override", None)
     _EXECUTED_ANALYSIS_IDS.clear()
+    if hasattr(svc, "idempotency_guard") and hasattr(svc.idempotency_guard, "_records"):
+        svc.idempotency_guard._records.clear()
+    from monika.infrastructure.brokers.idempotency_guard import IdempotencyGuard as _IG
+
+    _IG.get_instance()._records.clear()
+    from sqlalchemy import delete as _sa_delete
+    from monika.infrastructure.database.domain_models.system import IdempotencyInFlight as _IdemRec
+
+    await bound_db.execute(_sa_delete(_IdemRec))
+    await bound_db.commit()
 
     svc.dry_run = True
     svc.settings["paper_trading"]["enabled"] = True

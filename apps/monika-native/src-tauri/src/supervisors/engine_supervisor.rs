@@ -388,7 +388,8 @@ pub struct EngineSupervisor {
     stop_notify: Arc<Notify>,
     budget: Arc<Mutex<RestartBudget>>,
     active_config: Arc<RwLock<Option<EngineRunConfig>>>,
-    watchdog_started: Arc<std::sync::atomic::AtomicBool>,
+    watchdog_handle: Arc<AsyncMutex<Option<tokio::task::JoinHandle<()>>>>,
+    lifecycle_lock: Arc<AsyncMutex<()>>,
     state_listener: Arc<RwLock<Option<EngineStateCallback>>>,
 }
 
@@ -420,7 +421,8 @@ impl EngineSupervisor {
             stop_notify: Arc::new(Notify::new()),
             budget: Arc::new(Mutex::new(budget)),
             active_config: Arc::new(RwLock::new(None)),
-            watchdog_started: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            watchdog_handle: Arc::new(AsyncMutex::new(None)),
+            lifecycle_lock: Arc::new(AsyncMutex::new(())),
             state_listener: Arc::new(RwLock::new(None)),
         }
     }
@@ -545,11 +547,19 @@ impl EngineSupervisor {
                     self.timing.ready_timeout
                 )));
             }
-            tokio::time::sleep(self.timing.poll_interval).await;
+            tokio::select! {
+                _ = tokio::time::sleep(self.timing.poll_interval) => {}
+                _ = self.stop_notify.notified() => {
+                    if self.stop_requested.load(std::sync::atomic::Ordering::Acquire) {
+                        return Err(EngineError::StartupTimeout("Engine stop requested during startup".to_string()));
+                    }
+                }
+            }
         }
     }
 
     pub async fn start_with_config(self: &Arc<Self>, cfg: EngineRunConfig) -> Result<u16, EngineError> {
+        let _lc = self.lifecycle_lock.lock().await;
         self.stop_requested
             .store(false, std::sync::atomic::Ordering::Release);
         if let Ok(mut guard) = self.active_config.write() {
@@ -558,15 +568,16 @@ impl EngineSupervisor {
 
         let port = self.spawn_once(&cfg).await?;
 
-        if !self
-            .watchdog_started
-            .swap(true, std::sync::atomic::Ordering::AcqRel)
-        {
-            let sup = Arc::clone(self);
-            tokio::spawn(async move {
-                sup.watchdog_loop().await;
-            });
+        let mut wh = self.watchdog_handle.lock().await;
+        if let Some(prev) = wh.take() {
+            if !prev.is_finished() {
+                prev.abort();
+            }
         }
+        let sup = Arc::clone(self);
+        *wh = Some(tokio::spawn(async move {
+            sup.watchdog_loop().await;
+        }));
         Ok(port)
     }
 
@@ -602,6 +613,11 @@ impl EngineSupervisor {
 
         {
             let mut guard = self.running.lock().await;
+            // RC-09: Kill any previous child before replacing to prevent zombie orphans.
+            if let Some(mut prev_rc) = guard.take() {
+                let _ = prev_rc.child.kill().await;
+                let _ = prev_rc.child.wait().await;
+            }
             *guard = Some(RunningChild {
                 child,
                 port,
@@ -629,6 +645,22 @@ impl EngineSupervisor {
                 last_error: Some(err_msg),
             });
             return Err(err);
+        }
+
+        if self.stop_requested.load(std::sync::atomic::Ordering::Acquire) {
+            let mut guard = self.running.lock().await;
+            if let Some(mut rc) = guard.take() {
+                let _ = rc.child.kill().await;
+                let _ = rc.child.wait().await;
+            }
+            self.set_snapshot(EngineSnapshot {
+                status: EngineStatusKind::Stopped,
+                port: None,
+                pid: None,
+                restart_count_in_window: 0,
+                last_error: None,
+            });
+            return Err(EngineError::StartupTimeout("Engine stopped before ready snapshot".to_string()));
         }
 
         self.set_snapshot(EngineSnapshot {
@@ -726,15 +758,22 @@ impl EngineSupervisor {
                 }
             }
         }
-        self.watchdog_started
-            .store(false, std::sync::atomic::Ordering::Release);
     }
 
     /// Graceful stop (`G39`): POST `/api/v1/actions/shutdown` then wait up to 10s before hard kill.
     pub async fn graceful_stop(&self) {
+        // RC-09: Latch stop_requested + notify BEFORE awaiting lifecycle_lock so startup aborts immediately.
         self.stop_requested
             .store(true, std::sync::atomic::Ordering::Release);
         self.stop_notify.notify_waiters();
+
+        let _lc = self.lifecycle_lock.lock().await;
+        if let Some(handle) = self.watchdog_handle.lock().await.take() {
+            if !handle.is_finished() {
+                handle.abort();
+            }
+            let _ = handle.await;
+        }
 
         let cfg_opt = self.active_config.read().ok().and_then(|g| g.clone());
         let mut guard = self.running.lock().await;

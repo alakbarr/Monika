@@ -595,25 +595,52 @@ class ClientOrderEmulator:
                             else f"tp1_be_fallback (vol={pos_vol:.2f}, be_sl={be_candidate:.5f})"
                         )
 
+            do_partial_close = False
             if partial_close_lots > 0.0 and self.execution_service is not None:
-                close_fn = getattr(self.execution_service, "close_position_by_ticket", None)
-                if callable(close_fn):
-                    try:
-                        async with asyncio.timeout(5.0):
-                            c_raw = close_fn(
-                                pos.ticket,
-                                lots=partial_close_lots,
-                                requested_by="client_order_emulator_tp1",
-                                reason=reason,
-                            )
-                            c_res = await c_raw if inspect.isawaitable(c_raw) else c_raw
-                        if isinstance(c_res, dict) and c_res.get("success"):
+                if not getattr(pos, "partial_tp1_in_flight", False):
+                    setattr(pos, "partial_tp1_in_flight", True)
+                    pos.is_modifying = True
+                    do_partial_close = True
+
+        # RC-33: Execute partial TP1 close_fn OUTSIDE self._lock so other symbols never freeze!
+        if do_partial_close and self.execution_service is not None:
+            close_fn = getattr(self.execution_service, "close_position_by_ticket", None)
+            shared_done: set[int] = getattr(self.execution_service, "_partial_tp1_done_tickets", set())
+            if not hasattr(self.execution_service, "_partial_tp1_done_tickets"):
+                self.execution_service._partial_tp1_done_tickets = shared_done
+            if callable(close_fn) and int(pos.ticket) not in shared_done:
+                try:
+                    async with asyncio.timeout(5.0):
+                        c_raw = close_fn(
+                            pos.ticket,
+                            lots=partial_close_lots,
+                            requested_by="client_order_emulator_tp1",
+                            reason=reason,
+                        )
+                        c_res = await c_raw if inspect.isawaitable(c_raw) else c_raw
+                    if isinstance(c_res, dict) and c_res.get("success"):
+                        async with self._lock:
                             pos.partial_tp1_executed = True
                             pos.total_volume = round(max(0.0, pos_vol - partial_close_lots), 8)
-                    except Exception as pc_err:
-                        logger.warning(f"[ClientOrderEmulator] Partial TP1 close failed for #{pos.ticket}: {pc_err}")
+                        shared_done.add(int(pos.ticket))
+                except Exception as pc_err:
+                    logger.warning(f"[ClientOrderEmulator] Partial TP1 close failed for #{pos.ticket}: {pc_err}")
+                finally:
+                    async with self._lock:
+                        setattr(pos, "partial_tp1_in_flight", False)
+                        pos.is_modifying = False
+            else:
+                async with self._lock:
+                    if int(pos.ticket) in shared_done:
+                        pos.partial_tp1_executed = True
+                    setattr(pos, "partial_tp1_in_flight", False)
+                    pos.is_modifying = False
 
+        async with self._lock:
             if new_sl is None or not math.isfinite(new_sl):
+                return None
+
+            if do_partial_close and getattr(pos, "is_modifying", False):
                 return None
 
             min_stop_distance = float(self.settings.get("stops_level", 0.0) or 0.0)
