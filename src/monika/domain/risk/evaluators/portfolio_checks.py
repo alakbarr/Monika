@@ -198,7 +198,9 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
             live_pnls = live_snap.get("weekly_live_pnl_usd") or []
             realized_pnl = sum(float(v or 0.0) for v in live_pnls)
             realized_weekly_pct = (realized_pnl / eff_equity) * 100.0
-            if math.isfinite(realized_weekly_pct) and realized_weekly_pct <= -max_weekly:
+            if not math.isfinite(realized_weekly_pct):
+                return False, "Weekly drawdown unverifiable: non-finite realized PnL (fail-closed)"
+            if realized_weekly_pct <= -max_weekly:
                 return False, f"Weekly loss {realized_weekly_pct:.2f}% >= limit {max_weekly}%"
             open_live_count = 0
             if mt5_client is None and is_paper is False:

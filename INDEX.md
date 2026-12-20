@@ -7090,6 +7090,12 @@
   - `async compute_paper_unrealized_mtm_pnl() -> tuple[bool, float, str]`: Compute mark-to-market unrealized PnL (USD) across open paper positions (fail-closed).
   - `async compute_live_unrealized_mtm_pnl() -> tuple[bool, float, str]`: Compute mark-to-market unrealized PnL (USD) across open live MT5 positions (fail-closed).
 
+#### `_xau_exclusivity.py` - *Exclusive XAUUSD mutual-exclusion guard between metals_donchian_trend and london_gold_breakout.*
+- **Path**: [`src/monika/domain/risk/evaluators/_xau_exclusivity.py`](src/monika/domain/risk/evaluators/_xau_exclusivity.py)
+- **Top-Level Functions**:
+  - `check_xau_metals_exclusivity(entries: Iterable[Any]) -> tuple[bool, str]`: Reject concurrent XAUUSD entries across metals_donchian_trend and london_gold_breakout.
+  - `check_overlap_and_xau_exclusivity(entries: list[Any]) -> tuple[bool, str]`: Run index overlap policy followed by exclusive XAUUSD metals sleeve guard.
+
 #### `base.py` - *Base typing and shared dependency resolution helpers for modular RiskGate evaluators.*
 - **Path**: [`src/monika/domain/risk/evaluators/base.py`](src/monika/domain/risk/evaluators/base.py)
 - **Classes**:
@@ -12868,6 +12874,12 @@
 
 #### `__init__.py`
 - **Path**: [`src/monika/application/backtest/__init__.py`](src/monika/application/backtest/__init__.py)
+
+#### `_london_gold_outcome.py` - *Backtest outcome replay helper for london_gold_breakout (14h max hold + Friday 20:30 UTC cutoff).*
+- **Path**: [`src/monika/application/backtest/_london_gold_outcome.py`](src/monika/application/backtest/_london_gold_outcome.py)
+- **Top-Level Functions**:
+  - `resolve_backtest_exit_config() -> tuple[Optional[str], str, int]`: Resolve effective (exit_mode, timeframe, hold_hours) for OutcomeEvaluator.evaluate_trade.
+  - `evaluate_london_gold_bars(evaluator: Any) -> Optional[dict[str, Any]]`: Replay M15/H1 bars with strict SL-before-TP-before-timeout & Friday 20:30 UTC cutoff.
 
 #### `alpha_validation.py` - *Alpha validation metrics for post-backtest and walk-forward validation.*
 - **Path**: [`src/monika/application/backtest/alpha_validation.py`](src/monika/application/backtest/alpha_validation.py)

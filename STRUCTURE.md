@@ -590,6 +590,7 @@ Monika/
 │       │   │   └── trade_autopsy.py
 │       │   ├── backtest/
 │       │   │   ├── __init__.py
+│       │   │   ├── _london_gold_outcome.py
 │       │   │   ├── alpha_validation.py
 │       │   │   ├── batch_scenario_runner.py
 │       │   │   ├── benchmark_tracker.py
@@ -1776,6 +1777,7 @@ Monika/
 │       │   │   │   ├── _council_risk_helpers.py
 │       │   │   │   ├── _daily_heat_checks.py
 │       │   │   │   ├── _drawdown_mtm_helpers.py
+│       │   │   │   ├── _xau_exclusivity.py
 │       │   │   │   ├── base.py
 │       │   │   │   ├── execution_checks.py
 │       │   │   │   ├── intelligence_checks.py
@@ -3452,6 +3454,7 @@ Monika/
 │   │   │   │   │   ├── test_analysis_strategies_remediation.py
 │   │   │   │   │   ├── test_arbitrator_regime_hardening.py
 │   │   │   │   │   ├── test_causality_integrity.py
+│   │   │   │   │   ├── test_commit4_london_gold_activation.py
 │   │   │   │   │   ├── test_decay_monitor.py
 │   │   │   │   │   ├── test_decay_monitor_incubation.py
 │   │   │   │   │   ├── test_degridlock_and_portfolio_invariants.py
@@ -4789,4 +4792,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 467 | **Total Tracked Files**: 4291
+**Total Tracked Directories**: 467 | **Total Tracked Files**: 4294
