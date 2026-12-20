@@ -10,7 +10,7 @@ import monika.core.primitives.clock as clock
 from monika.application.backtest.outcome_evaluator import OutcomeEvaluator
 from monika.application.backtest.report_generator import ReportGenerator
 from monika.core.risk.quant_scorecard import is_ai_discretionary_source
-from monika.core.risk.trailing_math import AI_R_RATCHET_MODE
+from monika.core.risk.trailing_math import AI_R_RATCHET_MODE, LONDON_GOLD_INTRADAY_MODE
 from monika.domain.ports.backtest_port import (
     BacktestRunRecord as BacktestRun,
     BacktestTradeRecord as BacktestTrade,
@@ -226,7 +226,7 @@ class PointInTimeBacktestEngine:
         if sid == "cta_d1_trend":
             return {"timeframe": "D1", "exit_mode": "metals_h4_ema20_trail", "max_holding_hours": 24 * 60}
         if sid == "london_gold_breakout":
-            return {"timeframe": "H1", "exit_mode": None, "max_holding_hours": 28}
+            return {"timeframe": "M15", "exit_mode": LONDON_GOLD_INTRADAY_MODE, "max_holding_hours": 14}
         if decision_mode == "hybrid" and is_ai_discretionary_source(sid or None, dec_src or None):
             return {"timeframe": "M15", "exit_mode": AI_R_RATCHET_MODE, "max_holding_hours": 72}
         return {}

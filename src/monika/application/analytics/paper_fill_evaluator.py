@@ -384,7 +384,7 @@ class PaperFillEvaluator:
             trade.pnl_pct = round(pnl_pct, 4) if pnl_pct is not None else None
 
             return {
-                "analysis_id": trade.analysis_id,
+                "analysis_id": getattr(trade, "analysis_id", None),
                 "symbol": trade.symbol,
                 "direction": trade.direction,
                 "entry": trade.entry_price,
@@ -458,7 +458,7 @@ class PaperFillEvaluator:
             trade.slippage_applied = 0.0
             return {
                 "id": trade.id,
-                "analysis_id": trade.analysis_id,
+                "analysis_id": getattr(trade, "analysis_id", None),
                 "symbol": trade.symbol,
                 "direction": trade.direction,
                 "exit_reason": trade.exit_reason,
@@ -764,7 +764,7 @@ class PaperFillEvaluator:
             f"[PAPER] Force-closed {trade.symbol} after {age_hours:.0f}h (max holding time), accounting={trade.accounting_status}"
         )
         return {
-            "analysis_id": trade.analysis_id,
+            "analysis_id": getattr(trade, "analysis_id", None),
             "symbol": trade.symbol,
             "exit_reason": "max_holding_time",
             "pnl_pct": trade.pnl_pct,

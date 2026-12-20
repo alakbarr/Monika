@@ -94,20 +94,26 @@ async def apply_readonly_cppi_sizing(
     hwm_nav: Any = account_equity
     state_source = "equity_bootstrap"
 
-    try:
-        from monika.domain.ports import get_default_risk_data_provider
-
-        repo = get_default_risk_data_provider(session=session)
-        if repo is not None:
-            raw_state = await repo.get_system_config_value(cppi_nav_state_key(is_paper), default=None, session=session)
-            parsed = parse_cppi_nav_state(raw_state)
-            if parsed is not None:
-                nav_units = parsed["units"]
-                hwm_nav = parsed["hwm_nav"]
-                state_source = "persisted_nav_state"
-    except Exception as exc:
-        logger.warning("[%s] CPPI state read failed (fail-closed defensive fallback): %s", symbol, exc)
+    if session is None:
         hwm_nav = None
+        state_source = "no_session_fail_closed"
+    else:
+        try:
+            from monika.domain.ports import get_default_risk_data_provider
+
+            repo = get_default_risk_data_provider(session=session)
+            if repo is not None:
+                raw_state = await repo.get_system_config_value(
+                    cppi_nav_state_key(is_paper), default=None, session=session
+                )
+                parsed = parse_cppi_nav_state(raw_state)
+                if parsed is not None:
+                    nav_units = parsed["units"]
+                    hwm_nav = parsed["hwm_nav"]
+                    state_source = "persisted_nav_state"
+        except Exception as exc:
+            logger.warning("[%s] CPPI state read failed (fail-closed defensive fallback): %s", symbol, exc)
+            hwm_nav = None
 
     decision = evaluate_linear_cppi_multiplier(
         current_equity=account_equity,
