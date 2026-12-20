@@ -93,7 +93,6 @@ async def query_daily_new_entry_heat_pct(
     seen_order_ids: set[str] = set()
     seen_analysis_ids: set[int] = set()
     seen_position_ids: set[int] = set()
-    seen_client_ids: set[str] = set()
 
     if is_paper:
         paper_rows = (
@@ -180,11 +179,7 @@ async def query_daily_new_entry_heat_pct(
             continue
         if order.analysis_id is not None and int(order.analysis_id) in seen_analysis_ids:
             continue
-        if order.client_order_id and str(order.client_order_id) in seen_client_ids:
-            continue
         seen_order_ids.add(str(order.id))
-        if order.client_order_id:
-            seen_client_ids.add(str(order.client_order_id))
         if order.analysis_id is not None:
             seen_analysis_ids.add(int(order.analysis_id))
         est = _estimate_risk_pct_from_levels(

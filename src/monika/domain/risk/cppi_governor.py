@@ -150,9 +150,6 @@ def evaluate_linear_cppi_multiplier(
 
             cur_nav = eq_dec / units_dec
             eff_hwm = max(hwm_dec, cur_nav)
-            if eff_hwm <= _ZERO:
-                safe_fb = _clamp_decimal(fb_m, min_m, max_m)
-                return CppiDecision(safe_fb, _ZERO, False, "non_positive_hwm_fail_closed")
 
             dd_frac = max(_ZERO, (eff_hwm - cur_nav) / eff_hwm)
             floor_frac = floor_pct / _HUNDRED
@@ -285,10 +282,7 @@ def advance_nav_state(
         if flow_dec != _ZERO:
             pre_flow_eq = eq_dec - flow_dec
             ref_nav = (pre_flow_eq / prev_units) if pre_flow_eq > _ZERO else prev_nav
-            if ref_nav > _ZERO:
-                candidate_units = prev_units + (flow_dec / ref_nav)
-                if candidate_units > _ZERO:
-                    new_units = candidate_units
+            new_units = prev_units + (flow_dec / ref_nav)
 
         cur_nav = eq_dec / new_units
         new_hwm = max(prev_hwm, cur_nav)
