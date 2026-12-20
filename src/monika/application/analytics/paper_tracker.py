@@ -31,7 +31,7 @@ from monika.core.analytics.paper_analytics import (
     calculate_equity_curve,
 )
 from monika.core.container import get_container
-from monika.core.risk.trailing_math import R_TRAILING_MODES
+from monika.core.risk.trailing_math import LONDON_GOLD_INTRADAY_MODE, R_TRAILING_MODES
 from monika.domain.ports.analytics_store_port import (
     AnalyticsQueryStorePort,
     BarSnapshot,
@@ -277,6 +277,8 @@ class PaperTracker:
                         trade_age_h = (now_utc - opened_utc).total_seconds() / 3600 if opened_utc is not None else 0.0
                         if custom_mode == "equity_sma5_d1":
                             tfs_to_check = ["D1", "H4", "H1", "M15"]
+                        elif custom_mode == LONDON_GOLD_INTRADAY_MODE:
+                            tfs_to_check = ["M15", "H1"]
                         elif (
                             custom_mode in R_TRAILING_MODES or custom_mode == "equity_intraday_eod" or trade_age_h < 24
                         ):

@@ -29,8 +29,10 @@ US_INDEX_OVERLAP_SYMBOLS: frozenset[str] = frozenset({"US100", "USTEC", "US500",
 INDEX_IBS_STRATEGY_ID: str = "index_ibs_pullback"
 US_EQUITY_STRATEGY_ID: str = "connors_rsi2_equity"
 EQUITY_INTRADAY_STRATEGY_ID: str = "equity_intraday_gap_fade"
+METALS_DONCHIAN_STRATEGY_ID: str = "metals_donchian_trend"
+LONDON_GOLD_STRATEGY_ID: str = "london_gold_breakout"
 CRYPTO_DONCHIAN_STRATEGY_ID: str = "crypto_donchian_h4"
-_ISOLATED_LEGS: frozenset[str] = frozenset({"ai_council", "index_ibs", "us_equity"})
+_ISOLATED_LEGS: frozenset[str] = frozenset({"ai_council", "index_ibs", "us_equity", "quant_metals"})
 
 
 def _extract_entry_fields(entry: Any, *, default_symbol: str = "") -> tuple[str, str | None, str | None]:
@@ -63,6 +65,8 @@ def classify_engine_leg(
         return "index_ibs"
     if slot in (US_EQUITY_STRATEGY_ID, EQUITY_INTRADAY_STRATEGY_ID):
         return "us_equity"
+    if slot in (METALS_DONCHIAN_STRATEGY_ID, LONDON_GOLD_STRATEGY_ID):
+        return "quant_metals"
     if slot == CRYPTO_DONCHIAN_STRATEGY_ID:
         return "trend_crypto"
     if slot is None and symbol and is_equity_cfd_symbol(symbol):
@@ -121,6 +125,12 @@ def check_per_leg_position_cap(
             return True, "per_leg_cap_not_configured"
         cap = int(raw_cap)
         leg_label = "us_equity"
+    elif req_leg == "quant_metals":
+        raw_cap = cfg.get("metals_max_concurrent")
+        if raw_cap is None:
+            return True, "per_leg_cap_not_configured"
+        cap = int(raw_cap)
+        leg_label = "quant_metals"
     elif req_leg == "trend_crypto":
         raw_cap = cfg.get("crypto_max_concurrent")
         if raw_cap is None:

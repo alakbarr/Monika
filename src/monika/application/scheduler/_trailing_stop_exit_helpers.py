@@ -85,6 +85,32 @@ def _filter_closed_d1_bars(d1_rows: list[Any], now_ny: datetime) -> list[Any]:
     return closed_d1
 
 
+async def eval_london_gold_intraday(
+    manager: Any,
+    session: Any,
+    pos: Any,
+    override_cfg: Dict[str, Any],
+    current_price: float,
+    age_hours: float,
+    now_utc: datetime,
+) -> tuple[bool, Optional[float], str, Optional[dict[str, Any]]]:
+    """Close London Gold intraday positions on 14h timeout or Friday 20:30 UTC cutoff (skip generic trail)."""
+    friday_cutoff = str(override_cfg.get("friday_close_utc", "20:30"))
+    max_hold_hours = float(override_cfg.get("max_hold_hours", 14.0))
+    is_fri_due = (now_utc.weekday() == 4 and now_utc.strftime("%H:%M") >= friday_cutoff) or now_utc.weekday() >= 5
+    if is_fri_due or age_hours >= max_hold_hours:
+        reason = "london_gold_intraday_friday_close" if is_fri_due else "london_gold_intraday_max_hold"
+        ok = await manager._close_position_with_paper_sync(
+            session,
+            pos,
+            requested_by="trailing_stop_manager_london_gold_intraday",
+            reason=reason,
+            exit_price=current_price,
+        )
+        return closed_exit_result(pos, reason, ok)
+    return True, None, "", None
+
+
 async def eval_equity_intraday_eod(
     manager: Any, session: Any, pos: Any, override_cfg: Dict[str, Any], current_price: float, now_utc: datetime
 ) -> tuple[bool, Optional[float], str, Optional[dict[str, Any]]]:

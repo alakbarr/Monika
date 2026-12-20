@@ -17,6 +17,15 @@ from monika.application.scheduler._edge_calendar_and_expiry import compute_leg_f
 
 logger = logging.getLogger(__name__)
 
+_PENTA_SLEEVES: tuple[str, ...] = (
+    "connors_rsi2_equity",
+    "index_ibs_pullback",
+    "metals_donchian_trend",
+    "london_gold_breakout",
+    "crypto_donchian_h4",
+    "equity_intraday_gap_fade",
+)
+
 
 async def arbitrate_and_route_candidates(
     runner: Any,
@@ -280,13 +289,6 @@ async def materialize_and_route(
     from monika.application.analysis.arbitration.signal_arbitrator import SignalArbitrator
 
     cognitive_audit_meta: Optional[dict[str, Any]] = None
-    penta_sleeves = (
-        "connors_rsi2_equity",
-        "index_ibs_pullback",
-        "metals_donchian_trend",
-        "crypto_donchian_h4",
-        "equity_intraday_gap_fade",
-    )
     analysis_cfg = (runner.settings or {}).get("analysis", {})
     cog_cfg = analysis_cfg.get("cognitive_auditor") if isinstance(analysis_cfg, dict) else None
     zoma_cfg = analysis_cfg.get("zoma_visual_auditor") if isinstance(analysis_cfg, dict) else None
@@ -295,7 +297,7 @@ async def materialize_and_route(
         if isinstance(cog_cfg, dict) and cog_cfg.get("enabled") is not None
         else (bool(zoma_cfg.get("enabled", True)) if isinstance(zoma_cfg, dict) else True)
     )
-    if sig.strategy_id in penta_sleeves and cog_enabled:
+    if sig.strategy_id in _PENTA_SLEEVES and cog_enabled:
         from monika.application.analysis.council.cognitive_strategy_auditor import (
             audit_edge_candidate,
             resolve_cognitive_track,

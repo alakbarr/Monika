@@ -9,17 +9,18 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any, Dict, Optional
 
+from monika.application.backtest._london_gold_outcome import (
+    evaluate_london_gold_bars,
+    resolve_backtest_exit_config,
+)
 from monika.core.risk.ev_rr_policy import resolve_effective_min_rr_float
 from monika.core.risk.quant_scorecard import (
-    is_ai_discretionary_source,
     is_macro_council_source,
     resolve_effective_strategy_slot,
 )
 from monika.core.risk.trailing_math import (
-    AI_R_RATCHET_MODE,
-    FIXED_HORIZON_MODE,
+    LONDON_GOLD_INTRADAY_MODE,
     R_TRAILING_MODES,
-    build_macro_council_exit_override,
     compute_equity_profit_lock_sl,
     compute_r_ratchet_stop,
     is_equity_intraday_eod_due,
@@ -270,49 +271,17 @@ class OutcomeEvaluator:
         decision_mode = (
             str(trading_cfg.get("decision_mode") or self.settings.get("decision_mode") or "").strip().lower()
         )
-        eff_exit_mode = exit_mode
-        if eff_exit_mode is None:
-            if strat_id in ("connors_rsi2_equity", "index_ibs_pullback"):
-                eff_exit_mode = "equity_sma5_d1"
-            elif strat_id == "equity_intraday_gap_fade":
-                eff_exit_mode = "equity_intraday_eod"
-            elif strat_id == "asia_brk_metals":
-                eff_exit_mode = "metals_m15_be65"
-            elif strat_id in ("metals_donchian_trend", "crypto_donchian_h4", "cta_d1_trend"):
-                eff_exit_mode = "metals_h4_ema20_trail"
-            elif is_macro_council_source(strat_id, dec_src):
-                eff_exit_mode = FIXED_HORIZON_MODE
-            elif (strat_id or dec_src) and decision_mode == "hybrid" and is_ai_discretionary_source(strat_id, dec_src):
-                eff_exit_mode = AI_R_RATCHET_MODE
-
-        if timeframe:
-            req_tf = timeframe.upper()
-        elif eff_exit_mode == "equity_sma5_d1" or strat_id == "cta_d1_trend":
-            req_tf = "D1"
-        elif eff_exit_mode in R_TRAILING_MODES or eff_exit_mode == "equity_intraday_eod":
-            req_tf = "M15"
-        elif eff_exit_mode == "metals_h4_ema20_trail":
-            req_tf = "H4"
-        else:
-            req_tf = "H1"
-
-        if max_holding_hours is not None:
-            eff_hold_hours = int(max_holding_hours)
-        elif strat_id == "cta_d1_trend":
-            eff_hold_hours = 24 * 60
-        elif eff_exit_mode == "metals_h4_ema20_trail":
-            eff_hold_hours = 192
-        elif eff_exit_mode in ("metals_m15_be65", "equity_intraday_eod"):
-            eff_hold_hours = 12
-        elif eff_exit_mode == "equity_sma5_d1":
-            eff_hold_hours = 24 * 14
-        elif eff_exit_mode == FIXED_HORIZON_MODE:
-            from monika.application.analysis.calculators.macro_regime_grounding import classify_council_asset_class
-
-            ac_cls = classify_council_asset_class(trade.symbol)
-            eff_hold_hours = int(build_macro_council_exit_override(ac_cls)["max_hold_hours"])
-        else:
-            eff_hold_hours = int(self.max_holding_hours)
+        eff_exit_mode, req_tf, eff_hold_hours = resolve_backtest_exit_config(
+            strat_id=strat_id,
+            dec_src=dec_src,
+            symbol=trade.symbol,
+            decision_mode=decision_mode,
+            trading_cfg=trading_cfg,
+            exit_mode=exit_mode,
+            timeframe=timeframe,
+            max_holding_hours=max_holding_hours,
+            default_max_holding_hours=int(self.max_holding_hours),
+        )
 
         end_time = trade_entry_time + timedelta(hours=eff_hold_hours)
         sym_aliases = symbol_query_aliases(trade.symbol)
@@ -434,7 +403,23 @@ class OutcomeEvaluator:
             "equity_intraday_gap_fade",
         )
 
-        for bar in bars:
+        if eff_exit_mode == LONDON_GOLD_INTRADAY_MODE:
+            lg_cfg = strats_cfg.get("london_gold_breakout") or {}
+            outcome = evaluate_london_gold_bars(
+                self,
+                trade=trade,
+                bars=bars,
+                trade_entry_time=trade_entry_time,
+                spread_pip=spread_pip,
+                apply_costs=bool(apply_costs),
+                atr_pips=atr_pips,
+                max_hold_hours=float(lg_cfg.get("max_hold_hours", 14.0)),
+                friday_close_utc=str(lg_cfg.get("friday_close_utc", "20:30")),
+            )
+            bars_iter: list[Any] = []
+        else:
+            bars_iter = bars
+        for bar in bars_iter:
             bar_dt = bar.timestamp.replace(tzinfo=timezone.utc) if bar.timestamp.tzinfo is None else bar.timestamp
             # Simulated PositionGuardian Friday market close liquidation parity
             if simulate_guardian:

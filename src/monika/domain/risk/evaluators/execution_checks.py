@@ -22,7 +22,6 @@ from monika.core.risk.quant_scorecard import (
     resolve_effective_strategy_slot,
 )
 from monika.domain.risk.evaluators._council_risk_helpers import (
-    check_index_overlap_policy,
     check_per_leg_position_cap,
     classify_engine_leg,
     evaluate_min_rr_with_council,
@@ -571,7 +570,9 @@ class RiskExecutionChecks(RiskEvaluatorBase):
         risk_cfg = self._host_settings().get("trading", {}).get("risk", {})
 
         if simulated_positions is not None:
-            ok_ov, reason_ov = check_index_overlap_policy(
+            from monika.domain.risk.evaluators._xau_exclusivity import check_overlap_and_xau_exclusivity
+
+            ok_ov, reason_ov = check_overlap_and_xau_exclusivity(
                 simulated_positions,
                 symbol=symbol,
                 source_strategy_id=source_strategy_id,
@@ -633,7 +634,9 @@ class RiskExecutionChecks(RiskEvaluatorBase):
                     continue
             filtered_pending_rows.append(row)
 
-        ok_ov, reason_ov = check_index_overlap_policy(
+        from monika.domain.risk.evaluators._xau_exclusivity import check_overlap_and_xau_exclusivity
+
+        ok_ov, reason_ov = check_overlap_and_xau_exclusivity(
             filtered_pending_rows + list(snap.get("paper_rows") or []) + list(snap.get("existing_rows") or []),
             symbol=symbol,
             source_strategy_id=source_strategy_id,

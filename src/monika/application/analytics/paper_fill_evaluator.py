@@ -19,6 +19,7 @@ from monika.core.config.settings import get_paper_trading_config
 from monika.core.container import get_container
 from monika.core.risk.trailing_math import (
     FIXED_HORIZON_MODE,
+    LONDON_GOLD_INTRADAY_MODE,
     R_TRAILING_MODES,
     compute_r_ratchet_stop,
 )
@@ -464,9 +465,46 @@ class PaperFillEvaluator:
                 "detection_tf": (
                     "D1"
                     if mode == "equity_sma5_d1"
-                    else ("M15" if (mode in R_TRAILING_MODES or mode == "equity_intraday_eod") else "H4")
+                    else (
+                        "M15"
+                        if (mode in R_TRAILING_MODES or mode in ("equity_intraday_eod", LONDON_GOLD_INTRADAY_MODE))
+                        else "H4"
+                    )
                 ),
             }
+
+        if mode == LONDON_GOLD_INTRADAY_MODE:
+            friday_cutoff = str(override_cfg.get("friday_close_utc", "20:30"))
+            max_hold_hours = float(override_cfg.get("max_hold_hours", 14.0))
+            bars: list[BarSnapshot] = []
+            for tf in ("M15", "H1"):
+                bars = await self._bars_since_open(session, trade, tf)
+                if bars:
+                    break
+            open_utc = (
+                trade.opened_at.replace(tzinfo=timezone.utc) if trade.opened_at.tzinfo is None else trade.opened_at
+            )
+            for bar in bars:
+                bt = bar.timestamp.replace(tzinfo=timezone.utc) if bar.timestamp.tzinfo is None else bar.timestamp
+                if trade.direction == "buy":
+                    if bar.low <= trade.stop_loss:
+                        return await _finalize_bar_close(bt, float(trade.stop_loss), "sl_hit"), sl_modified
+                    if trade.take_profit is not None and bar.high >= trade.take_profit:
+                        return await _finalize_bar_close(bt, float(trade.take_profit), "tp_hit"), sl_modified
+                else:
+                    if (float(bar.high) + spread) >= trade.stop_loss:
+                        return await _finalize_bar_close(bt, float(trade.stop_loss), "sl_hit"), sl_modified
+                    if trade.take_profit is not None and (float(bar.low) + spread) <= trade.take_profit:
+                        return await _finalize_bar_close(bt, float(trade.take_profit), "tp_hit"), sl_modified
+                age_h = (bt - open_utc).total_seconds() / 3600.0
+                is_fri_due = (bt.weekday() == 4 and bt.strftime("%H:%M") >= friday_cutoff) or bt.weekday() >= 5
+                if is_fri_due or age_h >= max_hold_hours:
+                    exit_px = (
+                        (float(bar.close) - spread / 2) if trade.direction == "buy" else (float(bar.close) + spread / 2)
+                    )
+                    reason = "london_gold_intraday_friday_close" if is_fri_due else "london_gold_intraday_max_hold"
+                    return await _finalize_bar_close(bt, exit_px, reason), sl_modified
+            return None, sl_modified
 
         if mode in R_TRAILING_MODES:
             friday_cutoff = str(override_cfg.get("friday_close_utc", "20:30"))

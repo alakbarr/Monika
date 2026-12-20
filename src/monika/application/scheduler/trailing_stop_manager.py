@@ -23,12 +23,23 @@ from monika.application.scheduler._trailing_stop_evaluators import (
     evaluate_custom_exit_mode,
 )
 import monika.core.primitives.clock as clock
-from monika.core.risk.trailing_math import R_TRAILING_MODES, compute_r_ratchet_stop
+from monika.core.risk.trailing_math import (
+    LONDON_GOLD_INTRADAY_MODE,
+    R_TRAILING_MODES,
+    compute_r_ratchet_stop,
+)
 from monika.domain.ports.runtime_ports import get_pip_size as _get_pip_size
 from monika.domain.ports.scheduler_trade_store_port import SchedulerTradeStorePort
 
 logger = logging.getLogger("TradingAgent.TrailingStop")
-_EXPORTED_SEAMS = (datetime, json, R_TRAILING_MODES, compute_r_ratchet_stop, _get_pip_size)
+_EXPORTED_SEAMS = (
+    datetime,
+    json,
+    LONDON_GOLD_INTRADAY_MODE,
+    R_TRAILING_MODES,
+    compute_r_ratchet_stop,
+    _get_pip_size,
+)
 
 
 def _trade_store() -> SchedulerTradeStorePort:

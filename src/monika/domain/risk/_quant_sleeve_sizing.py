@@ -9,6 +9,7 @@ _QUANT_SLEEVE_GROUP_MAP: dict[str, str] = {
     "equity_intraday_gap_fade": "US_EQUITIES",
     "index_ibs_pullback": "INDICES",
     "metals_donchian_trend": "METALS",
+    "london_gold_breakout": "METALS",
     "crypto_donchian_h4": "CRYPTO",
 }
 

@@ -77,6 +77,7 @@ class RiskIntelligenceChecks(RiskEvaluatorBase):
         default_swing_exempt = (
             "connors_rsi2_equity",
             "metals_donchian_trend",
+            "london_gold_breakout",
             "crypto_donchian_h4",
             "cta_d1_trend",
             "index_ibs_pullback",
@@ -105,12 +106,10 @@ class RiskIntelligenceChecks(RiskEvaluatorBase):
                     return True, "TimesFM expectancy check skipped in backtest mode (no forecast metadata)"
                 repo = self._resolve_risk_provider(session)
                 if repo is not None:
+                    from monika.core.risk.timesfm_routing import resolve_timesfm_timeframe
+
                     max_age = float(tfm_cfg.get("cache_ttl_hours", 8.0))
-                    tf_lookup = (
-                        "D1"
-                        if p_strat in ("connors_rsi2_equity", "index_ibs_pullback", "equity_intraday_gap_fade")
-                        else ("H4" if p_strat in ("metals_donchian_trend", "crypto_donchian_h4") else "H1")
-                    )
+                    tf_lookup = resolve_timesfm_timeframe(p_strat)
                     raw_fc = await repo.get_latest_timesfm_forecast(
                         symbol=symbol, timeframe=tf_lookup, max_age_hours=max_age, session=session
                     )

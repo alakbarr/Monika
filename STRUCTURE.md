@@ -916,6 +916,7 @@ Monika/
 │       │   │   ├── active_calendar_poller.py
 │       │   │   ├── adhoc_proxy.py
 │       │   │   ├── alpha_discovery_scheduler.py
+│       │   │   ├── cppi_nav_sync.py
 │       │   │   ├── cron_nlp_parser.py
 │       │   │   ├── cron_outbox.py
 │       │   │   ├── cron_storage.py
@@ -1051,6 +1052,7 @@ Monika/
 │       │   │   ├── _custom_profile_bridge.py
 │       │   │   ├── _dict_utils.py
 │       │   │   ├── _operator_surfaces.py
+│       │   │   ├── _schemas_cppi.py
 │       │   │   ├── _schemas_orchestration.py
 │       │   │   ├── _schemas_platform.py
 │       │   │   ├── _schemas_timesfm.py
@@ -1246,6 +1248,7 @@ Monika/
 │       │   ├── risk/
 │       │   │   ├── __init__.py
 │       │   │   ├── ev_rr_policy.py
+│       │   │   ├── paper_equity.py
 │       │   │   ├── quant_scorecard.py
 │       │   │   ├── timesfm_routing.py
 │       │   │   └── trailing_math.py
@@ -1709,6 +1712,7 @@ Monika/
 │       │   │   ├── broker_gateway_port.py
 │       │   │   ├── calibration_validation_store_port.py
 │       │   │   ├── custom_indicator_store_port.py
+│       │   │   ├── daily_heat_port.py
 │       │   │   ├── delivery_ledger_port.py
 │       │   │   ├── device_pairing_port.py
 │       │   │   ├── diagnostics_runtime_port.py
@@ -1770,6 +1774,8 @@ Monika/
 │       │   │   ├── evaluators/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── _council_risk_helpers.py
+│       │   │   │   ├── _daily_heat_checks.py
+│       │   │   │   ├── _drawdown_mtm_helpers.py
 │       │   │   │   ├── base.py
 │       │   │   │   ├── execution_checks.py
 │       │   │   │   ├── intelligence_checks.py
@@ -1787,14 +1793,17 @@ Monika/
 │       │   │   │   └── state_immutability_invariant.py
 │       │   │   ├── __init__.py
 │       │   │   ├── _approval_models.py
+│       │   │   ├── _cppi_sizing_hook.py
 │       │   │   ├── _mandate_manager.py
 │       │   │   ├── _quant_sleeve_sizing.py
+│       │   │   ├── _risk_gate_heat_wiring.py
 │       │   │   ├── _sizing_core.py
 │       │   │   ├── _sizing_spec_resolver.py
 │       │   │   ├── _timesfm_sizing.py
 │       │   │   ├── approval_hub.py
 │       │   │   ├── approval_transport.py
 │       │   │   ├── correlation_matrix.py
+│       │   │   ├── cppi_governor.py
 │       │   │   ├── defaults.py
 │       │   │   ├── entry_evaluator.py
 │       │   │   ├── execution_simulator.py
@@ -2038,6 +2047,7 @@ Monika/
 │       │   │   │   ├── _macro_equity_calendar_helpers.py
 │       │   │   │   ├── _memory_reflection_queries.py
 │       │   │   │   ├── _risk_base.py
+│       │   │   │   ├── _risk_daily_heat_query.py
 │       │   │   │   ├── _risk_exposure_mixin.py
 │       │   │   │   ├── _risk_market_context_mixin.py
 │       │   │   │   ├── _risk_state_mixin.py
@@ -4054,6 +4064,7 @@ Monika/
 │   │   │       ├── test_approval_hub_persist_order.py
 │   │   │       ├── test_bounded_mandate_and_runcard.py
 │   │   │       ├── test_calendar_freshness.py
+│   │   │       ├── test_commit3_cppi_heat_and_timesfm.py
 │   │   │       ├── test_core_invariants.py
 │   │   │       ├── test_daily_rollover_ny_close.py
 │   │   │       ├── test_domain_risk_full_coverage.py
@@ -4778,4 +4789,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 467 | **Total Tracked Files**: 4280
+**Total Tracked Directories**: 467 | **Total Tracked Files**: 4291

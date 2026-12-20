@@ -56,6 +56,7 @@ _TRACK1_MEAN_REVERSION_STRATEGIES: frozenset[str] = frozenset(
 _TRACK2_BREAKOUT_STRATEGIES: frozenset[str] = frozenset(
     {
         "metals_donchian_trend",
+        "london_gold_breakout",
         "crypto_donchian_h4",
     }
 )

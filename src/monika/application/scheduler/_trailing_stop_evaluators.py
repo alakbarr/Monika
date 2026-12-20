@@ -11,6 +11,7 @@ from typing import Any, Dict, Optional
 from monika.application.scheduler._trailing_stop_exit_helpers import (
     eval_equity_intraday_eod,
     eval_equity_sma5_d1,
+    eval_london_gold_intraday,
     eval_metals_h4_ema20_trail,
     eval_r_trailing_mode,
 )
@@ -113,16 +114,30 @@ async def check_position(
 
     store = _tsm._trade_store()
     now = _tsm.clock.now()
+    override_cfg, static_pips, static_be_pips, effective_trail_mult, effective_be_mult = parse_trailing_override(
+        _tsm, manager, pos
+    )
+    custom_mode = override_cfg.get("mode") if isinstance(override_cfg, dict) else None
+    if custom_mode == _tsm.LONDON_GOLD_INTRADAY_MODE:
+        now_utc = now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now.astimezone(timezone.utc)
+        age_hours = 0.0
+        if getattr(pos, "opened_at", None):
+            opened = pos.opened_at.replace(tzinfo=timezone.utc) if pos.opened_at.tzinfo is None else pos.opened_at
+            age_hours = max(0.0, (now_utc - opened).total_seconds() / 3600.0)
+        cur_px = await resolve_live_price(_tsm, manager, pos, current_price_override)
+        if cur_px is None or cur_px <= 0:
+            cur_px = float(pos.entry_price)
+        _, _, _, early_res = await eval_london_gold_intraday(
+            manager, session, pos, override_cfg, float(cur_px), age_hours, now_utc
+        )
+        return early_res or {}
+
     if await _should_skip_recent_position(_tsm, pos, now) or await check_news_window_pause(
         _tsm, manager, session, pos, store, now
     ):
         return {}
 
     current_price = await resolve_live_price(_tsm, manager, pos, current_price_override)
-    override_cfg, static_pips, static_be_pips, effective_trail_mult, effective_be_mult = parse_trailing_override(
-        _tsm, manager, pos
-    )
-    custom_mode = override_cfg.get("mode") if isinstance(override_cfg, dict) else None
     if custom_mode == FIXED_HORIZON_MODE:
         return await check_fixed_horizon_exit(_tsm, manager, session, pos, override_cfg, current_price)
 
@@ -136,7 +151,13 @@ async def check_position(
 
     entry, current_sl, new_sl, reason = pos.entry_price, pos.sl, None, ""
     custom_handled = False
-    if custom_mode in ("equity_sma5_d1", "equity_intraday_eod", "metals_h4_ema20_trail", *_tsm.R_TRAILING_MODES):
+    if custom_mode in (
+        "equity_sma5_d1",
+        "equity_intraday_eod",
+        "metals_h4_ema20_trail",
+        _tsm.LONDON_GOLD_INTRADAY_MODE,
+        *_tsm.R_TRAILING_MODES,
+    ):
         custom_handled, custom_sl, custom_reason, early_close_res = await manager._evaluate_custom_exit_mode(
             session=session,
             pos=pos,
@@ -212,6 +233,8 @@ async def evaluate_custom_exit_mode(
         age_hours = max(0.0, (now_utc - opened).total_seconds() / 3600.0)
 
     sym_aliases = symbol_query_aliases(pos.symbol)
+    if mode == _tsm.LONDON_GOLD_INTRADAY_MODE:
+        return await eval_london_gold_intraday(manager, session, pos, override_cfg, current_price, age_hours, now_utc)
     if mode == "equity_intraday_eod":
         return await eval_equity_intraday_eod(manager, session, pos, override_cfg, current_price, now_utc)
     if mode == "equity_sma5_d1":

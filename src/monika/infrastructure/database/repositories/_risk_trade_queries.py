@@ -436,18 +436,9 @@ async def _query_live_drawdown_snapshot(
             select(RiskState).where(RiskState.date >= today_start).order_by(RiskState.date.desc()).limit(1)
         )
     ).scalar_one_or_none()
-    open_live_count = int(
-        (
-            await session.execute(
-                select(func.count(Position.id)).where(Position.status == "open", Position.is_paper.is_(False))
-            )
-        ).scalar()
-        or 0
-    )
     return {
         "weekly_live_pnl_usd": [float(o.pnl_usd or 0.0) for o in outcomes],
         "today_realized_pnl": float(state.daily_pnl) if state is not None else 0.0,
-        "open_live_positions_count": open_live_count,
     }
 
 

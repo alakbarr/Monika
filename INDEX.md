@@ -421,6 +421,12 @@
   - `class DashboardPanelSpec`: Declarative specification for one Web Dashboard navigation tab.
   - `class RestApiSurfaceSpec`: Declarative specification for one Monika REST/WS API surface group.
 
+#### `_schemas_cppi.py` - *Strongly-typed Pydantic configuration schema for linear Decimal CPPI drawdown sizing governor.*
+- **Path**: [`src/monika/core/config/_schemas_cppi.py`](src/monika/core/config/_schemas_cppi.py)
+- **Classes**:
+  - `class CppiGovernorConfig(BaseModel)`: Adaptive linear CPPI sizing governor configuration (strict extra='forbid').
+    - `get(key: str, default: object) -> object`
+
 #### `_schemas_orchestration.py` - *Pydantic configuration schema for the Autonomous Executive Orchestrator.*
 - **Path**: [`src/monika/core/config/_schemas_orchestration.py`](src/monika/core/config/_schemas_orchestration.py)
 - **Classes**:
@@ -1649,6 +1655,11 @@
   - `resolve_effective_min_rr_float(settings: dict[str, Any] | None) -> float`: Float convenience wrapper around :func:`resolve_effective_min_rr`.
   - `validate_spread_to_tp_ratio() -> tuple[bool, str]`: Fail-closed check enforcing ``spread_cost / tp_distance <= max_ratio``.
   - `validate_ev_positive_rr() -> tuple[bool, str]`: Fail-closed validation of strategy-scoped EV-positive R:R contract with Bayesian live decay.
+
+#### `paper_equity.py` - *Unified compounded paper equity calculation (SSOT for RiskRepository & CPPI Governor).*
+- **Path**: [`src/monika/core/risk/paper_equity.py`](src/monika/core/risk/paper_equity.py)
+- **Top-Level Functions**:
+  - `compute_compounded_paper_equity(initial_balance: Decimal | float | int, closed_pnl_pcts: Sequence[float | Decimal | None]) -> Decimal`: Compute compounded paper equity from ordered closed trade `pnl_pct` values (fail-closed).
 
 #### `quant_scorecard.py` - *Explicit, persisted scorecard for quantitative (non-LLM) trade proposals.*
 - **Path**: [`src/monika/core/risk/quant_scorecard.py`](src/monika/core/risk/quant_scorecard.py)
@@ -5043,6 +5054,12 @@
     - `async update_indicator(indicator_id: str, payload: Mapping[str, object]) -> Optional[dict[str, object]]`
     - `async delete_indicator(indicator_id: str) -> bool`
 
+#### `daily_heat_port.py` - *Pure domain protocol for daily new-entry risk heat aggregation.*
+- **Path**: [`src/monika/domain/ports/daily_heat_port.py`](src/monika/domain/ports/daily_heat_port.py)
+- **Classes**:
+  - `class DailyNewEntryHeatPort(Protocol)`: Domain port for retrieving correlated daily new-entry risk heat percentage.
+    - `async get_daily_new_entry_heat_pct(is_paper: bool, today_start: datetime, session: Any | None) -> float | None` - *Return total new-entry risk % opened since `today_start`, or None if unverifiable (fail-closed).*
+
 #### `delivery_ledger_port.py`
 - **Path**: [`src/monika/domain/ports/delivery_ledger_port.py`](src/monika/domain/ports/delivery_ledger_port.py)
 - **Classes**:
@@ -6710,6 +6727,13 @@
   - `render_approval_card_markdown(req: ApprovalRequest | None, token: str) -> str`: Render GitHub-style alert markdown card for human review.
   - `build_telegram_inline_keyboard(token: str) -> list[list[dict[str, str]]]`: Generate inline keyboard markup buttons for Telegram bot.
 
+#### `_cppi_sizing_hook.py` - *Read-only CPPI sizing hook invoked once inside PositionSizer.calculate_with_session().*
+- **Path**: [`src/monika/domain/risk/_cppi_sizing_hook.py`](src/monika/domain/risk/_cppi_sizing_hook.py)
+- **Top-Level Functions**:
+  - `async apply_readonly_cppi_sizing() -> tuple[float, float | None, dict[str, Any] | None]`: Apply read-only linear Decimal CPPI multiplier outside `min_risk_multiplier_floor`.
+  - `async resolve_session_risk_and_cppi() -> tuple[float, float | None, bool, float, dict[str, Any] | None]`: Run session/TimesFM multipliers followed once by read-only CPPI outside global floor.
+  - `build_sizing_result() -> Any`
+
 #### `_mandate_manager.py` - *Bounded Mandate Validation, Issuance, Revocation, and Persistence Helpers for ApprovalHub.*
 - **Path**: [`src/monika/domain/risk/_mandate_manager.py`](src/monika/domain/risk/_mandate_manager.py)
 - **Top-Level Functions**:
@@ -6727,6 +6751,13 @@
 - **Path**: [`src/monika/domain/risk/_quant_sleeve_sizing.py`](src/monika/domain/risk/_quant_sleeve_sizing.py)
 - **Top-Level Functions**:
   - `resolve_quant_sleeve_multiplier(risk_cfg: dict[str, Any] | None) -> float | None`: Resolve deterministic Vol-Parity x Group-Slot-Decay multiplier for S1-S5 sleeves.
+
+#### `_risk_gate_heat_wiring.py` - *Hot-reload & initialization wiring for daily new-entry heat cap and CPPI governor on RiskGate.*
+- **Path**: [`src/monika/domain/risk/_risk_gate_heat_wiring.py`](src/monika/domain/risk/_risk_gate_heat_wiring.py)
+- **Top-Level Functions**:
+  - `init_heat_and_cppi_attrs(gate: Any, risk_cfg: dict[str, Any]) -> None`: Attach canonical risk limits, daily new-entry heat cap, and CPPI attrs to RiskGate.
+  - `apply_heat_and_cppi_parameter_update(gate: Any, cfg: dict[str, Any]) -> None`: Apply hot-reload updates for `max_daily_new_entry_heat_pct` and `cppi_governor`.
+  - `async check_behavioral_quarantine(gate: Any, session: Any) -> tuple[bool, str]`: Verify no active unexpired behavioral quarantine preference blocks entries.
 
 #### `_sizing_core.py` - *Core Position Sizing Math, Regime Multipliers, and Instrument Spec Resolution.*
 - **Path**: [`src/monika/domain/risk/_sizing_core.py`](src/monika/domain/risk/_sizing_core.py)
@@ -6820,6 +6851,18 @@
     - `calculate_pearson_correlation(series_a: list[float], series_b: list[float]) -> float` - *Calculate Pearson correlation coefficient between two equal-length return series (delegates to SSOT).*
     - `async get_matrix(session: Any, symbols: list[str], as_of: datetime | None) -> dict[str, dict[str, float]]` - *Compute full N x N correlation matrix for the given active instruments.*
     - `calculate_portfolio_heat(positions: list[dict[str, Any]], correlation_matrix: dict[str, dict[str, float]]) -> dict[str, Any]` - *Compute aggregate correlated exposure and concentration score for open positions.*
+
+#### `cppi_governor.py` - *Pure linear Decimal CPPI drawdown sizing governor & deposit-invariant NAV watermark engine.*
+- **Path**: [`src/monika/domain/risk/cppi_governor.py`](src/monika/domain/risk/cppi_governor.py)
+- **Classes**:
+  - `class CppiDecision`: Immutable CPPI sizing evaluation outcome.
+    - `to_metadata() -> dict[str, Any]`
+- **Top-Level Functions**:
+  - `cppi_nav_state_key(is_paper: bool) -> str`: Return canonical SystemConfig key for paper or live CPPI NAV state.
+  - `evaluate_linear_cppi_multiplier() -> CppiDecision`: Evaluate exact linear Decimal CPPI multiplier with all-day Friday/weekend cap (fail-closed).
+  - `compute_live_balance_flow_from_deals(deals: Sequence[Any] | None, last_balance_deal_ticket: int) -> tuple[Decimal, int]`: Sum verified MT5 DEAL_TYPE_BALANCE (type=2) cash flows strictly newer than watermark ticket.
+  - `parse_cppi_nav_state(raw_json: Any) -> dict[str, Any] | None`: Parse persisted CPPI NAV state JSON safely (returns None on missing/corrupt data).
+  - `advance_nav_state(prev_state: Mapping[str, Any] | None) -> dict[str, Any] | None`: Compute deposit/withdrawal-invariant NAV watermark transition (pure Decimal, fail-closed).
 
 #### `defaults.py` - *Domain risk-parameter defaults (SSOT for RiskGate, ApprovalHub mandates, and evaluators).*
 - **Path**: [`src/monika/domain/risk/defaults.py`](src/monika/domain/risk/defaults.py)
@@ -7035,6 +7078,17 @@
   - `extract_analysis_strategy_slots(analysis: Any | None) -> tuple[str | None, str | None]`: Extract (source_strategy_id, decision_source) from an analysis object or dict.
   - `evaluate_min_rr_with_council(sizing: Any, analysis: Any | None, settings: dict[str, Any] | None) -> tuple[bool, str]`: Validate R:R ratio against global floor or server-derived EV-positive Council policy.
   - `evaluate_paper_fallback_spread_to_tp() -> tuple[bool, str]`: Check paper-mode fallback spread/TP ratio for Council orders when broker feed is offline.
+
+#### `_daily_heat_checks.py` - *Strict hard-reject daily new-entry risk heat cap check under account-scoped lock.*
+- **Path**: [`src/monika/domain/risk/evaluators/_daily_heat_checks.py`](src/monika/domain/risk/evaluators/_daily_heat_checks.py)
+- **Top-Level Functions**:
+  - `async check_daily_new_entry_heat(evaluator: Any, session: Any, proposed_sizing: SizingResult) -> tuple[bool, str]`: Enforce strict hard-reject `daily_new_entry_heat_pct + proposed_risk_pct <= max_daily_new_entry_heat_pct`.
+
+#### `_drawdown_mtm_helpers.py` - *Shared paper & live unrealized mark-to-market PnL helpers for daily & weekly drawdown checks.*
+- **Path**: [`src/monika/domain/risk/evaluators/_drawdown_mtm_helpers.py`](src/monika/domain/risk/evaluators/_drawdown_mtm_helpers.py)
+- **Top-Level Functions**:
+  - `async compute_paper_unrealized_mtm_pnl() -> tuple[bool, float, str]`: Compute mark-to-market unrealized PnL (USD) across open paper positions (fail-closed).
+  - `async compute_live_unrealized_mtm_pnl() -> tuple[bool, float, str]`: Compute mark-to-market unrealized PnL (USD) across open live MT5 positions (fail-closed).
 
 #### `base.py` - *Base typing and shared dependency resolution helpers for modular RiskGate evaluators.*
 - **Path**: [`src/monika/domain/risk/evaluators/base.py`](src/monika/domain/risk/evaluators/base.py)
@@ -10351,10 +10405,10 @@
   - `class LiquiditySweepStructuralShift(EdgeStrategy)`
     - `async evaluate(session, symbol: str, settings: dict, ...) -> EdgeSignal`
 
-#### `london_gold_breakout.py`
+#### `london_gold_breakout.py` - *Regime-gated London Open Breakout Strategy for Gold (XAUUSD exclusive).*
 - **Path**: [`src/monika/application/analysis/strategies/london_gold_breakout.py`](src/monika/application/analysis/strategies/london_gold_breakout.py)
 - **Classes**:
-  - `class LondonGoldBreakoutStrategy(EdgeStrategy)`: Empirically Promoted London Open Breakout Strategy for Gold (XAUUSD).
+  - `class LondonGoldBreakoutStrategy(EdgeStrategy)`: Regime-gated London Open Breakout for XAUUSD (causal D1 ATR/close >= 1.35%, 14h / Fri 20:30 UTC cutoff).
     - `__init__(settings: Optional[Dict[str, Any]]) -> None`
     - `async evaluate(session: Any, symbol: str, settings: Optional[Dict[str, Any]], ...) -> EdgeSignal`
 
@@ -14684,6 +14738,7 @@
 - **Top-Level Functions**:
   - `closed_exit_result(pos: Any, r: str, ok_val: bool) -> tuple[bool, Optional[float], str, Optional[dict[str, Any]]]`: Build standard early-close result tuple for custom exit modes.
   - `async resolve_risk_distance(store: Any, session: Any, pos: Any, ...) -> float`: Resolve initial R distance from override_cfg, DB analysis initial SL, or active SL.
+  - `async eval_london_gold_intraday(manager: Any, session: Any, pos: Any, ...) -> tuple[bool, Optional[float], str, Optional[dict[str, Any]]]`: Close London Gold intraday positions on 14h timeout or Friday 20:30 UTC cutoff (skip generic trail).
   - `async eval_equity_intraday_eod(manager: Any, session: Any, pos: Any, ...) -> tuple[bool, Optional[float], str, Optional[dict[str, Any]]]`: Close intraday equity positions at the configured ET cutoff.
   - `async eval_equity_sma5_d1(manager: Any, session: Any, store: Any, ...) -> tuple[bool, Optional[float], str, Optional[dict[str, Any]]]`: Evaluate equity D1 SMA5 mean-reversion exit, max holding days, and profit-lock stop.
   - `async eval_r_trailing_mode(_tsm: Any, manager: Any, session: Any, ...) -> tuple[bool, Optional[float], str, Optional[dict[str, Any]]]`: Evaluate R-multiple ratchet trailing stops and metals_m15_be65 time/weekend cutoffs.
@@ -14778,6 +14833,11 @@
 - **Top-Level Functions**:
   - `get_research_compute_lock() -> asyncio.Lock`: Return a per-event-loop lock serializing heavy AlphaDiscovery and StrategySynthesis compute cycles.
   - `get_session() -> AsyncContextManager[Any]`: Open a managed persistence transaction via SchedulerResearchStorePort.
+
+#### `cppi_nav_sync.py` - *Dedicated out-of-tx CPPI NAV watermark synchronization (cycle maintenance & post-fill hook).*
+- **Path**: [`src/monika/application/scheduler/cppi_nav_sync.py`](src/monika/application/scheduler/cppi_nav_sync.py)
+- **Top-Level Functions**:
+  - `async refresh_cppi_nav_state() -> dict[str, Any] | None`: Atomically advance and persist `cppi_nav_state_{paper|live}_v1` in its own write transaction.
 
 #### `cron_nlp_parser.py` - *Natural Language Schedule Parser.*
 - **Path**: [`src/monika/application/scheduler/cron_nlp_parser.py`](src/monika/application/scheduler/cron_nlp_parser.py)
@@ -18760,6 +18820,11 @@
 
 #### `_risk_base.py` - *Shared internal base helpers for RiskRepository mixins.*
 - **Path**: [`src/monika/infrastructure/database/repositories/_risk_base.py`](src/monika/infrastructure/database/repositories/_risk_base.py)
+
+#### `_risk_daily_heat_query.py` - *Correlated daily new-entry risk heat query (deduplicating Order -> Position -> Paper/Outcome).*
+- **Path**: [`src/monika/infrastructure/database/repositories/_risk_daily_heat_query.py`](src/monika/infrastructure/database/repositories/_risk_daily_heat_query.py)
+- **Top-Level Functions**:
+  - `async query_daily_new_entry_heat_pct(repo: Any, session: AsyncSession) -> Optional[float]`: Sum correlated daily new-entry risk % since `today_start` without double-counting lifecycle rows.
 
 #### `_risk_exposure_mixin.py` - *Exposure and active position/order queries mixin for SqlAlchemyRiskRepository.*
 - **Path**: [`src/monika/infrastructure/database/repositories/_risk_exposure_mixin.py`](src/monika/infrastructure/database/repositories/_risk_exposure_mixin.py)

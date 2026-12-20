@@ -200,12 +200,16 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
             realized_weekly_pct = (realized_pnl / eff_equity) * 100.0
             if math.isfinite(realized_weekly_pct) and realized_weekly_pct <= -max_weekly:
                 return False, f"Weekly loss {realized_weekly_pct:.2f}% >= limit {max_weekly}%"
+            open_live_count = 0
+            if mt5_client is None and is_paper is False:
+                open_live_rows = await repo.get_open_positions(is_paper=False, session=session)
+                open_live_count = len(open_live_rows or [])
             ok_u, unrealized_pnl, u_err = await compute_live_unrealized_mtm_pnl(
                 mt5_client=mt5_client,
                 explicit_is_paper=is_paper,
                 label="Weekly",
                 allow_zero_when_no_open_db_positions=True,
-                open_live_positions_count=int(live_snap.get("open_live_positions_count", 0) or 0),
+                open_live_positions_count=open_live_count,
             )
             if not ok_u:
                 return False, u_err
@@ -426,6 +430,7 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
                 "connors_rsi2_equity",
                 "index_ibs_pullback",
                 "metals_donchian_trend",
+                "london_gold_breakout",
                 "crypto_donchian_h4",
                 "equity_intraday_gap_fade",
             )
