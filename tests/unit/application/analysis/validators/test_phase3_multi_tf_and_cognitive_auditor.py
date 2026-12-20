@@ -363,7 +363,7 @@ async def test_cognitive_strategy_auditor_two_track_and_full_roles() -> None:
     # Vision unsupported + gateway errors + role helpers + conviction multiplier tiers
     assert not _has_distinct_secondary_role({"llm": {"task_roles": {"stage2_per_asset_secondary": {}}}})
     assert _compute_conviction_multiplier("STANDARD", 0.70, True) == 1.0
-    assert _compute_conviction_multiplier("CAUTIOUS", 0.70, True) == 0.80
+    assert _compute_conviction_multiplier("CAUTIOUS", 0.70, True) == 0.85
 
     assert (
         await _invoke_role_safe(
