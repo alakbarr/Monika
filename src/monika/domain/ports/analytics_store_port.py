@@ -105,6 +105,8 @@ class NewsOutcomeRecord:
     move_pct_2h: Optional[float]
     outcome_matched_classification: Optional[bool]
     checked_at: Optional[datetime]
+    confidence: Optional[float] = None
+    model_name: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -488,6 +490,10 @@ class PaperTrackerStorePort(Protocol):
     ) -> None: ...
 
     async def get_analysis_strategy_id(self, analysis_id: int, *, tx: Optional[object] = None) -> Optional[str]: ...
+
+    async def get_analysis_specialist_biases(
+        self, analysis_id: int, *, tx: Optional[object] = None
+    ) -> Optional[dict[str, object]]: ...
 
     async def sync_pending_fill(
         self,

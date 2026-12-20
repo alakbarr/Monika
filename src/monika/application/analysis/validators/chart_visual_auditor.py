@@ -22,6 +22,7 @@ from monika.application.analytics._institutional_chart_renderer import (
     _get_tv_dark_style,
     _normalize_ohlcv_df,
 )
+from monika.application.calibration.decision_calibrator import get_decision_calibrator
 from monika.core.primitives.decision_primitives import (
     Noul,
     Score,
@@ -329,6 +330,7 @@ def _no_response_zoma_result(
     telemetry: Mapping[str, Any],
     *,
     visual_conviction_sizing_mode: str,
+    resolved_model_id: Optional[str] = None,
 ) -> dict[str, Any]:
     return {
         "status": "no_response",
@@ -343,6 +345,9 @@ def _no_response_zoma_result(
         "p_max": 1.0,
         "scores": {},
         "telemetry": dict(telemetry),
+        "decision_model": resolved_model_id,
+        "decision_task_role": "track2_zoma_visual",
+        "decision_probs": {},
     }
 
 
@@ -355,9 +360,14 @@ def _score_chart_answers(
     down_weight_mult: float,
     telemetry: Mapping[str, Any],
     visual_conviction_sizing_mode: str = "shadow_telemetry",
+    resolved_model_id: Optional[str] = None,
 ) -> dict[str, Any]:
     if not isinstance(raw, Mapping):
-        return _no_response_zoma_result(telemetry, visual_conviction_sizing_mode=visual_conviction_sizing_mode)
+        return _no_response_zoma_result(
+            telemetry,
+            visual_conviction_sizing_mode=visual_conviction_sizing_mode,
+            resolved_model_id=resolved_model_id,
+        )
 
     p_sr = extract_binary_prob(raw, f"{prefix}sr_wall_blocking")
     if p_sr is None:
@@ -370,16 +380,31 @@ def _score_chart_answers(
         p_chop = extract_binary_prob(raw, f"{prefix}chop")
 
     if p_sr is None and p_sl is None and p_chop is None:
-        return _no_response_zoma_result(telemetry, visual_conviction_sizing_mode=visual_conviction_sizing_mode)
+        return _no_response_zoma_result(
+            telemetry,
+            visual_conviction_sizing_mode=visual_conviction_sizing_mode,
+            resolved_model_id=resolved_model_id,
+        )
 
-    eff_sr = p_sr if p_sr is not None else 1.0
-    eff_sl = p_sl if p_sl is not None else 1.0
-    eff_chop = p_chop if p_chop is not None else 1.0
+    calibrator = get_decision_calibrator()
+    cal_model = str(resolved_model_id or "").strip()
+
+    def _cal(q_key: str, val: Optional[float]) -> Optional[float]:
+        if val is None:
+            return None
+        return calibrator.calibrate(cal_model, "track2_zoma_visual", q_key, val) if cal_model else val
+
+    cal_sr = _cal("sr_wall_blocking", p_sr)
+    cal_sl = _cal("sl_wick_trap", p_sl)
+    cal_chop = _cal("severe_chop_whipsaw", p_chop)
+    eff_sr = cal_sr if cal_sr is not None else 1.0
+    eff_sl = cal_sl if cal_sl is not None else 1.0
+    eff_chop = cal_chop if cal_chop is not None else 1.0
     p_max = max(eff_sr, eff_sl, eff_chop)
     flagged = p_max >= threshold
 
-    p_htf = extract_binary_prob(raw, f"{prefix}htf_d1_h4_aligned")
-    p_rev = extract_binary_prob(raw, f"{prefix}needs_system2_review")
+    p_htf = _cal("htf_d1_h4_aligned", extract_binary_prob(raw, f"{prefix}htf_d1_h4_aligned"))
+    p_rev = _cal("needs_system2_review", extract_binary_prob(raw, f"{prefix}needs_system2_review"))
     qual_k = f"{prefix}breakout_quality"
     q_sc = _finite_float(raw.get(qual_k))
     spread_map = raw.get("_score_spread_confidences")
@@ -394,15 +419,27 @@ def _score_chart_answers(
         isinstance(bimodal_raw, Sequence) and not isinstance(bimodal_raw, (str, bytes)) and qual_k in bimodal_raw
     )
 
-    fast_approve = (
-        not flagged
-        and p_max <= 0.25
-        and (p_htf is not None and p_htf >= 0.70)
-        and (p_rev is not None and p_rev <= 0.35)
-        and (q_sc is not None and q_sc >= 1.75)
-        and (q_cf is not None and q_cf >= 0.50)
-        and not is_bimodal
-    )
+    is_decision2 = "decision-2" in cal_model.lower()
+    if is_decision2:
+        fast_approve = (
+            not flagged
+            and p_max <= 0.35
+            and (p_htf is not None and p_htf >= 0.55)
+            and (p_rev is not None and p_rev <= 0.45)
+            and (q_sc is not None and q_sc >= 1.75)
+            and (q_cf is not None and q_cf >= 0.65)
+            and not is_bimodal
+        )
+    else:
+        fast_approve = (
+            not flagged
+            and p_max <= 0.25
+            and (p_htf is not None and p_htf >= 0.70)
+            and (p_rev is not None and p_rev <= 0.35)
+            and (q_sc is not None and q_sc >= 1.75)
+            and (q_cf is not None and q_cf >= 0.50)
+            and not is_bimodal
+        )
     shadow_base = 1.15 if p_max < 0.20 else (0.85 if p_max >= 0.45 else 1.0)
     if flagged:
         route = "FAST_VETO"
@@ -422,6 +459,16 @@ def _score_chart_answers(
         shadow_mult = shadow_base
         advisory_action = "pass"
         rec_mult = shadow_mult if visual_conviction_sizing_mode == "soft_sizing" else 1.0
+
+    decision_probs: dict[str, float] = {
+        "sr_wall_blocking": round(eff_sr, 4),
+        "sl_wick_trap": round(eff_sl, 4),
+        "severe_chop_whipsaw": round(eff_chop, 4),
+    }
+    if p_htf is not None:
+        decision_probs["htf_d1_h4_aligned"] = round(p_htf, 4)
+    if p_rev is not None:
+        decision_probs["needs_system2_review"] = round(p_rev, 4)
 
     return {
         "status": "audited",
@@ -443,6 +490,9 @@ def _score_chart_answers(
             "breakout_quality": q_sc,
         },
         "telemetry": dict(telemetry),
+        "decision_model": cal_model or None,
+        "decision_task_role": "track2_zoma_visual",
+        "decision_probs": decision_probs,
     }
 
 
@@ -531,6 +581,9 @@ async def audit_charts_batch(
             }
         return outcomes
 
+    resolved_model_id = (
+        str(getattr(client, "resolved_model", None) or getattr(client, "model", None) or "").strip() or None
+    )
     batch_size = cfg["batch_size"]
     rpm_val = cfg["max_calls_per_minute"]
     rpm_delay = (60.0 / rpm_val) if rpm_val else 0.0
@@ -597,6 +650,7 @@ async def audit_charts_batch(
                     down_weight_mult=cfg["down_weight_multiplier"],
                     telemetry=meta,
                     visual_conviction_sizing_mode=cfg["visual_conviction_sizing_mode"],
+                    resolved_model_id=resolved_model_id,
                 )
                 outcomes[sym]["mode"] = "packed_batch" if len(batch) > 1 else "single"
             continue
@@ -654,6 +708,7 @@ async def audit_charts_batch(
                 down_weight_mult=cfg["down_weight_multiplier"],
                 telemetry=meta,
                 visual_conviction_sizing_mode=cfg["visual_conviction_sizing_mode"],
+                resolved_model_id=resolved_model_id,
             )
             scored["mode"] = "single_paced_fallback"
             outcomes[sym] = scored

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
+import json
+import math
 from typing import Any, Optional, Sequence
 
 from sqlalchemy import delete, func, select
@@ -27,6 +29,7 @@ from monika.infrastructure.database.models import (
     CandidateLesson,
     FundamentalBrief,
     NewsClassificationOutcome,
+    NewsItem,
     PaperTradeRecord,
     PriceOHLCV,
     SystemConfig,
@@ -512,35 +515,54 @@ class SqlAlchemyAnalyticsQueryRepository(AnalyticsQueryStorePort):
         if session is None:
             return []
         rows = (
-            (
-                await session.execute(
-                    select(NewsClassificationOutcome)
-                    .where(NewsClassificationOutcome.price_2h_after.is_(None))
-                    .where(NewsClassificationOutcome.checked_at.is_(None))
-                    .where(NewsClassificationOutcome.classified_at <= classified_before)
-                    .order_by(NewsClassificationOutcome.classified_at.desc())
-                    .limit(limit)
+            await session.execute(
+                select(NewsClassificationOutcome, NewsItem.metadata_json)
+                .outerjoin(NewsItem, NewsClassificationOutcome.news_item_id == NewsItem.id)
+                .where(NewsClassificationOutcome.price_2h_after.is_(None))
+                .where(NewsClassificationOutcome.checked_at.is_(None))
+                .where(NewsClassificationOutcome.classified_at <= classified_before)
+                .order_by(NewsClassificationOutcome.classified_at.desc())
+                .limit(limit)
+            )
+        ).all()
+        out: list[NewsOutcomeRecord] = []
+        for row_item in rows:
+            if isinstance(row_item, tuple) and len(row_item) == 2:
+                r, raw_meta = row_item
+            else:
+                r, raw_meta = row_item[0], row_item[1] if len(row_item) > 1 else None
+            conf_val: Optional[float] = None
+            model_val: Optional[str] = None
+            if isinstance(raw_meta, str) and raw_meta.strip():
+                try:
+                    parsed_meta = json.loads(raw_meta)
+                except ValueError, TypeError:
+                    parsed_meta = None
+                if isinstance(parsed_meta, dict):
+                    raw_c = parsed_meta.get("decision_confidence")
+                    if isinstance(raw_c, (int, float)) and not isinstance(raw_c, bool) and math.isfinite(float(raw_c)):
+                        conf_val = max(0.0, min(1.0, float(raw_c)))
+                    raw_m = parsed_meta.get("decision_model")
+                    if isinstance(raw_m, str) and raw_m.strip():
+                        model_val = raw_m.strip()
+            out.append(
+                NewsOutcomeRecord(
+                    outcome_id=int(r.id),
+                    symbol_checked=str(r.symbol_checked),
+                    classified_impact=str(r.classified_impact),
+                    classified_at=r.classified_at,
+                    price_at_classification=float(r.price_at_classification)
+                    if r.price_at_classification is not None
+                    else None,
+                    price_2h_after=None,
+                    move_pct_2h=None,
+                    outcome_matched_classification=None,
+                    checked_at=r.checked_at,
+                    confidence=conf_val,
+                    model_name=model_val,
                 )
             )
-            .scalars()
-            .all()
-        )
-        return [
-            NewsOutcomeRecord(
-                outcome_id=int(r.id),
-                symbol_checked=str(r.symbol_checked),
-                classified_impact=str(r.classified_impact),
-                classified_at=r.classified_at,
-                price_at_classification=float(r.price_at_classification)
-                if r.price_at_classification is not None
-                else None,
-                price_2h_after=None,
-                move_pct_2h=None,
-                outcome_matched_classification=None,
-                checked_at=r.checked_at,
-            )
-            for r in rows
-        ]
+        return out
 
     async def get_news_window_bar_close(
         self,

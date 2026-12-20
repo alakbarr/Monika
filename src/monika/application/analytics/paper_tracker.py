@@ -201,6 +201,30 @@ class PaperTracker:
     # Main cycle coordinator
     # -------------------------------------------------------------------------
 
+    async def _enrich_closed_with_decision_meta(self, session: object, closed_item: dict[str, Any]) -> None:
+        """Attach cognitive audit decision_model/task_role/probs from AssetAnalysis.specialist_biases_json."""
+        if "decision_probs" in closed_item:
+            return
+        ana_id = closed_item.get("analysis_id")
+        if not isinstance(ana_id, int) or isinstance(ana_id, bool) or ana_id <= 0:
+            return
+        try:
+            biases = await self._get_store().get_analysis_specialist_biases(ana_id, tx=session)
+        except Exception as exc:
+            logger.debug("PaperTracker specialist biases enrichment skipped for analysis %s: %s", ana_id, exc)
+            return
+        if not isinstance(biases, dict):
+            return
+        cog = biases.get("cognitive_audit")
+        if not isinstance(cog, dict):
+            return
+        if cog.get("decision_model") is not None:
+            closed_item["decision_model"] = cog["decision_model"]
+        if cog.get("decision_task_role") is not None:
+            closed_item["decision_task_role"] = cog["decision_task_role"]
+        if isinstance(cog.get("decision_probs"), dict) and cog["decision_probs"]:
+            closed_item["decision_probs"] = dict(cog["decision_probs"])
+
     async def check_and_close_trades(self, session: object) -> list[dict]:
         """Check and close paper trades using adaptive TF and strategy exit modes."""
         async with _get_paper_tracker_lock():
@@ -294,6 +318,7 @@ class PaperTracker:
                                     break
 
                     if result:
+                        await self._enrich_closed_with_decision_meta(session, result)
                         current_closed_item = result
                         closed.append(result)
                         PaperPositionBook.clear_sl_watermark(trade)
@@ -320,6 +345,7 @@ class PaperTracker:
                                 age_hours=age_hours,
                                 custom_mode=custom_mode,
                             )
+                            await self._enrich_closed_with_decision_meta(session, current_closed_item)
                             closed.append(current_closed_item)
                             await self.position_book.record_post_close_outcomes(
                                 session, trade, use_savepoints_for_all=True

@@ -146,11 +146,14 @@ class NewsClassificationVerificationComponent(_NewsClassificationEscalationCompo
                     item_result["impact"] = "MEDIUM"
                     item_result["_downgraded_reason"] = f"time_in_system={time_in_system:.0f}min > 120"
 
-            # Auto-tightening validation
+            # Auto-tightening validation (reads both rate-anomaly & outcome-corroborated flags)
             if impact == "BREAKING":
                 data_port = get_analysis_data_port(session)
                 tighten_val = await data_port.get_system_config("news_auto_tighten") if data_port is not None else None
-                if tighten_val == "1":
+                outcome_tighten_val = (
+                    await data_port.get_system_config("news_outcome_tighten") if data_port is not None else None
+                )
+                if tighten_val == "1" or outcome_tighten_val == "1":
                     is_shock = any(w in (news_item.title or "").lower() for w in SHOCK_KEYWORDS)
                     if not is_shock:
                         impact = "HIGH"
@@ -453,10 +456,10 @@ class NewsClassificationVerificationComponent(_NewsClassificationEscalationCompo
                 should_tighten = sample < 5 or match_rate < 45
                 new_val = "1" if should_tighten else "0"
                 if data_port is not None:
-                    await data_port.set_system_config("news_auto_tighten", new_val)
+                    await data_port.set_system_config("news_outcome_tighten", new_val)
                 logger.warning(
                     f"[NewsClassification] Rate anomaly {'DIKONFIRMASI' if should_tighten else 'DITOLAK'} oleh outcome "
-                    f"(3d BREAKING match_rate={match_rate}% dari {sample} sampel). news_auto_tighten={new_val}"
+                    f"(3d BREAKING match_rate={match_rate}% dari {sample} sampel). news_outcome_tighten={new_val}"
                 )
             except Exception as e:
                 logger.debug(f"Outcome-corroborated anomaly check gagal, fallback ke rate-only: {e}")

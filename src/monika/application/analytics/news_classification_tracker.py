@@ -216,6 +216,7 @@ async def resolve_pending_news_outcomes(
     pending = await repo.list_pending_news_outcomes(classified_before=cutoff, limit=200, tx=session)
     resolved = 0
     expired = 0
+    cal_recorded = False
 
     for rec in pending:
         classified_at = _ensure_utc(rec.classified_at)
@@ -272,14 +273,25 @@ async def resolve_pending_news_outcomes(
                 model_n = str(getattr(rec, "model_name", None) or "gemini-decision-2")
                 p_obs = max(0.0, min(1.0, float(raw_conf)))
                 y_obs = 1 if matched else 0
-                get_decision_calibrator().record_observation(model_n, "news_classification", "impact", p_obs, y_obs)
+                cal = get_decision_calibrator()
+                cal.record_observation(model_n, "news_classification", "impact", p_obs, y_obs)
                 get_rolling_brier_tracker().record(model_n, "news_classification", p_obs, y_obs)
+                cal_recorded = True
         except Exception as cal_exc:
             logger.debug("News outcome Decision calibrator observation skipped: %s", cal_exc)
         resolved += 1
 
     if resolved or expired:
         await repo.commit_tx(session)
+    if cal_recorded:
+        try:
+            from monika.application.calibration.decision_calibrator import get_decision_calibrator
+
+            cal = get_decision_calibrator()
+            cal.refit_all_from_observations()
+            await cal.save_to_store(session)
+        except Exception as persist_exc:
+            logger.debug("News outcome Decision calibrator persistence skipped: %s", persist_exc)
     return resolved
 
 
@@ -330,7 +342,7 @@ async def compute_and_apply_tier_calibration(
     }
 
     directives: list[str] = []
-    for tier, min_samples, threshold_pct in (("HIGH", 12, 35), ("MEDIUM", 15, 30)):
+    for tier, min_samples, threshold_pct in (("BREAKING", 8, 40), ("HIGH", 12, 35), ("MEDIUM", 15, 30)):
         data = by_impact.get(tier, {})
         total = data.get("total", 0)
         if total >= min_samples:

@@ -469,6 +469,18 @@ class SqlAlchemyAnalysisDataRepository:
     async def get_recent_news_items(self, limit: int = 8, as_of: Optional[datetime] = None) -> List[Dict[str, Any]]:
         return await _analysis_macro_queries.get_recent_news_items(self, limit, as_of)
 
+    async def get_recent_symbol_news(
+        self,
+        symbol: str,
+        *,
+        since_utc: datetime,
+        as_of: Optional[datetime] = None,
+        limit: int = 5,
+    ) -> List[Dict[str, Any]]:
+        return await _analysis_macro_queries.get_recent_symbol_news(
+            self, symbol, since_utc=since_utc, as_of=as_of, limit=limit
+        )
+
     async def get_latest_telegram_user_message(self) -> Optional[str]:
         return await _analysis_macro_queries.get_latest_telegram_user_message(self)
 

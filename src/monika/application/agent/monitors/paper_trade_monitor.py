@@ -164,6 +164,7 @@ async def run_paper_trade_monitor(agent: Any) -> None:
 
                         cal = get_decision_calibrator()
                         brier_tr = get_rolling_brier_tracker()
+                        cal_recorded = False
                         for tr in closed:
                             if not isinstance(tr, dict):
                                 continue
@@ -171,14 +172,17 @@ async def run_paper_trade_monitor(agent: Any) -> None:
                             if isinstance(pnl_val, (int, float)) and not isinstance(pnl_val, bool):
                                 y_win = 1 if float(pnl_val) > 0.0 else 0
                                 mod_name = str(tr.get("decision_model") or "gemini-decision-2")
+                                task_role = str(tr.get("decision_task_role") or "stage2_prescreen")
                                 dec_probs = tr.get("decision_probs")
                                 if isinstance(dec_probs, dict):
                                     for qk, pv in dec_probs.items():
                                         if isinstance(pv, (int, float)) and not isinstance(pv, bool):
-                                            cal.record_observation(
-                                                mod_name, "stage2_prescreen", str(qk), float(pv), y_win
-                                            )
-                                            brier_tr.record(mod_name, "stage2_prescreen", float(pv), y_win)
+                                            cal.record_observation(mod_name, task_role, str(qk), float(pv), y_win)
+                                            brier_tr.record(mod_name, task_role, float(pv), y_win)
+                                            cal_recorded = True
+                        if cal_recorded:
+                            cal.refit_all_from_observations()
+                            await cal.save_to_store(session)
                     except Exception as cal_err:
                         logger.debug("PaperMonitor Decision calibrator observation skipped: %s", cal_err)
                 await evaluate_manual_paper_pending_orders(session)

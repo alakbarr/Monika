@@ -13,7 +13,10 @@ from typing import Any, Optional
 import uuid
 
 from monika.application.analysis.strategies.base_strategy import EdgeSignal
-from monika.application.scheduler._edge_calendar_and_expiry import compute_leg_force_close_iso
+from monika.application.scheduler._edge_calendar_and_expiry import (
+    compute_leg_force_close_iso,
+    run_penta_calendar_and_cognitive_audit,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -288,82 +291,17 @@ async def materialize_and_route(
 
     from monika.application.analysis.arbitration.signal_arbitrator import SignalArbitrator
 
-    cognitive_audit_meta: Optional[dict[str, Any]] = None
-    analysis_cfg = (runner.settings or {}).get("analysis", {})
-    cog_cfg = analysis_cfg.get("cognitive_auditor") if isinstance(analysis_cfg, dict) else None
-    zoma_cfg = analysis_cfg.get("zoma_visual_auditor") if isinstance(analysis_cfg, dict) else None
-    cog_enabled = (
-        bool(cog_cfg.get("enabled"))
-        if isinstance(cog_cfg, dict) and cog_cfg.get("enabled") is not None
-        else (bool(zoma_cfg.get("enabled", True)) if isinstance(zoma_cfg, dict) else True)
+    blocked_pretrade, _cognitive_audit_meta = await run_penta_calendar_and_cognitive_audit(
+        runner,
+        session,
+        sig=sig,
+        vals=vals,
+        sig_meta=sig_meta,
+        now_utc=_esr.clock.now(),
+        penta_sleeves=_PENTA_SLEEVES,
     )
-    if sig.strategy_id in _PENTA_SLEEVES and cog_enabled:
-        from monika.application.analysis.council.cognitive_strategy_auditor import (
-            audit_edge_candidate,
-            resolve_cognitive_track,
-        )
-        from monika.domain.ports.analysis_repository import get_analysis_data_port
-        from monika.domain.ports.macro_data_port import get_macro_data_port
-
-        gw = getattr(runner, "model_gateway", None)
-        if gw is None:
-            try:
-                from monika.core.container import resolve_port
-                from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
-
-                gw = resolve_port("model_provider_port", ModelProviderGatewayPort)
-            except Exception:
-                gw = None
-
-        macro_brief_payload: Optional[dict[str, Any]] = None
-        macro_port = get_macro_data_port(session)
-        if macro_port is not None:
-            try:
-                macro_brief_payload = await macro_port.get_latest_fundamental_brief(as_of=_esr.clock.now())
-            except Exception:
-                macro_brief_payload = None
-
-        bars_by_tf: Optional[dict[str, Any]] = None
-        if resolve_cognitive_track(sig.strategy_id) == "track2_multimodal":
-            ana_port = get_analysis_data_port(session)
-            if ana_port is not None:
-                bars_by_tf = {}
-                for tf_n, lim_n in (("D1", 260), ("H4", 55), ("H1", 55), ("M15", 55)):
-                    try:
-                        tf_rows = await ana_port.get_ohlcv_bars(sig.symbol, tf_n, limit=lim_n, as_of=_esr.clock.now())
-                        if tf_rows:
-                            bars_by_tf[tf_n] = tf_rows
-                    except Exception as exc:
-                        logger.debug("Edge strategy OHLCV bar load skipped for %s/%s: %s", sig.symbol, tf_n, exc)
-
-        cognitive_audit_meta = await audit_edge_candidate(
-            {
-                "symbol": sig.symbol,
-                "strategy_id": sig.strategy_id,
-                "direction": str(sig.direction or "").upper(),
-                "entry_price": vals["entry_price"],
-                "stop_loss": vals["stop_loss"],
-                "take_profit": vals["take_profit"],
-                "rationale": sig.rationale,
-            },
-            settings=runner.settings,
-            model_gateway=gw,
-            macro_brief=macro_brief_payload,
-            bars_by_tf=bars_by_tf,
-            telemetry=sig_meta,
-            as_of=_esr.clock.now(),
-        )
-        sig.meta["cognitive_audit"] = cognitive_audit_meta
-        _esr.logger.debug(
-            f"[{sig.strategy_id}] {sig.symbol} cognitive_audit status={cognitive_audit_meta.get('status')} "
-            f"approved={cognitive_audit_meta.get('approved', True)} track={cognitive_audit_meta.get('track')}"
-        )
-        if not cognitive_audit_meta.get("approved", True):
-            _esr.logger.info(
-                f"[{sig.strategy_id}] {sig.symbol} vetoed by cognitive auditor ({cognitive_audit_meta.get('track')}): "
-                f"{cognitive_audit_meta.get('rationale')}"
-            )
-            return
+    if blocked_pretrade:
+        return
 
     store = _esr._risk_store()
     arbitrator = SignalArbitrator(runner.settings)

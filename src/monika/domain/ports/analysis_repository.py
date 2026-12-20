@@ -157,6 +157,15 @@ class AnalysisDataPort(Protocol):
 
     async def get_recent_news_items(self, limit: int = 8, as_of: Optional[datetime] = None) -> List[Dict[str, Any]]: ...
 
+    async def get_recent_symbol_news(
+        self,
+        symbol: str,
+        *,
+        since_utc: datetime,
+        as_of: Optional[datetime] = None,
+        limit: int = 5,
+    ) -> List[Dict[str, Any]]: ...
+
     async def get_latest_telegram_user_message(self) -> Optional[str]: ...
 
     async def get_closed_trades_with_analyses(

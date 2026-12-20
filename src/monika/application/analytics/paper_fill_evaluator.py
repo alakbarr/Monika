@@ -384,6 +384,7 @@ class PaperFillEvaluator:
             trade.pnl_pct = round(pnl_pct, 4) if pnl_pct is not None else None
 
             return {
+                "analysis_id": trade.analysis_id,
                 "symbol": trade.symbol,
                 "direction": trade.direction,
                 "entry": trade.entry_price,
@@ -457,6 +458,7 @@ class PaperFillEvaluator:
             trade.slippage_applied = 0.0
             return {
                 "id": trade.id,
+                "analysis_id": trade.analysis_id,
                 "symbol": trade.symbol,
                 "direction": trade.direction,
                 "exit_reason": trade.exit_reason,
@@ -618,34 +620,42 @@ class PaperFillEvaluator:
             )
 
         if mode == FIXED_HORIZON_MODE:
-            max_hold_hours = float(override_cfg.get("max_hold_hours", 120.0))
-            open_utc = (
-                trade.opened_at.replace(tzinfo=timezone.utc) if trade.opened_at.tzinfo is None else trade.opened_at
-            )
-            fh_bars: list[BarSnapshot] = []
-            for tf in ("H1", "H4"):
-                fh_bars = await self._bars_since_open(session, trade, tf)
-                if fh_bars:
-                    break
-            for bar in fh_bars:
-                bt = bar.timestamp.replace(tzinfo=timezone.utc) if bar.timestamp.tzinfo is None else bar.timestamp
-                if trade.direction == "buy":
-                    sl_hit = trade.stop_loss is not None and bar.low <= trade.stop_loss
-                    tp_hit = trade.take_profit is not None and bar.high >= trade.take_profit
-                else:
-                    sl_hit = trade.stop_loss is not None and (bar.high + spread) >= trade.stop_loss
-                    tp_hit = trade.take_profit is not None and (bar.low + spread) <= trade.take_profit
-                if sl_hit:
-                    return await _finalize_bar_close(bt, float(trade.stop_loss), "sl_hit"), False
-                if tp_hit:
-                    return await _finalize_bar_close(bt, float(trade.take_profit), "tp_hit"), False
-                if (bt - open_utc).total_seconds() / 3600.0 >= max_hold_hours:
-                    exit_px = (
-                        (float(bar.close) - spread / 2) if trade.direction == "buy" else (float(bar.close) + spread / 2)
-                    )
-                    return await _finalize_bar_close(bt, exit_px, "fixed_horizon_time_exit"), False
-            return None, False
+            return await self._apply_fixed_horizon_paper_exit(session, trade, override_cfg, spread, _finalize_bar_close)
 
+        return None, False
+
+    async def _apply_fixed_horizon_paper_exit(
+        self,
+        session: object,
+        trade: PaperTradeView,
+        override_cfg: dict[str, Any],
+        spread: float,
+        finalize_bar_close: Any,
+    ) -> tuple[dict | None, bool]:
+        max_hold_hours = float(override_cfg.get("max_hold_hours", 120.0))
+        open_utc = trade.opened_at.replace(tzinfo=timezone.utc) if trade.opened_at.tzinfo is None else trade.opened_at
+        fh_bars: list[BarSnapshot] = []
+        for tf in ("H1", "H4"):
+            fh_bars = await self._bars_since_open(session, trade, tf)
+            if fh_bars:
+                break
+        for bar in fh_bars:
+            bt = bar.timestamp.replace(tzinfo=timezone.utc) if bar.timestamp.tzinfo is None else bar.timestamp
+            if trade.direction == "buy":
+                sl_hit = trade.stop_loss is not None and bar.low <= trade.stop_loss
+                tp_hit = trade.take_profit is not None and bar.high >= trade.take_profit
+            else:
+                sl_hit = trade.stop_loss is not None and (bar.high + spread) >= trade.stop_loss
+                tp_hit = trade.take_profit is not None and (bar.low + spread) <= trade.take_profit
+            if sl_hit:
+                return await finalize_bar_close(bt, float(trade.stop_loss), "sl_hit"), False
+            if tp_hit:
+                return await finalize_bar_close(bt, float(trade.take_profit), "tp_hit"), False
+            if (bt - open_utc).total_seconds() / 3600.0 >= max_hold_hours:
+                exit_px = (
+                    (float(bar.close) - spread / 2) if trade.direction == "buy" else (float(bar.close) + spread / 2)
+                )
+                return await finalize_bar_close(bt, exit_px, "fixed_horizon_time_exit"), False
         return None, False
 
     async def try_fill_pending_order(self, session: object, trade: PaperTradeView) -> bool:
@@ -754,6 +764,7 @@ class PaperFillEvaluator:
             f"[PAPER] Force-closed {trade.symbol} after {age_hours:.0f}h (max holding time), accounting={trade.accounting_status}"
         )
         return {
+            "analysis_id": trade.analysis_id,
             "symbol": trade.symbol,
             "exit_reason": "max_holding_time",
             "pnl_pct": trade.pnl_pct,

@@ -1,14 +1,47 @@
-"""NYSE trading-day force-close expiry and calendar helpers for EdgeStrategyRunner."""
+"""NYSE trading-day force-close expiry, unconditional calendar blackout & penta cognitive audit helpers."""
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Collection
 from datetime import datetime, timedelta, timezone
-from typing import Any, Mapping
+import logging
+import re
+from typing import Any, Mapping, Optional
 from zoneinfo import ZoneInfo
 
 from monika.core.validation.market_calendar import is_nyse_holiday
+from monika.domain.market.instrument_identity import EQUITY_YAHOO_TICKER_MAP, canonical_symbol
+from monika.domain.ports.analysis_repository import get_analysis_data_port
+from monika.domain.ports.macro_data_port import get_macro_data_port
+
+logger = logging.getLogger("TradingAgent.EdgeCalendarAndExpiry")
 
 _NY_TZ = ZoneInfo("America/New_York")
+_EQUITY_SLEEVES: frozenset[str] = frozenset({"connors_rsi2_equity", "equity_intraday_gap_fade"})
+_MACRO_SENSITIVE_SLEEVES: frozenset[str] = frozenset(
+    {"index_ibs_pullback", "metals_donchian_trend", "london_gold_breakout"}
+)
+_TIER1_MACRO_KEYWORDS: tuple[str, ...] = (
+    "FOMC",
+    "FED ",
+    "FEDERAL RESERVE",
+    "INTEREST RATE",
+    "RATE DECISION",
+    "CPI",
+    "CONSUMER PRICE",
+    "NON-FARM",
+    "NONFARM",
+    "NFP",
+    "PAYROLL",
+    "PCE",
+    "POWELL",
+    "ECB",
+    "BOE",
+    "BOJ",
+    "GDP",
+    "UNEMPLOYMENT",
+)
 
 
 def compute_nyse_trading_day_force_close_utc(opened_utc: datetime, max_hold_trading_days: int) -> datetime:
@@ -55,8 +88,200 @@ def compute_leg_force_close_iso(now_utc: datetime, leg: Any) -> str:
     )
 
 
+def _extract_equity_match_tokens(symbol: str) -> tuple[str, ...]:
+    canon = canonical_symbol(symbol).upper()
+    yahoo = EQUITY_YAHOO_TICKER_MAP.get(canon, canon).upper()
+    return tuple(dict.fromkeys(tok for tok in (canon, yahoo) if tok))
+
+
+async def check_deterministic_calendar_blackout(
+    session: Any,
+    *,
+    symbol: str,
+    strategy_id: str,
+    now_utc: datetime,
+    macro_port: Any = None,
+    require_port: bool = True,
+) -> tuple[bool, str]:
+    """Fail-closed DB EconomicCalendar blackout (EQ_EARN ±24h equities; Tier-1 USD macro ±2h metals/indices)."""
+    strat_key = str(strategy_id or "").strip().lower()
+    is_equity = strat_key in _EQUITY_SLEEVES
+    is_macro_sensitive = strat_key in _MACRO_SENSITIVE_SLEEVES
+    if not is_equity and not is_macro_sensitive:
+        return False, ""
+
+    eff_port = macro_port if macro_port is not None else (get_macro_data_port(session) if require_port else None)
+    if eff_port is None:
+        return True, "calendar_blackout_unverifiable: macro_data_port unavailable (fail-closed)"
+
+    utc_now = now_utc.astimezone(timezone.utc) if now_utc.tzinfo is not None else now_utc.replace(tzinfo=timezone.utc)
+    try:
+        if is_equity:
+            events = await eff_port.get_economic_calendar(
+                start_time=utc_now - timedelta(hours=24),
+                end_time=utc_now + timedelta(hours=24),
+                currencies=["EQ_EARN"],
+            )
+            tokens = _extract_equity_match_tokens(symbol)
+            for ev in events or []:
+                ev_name = str(ev.get("event_name") or "").upper()
+                if any(re.search(rf"\b{re.escape(tok)}\b", ev_name) for tok in tokens):
+                    return True, f"EQ_EARN blackout ±24h ({ev.get('event_name')})"
+        if is_macro_sensitive:
+            events = await eff_port.get_economic_calendar(
+                start_time=utc_now - timedelta(hours=2),
+                end_time=utc_now + timedelta(hours=2),
+                currencies=["USD"],
+                impacts=["high", "High", "HIGH"],
+            )
+            for ev in events or []:
+                ev_name = str(ev.get("event_name") or "")
+                ev_upper = ev_name.upper()
+                if any(kw in ev_upper for kw in _TIER1_MACRO_KEYWORDS):
+                    return True, f"Tier-1 USD macro blackout ±2h ({ev_name})"
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.warning(
+            "[CalendarBlackout] Fail-closed blackout due to DB/port error on %s (%s): %s",
+            symbol,
+            strategy_id,
+            exc,
+        )
+        return True, f"calendar_blackout_unverifiable: {type(exc).__name__} (fail-closed)"
+    return False, ""
+
+
+async def run_penta_calendar_and_cognitive_audit(
+    runner: Any,
+    session: Any,
+    *,
+    sig: Any,
+    vals: Mapping[str, Any],
+    sig_meta: dict[str, Any],
+    now_utc: datetime,
+    penta_sleeves: Collection[str],
+) -> tuple[bool, Optional[dict[str, Any]]]:
+    """Run unconditional calendar blackout followed by optional cognitive audit for penta sleeves.
+
+    Returns `(blocked, cognitive_audit_meta)` where `blocked=True` suppresses trade materialization.
+    """
+    if sig.strategy_id not in penta_sleeves:
+        return False, None
+
+    blk_blocked, blk_reason = await check_deterministic_calendar_blackout(
+        session,
+        symbol=sig.symbol,
+        strategy_id=sig.strategy_id,
+        now_utc=now_utc,
+    )
+    if blk_blocked:
+        logger.info("[%s] %s blocked by deterministic calendar blackout: %s", sig.strategy_id, sig.symbol, blk_reason)
+        return True, None
+
+    analysis_cfg = (runner.settings or {}).get("analysis", {})
+    cog_cfg = analysis_cfg.get("cognitive_auditor") if isinstance(analysis_cfg, dict) else None
+    zoma_cfg = analysis_cfg.get("zoma_visual_auditor") if isinstance(analysis_cfg, dict) else None
+    cog_enabled = (
+        bool(cog_cfg.get("enabled"))
+        if isinstance(cog_cfg, dict) and cog_cfg.get("enabled") is not None
+        else (bool(zoma_cfg.get("enabled", True)) if isinstance(zoma_cfg, dict) else True)
+    )
+    if not cog_enabled:
+        return False, None
+
+    from monika.application.analysis.council.cognitive_strategy_auditor import (
+        audit_edge_candidate,
+        resolve_cognitive_track,
+    )
+
+    gw = getattr(runner, "model_gateway", None)
+    if gw is None:
+        try:
+            from monika.core.container import resolve_port
+            from monika.domain.ports.model_provider_port import ModelProviderGatewayPort
+
+            gw = resolve_port("model_provider_port", ModelProviderGatewayPort)
+        except Exception:
+            gw = None
+
+    macro_brief_payload: Optional[dict[str, Any]] = None
+    macro_port = get_macro_data_port(session)
+    if macro_port is not None:
+        try:
+            macro_brief_payload = await macro_port.get_latest_fundamental_brief(as_of=now_utc)
+        except Exception:
+            macro_brief_payload = None
+
+    track = resolve_cognitive_track(sig.strategy_id)
+    bars_by_tf: Optional[dict[str, Any]] = None
+    recent_symbol_news: list[dict[str, Any]] = []
+    ana_port = get_analysis_data_port(session)
+    if ana_port is not None:
+        if track == "track2_multimodal":
+            bars_by_tf = {}
+            for tf_n, lim_n in (("D1", 260), ("H4", 55), ("H1", 55), ("M15", 55)):
+                try:
+                    tf_rows = await ana_port.get_ohlcv_bars(sig.symbol, tf_n, limit=lim_n, as_of=now_utc)
+                    if tf_rows:
+                        bars_by_tf[tf_n] = tf_rows
+                except Exception as exc:
+                    logger.debug("Edge strategy OHLCV bar load skipped for %s/%s: %s", sig.symbol, tf_n, exc)
+        else:
+            try:
+                recent_symbol_news = await ana_port.get_recent_symbol_news(
+                    sig.symbol,
+                    since_utc=now_utc - timedelta(hours=48),
+                    as_of=now_utc,
+                    limit=5,
+                )
+            except Exception as exc:
+                logger.debug("Edge strategy symbol news load skipped for %s: %s", sig.symbol, exc)
+
+    cognitive_audit_meta = await audit_edge_candidate(
+        {
+            "symbol": sig.symbol,
+            "strategy_id": sig.strategy_id,
+            "direction": str(sig.direction or "").upper(),
+            "entry_price": vals["entry_price"],
+            "stop_loss": vals["stop_loss"],
+            "take_profit": vals["take_profit"],
+            "rationale": sig.rationale,
+            "meta": sig_meta,
+        },
+        settings=runner.settings,
+        model_gateway=gw,
+        macro_brief=macro_brief_payload,
+        bars_by_tf=bars_by_tf,
+        telemetry=sig_meta,
+        recent_symbol_news=recent_symbol_news,
+        as_of=now_utc,
+    )
+    sig.meta["cognitive_audit"] = cognitive_audit_meta
+    logger.debug(
+        "[%s] %s cognitive_audit status=%s approved=%s track=%s",
+        sig.strategy_id,
+        sig.symbol,
+        cognitive_audit_meta.get("status"),
+        cognitive_audit_meta.get("approved", True),
+        cognitive_audit_meta.get("track"),
+    )
+    if not cognitive_audit_meta.get("approved", True):
+        logger.info(
+            "[%s] %s vetoed by cognitive auditor (%s): %s",
+            sig.strategy_id,
+            sig.symbol,
+            cognitive_audit_meta.get("track"),
+            cognitive_audit_meta.get("rationale"),
+        )
+        return True, cognitive_audit_meta
+    return False, cognitive_audit_meta
+
+
 __all__ = [
+    "check_deterministic_calendar_blackout",
     "compute_force_close_fire_at_iso",
     "compute_leg_force_close_iso",
     "compute_nyse_trading_day_force_close_utc",
+    "run_penta_calendar_and_cognitive_audit",
 ]

@@ -172,6 +172,7 @@ Monika/
 │       │   │   │   └── volume_profile.py
 │       │   │   ├── council/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _track1_decision_cascade.py
 │       │   │   │   └── cognitive_strategy_auditor.py
 │       │   │   ├── debate/
 │       │   │   │   ├── __init__.py
@@ -231,6 +232,7 @@ Monika/
 │       │   │   ├── prefetch/
 │       │   │   │   ├── news_digest/
 │       │   │   │   │   ├── __init__.py
+│       │   │   │   │   ├── _classification_metadata.py
 │       │   │   │   │   ├── base.py
 │       │   │   │   │   ├── classification.py
 │       │   │   │   │   ├── constants.py
@@ -3338,6 +3340,8 @@ Monika/
 │   │   │   │   │   ├── test_tri_convergent_alpha_levels.py
 │   │   │   │   │   ├── test_unified_threshold_calculator.py
 │   │   │   │   │   └── test_universal_macro_and_capability_remediation.py
+│   │   │   │   ├── council/
+│   │   │   │   │   └── test_commit6_decision_and_calibrator.py
 │   │   │   │   ├── debate/
 │   │   │   │   │   ├── test_adjustment_validator.py
 │   │   │   │   │   ├── test_adversarial_dialectic_debate.py
@@ -4793,4 +4797,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 467 | **Total Tracked Files**: 4295
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4298

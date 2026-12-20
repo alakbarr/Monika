@@ -4820,6 +4820,7 @@
     - `async create_fundamental_brief(payload: Dict[str, Any]) -> Dict[str, Any]`
     - `async get_latest_news_digest(as_of: Optional[datetime]) -> Optional[Dict[str, Any]]`
     - `async get_recent_news_items(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_recent_symbol_news(symbol: str) -> List[Dict[str, Any]]`
     - `async get_latest_telegram_user_message() -> Optional[str]`
     - `async get_closed_trades_with_analyses(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
     - `async get_closed_positions(symbol: Optional[str], as_of: Optional[datetime], limit: int) -> List[Dict[str, Any]]`
@@ -4901,6 +4902,7 @@
     - `async get_latest_bar_close_fallback(symbol_aliases: Sequence[str], timeframes: Sequence[str]) -> Optional[float]`
     - `async record_factor_outcomes() -> None`
     - `async get_analysis_strategy_id(analysis_id: int) -> Optional[str]`
+    - `async get_analysis_specialist_biases(analysis_id: int) -> Optional[dict[str, object]]`
     - `async sync_pending_fill() -> None`
     - `async list_statistics_pairs() -> list[tuple[ClosedTradeSummary, Optional[ClosedTradeWithAnalysis]]]`
     - `async count_high_severity_autopsies() -> int`
@@ -9042,6 +9044,13 @@
 #### `__init__.py` - *Macro-Regime Archetype Council orchestration package.*
 - **Path**: [`src/monika/application/analysis/council/__init__.py`](src/monika/application/analysis/council/__init__.py)
 
+#### `_track1_decision_cascade.py` - *Track 1 System-1 Decision Ensemble Cascade (D2 primary + Jev 1.13 secondary + calibrator).*
+- **Path**: [`src/monika/application/analysis/council/_track1_decision_cascade.py`](src/monika/application/analysis/council/_track1_decision_cascade.py)
+- **Top-Level Functions**:
+  - `build_track1_decision_questions(symbol: str, strategy_id: str) -> dict[str, Any]`: Build Track 1 mean-reversion corporate/macro poison & escalation Noul/Score questions.
+  - `format_bounded_symbol_news(items: Optional[Sequence[Mapping[str, Any]]]) -> list[str]`: Compress up to `max_items` recent per-symbol headlines within a strict `max_chars` budget.
+  - `async run_track1_decision_cascade() -> Optional[dict[str, Any]]`: Run Track 1 System-1 Decision Ensemble (D2 primary + Jev 1.13 secondary) with OOS calibration.
+
 #### `cognitive_strategy_auditor.py` - *Role-Calibrated Inline Cognitive & Multi-TF Visual Auditor for S1-S5 Alpha Sleeves.*
 - **Path**: [`src/monika/application/analysis/council/cognitive_strategy_auditor.py`](src/monika/application/analysis/council/cognitive_strategy_auditor.py)
 - **Top-Level Functions**:
@@ -9620,6 +9629,13 @@
 
 #### `__init__.py` - *Modular package for news digest preprocessing and aggregation.*
 - **Path**: [`src/monika/application/analysis/prefetch/news_digest/__init__.py`](src/monika/application/analysis/prefetch/news_digest/__init__.py)
+
+#### `_classification_metadata.py` - *Zero-migration Decision confidence & model metadata persistence helper for news classification.*
+- **Path**: [`src/monika/application/analysis/prefetch/news_digest/_classification_metadata.py`](src/monika/application/analysis/prefetch/news_digest/_classification_metadata.py)
+- **Top-Level Functions**:
+  - `resolve_classifier_model_name(classifier: Any) -> str`: Resolve canonical model name from classifier client without assuming attribute presence.
+  - `attach_decision_classification_metadata(news_item: Any, item_result: Mapping[str, Any], classifier: Any) -> None`: Merge decision_confidence and decision_model into NewsItem.metadata_json without clobbering existing keys.
+  - `apply_resolved_classification_item(news_item: Any, item_result: Mapping[str, Any], classifier: Any) -> bool`: Apply validated classification fields and calibrator metadata to a NewsItem. Returns False if NONE.
 
 #### `base.py` - *Shared logging, constants, and typing infrastructure for NewsDigestProcessor mixins.*
 - **Path**: [`src/monika/application/analysis/prefetch/news_digest/base.py`](src/monika/application/analysis/prefetch/news_digest/base.py)
@@ -13372,7 +13388,7 @@
     - `__init__() -> None`
     - `record_observation(model_name: str, task_role: str, question_key: str, ...) -> bool` - *Append one labeled probability observation into the bounded per-bucket ring buffer.*
     - `refit_all_from_observations() -> dict[str, dict[str, Any]]` - *Refit all observation buckets meeting `min_samples` and flag calibration drift.*
-    - `fit(model_name: str, task_role: str, question_key: str, ...) -> DecisionCalibratorEntry` - *Fit Platt Scaling & Isotonic PAV and select winner via chronological OOS Brier gate.*
+    - `fit(model_name: str, task_role: str, question_key: str, ...) -> DecisionCalibratorEntry` - *Fit shrunk Platt Scaling & Isotonic PAV and select winner via N>=50 shrunk-in-fold OOS Brier gate.*
     - `get_entry(model_name: str, task_role: str, question_key: str) -> DecisionCalibratorEntry | None` - *Retrieve fitted calibrator entry (exact match, falling back to wildcard `*` question key).*
     - `calibrate(model_name: str, task_role: str, question_key: str, ...) -> float` - *Calibrate raw Decision probability; fails closed to 0.0 on invalid/non-finite inputs.*
     - `snapshot() -> dict[str, Any]` - *Serialize registered calibrators, observation ring buffers, and rolling Brier state.*
@@ -14639,12 +14655,14 @@
   - `should_skip_exit_review_prescreen(prescreen_res: Optional[Mapping[str, Any]], metrics: Mapping[str, Any]) -> tuple[bool, str]`: Evaluate S2-Hard fail-closed guard deciding if full Stage 2 exit review can be skipped.
   - `build_trigger_derived_metrics(trigger: Any) -> dict[str, Any]`: Compute normalized distance and staleness metrics for pending trigger validation.
 
-#### `_edge_calendar_and_expiry.py` - *NYSE trading-day force-close expiry and calendar helpers for EdgeStrategyRunner.*
+#### `_edge_calendar_and_expiry.py` - *NYSE trading-day force-close expiry, unconditional calendar blackout & penta cognitive audit helpers.*
 - **Path**: [`src/monika/application/scheduler/_edge_calendar_and_expiry.py`](src/monika/application/scheduler/_edge_calendar_and_expiry.py)
 - **Top-Level Functions**:
   - `compute_nyse_trading_day_force_close_utc(opened_utc: datetime, max_hold_trading_days: int) -> datetime`: Compute 15:55 America/New_York on the N-th NYSE trading day after ``opened_utc``, in UTC.
   - `compute_force_close_fire_at_iso() -> str`: Resolve ISO UTC timestamp for force_close trigger, using NYSE trading days when configured.
   - `compute_leg_force_close_iso(now_utc: datetime, leg: Any) -> str`: Compute force_close ISO UTC timestamp directly from an EdgeSignal leg.
+  - `async check_deterministic_calendar_blackout(session: Any) -> tuple[bool, str]`: Fail-closed DB EconomicCalendar blackout (EQ_EARN ±24h equities; Tier-1 USD macro ±2h metals/indices).
+  - `async run_penta_calendar_and_cognitive_audit(runner: Any, session: Any) -> tuple[bool, Optional[dict[str, Any]]]`: Run unconditional calendar blackout followed by optional cognitive audit for penta sleeves.
 
 #### `_edge_strategy_evaluators.py` - *Ensemble conviction arbitration, level optimization, and reactive graph routing for EdgeStrategyRunner.*
 - **Path**: [`src/monika/application/scheduler/_edge_strategy_evaluators.py`](src/monika/application/scheduler/_edge_strategy_evaluators.py)
@@ -18756,6 +18774,7 @@
   - `async create_fundamental_brief(repo: Any, payload: Dict[str, Any]) -> Dict[str, Any]`
   - `async get_latest_news_digest(repo: Any, as_of: Optional[datetime]) -> Optional[Dict[str, Any]]`
   - `async get_recent_news_items(repo: Any, limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+  - `async get_recent_symbol_news(repo: Any, symbol: str) -> List[Dict[str, Any]]`
   - `async get_latest_telegram_user_message(repo: Any) -> Optional[str]`
   - `async get_closed_trades_with_analyses(repo: Any, limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
   - `async get_closed_positions(repo: Any, symbol: Optional[str], as_of: Optional[datetime], ...) -> List[Dict[str, Any]]`
@@ -19008,6 +19027,7 @@
     - `async create_fundamental_brief(payload: Dict[str, Any]) -> Dict[str, Any]`
     - `async get_latest_news_digest(as_of: Optional[datetime]) -> Optional[Dict[str, Any]]`
     - `async get_recent_news_items(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
+    - `async get_recent_symbol_news(symbol: str) -> List[Dict[str, Any]]`
     - `async get_latest_telegram_user_message() -> Optional[str]`
     - `async get_closed_trades_with_analyses(limit: int, as_of: Optional[datetime]) -> List[Dict[str, Any]]`
     - `async get_closed_positions(symbol: Optional[str], as_of: Optional[datetime], limit: int) -> List[Dict[str, Any]]`
@@ -19482,6 +19502,7 @@
     - `async get_latest_bar_close_fallback(symbol_aliases: Sequence[str], timeframes: Sequence[str]) -> Optional[float]`
     - `async record_factor_outcomes() -> None`
     - `async get_analysis_strategy_id(analysis_id: int) -> Optional[str]`
+    - `async get_analysis_specialist_biases(analysis_id: int) -> Optional[dict[str, object]]`
     - `async sync_pending_fill() -> None`
     - `async list_statistics_pairs() -> list[tuple[ClosedTradeSummary, Optional[ClosedTradeWithAnalysis]]]`
     - `async count_high_severity_autopsies() -> int`

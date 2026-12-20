@@ -464,6 +464,25 @@ class SqlAlchemyPaperTrackerRepository(PaperTrackerStorePort):
         sid = getattr(analysis, "source_strategy_id", None) if analysis is not None else None
         return str(sid) if sid is not None else None
 
+    async def get_analysis_specialist_biases(
+        self, analysis_id: int, *, tx: Optional[object] = None
+    ) -> Optional[dict[str, object]]:
+        session: Any = tx
+        if session is None:
+            return None
+        analysis = await session.get(AssetAnalysis, analysis_id)
+        if analysis is None:
+            res = await session.execute(select(AssetAnalysis).where(AssetAnalysis.id == analysis_id))
+            analysis = res.scalar_one_or_none()
+        raw_json = getattr(analysis, "specialist_biases_json", None) if analysis is not None else None
+        if not isinstance(raw_json, str) or not raw_json.strip():
+            return None
+        try:
+            parsed = json.loads(raw_json)
+        except ValueError, TypeError:
+            return None
+        return parsed if isinstance(parsed, dict) else None
+
     async def sync_pending_fill(
         self,
         *,

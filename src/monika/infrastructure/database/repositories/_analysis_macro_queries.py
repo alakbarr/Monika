@@ -290,6 +290,47 @@ async def get_recent_news_items(repo: Any, limit: int = 8, as_of: Optional[datet
     ]
 
 
+async def get_recent_symbol_news(
+    repo: Any,
+    symbol: str,
+    *,
+    since_utc: datetime,
+    as_of: Optional[datetime] = None,
+    limit: int = 5,
+) -> List[Dict[str, Any]]:
+    from monika.domain.market.instrument_identity import canonical_symbol
+    from monika.infrastructure.database.models import NewsItem
+
+    raw_sym = str(symbol or "").strip().upper()
+    canon = canonical_symbol(raw_sym).lstrip("#").split(".", 1)[0].upper()
+    tokens = [tok for tok in dict.fromkeys([raw_sym, canon]) if len(tok) >= 2]
+    if not tokens:
+        return []
+    conds = []
+    for tok in tokens:
+        conds.append(NewsItem.currency_tags.ilike(f"%{tok}%"))
+        conds.append(NewsItem.title.ilike(f"%{tok}%"))
+    stmt = select(NewsItem).where(NewsItem.fetched_at >= since_utc).where(or_(*conds))
+    if as_of is not None:
+        stmt = stmt.where(NewsItem.fetched_at <= as_of)
+    rows = (
+        (await repo._session.execute(stmt.order_by(desc(NewsItem.fetched_at)).limit(max(1, int(limit)))))
+        .scalars()
+        .all()
+    )
+    return [
+        {
+            "id": getattr(r, "id", None),
+            "title": str(getattr(r, "title", "") or "")[:160],
+            "summary": str(getattr(r, "summary", "") or "")[:160],
+            "impact": getattr(r, "impact", None),
+            "sentiment": getattr(r, "sentiment", None),
+            "fetched_at": getattr(r, "fetched_at", None),
+        }
+        for r in rows
+    ]
+
+
 async def get_latest_telegram_user_message(repo: Any) -> Optional[str]:
     from monika.infrastructure.database.models import TelegramConversation
 
