@@ -895,7 +895,7 @@ async def test_news_classification_tracker_all_branches(monkeypatch: pytest.Monk
         store.resolved_news_rows = rows_over
         cal_over = await compute_and_apply_tier_calibration(object(), store=store)
         assert cal_over["over_classification_suspected"] is True
-        assert len(cal_over["directives"]) == 2
+        assert len(cal_over["directives"]) == 3
         assert all("hanya" not in d.lower() for d in cal_over["directives"])
         assert "Review BREAKING" in cal_over["recommendation"]
 

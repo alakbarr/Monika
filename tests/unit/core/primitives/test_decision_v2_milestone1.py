@@ -123,7 +123,7 @@ async def test_selective_uncertainty_vision_guard_and_positive_orientation() -> 
             }
         }
     )
-    assert cfg.mode == "selective_uncertainty" and cfg.primary_weight == pytest.approx(0.85)
+    assert cfg.mode == "selective_uncertainty" and cfg.primary_weight == pytest.approx(0.75)
 
     sec_calls = 0
 

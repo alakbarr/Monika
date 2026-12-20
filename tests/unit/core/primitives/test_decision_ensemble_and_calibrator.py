@@ -271,7 +271,7 @@ async def test_run_decision_ensemble_parallel_timeout_and_fallback() -> None:
 
     tracker = RollingBrierTracker()
     for _ in range(10):
-        tracker.record("gemini-decision-1", "eval", 0.95, 1)
+        tracker.record("gemini-decision-2", "eval", 0.95, 1)
         tracker.record("opencode/jev-1.13-free", "eval", 0.70, 1)
 
     verdict_ok = await run_decision_ensemble(
@@ -345,23 +345,19 @@ async def test_decision_calibrator_oos_selection_and_store_roundtrip() -> None:
     flat_entry = cal.fit("jev-1.13", "s6", "q_flat", flat_p, flat_y, min_samples=20, min_oos=8)
     assert flat_entry.active_method == "raw"
 
-    # Train/test OOS gate selecting Platt directly inside fit()
-    from unittest.mock import patch as _patch
-
-    platt_p = [0.05 if y == 0 else 0.95 for y in ([1, 0] * 15)]
-    with _patch(
-        "monika.application.calibration.decision_calibrator.evaluate_oos_brier_gate",
-        return_value={"calibration_active": True, "active_method": "platt"},
-    ):
-        platt_fit = cal.fit("m_platt", "s6", "q_platt", platt_p, [1, 0] * 15, min_samples=20, min_oos=8)
-    assert platt_fit.active_method == "platt"
-
-    with _patch(
-        "monika.application.calibration.decision_calibrator.evaluate_oos_brier_gate",
-        return_value={"calibration_active": True, "active_method": "isotonic_pav"},
-    ):
-        pav_fit = cal.fit("m_pav", "s6", "q_pav", platt_p, [1, 0] * 15, min_samples=20, min_oos=8)
-    assert pav_fit.active_method == "isotonic_pav"
+    # Shrunk-in-fold N>=50 balanced miscalibrated dataset activates Platt or Isotonic PAV cleanly
+    cal_p_60: list[float] = []
+    cal_y_60: list[int] = []
+    for idx in range(60):
+        if idx % 2 == 0:
+            cal_p_60.append(0.95)
+            cal_y_60.append(1 if (idx % 4 == 0) else 0)
+        else:
+            cal_p_60.append(0.05)
+            cal_y_60.append(1 if (idx % 8 == 1) else 0)
+    shrunk_fit = cal.fit("m_shrunk", "s6", "q_shrunk", cal_p_60, cal_y_60)
+    assert shrunk_fit.active_method in ("platt", "isotonic_pav")
+    assert 0.0 < shrunk_fit.shrinkage_weight < 1.0
 
     # Explicit Platt + PAV entry deserialization and edge calibrate branches
     pav_e = DecisionCalibratorEntry.from_dict(

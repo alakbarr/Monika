@@ -293,6 +293,11 @@ class _FakePaperTrackerStore:
             raise RuntimeError("strategy id error")
         return self.analysis_strategy_id
 
+    async def get_analysis_specialist_biases(
+        self, analysis_id: int, *, tx: Optional[object] = None
+    ) -> Optional[dict[str, object]]:
+        return None
+
     async def sync_pending_fill(
         self,
         *,
