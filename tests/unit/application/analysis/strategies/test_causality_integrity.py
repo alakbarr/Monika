@@ -152,7 +152,22 @@ async def test_london_gold_breakout_strict_utc_asian_window_and_insufficient_asi
             volume=200.0,
         )
     )
-    with patch.object(strat, "get_historical_candles", AsyncMock(return_value=candles)):
+    d1_bars = [
+        CandleDict(
+            timestamp=(datetime(2026, 10, 25, 0, 0, tzinfo=timezone.utc) + timedelta(days=i)).isoformat(),
+            open=2600.0,
+            high=2630.0,
+            low=2570.0,
+            close=2600.0,
+            volume=1000.0,
+        )
+        for i in range(20)
+    ]
+
+    async def _get_bars(*_args, timeframe="H1", **_kw):
+        return d1_bars if str(timeframe).upper() == "D1" else candles
+
+    with patch.object(strat, "get_historical_candles", side_effect=_get_bars):
         sig = await strat.evaluate(session, "XAUUSD", as_of=as_of)
     assert sig.valid is False
     assert "insufficient_asia_bars" in sig.tags
@@ -197,7 +212,22 @@ async def test_london_gold_breakout_uses_today_utc_asia_bars_when_present() -> N
             volume=200.0,
         )
     )
-    with patch.object(strat, "get_historical_candles", AsyncMock(return_value=candles)):
+    d1_bars = [
+        CandleDict(
+            timestamp=(datetime(2026, 10, 25, 0, 0, tzinfo=timezone.utc) + timedelta(days=i)).isoformat(),
+            open=2600.0,
+            high=2630.0,
+            low=2570.0,
+            close=2600.0,
+            volume=1000.0,
+        )
+        for i in range(20)
+    ]
+
+    async def _get_bars2(*_args, timeframe="H1", **_kw):
+        return d1_bars if str(timeframe).upper() == "D1" else candles
+
+    with patch.object(strat, "get_historical_candles", side_effect=_get_bars2):
         sig = await strat.evaluate(session, "XAUUSD", as_of=as_of)
     assert sig.valid is True
     assert sig.direction == "buy"

@@ -6,7 +6,7 @@ Unit tests for new empirical strategies:
 - BTCUSMomentumStrategy (BTCUSD)
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import pytest
 from unittest.mock import AsyncMock, patch
 
@@ -87,17 +87,61 @@ async def test_london_gold_breakout_evaluation():
     strat = LondonGoldBreakoutStrategy()
     session = create_mock_async_session()
 
-    # Rejection: outside 08:00 UTC
-    t_7 = datetime(2026, 10, 21, 7, 0, tzinfo=timezone.utc)
-    sig_wrong_hr = await strat.evaluate(session, "XAUUSD", as_of=t_7)
+    # Rejection: outside London expansion window (06-09 UTC)
+    t_3 = datetime(2026, 10, 21, 3, 0, tzinfo=timezone.utc)
+    sig_wrong_hr = await strat.evaluate(session, "XAUUSD", as_of=t_3)
     assert not sig_wrong_hr.valid
 
-    # Valid evaluation at 08:00 UTC
+    # Valid evaluation at 08:00 UTC with causal D1 regime bars (ATR/close >= 1.35%) & today's UTC Asian H1 bars
     t_8 = datetime(2026, 10, 21, 8, 0, tzinfo=timezone.utc)
-    candles = _make_candles(35, base_price=2650.0, trend=0.5)
-    candles[-1] = CandleDict(open=2660.0, high=2675.0, low=2658.0, close=2672.0, volume=1000.0)
+    d1_bars = [
+        CandleDict(
+            timestamp=(datetime(2026, 9, 28, 0, 0, tzinfo=timezone.utc) + timedelta(days=i)).isoformat(),
+            open=2650.0,
+            high=2680.0,
+            low=2620.0,
+            close=2650.0,
+            volume=1000.0,
+        )
+        for i in range(20)
+    ]
+    candles = [
+        CandleDict(
+            timestamp=(datetime(2026, 10, 20, 0, 0, tzinfo=timezone.utc) + timedelta(hours=i)).isoformat(),
+            open=2650.0,
+            high=2654.0,
+            low=2646.0,
+            close=2651.0,
+            volume=500.0,
+        )
+        for i in range(25)
+    ]
+    for h in (1, 2, 3, 4, 5):
+        candles.append(
+            CandleDict(
+                timestamp=datetime(2026, 10, 21, h, 0, tzinfo=timezone.utc).isoformat(),
+                open=2655.0,
+                high=2662.0,
+                low=2650.0,
+                close=2656.0,
+                volume=500.0,
+            )
+        )
+    candles.append(
+        CandleDict(
+            timestamp=datetime(2026, 10, 21, 7, 0, tzinfo=timezone.utc).isoformat(),
+            open=2660.0,
+            high=2675.0,
+            low=2658.0,
+            close=2672.0,
+            volume=1000.0,
+        )
+    )
 
-    with patch.object(strat, "get_historical_candles", AsyncMock(return_value=candles)):
+    async def _fetch_gold(*_args, timeframe="H1", **_kw):
+        return d1_bars if str(timeframe).upper() == "D1" else candles
+
+    with patch.object(strat, "get_historical_candles", side_effect=_fetch_gold):
         sig_gold = await strat.evaluate(session, "XAUUSD", as_of=t_8)
         assert isinstance(sig_gold, EdgeSignal)
         assert sig_gold.valid is True

@@ -400,12 +400,82 @@ async def test_session_breakout_fade_and_reversion_classic_strategies(db_session
         sell_b = _candles(n_bars - 1, base=80.0, step=0.0, spread=0.5) + [
             CandleDict({"open": 79.0, "high": 79.2, "low": 77.0, "close": 77.5})
         ]
-        monkeypatch.setattr(st, "get_historical_candles", AsyncMock(return_value=sell_b))
-        assert (await st.evaluate(db_session, sym, {}, as_of=lon_hr)).direction == "sell"
-        monkeypatch.setattr(
-            st, "get_historical_candles", AsyncMock(return_value=_candles(n_bars, base=80.0, step=0.0, spread=0.5))
-        )
-        assert (await st.evaluate(db_session, sym, {}, as_of=lon_hr)).valid is False
+        if cls is LondonGoldBreakoutStrategy:
+            d1_gold = [
+                CandleDict(
+                    {
+                        "timestamp": (datetime(2026, 4, 15, 0, 0, tzinfo=timezone.utc) + timedelta(days=i)).isoformat(),
+                        "open": 80.0,
+                        "high": 82.0,
+                        "low": 78.0,
+                        "close": 80.0,
+                        "volume": 100.0,
+                    }
+                )
+                for i in range(20)
+            ]
+            h1_gold = [
+                CandleDict(
+                    {
+                        "timestamp": (datetime(2026, 5, 9, 0, 0, tzinfo=timezone.utc) + timedelta(hours=i)).isoformat(),
+                        "open": 80.0,
+                        "high": 80.5,
+                        "low": 79.5,
+                        "close": 80.0,
+                        "volume": 100.0,
+                    }
+                )
+                for i in range(24)
+            ] + [
+                CandleDict(
+                    {
+                        "timestamp": datetime(2026, 5, 10, h, 0, tzinfo=timezone.utc).isoformat(),
+                        "open": 80.0,
+                        "high": 80.5,
+                        "low": 79.5,
+                        "close": 80.0,
+                        "volume": 100.0,
+                    }
+                )
+                for h in range(1, 6)
+            ]
+            h1_sell = [
+                *h1_gold,
+                CandleDict(
+                    {
+                        "timestamp": datetime(2026, 5, 10, 6, 0, tzinfo=timezone.utc).isoformat(),
+                        "open": 79.0,
+                        "high": 79.2,
+                        "low": 77.0,
+                        "close": 77.5,
+                        "volume": 100.0,
+                    }
+                ),
+            ]
+            h1_flat = [
+                *h1_gold,
+                CandleDict(
+                    {
+                        "timestamp": datetime(2026, 5, 10, 6, 0, tzinfo=timezone.utc).isoformat(),
+                        "open": 80.0,
+                        "high": 80.4,
+                        "low": 79.6,
+                        "close": 80.0,
+                        "volume": 100.0,
+                    }
+                ),
+            ]
+            monkeypatch.setattr(st, "get_historical_candles", AsyncMock(side_effect=[d1_gold, h1_sell]))
+            assert (await st.evaluate(db_session, sym, {}, as_of=lon_hr)).direction == "sell"
+            monkeypatch.setattr(st, "get_historical_candles", AsyncMock(side_effect=[d1_gold, h1_flat]))
+            assert (await st.evaluate(db_session, sym, {}, as_of=lon_hr)).valid is False
+        else:
+            monkeypatch.setattr(st, "get_historical_candles", AsyncMock(return_value=sell_b))
+            assert (await st.evaluate(db_session, sym, {}, as_of=lon_hr)).direction == "sell"
+            monkeypatch.setattr(
+                st, "get_historical_candles", AsyncMock(return_value=_candles(n_bars, base=80.0, step=0.0, spread=0.5))
+            )
+            assert (await st.evaluate(db_session, sym, {}, as_of=lon_hr)).valid is False
 
     # 12. tokyo_sweep (22, 66, 77, 113-114, 121-122, 138-151)
     ts = TokyoSweepStrategy({})

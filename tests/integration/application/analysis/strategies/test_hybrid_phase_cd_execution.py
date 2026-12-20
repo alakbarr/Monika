@@ -500,6 +500,22 @@ async def test_closed_bars_and_london_gold_breakout_window_6_to_9(db_session):
             PriceOHLCV(symbol="XAUUSD", timeframe="H1", timestamp=ts, open=o, high=h, low=lo, close=c, volume=100.0)
         )
 
+    # Seed 20 closed D1 bars (ATR/close >= 1.35%) for causal D1 volatility regime gate
+    for d_back in range(20, 0, -1):
+        d_ts = now_915.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=d_back)
+        db_session.add(
+            PriceOHLCV(
+                symbol="XAUUSD",
+                timeframe="D1",
+                timestamp=d_ts,
+                open=2600.0,
+                high=2630.0,
+                low=2570.0,
+                close=2600.0,
+                volume=1000.0,
+            )
+        )
+
     # Forming 09:00 UTC bar (bearish reversal) MUST be ignored by closed_only=True
     db_session.add(
         PriceOHLCV(
@@ -523,9 +539,10 @@ async def test_closed_bars_and_london_gold_breakout_window_6_to_9(db_session):
     sig = await strat.evaluate(db_session, "XAUUSD", settings={}, as_of=now_915)
     assert sig.valid is True
     assert sig.direction == "buy"
-    assert sig.meta.get("macro_gate_exempt") is True
+    assert "macro_gate_exempt" not in sig.meta
     assert sig.meta.get("pretrade_profile") == "london_gold_brk"
     assert sig.meta.get("trailing_override", {}).get("skip_trade_plan") is True
+    assert sig.meta.get("trailing_override", {}).get("mode") == "london_gold_intraday"
 
     allowed, reason = await evaluate_pretrade_gate(db_session, "XAUUSD", {}, as_of=now_915, signal=sig)
     assert (allowed, reason) == (True, "ok:london_gold_brk")
