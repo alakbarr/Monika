@@ -235,7 +235,7 @@ def test_hybrid_optimal_profile_and_atomic_writer_zero_strategy_leak(tmp_path):
     profiles = StrategyProfileService.list_profiles()
     assert len(profiles) == 1
     spec = StrategyProfileService.get_profile("penta_multi_asset")
-    assert spec.decision_mode == "hybrid"
+    assert spec.decision_mode == "quant_profile"
     assert spec.auto_execute_min_confluence == 14
     assert spec.risk["metals_risk_multiplier"] == 1.15
     assert spec.risk["ai_risk_multiplier"] == 1.0
@@ -258,7 +258,8 @@ def test_hybrid_optimal_profile_and_atomic_writer_zero_strategy_leak(tmp_path):
         0.30,
         0.28,
     ]
-    assert spec.strategies["london_gold_breakout"]["enabled"] is False
+    assert spec.strategies["london_gold_breakout"]["enabled"] is True
+    assert spec.strategies["crypto_donchian_h4"]["enabled"] is False
 
     patch = StrategyProfileService.build_settings_patch("penta_multi_asset")
     assert patch["trading"]["auto_execute_min_confluence"] == 14
@@ -292,9 +293,9 @@ def test_hybrid_optimal_profile_and_atomic_writer_zero_strategy_leak(tmp_path):
     assert persisted["trading"]["allow_hedging"] is False
     assert persisted["trading"]["auto_execute_min_confluence"] == 14
     strats_on_disk = persisted["trading"]["edge_strategy"]["strategies"]
-    assert strats_on_disk["london_gold_breakout"]["enabled"] is False
+    assert strats_on_disk["london_gold_breakout"]["enabled"] is True
     assert strats_on_disk["connors_rsi2_equity"]["enabled"] is True
-    assert strats_on_disk["crypto_donchian_h4"]["enabled"] is True
+    assert strats_on_disk["crypto_donchian_h4"]["enabled"] is False
     assert strats_on_disk["metals_donchian_trend"]["enabled"] is True
     assert strats_on_disk["index_ibs_pullback"]["enabled"] is True
     assert strats_on_disk["equity_intraday_gap_fade"]["enabled"] is True

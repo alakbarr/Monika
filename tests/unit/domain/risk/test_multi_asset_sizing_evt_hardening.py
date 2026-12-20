@@ -725,8 +725,8 @@ async def test_ws3_ws6_cycle_scheduler_paper_gate_grad_ids_and_timesfm_commit() 
             "connors_rsi2_equity",
             "index_ibs_pullback",
             "metals_donchian_trend",
-            "crypto_donchian_h4",
             "equity_intraday_gap_fade",
+            "london_gold_breakout",
         )
     ]
     fake_llm.run_timesfm_universe_forecasts.assert_awaited_once()

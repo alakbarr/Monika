@@ -459,7 +459,7 @@ def test_profile_hybrid_macro_council_schemas_and_reset_hygiene():
 
     patch_mc = StrategyProfileService.build_settings_patch("penta_multi_asset")
     assert patch_mc["trading"]["ai_engine"] == "macro_regime_council"
-    assert patch_mc["trading"]["decision_mode"] == "hybrid"
+    assert patch_mc["trading"]["decision_mode"] == "quant_profile"
     assert patch_mc["trading"]["risk"]["min_rr_ratio"] == 1.5
     assert patch_mc["trading"]["risk"]["risk_percent_per_trade"] == 1.0
     assert patch_mc["trading"]["risk"]["max_concurrent_positions"] == 20
@@ -473,8 +473,8 @@ def test_profile_hybrid_macro_council_schemas_and_reset_hygiene():
         "connors_rsi2_equity",
         "index_ibs_pullback",
         "metals_donchian_trend",
-        "crypto_donchian_h4",
         "equity_intraday_gap_fade",
+        "london_gold_breakout",
     )
     assert get_profile_graduation_strategy_ids({"trading": "bad"}) == ()
     assert (

@@ -62,7 +62,7 @@ class TestCanonicalContract:
     def test_canonical_values_are_the_agreed_contract(self):
         assert DEFAULT_MIN_RR_RATIO == 1.5
         assert DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT == 4.0
-        assert DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT == 15.0
+        assert DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT == 10.0
         assert DEFAULT_CORE_CONFLUENCE_SCORE == 14
         assert DEFAULT_MAX_CONFLUENCE_SCORE == 20
         assert DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE == 14

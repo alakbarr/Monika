@@ -120,7 +120,7 @@ def test_dashboard_strategy_profile_and_override_endpoints_and_rbac(tmp_path, db
         profile_map = {p["profile_id"]: p for p in body["profiles"]}
         assert "penta_multi_asset" in profile_map
         assert profile_map["penta_multi_asset"]["ai_engine"] == "macro_regime_council"
-        assert profile_map["penta_multi_asset"]["decision_mode"] == "hybrid"
+        assert profile_map["penta_multi_asset"]["decision_mode"] == "quant_profile"
         assert profile_map["penta_multi_asset"]["auto_execute_min_confluence"] == 14
         assert body["paper_trading_enabled"] is True
 

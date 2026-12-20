@@ -726,7 +726,26 @@ async def test_risk_gate_execution_intelligence_market_portfolio_and_sizing() ->
         judge_tier_multiplier=0.65,
     )
     assert sz_async.is_valid is True, sz_async.rejection_reasons
-    assert sz_async.risk_percent == pytest.approx(0.26, abs=0.01)
+    # With active v7 CPPI governor and session=None, CPPI fails closed defensively (0.50x * 0.26% = 0.13%)
+    assert sz_async.risk_percent == pytest.approx(0.13, abs=0.01)
+    assert sz_async.metadata["cppi"]["state_source"] == "no_session_fail_closed"
+
+    sz_async_bt = await sizer.calculate_with_session(
+        session=None,
+        symbol="DE30",
+        direction="buy",
+        entry_price=20000.0,
+        stop_loss=19680.0,
+        take_profit=20480.0,
+        account_equity=10_000.0,
+        deterministic_quant=True,
+        is_backtest=True,
+        source_strategy_id=MACRO_COUNCIL_SLOT,
+        decision_source=MACRO_COUNCIL_SLOT,
+        judge_tier_multiplier=0.65,
+    )
+    assert sz_async_bt.is_valid is True, sz_async_bt.rejection_reasons
+    assert sz_async_bt.risk_percent == pytest.approx(0.26, abs=0.01)
 
     # 10. evaluate_trade_proposal admits Council >= 1.50 R:R and rejects sub-1.50 R:R
     gate_eval = RiskGate(settings=settings)
@@ -843,7 +862,8 @@ async def test_risk_gate_execution_intelligence_market_portfolio_and_sizing() ->
         source_strategy_id=MACRO_COUNCIL_SLOT,
         decision_source=MACRO_COUNCIL_SLOT,
     )
-    assert sz_no_jt_async.is_valid is True and sz_no_jt_async.risk_percent == pytest.approx(0.40, abs=0.01)
+    assert sz_no_jt_async.is_valid is True and sz_no_jt_async.risk_percent == pytest.approx(0.20, abs=0.01)
+    assert sz_no_jt_async.metadata["cppi"]["state_source"] == "no_session_fail_closed"
     sz_non_council = sizer.calculate(
         symbol="EURUSD",
         direction="buy",

@@ -114,7 +114,8 @@ def test_instrument_friction_spread_and_profile_parity() -> None:
     assert spec.strategies["connors_rsi2_equity"]["atr_sl_mult"] == pytest.approx(3.0)
     assert spec.strategies["connors_rsi2_equity"]["ranking_mode"] == "atr_pct"
     assert spec.strategies["metals_donchian_trend"]["enabled"] is True
-    assert spec.strategies["crypto_donchian_h4"]["enabled"] is True
+    assert spec.strategies["crypto_donchian_h4"]["enabled"] is False
+    assert spec.strategies["london_gold_breakout"]["enabled"] is True
     assert spec.strategies["equity_intraday_gap_fade"]["enabled"] is True
     assert spec.strategies["asia_brk_metals"]["enabled"] is False
 

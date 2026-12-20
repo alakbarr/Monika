@@ -531,12 +531,12 @@ async def test_point_in_time_engine_hybrid_optimal_alias_london_gold_and_eff_set
     )
     eff = engine._effective_quant_settings()
     assert eff["trading"]["strategy_profile"] == "penta_multi_asset"
-    assert eff["trading"]["decision_mode"] == "hybrid"
+    assert eff["trading"]["decision_mode"] == "quant_profile"
     assert eff["trading"]["auto_execute_min_confluence"] == 14
     assert eff["trading"]["risk"]["ai_risk_multiplier"] == 1.0
     assert "gap_fade" not in eff["trading"]["edge_strategy"]
     assert eff["trading"]["edge_strategy"]["strategies"]["gap_fade"]["enabled"] is False
-    assert eff["trading"]["edge_strategy"]["strategies"]["london_gold_breakout"]["enabled"] is False
+    assert eff["trading"]["edge_strategy"]["strategies"]["london_gold_breakout"]["enabled"] is True
 
     marks = engine._build_quant_checkpoints({"london_gold_breakout"}, include_ai_steps=False)
     met_hours = {dt.hour for dt, _eq, met, _ai in marks if met}
@@ -550,9 +550,9 @@ async def test_point_in_time_engine_hybrid_optimal_alias_london_gold_and_eff_set
         source_strategy_id="london_gold_breakout",
     )
     assert engine._evaluation_kwargs_for_trade(lg_trade, decision_mode="hybrid") == {
-        "timeframe": "H1",
-        "exit_mode": None,
-        "max_holding_hours": 28,
+        "timeframe": "M15",
+        "exit_mode": "london_gold_intraday",
+        "max_holding_hours": 14,
     }
     ai_trade = BacktestTrade(
         symbol="EURUSD",
