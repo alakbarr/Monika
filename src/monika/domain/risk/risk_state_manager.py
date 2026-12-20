@@ -110,6 +110,9 @@ def apply_parameter_update(gate: Any, new_risk_cfg: dict[str, Any]) -> None:
                 break
         if "max_portfolio_heat_pct" in cfg:
             gate.max_portfolio_heat_pct = float(cfg["max_portfolio_heat_pct"])
+        from monika.domain.risk._risk_gate_heat_wiring import apply_heat_and_cppi_parameter_update
+
+        apply_heat_and_cppi_parameter_update(gate, cfg)
         if "max_concurrent_positions" in cfg:
             gate.max_concurrent = int(cfg["max_concurrent_positions"])
         if "max_daily_trades" in cfg:

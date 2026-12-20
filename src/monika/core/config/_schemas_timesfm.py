@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import math
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class _TimesFMSubConfig(BaseModel):
@@ -61,6 +62,9 @@ class TimesFMMeanReversionGateConfig(_TimesFMSubConfig):
     causal_expanding_wf: bool = True
     warmup_min_signals: int = Field(default=20, ge=5, le=200)
     drop_quantile: float = Field(default=0.22, ge=0.0, le=0.50)
+    per_strategy_drop_quantile: dict[str, float] | None = Field(
+        default_factory=lambda: {"connors_rsi2_equity": 0.0, "equity_intraday_gap_fade": 0.22}
+    )
     max_d1_drift_atr: float = Field(default=0.25, ge=-1.0, le=2.0)
     crash_max_down_tail_to_sl: float = Field(default=1.85, ge=0.5, le=5.0)
     crash_max_vol_ratio: float = Field(default=1.90, ge=1.0, le=5.0)
@@ -70,17 +74,46 @@ class TimesFMMeanReversionGateConfig(_TimesFMSubConfig):
     include_live_open_quote: bool = True
     fail_closed_on_unavailable: bool = False
 
+    @field_validator("per_strategy_drop_quantile")
+    @classmethod
+    def _validate_per_strategy_drop_quantile(cls, v: dict[str, float] | None) -> dict[str, float] | None:
+        if v is None:
+            return None
+        for sid, q in v.items():
+            if not math.isfinite(q) or not (0.0 <= q <= 0.50):
+                raise ValueError(f"per_strategy_drop_quantile['{sid}'] must be in [0.0, 0.50], got {q!r}")
+        return v
+
+
+class TimesFMStrategySizingRuleConfig(_TimesFMSubConfig):
+    mode: Literal[
+        "equity_mr_crash_only",
+        "index_ibs_tiered",
+        "gap_fade_3frame",
+        "metals_vol_gate",
+        "neutral",
+        "crypto_drift_guard",
+    ] = "neutral"
+    min_mult: float = Field(default=0.50, ge=0.0, le=1.0)
+    max_mult: float = Field(default=1.25, ge=1.0, le=1.35)
+    chop_vr_max: float = Field(default=0.85, ge=0.2, le=2.0)
+    expand_vr_min: float = Field(default=1.05, ge=0.5, le=3.0)
+    blowoff_vr_max: float = Field(default=1.85, ge=1.0, le=5.0)
+    miscov_mult: float = Field(default=0.85, ge=0.2, le=1.0)
+    parabolic_drift_max: float = Field(default=0.60, ge=0.0, le=5.0)
+
 
 class TimesFMSizingConfig(_TimesFMSubConfig):
     enabled: bool = True
     allow_bounded_boost: bool = True
     smooth_sigmoid: bool = True
     min_multiplier: float = Field(default=0.65, ge=0.25, le=1.0)
-    max_multiplier: float = Field(default=1.20, ge=1.0, le=1.35)
+    max_multiplier: float = Field(default=1.25, ge=1.0, le=1.35)
     defensive_only_strategies: list[str] = Field(default_factory=lambda: ["index_ibs_pullback"])
     extreme_vol_ratio_threshold: float = Field(default=1.80, ge=1.2, le=5.0)
     extreme_vol_multiplier: float = Field(default=0.70, ge=0.25, le=1.0)
     hard_single_trade_cap_pct: float = Field(default=3.50, gt=0.0, le=5.0)
+    strategy_profiles: dict[str, TimesFMStrategySizingRuleConfig] | None = None
 
 
 class TimesFMDynamicExitConfig(_TimesFMSubConfig):
@@ -146,5 +179,6 @@ __all__ = [
     "TimesFMMeanReversionGateConfig",
     "TimesFMScheduleProfileConfig",
     "TimesFMSizingConfig",
+    "TimesFMStrategySizingRuleConfig",
     "TimesFMVolShockConfig",
 ]

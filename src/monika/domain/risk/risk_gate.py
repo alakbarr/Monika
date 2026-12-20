@@ -9,16 +9,16 @@ Risk Gate — Thin coordinator composing injected pre-execution risk evaluators.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import threading
-from datetime import datetime, timezone
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
 from monika.domain.market.currency_utils import SYMBOL_CURRENCIES, get_symbol_currencies
 from monika.domain.market.session_info import get_daily_risk_cutoff, get_trading_day_start
 from monika.domain.risk import defaults as _rd
+from monika.domain.risk._risk_gate_heat_wiring import check_behavioral_quarantine, init_heat_and_cppi_attrs
 from monika.domain.risk.entry_evaluator import (
     evaluate_exit_verdict,
     evaluate_slave_limits,
@@ -80,31 +80,20 @@ class RiskGate:
         risk_cfg = (trading_cfg.get("risk") or settings.get("risk") or {}) if isinstance(settings, dict) else {}
 
         self.settings = settings
-        self.max_daily_drawdown_pct: float = float(
-            risk_cfg.get("max_daily_drawdown_percent", _rd.DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT)
-        )
-        raw_weekly = risk_cfg.get("max_weekly_drawdown_percent")
-        if raw_weekly is None:
-            raw_weekly = risk_cfg.get("max_weekly_drawdown_pct", _rd.DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT)
-        self.max_weekly_drawdown_pct: float = float(
-            raw_weekly if raw_weekly is not None else _rd.DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT
-        )
-        self.max_portfolio_heat_pct: float = float(
-            risk_cfg.get("max_portfolio_heat_pct", _rd.DEFAULT_MAX_PORTFOLIO_HEAT_PCT)
-        )
-        self.max_concurrent: int = int(risk_cfg.get("max_concurrent_positions", _rd.DEFAULT_MAX_CONCURRENT_POSITIONS))
-        self.max_daily_trades: int = int(risk_cfg.get("max_daily_trades", _rd.DEFAULT_MAX_DAILY_TRADES))
-        self.us_equity_max_concurrent: int = int(
-            risk_cfg.get("us_equity_max_concurrent", _rd.DEFAULT_US_EQUITY_MAX_CONCURRENT)
-        )
-        self.metals_max_concurrent: int = int(risk_cfg.get("metals_max_concurrent", _rd.DEFAULT_METALS_MAX_CONCURRENT))
-        self.metals_risk_multiplier: float = float(
-            risk_cfg.get("metals_risk_multiplier", _rd.DEFAULT_METALS_RISK_MULTIPLIER)
-        )
-        self.slot_decay_weights: list[float] = list(risk_cfg.get("slot_decay_weights", []) or [])
-        self.correlation_limit: int = int(risk_cfg.get("correlation_limit", _rd.DEFAULT_CORRELATION_LIMIT))
-        self.news_window_minutes: int = int(risk_cfg.get("news_window_minutes", _rd.DEFAULT_NEWS_WINDOW_MINUTES))
-        self.max_risk_pct: float = _rd.resolve_risk_pct_per_trade(risk_cfg)
+        self.max_daily_drawdown_pct: float = 0.0
+        self.max_weekly_drawdown_pct: float = 0.0
+        self.max_portfolio_heat_pct: float = 0.0
+        self.max_daily_new_entry_heat_pct: float | None = None
+        self.max_concurrent: int = 0
+        self.max_daily_trades: int = 0
+        self.us_equity_max_concurrent: int = 0
+        self.metals_max_concurrent: int = 0
+        self.metals_risk_multiplier: float = 0.0
+        self.slot_decay_weights: list[float] = []
+        self.correlation_limit: int = 0
+        self.news_window_minutes: int = 0
+        self.max_risk_pct: float = 0.0
+        init_heat_and_cppi_attrs(self, risk_cfg)
         self._risk_override_baseline: dict[str, Any] = {}
         self._risk_override_expires_at: float | None = None
         self._override_lock, self._override_generation = threading.RLock(), 0
@@ -558,6 +547,23 @@ class RiskGate:
             session, proposed_sizing, equity=equity, simulated_positions=simulated_positions, is_paper=is_paper
         )
 
+    async def _check_daily_new_entry_heat(
+        self,
+        session: Any,
+        proposed_sizing: SizingResult,
+        *,
+        simulated_positions: list | None = None,
+        is_backtest: bool = False,
+        is_paper: bool | None = None,
+    ) -> tuple[bool, str]:
+        return await self.portfolio_checks.check_daily_new_entry_heat(
+            session,
+            proposed_sizing,
+            simulated_positions=simulated_positions,
+            is_backtest=is_backtest,
+            is_paper=is_paper,
+        )
+
     async def _check_copula_tail_risk(
         self,
         session: Any,
@@ -686,35 +692,7 @@ class RiskGate:
     async def _check_behavioral_quarantine(
         self, session: Any, *, as_of: Any | None = None, is_backtest: bool = False
     ) -> tuple[bool, str]:
-        if is_backtest or session is None:
-            return True, "OK"
-        provider = self.data_provider()
-        if provider is None or not hasattr(provider, "list_user_preferences_by_prefix"):
-            return True, "OK"
-        rows = await provider.list_user_preferences_by_prefix("quarantine_", tx=session)
-        now_utc = as_of if isinstance(as_of, datetime) else datetime.now(timezone.utc)
-        if now_utc.tzinfo is None:
-            now_utc = now_utc.replace(tzinfo=timezone.utc)
-        for row in rows or []:
-            if not isinstance(row, dict):
-                return False, "Malformed behavioral quarantine preference (fail-closed)"
-            raw_val = row.get("value")
-            try:
-                val = json.loads(raw_val) if isinstance(raw_val, str) else raw_val
-            except TypeError, ValueError, json.JSONDecodeError:
-                return False, "Malformed behavioral quarantine preference (fail-closed)"
-            if not isinstance(val, dict) or not val.get("cooldown_until"):
-                return False, "Malformed behavioral quarantine preference (fail-closed)"
-            try:
-                dt = datetime.fromisoformat(str(val["cooldown_until"]).replace("Z", "+00:00"))
-                if dt.tzinfo is None:
-                    dt = dt.replace(tzinfo=timezone.utc)
-            except TypeError, ValueError:
-                return False, "Malformed behavioral quarantine preference (fail-closed)"
-            if now_utc < dt:
-                alert_type = val.get("alert_type") or row.get("key") or "quarantine"
-                return False, f"Behavioral quarantine active ({alert_type}) until {dt.isoformat()}"
-        return True, "OK"
+        return await check_behavioral_quarantine(self, session, as_of=as_of, is_backtest=is_backtest)
 
     async def _check_evidence_gate(
         self, session: Any, symbol: str, analysis: Any | None = None, is_backtest: bool = False

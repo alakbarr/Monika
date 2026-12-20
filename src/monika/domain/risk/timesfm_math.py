@@ -202,7 +202,8 @@ def evaluate_causal_wf_decision(
     if not (math.isfinite(dt) and math.isfinite(d1) and math.isfinite(vr) and math.isfinite(score)):
         return False, 0.0, "TimesFM 3-frame metric non-finite (fail-closed)"
 
-    defensive_strats = set(s_cfg.get("defensive_only_strategies") or ("index_ibs_pullback",))
+    raw_def = s_cfg.get("defensive_only_strategies")
+    defensive_strats = set(raw_def) if raw_def is not None else {"index_ibs_pullback"}
     extreme_vr = float(s_cfg.get("extreme_vol_ratio_threshold", 1.80))
     extreme_mult = float(s_cfg.get("extreme_vol_multiplier", 0.70))
     if strategy_id in defensive_strats:
@@ -211,16 +212,35 @@ def evaluate_causal_wf_decision(
         mult = max(0.75, min(1.02, 0.75 + 0.30 * _sigmoid((vr - 0.75) / 0.15)))
         return True, round(mult, 4), "defensive_smooth"
 
+    if strategy_id == "index_ibs_pullback":
+        if dt >= 1.85 or vr >= 2.10:
+            return True, 0.50, "index_ibs_extreme_vol"
+        if vr >= 0.90 and score >= -0.30:
+            return True, 1.20, "index_ibs_favorable_vol"
+        if score < -0.75:
+            return True, 0.80, "index_ibs_weak_score"
+        return True, 1.00, "index_ibs_neutral"
+
     crash_dt = float(g_cfg.get("crash_max_down_tail_to_sl", 1.85))
     crash_vr = float(g_cfg.get("crash_max_vol_ratio", 1.90))
-    if dt > crash_dt or vr > crash_vr:
+    if dt >= crash_dt or vr >= crash_vr:
         return False, 0.0, f"crash_tail_guard (dt={dt:.2f}, vr={vr:.2f})"
 
     min_m = float(s_cfg.get("min_multiplier", 0.65))
     max_m = float(s_cfg.get("max_multiplier", 1.20))
     warmup_min = int(g_cfg.get("warmup_min_signals", 20))
-    drop_q = float(g_cfg.get("drop_quantile", 0.22))
+    per_strat_q = g_cfg.get("per_strategy_drop_quantile")
+    if isinstance(per_strat_q, Mapping) and strategy_id in per_strat_q:
+        drop_q = float(per_strat_q[strategy_id])
+    else:
+        drop_q = float(g_cfg.get("drop_quantile", 0.22))
     max_d1 = float(g_cfg.get("max_d1_drift_atr", 0.25))
+
+    if strategy_id == "connors_rsi2_equity" and drop_q <= 0.0:
+        eff_max = max(max_m, 1.25) if "max_multiplier" not in s_cfg else max_m
+        mult = min(eff_max, 1.25) if (score >= 0.0 or d1 <= -0.05) else max(min_m, 0.85)
+        return True, round(mult, 4), "s1_crash_only_tiered"
+
     finite_prior = np.asarray([float(x) for x in prior_scores if math.isfinite(float(x))], dtype=np.float64)
 
     if bool(g_cfg.get("causal_expanding_wf", True)) and finite_prior.size >= warmup_min:
@@ -230,15 +250,123 @@ def evaluate_causal_wf_decision(
         med_s = float(np.median(finite_prior))
         mad_s = max(float(np.median(np.abs(finite_prior - med_s))) * 1.4826, 0.15)
         z = (score - med_s) / mad_s
-        mult = max(min_m, min(max_m, 0.72 + 0.48 * _sigmoid(0.9 * z)))
+        if strategy_id == "equity_intraday_gap_fade":
+            mult = max(0.80, min(1.25, 0.80 + 0.45 * _sigmoid(0.9 * z)))
+        else:
+            mult = max(min_m, min(max_m, 0.72 + 0.48 * _sigmoid(0.9 * z)))
         return True, round(mult, 4), "causal_wf_accept"
 
     warm_dt = float(g_cfg.get("warmup_min_down_tail_to_sl", 0.65))
     warm_d1 = float(g_cfg.get("warmup_max_d1_drift_atr", 0.20))
     if (drop_q > 0.0 and dt < warm_dt) or d1 > warm_d1:
         return False, 0.0, f"warmup_tail_reject (dt={dt:.2f}, d1={d1:.2f})"
-    mult = max(min_m, min(min(1.18, max_m), 0.75 + 0.40 * _sigmoid((vr - 0.95) / 0.18)))
+    if strategy_id == "equity_intraday_gap_fade":
+        mult = max(0.80, min(1.25, 0.82 + 0.43 * _sigmoid((vr - 0.95) / 0.18)))
+    else:
+        mult = max(min_m, min(min(1.18, max_m), 0.75 + 0.40 * _sigmoid((vr - 0.95) / 0.18)))
     return True, round(mult, 4), "warmup_accept"
+
+
+def evaluate_strategy_timesfm_sizing(
+    *,
+    strategy_id: str | None,
+    sota_meta: Mapping[str, Any] | None = None,
+    frame_metrics: Mapping[str, Any] | None = None,
+    fallback_vol_ratio: float | None = None,
+    rule_override: Mapping[str, Any] | None = None,
+) -> tuple[float, str] | None:
+    """Evaluate deterministic strategy-aware TimesFM sizing multiplier (returns 0.0 on fail-closed veto)."""
+    sid = (strategy_id or "").strip().lower()
+    if not sid:
+        return None
+    rule = rule_override if isinstance(rule_override, Mapping) else {}
+    meta = sota_meta if isinstance(sota_meta, Mapping) else {}
+    fm = frame_metrics if isinstance(frame_metrics, Mapping) else {}
+
+    mode = str(rule.get("mode") or "")
+    if not mode:
+        default_modes = {
+            "connors_rsi2_equity": "equity_mr_crash_only",
+            "index_ibs_pullback": "index_ibs_tiered",
+            "equity_intraday_gap_fade": "gap_fade_3frame",
+            "metals_donchian_trend": "metals_vol_gate",
+            "london_gold_breakout": "neutral",
+            "crypto_donchian_h4": "crypto_drift_guard",
+        }
+        mode = default_modes.get(sid, "")
+    if not mode:
+        return None
+
+    if mode == "neutral":
+        return 1.0, "london_gold_neutral"
+
+    if mode == "metals_vol_gate":
+        raw_vr = meta.get("horizon_matched_vol_ratio", fallback_vol_ratio)
+        if raw_vr is None:
+            return None
+        vr = float(raw_vr)
+        if not math.isfinite(vr) or vr <= 0.0:
+            return 0.0, "metals_nonfinite_vr_veto"
+        chop_max = float(rule.get("chop_vr_max", 0.85))
+        exp_min = float(rule.get("expand_vr_min", 1.05))
+        blow_max = float(rule.get("blowoff_vr_max", 1.85))
+        max_m = float(rule.get("max_mult", 1.25))
+        miscov_m = float(rule.get("miscov_mult", 0.85))
+        if vr < chop_max:
+            return 0.0, f"metals_chop_veto(vr={vr:.3f}<{chop_max:.2f})"
+        if bool(meta.get("miscoverage_riskoff", False)):
+            return miscov_m, f"metals_miscoverage_riskoff(vr={vr:.3f})"
+        if exp_min <= vr <= blow_max:
+            return max_m, f"metals_vol_expand_boost(vr={vr:.3f})"
+        return 1.0, f"metals_vol_neutral(vr={vr:.3f})"
+
+    if mode == "crypto_drift_guard":
+        raw_drift = meta.get("raw_drift_atr")
+        if raw_drift is None:
+            return None
+        drift = float(raw_drift)
+        if not math.isfinite(drift):
+            return 0.50, "crypto_nonfinite_drift_defensive"
+        para_max = float(rule.get("parabolic_drift_max", 0.60))
+        min_m = float(rule.get("min_mult", 0.50))
+        if drift > para_max:
+            return min_m, f"crypto_parabolic_throttle(drift={drift:.3f})"
+        if drift <= 0.0:
+            return 1.15, f"crypto_fresh_breakout_boost(drift={drift:.3f})"
+        return 1.0, f"crypto_drift_neutral(drift={drift:.3f})"
+
+    if not fm:
+        return None
+    dt = float(fm.get("dt_ens3", fm.get("down_tail_to_sl", 1.0)))
+    d1 = float(fm.get("d1_ens3", fm.get("d1_drift_atr", 0.0)))
+    vr = float(fm.get("vr_ens2", fm.get("vol_ratio", 1.0)))
+    score = float(fm.get("clean_sota_score", 0.0))
+    if not (math.isfinite(dt) and math.isfinite(d1) and math.isfinite(vr) and math.isfinite(score)):
+        return 0.0, "3frame_nonfinite_veto"
+
+    if mode == "equity_mr_crash_only":
+        if dt >= 1.85 or vr >= 1.90:
+            return 0.0, f"s1_crash_veto(dt={dt:.2f},vr={vr:.2f})"
+        return (1.25, "s1_favorable") if (score >= 0.0 or d1 <= -0.05) else (0.85, "s1_cautious")
+
+    if mode == "index_ibs_tiered":
+        if dt >= 1.85 or vr >= 2.10:
+            return 0.50, "s2_extreme_vol_throttle"
+        if vr >= 0.90 and score >= -0.30:
+            return 1.20, "s2_favorable_vol"
+        if score < -0.75:
+            return 0.80, "s2_weak_score"
+        return 1.00, "s2_neutral"
+
+    if mode == "gap_fade_3frame":
+        raw_m = fm.get("risk_multiplier")
+        if raw_m is not None:
+            m_val = float(raw_m)
+            if not math.isfinite(m_val) or m_val <= 0.0:
+                return 0.0, "s5_veto"
+            return max(0.80, min(1.25, m_val)), "s5_3frame_bounded"
+        return 1.00, "s5_neutral"
+    return None
 
 
 def compute_cross_asset_vol_shock_multiplier(
@@ -346,5 +474,6 @@ __all__ = [
     "compute_trade_tail_metrics",
     "compute_yang_zhang_log_vol",
     "evaluate_causal_wf_decision",
+    "evaluate_strategy_timesfm_sizing",
     "validate_residual_diagnostics",
 ]

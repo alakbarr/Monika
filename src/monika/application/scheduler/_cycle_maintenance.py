@@ -269,6 +269,15 @@ async def safe_run_once(scheduler: Any) -> None:
                         logger.info(f"Daily backup created: {backup_result.get('backup_file')}")
         except Exception as e:
             logger.warning(f"Backup failed (non-fatal): {e}")
+        try:
+            from monika.application.scheduler.cppi_nav_sync import refresh_cppi_nav_state
+
+            await refresh_cppi_nav_state(
+                is_paper=bool(getattr(scheduler, "dry_run", True)),
+                mt5_client=getattr(scheduler, "_mt5", None),
+            )
+        except Exception as cppi_err:
+            logger.debug(f"CPPI NAV state refresh skipped (non-fatal): {cppi_err}")
         await scheduler.run_once()
     except Exception as e:
         logger.exception(f"Unhandled exception in analysis cycle: {e}")

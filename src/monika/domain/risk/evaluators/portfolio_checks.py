@@ -8,7 +8,6 @@ Drawdown, portfolio heat, correlation exposure, and copula tail risk checks for 
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import math
 from datetime import datetime, timedelta
@@ -16,7 +15,16 @@ from typing import Any, Protocol, runtime_checkable
 
 import monika.core.primitives.clock as clock
 from monika.core.risk.quant_scorecard import resolve_effective_strategy_slot
-from monika.domain.risk.defaults import DEFAULT_CORRELATION_LIMIT, DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT
+from monika.domain.risk.defaults import (
+    DEFAULT_CORRELATION_LIMIT,
+    DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT,
+    DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT,
+)
+from monika.domain.risk.evaluators._daily_heat_checks import check_daily_new_entry_heat as _eval_daily_new_entry_heat
+from monika.domain.risk.evaluators._drawdown_mtm_helpers import (
+    compute_live_unrealized_mtm_pnl,
+    compute_paper_unrealized_mtm_pnl,
+)
 from monika.domain.risk.evaluators.base import (
     RiskEvaluatorBase,
     get_trading_day_start,
@@ -28,7 +36,6 @@ from monika.domain.risk.evaluators.portfolio_sizing_helpers import (
     evaluate_verified_paper_drawdown_pnls,
     resolve_effective_equity,
 )
-from monika.domain.risk.position_math import validated_stop_distance
 from monika.domain.risk.position_sizing import SizingResult
 
 logger = logging.getLogger(__name__)
@@ -154,9 +161,11 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
         host = self._host()
         now = clock.now()
         week_start = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
-        max_weekly = float(
-            self._host_settings().get("trading", {}).get("risk", {}).get("max_weekly_drawdown_percent", 15.0)
-        )
+        risk_cfg = self._host_settings().get("trading", {}).get("risk", {})
+        raw_weekly = getattr(host, "max_weekly_drawdown_pct", None)
+        if raw_weekly is None:
+            raw_weekly = risk_cfg.get("max_weekly_drawdown_percent", DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT)
+        max_weekly = float(raw_weekly)
         is_paper_mode = is_paper if is_paper is not None else bool(getattr(host, "dry_run", False))
         eff_equity = resolve_effective_equity(
             equity, is_paper_mode, self._resolve_paper_initial_balance() if is_paper_mode else 0.0
@@ -164,24 +173,43 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
         if eff_equity <= 0:
             return False, "Weekly drawdown unverifiable: equity is missing or non-positive"
 
+        mt5_client = getattr(host, "_mt5", None)
         if is_paper_mode:
             paper_snap = await repo.get_paper_drawdown_snapshot(
                 week_start=week_start, today_start=week_start, now=now, session=session
             )
             paper_trades = paper_snap.get("weekly_closed") or []
-            ok_v, total_paper_profit, err_msg = evaluate_verified_paper_drawdown_pnls(
-                paper_trades, eff_equity, "Weekly"
-            )
+            ok_v, realized_pnl, err_msg = evaluate_verified_paper_drawdown_pnls(paper_trades, eff_equity, "Weekly")
             if not ok_v:
                 return False, err_msg
-            weekly_pnl = (total_paper_profit / eff_equity) * 100.0
+            ok_u, unrealized_pnl, u_err = await compute_paper_unrealized_mtm_pnl(
+                open_papers=paper_snap.get("open_papers") or [],
+                eff_equity=eff_equity,
+                mt5_client=mt5_client,
+                label="Weekly",
+            )
+            if not ok_u:
+                return False, u_err
+            weekly_pnl = ((realized_pnl + unrealized_pnl) / eff_equity) * 100.0
         else:
             live_snap = await repo.get_live_drawdown_snapshot(
                 week_start=week_start, today_start=week_start, now=now, session=session
             )
             live_pnls = live_snap.get("weekly_live_pnl_usd") or []
-            total_live_profit = sum(float(v or 0.0) for v in live_pnls)
-            weekly_pnl = (total_live_profit / eff_equity) * 100.0
+            realized_pnl = sum(float(v or 0.0) for v in live_pnls)
+            realized_weekly_pct = (realized_pnl / eff_equity) * 100.0
+            if math.isfinite(realized_weekly_pct) and realized_weekly_pct <= -max_weekly:
+                return False, f"Weekly loss {realized_weekly_pct:.2f}% >= limit {max_weekly}%"
+            ok_u, unrealized_pnl, u_err = await compute_live_unrealized_mtm_pnl(
+                mt5_client=mt5_client,
+                explicit_is_paper=is_paper,
+                label="Weekly",
+                allow_zero_when_no_open_db_positions=True,
+                open_live_positions_count=int(live_snap.get("open_live_positions_count", 0) or 0),
+            )
+            if not ok_u:
+                return False, u_err
+            weekly_pnl = ((realized_pnl + unrealized_pnl) / eff_equity) * 100.0
 
         if not math.isfinite(weekly_pnl):
             return False, "Weekly drawdown unverifiable: non-finite PnL (fail-closed)"
@@ -232,54 +260,14 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
             ok_v, realized_pnl, err_msg = evaluate_verified_paper_drawdown_pnls(closed_today, eff_equity, "Daily")
             if not ok_v:
                 return False, err_msg
-
-            unrealized_pnl = 0.0
-            for paper in paper_snap.get("open_papers") or []:
-                last_bar = paper.get("last_db_price")
-                if last_bar is None and mt5_client is not None and hasattr(mt5_client, "get_current_price"):
-                    try:
-                        async with asyncio.timeout(5.0):
-                            q_px = await mt5_client.get_current_price(paper["symbol"])
-                        if isinstance(q_px, dict):
-                            px_val = float(q_px.get("bid") or q_px.get("last") or q_px.get("ask") or 0.0)
-                            if px_val > 0:
-                                last_bar = px_val
-                    except Exception as exc:
-                        logger.debug(
-                            "Live quote lookup failed for paper mark-to-market (%s): %s",
-                            paper.get("symbol"),
-                            exc,
-                        )
-                if last_bar is None:
-                    return False, (
-                        f"Daily drawdown unverifiable: no price for open paper trade "
-                        f"{paper.get('symbol')} id={paper.get('id')}"
-                    )
-                anchor = paper.get("initial_stop_loss")
-                sl_dist = validated_stop_distance(paper.get("direction"), paper.get("entry_price"), anchor)
-                if sl_dist is None:
-                    return False, (
-                        f"Daily drawdown unverifiable: invalid entry stop for open paper trade "
-                        f"{paper.get('symbol')} id={paper.get('id')} (entry={paper.get('entry_price')}, anchor={anchor})"
-                    )
-                risk_pct = (
-                    paper.get("initial_risk_pct")
-                    if paper.get("initial_risk_pct") is not None
-                    else paper.get("risk_pct")
-                )
-                if risk_pct is None or float(risk_pct) <= 0.0:
-                    return False, (
-                        f"Daily drawdown unverifiable: missing risk_pct for open paper trade "
-                        f"{paper.get('symbol')} id={paper.get('id')}"
-                    )
-                entry_px = float(paper["entry_price"])
-                diff = (
-                    (float(last_bar) - entry_px)
-                    if str(paper.get("direction")).lower() == "buy"
-                    else (entry_px - float(last_bar))
-                )
-                trade_pnl_pct = float(risk_pct) * (diff / sl_dist)
-                unrealized_pnl += eff_equity * (trade_pnl_pct / 100.0)
+            ok_u, unrealized_pnl, u_err = await compute_paper_unrealized_mtm_pnl(
+                open_papers=paper_snap.get("open_papers") or [],
+                eff_equity=eff_equity,
+                mt5_client=mt5_client,
+                label="Daily",
+            )
+            if not ok_u:
+                return False, u_err
         else:
             live_snap = await repo.get_live_drawdown_snapshot(
                 week_start=week_start, today_start=today_start, now=now, session=session
@@ -294,24 +282,13 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
                         f"Total Daily PnL: ${realized_pnl:.2f}"
                     )
 
-            unrealized_pnl = 0.0
-            if mt5_client is not None:
-                try:
-                    async with asyncio.timeout(5.0):
-                        positions = await mt5_client.get_open_positions()
-                    if positions is None:
-                        return False, "Daily drawdown unverifiable: MT5 returned None for open positions (fail-closed)"
-                    unrealized_pnl = sum(float(p.get("profit", 0.0)) for p in positions)
-                    if not math.isfinite(unrealized_pnl):
-                        return (
-                            False,
-                            "Daily drawdown unverifiable: MT5 open position profit is non-finite (fail-closed)",
-                        )
-                except Exception as e:
-                    logger.error(f"Failed to fetch MT5 positions for unrealized PnL: {e}")
-                    return False, f"Daily drawdown unverifiable: MT5 open positions query failed: {e} (fail-closed)"
-            elif is_paper is False:
-                return False, "Daily drawdown unverifiable: MT5 client unavailable for live trading (fail-closed)"
+            ok_u, unrealized_pnl, u_err = await compute_live_unrealized_mtm_pnl(
+                mt5_client=mt5_client,
+                explicit_is_paper=is_paper,
+                label="Daily",
+            )
+            if not ok_u:
+                return False, u_err
 
         if not math.isfinite(realized_pnl) or not math.isfinite(unrealized_pnl):
             return False, "Daily drawdown unverifiable: non-finite realized or unrealized PnL (fail-closed)"
@@ -669,6 +646,24 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
 
         return True, f"portfolio_heat={total_heat_pct:.1f}%/{max_heat_pct}%"
 
+    async def check_daily_new_entry_heat(
+        self,
+        session: Any,
+        proposed_sizing: SizingResult,
+        *,
+        simulated_positions: list | None = None,
+        is_backtest: bool = False,
+        is_paper: bool | None = None,
+    ) -> tuple[bool, str]:
+        return await _eval_daily_new_entry_heat(
+            self,
+            session,
+            proposed_sizing,
+            simulated_positions=simulated_positions,
+            is_backtest=is_backtest,
+            is_paper=is_paper,
+        )
+
     async def check_copula_tail_risk(
         self,
         session: Any,
@@ -769,6 +764,7 @@ class RiskPortfolioChecks(RiskEvaluatorBase):
     _check_correlation = check_correlation
     _get_dynamic_correlation = get_dynamic_correlation
     _check_total_portfolio_heat = check_total_portfolio_heat
+    _check_daily_new_entry_heat = check_daily_new_entry_heat
     _check_copula_tail_risk = check_copula_tail_risk
 
 

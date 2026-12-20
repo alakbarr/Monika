@@ -252,7 +252,7 @@ from monika.domain.risk._timesfm_sizing import (
 )
 
 
-async def apply_dynamic_session_risk_multipliers(
+async def apply_dynamic_session_risk_multipliers_with_ceiling(
     sizer: Any,
     session: Any,
     symbol: str,
@@ -269,8 +269,8 @@ async def apply_dynamic_session_risk_multipliers(
     enforce_ceiling: bool,
     source_strategy_id: str | None = None,
     timesfm_meta: dict[str, Any] | None = None,
-) -> tuple[float, bool, float]:
-    """Apply VIX, ADX regime, TimesFM 3.0, EVT fat-tail, streak loss, and churn multipliers."""
+) -> tuple[float, float | None, bool, float]:
+    """Apply VIX, ADX regime, TimesFM 3.0, EVT fat-tail, streak loss, and churn multipliers without final ceiling clamp."""
     streak_applied = False
     streak_scale_mult = 1.0
     risk_pct = apply_vix_multiplier(risk_pct, risk_cfg, vix_level, default_defensive=True)
@@ -297,6 +297,8 @@ async def apply_dynamic_session_risk_multipliers(
         timesfm_meta=timesfm_meta,
         deterministic_quant=False,
     )
+    if risk_pct <= 0.0:
+        return 0.0, risk_ceiling, streak_applied, streak_scale_mult
 
     try:
         from monika.domain.ports import get_default_evt_tail_calculator, get_default_risk_data_provider
@@ -376,6 +378,17 @@ async def apply_dynamic_session_risk_multipliers(
         )
         risk_pct = clamped_risk
 
+    return risk_pct, risk_ceiling, streak_applied, streak_scale_mult
+
+
+async def apply_dynamic_session_risk_multipliers(*args: Any, **kwargs: Any) -> tuple[float, bool, float]:
+    """Backward-compatible 3-tuple wrapper applying final ceiling clamp."""
+    (
+        risk_pct,
+        risk_ceiling,
+        streak_applied,
+        streak_scale_mult,
+    ) = await apply_dynamic_session_risk_multipliers_with_ceiling(*args, **kwargs)
     if risk_ceiling is not None and risk_pct > risk_ceiling:
         risk_pct = risk_ceiling
     return risk_pct, streak_applied, streak_scale_mult
@@ -746,28 +759,36 @@ def calculate_core_sizing(
                             )
                             recommended_lots = scaled_lots
 
-    rr_ratio: float | None = None
-    if tp_val is not None:
-        if sl_distance_price <= 0 or not math.isfinite(sl_distance_price):
-            rejections.append("Cannot evaluate R:R ratio: non-positive or non-finite SL distance (fail-closed)")
-        else:
-            rr_ratio = abs(tp_val - entry_val) / sl_distance_price
-            if not math.isfinite(rr_ratio) or rr_ratio <= 0.0:
-                rr_ratio = None
-                rejections.append("Computed R:R ratio is non-finite or non-positive (fail-closed)")
-            elif (rr_ratio + 1e-4) < min_rr_val:
-                rejections.append(f"R:R ratio {rr_ratio:.2f} is below minimum {min_rr_val:.1f}. Move TP or tighten SL.")
+    from monika.domain.risk._cppi_sizing_hook import build_sizing_result
 
-    is_valid = len(rejections) == 0
-    if not is_valid:
-        recommended_lots = 0.0
+    rr_ratio = _eval_rr_ratio(tp_val, entry_val, sl_distance_price, min_rr_val, rejections)
+    return build_sizing_result(
+        result_cls=result_cls,
+        p1=(symbol, direction, entry_val, sl_val, tp_val, equity_val, risk_pct_val, risk_amount_usd),
+        p2=(sl_distance_price, sl_distance_pips, pip_val, raw_lots, recommended_lots, rr_ratio),
+        is_valid=len(rejections) == 0,
+        rejections=rejections,
+        spec=spec,
+        streak_applied=streak_applied,
+        streak_scale_mult=streak_scale_mult,
+        cppi_meta=kwargs.get("cppi_meta"),
+        emit_log=emit_log,
+        is_backtest_run=is_backtest_run,
+    )
 
-    meta = {"streak_scaled": streak_applied, "streak_scale_mult": streak_scale_mult} if streak_applied else {}
-    src_tag = getattr(spec, "_source", "default")
-    p1 = (symbol, direction, entry_val, sl_val, tp_val, equity_val, risk_pct_val, risk_amount_usd)
-    p2 = (sl_distance_price, sl_distance_pips, pip_val, raw_lots, recommended_lots, rr_ratio)
-    result = result_cls(*p1, *p2, is_valid, rejections, instrument_spec_source=src_tag, metadata=meta)
-    if emit_log:
-        log_level = logging.DEBUG if is_backtest_run else (logging.INFO if is_valid else logging.WARNING)
-        logger.log(log_level, f"PositionSizing: {result.summary()}")
-    return result
+
+def _eval_rr_ratio(
+    tp_val: float | None, entry_val: float, sl_distance_price: float, min_rr_val: float, rejections: list[str]
+) -> float | None:
+    if tp_val is None:
+        return None
+    if sl_distance_price <= 0 or not math.isfinite(sl_distance_price):
+        rejections.append("Cannot evaluate R:R ratio: non-positive or non-finite SL distance (fail-closed)")
+        return None
+    rr = abs(tp_val - entry_val) / sl_distance_price
+    if not math.isfinite(rr) or rr <= 0.0:
+        rejections.append("Computed R:R ratio is non-finite or non-positive (fail-closed)")
+        return None
+    if (rr + 1e-4) < min_rr_val:
+        rejections.append(f"R:R ratio {rr:.2f} is below minimum {min_rr_val:.1f}. Move TP or tighten SL.")
+    return rr

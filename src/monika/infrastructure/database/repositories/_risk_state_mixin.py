@@ -41,13 +41,20 @@ class _RiskStateComponent(_RiskRepositoryBase):
         is_paper: bool,
     ) -> Tuple[float, float]:
         if is_paper:
-            from monika.core.config.trading_mode import resolve_trading_mode
+            from decimal import Decimal
 
-            paper_initial = float(resolve_trading_mode(getattr(self, "settings", None)).initial_balance)
-            stmt = select(func.sum(PaperTradeRecord.pnl_pct)).where(PaperTradeRecord.status == "closed")
+            from monika.core.config.trading_mode import resolve_trading_mode
+            from monika.core.risk.paper_equity import compute_compounded_paper_equity
+
+            paper_initial = Decimal(str(resolve_trading_mode(getattr(self, "settings", None)).initial_balance))
+            stmt = (
+                select(PaperTradeRecord.pnl_pct)
+                .where(PaperTradeRecord.status == "closed")
+                .order_by(PaperTradeRecord.closed_at.asc(), PaperTradeRecord.id.asc())
+            )
             res = await session.execute(stmt)
-            total_pnl_pct = float(res.scalar() or 0.0)
-            balance = paper_initial * (1.0 + total_pnl_pct / 100.0)
+            pnl_pcts = list(res.scalars().all())
+            balance = float(compute_compounded_paper_equity(paper_initial, pnl_pcts))
             return balance, balance
 
         stmt = select(EquityDrawdownSnapshot).order_by(desc(EquityDrawdownSnapshot.timestamp)).limit(1)
@@ -57,6 +64,22 @@ class _RiskStateComponent(_RiskRepositoryBase):
             return float(acc.equity or 0.0), float(acc.balance or 0.0)
 
         return 0.0, 0.0
+
+    async def get_daily_new_entry_heat_pct(
+        self,
+        is_paper: bool,
+        today_start: datetime,
+        session: Optional[Any] = None,
+    ) -> Optional[float]:
+        """Return correlated total new-entry risk % opened since `today_start`, or None if unverifiable."""
+        from monika.infrastructure.database.repositories._risk_daily_heat_query import (
+            query_daily_new_entry_heat_pct,
+        )
+
+        return await self._run_read(
+            session,
+            lambda s: query_daily_new_entry_heat_pct(self, s, is_paper=is_paper, today_start=today_start),
+        )
 
     async def get_daily_trades_count(
         self,

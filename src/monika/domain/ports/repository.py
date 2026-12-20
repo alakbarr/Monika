@@ -18,6 +18,7 @@ from typing import Any, Dict, Optional, Protocol, Sequence, runtime_checkable
 from monika.domain.entities.order import OrderEntity
 from monika.domain.entities.position import PositionEntity
 from monika.domain.entities.trade_trigger import TradeTriggerEntity
+from monika.domain.ports.daily_heat_port import DailyNewEntryHeatPort
 from monika.domain.ports.risk_ports import RiskDataProviderProtocol
 
 
@@ -280,7 +281,7 @@ class SystemConfigRepositoryPort(Protocol):
 
 
 @runtime_checkable
-class RiskRepositoryPort(RiskDataProviderProtocol, Protocol):
+class RiskRepositoryPort(RiskDataProviderProtocol, DailyNewEntryHeatPort, Protocol):
     """Pure domain protocol for Risk state and metric persistence."""
 
     async def get_open_exposure_positions(

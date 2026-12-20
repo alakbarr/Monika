@@ -314,28 +314,41 @@ class PositionSynchronizerComponent(_ExecutionServiceBase):
                         logger.debug(f"Failed to log trade outcome (non-fatal): {e}")
 
                 closed_in_db = len(result["closed_positions"])
-                # Check if EA might have closed positions (heartbeat stale)
-                try:
-                    mt5_common = self.settings.get("execution", {}).get("mt5_common_dir")
-                    ea_alive, stale_seconds = broker_gateway.health.check_watchdog_alive_for_path(mt5_common)
-                    if not ea_alive and stale_seconds > 0 and closed_in_db > 0:
-                        logger.critical(
-                            f"EA heartbeat is stale ({stale_seconds}s)! "
-                            f"{closed_in_db} positions closed outside system — EA dead-man switch may have triggered!"
-                        )
-                        try:
-                            await AgentNotifier().send_critical(
-                                f"[DARURAT] <b>EA Dead-Man Switch Suspected</b>\n"
-                                f"{closed_in_db} position(s) closed outside system control.\n"
-                                f"EA heartbeat stale: {stale_seconds}s\n"
-                                f"Manual verification required immediately!"
-                            )
-                        except Exception as exc:
-                            logger.debug("EA dead-man switch critical alert failed: %s", exc)
-                except Exception as e:
-                    logger.debug(f"EA heartbeat check in sync failed (non-fatal): {e}")
+                await self._check_ea_stale_after_closes(broker_gateway, closed_in_db)
 
+            await self._sync_cppi_after_closes(result.get("closed_positions") or [])
             return result
+
+    async def _check_ea_stale_after_closes(self, broker_gateway: Any, closed_in_db: int) -> None:
+        try:
+            mt5_common = self.settings.get("execution", {}).get("mt5_common_dir")
+            ea_alive, stale_seconds = broker_gateway.health.check_watchdog_alive_for_path(mt5_common)
+            if not ea_alive and stale_seconds > 0 and closed_in_db > 0:
+                logger.critical(
+                    f"EA heartbeat is stale ({stale_seconds}s)! "
+                    f"{closed_in_db} positions closed outside system — EA dead-man switch may have triggered!"
+                )
+                try:
+                    await AgentNotifier().send_critical(
+                        f"[DARURAT] <b>EA Dead-Man Switch Suspected</b>\n"
+                        f"{closed_in_db} position(s) closed outside system control.\n"
+                        f"EA heartbeat stale: {stale_seconds}s\n"
+                        f"Manual verification required immediately!"
+                    )
+                except Exception as exc:
+                    logger.debug("EA dead-man switch critical alert failed: %s", exc)
+        except Exception as e:
+            logger.debug(f"EA heartbeat check in sync failed (non-fatal): {e}")
+
+    async def _sync_cppi_after_closes(self, closed_positions: list[Any]) -> None:
+        if not closed_positions:
+            return
+        try:
+            from monika.application.scheduler.cppi_nav_sync import refresh_cppi_nav_state
+
+            await refresh_cppi_nav_state(is_paper=False, mt5_client=self.mt5)
+        except Exception as cppi_sync_err:
+            logger.debug(f"Post-fill CPPI NAV refresh skipped (non-fatal): {cppi_sync_err}")
 
     async def _handle_stop_loss_hit(self, session: object, position: PositionRecordView):
         logger.warning(f"SL Hit detected for {position.symbol}. Ticket: {position.mt5_ticket}")

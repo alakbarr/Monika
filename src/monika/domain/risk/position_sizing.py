@@ -25,9 +25,8 @@ from monika.core.config.risk_defaults import DEFAULT_VIX_THRESHOLDS
 from monika.core.config.trading_mode import resolve_trading_mode
 import monika.core.primitives.clock as clock
 from monika.domain.market.direction import try_normalize_direction
+from monika.domain.risk._cppi_sizing_hook import resolve_session_risk_and_cppi
 from monika.domain.risk._sizing_core import (
-    apply_dynamic_session_risk_multipliers,
-    apply_timesfm_sizing_multiplier,
     apply_vix_multiplier,
     calculate_core_sizing,
     get_regime_size_multiplier,
@@ -385,46 +384,32 @@ class PositionSizer:
                 risk_ceiling *= ai_mult
         base_risk_pct = risk_pct
 
-        streak_applied = False
-        streak_scale_mult = 1.0
         timesfm_meta = kwargs.get("timesfm_meta")
         if not isinstance(timesfm_meta, dict):
             timesfm_meta = None
-        if not deterministic_quant:
-            risk_pct, streak_applied, streak_scale_mult = await apply_dynamic_session_risk_multipliers(
-                self,
-                session,
-                symbol,
-                direction,
-                entry_price,
-                risk_pct,
-                base_risk_pct,
-                risk_ceiling,
-                risk_cfg,
-                settings_dict,
-                vix_level,
-                as_of,
-                is_paper,
-                enforce_ceiling,
-                source_strategy_id=kwargs.get("source_strategy_id"),
-                timesfm_meta=timesfm_meta,
-            )
-        else:
-            risk_pct, risk_ceiling = await apply_timesfm_sizing_multiplier(
-                session,
-                symbol,
-                direction,
-                entry_price,
-                risk_pct,
-                risk_ceiling,
-                risk_cfg,
-                settings_dict,
-                as_of,
-                enforce_ceiling,
-                source_strategy_id=kwargs.get("source_strategy_id"),
-                timesfm_meta=timesfm_meta,
-                deterministic_quant=True,
-            )
+        raw_cppi_ov = kwargs.get("cppi_multiplier")
+        risk_pct, risk_ceiling, streak_applied, streak_scale_mult, cppi_meta = await resolve_session_risk_and_cppi(
+            sizer=self,
+            session=session,
+            symbol=symbol,
+            direction=direction,
+            entry_price=entry_price,
+            account_equity=account_equity,
+            risk_pct=risk_pct,
+            base_risk_pct=base_risk_pct,
+            risk_ceiling=risk_ceiling,
+            risk_cfg=risk_cfg,
+            settings_dict=settings_dict,
+            vix_level=vix_level,
+            as_of=as_of,
+            is_paper=is_paper,
+            is_backtest_run=is_backtest_run,
+            enforce_ceiling=enforce_ceiling,
+            deterministic_quant=deterministic_quant,
+            source_strategy_id=kwargs.get("source_strategy_id"),
+            timesfm_meta=timesfm_meta,
+            cppi_multiplier_override=float(raw_cppi_ov) if raw_cppi_ov is not None else None,
+        )
 
         spec = await self._get_instrument_spec_dynamic(
             session,
@@ -458,6 +443,7 @@ class PositionSizer:
             "streak_scale_mult": streak_scale_mult,
             "live_used_margin": live_used_margin,
             "is_backtest_run": is_backtest_run,
+            "cppi_meta": cppi_meta,
             **kwargs,
         }
         mt5_margin_usd: float | None = None

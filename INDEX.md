@@ -492,6 +492,7 @@
   - `class TimesFMScheduleProfileConfig(_TimesFMSubConfig)`
   - `class TimesFMConformalConfig(_TimesFMSubConfig)`
   - `class TimesFMMeanReversionGateConfig(_TimesFMSubConfig)`
+  - `class TimesFMStrategySizingRuleConfig(_TimesFMSubConfig)`
   - `class TimesFMSizingConfig(_TimesFMSubConfig)`
   - `class TimesFMDynamicExitConfig(_TimesFMSubConfig)`
   - `class TimesFMVolShockConfig(_TimesFMSubConfig)`
@@ -5715,7 +5716,7 @@
     - `async set_system_paused(paused: bool) -> None` - *Pause or unpause trading operations.*
     - `async get_risk_override() -> Optional[str]` - *Fetch active risk override payload if configured.*
     - `async set_risk_override(override_json: Optional[str]) -> None` - *Set or clear dynamic risk parameter override.*
-  - `class RiskRepositoryPort(RiskDataProviderProtocol, Protocol)`: Pure domain protocol for Risk state and metric persistence.
+  - `class RiskRepositoryPort(RiskDataProviderProtocol, DailyNewEntryHeatPort, Protocol)`: Pure domain protocol for Risk state and metric persistence.
     - `async get_open_exposure_positions(is_paper: Optional[bool], exclude_order_id: Optional[Any], session: Any | None) -> list[dict[str, Any]]` - *Return open exposure records combining Position, PaperTradeRecord, and in-flight Orders.*
     - `async get_pause_and_kill_status(today_start: datetime, session: Any | None) -> dict[str, Any]` - *Return SystemConfig pause/kill flags and latest RiskState row since today_start.*
     - `async record_auto_unpause(risk_state_id: Optional[int], clear_manual_pause_cfg: bool, clear_trading_paused_cfg: bool, ...) -> None` - *Persist expiration cleanup for timed trading pauses outside RiskGate.evaluate().*
@@ -6735,7 +6736,8 @@
   - `resolve_ai_risk_multiplier(settings: Any) -> float`: Resolve clamped ai_risk_multiplier in hybrid mode for AI discretionary trades.
   - `apply_vix_multiplier(risk_pct: float, risk_cfg: dict[str, Any], vix_level: float | None) -> float`: Apply VIX regime scaling to risk_pct when enabled.
   - `async get_regime_size_multiplier(session: Any, symbol: str, settings: dict[str, Any] | None, ...) -> float`: Resolve ADX/regime size multiplier via configured domain port.
-  - `async apply_dynamic_session_risk_multipliers(sizer: Any, session: Any, symbol: str, ...) -> tuple[float, bool, float]`: Apply VIX, ADX regime, TimesFM 3.0, EVT fat-tail, streak loss, and churn multipliers.
+  - `async apply_dynamic_session_risk_multipliers_with_ceiling(sizer: Any, session: Any, symbol: str, ...) -> tuple[float, float | None, bool, float]`: Apply VIX, ADX regime, TimesFM 3.0, EVT fat-tail, streak loss, and churn multipliers without final ceiling clamp.
+  - `async apply_dynamic_session_risk_multipliers() -> tuple[float, bool, float]`: Backward-compatible 3-tuple wrapper applying final ceiling clamp.
   - `calculate_core_sizing(sizer: Any, result_cls: Any) -> Any`: Single canonical Decimal + fail-closed sizing engine shared by sync & async paths.
 
 #### `_sizing_spec_resolver.py` - *Instrument specification resolvers (dynamic MT5/DB and synchronous broker/SSOT).*
@@ -6744,10 +6746,10 @@
   - `async resolve_instrument_spec_dynamic(mt5_client: Any, session: Any, symbol: str, ...) -> InstrumentSpec | None`: Resolve instrument spec dynamically from live MT5 or DB-adjusted defaults.
   - `resolve_instrument_spec_sync(mt5_client: Any, symbol: str) -> InstrumentSpec | None`: Resolve instrument specification synchronously from broker client or default SSOT.
 
-#### `_timesfm_sizing.py` - *Bounded TimesFM 3.0 & Cross-Asset Vol-Shock sizing helper (extracted from _sizing_core.py).*
+#### `_timesfm_sizing.py` - *Bounded strategy-aware TimesFM 3.0 & Cross-Asset Vol-Shock sizing helper (fail-closed on 0.0 veto).*
 - **Path**: [`src/monika/domain/risk/_timesfm_sizing.py`](src/monika/domain/risk/_timesfm_sizing.py)
 - **Top-Level Functions**:
-  - `async apply_timesfm_sizing_multiplier(session: Any, symbol: str, direction: str, ...) -> tuple[float, float | None]`: Apply bounded TimesFM 3.0 sizing & Cross-Asset Vol-Shock throttle on both AI & quant paths.
+  - `async apply_timesfm_sizing_multiplier(session: Any, symbol: str, direction: str, ...) -> tuple[float, float | None]`: Apply bounded strategy-aware TimesFM 3.0 sizing & Cross-Asset Vol-Shock throttle.
 
 #### `approval_hub.py` - *Human-in-the-Loop (HITL) Interactive Approval Hub & 4-Tier Security Gate.*
 - **Path**: [`src/monika/domain/risk/approval_hub.py`](src/monika/domain/risk/approval_hub.py)
@@ -7000,6 +7002,7 @@
   - `compute_trade_tail_metrics(quantiles: Mapping[str, Sequence[float]], entry_price: float, stop_loss: float, ...) -> dict[str, float]`: Compute dimensionless tail/elasticity metrics for mean-reversion gate, sizing, and exits.
   - `compute_3frame_composite_score(lp_metrics: Mapping[str, float], joint_metrics: Mapping[str, float], idio_metrics: Mapping[str, float]) -> dict[str, float]`: Fuse Univariate LogPrice, Joint 2D [Stock, US500], and Idiosyncratic Residual metrics.
   - `evaluate_causal_wf_decision() -> tuple[bool, float, str]`: Evaluate strictly causal expanding walk-forward gate & smooth sigmoid multiplier.
+  - `evaluate_strategy_timesfm_sizing() -> tuple[float, str] | None`: Evaluate deterministic strategy-aware TimesFM sizing multiplier (returns 0.0 on fail-closed veto).
   - `compute_cross_asset_vol_shock_multiplier(benchmark_vol_ratios: Mapping[str, float], shock_cfg: Mapping[str, Any] | None) -> tuple[float, dict[str, Any]]`: Compute portfolio throttle multiplier when benchmark TimesFM volatility ratios spike.
   - `compute_safe_partial_lots(total_volume: float, fraction: float, lot_step: float, ...) -> float`: Round partial close lots DOWN to broker lot_step; return 0.0 if either leg drops below min_lot.
   - `validate_residual_diagnostics(actual: Sequence[float] | np.ndarray, predicted: Sequence[float] | np.ndarray) -> dict[str, Any]`: Run Rust-accelerated Durbin-Watson & Ljung-Box diagnostics on realized forecast residuals.
@@ -7093,6 +7096,7 @@
     - `async check_correlation(session: Any, symbol: str, direction: str, ...) -> tuple[bool, str]` - *Pastikan trade ini tidak melewati batas korelasi paparan mata uang.*
     - `async get_dynamic_correlation(session: Any, symbol1: str, symbol2: str, ...) -> tuple[float, float]` - *Hitung korelasi harian secara dinamis berdasar PriceOHLCV, return (corr, std_dev2).*
     - `async check_total_portfolio_heat(session: Any, proposed_sizing: SizingResult, equity: float | None, ...) -> tuple[bool, str]`
+    - `async check_daily_new_entry_heat(session: Any, proposed_sizing: SizingResult) -> tuple[bool, str]`
     - `async check_copula_tail_risk(session: Any, symbol: str, simulated_positions: list | None, ...) -> tuple[bool, str]` - *Subsystem 5: Copula Tail Risk Haircut & Gate.*
 
 #### `portfolio_sizing_helpers.py` - *Pure sizing, risk-unit, drawdown, and Decimal portfolio-heat helpers for RiskPortfolioChecks.*

@@ -150,6 +150,7 @@ export const INTERNAL_EXCLUDED_PATHS: ReadonlySet<string> = new Set([
   'trading.mt5.login',
   'trading.mt5.magic',
   'trading.schedule.news_watcher_state_file',
+  'trading.timesfm.sizing.strategy_profiles',
 ]);
 
 export function findFieldDefById(id: string): SettingsFieldDef | undefined {

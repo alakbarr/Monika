@@ -9,6 +9,7 @@ Paper Fill Evaluator — Spread/slippage modeling, SL/TP touch detection, custom
 from __future__ import annotations
 
 import logging
+import math
 from datetime import datetime, timedelta, timezone, UTC
 from typing import Any, Optional, Protocol
 
@@ -92,6 +93,7 @@ async def apply_swap_cost_to_pnl_pct(
     holding_hours: float,
     start_time: datetime | None,
     mt5_client: object | None,
+    running_equity: float | None = None,
 ) -> float | None:
     """Apply overnight swap cost adjustment when holding > 24h and swap modeling is enabled."""
     if holding_hours <= 24 or pnl_pct is None:
@@ -117,8 +119,12 @@ async def apply_swap_cost_to_pnl_pct(
         entry_price=trade.entry_price,
         contract_size=float(spec.contract_size),
     )
-    init_bal = get_paper_initial_balance(settings)
-    return pnl_pct + swap_abs / max(1.0, init_bal) * 100
+    base_eq = (
+        float(running_equity)
+        if (running_equity is not None and math.isfinite(running_equity) and running_equity > 0.0)
+        else get_paper_initial_balance(settings)
+    )
+    return pnl_pct + swap_abs / max(1.0, base_eq) * 100
 
 
 class PaperFillEvaluator:

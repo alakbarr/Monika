@@ -116,6 +116,16 @@ def build_entry_checks(
                 session, sizing, equity, simulated_positions=simulated_positions, is_paper=effective_is_paper
             ),
         ),
+        (
+            "daily_new_entry_heat",
+            gate._check_daily_new_entry_heat(
+                session,
+                sizing,
+                simulated_positions=simulated_positions,
+                is_backtest=is_backtest,
+                is_paper=effective_is_paper,
+            ),
+        ),
         ("weekend_proximity", gate.assess_weekend_gap_risk(session, symbol, as_of=as_of)),
         ("rollover_window", gate._check_rollover_window(symbol, as_of=as_of)),
         (
