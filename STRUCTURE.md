@@ -4090,6 +4090,7 @@ Monika/
 │   │   │       ├── test_invariants_and_replay.py
 │   │   │       ├── test_macro_council_domain_fortress.py
 │   │   │       ├── test_module_import_integrity.py
+│   │   │       ├── test_multi_asset_core_branch_coverage_100.py
 │   │   │       ├── test_multi_asset_sizing_evt_hardening.py
 │   │   │       ├── test_pillar1_5_parity_isolation_regressions.py
 │   │   │       ├── test_portfolio_correlation_gate.py
@@ -4798,4 +4799,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4299
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4300

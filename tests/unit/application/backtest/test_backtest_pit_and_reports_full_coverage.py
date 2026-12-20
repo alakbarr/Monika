@@ -415,7 +415,7 @@ async def test_point_in_time_engine_core_replay_and_parity(pit_ports, monkeypatc
         ("connors_rsi2_equity", "D1"),
         ("asia_brk_metals", "M15"),
         ("metals_donchian_trend", "H4"),
-        ("london_gold_breakout", "H1"),
+        ("london_gold_breakout", "M15"),
     ]:
         kw = PointInTimeBacktestEngine._evaluation_kwargs_for_trade(
             BacktestTradeRecord(symbol="EURUSD", source_strategy_id=sid)
