@@ -75,6 +75,10 @@ _FALLBACK_ACP_MODELS: tuple[str, ...] = (
     "gemini-4-neon-medium",
     "gemini-4-neon-high",
     "gemini-4-neon-xhigh",
+    "gemini-4-helium-low",
+    "gemini-4-helium-medium",
+    "gemini-4-helium-high",
+    "gemini-4-helium-xhigh",
     "gemini-3.8-flash-low",
     "gemini-3.8-flash-medium",
     "gemini-3.8-flash-high",
@@ -197,7 +201,7 @@ def resolve_model_with_effort(model: str, body: dict[str, Any] | None = None) ->
     if raw_effort not in _EFFORT_LEVELS:
         raw_effort = embedded_effort or "medium"
 
-    if raw_effort == "xhigh" and not any(k in base_name for k in ("hydrogen", "neon")):
+    if raw_effort == "xhigh" and not any(k in base_name for k in ("hydrogen", "neon", "helium")):
         raw_effort = "high"
 
     return f"{base_name}-{raw_effort}", raw_effort

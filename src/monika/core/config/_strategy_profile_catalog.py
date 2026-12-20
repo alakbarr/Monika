@@ -207,19 +207,20 @@ DETERMINISTIC_QUANT_PROFILE_STRATEGIES: frozenset[str] = frozenset(
 STRATEGY_PROFILES: dict[str, StrategyProfileSpec] = {
     "penta_multi_asset": StrategyProfileSpec(
         profile_id="penta_multi_asset",
-        label="Monika Penta Multi-Asset — 5-Engine Institutional Core",
-        short_name="Penta Multi-Asset",
+        label="Monika Multi-Asset Core — Adaptive 5-Strategy Portfolio",
+        short_name="Multi-Asset Core",
         description=(
-            "Exclusive 5-Engine Institutional Core (Opsi A2): S1 Connors RSI(2) D1 + S5 Intraday Gap Fade "
-            "(303 US Stocks, S1>S5 priority, 09:30-15:55 ET 0 swap), S2 Index IBS (US100/US500/US30), "
-            "S3 Metals Donchian H4 (5 metals, D1 52w>=0.96 + Soft DXY), S4 Crypto Donchian H4 (BTC/ETH/SOL, "
-            "US500>SMA200 + VIX<28), Role-Calibrated Track 1/2 Cognitive Audit, and Zero-Exception 1.50 R:R RiskGate."
+            "Adaptive 5-Strategy Multi-Asset Portfolio with CPPI Drawdown Governor (1.40x/0.30x/14% floor, "
+            "Friday <=1.0x cap): S1 Connors RSI(2) D1 + S5 Intraday Gap Fade (303 US Stocks, S1>S5 priority, "
+            "09:30-15:55 ET 0 swap), S2 Index IBS (US100/US500/US30), S3 Metals Donchian H4 (5 metals, "
+            "D1 52w>=0.96 + Soft DXY), and S6 Regime-Gated London Gold Breakout (XAUUSD exclusive, D1 ATR/close>=1.35%, "
+            "14h + Friday 20:30 UTC cutoff), backed by Tri-AI Calibration and Zero-Exception 1.50 R:R RiskGate."
         ),
-        decision_mode="hybrid",
-        expected_trades_per_year="~328 (~6.3/wk OOS)",
-        expected_win_rate_pct="~60.0%",
-        expected_cagr_pct="+72.4% (5.9y OOS)",
-        expected_max_dd_pct="~15.4% MTM",
+        decision_mode="quant_profile",
+        expected_trades_per_year="~385 (~7.4/wk OOS)",
+        expected_win_rate_pct="~61.5%",
+        expected_cagr_pct="Adaptive CPPI (verify via 30-60d paper gate)",
+        expected_max_dd_pct="<=14.0% MTM (4% daily / 10% weekly guard)",
         risk={
             "risk_percent_per_trade": 1.0,
             "dynamic_risk_scaling": False,
@@ -229,6 +230,7 @@ STRATEGY_PROFILES: dict[str, StrategyProfileSpec] = {
             "daily_drawdown_limit": DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT,
             "max_weekly_drawdown_percent": 10.0,
             "max_portfolio_heat_pct": 20.0,
+            "max_daily_new_entry_heat_pct": 6.5,
             "min_margin_level_pct": 200.0,
             "min_rr_ratio": DEFAULT_MIN_RR_RATIO,
             "vix_risk_adjustment": False,
@@ -244,6 +246,15 @@ STRATEGY_PROFILES: dict[str, StrategyProfileSpec] = {
             "max_daily_sl_hits": 10,
             "correlation_limit": 20,
             "index_overlap_policy": "quant_priority_exclusive",
+            "cppi_governor": {
+                "enabled": True,
+                "dd_floor_pct": 14.0,
+                "min_multiplier": 0.30,
+                "max_boost_multiplier": 1.40,
+                "friday_cap_all_day": True,
+                "friday_max_multiplier": 1.00,
+                "stale_mtm_fallback_multiplier": 0.50,
+            },
             "group_position_limits": {
                 "US_EQUITIES": 14,
                 "INDICES": 3,
@@ -254,6 +265,7 @@ STRATEGY_PROFILES: dict[str, StrategyProfileSpec] = {
                 "connors_rsi2_equity": 2.50,
                 "index_ibs_pullback": 2.00,
                 "metals_donchian_trend": 1.15,
+                "london_gold_breakout": 1.15,
                 "crypto_donchian_h4": 1.00,
                 "equity_intraday_gap_fade": 0.90,
             },
@@ -304,7 +316,7 @@ STRATEGY_PROFILES: dict[str, StrategyProfileSpec] = {
                 "max_hold_hours": 192.0,
             },
             "crypto_donchian_h4": {
-                "enabled": True,
+                "enabled": False,
                 "applicable_symbols": ["BTCUSD", "ETHUSD", "SOLUSD"],
                 "donchian_period": 20,
                 "atr_sl_mult": 1.5,
@@ -328,11 +340,15 @@ STRATEGY_PROFILES: dict[str, StrategyProfileSpec] = {
             },
             "asia_brk_metals": {"enabled": False},
             "cta_d1_trend": {"enabled": False},
-            "london_gold_breakout": {"enabled": False},
+            "london_gold_breakout": {
+                "enabled": True,
+                "min_d1_atr_pct": 0.0135,
+                "max_hold_hours": 14.0,
+            },
         },
         asset_universe=list(PENTA_MULTI_ASSET_UNIVERSE),
         quant_universe_file=US_EQUITIES_303_UNIVERSE_FILE,
-        aliases=("default", "penta", "multi_asset", "core", "recommended"),
+        aliases=("default", "penta", "multi_asset", "core", "recommended", "adaptive_core"),
         auto_execute_min_confluence=DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
         ai_engine="macro_regime_council",
     ),

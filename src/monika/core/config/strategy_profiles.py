@@ -2,9 +2,12 @@
 Single Source of Truth (SSOT) for Monika Multi-Asset Quantitative Strategy Profiles.
 
 Defines the exclusive institutional default profile:
-- penta_multi_asset: Monika Penta Multi-Asset — 5-Engine Institutional Core (S1-S5)
-  Paired with Role-Calibrated Cognitive Audit (Track 1/2, zero hardcoded models)
-  and Zero-Exception Mechanical Fortress RiskGate (min_rr_ratio >= 1.50, heat <= 20.0%).
+- penta_multi_asset: Monika Multi-Asset Core — Adaptive 5-Strategy Portfolio
+  (S1 Connors RSI2, S2 Index IBS, S3 Metals Donchian H4, S5 Equity Intraday Gap Fade,
+  and regime-gated London Gold Breakout), backed by CPPI Drawdown Governor,
+  Role-Calibrated Cognitive Audit (Track 1/2, zero hardcoded models), and
+  Zero-Exception Mechanical Fortress RiskGate (min_rr_ratio >= 1.50, heat <= 20.0%,
+  daily new-entry heat <= 6.5%).
 """
 
 from __future__ import annotations

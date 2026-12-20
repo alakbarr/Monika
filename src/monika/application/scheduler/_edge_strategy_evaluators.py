@@ -291,6 +291,8 @@ async def materialize_and_route(
 
     from monika.application.analysis.arbitration.signal_arbitrator import SignalArbitrator
 
+    analysis_cfg = (runner.settings or {}).get("analysis", {})
+    cog_cfg = analysis_cfg.get("cognitive_auditor") if isinstance(analysis_cfg, dict) else None
     blocked_pretrade, _cognitive_audit_meta = await run_penta_calendar_and_cognitive_audit(
         runner,
         session,
@@ -299,6 +301,7 @@ async def materialize_and_route(
         sig_meta=sig_meta,
         now_utc=_esr.clock.now(),
         penta_sleeves=_PENTA_SLEEVES,
+        cognitive_auditor_cfg=cog_cfg if isinstance(cog_cfg, dict) else None,
     )
     if blocked_pretrade:
         return

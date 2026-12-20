@@ -9051,7 +9051,7 @@
   - `format_bounded_symbol_news(items: Optional[Sequence[Mapping[str, Any]]]) -> list[str]`: Compress up to `max_items` recent per-symbol headlines within a strict `max_chars` budget.
   - `async run_track1_decision_cascade() -> Optional[dict[str, Any]]`: Run Track 1 System-1 Decision Ensemble (D2 primary + Jev 1.13 secondary) with OOS calibration.
 
-#### `cognitive_strategy_auditor.py` - *Role-Calibrated Inline Cognitive & Multi-TF Visual Auditor for S1-S5 Alpha Sleeves.*
+#### `cognitive_strategy_auditor.py` - *Role-Calibrated Inline Cognitive & Multi-TF Visual Auditor for 5-Strategy Multi-Asset Core.*
 - **Path**: [`src/monika/application/analysis/council/cognitive_strategy_auditor.py`](src/monika/application/analysis/council/cognitive_strategy_auditor.py)
 - **Top-Level Functions**:
   - `resolve_cognitive_track(strategy_id: str) -> Literal['track1_text', 'track2_multimodal']`: Route S1/S2/S5 to Track 1 text-only audit and S3/S4 to Track 2 multimodal multi-TF audit.

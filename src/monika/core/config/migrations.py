@@ -17,7 +17,7 @@ from monika.core.config.catalog_materializer import materialize_models_catalog
 
 logger = logging.getLogger("TradingAgent.Config.Migrations")
 
-CURRENT_CONFIG_VERSION = 6
+CURRENT_CONFIG_VERSION = 7
 SUPPORT_FLOOR_VERSION = 1
 
 _LEGACY_RETIRED_BUILTINS: frozenset[str] = frozenset(
@@ -415,11 +415,129 @@ def _apply_v5_to_v6(cfg: dict[str, Any]) -> dict[str, Any]:
     return settings
 
 
+def _apply_v6_to_v7(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Apply v6 -> v7 migration: Multi-Asset Core adaptive CPPI, London Gold activation, Tri-AI defaults."""
+    settings = copy.deepcopy(cfg)
+    _cleanup_legacy_keys(settings)
+
+    trading = settings.get("trading")
+    if isinstance(trading, dict):
+        prof = str(trading.get("strategy_profile") or "penta_multi_asset").strip().lower()
+        if prof == "penta_multi_asset":
+            if trading.get("decision_mode") in (None, "", "hybrid"):
+                trading["decision_mode"] = "quant_profile"
+            raw_risk = trading.get("risk")
+            if isinstance(raw_risk, dict):
+                if raw_risk.get("max_weekly_drawdown_percent") in (None, 15.0):
+                    raw_risk["max_weekly_drawdown_percent"] = 10.0
+                raw_risk.setdefault("max_daily_new_entry_heat_pct", 6.5)
+                raw_risk.setdefault(
+                    "cppi_governor",
+                    {
+                        "enabled": True,
+                        "dd_floor_pct": 14.0,
+                        "min_multiplier": 0.30,
+                        "max_boost_multiplier": 1.40,
+                        "friday_cap_all_day": True,
+                        "friday_max_multiplier": 1.00,
+                        "stale_mtm_fallback_multiplier": 0.50,
+                    },
+                )
+                svp = raw_risk.get("sleeve_vol_parity_multipliers")
+                if isinstance(svp, dict):
+                    svp.setdefault("london_gold_breakout", 1.15)
+            raw_edge = trading.get("edge_strategy")
+            if isinstance(raw_edge, dict):
+                strats = raw_edge.get("strategies")
+                if isinstance(strats, dict):
+                    prev_lgb = strats.get("london_gold_breakout")
+                    base_lgb: dict[str, Any] = dict(prev_lgb) if isinstance(prev_lgb, dict) else {}
+                    strats["london_gold_breakout"] = {
+                        **base_lgb,
+                        "enabled": True,
+                        "min_d1_atr_pct": 0.0135,
+                        "max_hold_hours": 14.0,
+                    }
+                    c4 = strats.get("crypto_donchian_h4")
+                    if isinstance(c4, dict):
+                        c4["enabled"] = False
+                    else:
+                        strats["crypto_donchian_h4"] = {"enabled": False}
+        raw_tfm = trading.get("timesfm")
+        if isinstance(raw_tfm, dict):
+            mr_gate = raw_tfm.get("mean_reversion_gate")
+            if isinstance(mr_gate, dict):
+                mr_gate.setdefault(
+                    "per_strategy_drop_quantile",
+                    {
+                        "connors_rsi2_equity": 0.25,
+                        "equity_intraday_gap_fade": 0.20,
+                        "index_ibs_pullback": 0.18,
+                    },
+                )
+            tfm_sz = raw_tfm.get("sizing")
+            if isinstance(tfm_sz, dict):
+                if tfm_sz.get("max_multiplier") == 1.2:
+                    tfm_sz["max_multiplier"] = 1.25
+                if tfm_sz.get("defensive_only_strategies") == ["index_ibs_pullback"]:
+                    tfm_sz["defensive_only_strategies"] = []
+
+    llm = settings.get("llm")
+    if isinstance(llm, dict):
+        ens = llm.get("decision_ensemble")
+        if isinstance(ens, dict):
+            if ens.get("primary_weight") == 0.85:
+                ens["primary_weight"] = 0.75
+            if ens.get("secondary_weight") == 0.15:
+                ens["secondary_weight"] = 0.25
+            if ens.get("smoothing_alpha") == 0.02:
+                ens["smoothing_alpha"] = 0.05
+            if ens.get("jsd_escalation_threshold") == 0.15:
+                ens["jsd_escalation_threshold"] = 0.12
+        task_roles = llm.get("task_roles")
+        if isinstance(task_roles, dict):
+            for role_cfg in task_roles.values():
+                if not isinstance(role_cfg, dict):
+                    continue
+                fb_keys = sorted(
+                    (k for k in role_cfg if k.startswith("fallback_") and k[9:].isdigit()),
+                    key=lambda k: int(k[9:]),
+                )
+                if not fb_keys:
+                    continue
+                kept = [
+                    role_cfg[k]
+                    for k in fb_keys
+                    if not str(role_cfg[k] or "").strip().lower().startswith("gemini-2.5-flash")
+                ]
+                if len(kept) != len(fb_keys):
+                    for k in fb_keys:
+                        role_cfg.pop(k, None)
+                    for idx, val in enumerate(kept, 1):
+                        role_cfg[f"fallback_{idx}"] = val
+
+    analysis = settings.get("analysis")
+    if isinstance(analysis, dict):
+        zoma = analysis.get("zoma_visual_auditor")
+        if isinstance(zoma, dict):
+            zoma.setdefault("llm_outage_fallback_multiplier", 0.50)
+
+    pt_sec = settings.get("paper_trading")
+    if pt_sec is None:
+        settings["paper_trading"] = {"enabled": True}
+    elif isinstance(pt_sec, dict) and "enabled" not in pt_sec:
+        pt_sec["enabled"] = True
+
+    settings["_config_version"] = 7
+    return settings
+
+
 MIGRATION_REGISTRY[2] = _apply_v1_to_v2
 MIGRATION_REGISTRY[3] = _apply_v2_to_v3
 MIGRATION_REGISTRY[4] = _apply_v3_to_v4
 MIGRATION_REGISTRY[5] = _apply_v4_to_v5
 MIGRATION_REGISTRY[6] = _apply_v5_to_v6
+MIGRATION_REGISTRY[7] = _apply_v6_to_v7
 
 
 def migrate_settings(raw_settings: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
@@ -489,6 +607,13 @@ def migrate_settings(raw_settings: dict[str, Any]) -> tuple[dict[str, Any], list
         settings.update(migrated_v6)
         applied.append("Upgraded config version to 6 (penta_multi_asset + retired strategy_min_rr_overrides)")
         version = 6
+
+    if version < 7:
+        migrated_v7 = _apply_v6_to_v7(settings)
+        settings.clear()
+        settings.update(migrated_v7)
+        applied.append("Upgraded config version to 7 (Multi-Asset Core CPPI + London Gold + Tri-AI calibration)")
+        version = 7
 
     applied.extend(_cleanup_legacy_keys(settings))
     return settings, applied

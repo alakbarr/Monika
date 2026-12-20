@@ -2,20 +2,20 @@
 # File: application/analysis/council/cognitive_strategy_auditor.py
 # ==============================================================================
 
-"""Role-Calibrated Inline Cognitive & Multi-TF Visual Auditor for S1-S5 Alpha Sleeves.
+"""Role-Calibrated Inline Cognitive & Multi-TF Visual Auditor for 5-Strategy Multi-Asset Core.
 
 Strict invariants:
 - ZERO hardcoded model names: resolves EVERY role exclusively through
   ``ModelProviderGatewayPort.resolve_client_with_fallback(task_role, settings=settings)``.
 - Two-Track Routing:
   * Track 1 (`connors_rsi2_equity`, `index_ibs_pullback`, `equity_intraday_gap_fade`):
-    text-only corporate poison, `EQ_EARN`, Stage 1 Global Macro Brief & numerical telemetry.
+    text-only corporate poison, `EQ_EARN`, Stage 1 Global Macro Brief, bounded 48h symbol news & telemetry.
     Never renders dip-panic charts that falsely veto statistical mean-reversion winners.
-  * Track 2 (`metals_donchian_trend`, `crypto_donchian_h4`):
+  * Track 2 (`metals_donchian_trend`, `london_gold_breakout`, `crypto_donchian_h4`):
     multimodal 4-panel (D1 + H4 + H1 + M15) chart verification + physics-grounded prompt.
 - Honors ``ZomaVisualAuditorConfig.visual_conviction_sizing_mode``:
   ``"shadow_telemetry"`` (default) logs calibrated multiplier cleanly without altering risk sizing;
-  ``"soft_sizing"`` bounds conviction sizing multiplier strictly within ``[0.75, 1.20]``
+  ``"soft_sizing"`` bounds conviction sizing multiplier strictly within ``[0.85, 1.15]``
   without weakening Stop Loss or R:R >= 1.50 invariants.
 """
 
@@ -77,6 +77,29 @@ _DEBATE_ROLE_SCHEMA: dict[str, Any] = {
         "risk_flags": {"type": "array", "items": {"type": "string"}},
     },
     "required": ["side", "key_points", "risk_flags"],
+}
+
+_DEBATE_JUDGE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "verdict": {"type": "string", "enum": ["APPROVE", "VETO"]},
+        "confidence": {"type": "number"},
+        "conviction_tier": {"type": "string", "enum": ["HIGH", "STANDARD", "CAUTIOUS"]},
+        "poison_or_defect_flags": {"type": "array", "items": {"type": "string"}},
+        "rationale": {"type": "string"},
+        "win_probability": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+        "fatal_flaw": {"type": "boolean"},
+        "fatal_flaw_reason": {"type": "string"},
+    },
+    "required": ["verdict", "confidence", "conviction_tier", "poison_or_defect_flags", "rationale"],
+}
+
+STRATEGY_BASE_WR: dict[str, float] = {
+    "connors_rsi2_equity": 0.72,
+    "index_ibs_pullback": 0.70,
+    "metals_donchian_trend": 0.50,
+    "london_gold_breakout": 0.54,
+    "equity_intraday_gap_fade": 0.60,
 }
 
 
@@ -160,18 +183,24 @@ async def _invoke_role_with_model(
     if client is None:
         return None, None
     model_id = str(getattr(client, "resolved_model", None) or getattr(client, "model", None) or "").strip() or None
-    if require_vision and not getattr(client, "supports_vision", True):
-        logger.debug(
-            f"[CognitiveAuditor] Client for '{canonical}' lacks vision capability; skipping multimodal payload."
+    eff_blocks = blocks
+    if eff_blocks is not None and not getattr(client, "supports_vision", True):
+        logger.warning(
+            "[CognitiveAuditor] Client for '%s' (%s) lacks vision capability; stripping image blocks for text-only fallback.",
+            canonical,
+            model_id or "unknown",
         )
-        return None, model_id
+        eff_blocks = None
     try:
         async with asyncio.timeout(timeout_secs):
-            if blocks is not None and hasattr(client, "classify_json"):
-                res = await client.classify_json(prompt=prompt, system_prompt=system, schema=schema, state=blocks)
+            if eff_blocks is not None and hasattr(client, "classify_json"):
+                res = await client.classify_json(prompt=prompt, system_prompt=system, schema=schema, state=eff_blocks)
                 return (res if isinstance(res, dict) else None), model_id
             if hasattr(client, "generate_json"):
                 res = await client.generate_json(prompt=prompt, system=system, schema=schema)
+                return (res if isinstance(res, dict) else None), model_id
+            if hasattr(client, "classify_json"):
+                res = await client.classify_json(prompt=prompt, system_prompt=system, schema=schema)
                 return (res if isinstance(res, dict) else None), model_id
             return None, model_id
     except asyncio.CancelledError:
@@ -250,14 +279,25 @@ def _build_audit_prompts(
     return sys_prompt, f"Evaluate candidate strictly from grounded evidence:\n{json.dumps(payload, default=str)}"
 
 
-def _compute_conviction_multiplier(tier: str, confidence: float, approved: bool) -> float:
+def _compute_conviction_multiplier(
+    tier: str,
+    confidence: float,
+    approved: bool,
+    *,
+    win_probability: Optional[float] = None,
+    strategy_id: str = "",
+) -> float:
+    """Compute bounded shadow/soft conviction sizing multiplier strictly within [0.85, 1.15]."""
     if not approved:
         return 0.0
+    if win_probability is not None and math.isfinite(win_probability) and 0.0 <= win_probability <= 1.0:
+        base_wr = STRATEGY_BASE_WR.get(strategy_id.strip().lower(), 0.60)
+        return round(max(0.85, min(1.15, 1.0 + 0.75 * (win_probability - base_wr))), 4)
     upper_tier = tier.strip().upper()
     if upper_tier == "HIGH" and confidence >= 0.78:
         return 1.15
     if upper_tier == "CAUTIOUS" or confidence < 0.55:
-        return 0.80
+        return 0.85
     return 1.0
 
 
@@ -500,6 +540,8 @@ async def audit_edge_candidate(
             system=sys_p,
             schema=_COGNITIVE_VERDICT_SCHEMA,
             settings=settings,
+            blocks=vision_blocks,
+            require_vision=chart_b64 is not None,
         )
 
     bull_task = _invoke_role_with_model(
@@ -509,6 +551,8 @@ async def audit_edge_candidate(
         system=f"{sys_p} Present concise BULL case with risk_flags.",
         schema=_DEBATE_ROLE_SCHEMA,
         settings=settings,
+        blocks=vision_blocks,
+        require_vision=chart_b64 is not None,
     )
     bear_task = _invoke_role_with_model(
         model_gateway,
@@ -517,6 +561,8 @@ async def audit_edge_candidate(
         system=f"{sys_p} Present concise BEAR / falsification case.",
         schema=_DEBATE_ROLE_SCHEMA,
         settings=settings,
+        blocks=vision_blocks,
+        require_vision=chart_b64 is not None,
     )
     (bull_case, _), (bear_case, _) = await asyncio.gather(bull_task, bear_task)
 
@@ -531,9 +577,11 @@ async def audit_edge_candidate(
         model_gateway,
         "debate_judge",
         prompt=judge_input,
-        system=sys_p,
-        schema=_COGNITIVE_VERDICT_SCHEMA,
+        system=f"{sys_p} Also estimate win_probability in [0.0, 1.0] and set fatal_flaw=true if an unmitigated fatal flaw vetoes entry.",
+        schema=_DEBATE_JUDGE_SCHEMA,
         settings=settings,
+        blocks=vision_blocks,
+        require_vision=chart_b64 is not None,
     )
 
     effective_res = judge_res or primary_eval or secondary_eval
@@ -555,12 +603,22 @@ async def audit_edge_candidate(
             "decision_probs": {},
         }
 
-    verdict = str(effective_res.get("verdict") or "APPROVE").strip().upper()
+    raw_verdict = str(effective_res.get("verdict") or "APPROVE").strip().upper()
+    fatal_flaw = effective_res.get("fatal_flaw") is True
+    verdict = "VETO" if (raw_verdict == "VETO" or fatal_flaw) else raw_verdict
     approved = verdict != "VETO"
     conf = _clamp_confidence(effective_res.get("confidence"), default=0.70)
+    raw_wp = safe_finite_float(effective_res.get("win_probability"))
+    win_prob = raw_wp if (raw_wp is not None and 0.0 <= raw_wp <= 1.0) else None
     tier = str(effective_res.get("conviction_tier") or "STANDARD")
-    shadow_mult = _compute_conviction_multiplier(tier, conf, approved=approved)
+    shadow_mult = _compute_conviction_multiplier(
+        tier, conf, approved=approved, win_probability=win_prob, strategy_id=strat
+    )
     eff_mult = shadow_mult if (approved and sizing_mode == "soft_sizing") else (1.0 if approved else 0.0)
+    flags = list(effective_res.get("poison_or_defect_flags") or [])
+    fatal_reason = str(effective_res.get("fatal_flaw_reason") or "").strip()
+    if fatal_flaw and "fatal_flaw" not in flags:
+        flags.append(f"fatal_flaw:{fatal_reason}" if fatal_reason else "fatal_flaw")
 
     from monika.application.services.agent_room_service import AgentRoomService
 
@@ -580,8 +638,11 @@ async def audit_edge_candidate(
         "approved": approved,
         "verdict": verdict,
         "confidence": conf,
+        "win_probability": win_prob,
+        "fatal_flaw": fatal_flaw,
+        "fatal_flaw_reason": fatal_reason,
         "conviction_tier": tier,
-        "poison_or_defect_flags": list(effective_res.get("poison_or_defect_flags") or []),
+        "poison_or_defect_flags": flags,
         "rationale": str(effective_res.get("rationale") or ""),
         "sizing_multiplier": eff_mult,
         "shadow_visual_conviction_multiplier": shadow_mult,
@@ -596,8 +657,8 @@ async def audit_edge_candidate(
         },
         "decision_model": effective_model,
         "decision_task_role": f"{track}_system2_debate",
-        "decision_probs": {"approved_confidence": round(conf, 4)},
+        "decision_probs": {"approved_confidence": round(win_prob if win_prob is not None else conf, 4)},
     }
 
 
-__all__ = ["audit_edge_candidate", "resolve_cognitive_track"]
+__all__ = ["STRATEGY_BASE_WR", "audit_edge_candidate", "resolve_cognitive_track"]

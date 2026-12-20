@@ -38,6 +38,7 @@ BUILTIN_RESERVED_PROFILE_IDS: frozenset[str] = frozenset(
         "multi_asset",
         "core",
         "recommended",
+        "adaptive_core",
     }
 )
 

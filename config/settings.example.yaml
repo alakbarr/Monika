@@ -1,4 +1,4 @@
-_config_version: 6
+_config_version: 7
 installation_tier: full
 app_name: Monika
 environment: development
@@ -6,7 +6,7 @@ learning:
   min_crystallization_wins: 5
 trading:
   strategy_profile: penta_multi_asset
-  decision_mode: hybrid
+  decision_mode: quant_profile
   specialist_decision_pretriage_enabled: true
   ai_engine: macro_regime_council
   allow_hedging: false
@@ -63,7 +63,7 @@ trading:
     auto_close_friday_positions: false
   risk:
     max_risk_amount_usd: null
-    max_weekly_drawdown_percent: 15.0
+    max_weekly_drawdown_percent: 10.0
     daily_rollover_utc_hour: 21
     strategy_min_sample_size: 50
     min_verifiable_confluence: 4
@@ -111,6 +111,15 @@ trading:
     max_consecutive_losses_per_symbol: 3
     suspension_hours_after_consecutive_losses: 12
     max_portfolio_heat_pct: 20.0
+    max_daily_new_entry_heat_pct: 6.5
+    cppi_governor:
+      enabled: true
+      dd_floor_pct: 14.0
+      min_multiplier: 0.30
+      max_boost_multiplier: 1.40
+      friday_cap_all_day: true
+      friday_max_multiplier: 1.00
+      stale_mtm_fallback_multiplier: 0.50
     correlation_limit: 20
     index_overlap_policy: quant_priority_exclusive
     group_position_limits:
@@ -122,6 +131,7 @@ trading:
       connors_rsi2_equity: 2.5
       index_ibs_pullback: 2.0
       metals_donchian_trend: 1.15
+      london_gold_breakout: 1.15
       crypto_donchian_h4: 1.0
       equity_intraday_gap_fade: 0.9
     group_slot_decay_weights:
@@ -221,7 +231,7 @@ trading:
       metals_donchian_trend:
         enabled: true
       crypto_donchian_h4:
-        enabled: true
+        enabled: false
       equity_intraday_gap_fade:
         enabled: true
       asia_brk_metals:
@@ -229,7 +239,9 @@ trading:
       cta_d1_trend:
         enabled: false
       london_gold_breakout:
-        enabled: false
+        enabled: true
+        min_d1_atr_pct: 0.0135
+        max_hold_hours: 14.0
     stats_tracker:
       min_sample_size: 20
       min_profit_factor: 1.0
@@ -397,6 +409,10 @@ trading:
       causal_expanding_wf: true
       warmup_min_signals: 20
       drop_quantile: 0.22
+      per_strategy_drop_quantile:
+        connors_rsi2_equity: 0.25
+        equity_intraday_gap_fade: 0.20
+        index_ibs_pullback: 0.18
       max_d1_drift_atr: 0.25
       crash_max_down_tail_to_sl: 1.85
       crash_max_vol_ratio: 1.9
@@ -410,9 +426,8 @@ trading:
       allow_bounded_boost: true
       smooth_sigmoid: true
       min_multiplier: 0.65
-      max_multiplier: 1.2
-      defensive_only_strategies:
-        - index_ibs_pullback
+      max_multiplier: 1.25
+      defensive_only_strategies: []
       extreme_vol_ratio_threshold: 1.8
       extreme_vol_multiplier: 0.7
       hard_single_trade_cap_pct: 3.5
@@ -918,11 +933,11 @@ llm:
     uncertainty_band_low: 0.10
     uncertainty_band_high: 0.90
     secondary_model: opencode/jev-1.13-free
-    primary_weight: 0.85
-    secondary_weight: 0.15
-    smoothing_alpha: 0.02
+    primary_weight: 0.75
+    secondary_weight: 0.25
+    smoothing_alpha: 0.05
     secondary_timeout_seconds: 1.2
-    jsd_escalation_threshold: 0.15
+    jsd_escalation_threshold: 0.12
     payload_qps_pacing_seconds: 1.5
     multi_key_payload_qps_pacing_seconds: 0.25
     multi_key_pacing_min_keys: 4
@@ -970,8 +985,7 @@ llm:
       temperature: 0.0
       fallback_1: gemini-3.1-flash-lite
       fallback_2: gemini-3.8-flash
-      fallback_3: gemini-2.5-flash
-      fallback_4: openrouter/free
+      fallback_3: openrouter/free
     stage1_escalation:
       primary: gemini-3.5-flash-lite
       provider: gemini
@@ -983,8 +997,7 @@ llm:
       temperature: 0.0
       fallback_1: gemini-3.1-flash-lite
       fallback_2: gemini-3.8-flash
-      fallback_3: gemini-2.5-flash
-      fallback_4: openrouter/free
+      fallback_3: openrouter/free
     stage1_delta_revision:
       primary: gemini-3.5-flash-lite
       provider: gemini
@@ -1004,10 +1017,9 @@ llm:
       max_tool_turns: 15
       temperature: 0.0
       fallback_1: gemini-3.1-flash-lite
-      fallback_2: gemini-2.5-flash
-      fallback_3: openrouter/free
+      fallback_2: openrouter/free
     stage2_per_asset_secondary:
-      primary: gemini-3.5-flash-lite
+      primary: gemini-3.1-flash-lite
       provider: gemini
       per_model_timeout_seconds: 600.0
       max_wall_clock_seconds: 360.0
@@ -1015,9 +1027,8 @@ llm:
       max_tokens: 16384
       max_tool_turns: 12
       temperature: 0.0
-      fallback_1: gemini-3.1-flash-lite
-      fallback_2: gemini-2.5-flash
-      fallback_3: openrouter/free
+      fallback_1: gemini-3.5-flash-lite
+      fallback_2: openrouter/free
     stage2_session_trigger:  # Gated by trading.schedule.session_trigger_enabled + NewsWatcher/PostReleaseAnalyzer
       primary: gemini-3.5-flash-lite
       provider: gemini
@@ -1028,8 +1039,7 @@ llm:
       max_tool_turns: 4
       temperature: 0.0
       fallback_1: gemini-3.1-flash-lite
-      fallback_2: gemini-2.5-flash
-      fallback_3: openrouter/free
+      fallback_2: openrouter/free
     stage2_prescreen:
       primary: gemini-decision-2
       max_wall_clock_seconds: 30.0
@@ -1042,17 +1052,16 @@ llm:
       fallback_4: gemini-3.1-flash-lite
       fallback_5: openrouter/free
     debate_bear:
-      primary: gemini-3.5-flash-lite
+      primary: gemini-3.1-flash-lite
       provider: gemini
       max_wall_clock_seconds: 300.0
       thinking: high
       max_tokens: 16384
       temperature: 0.2
-      fallback_1: gemini-3.1-flash-lite
+      fallback_1: gemini-3.5-flash-lite
       fallback_2: gemini-3.8-flash
-      fallback_3: gemini-2.5-flash
-      fallback_4: openrouter/free
-      fallback_5: opencode/hy4-flash-free
+      fallback_3: openrouter/free
+      fallback_4: opencode/hy4-flash-free
     debate_bull:
       primary: gemini-3.5-flash-lite
       provider: gemini
@@ -1062,9 +1071,8 @@ llm:
       temperature: 0.2
       fallback_1: gemini-3.1-flash-lite
       fallback_2: gemini-3.8-flash
-      fallback_3: gemini-2.5-flash
-      fallback_4: openrouter/free
-      fallback_5: opencode/hy4-flash-free
+      fallback_3: openrouter/free
+      fallback_4: opencode/hy4-flash-free
     debate_judge:
       primary: gemini-3.5-flash-lite
       provider: gemini
@@ -1075,8 +1083,7 @@ llm:
       temperature: 0.0
       fallback_1: gemini-3.1-flash-lite
       fallback_2: gemini-3.8-flash
-      fallback_3: gemini-2.5-flash
-      fallback_4: openrouter/free
+      fallback_3: openrouter/free
     adversarial_check:
       primary: gemini-decision-2
       thinking:
@@ -1098,8 +1105,8 @@ llm:
       primary: gemini-decision-2
       batch_size: 10
       thinking:
-        fallback_4: none
-        fallback_5: none
+        fallback_1: none
+        fallback_2: none
         anthropic: none
         gemini: none
         openai: none
@@ -1198,8 +1205,8 @@ llm:
     news_classification_verifier:
       primary: gemini-decision-2
       thinking:
-        fallback_4: none
-        fallback_5: none
+        fallback_1: none
+        fallback_2: none
         anthropic: none
         gemini: none
         openai: none
@@ -1235,9 +1242,8 @@ llm:
       temperature: 0.0
       fallback_1: glm-5.3
       fallback_2: glm-5.3-flash
-      fallback_3: gemini-2.5-flash
-      fallback_4: gemini-3.5-flash-lite
-      fallback_5: openrouter/free
+      fallback_3: gemini-3.5-flash-lite
+      fallback_4: openrouter/free
     news_digest_macro_overview:
       primary: glm-5.3
       thinking:
@@ -1256,15 +1262,14 @@ llm:
       temperature: 0.0
       fallback_1: muse-spark-1.3
       fallback_2: glm-5.3-flash
-      fallback_3: gemini-2.5-flash
-      fallback_4: gemini-3.5-flash-lite
-      fallback_5: openrouter/free
+      fallback_3: gemini-3.5-flash-lite
+      fallback_4: openrouter/free
     news_digest_verifier:
       primary: gemini-3.8-flash
       thinking:
         primary: minimal
-        fallback_4: minimal
-        fallback_5: minimal
+        fallback_1: minimal
+        fallback_2: minimal
         anthropic: minimal
         gemini: minimal
         openai: minimal
@@ -1285,8 +1290,8 @@ llm:
       primary: gemini-decision-2
       thinking:
         primary: minimal
-        fallback_4: minimal
-        fallback_5: minimal
+        fallback_1: minimal
+        fallback_2: minimal
         anthropic: minimal
         gemini: minimal
         openai: minimal
@@ -1308,8 +1313,8 @@ llm:
       primary: gemini-decision-2
       thinking:
         primary: minimal
-        fallback_4: minimal
-        fallback_5: minimal
+        fallback_1: minimal
+        fallback_2: minimal
         anthropic: minimal
         gemini: minimal
         openai: minimal
@@ -1342,9 +1347,8 @@ llm:
       max_tokens: 8192
       temperature: 0.0
       fallback_1: glm-5.3-flash
-      fallback_2: gemini-2.5-flash
-      fallback_3: gemini-3.5-flash-lite
-      fallback_4: openrouter/free
+      fallback_2: gemini-3.5-flash-lite
+      fallback_3: openrouter/free
     specialist_technical:
       primary: gemini-3.5-flash-lite
       max_wall_clock_seconds: 300.0
@@ -1352,9 +1356,8 @@ llm:
       max_tokens: 16384
       temperature: 0.0
       fallback_1: gemini-3.1-flash-lite
-      fallback_2: gemini-2.5-flash
-      fallback_3: openrouter/free
-      fallback_4: opencode/hy4-flash-free
+      fallback_2: openrouter/free
+      fallback_3: opencode/hy4-flash-free
     specialist_sentiment:
       primary: gemini-3.5-flash-lite
       max_wall_clock_seconds: 300.0
@@ -1362,9 +1365,8 @@ llm:
       max_tokens: 16384
       temperature: 0.0
       fallback_1: gemini-3.1-flash-lite
-      fallback_2: gemini-2.5-flash
-      fallback_3: openrouter/free
-      fallback_4: opencode/hy4-flash-free
+      fallback_2: openrouter/free
+      fallback_3: opencode/hy4-flash-free
     specialist_macro:
       primary: gemini-3.5-flash-lite
       max_wall_clock_seconds: 300.0
@@ -1372,9 +1374,8 @@ llm:
       max_tokens: 16384
       temperature: 0.0
       fallback_1: gemini-3.1-flash-lite
-      fallback_2: gemini-2.5-flash
-      fallback_3: openrouter/free
-      fallback_4: opencode/hy4-flash-free
+      fallback_2: openrouter/free
+      fallback_3: opencode/hy4-flash-free
     portfolio_synthesis:
       primary: gemini-3.5-flash-lite
       thinking:
@@ -1392,8 +1393,7 @@ llm:
       temperature: 0.0
       fallback_1: gemini-3.1-flash-lite
       fallback_2: gemini-3.8-flash
-      fallback_3: gemini-2.5-flash
-      fallback_4: openrouter/free
+      fallback_3: openrouter/free
     trade_reflection:
       primary: gemini-3.5-flash-lite
       thinking:
@@ -1411,8 +1411,7 @@ llm:
       temperature: 0.1
       fallback_1: gemini-3.1-flash-lite
       fallback_2: gemini-3.8-flash
-      fallback_3: gemini-2.5-flash
-      fallback_4: openrouter/free
+      fallback_3: openrouter/free
     macro_chronicle_curator:
       primary: gemini-3.5-flash-lite
       per_model_timeout_seconds: 600.0
@@ -1465,8 +1464,7 @@ llm:
       temperature: 0.2
       fallback_1: deepseek-v4.1-flash
       fallback_2: gemini-3.8-flash
-      fallback_3: gemini-2.5-flash
-      fallback_4: openrouter/free
+      fallback_3: openrouter/free
     chat_deep:
       primary: glm-5.3
       per_model_timeout_seconds: 840.0
@@ -1486,8 +1484,7 @@ llm:
       temperature: 0.2
       fallback_1: muse-spark-1.3
       fallback_2: gemini-3.8-flash
-      fallback_3: gemini-2.5-flash
-      fallback_4: openrouter/free
+      fallback_3: openrouter/free
     deep_research:
       primary: claude-opus-5.5
       per_model_timeout_seconds: 960.0
@@ -1508,8 +1505,7 @@ llm:
       temperature: 0.1
       fallback_1: glm-5.3
       fallback_2: gemini-3.8-flash
-      fallback_3: gemini-2.5-flash
-      fallback_4: openrouter/free
+      fallback_3: openrouter/free
     strategy_discovery:
       primary: deepseek-v4.1-flash
       provider: openrouter
@@ -1567,8 +1563,8 @@ llm:
     pattern_context_verifier:
       primary: gemini-decision-2
       thinking:
-        fallback_4: none
-        fallback_5: none
+        fallback_1: none
+        fallback_2: none
         anthropic: none
         gemini: none
         openai: none
@@ -1584,8 +1580,7 @@ llm:
       fallback_3: openrouter/google/gemini-decision-2
       fallback_4: glm-5.3-flash
       fallback_5: deepseek-v4.1-flash
-      fallback_6: gemini-2.5-flash-lite
-      fallback_7: openrouter/free
+      fallback_6: openrouter/free
     voice_transcription:
       primary: openai/whisper-large-v3
       provider: openrouter
@@ -1603,7 +1598,6 @@ llm:
       fallback_1: whisper-large-v3
       fallback_2: gemini-3.8-flash
       fallback_3: openai/whisper-large-v3-turbo
-      fallback_4: gemini-2.5-flash
     coding_agent:
       primary: claude-opus-5.5
       thinking:
@@ -1680,8 +1674,7 @@ llm:
       max_tool_turns: 30
       temperature: 0.0
       fallback_1: glm-5.3-flash
-      fallback_2: gemini-2.5-flash
-      fallback_3: openrouter/free
+      fallback_2: openrouter/free
     cua_desktop_operator:
       primary: claude-opus-5.5
       thinking:
@@ -1719,8 +1712,7 @@ llm:
       temperature: 0.1
       fallback_1: glm-5.3
       fallback_2: gemini-3.8-flash
-      fallback_3: gemini-2.5-flash
-      fallback_4: openrouter/free
+      fallback_3: openrouter/free
 pattern_similarity:
   enabled: true
   inject_to_prefetch: true

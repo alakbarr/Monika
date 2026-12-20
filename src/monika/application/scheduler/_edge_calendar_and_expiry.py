@@ -161,6 +161,7 @@ async def run_penta_calendar_and_cognitive_audit(
     sig_meta: dict[str, Any],
     now_utc: datetime,
     penta_sleeves: Collection[str],
+    cognitive_auditor_cfg: Optional[Mapping[str, Any]] = None,
 ) -> tuple[bool, Optional[dict[str, Any]]]:
     """Run unconditional calendar blackout followed by optional cognitive audit for penta sleeves.
 
@@ -180,7 +181,11 @@ async def run_penta_calendar_and_cognitive_audit(
         return True, None
 
     analysis_cfg = (runner.settings or {}).get("analysis", {})
-    cog_cfg = analysis_cfg.get("cognitive_auditor") if isinstance(analysis_cfg, dict) else None
+    cog_cfg = (
+        cognitive_auditor_cfg
+        if isinstance(cognitive_auditor_cfg, Mapping)
+        else (analysis_cfg.get("cognitive_auditor") if isinstance(analysis_cfg, dict) else None)
+    )
     zoma_cfg = analysis_cfg.get("zoma_visual_auditor") if isinstance(analysis_cfg, dict) else None
     cog_enabled = (
         bool(cog_cfg.get("enabled"))

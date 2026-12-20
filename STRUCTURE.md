@@ -3341,7 +3341,8 @@ Monika/
 │   │   │   │   │   ├── test_unified_threshold_calculator.py
 │   │   │   │   │   └── test_universal_macro_and_capability_remediation.py
 │   │   │   │   ├── council/
-│   │   │   │   │   └── test_commit6_decision_and_calibrator.py
+│   │   │   │   │   ├── test_commit6_decision_and_calibrator.py
+│   │   │   │   │   └── test_commit7_council_v7_config_and_helium.py
 │   │   │   │   ├── debate/
 │   │   │   │   │   ├── test_adjustment_validator.py
 │   │   │   │   │   ├── test_adversarial_dialectic_debate.py
@@ -4797,4 +4798,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 468 | **Total Tracked Files**: 4298
+**Total Tracked Directories**: 468 | **Total Tracked Files**: 4299

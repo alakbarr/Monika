@@ -16260,6 +16260,238 @@ models:
     - acp
     - subscription
     grounding_urls: []
+  gemini-4-helium-low:
+    id: gemini-4-helium-low
+    provider: antigravity
+    wire_model: gemini-4-helium-low
+    provider_wire_models: {}
+    aliases: []
+    extra_headers: {}
+    extra_body: {}
+    cost_tier: subscription
+    capabilities:
+      model_class: generation
+      context_window: 1048576
+      max_output_tokens: 65536
+      supports_tool_calling: true
+      supported_tool_choices:
+      - auto
+      supports_structured_output: true
+      supports_json_mode: true
+      supports_streaming: true
+      supports_vision: false
+      supports_audio: false
+      supports_caching: false
+      prompt_cache_strategy: none
+      supports_temperature: true
+      supports_top_p: true
+      supports_native_decisions: false
+      normalize_content: false
+      prompt_tier: full_frontier
+      zdr: false
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: medium
+      reasoning_field: ''
+      requires_roundtrip: false
+      requires_split: false
+    pricing:
+      is_free: false
+      free_tier_eligible: true
+      billing_mode: subscription
+      input_per_1m: 0.0
+      output_per_1m: 0.0
+      cached_read_per_1m: 0.0
+      note: ''
+    rate_limits: {}
+    status: active
+    source: seed
+    tier1_corroborated: false
+    tags:
+    - acp
+    - subscription
+    grounding_urls: []
+  gemini-4-helium-medium:
+    id: gemini-4-helium-medium
+    provider: antigravity
+    wire_model: gemini-4-helium-medium
+    provider_wire_models: {}
+    aliases: []
+    extra_headers: {}
+    extra_body: {}
+    cost_tier: subscription
+    capabilities:
+      model_class: generation
+      context_window: 1048576
+      max_output_tokens: 65536
+      supports_tool_calling: true
+      supported_tool_choices:
+      - auto
+      supports_structured_output: true
+      supports_json_mode: true
+      supports_streaming: true
+      supports_vision: false
+      supports_audio: false
+      supports_caching: false
+      prompt_cache_strategy: none
+      supports_temperature: true
+      supports_top_p: true
+      supports_native_decisions: false
+      normalize_content: false
+      prompt_tier: full_frontier
+      zdr: false
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: medium
+      reasoning_field: ''
+      requires_roundtrip: false
+      requires_split: false
+    pricing:
+      is_free: false
+      free_tier_eligible: true
+      billing_mode: subscription
+      input_per_1m: 0.0
+      output_per_1m: 0.0
+      cached_read_per_1m: 0.0
+      note: ''
+    rate_limits: {}
+    status: active
+    source: seed
+    tier1_corroborated: false
+    tags:
+    - acp
+    - subscription
+    grounding_urls: []
+  gemini-4-helium-high:
+    id: gemini-4-helium-high
+    provider: antigravity
+    wire_model: gemini-4-helium-high
+    provider_wire_models: {}
+    aliases: []
+    extra_headers: {}
+    extra_body: {}
+    cost_tier: subscription
+    capabilities:
+      model_class: generation
+      context_window: 1048576
+      max_output_tokens: 65536
+      supports_tool_calling: true
+      supported_tool_choices:
+      - auto
+      supports_structured_output: true
+      supports_json_mode: true
+      supports_streaming: true
+      supports_vision: false
+      supports_audio: false
+      supports_caching: false
+      prompt_cache_strategy: none
+      supports_temperature: true
+      supports_top_p: true
+      supports_native_decisions: false
+      normalize_content: false
+      prompt_tier: full_frontier
+      zdr: false
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: medium
+      reasoning_field: ''
+      requires_roundtrip: false
+      requires_split: false
+    pricing:
+      is_free: false
+      free_tier_eligible: true
+      billing_mode: subscription
+      input_per_1m: 0.0
+      output_per_1m: 0.0
+      cached_read_per_1m: 0.0
+      note: ''
+    rate_limits: {}
+    status: active
+    source: seed
+    tier1_corroborated: false
+    tags:
+    - acp
+    - subscription
+    grounding_urls: []
+  gemini-4-helium-xhigh:
+    id: gemini-4-helium-xhigh
+    provider: antigravity
+    wire_model: gemini-4-helium-xhigh
+    provider_wire_models: {}
+    aliases: []
+    extra_headers: {}
+    extra_body: {}
+    cost_tier: subscription
+    capabilities:
+      model_class: generation
+      context_window: 1048576
+      max_output_tokens: 65536
+      supports_tool_calling: true
+      supported_tool_choices:
+      - auto
+      supports_structured_output: true
+      supports_json_mode: true
+      supports_streaming: true
+      supports_vision: false
+      supports_audio: false
+      supports_caching: false
+      prompt_cache_strategy: none
+      supports_temperature: true
+      supports_top_p: true
+      supports_native_decisions: false
+      normalize_content: false
+      prompt_tier: full_frontier
+      zdr: false
+      effort_suffix_mode: required_suffix
+    reasoning:
+      supported: true
+      style: effort
+      supported_efforts:
+      - low
+      - medium
+      - high
+      - xhigh
+      default_effort: medium
+      reasoning_field: ''
+      requires_roundtrip: false
+      requires_split: false
+    pricing:
+      is_free: false
+      free_tier_eligible: true
+      billing_mode: subscription
+      input_per_1m: 0.0
+      output_per_1m: 0.0
+      cached_read_per_1m: 0.0
+      note: ''
+    rate_limits: {}
+    status: active
+    source: seed
+    tier1_corroborated: false
+    tags:
+    - acp
+    - subscription
+    grounding_urls: []
   gemini-pro-orchestrator-g1-pro:
     id: gemini-pro-orchestrator-g1-pro
     provider: antigravity
