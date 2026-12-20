@@ -31,26 +31,10 @@ from monika.domain.risk.evaluators._council_risk_helpers import (
     validate_council_spread_to_tp,
 )
 from monika.domain.risk.evaluators.base import RiskEvaluatorBase, get_trading_day_start
-from monika.domain.market._global_council_specs import GLOBAL_MAX_SPREAD_POINTS
 from monika.domain.risk.position_sizing import SizingResult
+from monika.domain.risk.spread_limits import DEFAULT_SYMBOL_MAX_SPREAD_POINTS as DEFAULT_SYMBOL_MAX_SPREAD_POINTS
 
 logger = logging.getLogger(__name__)
-
-
-DEFAULT_SYMBOL_MAX_SPREAD_POINTS: dict[str, float] = {
-    "BTCUSD": 3500.0,
-    "ETHUSD": 2500.0,
-    "SOLUSD": 120.0,
-    "XAUUSD": 150.0,
-    "XAGUSD": 80.0,
-    "US500": 200.0,
-    "US100": 80.0,
-    "USTEC": 80.0,
-    "US30": 150.0,
-    "XTIUSD": 150.0,
-    "XBRUSD": 150.0,
-    **GLOBAL_MAX_SPREAD_POINTS,
-}
 
 
 class RiskExecutionChecks(RiskEvaluatorBase):

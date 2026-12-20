@@ -295,20 +295,13 @@ async def _risk_gate_node_impl(state: TradingState, config: Optional[RunnableCon
                                         if isinstance(r_cfg, dict)
                                         else 1.0
                                     )
-                                from monika.domain.risk._sizing_core import resolve_quant_sleeve_multiplier
+                                from monika.application.graph.nodes._risk_gate_group_count import (
+                                    resolve_pre_slot_multiplier,
+                                )
 
-                                pre_slot_mult = resolve_quant_sleeve_multiplier(r_cfg, strategy_id=pre_strat_id)
-                                if (
-                                    pre_slot_mult is None
-                                    and pre_strat_id
-                                    in (
-                                        "asia_brk_metals",
-                                        "metals_donchian_trend",
-                                        "london_gold_breakout",
-                                    )
-                                    and isinstance(r_cfg, dict)
-                                ):
-                                    pre_slot_mult = float(r_cfg.get("metals_risk_multiplier", 0.85))
+                                pre_slot_mult = await resolve_pre_slot_multiplier(
+                                    r_cfg, session=rg_session, strategy_id=pre_strat_id, is_paper=is_paper
+                                )
                                 sizer = (
                                     (configurable.get("position_sizer") if isinstance(configurable, dict) else None)
                                     or getattr(scheduler, "position_sizer", None)

@@ -8,6 +8,7 @@ from typing import Any
 
 AI_R_RATCHET_MODE = "ai_r_ratchet"
 FIXED_HORIZON_MODE = "macro_council_fixed_horizon"
+LONDON_GOLD_INTRADAY_MODE = "london_gold_intraday"
 
 AI_R_RATCHET_OVERRIDE: dict[str, Any] = {
     "mode": AI_R_RATCHET_MODE,
@@ -312,7 +313,21 @@ def is_exempt_news_sl_modification(
     if bool(ov.get("exempt_news_close")):
         return True
     mode = str(ov.get("mode") or "").strip().lower()
-    return mode in (FIXED_HORIZON_MODE, "equity_sma5_d1", "equity_intraday_eod")
+    return mode in (
+        FIXED_HORIZON_MODE,
+        "equity_sma5_d1",
+        "equity_intraday_eod",
+        "metals_h4_ema20_trail",
+        "crypto_donchian_h4",
+        LONDON_GOLD_INTRADAY_MODE,
+    )
+
+
+def is_mandatory_friday_cutoff_mode(trailing_override_raw: Any) -> bool:
+    """Return True for intraday modes whose Friday hard-close must still execute during forex close block."""
+    ov = parse_trailing_override(trailing_override_raw)
+    mode = str(ov.get("mode") or "").strip().lower()
+    return mode in ("metals_m15_be65", LONDON_GOLD_INTRADAY_MODE)
 
 
 def is_exempt_friday_management(
@@ -335,6 +350,7 @@ __all__ = [
     "AI_R_RATCHET_MODE",
     "AI_R_RATCHET_OVERRIDE",
     "FIXED_HORIZON_MODE",
+    "LONDON_GOLD_INTRADAY_MODE",
     "R_TRAILING_MODES",
     "build_macro_council_exit_override",
     "compute_equity_profit_lock_sl",
@@ -343,5 +359,6 @@ __all__ = [
     "is_equity_intraday_eod_due",
     "is_exempt_friday_management",
     "is_exempt_news_sl_modification",
+    "is_mandatory_friday_cutoff_mode",
     "parse_trailing_override",
 ]

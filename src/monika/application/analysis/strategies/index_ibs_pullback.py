@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from decimal import Decimal, ROUND_CEILING
 import logging
 import math
 from typing import Any, Optional
@@ -174,6 +175,15 @@ class IndexIbsPullbackStrategy(EdgeStrategy):
             )
         except ValueError as err:
             return self._invalid(symbol, f"Degenerate bracket: {err}")
+
+        # Guarantee post-rounding Decimal R:R >= tp_rr_mult by quantizing BUY TP away from entry (ceil)
+        d_ent = Decimal(str(entry_px))
+        d_sl = Decimal(str(sl))
+        d_step = Decimal(f"1e-{int(ident.digits)}") if int(ident.digits) > 0 else Decimal("1")
+        min_tp_dec = d_ent + (d_ent - d_sl) * Decimal(str(tp_rr_mult))
+        tp_quant = (min_tp_dec / d_step).to_integral_value(rounding=ROUND_CEILING) * d_step
+        if Decimal(str(tp)) < tp_quant:
+            tp = float(tp_quant)
 
         hold_days = max(1, int(self.cfg.get("max_hold_trading_days", self.max_hold_trading_days)))
         confidence = round(min(0.92, 0.74 + max(0.0, (ibs_max - ibs) / max(ibs_max, 0.05)) * 0.16), 4)

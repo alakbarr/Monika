@@ -451,9 +451,23 @@ class FlashCrashDetector:
                 tx=session,
             )
 
+            from monika.core.primitives.async_locks import get_shared_ticket_lock
+            from monika.core.risk.trailing_math import is_exempt_news_sl_modification
+
             for pos in positions:
                 try:
                     if not pos.mt5_ticket:
+                        continue
+                    if is_exempt_news_sl_modification(
+                        getattr(pos, "trailing_override_json", None),
+                        source_strategy_id=getattr(pos, "source_strategy_id", None),
+                        decision_source=getattr(pos, "decision_source", None),
+                    ):
+                        logger.debug(
+                            "FlashCrash: Skipping breakeven snap for exempt strategy position %s ticket=%s",
+                            pos.symbol,
+                            pos.mt5_ticket,
+                        )
                         continue
                     direction = (pos.direction or "").lower()
                     entry = pos.entry_price
@@ -515,11 +529,12 @@ class FlashCrashDetector:
                         getattr(exec_svc, "modify_position_sl_tp", None) if exec_svc else None
                     )
                     if should_tighten and new_sl is not None and callable(be_cb):
-                        cb_result = be_cb(
-                            ticket=pos.mt5_ticket, sl=new_sl, tp=pos.tp, requested_by="flash_crash_detector"
-                        )
-                        if inspect.isawaitable(cb_result):
-                            await cb_result
+                        async with get_shared_ticket_lock(int(pos.mt5_ticket)):
+                            cb_result = be_cb(
+                                ticket=pos.mt5_ticket, sl=new_sl, tp=pos.tp, requested_by="flash_crash_detector"
+                            )
+                            if inspect.isawaitable(cb_result):
+                                await cb_result
                         logger.info(
                             f"FlashCrash: SL tightened to breakeven ({new_sl}) for {pos.symbol} ticket={pos.mt5_ticket}"
                         )

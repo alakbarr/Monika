@@ -430,6 +430,20 @@ class SqlAlchemySchedulerTradeRepository(SchedulerTradeStorePort):
             )
         ).scalar_one_or_none()
 
+    async def update_position_trailing_override(
+        self,
+        *,
+        position_id: int,
+        trailing_override_json: str,
+        tx: object,
+    ) -> bool:
+        session: Any = tx
+        row = await session.get(Position, int(position_id))
+        if row is None:
+            return False
+        row.trailing_override_json = str(trailing_override_json)
+        return True
+
     async def get_initial_stop_for_analysis(self, *, analysis_id: int, tx: object) -> Optional[float]:
         session: Any = tx
         pt_sl = (

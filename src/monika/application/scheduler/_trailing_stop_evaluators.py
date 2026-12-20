@@ -108,7 +108,7 @@ async def check_position(
     """Evaluasi logika Breakeven & Trailing per posisi."""
     from monika.application.scheduler import trailing_stop_manager as _tsm
 
-    if not pos.sl or not pos.entry_price or not pos.mt5_ticket:
+    if not pos.sl or not pos.entry_price or (not pos.mt5_ticket and not getattr(pos, "is_paper", False)):
         return {}
 
     store = _tsm._trade_store()

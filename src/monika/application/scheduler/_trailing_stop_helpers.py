@@ -364,7 +364,19 @@ def is_partial_tp1_persisted(pos: Any) -> bool:
     return bool(isinstance(parsed, dict) and parsed.get("partial_tp1_executed"))
 
 
-def mark_partial_tp1_persisted(pos: Any) -> None:
+def queue_override_update(manager: Any, pos: Any, override_json: str) -> None:
+    """Apply trailing_override_json on ``pos`` and enqueue durable write for post-scan writable tx."""
+    try:
+        setattr(pos, "trailing_override_json", override_json)
+    except Exception as exc:
+        logger.debug("Could not update trailing_override_json on position object: %s", exc)
+    deferred = getattr(manager, "_deferred_override_updates", None) if manager is not None else None
+    pos_id = getattr(pos, "id", None)
+    if isinstance(deferred, list) and pos_id is not None:
+        deferred.append((int(pos_id), override_json))
+
+
+def mark_partial_tp1_persisted(pos: Any, manager: Any = None) -> None:
     """Merge partial_tp1_executed=True into position.trailing_override_json preserving existing keys."""
     raw_ov = getattr(pos, "trailing_override_json", None)
     payload: dict[str, Any] = {}
@@ -376,10 +388,7 @@ def mark_partial_tp1_persisted(pos: Any) -> None:
         except ValueError, TypeError:
             payload = {}
     payload["partial_tp1_executed"] = True
-    try:
-        setattr(pos, "trailing_override_json", json.dumps(payload))
-    except Exception as exc:
-        logger.debug("Could not persist partial_tp1_executed on position override: %s", exc)
+    queue_override_update(manager, pos, json.dumps(payload))
 
 
 async def process_config_partial_tp1(
@@ -434,6 +443,8 @@ async def process_config_partial_tp1(
             if not hasattr(exec_svc, "_partial_tp1_done_tickets"):
                 exec_svc._partial_tp1_done_tickets = set()
             shared_done = exec_svc._partial_tp1_done_tickets
+        from monika.core.primitives.async_locks import get_shared_ticket_lock
+
         ticket_int = int(pos.mt5_ticket)
         ticket_lock: Any = None
         if exec_svc is not None and hasattr(exec_svc, "get_ticket_lock"):
@@ -448,13 +459,13 @@ async def process_config_partial_tp1(
                 return new_sl, reason
             if inspect.iscoroutine(raw_ticket_lock):
                 raw_ticket_lock.close()
-                ticket_lock = asyncio.Lock()
+                ticket_lock = get_shared_ticket_lock(ticket_int)
             elif hasattr(raw_ticket_lock, "__aenter__") and hasattr(raw_ticket_lock, "__aexit__"):
                 ticket_lock = raw_ticket_lock
             else:
-                ticket_lock = asyncio.Lock()
+                ticket_lock = get_shared_ticket_lock(ticket_int)
         else:
-            ticket_lock = asyncio.Lock()
+            ticket_lock = get_shared_ticket_lock(ticket_int)
         if tp1_plan["should_partial_close"] and callable(close_fn):
             async with ticket_lock:
                 # RC-31: Re-check shared registry & DB override inside re-entrant ticket_lock.
@@ -476,7 +487,7 @@ async def process_config_partial_tp1(
                         done_tickets.add(ticket_int)
                         if shared_done is not None:
                             shared_done.add(ticket_int)
-                        mark_partial_tp1_persisted(pos)
+                        mark_partial_tp1_persisted(pos, manager=manager)
                 except Exception as pt_err:
                     _tsm.logger.debug(f"[{pos.symbol}] Config Partial TP1 close skipped: {pt_err}")
         if tp1_plan["be_sl"] is not None:
@@ -516,9 +527,12 @@ def _get_tracked_position(manager: Any, pos: Any) -> Any:
 
 
 def _get_execution_lock(manager: Any, pos: Any) -> Any:
+    from monika.core.primitives.async_locks import get_shared_ticket_lock
+
+    ticket_key = int(getattr(pos, "mt5_ticket", None) or getattr(pos, "id", 0) or 0)
     if hasattr(manager.execution_service, "get_ticket_lock"):
         try:
-            raw_lock = manager.execution_service.get_ticket_lock(pos.mt5_ticket)
+            raw_lock = manager.execution_service.get_ticket_lock(ticket_key)
             if hasattr(raw_lock, "__aenter__") and hasattr(raw_lock, "__aexit__"):
                 return raw_lock
             if asyncio.iscoroutine(raw_lock):
@@ -526,17 +540,21 @@ def _get_execution_lock(manager: Any, pos: Any) -> Any:
         except Exception as exc:
             logger.debug("TrailingStop ticket lock acquisition skipped: %s", exc)
     emulator_lock = getattr(manager.order_emulator, "_lock", None)
-    return emulator_lock if emulator_lock is not None else asyncio.Lock()
+    return emulator_lock if emulator_lock is not None else get_shared_ticket_lock(ticket_key)
 
 
 async def _sync_paper_trade_sl(_tsm: Any, manager: Any, session: Any, pos: Any, new_sl: float) -> None:
     if getattr(pos, "is_paper", False) is True or not pos.analysis_id:
         return
+    deferred = getattr(manager, "_deferred_paper_sl_syncs", None)
+    if getattr(manager, "_defer_db_writes", False) and isinstance(deferred, list):
+        deferred.append((int(pos.analysis_id), float(new_sl)))
+        return
     try:
         from monika.application.analytics.paper_tracker import PaperTracker
 
         if type(session).__module__.startswith("sqlalchemy."):
-            async with _tsm.get_session() as pt_sess:
+            async with _tsm.get_session(read_only=False) as pt_sess:
                 await PaperTracker(manager.settings).update_paper_trade_sl(pt_sess, pos.analysis_id, new_sl)
                 await pt_sess.commit()
         else:

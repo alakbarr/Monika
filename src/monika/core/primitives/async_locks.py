@@ -251,6 +251,14 @@ class LoopBoundKeyedLocks:
             return False
 
 
+_SHARED_TICKET_LOCKS = LoopBoundKeyedLocks(lock_factory=ReentrantAsyncLock, max_keys=512)
+
+
+def get_shared_ticket_lock(ticket: int) -> asyncio.Lock:
+    """Return the process-wide loop-bound reentrant lock for MT5/paper ``ticket``."""
+    return _SHARED_TICKET_LOCKS.get(int(ticket))
+
+
 __all__ = [
     "LoopBoundAsyncLock",
     "LoopBoundAsyncQueue",
@@ -258,4 +266,5 @@ __all__ = [
     "LoopBoundAsyncSemaphore",
     "LoopBoundKeyedLocks",
     "ReentrantAsyncLock",
+    "get_shared_ticket_lock",
 ]

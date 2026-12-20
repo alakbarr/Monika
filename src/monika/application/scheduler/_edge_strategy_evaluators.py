@@ -13,6 +13,7 @@ from typing import Any, Optional
 import uuid
 
 from monika.application.analysis.strategies.base_strategy import EdgeSignal
+from monika.application.scheduler._edge_calendar_and_expiry import compute_leg_force_close_iso
 
 logger = logging.getLogger(__name__)
 
@@ -499,7 +500,7 @@ async def materialize_and_route(
 
         max_hold = getattr(leg, "max_hold_minutes", None)
         if max_hold is not None and max_hold > 0:
-            fire_at = (_esr.clock.now() + timedelta(minutes=float(max_hold))).isoformat()
+            fire_at = compute_leg_force_close_iso(_esr.clock.now(), leg)
             session.add(
                 store.build_trade_trigger(
                     asset_analysis_id=analysis.id,

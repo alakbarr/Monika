@@ -7,8 +7,10 @@ import math
 from typing import Any, Dict, Optional
 
 
-_PANIC_DIP_CHOP_EXEMPT: frozenset[str] = frozenset(
-    {"connors_rsi2_equity", "index_ibs_pullback", "equity_intraday_gap_fade"}
+from monika.application.analysis.arbitration._arbitration_constants import (
+    _PANIC_DIP_CHOP_EXEMPT,
+    evaluate_isolated_quant_safety,
+    should_isolate_quant_from_council,
 )
 
 logger = logging.getLogger("TradingAgent.SignalArbitrator")
@@ -146,38 +148,25 @@ class SignalArbitrator:
             await self._log_arbitration_telemetry(symbol, quant_signal, l_dir_raw, 0.0, market_regime, res)
             return res
 
-        # 1. Hanya sinyal Quant yang valid tersedia (atau decision_mode=quant_profile dengan LLM netral)
-        l_dir_for_profile = (
-            str(llm_decision.get("decision", "wait")).lower() if isinstance(llm_decision, dict) else "wait"
+        # 1. Hanya sinyal Quant yang valid tersedia (atau isolasi dari macro_regime_council / llm_stage2)
+        quant_profile_bypass_llm = should_isolate_quant_from_council(
+            decision_mode=decision_mode,
+            quant_strat_id=quant_strat_id,
+            llm_decision=llm_decision,
         )
-        quant_profile_bypass_llm = decision_mode == "quant_profile" and l_dir_for_profile == "wait"
         if quant_is_valid and (llm_decision is None or quant_profile_bypass_llm):
             q_meta = (_get_q("meta", {}) or {}) if isinstance(_get_q("meta", {}), dict) else {}
 
-            # Guard: Quarantined strategies cannot execute standalone
-            if quant_strat_id in StrategyRegistry.QUARANTINED_STRATEGY_IDS or bool(q_meta.get("is_quarantined", False)):
-                return ArbitrationResult(
-                    symbol=symbol,
-                    decision="avoid",
-                    confidence=0.0,
-                    risk_multiplier=0.0,
-                    selected_source="quarantine_suppression",
-                    arbitration_reason=f"Quant strategy {quant_strat_id} is quarantined due to empirical negative expectancy.",
-                    meta={"strategy_id": quant_strat_id},
-                )
-
-            # Guard: Incubating or ungraduated synthesized alphas cannot execute standalone
-            is_incubating = bool(q_meta.get("is_incubating", False))
-            if is_incubating:
-                return ArbitrationResult(
-                    symbol=symbol,
-                    decision="avoid",
-                    confidence=0.0,
-                    risk_multiplier=0.0,
-                    selected_source="incubation_gate",
-                    arbitration_reason=f"Quant strategy {quant_strat_id} is incubating (not live-ready) — standalone execution blocked.",
-                    meta={"strategy_id": quant_strat_id, "is_incubating": True},
-                )
+            safety_block = evaluate_isolated_quant_safety(
+                symbol=symbol,
+                quant_strat_id=quant_strat_id,
+                q_meta=q_meta,
+                vix_level=vix_level,
+                quarantined_ids=StrategyRegistry.QUARANTINED_STRATEGY_IDS,
+                isolating_council=bool(quant_profile_bypass_llm and llm_decision is not None),
+            )
+            if safety_block is not None:
+                return safety_block
 
             direction = quant_dir
 

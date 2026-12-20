@@ -26,11 +26,14 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence
 import monika.core.primitives.clock as clock
 from monika.core.primitives.event_bus import EventBus, TickPriceEvent
 from monika.core.risk.trailing_math import (
-    FIXED_HORIZON_MODE,
     R_TRAILING_MODES,
     compute_partial_tp1_plan,
     compute_r_ratchet_stop,
     parse_trailing_override,
+)
+from monika.domain.execution._emulator_custom_exits import (
+    evaluate_r_trailing_stop,
+    is_emulator_custom_skip_mode,
 )
 
 logger = logging.getLogger(__name__)
@@ -485,24 +488,22 @@ class ClientOrderEmulator:
                 return None
 
             custom_mode = override_cfg.get("mode")
-            if custom_mode in ("equity_sma5_d1", "equity_intraday_eod", "metals_h4_ema20_trail", FIXED_HORIZON_MODE):
+            if is_emulator_custom_skip_mode(custom_mode):
                 return None
 
             atr = pos.atr
             if custom_mode in R_TRAILING_MODES:
-                initial_sl = float(meta.get("initial_sl") or current_sl or 0.0)
-                cand_sl, cand_reason = compute_r_ratchet_stop(
+                new_sl, reason = evaluate_r_trailing_stop(
+                    meta=meta,
                     direction=pos.direction,
-                    entry_price=entry,
-                    initial_sl=initial_sl,
+                    entry=entry,
                     current_sl=current_sl,
-                    favorable_price=current_price,
+                    current_price=current_price,
                     override_cfg=override_cfg,
+                    ratchet_fn=compute_r_ratchet_stop,
                 )
-                if cand_sl is None:
+                if new_sl is None:
                     return None
-                new_sl = cand_sl
-                reason = cand_reason
             else:
                 if atr <= 0:
                     return None

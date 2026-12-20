@@ -694,6 +694,7 @@ class MT5Config(SubscriptableConfig):
     w1_cold_start_bars: int = Field(default=150, ge=20, le=500)
     incremental_min_bars: int = Field(default=5, ge=2, le=50)
     incremental_overlap_bars: int = Field(default=4, ge=1, le=20)
+    deviation: int = Field(default=50, ge=5, le=200)
     magic: int | None = None
     magic_number: int | None = None
     path: str | None = None

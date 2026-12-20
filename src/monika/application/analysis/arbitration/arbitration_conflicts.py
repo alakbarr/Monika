@@ -10,13 +10,44 @@ if TYPE_CHECKING:
     from monika.application.analysis.arbitration.signal_arbitrator import SignalArbitrator
 
 
+from monika.application.analysis.arbitration._arbitration_constants import _PANIC_DIP_CHOP_EXEMPT
 from monika.application.analysis.arbitration.arbitration_weights import ArbitrationResult
-
-_PANIC_DIP_CHOP_EXEMPT: frozenset[str] = frozenset(
-    {"connors_rsi2_equity", "index_ibs_pullback", "equity_intraday_gap_fade"}
-)
+from monika.core.risk.timesfm_routing import resolve_timesfm_timeframe
 
 logger = logging.getLogger("TradingAgent.SignalArbitrator")
+
+
+async def _lookup_timesfm_skew_for_conflict(
+    settings: dict[str, Any],
+    session: Any,
+    symbol: str,
+    quant_strat_id: str,
+    raw_skew: Any,
+) -> float:
+    if raw_skew is None and session:
+        try:
+            from monika.domain.ports.runtime_ports import get_timesfm_engine
+
+            TimesFMEngine = get_timesfm_engine()
+            if TimesFMEngine is not None:
+                tfm_engine = TimesFMEngine(settings)
+                tfm_tf = resolve_timesfm_timeframe(quant_strat_id)
+                tfm_max_age = 18.0 if tfm_tf == "D1" else 8.0
+                tfm_fc = await tfm_engine.get_latest_forecast(
+                    session, symbol, timeframe=tfm_tf, max_age_hours=tfm_max_age
+                )
+                if tfm_fc and not tfm_fc.get("is_fallback", False):
+                    raw_skew = tfm_fc.get("quantile_skew", 0.0)
+        except Exception as tfm_err:
+            logger.debug(f"[{symbol}] TimesFM lookup in arbitrator failed (non-fatal): {tfm_err}")
+    if raw_skew is not None:
+        try:
+            f_skew = float(raw_skew)
+            if math.isfinite(f_skew):
+                return f_skew
+        except ValueError, TypeError:
+            return 0.0
+    return 0.0
 
 
 async def _arbitration_conflicts__resolve_signal_conflict(
@@ -109,28 +140,9 @@ async def _arbitration_conflicts__resolve_signal_conflict(
         )
 
     # 3. TimesFM 3.0 Statistical Arbiter Check & Skew Lookup
-    raw_skew = kwargs.get("timesfm_skew")
-    if raw_skew is None and session:
-        try:
-            from monika.domain.ports.runtime_ports import get_timesfm_engine
-
-            TimesFMEngine = get_timesfm_engine()
-            if TimesFMEngine is not None:
-                tfm_engine = TimesFMEngine(self.settings)
-                tfm_fc = await tfm_engine.get_latest_forecast(session, symbol, timeframe="H1", max_age_hours=8.0)
-                if tfm_fc and not tfm_fc.get("is_fallback", False):
-                    raw_skew = tfm_fc.get("quantile_skew", 0.0)
-        except Exception as tfm_err:
-            logger.debug(f"[{symbol}] TimesFM lookup in arbitrator failed (non-fatal): {tfm_err}")
-
-    tfm_skew = 0.0
-    if raw_skew is not None:
-        try:
-            f_skew = float(raw_skew)
-            if not (math.isnan(f_skew) or math.isinf(f_skew)):
-                tfm_skew = f_skew
-        except ValueError, TypeError:
-            tfm_skew = 0.0
+    tfm_skew = await _lookup_timesfm_skew_for_conflict(
+        self.settings, session, symbol, quant_strat_id, kwargs.get("timesfm_skew")
+    )
 
     tfm_confirms = (q_dir == "buy" and tfm_skew >= 0.20) or (q_dir == "sell" and tfm_skew <= -0.20)
     tfm_opposes = (q_dir == "buy" and tfm_skew < -0.15) or (q_dir == "sell" and tfm_skew > 0.15)

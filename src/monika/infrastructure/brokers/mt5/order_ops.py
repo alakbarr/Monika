@@ -2,20 +2,23 @@
 Synchronous MT5 order and position manipulation primitives.
 """
 
-import math
-import re
 from datetime import datetime, timedelta, timezone
+import re
 from typing import Any, Optional
 
 from monika.domain.market.instrument_identity import canonical_symbol
-from monika.domain.risk.evaluators.execution_checks import DEFAULT_SYMBOL_MAX_SPREAD_POINTS
-from monika.domain.risk.position_math import quantize_price, quantize_volume_down
+from monika.domain.risk.position_math import quantize_volume_down
 
 from .constants import _resolve_broker_symbol, logger
 from ._history_helpers import (
     _normalize_mt5_deal_dict,
     _normalize_mt5_order_dict,
     _to_mt5_server_dt,
+)
+from ._order_ops_validation import (
+    normalize_order_price,
+    validate_tick_and_market_spread,
+    validate_volume_and_symbol_precision,
 )
 from ._order_reconciliation import (
     capture_pre_submit_snapshot,
@@ -40,6 +43,7 @@ def _place_order(
     broker_utc_offset_seconds: int = 0,
     max_spread_points: Optional[float] = None,
     expiration_utc: Optional[datetime] = None,
+    deviation: int = 50,
 ) -> dict[str, Any]:
     """
     Execute a trade request on MT5.
@@ -60,97 +64,31 @@ def _place_order(
             "retcode": -1,
         }
 
-    # Strict volume floor quantization via canonical Decimal helper
-    def _num(val: Any, default: float) -> float:
-        return float(val) if isinstance(val, (int, float)) and not isinstance(val, bool) and val > 0 else default
-
-    step = _num(getattr(info, "volume_step", 0.01), 0.01)
-    min_vol = _num(getattr(info, "volume_min", 0.01), 0.01)
-    max_vol = _num(getattr(info, "volume_max", 100.0), 100.0)
-    try:
-        final_volume = quantize_volume_down(float(volume), step=step, min_vol=min_vol, max_vol=max_vol)
-    except ValueError as vol_err:
-        return {
+    final_volume, tick_size, digits, vol_err_res = validate_volume_and_symbol_precision(info, volume)
+    if vol_err_res is not None or final_volume is None:
+        return vol_err_res or {
             "success": False,
             "ticket": None,
             "price": None,
-            "error": str(vol_err),
+            "error": "Invalid volume",
             "retcode": -1,
         }
-
-    # Normalize SL/TP/price to tick size to prevent 'Invalid Stops' rejection
-    tick_size = (
-        float(getattr(info, "trade_tick_size", 0.0) or 0.0)
-        if isinstance(getattr(info, "trade_tick_size", 0.0), (int, float))
-        and not isinstance(getattr(info, "trade_tick_size", 0.0), bool)
-        else 0.0
-    )
-    digits = (
-        int(getattr(info, "digits", 5))
-        if isinstance(getattr(info, "digits", 5), int) and not isinstance(getattr(info, "digits", 5), bool)
-        else 5
-    )
 
     def _normalize(val: float) -> float:
-        return quantize_price(float(val), tick_size=tick_size, digits=digits)
+        return normalize_order_price(val, tick_size=tick_size, digits=digits)
 
-    # 1. Market Spread Safety Check
     tick = mt5.symbol_info_tick(resolved_symbol)
-    if tick is None:
-        return {
-            "success": False,
-            "ticket": None,
-            "price": None,
-            "error": f"Cannot get tick for spread check on {resolved_symbol}",
-            "retcode": -1,
-        }
-    bid_q = getattr(tick, "bid", None)
-    ask_q = getattr(tick, "ask", None)
-    try:
-        bid_val = float(bid_q) if bid_q is not None else 0.0
-        ask_val = float(ask_q) if ask_q is not None else 0.0
-    except TypeError, ValueError:
-        bid_val = 0.0
-        ask_val = 0.0
-    if not (math.isfinite(bid_val) and math.isfinite(ask_val)) or bid_val <= 0.0 or ask_val <= 0.0 or ask_val < bid_val:
-        return {
-            "success": False,
-            "ticket": None,
-            "price": None,
-            "error": f"Invalid quote for {resolved_symbol}: bid={bid_q!r}, ask={ask_q!r}",
-            "retcode": -1,
-        }
-    order_type_upper_pre = (order_type or "market").upper()
-    is_market_order = order_type_upper_pre not in ("BUY_LIMIT", "LIMIT", "SELL_LIMIT", "BUY_STOP", "STOP", "SELL_STOP")
-    if is_market_order:
-        raw_point = getattr(info, "point", None)
-        sym_canon = canonical_symbol(symbol)
-        point = (
-            float(raw_point)
-            if isinstance(raw_point, (int, float)) and not isinstance(raw_point, bool) and raw_point > 0
-            else (0.01 if "JPY" in sym_canon else 0.00001)
-        )
-        spread_pts = (ask_val - bid_val) / point
-        spread_limit = (
-            float(max_spread_points)
-            if max_spread_points is not None
-            else DEFAULT_SYMBOL_MAX_SPREAD_POINTS.get(sym_canon, DEFAULT_SYMBOL_MAX_SPREAD_POINTS.get(symbol, 100.0))
-        )
-        if max_spread_multiplier is not None and max_spread_multiplier > 0 and max_spread_points is None:
-            # Permit ECN zero-spread (ask == bid -> spread_pts == 0.0) while blocking spikes above limit
-            spread_limit = (
-                max(spread_limit, 10.0 * float(max_spread_multiplier))
-                if sym_canon not in DEFAULT_SYMBOL_MAX_SPREAD_POINTS
-                else spread_limit
-            )
-        if spread_pts > spread_limit:
-            return {
-                "success": False,
-                "ticket": None,
-                "price": None,
-                "error": f"Spread spike rejected on {resolved_symbol}: {spread_pts:.1f} pts > limit {spread_limit:.1f} pts",
-                "retcode": -1,
-            }
+    spread_err = validate_tick_and_market_spread(
+        tick=tick,
+        info=info,
+        symbol=symbol,
+        resolved_symbol=resolved_symbol,
+        order_type=order_type,
+        max_spread_points=max_spread_points,
+        max_spread_multiplier=max_spread_multiplier,
+    )
+    if spread_err is not None:
+        return spread_err
 
     # Level 2 DOM Ladder Walk Check for large lot orders (Subsystem 5)
     if float(final_volume) >= 1.0:
@@ -253,7 +191,7 @@ def _place_order(
         "type_time": type_time,
         "type_filling": fill_type,
         "magic": 20250101,  # EA magic number to identify AI-placed orders
-        "deviation": 20,  # Max price deviation in points for market orders
+        "deviation": int(deviation),  # Max price deviation in points for market orders
     }
     if exp_ts is not None:
         request["expiration"] = exp_ts

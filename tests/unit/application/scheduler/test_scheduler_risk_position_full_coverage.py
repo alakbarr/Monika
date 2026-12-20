@@ -424,6 +424,15 @@ class _FakeTradeStore:
     async def get_open_paper_trade_by_analysis(self, *, analysis_id: int, tx: object) -> Optional[Any]:
         return self.paper_trades_by_analysis.get(analysis_id)
 
+    async def update_position_trailing_override(
+        self, *, position_id: int, trailing_override_json: str, tx: object
+    ) -> bool:
+        for p in self.positions:
+            if getattr(p, "id", None) == position_id:
+                p.trailing_override_json = trailing_override_json
+                return True
+        return False
+
     async def get_initial_stop_for_analysis(self, *, analysis_id: int, tx: object) -> Optional[float]:
         return self.initial_stops.get(analysis_id)
 

@@ -11,6 +11,7 @@ from typing import Any, Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from monika.domain.risk.spread_limits import resolve_max_spread_points_limit
 from monika.infrastructure.database.models import Position
 
 from .base import MT5ClientBase
@@ -97,6 +98,16 @@ class MT5ExecutionComponent(MT5ClientBase):
 
         broker_offset = await self._safe_broker_offset()
         expected_marker = f"m:{pending_act.nonce[:16]}" if pending_act and getattr(pending_act, "nonce", "") else ""
+        trading_cfg = self.settings.get("trading", {}) if isinstance(self.settings, dict) else {}
+        risk_cfg = trading_cfg.get("risk", {}) if isinstance(trading_cfg, dict) else {}
+        mt5_cfg = trading_cfg.get("mt5", {}) if isinstance(trading_cfg, dict) else {}
+        resolved_spread_pts = resolve_max_spread_points_limit(symbol, risk_cfg.get("max_spread_points"))
+        raw_dev = mt5_cfg.get("deviation", 50)
+        resolved_deviation = (
+            max(5, min(200, int(raw_dev)))
+            if isinstance(raw_dev, (int, float)) and not isinstance(raw_dev, bool)
+            else 50
+        )
         try:
             result = await self._run(
                 _place_order,
@@ -110,8 +121,9 @@ class MT5ExecutionComponent(MT5ClientBase):
                 order_type,
                 max_spread_multiplier,
                 broker_offset,
-                None,
+                resolved_spread_pts,
                 expiration_utc,
+                resolved_deviation,
                 priority=PRIORITY_CRITICAL,
                 timeout=3.0,
             )

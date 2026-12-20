@@ -1368,6 +1368,8 @@
     - `prune_closed() -> int` - *Remove all keyed lock buckets belonging to closed event loops.*
     - `clear_unlocked() -> int` - *Drop all unlocked keys and closed-loop buckets while preserving active holders.*
     - `is_locked(key: Hashable) -> bool` - *Return True if ``key`` currently has a locked entry on any live event loop.*
+- **Top-Level Functions**:
+  - `get_shared_ticket_lock(ticket: int) -> asyncio.Lock`: Return the process-wide loop-bound reentrant lock for MT5/paper ``ticket``.
 
 #### `async_session_lock.py` - *Task-reentrant async lock, rollback, and TransactionalContext guards for shared DB sessions.*
 - **Path**: [`src/monika/core/primitives/async_session_lock.py`](src/monika/core/primitives/async_session_lock.py)
@@ -1677,6 +1679,7 @@
   - `compute_partial_tp1_plan() -> dict[str, Any]`: Compute fail-closed Partial TP1 split, BE stop, and runner target without rounding volume UP.
   - `is_equity_intraday_eod_due(now_utc: Any, opened_at: Any) -> bool`: Return True when NYSE intraday EOD close window (15:55 ET) is reached on or after open session.
   - `is_exempt_news_sl_modification(trailing_override_raw: Any) -> bool`: Return True if breaking-news breakeven tightening must NOT modify this position's stop loss.
+  - `is_mandatory_friday_cutoff_mode(trailing_override_raw: Any) -> bool`: Return True for intraday modes whose Friday hard-close must still execute during forex close block.
   - `is_exempt_friday_management(trailing_override_raw: Any) -> bool`: Return True if Friday weekend-close / BE maintenance must leave this position untouched.
 
 ### Folder: `src/monika/core/security` <a id="folder-srcmonikacoresecurity"></a>
@@ -6175,6 +6178,7 @@
     - `async get_latest_close_price() -> Optional[float]`
     - `async list_recent_ohlcv_bars() -> list[object]`
     - `async get_open_paper_trade_by_analysis() -> Optional[object]`
+    - `async update_position_trailing_override() -> bool`
     - `async get_initial_stop_for_analysis() -> Optional[float]`
     - `async get_timesfm_volatility_forecast() -> Optional[dict[str, object]]`
 
@@ -14656,7 +14660,8 @@
   - `compute_atr_trailing_sl(pos: Any, entry: float, current_price: float, ...) -> tuple[float, Optional[float], str]`: Compute breakeven, trailing SL, and near-TP lock from ATR multiples symmetrically.
   - `async process_trade_plan_tp1_scaleout(_tsm: Any, manager: Any, session: Any, ...) -> None`: Scale out probe legs and advance TradePlan to PARTIAL_TP1_HIT at >= 1 ATR profit.
   - `is_partial_tp1_persisted(pos: Any) -> bool`: Return True if partial_tp1_executed is persisted inside position.trailing_override_json.
-  - `mark_partial_tp1_persisted(pos: Any) -> None`: Merge partial_tp1_executed=True into position.trailing_override_json preserving existing keys.
+  - `queue_override_update(manager: Any, pos: Any, override_json: str) -> None`: Apply trailing_override_json on ``pos`` and enqueue durable write for post-scan writable tx.
+  - `mark_partial_tp1_persisted(pos: Any, manager: Any) -> None`: Merge partial_tp1_executed=True into position.trailing_override_json preserving existing keys.
   - `async process_config_partial_tp1(_tsm: Any, manager: Any, pos: Any, ...) -> tuple[Optional[float], str]`: Execute config-driven partial TP1 scale-out and breakeven stop bump when enabled.
   - `reject_suicide_stop(_tsm: Any, pos: Any, current_price: float, ...) -> Optional[float]`: Fail-closed check blocking SL moves that cross or hug current market price.
   - `async execute_sl_modification(_tsm: Any, manager: Any, session: Any, ...) -> dict`: Acquire emulator/ticket lock, enforce monotonic SL improvement, and apply broker + DB update.
@@ -19569,6 +19574,7 @@
     - `async get_latest_close_price() -> Optional[float]`
     - `async list_recent_ohlcv_bars() -> list[object]`
     - `async get_open_paper_trade_by_analysis() -> Optional[object]`
+    - `async update_position_trailing_override() -> bool`
     - `async get_initial_stop_for_analysis() -> Optional[float]`
     - `async get_timesfm_volatility_forecast() -> Optional[dict[str, object]]`
 

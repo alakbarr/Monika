@@ -7,8 +7,11 @@
 from collections.abc import Collection
 from datetime import datetime, timedelta, timezone
 import json
+import logging
 from typing import Any, Dict, Optional
 from zoneinfo import ZoneInfo
+
+logger = logging.getLogger(__name__)
 
 from monika.application.validation.data_validator import _is_nyse_holiday
 from monika.core.config.settings import get_timesfm_config
@@ -190,19 +193,36 @@ async def eval_equity_sma5_d1(
                         spec.lot_step,
                         spec.min_lot,
                     )
-                    if (
-                        part_lots > 0.0
-                        and getattr(pos, "mt5_ticket", None)
-                        and getattr(manager, "execution_service", None)
-                    ):
-                        await manager.execution_service.close_position_by_ticket(
-                            pos.mt5_ticket,
-                            lots=part_lots,
-                            requested_by="trailing_stop_manager_timesfm_dyn_exit",
-                            reason=f"TimesFM D1 low-elasticity partial close (vr={vr:.2f}, exc={exc_ratio:.2f})",
+                    from monika.application.scheduler._trailing_stop_helpers import queue_override_update
+                    from monika.core.primitives.async_locks import get_shared_ticket_lock
+
+                    ticket_val = getattr(pos, "mt5_ticket", None)
+                    ticket_key = int(ticket_val or getattr(pos, "id", 0) or 0)
+                    is_paper_pos = bool(getattr(pos, "is_paper", False))
+                    if part_lots > 0.0 and ticket_val:
+                        exec_svc = getattr(manager, "execution_service", None)
+                        if exec_svc is None:
+                            return True, None, "", None
+                        async with get_shared_ticket_lock(ticket_key):
+                            close_res = await exec_svc.close_position_by_ticket(
+                                ticket_val,
+                                lots=part_lots,
+                                requested_by="trailing_stop_manager_timesfm_dyn_exit",
+                                reason=f"TimesFM D1 low-elasticity partial close (vr={vr:.2f}, exc={exc_ratio:.2f})",
+                            )
+                        if not (isinstance(close_res, dict) and close_res.get("success")):
+                            return True, None, "", None
+                    elif not is_paper_pos:
+                        return True, None, "", None
+                    else:
+                        logger.info(
+                            "[%s] paper_synthetic_partial_be (vr=%.2f, exc=%.2f)",
+                            pos.symbol,
+                            vr,
+                            exc_ratio,
                         )
                     override_cfg["partial_tp1_executed"] = True
-                    pos.trailing_override_json = json.dumps(override_cfg)
+                    queue_override_update(manager, pos, json.dumps(override_cfg))
                     be_sl = round(entry + sign * (0.05 * entry_atr_val), spec.digits)
                     return (
                         True,
@@ -262,8 +282,10 @@ async def eval_r_trailing_mode(
     )
     if ratchet_sl is not None:
         if "initial_sl" not in override_cfg:
+            from monika.application.scheduler._trailing_stop_helpers import queue_override_update
+
             override_cfg["initial_sl"] = float(initial_sl)
-            pos.trailing_override_json = json.dumps(override_cfg)
+            queue_override_update(manager, pos, json.dumps(override_cfg))
         return True, ratchet_sl, ratchet_reason, None
     return True, None, "", None
 

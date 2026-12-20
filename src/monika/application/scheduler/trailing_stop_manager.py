@@ -69,6 +69,10 @@ class TrailingStopManager:
         self._partial_tp1_done_tickets: set[int] = set()
         self._running = False
         self._is_forex_blocked = False
+        self._defer_db_writes = False
+        self._deferred_override_updates: list[tuple[int, str]] = []
+        self._deferred_close_syncs: list[dict[str, Any]] = []
+        self._deferred_paper_sl_syncs: list[tuple[int, float]] = []
         self._stop_event = asyncio.Event()
         from monika.domain.execution.order_emulator import ClientOrderEmulator
 
@@ -101,100 +105,214 @@ class TrailingStopManager:
         self._is_forex_blocked = is_friday_close or is_sunday_open or is_saturday
 
         store = _trade_store()
-        async with get_session() as session:
-            # PRD NFR-4: Trailing stop & capital protection remain active during trading_paused/system_paused;
-            # only skip when emergency kill_switch is actively liquidating everything.
-            kill_vals = await store.list_kill_switch_values(tx=session)
-            for kill_val in kill_vals:
-                if kill_val and str(kill_val).lower().startswith("true"):
-                    logger.debug("TrailingStopManager: Skipped check because kill_switch is active")
-                    return {"skipped": True, "reason": "kill_switch_active"}
+        self._defer_db_writes = True
+        self._deferred_override_updates = []
+        self._deferred_close_syncs = []
+        self._deferred_paper_sl_syncs = []
+        try:
+            async with get_session() as session:
+                # PRD NFR-4: Trailing stop & capital protection remain active during trading_paused/system_paused;
+                # only skip when emergency kill_switch is actively liquidating everything.
+                kill_vals = await store.list_kill_switch_values(tx=session)
+                for kill_val in kill_vals:
+                    if kill_val and str(kill_val).lower().startswith("true"):
+                        logger.debug("TrailingStopManager: Skipped check because kill_switch is active")
+                        return {"skipped": True, "reason": "kill_switch_active"}
 
-            from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
+                from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
 
-            eff_dry = bool(getattr(self.execution_service, "dry_run", False)) if self.execution_service else False
-            eff_is_paper = resolve_paper_trading_enabled(self.settings, dry_run=eff_dry)
-            gen_before = getattr(self.state_cache, "generation", None)
-            if prefetched_positions is not None:
-                open_positions = [
-                    p for p in prefetched_positions if bool(getattr(p, "is_paper", False)) == eff_is_paper
-                ]
-            else:
-                open_positions = list(
-                    await store.list_positions_by_status(
-                        statuses=["open"],
-                        is_paper=bool(eff_is_paper),
-                        tx=session,
+                eff_dry = bool(getattr(self.execution_service, "dry_run", False)) if self.execution_service else False
+                eff_is_paper = resolve_paper_trading_enabled(self.settings, dry_run=eff_dry)
+                gen_before = getattr(self.state_cache, "generation", None)
+                if prefetched_positions is not None:
+                    open_positions = [
+                        p for p in prefetched_positions if bool(getattr(p, "is_paper", False)) == eff_is_paper
+                    ]
+                else:
+                    open_positions = list(
+                        await store.list_positions_by_status(
+                            statuses=["open"],
+                            is_paper=bool(eff_is_paper),
+                            tx=session,
+                        )
                     )
-                )
 
-            # Update in-memory state cache with fresh open symbols
-            from monika.domain.market.instrument_identity import canonical_tick_symbol
+                # Update in-memory state cache with fresh open symbols
+                from monika.domain.market.instrument_identity import canonical_tick_symbol
 
-            open_symbols = {canonical_tick_symbol(p.symbol) for p in open_positions if getattr(p, "symbol", None)}
-            if gen_before is not None:
-                self.state_cache.update_snapshot(open_symbols=open_symbols, expected_generation=gen_before)
-            else:
-                self.state_cache.update_snapshot(open_symbols=open_symbols)
+                open_symbols = {canonical_tick_symbol(p.symbol) for p in open_positions if getattr(p, "symbol", None)}
+                if gen_before is not None:
+                    self.state_cache.update_snapshot(open_symbols=open_symbols, expected_generation=gen_before)
+                else:
+                    self.state_cache.update_snapshot(open_symbols=open_symbols)
 
-            if not open_positions:
-                await self.order_emulator.sync_positions([])
-                return {"positions_checked": 0}
+                if not open_positions:
+                    await self.order_emulator.sync_positions([])
+                    return {"positions_checked": 0}
 
-            # Sync open positions with in-memory order emulator for sub-second tick tracking
-            atr_map = {}
-            for p in open_positions:
-                if p.symbol not in atr_map:
-                    atr_val = await store.get_latest_atr_indicator(
-                        symbols=[p.symbol],
-                        timeframes=[self.check_timeframe],
-                        tx=session,
-                    )
-                    if atr_val is not None:
-                        atr_map[p.symbol] = atr_val
-            await self.order_emulator.sync_positions(open_positions, atr_lookup=atr_map)
+                # Sync open positions with in-memory order emulator for sub-second tick tracking
+                atr_map = {}
+                for p in open_positions:
+                    if p.symbol not in atr_map:
+                        atr_val = await store.get_latest_atr_indicator(
+                            symbols=[p.symbol],
+                            timeframes=[self.check_timeframe],
+                            tx=session,
+                        )
+                        if atr_val is not None:
+                            atr_map[p.symbol] = atr_val
+                await self.order_emulator.sync_positions(open_positions, atr_lookup=atr_map)
 
-            # Reuse prefetched MT5 dicts or fetch open positions once per pass (preserves ORM boundary on open_positions)
-            mt5_price_map: Dict[int, float] = {}
-            raw_mt5 = prefetched_mt5_positions
-            if raw_mt5 is None and self.execution_service and getattr(self.execution_service, "mt5", None):
-                try:
-                    async with asyncio.timeout(5.0):
-                        raw_mt5 = await self.execution_service.mt5.get_open_positions()
-                except Exception as mt5_err:
-                    logger.debug(f"TrailingStopManager: Could not prefetch MT5 open positions: {mt5_err}")
-            for item in raw_mt5 or ():
-                if isinstance(item, dict) and item.get("ticket") and item.get("price_current"):
-                    mt5_price_map[int(item["ticket"])] = float(item["price_current"])
+                # Reuse prefetched MT5 dicts or fetch open positions once per pass (preserves ORM boundary on open_positions)
+                mt5_price_map: Dict[int, float] = {}
+                raw_mt5 = prefetched_mt5_positions
+                if raw_mt5 is None and self.execution_service and getattr(self.execution_service, "mt5", None):
+                    try:
+                        async with asyncio.timeout(5.0):
+                            raw_mt5 = await self.execution_service.mt5.get_open_positions()
+                    except Exception as mt5_err:
+                        logger.debug(f"TrailingStopManager: Could not prefetch MT5 open positions: {mt5_err}")
+                for item in raw_mt5 or ():
+                    if isinstance(item, dict) and item.get("ticket") and item.get("price_current"):
+                        mt5_price_map[int(item["ticket"])] = float(item["price_current"])
 
-            adjustments = []
-            for pos in open_positions:
-                if fixed_horizon_only:
-                    pos_ov = parse_trailing_override(getattr(pos, "trailing_override_json", None))
-                    if pos_ov.get("mode") != FIXED_HORIZON_MODE:
+                adjustments = []
+                for pos in open_positions:
+                    if fixed_horizon_only:
+                        pos_ov = parse_trailing_override(getattr(pos, "trailing_override_json", None))
+                        if pos_ov.get("mode") != FIXED_HORIZON_MODE:
+                            continue
+                    if pos.pair_group_id and not pos.pair_group_id.startswith("tranche_"):
                         continue
-                if pos.pair_group_id and not pos.pair_group_id.startswith("tranche_"):
-                    continue
-                from monika.application.validation.data_validator import is_crypto_symbol
-                from monika.core.risk.trailing_math import is_exempt_friday_management
-
-                if (
-                    self._is_forex_blocked
-                    and not is_crypto_symbol(pos.symbol)
-                    and not is_exempt_friday_management(
-                        getattr(pos, "trailing_override_json", None),
-                        source_strategy_id=getattr(pos, "source_strategy_id", None),
-                        decision_source=getattr(pos, "decision_source", None),
+                    from monika.application.validation.data_validator import is_crypto_symbol
+                    from monika.core.risk.trailing_math import (
+                        is_exempt_friday_management,
+                        is_mandatory_friday_cutoff_mode,
                     )
-                ):
-                    continue
-                ticket = getattr(pos, "mt5_ticket", None)
-                price_override = mt5_price_map.get(int(ticket)) if ticket else None
-                result = await self._check_position(session, pos, current_price_override=price_override)
-                if result:
-                    adjustments.append(result)
 
+                    if (
+                        self._is_forex_blocked
+                        and not is_crypto_symbol(pos.symbol)
+                        and not is_exempt_friday_management(
+                            getattr(pos, "trailing_override_json", None),
+                            source_strategy_id=getattr(pos, "source_strategy_id", None),
+                            decision_source=getattr(pos, "decision_source", None),
+                        )
+                        and not is_mandatory_friday_cutoff_mode(getattr(pos, "trailing_override_json", None))
+                    ):
+                        continue
+                    ticket = getattr(pos, "mt5_ticket", None)
+                    price_override = mt5_price_map.get(int(ticket)) if ticket else None
+                    result = await self._check_position(session, pos, current_price_override=price_override)
+                    if result:
+                        adjustments.append(result)
+        finally:
+            self._defer_db_writes = False
+
+        await self._flush_deferred_writes(store)
         return {"positions_checked": len(open_positions), "adjustments": adjustments}
+
+    async def _flush_deferred_writes(self, store: SchedulerTradeStorePort) -> None:
+        """Persist queued trailing overrides, close syncs, and paper SL updates in one writable tx."""
+        ov_updates = list(self._deferred_override_updates)
+        close_syncs = list(self._deferred_close_syncs)
+        sl_syncs = list(self._deferred_paper_sl_syncs)
+        self._deferred_override_updates = []
+        self._deferred_close_syncs = []
+        self._deferred_paper_sl_syncs = []
+        if not (ov_updates or close_syncs or sl_syncs):
+            return
+        async with get_session(read_only=False) as w_sess:
+            for pos_id, ov_json in ov_updates:
+                await store.update_position_trailing_override(
+                    position_id=pos_id, trailing_override_json=ov_json, tx=w_sess
+                )
+            for item in close_syncs:
+                await self._apply_paper_close_to_tx(w_sess, store, **item)
+            if sl_syncs:
+                from monika.application.analytics.paper_tracker import PaperTracker
+
+                tracker = PaperTracker(self.settings)
+                for analysis_id, new_sl in sl_syncs:
+                    try:
+                        await tracker.update_paper_trade_sl(w_sess, analysis_id, new_sl)
+                    except Exception as sl_err:
+                        logger.debug(f"Paper trade SL sync failed (non-fatal): {sl_err}")
+            await w_sess.commit()
+
+    async def _apply_paper_close_to_tx(
+        self,
+        tx: Any,
+        store: SchedulerTradeStorePort,
+        *,
+        pos: Any,
+        exit_price: float,
+        reason: str,
+        now_utc: datetime,
+    ) -> None:
+        """Persist paper position & linked PaperTradeRecord close fields on a writable session."""
+        from monika.core.config.settings import get_paper_trading_config
+        from monika.domain.risk.position_math import (
+            compute_paper_position_pnl_usd,
+            validated_stop_distance,
+        )
+        from monika.domain.risk.position_sizing import get_instrument_spec
+
+        target_pos: Any = pos
+        if type(tx).__module__.startswith("sqlalchemy.") and getattr(pos, "id", None) is not None:
+            merged = await tx.merge(pos)
+            target_pos = merged
+        target_pos.status = "closed"
+        target_pos.closed_at = now_utc
+        if hasattr(target_pos, "exit_price"):
+            target_pos.exit_price = float(exit_price)
+        if hasattr(target_pos, "exit_reason"):
+            target_pos.exit_reason = reason[:50]
+        computed_pnl_pct: Optional[float] = None
+        if getattr(target_pos, "analysis_id", None):
+            pt: Any = await store.get_open_paper_trade_by_analysis(
+                analysis_id=int(target_pos.analysis_id),
+                tx=tx,
+            )
+            if pt:
+                init_sl = pt.initial_stop_loss if pt.initial_stop_loss is not None else pt.stop_loss
+                sl_dist = validated_stop_distance(pt.direction, pt.entry_price, init_sl)
+                risk_pct = pt.initial_risk_pct if pt.initial_risk_pct is not None else pt.risk_pct
+                if sl_dist and risk_pct and float(risk_pct) > 0:
+                    move = (
+                        float(exit_price) - float(pt.entry_price)
+                        if pt.direction == "buy"
+                        else float(pt.entry_price) - float(exit_price)
+                    )
+                    computed_pnl_pct = round((move / sl_dist) * float(risk_pct), 4)
+                    pt.pnl_pct = computed_pnl_pct
+                    pt.accounting_status = "ok"
+                else:
+                    pt.pnl_pct = None
+                    pt.accounting_status = "invalid_initial_stop"
+                pt.status = "closed"
+                pt.closed_at = now_utc
+                pt.exit_price = float(exit_price)
+                pt.exit_reason = reason[:100]
+        pt_cfg = get_paper_trading_config(getattr(self, "settings", None) or {})
+        init_bal = float(pt_cfg.get("initial_balance", 10000.0))
+        spec = get_instrument_spec(target_pos.symbol)
+        usd_pnl = compute_paper_position_pnl_usd(
+            direction=getattr(target_pos, "direction", "buy"),
+            entry_price=getattr(target_pos, "entry_price", None),
+            exit_price=float(exit_price),
+            volume=getattr(target_pos, "volume", None),
+            pip_size=spec.pip_size if spec else None,
+            pip_value_per_lot=spec.pip_value_per_lot if spec else None,
+            pnl_pct=computed_pnl_pct,
+            initial_balance=init_bal,
+        )
+        if usd_pnl is not None:
+            target_pos.pnl = usd_pnl
+            if hasattr(target_pos, "accounting_status"):
+                target_pos.accounting_status = "ok"
+        elif hasattr(target_pos, "accounting_status"):
+            target_pos.accounting_status = "unreconciled_missing_deal"
 
     async def _check_position(self, session: Any, pos: Any, current_price_override: Optional[float] = None) -> dict:
         """Evaluasi logika Breakeven & Trailing per posisi."""
@@ -228,69 +346,21 @@ class TrailingStopManager:
             close_ok = True
 
         if close_ok and getattr(pos, "is_paper", False):
-            from monika.core.config.settings import get_paper_trading_config
-            from monika.domain.risk.position_math import (
-                compute_paper_position_pnl_usd,
-                validated_stop_distance,
-            )
-            from monika.domain.risk.position_sizing import get_instrument_spec
-
             now_utc = clock.now()
             if now_utc.tzinfo is None:
                 now_utc = now_utc.replace(tzinfo=timezone.utc)
-            pos.status = "closed"
-            pos.closed_at = now_utc
-            if hasattr(pos, "exit_price"):
-                pos.exit_price = float(exit_price)
-            if hasattr(pos, "exit_reason"):
-                pos.exit_reason = reason[:50]
-            computed_pnl_pct: Optional[float] = None
-            if pos.analysis_id:
-                pt: Any = await _trade_store().get_open_paper_trade_by_analysis(
-                    analysis_id=int(pos.analysis_id),
-                    tx=session,
+            if self._defer_db_writes and type(session).__module__.startswith("sqlalchemy."):
+                pos.status = "closed"
+                pos.closed_at = now_utc
+                self._deferred_close_syncs.append(
+                    {"pos": pos, "exit_price": float(exit_price), "reason": reason, "now_utc": now_utc}
                 )
-                if pt:
-                    init_sl = pt.initial_stop_loss if pt.initial_stop_loss is not None else pt.stop_loss
-                    sl_dist = validated_stop_distance(pt.direction, pt.entry_price, init_sl)
-                    risk_pct = pt.initial_risk_pct if pt.initial_risk_pct is not None else pt.risk_pct
-                    if sl_dist and risk_pct and float(risk_pct) > 0:
-                        move = (
-                            float(exit_price) - float(pt.entry_price)
-                            if pt.direction == "buy"
-                            else float(pt.entry_price) - float(exit_price)
-                        )
-                        computed_pnl_pct = round((move / sl_dist) * float(risk_pct), 4)
-                        pt.pnl_pct = computed_pnl_pct
-                        pt.accounting_status = "ok"
-                    else:
-                        pt.pnl_pct = None
-                        pt.accounting_status = "invalid_initial_stop"
-                    pt.status = "closed"
-                    pt.closed_at = now_utc
-                    pt.exit_price = float(exit_price)
-                    pt.exit_reason = reason[:100]
-            pt_cfg = get_paper_trading_config(getattr(self, "settings", None) or {})
-            init_bal = float(pt_cfg.get("initial_balance", 10000.0))
-            spec = get_instrument_spec(pos.symbol)
-            usd_pnl = compute_paper_position_pnl_usd(
-                direction=getattr(pos, "direction", "buy"),
-                entry_price=getattr(pos, "entry_price", None),
-                exit_price=float(exit_price),
-                volume=getattr(pos, "volume", None),
-                pip_size=spec.pip_size if spec else None,
-                pip_value_per_lot=spec.pip_value_per_lot if spec else None,
-                pnl_pct=computed_pnl_pct,
-                initial_balance=init_bal,
-            )
-            if usd_pnl is not None:
-                pos.pnl = usd_pnl
-                if hasattr(pos, "accounting_status"):
-                    pos.accounting_status = "ok"
-            elif hasattr(pos, "accounting_status"):
-                pos.accounting_status = "unreconciled_missing_deal"
-            await session.commit()
-        elif close_ok:
+            else:
+                await self._apply_paper_close_to_tx(
+                    session, _trade_store(), pos=pos, exit_price=float(exit_price), reason=reason, now_utc=now_utc
+                )
+                await session.commit()
+        elif close_ok and not (self._defer_db_writes and type(session).__module__.startswith("sqlalchemy.")):
             await session.commit()
         return close_ok
 
