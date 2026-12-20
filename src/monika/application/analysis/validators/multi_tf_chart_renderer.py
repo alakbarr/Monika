@@ -34,6 +34,81 @@ _TF_PANEL_ORDER: tuple[tuple[str, int, str], ...] = (
     ("M15", 48, "M15 Precision (EMA20 + Sweep/Micro Structure)"),
 )
 _INDICATOR_WARMUP_BARS = 260
+_STRATEGY_EXECUTION_TF_PREFERENCE: dict[str, tuple[str, ...]] = {
+    "metals_donchian_trend": ("H4", "H1", "D1", "M15"),
+    "london_gold_breakout": ("H1", "M15", "H4", "D1"),
+    "equity_intraday_gap_fade": ("M15", "H1", "H4", "D1"),
+    "connors_rsi2_equity": ("D1", "H4", "H1", "M15"),
+    "index_ibs_pullback": ("D1", "H4", "H1", "M15"),
+}
+
+
+def compute_zoma_structural_telemetry(
+    df: pd.DataFrame,
+    *,
+    direction: str,
+    entry_price: float,
+    stop_loss: float,
+    take_profit: float,
+    blocking_sr_level: Optional[float] = None,
+    breakout_bar_time: Any = None,
+) -> tuple[dict[str, Any], list[int]]:
+    """Compute exact OHLCV structural ratios cleanly so the visual model never estimates geometry."""
+    n_bars = len(df)
+    recent_start = max(0, n_bars - 22)
+    dir_up = direction.strip().upper()
+    closes = df["Close"]
+    lows = df["Low"].tolist()
+    highs = df["High"].tolist()
+
+    ema20 = closes.ewm(span=20, adjust=False).mean()
+    ema50 = closes.ewm(span=50, adjust=False).mean()
+
+    if dir_up == "BUY":
+        sl_pierce_bars = [i for i in range(recent_start, n_bars) if float(lows[i]) <= stop_loss]
+        dist_ratio = (
+            round((blocking_sr_level - entry_price) / max(1e-6, take_profit - entry_price), 3)
+            if blocking_sr_level is not None
+            else 1.0
+        )
+        ema_aligned = bool(float(ema20.iloc[-1]) > float(ema50.iloc[-1]))
+    else:
+        sl_pierce_bars = [i for i in range(recent_start, n_bars) if float(highs[i]) >= stop_loss]
+        dist_ratio = (
+            round((entry_price - blocking_sr_level) / max(1e-6, entry_price - take_profit), 3)
+            if blocking_sr_level is not None
+            else 1.0
+        )
+        ema_aligned = bool(float(ema20.iloc[-1]) < float(ema50.iloc[-1]))
+
+    post_breakout_pierces = 0
+    bo_cutoff = _to_naive_utc(breakout_bar_time) if breakout_bar_time is not None else None
+    if bo_cutoff is not None:
+        for i in range(n_bars):
+            bar_ts = _to_naive_utc(df.index[i])
+            if bar_ts is None or bar_ts <= bo_cutoff:
+                continue
+            if (dir_up == "BUY" and float(lows[i]) <= stop_loss) or (dir_up != "BUY" and float(highs[i]) >= stop_loss):
+                post_breakout_pierces += 1
+
+    telemetry = {
+        "recent_22bar_wick_pierces_beyond_sl": len(sl_pierce_bars),
+        "recent_post_breakout_sl_pierces": post_breakout_pierces,
+        "ema20_vs_ema50_aligned": ema_aligned,
+        "dist_to_blocking_sr_fraction_of_tp": dist_ratio,
+        "n_bars": n_bars,
+    }
+    return telemetry, sl_pierce_bars
+
+
+def _resolve_execution_tf(
+    strategy_id: Optional[str],
+    sliced: Mapping[str, Optional[pd.DataFrame]],
+    fallback_tf: str,
+) -> str:
+    strat_key = str(strategy_id or "").strip().lower()
+    prefs = _STRATEGY_EXECUTION_TF_PREFERENCE.get(strat_key, ("H4", "H1", "D1", "M15"))
+    return next((tf_name for tf_name in prefs if sliced.get(tf_name) is not None), fallback_tf)
 
 
 def _finite_pos_float(raw: Any) -> Optional[float]:
@@ -117,6 +192,7 @@ def _plot_tf_panel(
     sl: Optional[float],
     tp: Optional[float],
     blocking_sr: Optional[float],
+    show_trade_boxes: bool = False,
 ) -> dict[str, Any]:
     """Render one TradingView-dark candlestick panel with warmup-computed indicators and extract telemetry."""
     if df_full is None or len(df_full) < 2:
@@ -180,7 +256,7 @@ def _plot_tf_panel(
             ax.plot(x_coords, bb_l_s.tolist(), color="#26C6DA", linestyle=":", linewidth=0.9, alpha=0.75)
             ax.fill_between(x_coords, bb_l_s.tolist(), bb_u_s.tolist(), color="#26C6DA", alpha=0.06)
 
-    if tf_name in ("H4", "M15") and entry is not None and sl is not None and tp is not None:
+    if (tf_name in ("H4", "M15") or show_trade_boxes) and entry is not None and sl is not None and tp is not None:
         box_start = max(0, n_bars - 1)
         box_w = max(4, n_bars // 8)
         ax.add_patch(
@@ -252,6 +328,8 @@ def render_multi_tf_chart_png(
     blocking_sr_level: Any = None,
     as_of: Optional[datetime] = None,
     telemetry_summary: Optional[Mapping[str, Any]] = None,
+    strategy_id: Optional[str] = None,
+    breakout_bar_time: Any = None,
 ) -> tuple[Optional[str], dict[str, Any]]:
     """Render 4-panel (D1 + H4 + H1 + M15) causal TradingView-dark chart and return `(b64_png, manifest)`."""
     import matplotlib
@@ -278,6 +356,17 @@ def render_multi_tf_chart_png(
     tp = _finite_pos_float(take_profit)
     sr_wall = _finite_pos_float(blocking_sr_level)
     dir_up = direction.strip().upper() or "NEUTRAL"
+    eff_strategy_id = strategy_id or (
+        str(telemetry_summary.get("strategy_id"))
+        if isinstance(telemetry_summary, Mapping) and telemetry_summary.get("strategy_id") is not None
+        else None
+    )
+    eff_breakout_time = (
+        breakout_bar_time
+        if breakout_bar_time is not None
+        else (telemetry_summary.get("breakout_bar_time") if isinstance(telemetry_summary, Mapping) else None)
+    )
+    exec_tf = _resolve_execution_tf(eff_strategy_id, sliced, tfs_available[0])
 
     fig, axes_grid = plt.subplots(2, 2, figsize=(14.0, 9.0), facecolor="#131722")
     tf_manifest: dict[str, dict[str, Any]] = {}
@@ -295,6 +384,7 @@ def render_multi_tf_chart_png(
                 sl=sl,
                 tp=tp,
                 blocking_sr=sr_wall,
+                show_trade_boxes=(tf_name == exec_tf),
             )
 
         summary_extras: list[str] = []
@@ -338,18 +428,38 @@ def render_multi_tf_chart_png(
         else:
             dist_ratio = round((sr_wall - entry) / max(1e-6, tp - entry), 3)
 
+    recent_22bar_pierces = 0
+    recent_post_breakout_pierces = 0
+    exec_df = sliced.get(exec_tf)
+    if exec_df is not None and entry is not None and sl is not None and tp is not None and dir_up in ("BUY", "SELL"):
+        exec_tel, _ = compute_zoma_structural_telemetry(
+            exec_df,
+            direction=dir_up,
+            entry_price=entry,
+            stop_loss=sl,
+            take_profit=tp,
+            blocking_sr_level=sr_wall,
+            breakout_bar_time=eff_breakout_time,
+        )
+        recent_22bar_pierces = int(exec_tel["recent_22bar_wick_pierces_beyond_sl"])
+        recent_post_breakout_pierces = int(exec_tel["recent_post_breakout_sl_pierces"])
+        ema_aligned = bool(exec_tel["ema20_vs_ema50_aligned"])
+        dist_ratio = float(exec_tel["dist_to_blocking_sr_fraction_of_tp"])
+
     manifest: dict[str, Any] = {
         "symbol": symbol,
         "direction": dir_up,
         "timeframe": "+".join(tfs_available),
+        "execution_tf": exec_tf,
         "tfs_rendered": tfs_available,
         "tf_telemetry": tf_manifest,
         "ema20_vs_ema50_aligned": ema_aligned,
-        "recent_22bar_wick_pierces_beyond_sl": 0,
+        "recent_22bar_wick_pierces_beyond_sl": recent_22bar_pierces,
+        "recent_post_breakout_sl_pierces": recent_post_breakout_pierces,
         "dist_to_blocking_sr_fraction_of_tp": dist_ratio,
         "blocking_sr_level": sr_wall,
     }
     return b64_png, manifest
 
 
-__all__ = ["render_multi_tf_chart_png"]
+__all__ = ["compute_zoma_structural_telemetry", "render_multi_tf_chart_png"]

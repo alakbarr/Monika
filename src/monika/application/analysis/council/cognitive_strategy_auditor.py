@@ -410,6 +410,9 @@ async def audit_edge_candidate(
     chart_b64: Optional[str] = None
     manifest: dict[str, Any] = {}
     if track == "track2_multimodal" and isinstance(bars_by_tf, Mapping) and bars_by_tf:
+        raw_cand_meta = candidate.get("meta")
+        cand_meta: Mapping[str, Any] = raw_cand_meta if isinstance(raw_cand_meta, Mapping) else {}
+        bo_time = candidate.get("breakout_bar_time") or cand_meta.get("breakout_bar_time")
         chart_b64, manifest = render_multi_tf_chart_png(
             sym,
             bars_by_tf=bars_by_tf,
@@ -420,6 +423,8 @@ async def audit_edge_candidate(
             blocking_sr_level=candidate.get("blocking_sr_level"),
             as_of=as_of,
             telemetry_summary=telemetry,
+            strategy_id=strat or None,
+            breakout_bar_time=bo_time,
         )
 
     if model_gateway is None:

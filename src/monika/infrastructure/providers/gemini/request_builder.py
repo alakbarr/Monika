@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import Sequence
 import json
 from typing import Any, Optional
 
@@ -67,6 +68,47 @@ def resolve_recovery_max_tokens(provider_obj: Any, requested_max: Optional[int],
     )
 
 
+def _content_block_to_gemini_part(block: Any) -> Optional[dict[str, Any]]:
+    """Convert a text, image (flat or nested source), or base64 image_url block to a Gemini Part."""
+    b_type = block.get("type") if isinstance(block, dict) else getattr(block, "type", "text")
+    if b_type == "text":
+        txt = block.get("text") if isinstance(block, dict) else getattr(block, "text", "")
+        return {"text": "" if txt is None else str(txt)}
+    if b_type == "image":
+        source = block.get("source") if isinstance(block, dict) else getattr(block, "source", None)
+        if isinstance(source, dict) and source.get("data"):
+            mime = str(source.get("media_type") or source.get("mime_type") or "image/jpeg")
+            return {"inlineData": {"mimeType": mime, "data": str(source.get("data", ""))}}
+        flat_data = block.get("data") if isinstance(block, dict) else getattr(block, "data", None)
+        if flat_data:
+            flat_mime = (
+                block.get("mime_type") or block.get("media_type")
+                if isinstance(block, dict)
+                else (getattr(block, "mime_type", None) or getattr(block, "media_type", None))
+            )
+            return {"inlineData": {"mimeType": str(flat_mime or "image/jpeg"), "data": str(flat_data)}}
+        return None
+    if b_type == "image_url":
+        img_data = block.get("image_url", {}) if isinstance(block, dict) else getattr(block, "image_url", {})
+        url = img_data.get("url", "") if isinstance(img_data, dict) else str(img_data)
+        if url.startswith("data:") and ";base64," in url:
+            header, b64_data = url.split(";base64,", 1)
+            mime_type = header[5:] if header.startswith("data:") else "image/jpeg"
+            if b64_data:
+                return {"inlineData": {"mimeType": mime_type, "data": b64_data}}
+    return None
+
+
+def _blocks_to_gemini_parts(blocks: Sequence[Any]) -> list[dict[str, Any]]:
+    """Normalize a sequence of multimodal content blocks into Gemini REST parts (stripping unsupported keys)."""
+    parts: list[dict[str, Any]] = []
+    for block in blocks:
+        part = _content_block_to_gemini_part(block)
+        if part is not None:
+            parts.append(part)
+    return parts
+
+
 def build_generate_payload(
     provider_obj: Any,
     prompt: str,
@@ -75,6 +117,7 @@ def build_generate_payload(
     max_tokens: Optional[int],
     response_schema: Optional[dict[str, Any]],
     thinking_level_override: Optional[str] = None,
+    blocks: Optional[Sequence[Any]] = None,
 ) -> tuple[dict[str, Any], int]:
     """Assemble Gemini generate / generateContent JSON payload and resolved token cap."""
     static_sys, dynamic_sys = (
@@ -84,7 +127,10 @@ def build_generate_payload(
     )
     flat_sys = _flatten_system_prompt(static_sys)
     actual_prompt = f"{prompt}\n\n{dynamic_sys}" if dynamic_sys else prompt
-    contents = [{"role": "user", "parts": [{"text": actual_prompt}]}]
+    user_parts: list[dict[str, Any]] = _blocks_to_gemini_parts(blocks) if blocks else []
+    if actual_prompt or not user_parts:
+        user_parts.append({"text": actual_prompt})
+    contents = [{"role": "user", "parts": user_parts}]
 
     from monika.infrastructure.providers.capabilities import (
         is_max_tokens_headroom_resolved,
@@ -251,29 +297,10 @@ def messages_to_gemini_contents(messages: list[Any], dynamic_note: str) -> list[
                         if sig:
                             part_dict["thoughtSignature"] = _encode_thought_signature(sig)
                         parts.append(part_dict)
-                elif b_type == "text":
-                    parts.append({"text": block.get("text") if isinstance(block, dict) else getattr(block, "text", "")})
-                elif b_type == "image":
-                    source = block.get("source", {}) if isinstance(block, dict) else getattr(block, "source", {})
-                    if isinstance(source, dict) and source.get("data"):
-                        parts.append(
-                            {
-                                "inlineData": {
-                                    "mimeType": str(source.get("media_type", "image/jpeg")),
-                                    "data": str(source.get("data", "")),
-                                }
-                            }
-                        )
-                elif b_type == "image_url":
-                    img_data = (
-                        block.get("image_url", {}) if isinstance(block, dict) else getattr(block, "image_url", {})
-                    )
-                    url = img_data.get("url", "") if isinstance(img_data, dict) else str(img_data)
-                    if url.startswith("data:") and ";base64," in url:
-                        header, b64_data = url.split(";base64,", 1)
-                        mime_type = header[5:] if header.startswith("data:") else "image/jpeg"
-                        if b64_data:
-                            parts.append({"inlineData": {"mimeType": mime_type, "data": b64_data}})
+                elif b_type in ("text", "image", "image_url"):
+                    converted = _content_block_to_gemini_part(block)
+                    if converted is not None:
+                        parts.append(converted)
 
         if parts:
             if gemini_contents and gemini_contents[-1].get("role") == role:

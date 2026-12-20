@@ -14,7 +14,10 @@ from monika.application.analysis.validators._decision_validator_helpers import (
     extract_binary_prob,
     resolve_native_decision_client,
 )
-from monika.application.analysis.validators.multi_tf_chart_renderer import render_multi_tf_chart_png
+from monika.application.analysis.validators.multi_tf_chart_renderer import (
+    compute_zoma_structural_telemetry,
+    render_multi_tf_chart_png,
+)
 from monika.application.analytics._institutional_chart_renderer import (
     _get_tv_dark_style,
     _normalize_ohlcv_df,
@@ -25,52 +28,6 @@ from monika.core.primitives.decision_primitives import (
     normalize_decisions_questions,
     safe_finite_float as _finite_float,
 )
-
-
-def compute_zoma_structural_telemetry(
-    df: pd.DataFrame,
-    *,
-    direction: str,
-    entry_price: float,
-    stop_loss: float,
-    take_profit: float,
-    blocking_sr_level: Optional[float] = None,
-) -> tuple[dict[str, Any], list[int]]:
-    """Compute exact OHLCV structural ratios cleanly so the visual model never estimates geometry."""
-    n_bars = len(df)
-    recent_start = max(0, n_bars - 22)
-    dir_up = direction.strip().upper()
-    closes = df["Close"]
-    lows = df["Low"].tolist()
-    highs = df["High"].tolist()
-
-    ema20 = closes.ewm(span=20, adjust=False).mean()
-    ema50 = closes.ewm(span=50, adjust=False).mean()
-
-    if dir_up == "BUY":
-        sl_pierce_bars = [i for i in range(recent_start, n_bars) if float(lows[i]) <= stop_loss]
-        dist_ratio = (
-            round((blocking_sr_level - entry_price) / max(1e-6, take_profit - entry_price), 3)
-            if blocking_sr_level is not None
-            else 1.0
-        )
-        ema_aligned = bool(float(ema20.iloc[-1]) > float(ema50.iloc[-1]))
-    else:
-        sl_pierce_bars = [i for i in range(recent_start, n_bars) if float(highs[i]) >= stop_loss]
-        dist_ratio = (
-            round((entry_price - blocking_sr_level) / max(1e-6, entry_price - take_profit), 3)
-            if blocking_sr_level is not None
-            else 1.0
-        )
-        ema_aligned = bool(float(ema20.iloc[-1]) < float(ema50.iloc[-1]))
-
-    telemetry = {
-        "recent_22bar_wick_pierces_beyond_sl": len(sl_pierce_bars),
-        "ema20_vs_ema50_aligned": ema_aligned,
-        "dist_to_blocking_sr_fraction_of_tp": dist_ratio,
-        "n_bars": n_bars,
-    }
-    return telemetry, sl_pierce_bars
 
 
 def _derive_blocking_sr_level(
@@ -105,6 +62,7 @@ def render_zoma_chart_png(
     blocking_sr_level: Any = None,
     timeframe: str = "H1",
     max_bars: int = 80,
+    breakout_bar_time: Any = None,
 ) -> tuple[Optional[str], dict[str, Any]]:
     """Render headless TradingView-dark full-bleed 9x5 PNG with TP/SL boxes and magenta SL-pierce X markers."""
     dir_up = direction.strip().upper()
@@ -143,6 +101,7 @@ def render_zoma_chart_png(
         stop_loss=sl,
         take_profit=tp,
         blocking_sr_level=sr_wall,
+        breakout_bar_time=breakout_bar_time,
     )
     ema20 = df["Close"].ewm(span=20, adjust=False).mean()
     ema50 = df["Close"].ewm(span=50, adjust=False).mean()
@@ -522,6 +481,8 @@ async def audit_charts_batch(
                     stop_loss=item.get("stop_loss"),
                     take_profit=item.get("take_profit"),
                     blocking_sr_level=item.get("blocking_sr_level"),
+                    strategy_id=str(item.get("strategy_id") or "") or None,
+                    breakout_bar_time=item.get("breakout_bar_time"),
                 )
             else:
                 raw_bars = item.get("bars")
@@ -537,6 +498,7 @@ async def audit_charts_batch(
                     take_profit=item.get("take_profit"),
                     blocking_sr_level=item.get("blocking_sr_level"),
                     timeframe=str(item.get("timeframe") or "H1"),
+                    breakout_bar_time=item.get("breakout_bar_time"),
                 )
         if b64 is None:
             outcomes[sym] = {
@@ -588,6 +550,7 @@ async def audit_charts_batch(
                         f"[CHART_{k}: {sym} {direction}] Green Box=TP, Red Box=SL, "
                         f"Yellow dotted=S/R wall, Magenta X=SL pierce wick. "
                         f"recent_22bar_wick_pierces_beyond_sl={meta['recent_22bar_wick_pierces_beyond_sl']}, "
+                        f"recent_post_breakout_sl_pierces={meta.get('recent_post_breakout_sl_pierces', 0)}, "
                         f"ema_aligned={meta['ema20_vs_ema50_aligned']}, "
                         f"dist_to_blocking_sr_fraction_of_tp={meta['dist_to_blocking_sr_fraction_of_tp']}."
                     ),
@@ -652,6 +615,7 @@ async def audit_charts_batch(
                     "text": (
                         f"Cycle Visual Audit #{idx_start + single_idx + 1} for {sym} {direction}: "
                         f"recent_22bar_wick_pierces_beyond_sl={meta['recent_22bar_wick_pierces_beyond_sl']}, "
+                        f"recent_post_breakout_sl_pierces={meta.get('recent_post_breakout_sl_pierces', 0)}, "
                         f"ema_aligned={meta['ema20_vs_ema50_aligned']}, "
                         f"dist_to_blocking_sr_fraction_of_tp={meta['dist_to_blocking_sr_fraction_of_tp']}."
                     ),

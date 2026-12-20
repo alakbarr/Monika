@@ -12590,7 +12590,6 @@
 #### `chart_visual_auditor.py` - *ZOMA (Zero-Output-Token Multimodal Visual Auditor): TradingView overlay renderer + 4-Chart packed auditor.*
 - **Path**: [`src/monika/application/analysis/validators/chart_visual_auditor.py`](src/monika/application/analysis/validators/chart_visual_auditor.py)
 - **Top-Level Functions**:
-  - `compute_zoma_structural_telemetry(df: pd.DataFrame) -> tuple[dict[str, Any], list[int]]`: Compute exact OHLCV structural ratios cleanly so the visual model never estimates geometry.
   - `render_zoma_chart_png(ohlcv_rows: list[dict[str, Any]] | pd.DataFrame) -> tuple[Optional[str], dict[str, Any]]`: Render headless TradingView-dark full-bleed 9x5 PNG with TP/SL boxes and magenta SL-pierce X markers.
   - `async audit_charts_batch(candidates: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]`: Render up to 4 charts per packed multimodal forward pass with QPS-paced single fallback.
 
@@ -12645,6 +12644,7 @@
 #### `multi_tf_chart_renderer.py` - *Institutional 4-panel (D1 + H4 + H1 + M15) headless TradingView-dark chart renderer.*
 - **Path**: [`src/monika/application/analysis/validators/multi_tf_chart_renderer.py`](src/monika/application/analysis/validators/multi_tf_chart_renderer.py)
 - **Top-Level Functions**:
+  - `compute_zoma_structural_telemetry(df: pd.DataFrame) -> tuple[dict[str, Any], list[int]]`: Compute exact OHLCV structural ratios cleanly so the visual model never estimates geometry.
   - `render_multi_tf_chart_png(symbol: str) -> tuple[Optional[str], dict[str, Any]]`: Render 4-panel (D1 + H4 + H1 + M15) causal TradingView-dark chart and return `(b64_png, manifest)`.
 
 #### `output_verifier.py` - *Post-Decision Output Verifier — Closed-loop verification & self-correction.*

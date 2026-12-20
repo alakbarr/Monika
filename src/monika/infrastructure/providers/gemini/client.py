@@ -186,6 +186,13 @@ class GeminiProvider(BaseLLMClient):
         if not system and "system_prompt" in kwargs:
             system = kwargs.pop("system_prompt")
         thinking_level_override = kwargs.pop("thinking_level_override", None)
+        raw_blocks = kwargs.pop("blocks", None)
+        raw_state = kwargs.pop("state", None)
+        eff_blocks = (
+            raw_blocks
+            if isinstance(raw_blocks, (list, tuple))
+            else (raw_state if isinstance(raw_state, (list, tuple)) else None)
+        )
         payload, eff_max_tokens = build_generate_payload(
             self,
             prompt,
@@ -194,6 +201,7 @@ class GeminiProvider(BaseLLMClient):
             max_tokens,
             response_schema,
             thinking_level_override=thinking_level_override,
+            blocks=eff_blocks,
         )
         return await execute_generate_loop(self, payload, eff_max_tokens, max_tokens, kwargs)
 

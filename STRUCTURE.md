@@ -4353,6 +4353,7 @@ Monika/
 │   │   │   │   ├── test_capabilities.py
 │   │   │   │   ├── test_capabilities_and_structured.py
 │   │   │   │   ├── test_claude_agent_provider.py
+│   │   │   │   ├── test_commit5_gemini_vision_and_telemetry.py
 │   │   │   │   ├── test_config_resolver.py
 │   │   │   │   ├── test_cost_tracker_and_budget_decoupling.py
 │   │   │   │   ├── test_error_classifier.py
@@ -4792,4 +4793,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 467 | **Total Tracked Files**: 4294
+**Total Tracked Directories**: 467 | **Total Tracked Files**: 4295
