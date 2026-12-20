@@ -136,6 +136,7 @@ Monika/
 │       │   ├── analysis/
 │       │   │   ├── arbitration/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _arbitration_constants.py
 │       │   │   │   ├── arbitration_concordant.py
 │       │   │   │   ├── arbitration_conflicts.py
 │       │   │   │   ├── arbitration_entry.py
@@ -815,6 +816,7 @@ Monika/
 │       │   │   │   │   ├── quant_arbitration.py
 │       │   │   │   │   └── rejection_auditor.py
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _risk_gate_group_count.py
 │       │   │   │   ├── data_node.py
 │       │   │   │   ├── debate_node.py
 │       │   │   │   ├── execution_node.py
@@ -894,6 +896,7 @@ Monika/
 │       │   │   ├── _cycle_maintenance.py
 │       │   │   ├── _cycle_reporting.py
 │       │   │   ├── _decision_context_builders.py
+│       │   │   ├── _edge_calendar_and_expiry.py
 │       │   │   ├── _edge_strategy_evaluators.py
 │       │   │   ├── _graph_cycle_helpers.py
 │       │   │   ├── _graph_cycle_maintenance.py
@@ -1244,6 +1247,7 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   ├── ev_rr_policy.py
 │       │   │   ├── quant_scorecard.py
+│       │   │   ├── timesfm_routing.py
 │       │   │   └── trailing_math.py
 │       │   ├── security/
 │       │   │   ├── __init__.py
@@ -1333,6 +1337,7 @@ Monika/
 │       │   │   └── trade_trigger.py
 │       │   ├── execution/
 │       │   │   ├── __init__.py
+│       │   │   ├── _emulator_custom_exits.py
 │       │   │   ├── bracket_optimizer.py
 │       │   │   ├── broker_plugin.py
 │       │   │   ├── market_friction.py
@@ -1802,6 +1807,7 @@ Monika/
 │       │   │   ├── risk_gate.py
 │       │   │   ├── risk_rule_plugin.py
 │       │   │   ├── risk_state_manager.py
+│       │   │   ├── spread_limits.py
 │       │   │   ├── timesfm_math.py
 │       │   │   └── trade_proposal.py
 │       │   └── __init__.py
@@ -1855,6 +1861,7 @@ Monika/
 │       │   │   │   ├── _history_helpers.py
 │       │   │   │   ├── _ipc_protocol.py
 │       │   │   │   ├── _market_data_ticks_dom.py
+│       │   │   │   ├── _order_ops_validation.py
 │       │   │   │   ├── _order_reconciliation.py
 │       │   │   │   ├── _pending_ops.py
 │       │   │   │   ├── _process_worker.py
@@ -3685,6 +3692,7 @@ Monika/
 │   │   │   │   │   ├── test_self_healing_executor.py
 │   │   │   │   │   ├── test_service_base.py
 │   │   │   │   │   └── test_tranche_execution.py
+│   │   │   │   ├── test_commit1_execution_hardening.py
 │   │   │   │   ├── test_execution_100pct_coverage.py
 │   │   │   │   └── test_execution_service_adapter_wiring.py
 │   │   │   ├── governance/
@@ -4769,4 +4777,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 467 | **Total Tracked Files**: 4271
+**Total Tracked Directories**: 467 | **Total Tracked Files**: 4279

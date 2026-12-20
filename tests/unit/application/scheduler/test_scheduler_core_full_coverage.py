@@ -337,7 +337,9 @@ class _FakeLlmRuntime:
         timeframe: str = "H1",
         horizon_steps: int = 24,
         respect_cache_ttl_hours: Optional[float] = None,
+        context_length: Optional[int] = None,
     ) -> None:
+        del context_length
         if self.timesfm_error is not None:
             raise self.timesfm_error
 

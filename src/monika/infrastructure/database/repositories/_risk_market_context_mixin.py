@@ -171,7 +171,19 @@ class _RiskMarketContextComponent(_RiskRepositoryBase):
         rec = res.scalar_one_or_none()
         if rec and rec.quantiles_json:
             try:
-                quantiles = json.loads(rec.quantiles_json)
+                from monika.infrastructure.ml.timesfm.quantiles import extract_quantile_series
+
+                parsed_q = json.loads(rec.quantiles_json)
+                sota_meta: Optional[Dict[str, Any]] = None
+                if isinstance(parsed_q, dict):
+                    raw_meta = parsed_q.get("_sota_meta")
+                    if isinstance(raw_meta, dict):
+                        sota_meta = raw_meta
+                    quantiles: Any = extract_quantile_series(parsed_q) or {
+                        k: v for k, v in parsed_q.items() if k != "_sota_meta"
+                    }
+                else:
+                    quantiles = parsed_q
                 raw_env = getattr(rec, "reachability_envelope", None)
                 envelope = json.loads(raw_env) if isinstance(raw_env, str) and raw_env else []
 
@@ -185,7 +197,7 @@ class _RiskMarketContextComponent(_RiskRepositoryBase):
                 raw_vol = getattr(rec, "volatility_expansion_ratio", None)
                 raw_horizon = getattr(rec, "horizon_steps", None)
                 raw_backend = getattr(rec, "model_backend", None)
-                return {
+                out_dict: Dict[str, Any] = {
                     "id": getattr(rec, "id", None),
                     "symbol": symbol,
                     "timeframe": timeframe,
@@ -199,6 +211,9 @@ class _RiskMarketContextComponent(_RiskRepositoryBase):
                     "model_backend": raw_backend if isinstance(raw_backend, str) else "neural_timesfm_3.0",
                     "is_fallback": False,
                 }
+                if sota_meta is not None:
+                    out_dict["sota_meta"] = sota_meta
+                return out_dict
             except ValueError, TypeError:
                 return None
         return None

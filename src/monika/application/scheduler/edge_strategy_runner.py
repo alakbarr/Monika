@@ -535,21 +535,52 @@ class EdgeStrategyRunner:
                 pending_routes.append((best_rank, best_conf, symbol, candidates, now_ts, regime_dict))
 
             # Phase 1b: On-Demand TimesFM 3-frame market-neutral gate & 50/50 blend slot re-ranking
-            try:
-                from monika.domain.ports.runtime_ports import get_timesfm_engine
-
-                _tfm_cls = get_timesfm_engine()
-                if _tfm_cls is not None and pending_routes:
-                    _tfm_engine = _tfm_cls(self.settings)
-                    if hasattr(_tfm_engine, "apply_equity_3frame_gate_and_rerank"):
-                        pending_routes = await _tfm_engine.apply_equity_3frame_gate_and_rerank(session, pending_routes)
-            except Exception as tfm_mr_err:
-                logger.warning(f"[EdgeStrategyRunner] TimesFM 3-frame MR gate skipped (non-fatal): {tfm_mr_err}")
+            pending_routes = await self._apply_timesfm_3frame_gate(session, pending_routes)
 
             # Phase 2: Dispatch cross-sectionally by descending ranking_score (e.g. SharpeMom60 / TimesFM 50-50 blend) before slot caps
             pending_routes.sort(key=lambda item: (-item[0], -item[1], item[2]))
             for _, _, sym_out, cands_out, ts_out, reg_out in pending_routes:
                 await arbitrate_and_route_candidates(self, session, sym_out, cands_out, ts_out, reg_out)
+
+    @staticmethod
+    def _resolve_live_benchmark_quote(settings: dict[str, Any]) -> tuple[float, datetime] | None:
+        """Read fresh live benchmark quote (default US500) from MarketSnapshotService."""
+        from monika.application.services.market_snapshot_service import MarketSnapshotService
+        from monika.core.config.settings import get_timesfm_config
+
+        tfm_cfg = get_timesfm_config(settings)
+        mr_cfg = tfm_cfg.get("mean_reversion_gate")
+        bench_sym = str((mr_cfg if isinstance(mr_cfg, dict) else {}).get("benchmark_symbol", "US500"))
+        snap_svc = MarketSnapshotService.get_instance()
+        for tf_try in ("D1", "M15", "H1"):
+            snap = snap_svc.get_snapshot(bench_sym, tf_try, max_age_seconds=900.0)
+            if snap is not None and math.isfinite(snap.close) and snap.close > 0.0:
+                return (float(snap.close), snap.timestamp)
+        return None
+
+    async def _apply_timesfm_3frame_gate(
+        self,
+        session: Any,
+        pending_routes: list[tuple[float, float, str, list[Any], float, Any]],
+    ) -> list[tuple[float, float, str, list[Any], float, Any]]:
+        if not pending_routes:
+            return pending_routes
+        try:
+            from monika.domain.ports.runtime_ports import get_timesfm_engine
+
+            _tfm_cls = get_timesfm_engine()
+            if _tfm_cls is None:
+                return pending_routes
+            _tfm_engine = _tfm_cls(self.settings)
+            if not hasattr(_tfm_engine, "apply_equity_3frame_gate_and_rerank"):
+                return pending_routes
+            bench_quote = self._resolve_live_benchmark_quote(self.settings)
+            return await _tfm_engine.apply_equity_3frame_gate_and_rerank(
+                session, pending_routes, benchmark_live_quote=bench_quote
+            )
+        except Exception as tfm_mr_err:
+            logger.warning(f"[EdgeStrategyRunner] TimesFM 3-frame MR gate skipped (non-fatal): {tfm_mr_err}")
+            return pending_routes
 
     async def _is_disabled(self, session, strategy_id: str, symbol: str) -> bool:
         val = await _risk_store().get_system_config_value(

@@ -294,13 +294,15 @@ class TimesFMEngine:
         timeframe: str = "H1",
         horizon_steps: int = 24,
         as_of: Optional[datetime] = None,
+        context_length: Optional[int] = None,
     ) -> Optional[Dict[str, Any]]:
         """Generate multi-quantile TimesFM 3.0 forecast for one symbol."""
         if not self.enabled:
             return None
 
+        eff_context_length = int(context_length or self.context_length)
         target_df, covariates = await self._fetch_multivariate_series(
-            session, symbol, timeframe=timeframe, limit=self.context_length, as_of=as_of
+            session, symbol, timeframe=timeframe, limit=eff_context_length, as_of=as_of
         )
 
         if target_df.empty:
@@ -319,16 +321,24 @@ class TimesFMEngine:
             )
 
         quantiles: Optional[Dict[str, List[float]]] = None
+        sota_meta: Optional[Dict[str, Any]] = None
         model_backend = "statistical_garch_fallback"
         is_fallback = True
         input_ts = target_df["close"].astype(float).to_numpy(dtype=float)
 
         if self.mode == "sidecar" and self.representation == "sota_hedge_pool" and self.use_batch_endpoint:
-            pool_q = await self._compute_sota_pool_via_sidecar(
-                session, symbol, target_df, timeframe, horizon_steps, as_of=as_of
+            pool_res = await self._compute_sota_pool_via_sidecar(
+                session,
+                symbol,
+                target_df,
+                timeframe,
+                horizon_steps,
+                as_of=as_of,
+                baseline_atr=baseline_atr,
+                context_length=eff_context_length,
             )
-            if pool_q is not None:
-                quantiles = pool_q
+            if pool_res is not None:
+                quantiles, sota_meta = pool_res
                 model_backend = "neural_timesfm_3.0_sota_pool"
                 is_fallback = False
 
@@ -358,7 +368,7 @@ class TimesFMEngine:
 
         metrics = self._compute_metrics_from_quantiles(quantiles, baseline_atr, current_price)
         now = as_of or clock.now()
-        return {
+        out_fc: Dict[str, Any] = {
             "symbol": symbol,
             "timeframe": timeframe,
             "generated_at": now,
@@ -373,6 +383,9 @@ class TimesFMEngine:
             "model_backend": model_backend,
             "is_fallback": is_fallback,
         }
+        if sota_meta is not None:
+            out_fc["sota_meta"] = sota_meta
+        return out_fc
 
     async def _compute_sota_pool_via_sidecar(
         self,
@@ -383,7 +396,9 @@ class TimesFMEngine:
         horizon_steps: int,
         *,
         as_of: Optional[datetime] = None,
-    ) -> Optional[Dict[str, List[float]]]:
+        baseline_atr: float = 0.0,
+        context_length: Optional[int] = None,
+    ) -> Optional[Tuple[Dict[str, List[float]], Dict[str, Any]]]:
         return await _compute_sota_pool(
             self,
             session,
@@ -393,6 +408,8 @@ class TimesFMEngine:
             horizon_steps,
             batch_predict_fn=predict_batch_via_sidecar_http,
             as_of=as_of,
+            baseline_atr=baseline_atr,
+            context_length=context_length,
         )
 
     async def _update_realized_calibration(
@@ -412,7 +429,9 @@ class TimesFMEngine:
         benchmark_symbol: str = "US500",
         beta_window_bars: int = 60,
         horizon_steps: int = 5,
-    ) -> Dict[str, Dict[str, Any]]:
+        benchmark_live_quote: Optional[Tuple[float, datetime]] = None,
+        as_of: Optional[datetime] = None,
+    ) -> Dict[Tuple[str, str], Dict[str, Any]]:
         return await _eval_3frame_batch(
             self,
             session,
@@ -421,6 +440,8 @@ class TimesFMEngine:
             benchmark_symbol=benchmark_symbol,
             beta_window_bars=beta_window_bars,
             horizon_steps=horizon_steps,
+            benchmark_live_quote=benchmark_live_quote,
+            as_of=as_of,
         )
 
     async def apply_equity_3frame_gate_and_rerank(
@@ -429,6 +450,7 @@ class TimesFMEngine:
         pending_routes: List[Tuple[float, float, str, List[Any], float, Any]],
         *,
         trade_date: Optional[datetime] = None,
+        benchmark_live_quote: Optional[Tuple[float, datetime]] = None,
     ) -> List[Tuple[float, float, str, List[Any], float, Any]]:
         return await _apply_3frame_gate(
             self,
@@ -436,6 +458,7 @@ class TimesFMEngine:
             pending_routes,
             batch_predict_fn=predict_batch_via_sidecar_http,
             trade_date=trade_date,
+            benchmark_live_quote=benchmark_live_quote,
         )
 
     async def save_forecast(self, session: AsyncSession, forecast_dict: Dict[str, Any]) -> TimesFMForecast:
@@ -483,6 +506,7 @@ class TimesFMEngine:
         timeframe: str = "H1",
         horizon_steps: int = 24,
         respect_cache_ttl_hours: Optional[float] = None,
+        context_length: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Batch generation across all symbols in the asset universe with per-symbol savepoint isolation."""
         if not self.enabled:
@@ -547,7 +571,10 @@ class TimesFMEngine:
             try:
                 async with _symbol_tx_scope(session):
                     await self._update_realized_calibration(session, sym, timeframe, horizon_steps)
-                    fc = await self.compute_forecast(session, sym, timeframe=timeframe, horizon_steps=horizon_steps)
+                    compute_kwargs: Dict[str, Any] = {"timeframe": timeframe, "horizon_steps": horizon_steps}
+                    if context_length is not None:
+                        compute_kwargs["context_length"] = context_length
+                    fc = await self.compute_forecast(session, sym, **compute_kwargs)
                     if fc and not fc.get("is_fallback", False):
                         await self.save_forecast(session, fc)
                         results[sym] = {

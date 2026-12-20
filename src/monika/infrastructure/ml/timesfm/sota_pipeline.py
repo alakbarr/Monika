@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from bisect import bisect_right
-from collections.abc import Awaitable, Callable
-from datetime import datetime
+from bisect import bisect_left, bisect_right
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from datetime import date, datetime, timezone
 import json
 import logging
 import math
@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
 from monika.domain.risk.timesfm_math import (
+    QUANTILE_KEYS,
     compute_3frame_composite_score,
     compute_ols_beta_causal,
     compute_trade_tail_metrics,
@@ -26,7 +27,7 @@ from monika.infrastructure.database.domain_models.market import PriceOHLCV
 from monika.infrastructure.database.models import TimesFMForecast
 from monika.infrastructure.ml.timesfm.calibration import (
     CausalExpandingScoreTracker,
-    build_sota_pool_quantiles,
+    build_sota_pool_with_meta,
     compute_context_log_returns_and_yz,
     evaluate_and_update_calibration_state,
     load_calibration_state,
@@ -34,12 +35,49 @@ from monika.infrastructure.ml.timesfm.calibration import (
     save_calibration_state,
     utc_date_iso,
 )
+from monika.infrastructure.ml.timesfm.quantiles import extract_quantile_series
 from monika.infrastructure.ml.timesfm.repository import fetch_cross_asset_yz_covariates
 from monika.infrastructure.ml.timesfm.sidecar import is_sidecar_circuit_open
 
 logger = logging.getLogger("TradingAgent.TimesFMEngine")
 
 BatchPredictFn = Callable[..., Awaitable[Optional[List[Dict[str, List[float]]]]]]
+_MAX_BENCHMARK_LIVE_AGE_SECONDS = 900.0
+_MAX_BENCHMARK_D1_STALE_TRADING_DAYS = 5
+
+
+def _ensure_utc(dt: datetime) -> datetime:
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def _compute_unit_matched_expert_losses(
+    sota_meta: Mapping[str, Any] | None,
+    actual_ret: float,
+) -> Optional[List[float]]:
+    """Evaluate causal return-space Pinball Loss (bps) for each active SOTA pool expert."""
+    if not isinstance(sota_meta, Mapping) or not math.isfinite(actual_ret):
+        return None
+    raw_deciles = sota_meta.get("experts_ret_deciles")
+    if not isinstance(raw_deciles, Mapping):
+        return None
+    lr_dec = raw_deciles.get("logret")
+    yz_dec = raw_deciles.get("yz")
+    if not (isinstance(lr_dec, list) and len(lr_dec) >= 9 and isinstance(yz_dec, list) and len(yz_dec) >= 9):
+        return None
+    lr_vals = [float(x) for x in lr_dec[:9]]
+    yz_vals = [float(x) for x in yz_dec[:9]]
+    if not (all(math.isfinite(x) for x in lr_vals) and all(math.isfinite(x) for x in yz_vals)):
+        return None
+    losses: List[float] = [
+        pinball_loss_bps(actual_ret, lr_vals),
+        pinball_loss_bps(actual_ret, yz_vals),
+    ]
+    yzc_dec = raw_deciles.get("yz_cross")
+    if isinstance(yzc_dec, list) and len(yzc_dec) >= 9:
+        yzc_vals = [float(x) for x in yzc_dec[:9]]
+        if all(math.isfinite(x) for x in yzc_vals):
+            losses.append(pinball_loss_bps(actual_ret, yzc_vals))
+    return losses
 
 
 async def compute_sota_pool_via_sidecar(
@@ -52,13 +90,16 @@ async def compute_sota_pool_via_sidecar(
     *,
     batch_predict_fn: BatchPredictFn,
     as_of: Optional[datetime] = None,
-) -> Optional[Dict[str, List[float]]]:
+    baseline_atr: float = 0.0,
+    context_length: Optional[int] = None,
+) -> Optional[Tuple[Dict[str, List[float]], Dict[str, Any]]]:
     """Run Pure-TimesFM Online Hedge Pool (LogRet + Yang-Zhang [t6] + CrossYZ) via `/predict_batch`."""
     if not isinstance(target_df, pd.DataFrame) or len(target_df) < 32:
         return None
     if not all(col in target_df.columns for col in ("open", "high", "low", "close")):
         return None
-    lr_ctx, yz_ctx = compute_context_log_returns_and_yz(target_df, engine.context_length)
+    eff_ctx_len = int(context_length or engine.context_length)
+    lr_ctx, yz_ctx = compute_context_log_returns_and_yz(target_df, eff_ctx_len)
     if lr_ctx.size < 16 or yz_ctx.size < 16:
         return None
 
@@ -99,7 +140,8 @@ async def compute_sota_pool_via_sidecar(
         if isinstance(session, AsyncSession) and engine.conformal_cfg.get("enabled", True)
         else {"s_lo": 1.0, "s_hi": 1.0, "hedge_w": [0.45, 0.25, 0.30]}
     )
-    return build_sota_pool_quantiles(
+    gen_dt = as_of or clock.now()
+    return build_sota_pool_with_meta(
         current_price=float(target_df["close"].iloc[-1]),
         log_returns_ctx=lr_ctx,
         log_yz_ctx=yz_ctx,
@@ -111,7 +153,33 @@ async def compute_sota_pool_via_sidecar(
         s_lo=float(cal_state.get("s_lo", 1.0)),
         s_hi=float(cal_state.get("s_hi", 1.0)),
         use_student_t6=bool(engine.conformal_cfg.get("use_student_t6", True)),
+        baseline_atr=baseline_atr,
+        generated_at=gen_dt,
+        timeframe=timeframe,
+        miscoverage_riskoff=bool(cal_state.get("miscoverage_riskoff", False)),
     )
+
+
+def _resolve_target_bar_index(
+    bar_epochs: List[float],
+    gen_pos: int,
+    horizon_steps: int,
+    sota_meta: Mapping[str, Any] | None,
+) -> Optional[int]:
+    """Resolve realized target bar using timestamp-matched `target_resolve_utc` or legacy bar offset."""
+    if isinstance(sota_meta, Mapping):
+        raw_target = sota_meta.get("target_resolve_utc")
+        if isinstance(raw_target, str) and raw_target.strip():
+            try:
+                target_dt = _ensure_utc(datetime.fromisoformat(raw_target.replace("Z", "+00:00")))
+                idx = bisect_left(bar_epochs, float(target_dt.timestamp()))
+                if gen_pos < idx < len(bar_epochs):
+                    return idx
+                return None
+            except ValueError as exc:
+                logger.debug("Ignoring invalid target_resolve_utc '%s': %s", raw_target, exc)
+    legacy_idx = gen_pos + int(horizon_steps)
+    return legacy_idx if (0 <= gen_pos and legacy_idx < len(bar_epochs)) else None
 
 
 async def update_realized_calibration(
@@ -121,7 +189,7 @@ async def update_realized_calibration(
     timeframe: str,
     horizon_steps: int,
 ) -> None:
-    """Strictly causal closed-loop Split-Tail ACI + Rust residual update from realized DB bars."""
+    """Strictly causal closed-loop Split-Tail ACI + unit-matched Online Hedge update from realized DB bars."""
     if not (isinstance(session, AsyncSession) and engine.conformal_cfg.get("enabled", True)):
         return
     try:
@@ -155,6 +223,7 @@ async def update_realized_calibration(
         preds: List[float] = []
         last_ret: Optional[float] = None
         last_q_ret: Optional[List[float]] = None
+        last_expert_losses: Optional[List[float]] = None
         for fc in fc_rows:
             gen = pd.Timestamp(fc.generated_at)
             if not isinstance(gen, pd.Timestamp):
@@ -162,18 +231,30 @@ async def update_realized_calibration(
             if gen.tzinfo is None:
                 gen = gen.tz_localize("UTC")
             pos = bisect_right(bar_epochs, float(gen.timestamp())) - 1
-            if pos < 0 or pos + int(fc.horizon_steps) >= bar_closes.size:
+            if pos < 0:
+                continue
+            raw_q = json.loads(fc.quantiles_json)
+            if not isinstance(raw_q, dict):
+                continue
+            sota_meta = raw_q.get("_sota_meta") if isinstance(raw_q.get("_sota_meta"), dict) else None
+            target_idx = _resolve_target_bar_index(bar_epochs, pos, int(fc.horizon_steps), sota_meta)
+            if target_idx is None:
                 continue
             cur_c = float(bar_closes[pos])
-            real_c = float(bar_closes[pos + int(fc.horizon_steps)])
-            if cur_c <= 0.0:
+            real_c = float(bar_closes[target_idx])
+            if not (math.isfinite(cur_c) and cur_c > 0.0 and math.isfinite(real_c) and real_c > 0.0):
                 continue
-            q_dict = json.loads(fc.quantiles_json)
-            q_end = [float(q_dict[f"q{k * 10}"][-1]) for k in range(1, 10)]
+            q_series = extract_quantile_series(raw_q)
+            if not all(k in q_series and len(q_series[k]) > 0 for k in QUANTILE_KEYS):
+                continue
+            q_end = [float(q_series[k][-1]) for k in QUANTILE_KEYS]
+            if not all(math.isfinite(v) and v > 0.0 for v in q_end):
+                continue
             actuals.append(real_c)
             preds.append(q_end[4])
             last_ret = math.log(real_c / cur_c)
-            last_q_ret = [math.log(max(1e-9, v) / cur_c) for v in q_end]
+            last_q_ret = [math.log(v / cur_c) for v in q_end]
+            last_expert_losses = _compute_unit_matched_expert_losses(sota_meta, last_ret)
         if last_ret is None or last_q_ret is None:
             return
         cur_state = await load_calibration_state(session, symbol, timeframe)
@@ -184,7 +265,7 @@ async def update_realized_calibration(
             predicted_q50s=preds,
             last_actual_ret=last_ret,
             last_q_ret_deciles=last_q_ret,
-            expert_losses_bps=None,
+            expert_losses_bps=last_expert_losses,
             conformal_cfg=engine.conformal_cfg,
         )
         updated["last_pinball_bps"] = round(pb_bps, 2)
@@ -194,9 +275,78 @@ async def update_realized_calibration(
 
 
 def _normalize_close_series(rows: List[Any]) -> pd.Series:
-    raw_idx = pd.to_datetime([r[0] for r in rows], utc=True)
+    """Normalize DB OHLCV rows to daily UTC close series, rejecting non-finite or non-positive values."""
+    valid_ts: List[Any] = []
+    valid_vals: List[float] = []
+    for row in rows:
+        try:
+            val = float(row[1])
+        except TypeError, ValueError:
+            continue
+        if math.isfinite(val) and val > 0.0:
+            valid_ts.append(row[0])
+            valid_vals.append(val)
+    if not valid_vals:
+        return pd.Series(dtype=np.float64)
+    raw_idx = pd.to_datetime(valid_ts, utc=True)
     idx = pd.DatetimeIndex([ts.replace(hour=0, minute=0, second=0, microsecond=0) for ts in raw_idx])
-    return pd.Series([float(r[1]) for r in rows], index=idx).groupby(level=0).last().sort_index()
+    return pd.Series(valid_vals, index=idx, dtype=np.float64).groupby(level=0).last().sort_index()
+
+
+def _validate_live_benchmark_quote(
+    benchmark_live_quote: Optional[Tuple[float, datetime]],
+    ref_now: datetime,
+) -> Optional[float]:
+    """Validate contemporaneous live US500 quote freshness (<=15m) and finiteness."""
+    if benchmark_live_quote is None:
+        return None
+    raw_px, raw_ts = benchmark_live_quote
+    try:
+        px = float(raw_px)
+    except TypeError, ValueError:
+        return None
+    if not (math.isfinite(px) and px > 0.0) or not isinstance(raw_ts, datetime):
+        return None
+    age_sec = (_ensure_utc(ref_now) - _ensure_utc(raw_ts)).total_seconds()
+    if age_sec < -120.0 or age_sec > _MAX_BENCHMARK_LIVE_AGE_SECONDS:
+        return None
+    return px
+
+
+def _is_benchmark_series_fresh(spx_ser: pd.Series, today_utc: datetime) -> bool:
+    if len(spx_ser) < 40:
+        return False
+    last_ts = pd.Timestamp(str(spx_ser.index[-1]))
+    if not isinstance(last_ts, pd.Timestamp):
+        return False
+    last_d = last_ts.date()
+    if not isinstance(last_d, date):
+        return False
+    bdays = int(np.busday_count(last_d.isoformat(), today_utc.date().isoformat()))
+    return 0 <= bdays <= _MAX_BENCHMARK_D1_STALE_TRADING_DAYS
+
+
+def _delta_log_to_price_quantiles(
+    q_log: Mapping[str, Sequence[float]],
+    anchor_log: float,
+    entry_px: float,
+) -> Optional[Dict[str, List[float]]]:
+    """Convert log-price forecast quantiles via bounded delta log-return clip around `anchor_log`."""
+    if not (math.isfinite(anchor_log) and math.isfinite(entry_px) and entry_px > 0.0):
+        return None
+    q_clean = extract_quantile_series(q_log)
+    if not q_clean:
+        return None
+    out: Dict[str, List[float]] = {}
+    for k, vals in q_clean.items():
+        px_list: List[float] = []
+        for v in vals:
+            if not math.isfinite(v):
+                return None
+            delta = max(-1.0, min(1.0, float(v) - anchor_log))
+            px_list.append(entry_px * math.exp(delta))
+        out[k] = px_list
+    return out
 
 
 async def evaluate_equity_candidates_3frame_batch(
@@ -208,55 +358,97 @@ async def evaluate_equity_candidates_3frame_batch(
     benchmark_symbol: str = "US500",
     beta_window_bars: int = 60,
     horizon_steps: int = 5,
-) -> Dict[str, Dict[str, Any]]:
+    benchmark_live_quote: Optional[Tuple[float, datetime]] = None,
+    as_of: Optional[datetime] = None,
+) -> Dict[Tuple[str, str], Dict[str, Any]]:
     """Evaluate 09:30 ET equity candidates across 3 market-neutral TimesFM frames in 1 batch."""
-    if not (engine.enabled and engine.mode == "sidecar" and candidates):
+    if not (engine.enabled and candidates):
+        return {}
+    if engine.mode != "sidecar":
+        logger.warning(
+            "[TimesFMEngine] 3-frame equity gate skipped because mode=%r != 'sidecar' (%d candidates).",
+            engine.mode,
+            len(candidates),
+        )
         return {}
     if is_sidecar_circuit_open(engine.sidecar_url):
         return {}
     engine.trigger_autospawn_async()
 
-    spx_stmt = (
-        select(PriceOHLCV.timestamp, PriceOHLCV.close)
-        .where(PriceOHLCV.symbol == benchmark_symbol, PriceOHLCV.timeframe == "D1")
-        .order_by(PriceOHLCV.timestamp.desc())
-        .limit(160)
-    )
-    spx_rows = list(reversed((await session.execute(spx_stmt)).all()))
-    spx_ser = _normalize_close_series(spx_rows) if len(spx_rows) >= 40 else None
+    ref_now = _ensure_utc(as_of or clock.now())
+    today_utc = ref_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    live_bench_px = _validate_live_benchmark_quote(benchmark_live_quote, ref_now)
 
-    items: List[Dict[str, Any]] = []
-    meta_plan: List[Tuple[str, float, float, float, float, bool]] = []
-    for cand in candidates:
-        sym = str(cand["symbol"])
-        entry_px = float(cand["entry_price"])
-        sl_px = float(cand["stop_loss"])
-        atr_val = float(cand["atr"])
-        eq_stmt = (
+    spx_ser: Optional[pd.Series] = None
+    if live_bench_px is not None:
+        spx_stmt = (
             select(PriceOHLCV.timestamp, PriceOHLCV.close)
-            .where(PriceOHLCV.symbol == sym, PriceOHLCV.timeframe == "D1")
+            .where(
+                PriceOHLCV.symbol == benchmark_symbol,
+                PriceOHLCV.timeframe == "D1",
+                PriceOHLCV.timestamp < today_utc,
+            )
             .order_by(PriceOHLCV.timestamp.desc())
             .limit(160)
         )
-        eq_rows = list(reversed((await session.execute(eq_stmt)).all()))
-        if len(eq_rows) < 40:
+        spx_rows = list(reversed((await session.execute(spx_stmt)).all()))
+        cand_spx = _normalize_close_series(spx_rows)
+        if _is_benchmark_series_fresh(cand_spx, today_utc):
+            spx_ser = cand_spx
+        else:
+            logger.debug("[TimesFMEngine] Benchmark %s D1 series stale/short; degrading to 1-frame.", benchmark_symbol)
+    else:
+        logger.debug(
+            "[TimesFMEngine] Live %s quote missing/stale; degrading 3-frame batch cleanly to 1-frame lp_stock.",
+            benchmark_symbol,
+        )
+
+    eq_cache: Dict[str, pd.Series] = {}
+    items: List[Dict[str, Any]] = []
+    meta_plan: List[Tuple[str, str, float, float, float, float, bool]] = []
+    for cand in candidates:
+        sym = str(cand["symbol"])
+        sid = str(cand.get("strategy_id") or "")
+        entry_px = float(cand["entry_price"])
+        sl_px = float(cand["stop_loss"])
+        atr_val = float(cand["atr"])
+        if not (
+            math.isfinite(entry_px)
+            and entry_px > 0.0
+            and math.isfinite(sl_px)
+            and sl_px >= 0.0
+            and math.isfinite(atr_val)
+            and atr_val >= 0.0
+        ):
+            logger.warning("[TimesFMEngine] Skipping invalid 3-frame candidate %s/%s (non-finite inputs).", sid, sym)
             continue
-        eq_ser = _normalize_close_series(eq_rows)
-        closes = eq_ser.to_numpy(dtype=np.float64)
-        if entry_px > 0.0:
-            closes = np.append(closes, entry_px)[-128:]
-        lp_stock = np.log(np.maximum(closes, 1e-9))
+
+        if sym not in eq_cache:
+            eq_stmt = (
+                select(PriceOHLCV.timestamp, PriceOHLCV.close)
+                .where(PriceOHLCV.symbol == sym, PriceOHLCV.timeframe == "D1", PriceOHLCV.timestamp < today_utc)
+                .order_by(PriceOHLCV.timestamp.desc())
+                .limit(160)
+            )
+            eq_rows = list(reversed((await session.execute(eq_stmt)).all()))
+            eq_cache[sym] = _normalize_close_series(eq_rows)
+        eq_ser = eq_cache[sym]
+        if len(eq_ser) < 40:
+            continue
+
+        closes = np.append(eq_ser.to_numpy(dtype=np.float64), entry_px)[-128:]
+        lp_stock = np.log(closes)
 
         has_bench = False
-        if spx_ser is not None:
+        if spx_ser is not None and live_bench_px is not None:
             spx_al = spx_ser.reindex(eq_ser.index, method="ffill").dropna()
             common = eq_ser.index.intersection(spx_al.index)[-127:]
             if len(common) >= 30:
-                lp_s_c = np.log(np.maximum(eq_ser.loc[common].to_numpy(dtype=np.float64), 1e-9))
-                lp_b_c = np.log(np.maximum(spx_al.loc[common].to_numpy(dtype=np.float64), 1e-9))
+                lp_s_c = np.log(eq_ser.loc[common].to_numpy(dtype=np.float64))
+                lp_b_c = np.log(spx_al.loc[common].to_numpy(dtype=np.float64))
                 beta = compute_ols_beta_causal(lp_s_c, lp_b_c, window=beta_window_bars)
-                lp_s_full = np.append(lp_s_c, math.log(max(entry_px, 1e-9)))
-                lp_b_full = np.append(lp_b_c, float(lp_b_c[-1]))
+                lp_s_full = np.append(lp_s_c, math.log(entry_px))
+                lp_b_full = np.append(lp_b_c, math.log(live_bench_px))
                 idio_lp = lp_s_full - beta * lp_b_full
                 items.append(
                     {"context": [float(v) for v in lp_s_full], "horizon": horizon_steps, "use_linear_detrending": False}
@@ -271,13 +463,13 @@ async def evaluate_equity_candidates_3frame_batch(
                         "use_linear_detrending": False,
                     }
                 )
-                meta_plan.append((sym, entry_px, sl_px, atr_val, beta, True))
+                meta_plan.append((sym, sid, entry_px, sl_px, atr_val, beta, True))
                 has_bench = True
         if not has_bench:
             items.append(
                 {"context": [float(v) for v in lp_stock], "horizon": horizon_steps, "use_linear_detrending": False}
             )
-            meta_plan.append((sym, entry_px, sl_px, atr_val, 0.0, False))
+            meta_plan.append((sym, sid, entry_px, sl_px, atr_val, 0.0, False))
 
     if not items:
         return {}
@@ -285,28 +477,35 @@ async def evaluate_equity_candidates_3frame_batch(
     if not raw_results or len(raw_results) != len(items):
         return {}
 
-    out_map: Dict[str, Dict[str, Any]] = {}
+    out_map: Dict[Tuple[str, str], Dict[str, Any]] = {}
     cursor = 0
-    for sym, entry_px, sl_px, atr_val, beta, has_bench in meta_plan:
+    for sym, sid, entry_px, sl_px, atr_val, beta, has_bench in meta_plan:
         lp_q_log = raw_results[cursor]
-        lp_q_px = {k: [math.exp(float(v)) for v in lp_q_log[k]] for k in lp_q_log}
-        lp_m = compute_trade_tail_metrics(lp_q_px, entry_px, sl_px, atr_val)
         if has_bench:
             idio_q_log = raw_results[cursor + 1]
             joint_q_log = raw_results[cursor + 2]
+            lp_s_end = float(items[cursor]["context"][-1])
+            idio_end = float(items[cursor + 1]["context"][-1])
             cursor += 3
-            lp_s_end = float(items[cursor - 3]["context"][-1])
-            idio_end = float(items[cursor - 2]["context"][-1])
-            idio_q_px = {k: [entry_px * math.exp(float(v) - idio_end) for v in idio_q_log[k]] for k in idio_q_log}
-            joint_q_px = {k: [entry_px * math.exp(float(v) - lp_s_end) for v in joint_q_log[k]] for k in joint_q_log}
+            lp_q_px = _delta_log_to_price_quantiles(lp_q_log, lp_s_end, entry_px)
+            idio_q_px = _delta_log_to_price_quantiles(idio_q_log, idio_end, entry_px)
+            joint_q_px = _delta_log_to_price_quantiles(joint_q_log, lp_s_end, entry_px)
+            if lp_q_px is None or idio_q_px is None or joint_q_px is None:
+                continue
+            lp_m = compute_trade_tail_metrics(lp_q_px, entry_px, sl_px, atr_val)
             idio_m = compute_trade_tail_metrics(idio_q_px, entry_px, sl_px, atr_val)
             joint_m = compute_trade_tail_metrics(joint_q_px, entry_px, sl_px, atr_val)
         else:
+            lp_s_end = float(items[cursor]["context"][-1])
             cursor += 1
+            lp_q_px = _delta_log_to_price_quantiles(lp_q_log, lp_s_end, entry_px)
+            if lp_q_px is None:
+                continue
+            lp_m = compute_trade_tail_metrics(lp_q_px, entry_px, sl_px, atr_val)
             idio_m = lp_m
             joint_m = lp_m
         comp = compute_3frame_composite_score(lp_m, joint_m, idio_m)
-        out_map[sym] = {
+        out_map[(sym, sid)] = {
             **comp,
             "lp": lp_m,
             "joint": joint_m,
@@ -324,8 +523,9 @@ async def apply_equity_3frame_gate_and_rerank(
     *,
     batch_predict_fn: BatchPredictFn,
     trade_date: Optional[datetime] = None,
+    benchmark_live_quote: Optional[Tuple[float, datetime]] = None,
 ) -> List[Tuple[float, float, str, List[Any], float, Any]]:
-    """Apply 3-frame market-neutral causal WF gate & 50/50 blend slot re-ranking."""
+    """Apply 3-frame market-neutral causal WF gate & 50/50 blend slot re-ranking per (symbol, strategy)."""
     from monika.core.config.settings import get_timesfm_config
 
     tfm_cfg = get_timesfm_config(engine.settings)
@@ -342,21 +542,28 @@ async def apply_equity_3frame_gate_and_rerank(
     blend_w = float(mr_cfg.get("slot_rerank_blend_weight", 0.50))
 
     batch_cands: List[Dict[str, Any]] = []
+    seen_keys: set[Tuple[str, str]] = set()
+    active_sids: set[str] = set()
     for _rank, _conf, sym, cands, _ts, _reg in pending_routes:
-        lead = cands[0]
-        if getattr(lead, "strategy_id", "") in eval_set:
-            meta = getattr(lead, "meta", None) or {}
-            batch_cands.append(
-                {
-                    "symbol": sym,
-                    "entry_price": float(getattr(lead, "entry_price", 0.0) or 0.0),
-                    "stop_loss": float(getattr(lead, "stop_loss", 0.0) or 0.0),
-                    "atr": float(meta.get("atr", 0.0) or 0.0),
-                }
-            )
+        for cand in cands:
+            sid = str(getattr(cand, "strategy_id", "") or "")
+            if sid in eval_set and (sym, sid) not in seen_keys:
+                seen_keys.add((sym, sid))
+                active_sids.add(sid)
+                meta = getattr(cand, "meta", None) or {}
+                batch_cands.append(
+                    {
+                        "symbol": sym,
+                        "strategy_id": sid,
+                        "entry_price": float(getattr(cand, "entry_price", 0.0) or 0.0),
+                        "stop_loss": float(getattr(cand, "stop_loss", 0.0) or 0.0),
+                        "atr": float(meta.get("atr", 0.0) or 0.0),
+                    }
+                )
     if not batch_cands:
         return pending_routes
 
+    now_dt = trade_date or clock.now()
     frame_map = await evaluate_equity_candidates_3frame_batch(
         engine,
         session,
@@ -364,49 +571,72 @@ async def apply_equity_3frame_gate_and_rerank(
         batch_predict_fn=batch_predict_fn,
         benchmark_symbol=str(mr_cfg.get("benchmark_symbol", "US500")),
         beta_window_bars=int(mr_cfg.get("beta_window_bars", 60)),
+        benchmark_live_quote=benchmark_live_quote,
+        as_of=now_dt,
     )
     if not frame_map:
         if mr_cfg.get("fail_closed_on_unavailable", False):
-            return [item for item in pending_routes if getattr(item[3][0], "strategy_id", "") not in applicable]
+            fail_closed_routes: List[Tuple[float, float, str, List[Any], float, Any]] = []
+            for rank_sc, conf, sym, cands, ts_v, reg in pending_routes:
+                rem = [c for c in cands if str(getattr(c, "strategy_id", "") or "") not in applicable]
+                if rem:
+                    fail_closed_routes.append((rank_sc, conf, sym, rem, ts_v, reg))
+            return fail_closed_routes
         return pending_routes
 
-    now_dt = trade_date or clock.now()
     day_iso = utc_date_iso(now_dt)
-    tracker = await CausalExpandingScoreTracker.load(session)
-    prior_scores = tracker.prior_scores(day_iso)
+    trackers: Dict[str, CausalExpandingScoreTracker] = {}
+    prior_by_sid: Dict[str, List[float]] = {}
+    today_by_sid: Dict[str, List[float]] = {}
+    for sid in sorted(active_sids):
+        tr = await CausalExpandingScoreTracker.load(session, strategy_id=sid)
+        trackers[sid] = tr
+        prior_by_sid[sid] = tr.prior_scores(day_iso)
+        today_by_sid[sid] = []
 
     kept_routes: List[Tuple[float, float, str, List[Any], float, Any]] = []
-    today_scores: List[float] = []
     for rank_sc, conf, sym, cands, ts_v, reg in pending_routes:
-        f_info = frame_map.get(sym)
-        if f_info is None:
-            kept_routes.append((rank_sc, conf, sym, cands, ts_v, reg))
-            continue
-        lead_sid = str(getattr(cands[0], "strategy_id", ""))
-        approved, mult, reason = evaluate_causal_wf_decision(
-            strategy_id=lead_sid,
-            frame_metrics=f_info,
-            prior_scores=prior_scores,
-            gate_cfg=mr_cfg,
-            sizing_cfg=sizing_cfg,
-        )
-        if lead_sid in applicable:
-            today_scores.append(float(f_info.get("clean_sota_score", 0.0)))
-        if not approved:
-            logger.info("[%s/%s] TimesFM 3-frame MR gate rejected candidate: %s", lead_sid, sym, reason)
-            continue
-        tfm_payload = {**f_info, "risk_multiplier": mult, "gate_reason": reason}
+        kept_cands: List[Any] = []
+        cand_ranks: List[float] = []
         for cand in cands:
+            sid = str(getattr(cand, "strategy_id", "") or "")
             c_meta = getattr(cand, "meta", None)
+            base_cand_rank = float(
+                (c_meta if isinstance(c_meta, dict) else {}).get("ranking_score", rank_sc) or rank_sc
+            )
+            f_info = frame_map.get((sym, sid))
+            if f_info is None:
+                kept_cands.append(cand)
+                cand_ranks.append(base_cand_rank)
+                continue
+            approved, mult, reason = evaluate_causal_wf_decision(
+                strategy_id=sid,
+                frame_metrics=f_info,
+                prior_scores=prior_by_sid.get(sid, ()),
+                gate_cfg=mr_cfg,
+                sizing_cfg=sizing_cfg,
+            )
+            if sid in applicable:
+                today_by_sid.setdefault(sid, []).append(float(f_info.get("clean_sota_score", 0.0)))
+            if not approved:
+                logger.info("[%s/%s] TimesFM 3-frame MR gate rejected candidate: %s", sid, sym, reason)
+                continue
+            tfm_payload = {**f_info, "risk_multiplier": mult, "gate_reason": reason}
             if isinstance(c_meta, dict):
                 c_meta["timesfm_3frame"] = tfm_payload
                 c_meta["timesfm_risk_multiplier"] = mult
-        new_rank = (1.0 - blend_w) * float(rank_sc) + blend_w * float(f_info.get("clean_sota_score", 0.0))
-        kept_routes.append((new_rank, conf, sym, cands, ts_v, reg))
+            blended_rank = (1.0 - blend_w) * base_cand_rank + blend_w * float(f_info.get("clean_sota_score", 0.0))
+            kept_cands.append(cand)
+            cand_ranks.append(blended_rank)
+        if kept_cands:
+            new_rank = max(cand_ranks)
+            new_conf = max(float(getattr(c, "confidence", 0.0) or 0.0) for c in kept_cands)
+            kept_routes.append((new_rank, new_conf, sym, kept_cands, ts_v, reg))
 
-    if today_scores:
-        tracker.record_batch(day_iso, today_scores)
-        await tracker.save(session)
+    for sid, scores in today_by_sid.items():
+        if scores:
+            trackers[sid].record_batch(day_iso, scores)
+            await trackers[sid].save(session, strategy_id=sid)
     return kept_routes
 
 

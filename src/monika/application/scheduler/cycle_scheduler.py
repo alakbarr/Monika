@@ -380,16 +380,21 @@ class CycleScheduler:
                     tf_name = str(prof.get("timeframe", "H1"))
                     h_steps = int(prof.get("horizon_steps", 24))
                     ttl_h = float(prof.get("cache_ttl_hours", 3.5))
+                    raw_ctx = prof.get("context_length")
+                    ctx_len = int(raw_ctx) if isinstance(raw_ctx, (int, float)) and int(raw_ctx) >= 16 else None
                     extra_syms: list[str] = open_pos_syms if tf_name == "D1" else []
                     batch_syms: list[str] = list(dict.fromkeys([*target_syms, *extra_syms]))
-                    await _llm_runtime().run_timesfm_universe_forecasts(
-                        settings=self.settings,
-                        symbols=batch_syms,
-                        tx=tfm_sess,
-                        timeframe=tf_name,
-                        horizon_steps=h_steps,
-                        respect_cache_ttl_hours=ttl_h,
-                    )
+                    tfm_kwargs: dict[str, Any] = {
+                        "settings": self.settings,
+                        "symbols": batch_syms,
+                        "tx": tfm_sess,
+                        "timeframe": tf_name,
+                        "horizon_steps": h_steps,
+                        "respect_cache_ttl_hours": ttl_h,
+                    }
+                    if ctx_len is not None:
+                        tfm_kwargs["context_length"] = ctx_len
+                    await _llm_runtime().run_timesfm_universe_forecasts(**tfm_kwargs)
                 await _cycle_store().commit_tx(tx=tfm_sess)
         except Exception as tfm_setup_err:
             logger.warning(f"[PreCycleSetup] TimesFM universe forecast batch error (non-fatal): {tfm_setup_err}")

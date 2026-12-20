@@ -477,6 +477,9 @@ def _should_block_live_http_in_test(force_in_test: bool) -> bool:
     return type(HttpClientFactory.get_instance()) is HttpClientFactory
 
 
+_MAX_CLIENT_BATCH_ITEMS = 32
+
+
 async def predict_via_sidecar_http(
     sidecar_url: str,
     sidecar_timeout: float,
@@ -484,9 +487,11 @@ async def predict_via_sidecar_http(
     horizon_steps: int,
     covariates: Optional[Dict[str, pd.Series]] = None,
     *,
+    past_future_covariates: Optional[List[List[float]]] = None,
     use_linear_detrending: bool = False,
     use_znorm: bool = False,
     make_positive: bool = False,
+    use_symmetric_averaging: bool = False,
     force_in_test: bool = False,
 ) -> Optional[Dict[str, List[float]]]:
     """Call isolated out-of-process TimesFM 3.0 HTTP microservice with 401 token-refresh retry."""
@@ -514,10 +519,20 @@ async def predict_via_sidecar_http(
         "use_linear_detrending": bool(use_linear_detrending),
         "use_znorm": bool(use_znorm),
         "make_positive": bool(make_positive),
+        "use_symmetric_averaging": bool(use_symmetric_averaging),
     }
     covar_dict = _serialize_causal_covariates(covariates)
     if covar_dict:
         payload["past_only_covariates"] = covar_dict
+    if past_future_covariates:
+        pf_rows: List[List[float]] = []
+        for row in past_future_covariates:
+            arr_r = np.asarray(row, dtype=np.float64)
+            if arr_r.size == 0 or not bool(np.all(np.isfinite(arr_r))):
+                logger.warning("[TimesFMEngine] Rejecting non-finite past_future_covariates before sidecar POST.")
+                return None
+            pf_rows.append([float(v) for v in arr_r])
+        payload["past_future_covariates"] = pf_rows
 
     token_fn = _facade_attr("get_timesfm_sidecar_token", get_timesfm_sidecar_token)
     token = token_fn()
@@ -565,7 +580,7 @@ async def predict_batch_via_sidecar_http(
     *,
     force_in_test: bool = False,
 ) -> Optional[List[Dict[str, List[float]]]]:
-    """Call TimesFM sidecar `/predict_batch` (1D + native 2D), with clean 404 fallback to `/predict`."""
+    """Call TimesFM sidecar `/predict_batch` in bounded <=32-item chunks, with clean 404 fallback."""
     import aiohttp
 
     if not items:
@@ -581,31 +596,43 @@ async def predict_batch_via_sidecar_http(
 
     token_fn = _facade_attr("get_timesfm_sidecar_token", get_timesfm_sidecar_token)
     token = token_fn()
+    assembled: List[Dict[str, List[float]]] = []
+    use_fallback_predict = False
     try:
         timeout = aiohttp.ClientTimeout(total=sidecar_timeout)
         client = await HttpClientFactory.get_instance().get_local_session()
-        for attempt in range(2):
-            headers = {"Authorization": f"Bearer {token}"} if token else {}
-            async with client.post(url, json={"items": items}, headers=headers, timeout=timeout) as resp:
-                if resp.status == 200:
-                    reset_sidecar_circuit(sidecar_url)
-                    data = await resp.json()
-                    raw_results = data.get("results")
-                    if isinstance(raw_results, list) and len(raw_results) == len(items):
-                        return raw_results
+        for start in range(0, len(items), _MAX_CLIENT_BATCH_ITEMS):
+            chunk = items[start : start + _MAX_CLIENT_BATCH_ITEMS]
+            chunk_results: Optional[List[Dict[str, List[float]]]] = None
+            for attempt in range(2):
+                headers = {"Authorization": f"Bearer {token}"} if token else {}
+                async with client.post(url, json={"items": chunk}, headers=headers, timeout=timeout) as resp:
+                    if resp.status == 200:
+                        reset_sidecar_circuit(sidecar_url)
+                        data = await resp.json()
+                        raw_results = data.get("results")
+                        if isinstance(raw_results, list) and len(raw_results) == len(chunk):
+                            chunk_results = raw_results
+                            break
+                        return None
+                    if resp.status == 401 and attempt == 0:
+                        refreshed = token_fn()
+                        if refreshed and refreshed != token:
+                            token = refreshed
+                            continue
+                    if resp.status == 404:
+                        use_fallback_predict = True
+                        break
+                    text_err = await resp.text()
+                    if resp.status in (401, 503):
+                        trip_sidecar_circuit(sidecar_url, cooldown_seconds=30.0 if resp.status == 401 else 15.0)
+                    logger.warning(f"[TimesFMEngine] Sidecar batch returned status {resp.status}: {text_err}")
                     return None
-                if resp.status == 401 and attempt == 0:
-                    refreshed = token_fn()
-                    if refreshed and refreshed != token:
-                        token = refreshed
-                        continue
-                if resp.status == 404:
-                    break
-                text_err = await resp.text()
-                if resp.status in (401, 503):
-                    trip_sidecar_circuit(sidecar_url, cooldown_seconds=30.0 if resp.status == 401 else 15.0)
-                logger.warning(f"[TimesFMEngine] Sidecar batch returned status {resp.status}: {text_err}")
+            if use_fallback_predict:
+                break
+            if chunk_results is None:
                 return None
+            assembled.extend(chunk_results)
     except TimeoutError:
         trip_sidecar_circuit(sidecar_url, cooldown_seconds=30.0)
         logger.warning(f"[TimesFMEngine] Sidecar batch timed out after {sidecar_timeout:.1f}s ({url}).")
@@ -614,6 +641,9 @@ async def predict_batch_via_sidecar_http(
         trip_sidecar_circuit(sidecar_url)
         logger.warning(f"[TimesFMEngine] Sidecar batch failed ({type(e).__name__}: {e}) [{url}].")
         return None
+
+    if not use_fallback_predict:
+        return assembled
 
     fallback_out: List[Dict[str, List[float]]] = []
     for item in items:
@@ -624,9 +654,11 @@ async def predict_batch_via_sidecar_http(
             sidecar_timeout,
             np.asarray(item["context"], dtype=np.float64),
             int(item.get("horizon", 24)),
+            past_future_covariates=item.get("past_future_covariates"),
             use_linear_detrending=bool(item.get("use_linear_detrending", False)),
             use_znorm=bool(item.get("use_znorm", False)),
             make_positive=bool(item.get("make_positive", False)),
+            use_symmetric_averaging=bool(item.get("use_symmetric_averaging", False)),
             force_in_test=force_in_test,
         )
         if res_q is None:

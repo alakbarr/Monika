@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import json
 import logging
 import math
@@ -33,6 +33,28 @@ def _cal_config_key(symbol: str, timeframe: str) -> str:
     return f"tfm_cal:{symbol}:{timeframe}"[:100]
 
 
+def _wf_config_key(strategy_id: str | None = None) -> str:
+    sid = (strategy_id or "").strip()
+    return f"{_WF_CONFIG_KEY}:{sid}"[:100] if sid else _WF_CONFIG_KEY
+
+
+_TF_STEP_MINUTES: dict[str, int] = {
+    "M1": 1,
+    "M5": 5,
+    "M15": 15,
+    "M30": 30,
+    "H1": 60,
+    "H4": 240,
+    "D1": 1440,
+    "W1": 10080,
+}
+
+
+def timeframe_step_timedelta(timeframe: str) -> timedelta:
+    """Return canonical bar duration for a TimesFM timeframe label."""
+    return timedelta(minutes=_TF_STEP_MINUTES.get(timeframe.upper().strip(), 60))
+
+
 def pinball_loss_bps(actual_ret: float, q_ret: Sequence[float] | np.ndarray) -> float:
     """Compute discrete multi-quantile Pinball Loss in basis points."""
     arr = np.asarray(q_ret, dtype=np.float64)
@@ -41,7 +63,7 @@ def pinball_loss_bps(actual_ret: float, q_ret: Sequence[float] | np.ndarray) -> 
     return float(np.mean(np.maximum(taus * diff, (taus - 1.0) * diff))) * 10000.0
 
 
-def build_sota_pool_quantiles(
+def build_sota_pool_with_meta(
     *,
     current_price: float,
     log_returns_ctx: np.ndarray,
@@ -54,8 +76,12 @@ def build_sota_pool_quantiles(
     s_lo: float = 1.0,
     s_hi: float = 1.0,
     use_student_t6: bool = True,
-) -> dict[str, list[float]]:
-    """Combine LogRet + Yang-Zhang NeuralVol [t6] + CrossYZ into calibrated quantile price paths."""
+    baseline_atr: float = 0.0,
+    generated_at: datetime | None = None,
+    timeframe: str = "H1",
+    miscoverage_riskoff: bool = False,
+) -> tuple[dict[str, list[float]], dict[str, Any]]:
+    """Combine LogRet + Yang-Zhang NeuralVol [t6] + CrossYZ and emit calibration metadata."""
     z_vec = np.asarray(Z_T6_DECILES if use_student_t6 else Z_NORM_DECILES, dtype=np.float64)
     rms_lr = float(np.sqrt(np.mean(log_returns_ctx**2))) if log_returns_ctx.size > 0 else 0.01
     yz_raw = np.exp(log_yz_ctx)
@@ -76,12 +102,18 @@ def build_sota_pool_quantiles(
 
     out: dict[str, list[float]] = {k: [] for k in QUANTILE_KEYS}
     steps = min(horizon_steps, lr_mat.shape[0], yz_q50.size, yzc_q50.size)
+    last_lr_cum = np.zeros(9, dtype=np.float64)
+    last_sig_yz = 0.0
+    last_sig_yzc = 0.0
     for idx in range(steps):
         sqrt_t = math.sqrt(idx + 1)
         lr_slice = lr_mat[: idx + 1]
         lr_cum = np.sum(lr_slice - lr_slice[:, 4:5], axis=0) / sqrt_t
         sig_yz = float(np.sqrt(np.sum(np.exp(2.0 * yz_q50[: idx + 1])))) * scale_yz
         sig_yzc = float(np.sqrt(np.sum(np.exp(2.0 * yzc_q50[: idx + 1])))) * scale_yz
+        last_lr_cum = lr_cum
+        last_sig_yz = sig_yz
+        last_sig_yzc = sig_yzc
         mix_ret = w_arr[0] * lr_cum + w_arr[1] * (z_vec * sig_yz) + w_arr[2] * (z_vec * sig_yzc)
         med = float(mix_ret[4])
         cal = np.array(
@@ -92,7 +124,77 @@ def build_sota_pool_quantiles(
         px = current_price * np.exp(cal)
         for k, q_name in enumerate(QUANTILE_KEYS):
             out[q_name].append(round(float(px[k]), 5))
-    return out
+
+    if steps > 0 and current_price > 0.0:
+        q90_ret = math.log(max(1e-9, out["q90"][-1]) / current_price)
+        q10_ret = math.log(max(1e-9, out["q10"][-1]) / current_price)
+        sigma_bar = max(rms_lr, 1e-6)
+        h_vr = round(max(0.10, min(5.00, (q90_ret - q10_ret) / (2.880 * sigma_bar * math.sqrt(steps)))), 4)
+        raw_drift = float(np.sum(lr_mat[:steps, 4]))
+        raw_q50 = round(float(current_price * math.exp(max(-0.8, min(0.8, raw_drift)))), 5)
+        raw_drift_atr = round((raw_q50 - current_price) / baseline_atr, 4) if baseline_atr > 0.0 else 0.0
+    else:
+        h_vr = 1.0
+        raw_q50 = round(float(current_price), 5)
+        raw_drift_atr = 0.0
+
+    target_resolve_utc: str | None = None
+    if generated_at is not None and steps > 0:
+        gen_utc = generated_at if generated_at.tzinfo is not None else generated_at.replace(tzinfo=timezone.utc)
+        target_resolve_utc = (gen_utc + timeframe_step_timedelta(timeframe) * steps).isoformat()
+
+    sota_meta: dict[str, Any] = {
+        "experts_ret_q50": {
+            "logret": round(float(last_lr_cum[4]), 6),
+            "yz": 0.0,
+            "yz_cross": 0.0 if has_cross else None,
+        },
+        "experts_ret_deciles": {
+            "logret": [round(float(x), 6) for x in last_lr_cum.tolist()],
+            "yz": [round(float(x), 6) for x in (z_vec * last_sig_yz).tolist()],
+            "yz_cross": [round(float(x), 6) for x in (z_vec * last_sig_yzc).tolist()] if has_cross else None,
+        },
+        "scale_yz": round(scale_yz, 6),
+        "z_vec": [round(float(x), 5) for x in z_vec.tolist()],
+        "raw_q50": raw_q50,
+        "horizon_matched_vol_ratio": h_vr,
+        "raw_drift_atr": raw_drift_atr,
+        "miscoverage_riskoff": bool(miscoverage_riskoff),
+        "has_cross": has_cross,
+        "target_resolve_utc": target_resolve_utc,
+    }
+    return out, sota_meta
+
+
+def build_sota_pool_quantiles(
+    *,
+    current_price: float,
+    log_returns_ctx: np.ndarray,
+    log_yz_ctx: np.ndarray,
+    q_logret: Mapping[str, Sequence[float]],
+    q_yz: Mapping[str, Sequence[float]],
+    q_yz_cross: Mapping[str, Sequence[float]] | None,
+    horizon_steps: int,
+    hedge_weights: Sequence[float] = (0.45, 0.25, 0.30),
+    s_lo: float = 1.0,
+    s_hi: float = 1.0,
+    use_student_t6: bool = True,
+) -> dict[str, list[float]]:
+    """Combine LogRet + Yang-Zhang NeuralVol [t6] + CrossYZ into calibrated quantile price paths."""
+    quantiles, _ = build_sota_pool_with_meta(
+        current_price=current_price,
+        log_returns_ctx=log_returns_ctx,
+        log_yz_ctx=log_yz_ctx,
+        q_logret=q_logret,
+        q_yz=q_yz,
+        q_yz_cross=q_yz_cross,
+        horizon_steps=horizon_steps,
+        hedge_weights=hedge_weights,
+        s_lo=s_lo,
+        s_hi=s_hi,
+        use_student_t6=use_student_t6,
+    )
+    return quantiles
 
 
 def update_split_tail_and_hedge_state(
@@ -100,7 +202,7 @@ def update_split_tail_and_hedge_state(
     *,
     actual_ret: float,
     q_ret_deciles: Sequence[float],
-    expert_losses_bps: Sequence[float] | None = None,
+    expert_losses_bps: Sequence[float | None] | None = None,
     alpha_lo: float = 0.10,
     alpha_hi: float = 0.10,
     gamma: float = 0.05,
@@ -123,16 +225,32 @@ def update_split_tail_and_hedge_state(
         miss_hi = 1.0 if actual_ret > float(q_ret_deciles[8]) else 0.0
         s_lo = float(np.clip(s_lo * math.exp(gamma * (miss_lo - alpha_lo)), min_scale, max_scale))
         s_hi = float(np.clip(s_hi * math.exp(gamma * (miss_hi - alpha_hi)), min_scale, max_scale))
-    if expert_losses_bps is not None and len(expert_losses_bps) >= 3:
-        losses = np.asarray(expert_losses_bps[:3], dtype=np.float64)
-        if np.all(np.isfinite(losses)):
-            losses = losses - float(np.min(losses))
-            w = w * np.exp(-eta * losses)
-            w = np.maximum(w, 0.05)
-            w = w / float(np.sum(w))
+    if expert_losses_bps is not None and len(expert_losses_bps) >= 2:
+        l0, l1 = expert_losses_bps[0], expert_losses_bps[1]
+        l2 = expert_losses_bps[2] if len(expert_losses_bps) >= 3 else None
+        if l0 is not None and l1 is not None:
+            if l2 is not None and math.isfinite(float(l2)):
+                losses3 = np.asarray([float(l0), float(l1), float(l2)], dtype=np.float64)
+                if np.all(np.isfinite(losses3)):
+                    losses3 = losses3 - float(np.min(losses3))
+                    w = w * np.exp(-eta * losses3)
+                    w = np.maximum(w, 0.05)
+                    w = w / float(np.sum(w))
+            else:
+                losses2 = np.asarray([float(l0), float(l1)], dtype=np.float64)
+                if np.all(np.isfinite(losses2)):
+                    losses2 = losses2 - float(np.min(losses2))
+                    kept_w2 = float(max(0.05, min(0.90, w[2])))
+                    active_mass = 1.0 - kept_w2
+                    w_active = w[:2] * np.exp(-eta * losses2)
+                    w_active = np.maximum(w_active, 0.05)
+                    w_active = w_active * (active_mass / float(np.sum(w_active)))
+                    w = np.asarray([float(w_active[0]), float(w_active[1]), kept_w2], dtype=np.float64)
+                    w = w / float(np.sum(w))
     cur["s_lo"] = round(s_lo, 4)
     cur["s_hi"] = round(s_hi, 4)
     cur["hedge_w"] = [round(float(x), 4) for x in w.tolist()]
+    cur["miscoverage_riskoff"] = bool(s_lo >= 1.45 or s_hi >= 1.45)
     return cur
 
 
@@ -167,7 +285,7 @@ def evaluate_and_update_calibration_state(
     predicted_q50s: Sequence[float],
     last_actual_ret: float | None = None,
     last_q_ret_deciles: Sequence[float] | None = None,
-    expert_losses_bps: Sequence[float] | None = None,
+    expert_losses_bps: Sequence[float | None] | None = None,
     conformal_cfg: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Update Split-Tail ACI, Hedge weights, and Rust residual white-noise diagnostics."""
@@ -242,18 +360,22 @@ class CausalExpandingScoreTracker:
             return cls([])
 
     @classmethod
-    async def load(cls, session: AsyncSession) -> CausalExpandingScoreTracker:
-        row = (
-            await session.execute(select(SystemConfig.value).where(SystemConfig.key == _WF_CONFIG_KEY))
-        ).scalar_one_or_none()
+    async def load(cls, session: AsyncSession, strategy_id: str | None = None) -> CausalExpandingScoreTracker:
+        key = _wf_config_key(strategy_id)
+        row = (await session.execute(select(SystemConfig.value).where(SystemConfig.key == key))).scalar_one_or_none()
+        if (not isinstance(row, str) or not row.strip()) and strategy_id:
+            row = (
+                await session.execute(select(SystemConfig.value).where(SystemConfig.key == _WF_CONFIG_KEY))
+            ).scalar_one_or_none()
         return cls.from_json(row if isinstance(row, str) else None)
 
-    async def save(self, session: AsyncSession) -> None:
+    async def save(self, session: AsyncSession, strategy_id: str | None = None) -> None:
+        key = _wf_config_key(strategy_id)
         await SystemConfig.upsert(
             session,
-            key=_WF_CONFIG_KEY,
+            key=key,
             value=self.to_json(),
-            description="TimesFM 3-frame causal expanding walk-forward composite scores",
+            description=f"TimesFM 3-frame causal expanding walk-forward composite scores ({strategy_id or 'global'})",
         )
 
 
@@ -280,11 +402,13 @@ def utc_date_iso(dt: datetime) -> str:
 __all__ = [
     "CausalExpandingScoreTracker",
     "build_sota_pool_quantiles",
+    "build_sota_pool_with_meta",
     "compute_context_log_returns_and_yz",
     "evaluate_and_update_calibration_state",
     "load_calibration_state",
     "pinball_loss_bps",
     "save_calibration_state",
+    "timeframe_step_timedelta",
     "update_split_tail_and_hedge_state",
     "utc_date_iso",
 ]

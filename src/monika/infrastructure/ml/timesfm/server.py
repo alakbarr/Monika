@@ -54,6 +54,7 @@ _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _MAX_CONTEXT_POINTS = 4096
 _MAX_HORIZON_STEPS = 168
 _MAX_COVARIATE_SERIES = 16
+_SERVER_MICRO_BATCH_SIZE = 32
 
 
 def _load_model_in_background() -> None:
@@ -150,9 +151,12 @@ class PredictRequest(BaseModel):
     horizon: int = Field(default=24, ge=1, le=_MAX_HORIZON_STEPS)
     return_quantiles: bool = True
     past_only_covariates: Optional[Dict[str, List[float]]] = None
+    past_future_covariates: Optional[List[List[float]]] = None
     use_linear_detrending: bool = False
     use_znorm: bool = False
     make_positive: bool = False
+    use_symmetric_averaging: bool = False
+    return_all_variates: bool = False
 
 
 class BatchPredictRequest(BaseModel):
@@ -266,7 +270,9 @@ def _ensure_model_ready() -> Any:
     return _model
 
 
-def _validate_predict_item(req: PredictRequest, idx: int = 0) -> tuple[np.ndarray, Optional[np.ndarray]]:
+def _validate_predict_item(
+    req: PredictRequest, idx: int = 0
+) -> tuple[np.ndarray, Optional[np.ndarray], Optional[np.ndarray]]:
     if req.target_2d is not None:
         if len(req.target_2d) < 2 or len(req.target_2d) > 8:
             raise HTTPException(status_code=400, detail=f"item[{idx}] invalid target_2d channel count.")
@@ -290,7 +296,20 @@ def _validate_predict_item(req: PredictRequest, idx: int = 0) -> tuple[np.ndarra
             if len(cov_vals) > _MAX_CONTEXT_POINTS or any(not math.isfinite(float(v)) for v in cov_vals):
                 raise HTTPException(status_code=400, detail=f"Invalid or oversized covariate series '{cov_name}'.")
         cov_mat = build_past_only_covariates_matrix(req.past_only_covariates, int(arr.shape[-1]))
-    return arr, cov_mat
+
+    future_cov_mat: Optional[np.ndarray] = None
+    if req.past_future_covariates is not None:
+        if len(req.past_future_covariates) > _MAX_COVARIATE_SERIES:
+            raise HTTPException(status_code=400, detail="Too many past_future_covariates series.")
+        if len(req.past_future_covariates) > 0:
+            first_len = len(req.past_future_covariates[0])
+            if first_len == 0 or first_len > _MAX_CONTEXT_POINTS:
+                raise HTTPException(status_code=400, detail="Invalid past_future_covariates series length.")
+            for row in req.past_future_covariates:
+                if len(row) != first_len or any(not math.isfinite(float(v)) for v in row):
+                    raise HTTPException(status_code=400, detail="Invalid or non-finite past_future_covariates.")
+            future_cov_mat = np.asarray(req.past_future_covariates, dtype=np.float64)
+    return arr, cov_mat, future_cov_mat
 
 
 def _quantiles_array_to_dict(raw_q: Any) -> Dict[str, List[float]]:
@@ -305,7 +324,7 @@ def _quantiles_array_to_dict(raw_q: Any) -> Dict[str, List[float]]:
 @app.post("/predict", response_model=PredictResponse, dependencies=[Depends(_verify_bearer_token)])
 def predict(req: PredictRequest) -> PredictResponse:
     model = _ensure_model_ready()
-    ctx_arr, cov_matrix = _validate_predict_item(req, 0)
+    ctx_arr, cov_matrix, future_cov_matrix = _validate_predict_item(req, 0)
     t0 = time.perf_counter()
 
     try:
@@ -323,6 +342,16 @@ def predict(req: PredictRequest) -> PredictResponse:
                     }
                     if cov_matrix is not None:
                         kwargs["past_only_covariates"] = cov_matrix
+                    if future_cov_matrix is not None:
+                        kwargs["past_future_covariates"] = future_cov_matrix
+                    if req.use_znorm:
+                        kwargs["use_znorm"] = True
+                    if req.make_positive:
+                        kwargs["make_positive"] = True
+                    if req.use_symmetric_averaging:
+                        kwargs["use_symmetric_averaging"] = True
+                    if req.return_all_variates:
+                        kwargs["return_all_variates"] = True
                     try:
                         out = model.predict(**kwargs)
                     except TypeError:
@@ -362,11 +391,11 @@ def predict(req: PredictRequest) -> PredictResponse:
 
 @app.post("/predict_batch", response_model=BatchPredictResponse, dependencies=[Depends(_verify_bearer_token)])
 def predict_batch(req: BatchPredictRequest) -> BatchPredictResponse:
-    """Run grouped heterogeneous 1D/2D TimesFM batch inference under a single model lock."""
+    """Run grouped heterogeneous 1D/2D TimesFM batch inference in bounded micro-batches."""
     model = _ensure_model_ready()
     parsed = [_validate_predict_item(it, idx) for idx, it in enumerate(req.items)]
     groups: dict[tuple[Any, ...], list[int]] = defaultdict(list)
-    for idx, (arr, cov) in enumerate(parsed):
+    for idx, (arr, cov, fcov) in enumerate(parsed):
         it = req.items[idx]
         key = (
             int(it.horizon),
@@ -374,44 +403,80 @@ def predict_batch(req: BatchPredictRequest) -> BatchPredictResponse:
             int(arr.shape[0]) if arr.ndim == 2 else 1,
             int(arr.shape[-1]),
             int(cov.shape[0]) if cov is not None else 0,
+            int(fcov.shape[0]) if fcov is not None else 0,
+            int(fcov.shape[-1]) if fcov is not None else 0,
             bool(it.use_linear_detrending),
             bool(it.use_znorm),
             bool(it.make_positive),
+            bool(it.use_symmetric_averaging),
+            bool(it.return_all_variates),
         )
         groups[key].append(idx)
 
     results: list[Optional[Dict[str, List[float]]]] = [None] * len(parsed)
     t0 = time.perf_counter()
     try:
-        with _model_lock:
-            inner = getattr(model, "model", None)
-            orig_det = getattr(inner, "use_linear_detrending", None)
-            try:
-                for (horizon, _ndim, _nc, _cl, n_cov, det, znorm, mpos), idxs in groups.items():
-                    if inner is not None and orig_det is not None:
-                        inner.use_linear_detrending = det
-                    ctxs = [parsed[i][0] for i in idxs]
-                    po = [parsed[i][1] for i in idxs] if n_cov > 0 else None
-                    if hasattr(model, "predict_batch"):
-                        outs = list(
-                            model.predict_batch(
-                                ctxs,
-                                horizon=horizon,
-                                past_only_covariates=po,
-                                return_quantiles=True,
-                                use_znorm=znorm,
-                                make_positive=mpos,
-                            )
-                        )
-                        for i, out in zip(idxs, outs):
-                            results[i] = _quantiles_array_to_dict(out.quantiles)
-                    else:
-                        for i in idxs:
-                            out = model.predict(context=parsed[i][0], horizon=horizon, return_quantiles=True)
-                            results[i] = _quantiles_array_to_dict(out.quantiles)
-            finally:
-                if inner is not None and orig_det is not None:
-                    inner.use_linear_detrending = orig_det
+        inner = getattr(model, "model", None)
+        for (
+            horizon,
+            _ndim,
+            _nc,
+            _cl,
+            n_cov,
+            n_fcov,
+            _fcl,
+            det,
+            znorm,
+            mpos,
+            sym_avg,
+            ret_all,
+        ), idxs in groups.items():
+            for start in range(0, len(idxs), _SERVER_MICRO_BATCH_SIZE):
+                chunk_idxs = idxs[start : start + _SERVER_MICRO_BATCH_SIZE]
+                with _model_lock:
+                    orig_det = getattr(inner, "use_linear_detrending", None)
+                    try:
+                        if inner is not None and orig_det is not None:
+                            inner.use_linear_detrending = det
+                        ctxs = [parsed[i][0] for i in chunk_idxs]
+                        po = [parsed[i][1] for i in chunk_idxs] if n_cov > 0 else None
+                        pf = [parsed[i][2] for i in chunk_idxs] if n_fcov > 0 else None
+                        if hasattr(model, "predict_batch"):
+                            batch_kwargs: Dict[str, Any] = {
+                                "horizon": horizon,
+                                "past_only_covariates": po,
+                                "return_quantiles": True,
+                                "use_znorm": znorm,
+                                "make_positive": mpos,
+                            }
+                            if pf is not None:
+                                batch_kwargs["past_future_covariates"] = pf
+                            if sym_avg:
+                                batch_kwargs["use_symmetric_averaging"] = True
+                            if ret_all:
+                                batch_kwargs["return_all_variates"] = True
+                            try:
+                                outs = list(model.predict_batch(ctxs, **batch_kwargs))
+                            except TypeError:
+                                outs = list(
+                                    model.predict_batch(
+                                        ctxs,
+                                        horizon=horizon,
+                                        past_only_covariates=po,
+                                        return_quantiles=True,
+                                        use_znorm=znorm,
+                                        make_positive=mpos,
+                                    )
+                                )
+                            for i, out in zip(chunk_idxs, outs):
+                                results[i] = _quantiles_array_to_dict(out.quantiles)
+                        else:
+                            for i in chunk_idxs:
+                                out = model.predict(context=parsed[i][0], horizon=horizon, return_quantiles=True)
+                                results[i] = _quantiles_array_to_dict(out.quantiles)
+                    finally:
+                        if inner is not None and orig_det is not None:
+                            inner.use_linear_detrending = orig_det
 
         final_results = [r for r in results if r is not None]
         inf_ms = (time.perf_counter() - t0) * 1000

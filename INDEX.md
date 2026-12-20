@@ -1669,6 +1669,11 @@
   - `build_macro_council_scorecard() -> dict[str, Any]`: Construct canonical persisted scorecard for ``macro_regime_council`` trades.
   - `validate_macro_council_scorecard(scorecard: dict[str, Any] | None) -> tuple[bool, str]`: Fail-closed validation of ``macro_council_scorecard`` against zero-hallucination & EV invariants.
 
+#### `timesfm_routing.py` - *Canonical TimesFM forecast timeframe routing by strategy ID (SSOT in core layer).*
+- **Path**: [`src/monika/core/risk/timesfm_routing.py`](src/monika/core/risk/timesfm_routing.py)
+- **Top-Level Functions**:
+  - `resolve_timesfm_timeframe(strategy_id: str | None) -> Literal['D1', 'H4', 'H1']`: Return the matched TimesFM forecast timeframe for a given strategy ID.
+
 #### `trailing_math.py` - *Shared R-multiple trailing and breakeven stop math across live, paper, and backtest paths.*
 - **Path**: [`src/monika/core/risk/trailing_math.py`](src/monika/core/risk/trailing_math.py)
 - **Top-Level Functions**:
@@ -2476,6 +2481,13 @@
 
 #### `__init__.py` - *Monika Execution Domain Core.*
 - **Path**: [`src/monika/domain/execution/__init__.py`](src/monika/domain/execution/__init__.py)
+
+#### `_emulator_custom_exits.py` - *Custom exit mode helpers for ClientOrderEmulator (extracted to respect LOC ceilings).*
+- **Path**: [`src/monika/domain/execution/_emulator_custom_exits.py`](src/monika/domain/execution/_emulator_custom_exits.py)
+- **Top-Level Functions**:
+  - `is_emulator_custom_skip_mode(custom_mode: Any) -> bool`: Return True when generic ATR / partial-TP1 trailing in ClientOrderEmulator must be skipped.
+  - `resolve_r_trailing_initial_sl(meta: Mapping[str, Any]) -> float | None`: Extract validated finite initial_sl from position metadata; fail closed (None) if absent.
+  - `evaluate_r_trailing_stop() -> tuple[float | None, str]`: Compute fail-closed R-multiple ratchet stop for ClientOrderEmulator.
 
 #### `bracket_optimizer.py` - *Deterministic Bracket Optimizer and Alignment Engine.*
 - **Path**: [`src/monika/domain/execution/bracket_optimizer.py`](src/monika/domain/execution/bracket_optimizer.py)
@@ -6974,6 +6986,11 @@
   - `async build_current_scorecard(gate: Any, session: Any, symbol: str, ...) -> dict[str, Any]`: Generate deterministic Risk Gate scorecard evaluation for live inspection.
   - `async fetch_current_risk_state(session: Any | None, settings: dict | None) -> dict`: Return portfolio risk & drawdown status snapshot via RiskRepositoryPort.
 
+#### `spread_limits.py` - *Canonical per-symbol max-spread limits and fail-closed settings resolution.*
+- **Path**: [`src/monika/domain/risk/spread_limits.py`](src/monika/domain/risk/spread_limits.py)
+- **Top-Level Functions**:
+  - `resolve_max_spread_points_limit(symbol: str, cfg_map: Mapping[str, Any] | None) -> float | None`: Resolve configured max_spread_points for ``symbol`` with per-symbol fail-closed sanity cap.
+
 #### `timesfm_math.py` - *Pure domain math primitives for TimesFM 3.0 SOTA calibration, 3-frame scoring, and risk gates.*
 - **Path**: [`src/monika/domain/risk/timesfm_math.py`](src/monika/domain/risk/timesfm_math.py)
 - **Top-Level Functions**:
@@ -8724,6 +8741,12 @@
 
 #### `__init__.py` - *Arbitration module for reconciling Quant Strategies and LLM Debate decisions.*
 - **Path**: [`src/monika/application/analysis/arbitration/__init__.py`](src/monika/application/analysis/arbitration/__init__.py)
+
+#### `_arbitration_constants.py` - *Shared SignalArbitrator constants and edge_registry isolation guard.*
+- **Path**: [`src/monika/application/analysis/arbitration/_arbitration_constants.py`](src/monika/application/analysis/arbitration/_arbitration_constants.py)
+- **Top-Level Functions**:
+  - `should_isolate_quant_from_council() -> bool`: Return True when a deterministic quant signal must be isolated from council/stage2 LLM noise.
+  - `evaluate_isolated_quant_safety() -> ArbitrationResult | None`: Enforce mandatory safety gates (quarantine, incubation; plus VIX>=35 & decay when isolating council).
 
 #### `arbitration_concordant.py` - *Concordant-signal pooling mixin for SignalArbitrator.*
 - **Path**: [`src/monika/application/analysis/arbitration/arbitration_concordant.py`](src/monika/application/analysis/arbitration/arbitration_concordant.py)
@@ -13902,6 +13925,12 @@
 
 ### Folder: `src/monika/application/graph/nodes` <a id="folder-srcmonikaapplicationgraphnodes"></a>
 
+#### `_risk_gate_group_count.py` - *Sleeve-group active exposure counting and slot-decay resolution helper for risk_gate_node.*
+- **Path**: [`src/monika/application/graph/nodes/_risk_gate_group_count.py`](src/monika/application/graph/nodes/_risk_gate_group_count.py)
+- **Top-Level Functions**:
+  - `async resolve_open_group_count() -> int`: Count active open + pending exposures belonging to ``strategy_id``'s sleeve group.
+  - `async resolve_pre_slot_multiplier(r_cfg: Mapping[str, Any] | None) -> float | None`: Resolve quant sleeve slot multiplier using live open group count (with metals fallback).
+
 #### `data_node.py`
 - **Path**: [`src/monika/application/graph/nodes/data_node.py`](src/monika/application/graph/nodes/data_node.py)
 - **Top-Level Functions**:
@@ -14540,6 +14569,13 @@
   - `should_skip_exit_review_prescreen(prescreen_res: Optional[Mapping[str, Any]], metrics: Mapping[str, Any]) -> tuple[bool, str]`: Evaluate S2-Hard fail-closed guard deciding if full Stage 2 exit review can be skipped.
   - `build_trigger_derived_metrics(trigger: Any) -> dict[str, Any]`: Compute normalized distance and staleness metrics for pending trigger validation.
 
+#### `_edge_calendar_and_expiry.py` - *NYSE trading-day force-close expiry and calendar helpers for EdgeStrategyRunner.*
+- **Path**: [`src/monika/application/scheduler/_edge_calendar_and_expiry.py`](src/monika/application/scheduler/_edge_calendar_and_expiry.py)
+- **Top-Level Functions**:
+  - `compute_nyse_trading_day_force_close_utc(opened_utc: datetime, max_hold_trading_days: int) -> datetime`: Compute 15:55 America/New_York on the N-th NYSE trading day after ``opened_utc``, in UTC.
+  - `compute_force_close_fire_at_iso() -> str`: Resolve ISO UTC timestamp for force_close trigger, using NYSE trading days when configured.
+  - `compute_leg_force_close_iso(now_utc: datetime, leg: Any) -> str`: Compute force_close ISO UTC timestamp directly from an EdgeSignal leg.
+
 #### `_edge_strategy_evaluators.py` - *Ensemble conviction arbitration, level optimization, and reactive graph routing for EdgeStrategyRunner.*
 - **Path**: [`src/monika/application/scheduler/_edge_strategy_evaluators.py`](src/monika/application/scheduler/_edge_strategy_evaluators.py)
 - **Top-Level Functions**:
@@ -14555,6 +14591,7 @@
   - `is_near_open(now_utc: datetime, open_utc: datetime, before_min: int, ...) -> bool`: Check if now_utc is within [open - before_min, open + after_min].
   - `async should_run_session_trigger(scheduler: Any) -> tuple[bool, str]`
   - `async run_session_trigger(scheduler: Any) -> dict`
+  - `async refresh_timesfm_for_quant_profile(scheduler: Any) -> dict[str, Any]`: Keep TimesFM H1/D1 forecasts fresh in `quant_profile` mode under recovery & cycle lock guards.
 
 #### `_graph_cycle_maintenance.py`
 - **Path**: [`src/monika/application/scheduler/_graph_cycle_maintenance.py`](src/monika/application/scheduler/_graph_cycle_maintenance.py)
@@ -17126,6 +17163,13 @@
   - `async market_book_add(client: Any, symbol: str) -> bool`: Subscribe to Level 2 Market Depth (DOM) for symbol.
   - `async market_book_get(client: Any, symbol: str) -> Any`: Fetch Level 2 Market Depth (DOM) snapshot for symbol.
   - `async market_book_release(client: Any, symbol: str) -> bool`: Unsubscribe from Level 2 Market Depth (DOM) for symbol.
+
+#### `_order_ops_validation.py` - *Extracted quote, volume, and spread pre-flight validation helpers for MT5 _place_order.*
+- **Path**: [`src/monika/infrastructure/brokers/mt5/_order_ops_validation.py`](src/monika/infrastructure/brokers/mt5/_order_ops_validation.py)
+- **Top-Level Functions**:
+  - `validate_volume_and_symbol_precision(info: Any, volume: float) -> tuple[float | None, float, int, dict[str, Any] | None]`: Quantize volume strictly downward and extract tick_size & digits from MT5 symbol_info.
+  - `validate_tick_and_market_spread() -> dict[str, Any] | None`: Validate finite MT5 tick bid/ask quote and enforce market-order spread ceiling.
+  - `normalize_order_price(val: float) -> float`: Normalize MT5 order price/SL/TP to broker tick precision.
 
 #### `_order_reconciliation.py` - *Deterministic MT5 pre-submit snapshot, filling negotiation, and post-submit reconciliation.*
 - **Path**: [`src/monika/infrastructure/brokers/mt5/_order_reconciliation.py`](src/monika/infrastructure/brokers/mt5/_order_reconciliation.py)
@@ -20661,10 +20705,12 @@
     - `record_batch(trade_date_iso: str, scores: Sequence[float]) -> None` - *Append today's evaluated scores AFTER all same-day decisions finish.*
     - `to_json() -> str`
     - `from_json(raw: str | None) -> CausalExpandingScoreTracker`
-    - `async load(session: AsyncSession) -> CausalExpandingScoreTracker`
-    - `async save(session: AsyncSession) -> None`
+    - `async load(session: AsyncSession, strategy_id: str | None) -> CausalExpandingScoreTracker`
+    - `async save(session: AsyncSession, strategy_id: str | None) -> None`
 - **Top-Level Functions**:
+  - `timeframe_step_timedelta(timeframe: str) -> timedelta`: Return canonical bar duration for a TimesFM timeframe label.
   - `pinball_loss_bps(actual_ret: float, q_ret: Sequence[float] | np.ndarray) -> float`: Compute discrete multi-quantile Pinball Loss in basis points.
+  - `build_sota_pool_with_meta() -> tuple[dict[str, list[float]], dict[str, Any]]`: Combine LogRet + Yang-Zhang NeuralVol [t6] + CrossYZ and emit calibration metadata.
   - `build_sota_pool_quantiles() -> dict[str, list[float]]`: Combine LogRet + Yang-Zhang NeuralVol [t6] + CrossYZ into calibrated quantile price paths.
   - `update_split_tail_and_hedge_state(state: Mapping[str, Any] | None) -> dict[str, Any]`: Perform one strictly causal Split-Tail Asymmetric ACI + Online Hedge update step.
   - `async load_calibration_state(session: AsyncSession, symbol: str, timeframe: str) -> dict[str, Any]`: Load per-(symbol, timeframe) calibration state JSON from SystemConfig.
@@ -20681,7 +20727,7 @@
     - `trigger_autospawn_async() -> None` - *Start sidecar auto-spawner lazily ONLY when running inference (never on DB reads).*
     - `get_model(settings: Optional[dict])` - *Lazy loading model singleton for TimesFM 3.0 native and legacy v1/v2 checkpoints.*
     - `async compute_forecast(session: AsyncSession, symbol: str, timeframe: str, ...) -> Optional[Dict[str, Any]]` - *Generate multi-quantile TimesFM 3.0 forecast for one symbol.*
-    - `async evaluate_equity_candidates_3frame_batch(session: AsyncSession, candidates: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]`
+    - `async evaluate_equity_candidates_3frame_batch(session: AsyncSession, candidates: List[Dict[str, Any]]) -> Dict[Tuple[str, str], Dict[str, Any]]`
     - `async apply_equity_3frame_gate_and_rerank(session: AsyncSession, pending_routes: List[Tuple[float, float, str, List[Any], float, Any]]) -> List[Tuple[float, float, str, List[Any], float, Any]]`
     - `async save_forecast(session: AsyncSession, forecast_dict: Dict[str, Any]) -> TimesFMForecast`
     - `async get_latest_forecast(session: AsyncSession, symbol: str, timeframe: str, ...) -> Optional[Dict[str, Any]]`
@@ -20696,7 +20742,8 @@
 #### `quantiles.py` - *TimesFM quantile analytics and explicit opt-in statistical GARCH synthesis.*
 - **Path**: [`src/monika/infrastructure/ml/timesfm/quantiles.py`](src/monika/infrastructure/ml/timesfm/quantiles.py)
 - **Top-Level Functions**:
-  - `compute_metrics_from_quantiles(quantiles: Dict[str, List[float]], baseline_atr: float, current_price: float) -> Dict[str, Any]`: Compute expected range, quantile skew, volatility expansion ratio, and reachability envelope.
+  - `extract_quantile_series(raw_q: Mapping[str, Any]) -> Dict[str, List[float]]`: Extract strictly q10..q90 float lists, ignoring sibling metadata keys such as '_sota_meta'.
+  - `compute_metrics_from_quantiles(quantiles: Dict[str, Any], baseline_atr: float, current_price: float) -> Dict[str, Any]`: Compute expected range, quantile skew, volatility expansion ratio, and reachability envelope.
   - `generate_statistical_quantiles(target_df: pd.DataFrame, covariates: Optional[Dict[str, pd.Series]], horizon_steps: int, ...) -> Dict[str, List[float]]`: Multivariate statistical quantile generator (Empirical GARCH/Jump-Diffusion).
   - `build_past_only_covariates_matrix(covariates: Optional[Mapping[str, Any]], context_len: int) -> Optional[np.ndarray]`: Convert named covariate series into a 2D (num_covariates, context_len) float64 array for TimesFM 3.0.
 
@@ -20721,7 +20768,7 @@
   - `health() -> Dict[str, Any]`
   - `shutdown_sidecar() -> Dict[str, str]`: Trigger graceful uvicorn shutdown when requested by the owning Monika daemon.
   - `predict(req: PredictRequest) -> PredictResponse`
-  - `predict_batch(req: BatchPredictRequest) -> BatchPredictResponse`: Run grouped heterogeneous 1D/2D TimesFM batch inference under a single model lock.
+  - `predict_batch(req: BatchPredictRequest) -> BatchPredictResponse`: Run grouped heterogeneous 1D/2D TimesFM batch inference in bounded micro-batches.
   - `parent_watchdog(parent_pid: int, stop_event: threading.Event, server: Optional[_StoppableServer], ...) -> None`: Signal graceful uvicorn server shutdown if parent process exits.
   - `main() -> int`
 
@@ -20739,15 +20786,15 @@
   - `ensure_timesfm_sidecar_running(sidecar_url: str, wait_seconds: float, device: str, ...) -> bool`: Ensure the local TimesFM 3.0 Sidecar microservice is running.
   - `stop_timesfm_sidecar(sidecar_url: Optional[str]) -> bool`: Gracefully stop the local TimesFM 3.0 Sidecar (HTTP shutdown -> verified PID fallback).
   - `async predict_via_sidecar_http(sidecar_url: str, sidecar_timeout: float, context: np.ndarray, ...) -> Optional[Dict[str, List[float]]]`: Call isolated out-of-process TimesFM 3.0 HTTP microservice with 401 token-refresh retry.
-  - `async predict_batch_via_sidecar_http(sidecar_url: str, sidecar_timeout: float, items: List[Dict[str, Any]]) -> Optional[List[Dict[str, List[float]]]]`: Call TimesFM sidecar `/predict_batch` (1D + native 2D), with clean 404 fallback to `/predict`.
+  - `async predict_batch_via_sidecar_http(sidecar_url: str, sidecar_timeout: float, items: List[Dict[str, Any]]) -> Optional[List[Dict[str, List[float]]]]`: Call TimesFM sidecar `/predict_batch` in bounded <=32-item chunks, with clean 404 fallback.
 
 #### `sota_pipeline.py` - *SOTA TimesFM 3.0 orchestration pipeline (Hedge Pool, closed-loop calibration, 3-frame batch gate).*
 - **Path**: [`src/monika/infrastructure/ml/timesfm/sota_pipeline.py`](src/monika/infrastructure/ml/timesfm/sota_pipeline.py)
 - **Top-Level Functions**:
-  - `async compute_sota_pool_via_sidecar(engine: Any, session: AsyncSession, symbol: str, ...) -> Optional[Dict[str, List[float]]]`: Run Pure-TimesFM Online Hedge Pool (LogRet + Yang-Zhang [t6] + CrossYZ) via `/predict_batch`.
-  - `async update_realized_calibration(engine: Any, session: AsyncSession, symbol: str, ...) -> None`: Strictly causal closed-loop Split-Tail ACI + Rust residual update from realized DB bars.
-  - `async evaluate_equity_candidates_3frame_batch(engine: Any, session: AsyncSession, candidates: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]`: Evaluate 09:30 ET equity candidates across 3 market-neutral TimesFM frames in 1 batch.
-  - `async apply_equity_3frame_gate_and_rerank(engine: Any, session: AsyncSession, pending_routes: List[Tuple[float, float, str, List[Any], float, Any]]) -> List[Tuple[float, float, str, List[Any], float, Any]]`: Apply 3-frame market-neutral causal WF gate & 50/50 blend slot re-ranking.
+  - `async compute_sota_pool_via_sidecar(engine: Any, session: AsyncSession, symbol: str, ...) -> Optional[Tuple[Dict[str, List[float]], Dict[str, Any]]]`: Run Pure-TimesFM Online Hedge Pool (LogRet + Yang-Zhang [t6] + CrossYZ) via `/predict_batch`.
+  - `async update_realized_calibration(engine: Any, session: AsyncSession, symbol: str, ...) -> None`: Strictly causal closed-loop Split-Tail ACI + unit-matched Online Hedge update from realized DB bars.
+  - `async evaluate_equity_candidates_3frame_batch(engine: Any, session: AsyncSession, candidates: List[Dict[str, Any]]) -> Dict[Tuple[str, str], Dict[str, Any]]`: Evaluate 09:30 ET equity candidates across 3 market-neutral TimesFM frames in 1 batch.
+  - `async apply_equity_3frame_gate_and_rerank(engine: Any, session: AsyncSession, pending_routes: List[Tuple[float, float, str, List[Any], float, Any]]) -> List[Tuple[float, float, str, List[Any], float, Any]]`: Apply 3-frame market-neutral causal WF gate & 50/50 blend slot re-ranking per (symbol, strategy).
 
 ### Folder: `src/monika/infrastructure/network` <a id="folder-srcmonikainfrastructurenetwork"></a>
 

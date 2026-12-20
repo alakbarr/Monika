@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import Mapping, Optional
+from typing import Any, Mapping, Optional
 
 from monika.domain.ports.llm_runtime_port import (
     CondensedObservation,
@@ -162,6 +162,7 @@ class InfrastructureLlmRuntimeAdapter(LlmRuntimePort):
         timeframe: str = "H1",
         horizon_steps: int = 24,
         respect_cache_ttl_hours: Optional[float] = None,
+        context_length: Optional[int] = None,
     ) -> None:
         from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -172,21 +173,15 @@ class InfrastructureLlmRuntimeAdapter(LlmRuntimePort):
         cfg = settings if isinstance(settings, dict) else dict(settings)
         tfm_engine = TimesFMEngine(cfg)
         if tfm_engine.enabled:
+            kwargs: dict[str, Any] = {
+                "timeframe": timeframe,
+                "horizon_steps": horizon_steps,
+            }
             if respect_cache_ttl_hours is not None:
-                await tfm_engine.generate_and_store_universe_forecasts(
-                    tx,
-                    symbols,
-                    timeframe=timeframe,
-                    horizon_steps=horizon_steps,
-                    respect_cache_ttl_hours=respect_cache_ttl_hours,
-                )
-            else:
-                await tfm_engine.generate_and_store_universe_forecasts(
-                    tx,
-                    symbols,
-                    timeframe=timeframe,
-                    horizon_steps=horizon_steps,
-                )
+                kwargs["respect_cache_ttl_hours"] = respect_cache_ttl_hours
+            if context_length is not None:
+                kwargs["context_length"] = int(context_length)
+            await tfm_engine.generate_and_store_universe_forecasts(tx, symbols, **kwargs)
 
 
 __all__ = ["InfrastructureLlmRuntimeAdapter"]

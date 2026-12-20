@@ -10,16 +10,29 @@ from typing import Any, Dict, List, Mapping, Optional
 import numpy as np
 import pandas as pd
 
+from monika.domain.risk.timesfm_math import QUANTILE_KEYS
+
+
+def extract_quantile_series(raw_q: Mapping[str, Any]) -> Dict[str, List[float]]:
+    """Extract strictly q10..q90 float lists, ignoring sibling metadata keys such as '_sota_meta'."""
+    out: Dict[str, List[float]] = {}
+    for key in QUANTILE_KEYS:
+        vals = raw_q.get(key)
+        if isinstance(vals, list):
+            out[key] = [float(v) for v in vals]
+    return out
+
 
 def compute_metrics_from_quantiles(
-    quantiles: Dict[str, List[float]],
+    quantiles: Dict[str, Any],
     baseline_atr: float,
     current_price: float,
 ) -> Dict[str, Any]:
     """Compute expected range, quantile skew, volatility expansion ratio, and reachability envelope."""
-    q10_last = quantiles["q10"][-1]
-    q50_last = quantiles["q50"][-1]
-    q90_last = quantiles["q90"][-1]
+    q_clean = extract_quantile_series(quantiles)
+    q10_last = q_clean["q10"][-1]
+    q50_last = q_clean["q50"][-1]
+    q90_last = q_clean["q90"][-1]
 
     raw_spread = q90_last - q10_last
     min_spread = max(1e-4, baseline_atr * 0.2 if baseline_atr > 0 else current_price * 0.001)
@@ -29,7 +42,7 @@ def compute_metrics_from_quantiles(
     downside_diff = q50_last - q10_last
     quantile_skew = round((upside_diff - downside_diff) / max(1e-6, expected_range), 4)
 
-    horizon_len = len(quantiles["q50"])
+    horizon_len = len(q_clean["q50"])
     expected_horizon_range = (
         baseline_atr * math.sqrt(max(1, horizon_len)) * 2.05 if baseline_atr > 0 else (current_price * 0.01)
     )
@@ -40,11 +53,11 @@ def compute_metrics_from_quantiles(
         envelope.append(
             {
                 "step": i + 1,
-                "q10": round(quantiles["q10"][i], 5),
-                "q30": round(quantiles["q30"][i], 5),
-                "q50": round(quantiles["q50"][i], 5),
-                "q70": round(quantiles["q70"][i], 5),
-                "q90": round(quantiles["q90"][i], 5),
+                "q10": round(q_clean["q10"][i], 5),
+                "q30": round(q_clean["q30"][i], 5),
+                "q50": round(q_clean["q50"][i], 5),
+                "q70": round(q_clean["q70"][i], 5),
+                "q90": round(q_clean["q90"][i], 5),
             }
         )
 
@@ -163,5 +176,6 @@ def build_past_only_covariates_matrix(
 __all__ = [
     "build_past_only_covariates_matrix",
     "compute_metrics_from_quantiles",
+    "extract_quantile_series",
     "generate_statistical_quantiles",
 ]

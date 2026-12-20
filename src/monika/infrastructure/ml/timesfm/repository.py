@@ -222,12 +222,19 @@ async def save_neural_forecast(session: AsyncSession, forecast_dict: Dict[str, A
     if isinstance(gen_time, str):
         gen_time = datetime.fromisoformat(gen_time.replace("Z", "+00:00"))
 
+    raw_quantiles = forecast_dict["quantiles"]
+    sota_meta = forecast_dict.get("sota_meta")
+    if isinstance(raw_quantiles, dict) and isinstance(sota_meta, dict):
+        quantiles_payload: Any = {**raw_quantiles, "_sota_meta": sota_meta}
+    else:
+        quantiles_payload = raw_quantiles
+
     record = TimesFMForecast(
         symbol=forecast_dict["symbol"],
         timeframe=forecast_dict.get("timeframe", "H1"),
         generated_at=gen_time,
         horizon_steps=forecast_dict.get("horizon_steps", 24),
-        quantiles_json=json.dumps(forecast_dict["quantiles"]),
+        quantiles_json=json.dumps(quantiles_payload),
         expected_range=float(forecast_dict["expected_range"]),
         quantile_skew=float(forecast_dict["quantile_skew"]),
         volatility_expansion_ratio=float(forecast_dict["volatility_expansion_ratio"]),
@@ -270,9 +277,21 @@ async def fetch_latest_neural_forecast(
         return None
 
     try:
-        quantiles = json.loads(record.quantiles_json)
+        from monika.infrastructure.ml.timesfm.quantiles import extract_quantile_series
+
+        parsed_q = json.loads(record.quantiles_json)
+        sota_meta: Optional[Dict[str, Any]] = None
+        if isinstance(parsed_q, dict):
+            raw_meta = parsed_q.get("_sota_meta")
+            if isinstance(raw_meta, dict):
+                sota_meta = raw_meta
+            quantiles: Any = extract_quantile_series(parsed_q) or {
+                k: v for k, v in parsed_q.items() if k != "_sota_meta"
+            }
+        else:
+            quantiles = parsed_q
         envelope = json.loads(record.reachability_envelope) if record.reachability_envelope else []
-        return {
+        out_dict: Dict[str, Any] = {
             "id": record.id,
             "symbol": record.symbol,
             "timeframe": record.timeframe,
@@ -286,6 +305,9 @@ async def fetch_latest_neural_forecast(
             "model_backend": getattr(record, "model_backend", "neural_timesfm_3.0"),
             "is_fallback": False,
         }
+        if sota_meta is not None:
+            out_dict["sota_meta"] = sota_meta
+        return out_dict
     except Exception as e:
         logger.error(f"[{symbol}] Failed to parse stored TimesFM forecast: {e}")
         return None

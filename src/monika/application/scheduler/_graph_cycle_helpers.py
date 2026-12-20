@@ -367,3 +367,107 @@ async def run_session_trigger(scheduler: Any) -> dict:
         finally:
             for sym in leased_symbols:
                 await lease_mgr.release_lease(sym, holder_id=session_holder_id)
+
+
+async def _run_quant_profile_timesfm_batch(scheduler: Any, target_syms: list[str]) -> int:
+    """Execute scheduled TimesFM profile refreshes for `quant_profile` mode."""
+    from monika.application.scheduler import graph_cycle_scheduler as _gcs
+    from monika.core.config.risk_defaults import get_timesfm_config
+
+    tfm_cfg = get_timesfm_config(scheduler.settings)
+    if not tfm_cfg.get("enabled", True):
+        return 0
+    profiles = tfm_cfg.get("schedule_profiles")
+    if not isinstance(profiles, list) or not profiles:
+        profiles = [{"timeframe": "H1", "horizon_steps": 24, "cache_ttl_hours": 3.5}]
+
+    refreshed = 0
+    async with _gcs.get_session() as tfm_sess:
+        open_pos_syms: list[str] = []
+        try:
+            open_rows = await _gcs._cycle_store().list_open_positions(tx=tfm_sess)
+            open_pos_syms = sorted(
+                {str(getattr(p, "symbol", "") or "") for p in open_rows if getattr(p, "symbol", None)}
+            )
+        except Exception as pos_err:
+            logger.debug(f"[QuantProfileTimesFM] Open positions lookup skipped: {pos_err}")
+
+        for prof in profiles:
+            if not isinstance(prof, dict):
+                continue
+            tf_name = str(prof.get("timeframe", "H1"))
+            h_steps = int(prof.get("horizon_steps", 24))
+            ttl_h = float(prof.get("cache_ttl_hours", 3.5))
+            raw_ctx = prof.get("context_length")
+            ctx_len = int(raw_ctx) if isinstance(raw_ctx, (int, float)) and int(raw_ctx) >= 16 else None
+            extra_syms = open_pos_syms if tf_name == "D1" else []
+            batch_syms = list(dict.fromkeys([*target_syms, *extra_syms]))
+            if not batch_syms:
+                continue
+            await _gcs._llm_runtime().run_timesfm_universe_forecasts(
+                settings=scheduler.settings,
+                symbols=batch_syms,
+                tx=tfm_sess,
+                timeframe=tf_name,
+                horizon_steps=h_steps,
+                respect_cache_ttl_hours=ttl_h,
+                context_length=ctx_len,
+            )
+            refreshed += 1
+        await _gcs._cycle_store().commit_tx(tx=tfm_sess)
+    return refreshed
+
+
+async def refresh_timesfm_for_quant_profile(scheduler: Any) -> dict[str, Any]:
+    """Keep TimesFM H1/D1 forecasts fresh in `quant_profile` mode under recovery & cycle lock guards."""
+    import monika.core.primitives.clock as clock
+
+    rec_event = getattr(scheduler, "_recovery_complete_event", None)
+    if rec_event is not None and not getattr(scheduler, "_first_cycle_done", True):
+        if not rec_event.is_set():
+            logger.info(
+                "[GraphCycleScheduler] Waiting for post-restart recovery before quant_profile TimesFM refresh..."
+            )
+            try:
+                await asyncio.wait_for(rec_event.wait(), timeout=180.0)
+            except asyncio.TimeoutError:
+                logger.warning("[GraphCycleScheduler] Recovery wait timed out (180s) in quant_profile mode.")
+        scheduler._first_cycle_done = True
+
+    cycle_lock = getattr(scheduler, "_cycle_lock", None)
+    if cycle_lock is not None and cycle_lock.locked():
+        logger.info("Graph cycle already running — skipping concurrent quant_profile TimesFM refresh")
+        return {"status": "skipped", "reason": "cycle_already_running"}
+
+    now = clock.now()
+    weekday = now.weekday()
+    hour = now.hour
+    is_weekend_close = (weekday == 4 and hour >= 21) or weekday == 5 or (weekday == 6 and hour < 21)
+    settings = scheduler.settings or {}
+    raw_universe = getattr(scheduler, "asset_universe", None) or settings.get("trading", {}).get("asset_universe") or []
+    target_syms = list(raw_universe)
+    if is_weekend_close:
+        always_open = set(settings.get("trading", {}).get("24_7_assets", ["BTCUSD"]))
+        target_syms = [a for a in target_syms if a in always_open]
+
+    refreshed = 0
+    if target_syms:
+        try:
+            if cycle_lock is not None:
+                async with cycle_lock:
+                    refreshed = await _run_quant_profile_timesfm_batch(scheduler, target_syms)
+            else:
+                refreshed = await _run_quant_profile_timesfm_batch(scheduler, target_syms)
+        except Exception as exc:
+            logger.warning(f"[GraphCycleScheduler] quant_profile TimesFM refresh failed (non-fatal): {exc}")
+
+    logger.info(
+        "[GraphCycleScheduler] Periodic Stage-2 LLM cycle skipped (decision_mode=quant_profile, timesfm_profiles=%d).",
+        refreshed,
+    )
+    return {
+        "status": "skipped",
+        "reason": "decision_mode_quant_profile",
+        "timesfm_refreshed": refreshed,
+        "started_at": now.isoformat(),
+    }

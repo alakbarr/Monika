@@ -159,12 +159,7 @@ class GraphCycleScheduler(CycleScheduler):
 
         decision_mode = str((self.settings or {}).get("trading", {}).get("decision_mode") or "ai_only").lower()
         if decision_mode == "quant_profile" and not forced:
-            logger.info("[GraphCycleScheduler] Periodic Stage-2 LLM cycle skipped (decision_mode=quant_profile).")
-            return {
-                "status": "skipped",
-                "reason": "decision_mode_quant_profile",
-                "started_at": clock.now().isoformat(),
-            }
+            return await _graph_cycle_helpers.refresh_timesfm_for_quant_profile(self)
 
         await self._ensure_checkpointer_setup()
 
