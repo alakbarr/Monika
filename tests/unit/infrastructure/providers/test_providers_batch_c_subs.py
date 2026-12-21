@@ -11,8 +11,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-from typesafe_sdk import Choice, ChoiceAnswer, Noul, NoulAnswer, Score, SystemOneResponse
-from typesafe_sdk._core.response_types import Usage as TSUsage
+from typesafe_sdk import Choice, ChoiceAnswer, Noul, NoulAnswer, Score
 
 from monika.infrastructure.auth.codex_device_flow import CodexCredentials
 from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError, RateLimitError
@@ -869,7 +868,7 @@ async def test_typesafe_provider_full(monkeypatch: pytest.MonkeyPatch) -> None:
 
     fake_ts_cli = SimpleNamespace(
         system_one=AsyncMock(
-            return_value=SystemOneResponse(
+            return_value=SimpleNamespace(
                 model="jev-latest",
                 answers={"x": ChoiceAnswer(choice="a", confidence=0.4, probabilities={})},
                 usage=SimpleNamespace(
@@ -901,7 +900,7 @@ async def test_typesafe_provider_full(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     ts_direct._ts_client = SimpleNamespace(
         system_one=AsyncMock(
-            return_value=SystemOneResponse(
+            return_value=SimpleNamespace(
                 model="jev-latest",
                 answers={"x": ChoiceAnswer(choice="a", confidence=0.4, probabilities={})},
                 usage=SimpleNamespace(input_tokens=2, output_tokens=3, cached_tokens=5, prompt_tokens_details=None),
@@ -930,8 +929,10 @@ async def test_typesafe_provider_full(monkeypatch: pytest.MonkeyPatch) -> None:
 
     ts_direct._ts_client = SimpleNamespace(
         system_one=AsyncMock(
-            return_value=SystemOneResponse(
-                model="jev", answers={"status": NoulAnswer(noul=0.9)}, usage=TSUsage(input_tokens=1, output_tokens=1)
+            return_value=SimpleNamespace(
+                model="jev",
+                answers={"status": NoulAnswer(noul=0.9)},
+                usage=SimpleNamespace(input_tokens=1, output_tokens=1),
             )
         )
     )

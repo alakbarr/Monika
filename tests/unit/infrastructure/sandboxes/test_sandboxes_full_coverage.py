@@ -302,7 +302,8 @@ def test_win32_job_windows_and_non_windows_branches(tmp_path: Path) -> None:
         patch.object(win32_mod, "snapshot_child_pids", return_value={1, 200}),
         patch.object(win32_mod, "assign_existing_pid_with_priority", return_value=444),
     ):
-        assert win32_mod.track_and_confine_new_children({1}) == (444, [200])
+        expected_job = 444 if win32_mod._IS_WINDOWS else None
+        assert win32_mod.track_and_confine_new_children({1}) == (expected_job, [200])
 
     with (
         patch.object(win32_mod, "terminate_and_close_job") as mock_tc,

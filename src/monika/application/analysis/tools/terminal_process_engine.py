@@ -135,6 +135,7 @@ class TerminalProcessEngine:
         self.checkpoint_path = checkpoint_path
         self._processes: Dict[str, ProcessEntry] = {}
         self._subprocesses: Dict[str, subprocess.Popen] = {}
+        self._reader_threads: Dict[str, threading.Thread] = {}
         self._lock = threading.Lock()
         self._notification_callbacks: List[Callable[[str, str], None]] = []
         self._load_checkpoints()
@@ -518,12 +519,9 @@ class TerminalProcessEngine:
             self._subprocesses[session_id] = proc
             self._save_checkpoints()
 
-        # Start output reading thread
-        reader_thread = threading.Thread(
-            target=self._reader_worker,
-            args=(session_id, proc),
-            daemon=True,
-        )
+        reader_thread = threading.Thread(target=self._reader_worker, args=(session_id, proc), daemon=True)
+        with self._lock:
+            self._reader_threads[session_id] = reader_thread
         reader_thread.start()
 
         if background:
@@ -659,6 +657,7 @@ class TerminalProcessEngine:
                         logger.debug("Terminal stream close skipped: %s", exc)
             proc.wait()
             with self._lock:
+                self._reader_threads.pop(session_id, None)
                 entry = self._processes.get(session_id)
                 if entry:
                     self._close_job_handle(entry)
@@ -722,6 +721,7 @@ class TerminalProcessEngine:
             entry = self._processes.get(session_id)
             if not proc or not entry:
                 return {"success": False, "error": f"Process '{session_id}' not active."}
+            reader_thread = self._reader_threads.pop(session_id, None)
 
         try:
             # Close stdin before killing; wait until tree is dead before closing stdout/stderr
@@ -739,6 +739,9 @@ class TerminalProcessEngine:
                 entry.is_running = False
                 self._subprocesses.pop(session_id, None)
                 self._save_checkpoints()
+
+            if reader_thread is not None and reader_thread is not threading.current_thread():
+                reader_thread.join(timeout=2.0)
 
             return {"success": True, "message": f"Killed process '{session_id}' (PID={entry.pid})."}
         except Exception as exc:

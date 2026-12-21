@@ -298,12 +298,15 @@ jobs:
           import sqlite3, pytest, sqlalchemy as sa
           import monika.application.execution.service.order_lifecycle_service as ols
           orig = ols.OrderLifecycleService.transition_order_state
-          async def wrap(s, o, st, **k):
+          async def wrap(*args, **kwargs):
+              s = kwargs.get("session") if "session" in kwargs else args[0]
+              o = kwargs.get("order") if "order" in kwargs else args[1]
+              st = kwargs.get("new_status") if "new_status" in kwargs else args[2]
               if o.symbol == "EURUSD" and not o.is_paper and not o.source_strategy_id:
                   with s.no_autoflush:
                       rows = (await s.execute(sa.text("SELECT id,analysis_id,symbol,status,is_paper,source_strategy_id,decision_source FROM orders"))).all()
-                  print("DIAG_BEFORE", "url=", str(s.get_bind().url), "sqlite=", sqlite3.sqlite_version, "sa=", sa.__version__, "st=", st, "oid=", o.id, "rows=", rows)
-              return await orig(s, o, st, **k)
+                  print("DIAG_BEFORE", "url=", str(s.get_bind().url), "sqlite=", sqlite3.sqlite_version, "sa=", sa.__version__, "in_tx=", s.in_transaction(), "in_nested=", s.in_nested_transaction(), "st=", st, "an=", o.analysis_id, "oid=", o.id[:8], "rows=", [(r[0][:8], r[1], r[3], r[4]) for r in rows])
+              return await orig(*args, **kwargs)
           ols.OrderLifecycleService.transition_order_state = staticmethod(wrap)
           pytest.main(["tests/unit/application/execution/test_execution_100pct_coverage.py", "-k", "test_paired_preplanned_proposal_tranche_100pct", "-n", "0", "-q", "-s", "--tb=short"])
           PY
@@ -805,6 +808,10 @@ jobs:
             tests/unit/application/analysis/tools/test_wave3b2b_batch3_root_core_b.py `
             -n auto --dist worksteal -q -o faulthandler_timeout=20 --durations=15 -m "not live and not network" `
             --cov=src/monika --cov-branch --cov-report=term-missing:skip-covered
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "Windows pytest shard exited with code $LASTEXITCODE"
+            exit $LASTEXITCODE
+          }
           $shards = @(Get-ChildItem -Path . -Force -Name | Where-Object { $_ -like '.coverage.*' -and $_ -ne '.coverage.windows' })
           if ($shards.Count -gt 0) {
             python -m coverage combine

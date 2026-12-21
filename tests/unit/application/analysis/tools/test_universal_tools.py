@@ -76,8 +76,8 @@ def test_terminal_process_engine():
         assert res["success"] is True
         assert "Monika Universal Engine" in res["output"]
 
-        # Background process
-        bg_res = engine.execute("echo 'background task done'", background=True)
+        # Background process (stays active until killed so reader_thread join completes before rmtree)
+        bg_res = engine.execute("sleep 5", background=True)
         assert bg_res["success"] is True
         sid = bg_res["session_id"]
         assert sid is not None
@@ -86,8 +86,9 @@ def test_terminal_process_engine():
         poll_res = engine.poll_process(sid)
         assert poll_res["success"] is True
 
-        # Clean up background process before exiting TemporaryDirectory
-        engine.kill_process(sid)
+        # Clean up background process and ensure reader thread exited before TemporaryDirectory cleanup
+        assert engine.kill_process(sid)["success"] is True
+        assert engine.poll_process(sid)["is_running"] is False
 
 
 def test_tool_search_engine():

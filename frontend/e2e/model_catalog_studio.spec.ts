@@ -61,6 +61,7 @@ test.describe('Unified Dynamic Model & Provider Studio E2E', () => {
     await editorDialog.getByLabel('Editor Wire Model').fill('model-alpha');
     await editorDialog.getByLabel('Editor Display Name').fill('E2E Model Alpha');
     await editorDialog.getByRole('button', { name: 'SAVE MODEL SPEC' }).click();
+    await expect(editorDialog).toBeHidden({ timeout: 10_000 });
 
     const searchInput = page.getByLabel('Search catalog models');
     await searchInput.fill('e2e-custom/model-alpha');
