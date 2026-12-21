@@ -119,7 +119,7 @@ jobs:
   python-test:
     name: Test Suite (Pytest Ubuntu + PostgreSQL 16)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 25
     services:
       postgres:
         image: pgvector/pgvector:pg16
@@ -198,6 +198,7 @@ jobs:
           python -m monika.interfaces.cli.main doctor --offline
 
       - name: Run Pytest (Parallel + PostgreSQL Parity + Branch Coverage)
+        timeout-minutes: 15
         env:
           PYTHONPATH: src
           DATABASE_URL: postgresql+asyncpg://postgres:password@localhost:5432/monika_trading
@@ -208,7 +209,7 @@ jobs:
           MONIKA_DISABLE_RUST_BUILD: "1"
           PYTHONFAULTHANDLER: "1"
         run: |
-          timeout -k 15 1200 python -m pytest tests -n auto --dist worksteal -v --tb=short -o faulthandler_timeout=60 --durations=15 -m "not live and not network" --cov=src/monika --cov-branch --cov-report=term-missing:skip-covered
+          timeout -k 15 840 python -m pytest tests -n auto --dist worksteal -v --tb=short -o faulthandler_timeout=60 --durations=15 -m "not live and not network" --cov=src/monika --cov-branch --cov-report=term-missing:skip-covered
           if compgen -G ".coverage.*" > /dev/null; then
             python -m coverage combine
           fi

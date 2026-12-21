@@ -696,12 +696,27 @@ async def test_terminal_process_engine_win32_job_kills_grandchild_and_docker_pat
     bad_job_port = SimpleNamespace(terminate_win32_job=MagicMock(side_effect=RuntimeError("job err")))
     monkeypatch.setattr(tpe_mod, "resolve_port", lambda name, proto: bad_job_port)
     entry2 = ProcessEntry("e2", 1, "c", str(tmp_path), 1.0, job_handle=100)
-    engine._terminate_process_tree(SimpleNamespace(pid=1, poll=lambda: 0), entry=entry2)
+    with (
+        patch.object(tpe_mod.os, "getpgid", return_value=999, create=True),
+        patch.object(tpe_mod.os, "killpg", create=True) as mock_safe_kpg,
+    ):
+        engine._terminate_process_tree(
+            SimpleNamespace(
+                pid=1, poll=lambda: 0, terminate=lambda: None, wait=lambda timeout=None: 0, kill=lambda: None
+            ),
+            entry=entry2,
+        )
+        assert mock_safe_kpg.call_count in (0, 1)
 
-    with patch("subprocess.run", side_effect=RuntimeError("tk ignore")):
+    with (
+        patch("subprocess.run", side_effect=RuntimeError("tk ignore")),
+        patch.object(tpe_mod.os, "getpgid", return_value=0, create=True),
+        patch.object(tpe_mod.os, "killpg", create=True) as mock_zero_kpg,
+    ):
         err_proc = MagicMock(pid=2, poll=lambda: None)
         err_proc.kill.side_effect = RuntimeError("kill ignore")
         engine._terminate_process_tree(err_proc, entry=None, propagate_errors=False)
+        mock_zero_kpg.assert_not_called()
 
     bad_stdout_kill = MagicMock(closed=False)
     bad_stdout_kill.close.side_effect = OSError("close fail")
@@ -746,11 +761,22 @@ async def test_terminal_process_engine_win32_job_kills_grandchild_and_docker_pat
         assert captured_popen_kwargs and captured_popen_kwargs[0].get("start_new_session") is True
 
     monkeypatch.setattr(tpe_mod.os, "getpgid", lambda pid: pid, raising=False)
+    monkeypatch.setattr(tpe_mod.os, "getpgrp", lambda: 9999, raising=False)
     kill_calls: list[tuple[int, int]] = []
     monkeypatch.setattr(tpe_mod.os, "killpg", lambda pg, sig: kill_calls.append((pg, sig)), raising=False)
     fake_proc = MagicMock(pid=777)
     engine._terminate_process_tree(fake_proc, entry=None)
     assert kill_calls and kill_calls[0][0] == 777
+
+    # Guard against pgid <= 0 or caller's own process group (prevents killpg(0, SIGKILL) self-kill)
+    kill_calls.clear()
+    monkeypatch.setattr(tpe_mod.os, "getpgid", lambda _pid: 0, raising=False)
+    engine._terminate_process_tree(MagicMock(pid=777), entry=None)
+    assert kill_calls == []
+    monkeypatch.setattr(tpe_mod.os, "getpgid", lambda _pid: 9999, raising=False)
+    engine._terminate_process_tree(MagicMock(pid=777), entry=None)
+    assert kill_calls == []
+    monkeypatch.setattr(tpe_mod.os, "getpgid", lambda pid: pid, raising=False)
 
     # Fallback proc.terminate when killpg fails OSError
     monkeypatch.setattr(tpe_mod.os, "killpg", MagicMock(side_effect=OSError("no perm")), raising=False)

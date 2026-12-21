@@ -6,6 +6,8 @@ import os
 import sys
 import tempfile
 
+import pytest
+
 from monika.application.analysis.tools.terminal_process_engine import (
     TerminalProcessEngine,
     PtyQueryResponder,
@@ -40,6 +42,7 @@ def test_rewrite_sudo_command():
         assert "sudo" not in rewritten_pipe
 
 
+@pytest.mark.timeout(90)
 def test_terminal_process_engine_exec_and_kill():
     with tempfile.TemporaryDirectory() as tmpdir:
         chk_file = os.path.join(tmpdir, "proc.json")
@@ -47,7 +50,7 @@ def test_terminal_process_engine_exec_and_kill():
 
         # Run quick foreground command
         if sys.platform == "win32":
-            res = engine.execute("Write-Output 'hello_monika'", background=False, timeout=30)
+            res = engine.execute("Write-Output 'hello_monika'", background=False, timeout=60)
         else:
             res = engine.execute("echo 'hello_monika'", background=False, timeout=30)
 

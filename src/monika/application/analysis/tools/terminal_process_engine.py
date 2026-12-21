@@ -211,8 +211,16 @@ class TerminalProcessEngine:
             killed_pg = False
             if callable(getpgid_fn) and callable(killpg_fn) and isinstance(getattr(proc, "pid", None), int):
                 try:
-                    killpg_fn(getpgid_fn(proc.pid), sig)
-                    killed_pg = True
+                    pgid = getpgid_fn(proc.pid)
+                    getpgrp_fn = getattr(os, "getpgrp", None)
+                    if (
+                        isinstance(pgid, int)
+                        and not isinstance(pgid, bool)
+                        and pgid > 0
+                        and (not callable(getpgrp_fn) or pgid != getpgrp_fn())
+                    ):
+                        killpg_fn(pgid, sig)
+                        killed_pg = True
                 except OSError as exc:
                     logger.debug(f"[TerminalProcessEngine] killpg failed for PID {proc.pid}: {exc}")
             if not killed_pg:
