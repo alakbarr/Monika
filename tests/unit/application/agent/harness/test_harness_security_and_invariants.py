@@ -546,7 +546,8 @@ async def test_physical_deliverable_gate_and_turn_stop_auditor_async(tmp_path: P
 
 
 def test_team_compiler_validates_crypto_desk_tools_cleanly():
-    yaml_path = Path("D:/monika/src/monika/application/graph/presets/crypto_trading_desk.yaml")
+    repo_root = Path(__file__).resolve().parents[5]
+    yaml_path = repo_root / "src/monika/application/graph/presets/crypto_trading_desk.yaml"
     preset = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
     roles = preset.get("roles", [])
     assert roles
@@ -639,7 +640,8 @@ async def test_provider_and_fallback_wrapper_isolation_and_config_hygiene(monkey
     assert "model_used" not in shared_cached
     assert hasattr(wrapper, "_background_tasks")
 
-    cfg = yaml.safe_load(Path("D:/monika/config/settings.example.yaml").read_text(encoding="utf-8"))
+    repo_root = Path(__file__).resolve().parents[5]
+    cfg = yaml.safe_load((repo_root / "config/settings.example.yaml").read_text(encoding="utf-8"))
     for role_name in (
         "decision_news_realtime",
         "decision_trigger_validator",

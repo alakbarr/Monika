@@ -56,8 +56,9 @@ def test_market_candles_and_workspace_fail_closed_when_empty() -> None:
 
 def test_tui_dashboard_has_no_hardcoded_macro_placeholders() -> None:
     """TUI DashboardApp and TuiDataSyncController must never embed hardcoded rates like 5.25%, +0.23%, or 14.5 VIX."""
-    dashboard_src = Path("D:/monika/src/monika/interfaces/cli/tui_app/dashboard.py").read_text(encoding="utf-8")
-    data_sync_src = Path("D:/monika/src/monika/interfaces/cli/tui_app/controllers/data_sync.py").read_text(
+    repo_root = Path(__file__).resolve().parents[4]
+    dashboard_src = (repo_root / "src/monika/interfaces/cli/tui_app/dashboard.py").read_text(encoding="utf-8")
+    data_sync_src = (repo_root / "src/monika/interfaces/cli/tui_app/controllers/data_sync.py").read_text(
         encoding="utf-8"
     )
 

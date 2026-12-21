@@ -160,7 +160,9 @@ async def test_skill_crystallizer_runs_skills_guard_before_write(tmp_path):
 def test_timesfm_engine_uses_causal_ffill_only():
     from pathlib import Path
 
-    text = Path("D:/monika/src/monika/infrastructure/ml/timesfm_engine.py").read_text(encoding="utf-8")
+    text = (Path(__file__).resolve().parents[5] / "src/monika/infrastructure/ml/timesfm_engine.py").read_text(
+        encoding="utf-8"
+    )
     assert ".bfill()" not in text
     idx = pd.date_range("2026-01-01", periods=4, freq="h")
     s = pd.Series([None, 1.0, None, 2.0], index=idx)

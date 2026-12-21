@@ -977,8 +977,13 @@ async def test_post_edit_diagnostics_edge_parsers_and_errors(tmp_path: Path, mon
         'import json, sys; print(json.dumps({"diagnostics": [{"code": "E1", "message": "ts err"}]}))\n',
         encoding="utf-8",
     )
-    fake_ox_cmd = tmp_path / "fake_ox.cmd"
-    fake_ox_cmd.write_text(f'@"{sys.executable}" "{fake_ox_py}" %*\r\n', encoding="utf-8")
+    if sys.platform == "win32":
+        fake_ox_cmd = tmp_path / "fake_ox.cmd"
+        fake_ox_cmd.write_text(f'@"{sys.executable}" "{fake_ox_py}" %*\r\n', encoding="utf-8")
+    else:
+        fake_ox_cmd = tmp_path / "fake_ox.sh"
+        fake_ox_cmd.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{fake_ox_py}" "$@"\n', encoding="utf-8")
+        fake_ox_cmd.chmod(0o755)
 
     rep_fall = await collect_post_edit_diagnostics(
         [ok_py, raise_py, ts_file],

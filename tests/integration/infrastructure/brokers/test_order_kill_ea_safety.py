@@ -182,7 +182,7 @@ async def test_kill_endpoint_latches_estop_and_flag_before_broker_timeout(
 
 
 def test_ea_startup_arming_and_heartbeat_writer_halt(tmp_path: Path):
-    ea_path = Path("D:/monika/src/monika/infrastructure/brokers/ea_bridge/AIAgent_EA.mq5")
+    ea_path = Path(__file__).resolve().parents[4] / "src/monika/infrastructure/brokers/ea_bridge/AIAgent_EA.mq5"
     ea_text = ea_path.read_text(encoding="utf-8")
     assert "datetime eaInitTime" in ea_text
     assert "eaInitTime = TimeGMT();" in ea_text
