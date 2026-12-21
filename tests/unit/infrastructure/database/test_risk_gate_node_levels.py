@@ -37,6 +37,10 @@ async def test_quant_promoted_trade_synthesizes_levels():
 
     scheduler = MagicMock()
     scheduler.settings = {"trading": {"risk": {"max_usd_exposure": 3}}}
+    scheduler.position_sizer = MagicMock()
+    scheduler.position_sizer.calculate_with_session = AsyncMock(
+        return_value=MagicMock(is_valid=True, recommended_lots=0.1, rejection_reason=None)
+    )
     scheduler.mt5 = None
 
     # Mock quant signal with sell decision but None levels
@@ -144,6 +148,10 @@ async def test_risk_gate_node_persists_to_asset_analysis_without_setter_error():
 
     scheduler = MagicMock()
     scheduler.settings = {"trading": {"risk": {"max_usd_exposure": 3}}}
+    scheduler.position_sizer = MagicMock()
+    scheduler.position_sizer.calculate_with_session = AsyncMock(
+        return_value=MagicMock(is_valid=True, recommended_lots=0.1, rejection_reason=None)
+    )
     scheduler.mt5 = None
 
     mock_quant_signal = MagicMock(

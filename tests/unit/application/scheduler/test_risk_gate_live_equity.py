@@ -31,6 +31,18 @@ async def test_live_trading_mt5_equity_success(real_db):
             "is_cent_account": False,
         }
     )
+    sym_info_payload = {
+        "digits": 5,
+        "point": 0.00001,
+        "tick_size": 0.00001,
+        "tick_value": 1.0,
+        "contract_size": 100000.0,
+        "volume_min": 0.01,
+        "volume_max": 100.0,
+        "volume_step": 0.01,
+        "stops_level": 0,
+    }
+    mock_mt5.get_symbol_info = AsyncMock(return_value=sym_info_payload)
 
     settings = {
         "trading": {
@@ -113,6 +125,18 @@ async def test_live_trading_cent_account_normalized_equity(real_db):
             "normalized_equity": 50000.0,  # $50,000 USD
         }
     )
+    sym_info_payload = {
+        "digits": 5,
+        "point": 0.00001,
+        "tick_size": 0.00001,
+        "tick_value": 1.0,
+        "contract_size": 100000.0,
+        "volume_min": 0.01,
+        "volume_max": 100.0,
+        "volume_step": 0.01,
+        "stops_level": 0,
+    }
+    mock_mt5.get_symbol_info = AsyncMock(return_value=sym_info_payload)
 
     settings = {
         "trading": {

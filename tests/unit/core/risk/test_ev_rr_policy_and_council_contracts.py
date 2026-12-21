@@ -454,7 +454,7 @@ def test_quant_scorecard_council_isolation_and_validation():
 
 def test_profile_hybrid_macro_council_schemas_and_reset_hygiene():
     assert len(MACRO_COUNCIL_35_UNIVERSE) == 35
-    assert list(STRATEGY_PROFILES.keys()) == ["penta_multi_asset"]
+    assert list(STRATEGY_PROFILES.keys()) == ["penta_multi_asset", "hyper_fortress_9"]
     assert StrategyProfileService.resolve_profile_id("penta") == "penta_multi_asset"
 
     patch_mc = StrategyProfileService.build_settings_patch("penta_multi_asset")

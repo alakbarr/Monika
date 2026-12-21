@@ -116,9 +116,10 @@ def test_dashboard_strategy_profile_and_override_endpoints_and_rbac(tmp_path, db
         r_list = client.get("/api/v1/config/strategy-profiles", headers={"X-API-Key": "adm_k"})
         assert r_list.status_code == 200
         body = r_list.json()
-        assert len(body["profiles"]) == 1
+        assert len(body["profiles"]) == 2
         profile_map = {p["profile_id"]: p for p in body["profiles"]}
         assert "penta_multi_asset" in profile_map
+        assert "hyper_fortress_9" in profile_map
         assert profile_map["penta_multi_asset"]["ai_engine"] == "macro_regime_council"
         assert profile_map["penta_multi_asset"]["decision_mode"] == "quant_profile"
         assert profile_map["penta_multi_asset"]["auto_execute_min_confluence"] == 14

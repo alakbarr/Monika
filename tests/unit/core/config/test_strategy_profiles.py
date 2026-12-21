@@ -233,7 +233,8 @@ def test_hybrid_optimal_profile_and_atomic_writer_zero_strategy_leak(tmp_path):
     assert StrategyProfileService.resolve_profile_id("core") == "penta_multi_asset"
 
     profiles = StrategyProfileService.list_profiles()
-    assert len(profiles) == 1
+    assert len(profiles) == 2
+    assert [p.profile_id for p in profiles] == ["penta_multi_asset", "hyper_fortress_9"]
     spec = StrategyProfileService.get_profile("penta_multi_asset")
     assert spec.decision_mode == "quant_profile"
     assert spec.auto_execute_min_confluence == 14

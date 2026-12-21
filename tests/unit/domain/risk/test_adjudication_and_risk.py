@@ -73,6 +73,10 @@ async def test_risk_gate_node_evaluates_quant_on_wait_trade_and_persists():
     mock_scheduler.settings = {"arbitration": {}}
     mock_scheduler.risk_gate = MagicMock()
     mock_scheduler.risk_gate.evaluate_proposal = AsyncMock(return_value=MagicMock(approved=True, rejection_reasons=[]))
+    mock_scheduler.position_sizer = MagicMock()
+    mock_scheduler.position_sizer.calculate_with_session = AsyncMock(
+        return_value=MagicMock(is_valid=True, recommended_lots=0.1, rejection_reason=None)
+    )
     mock_scheduler.mt5 = None
     config = {"configurable": {"scheduler": mock_scheduler}}
 
@@ -250,6 +254,10 @@ async def test_risk_gate_node_safe_num_uses_math_and_strips_formatting():
     mock_scheduler.settings = {"trading": {"risk": {"max_risk_per_trade_pct": 1.0}}, "arbitration": {}}
     mock_scheduler.risk_gate = MagicMock()
     mock_scheduler.risk_gate.evaluate_proposal = AsyncMock(return_value=mock_verdict)
+    mock_scheduler.position_sizer = MagicMock()
+    mock_scheduler.position_sizer.calculate_with_session = AsyncMock(
+        return_value=MagicMock(is_valid=True, recommended_lots=0.1, rejection_reason=None)
+    )
     mock_scheduler.mt5 = None
     config = {"configurable": {"scheduler": mock_scheduler}}
 
