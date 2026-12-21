@@ -99,7 +99,7 @@ async def test_cb_decision_scorer_and_news_12_item_chunk_and_digest_gate() -> No
     sc_pri, ph_pri, meta_pri = await CentralBankDocScraper(MagicMock()).score_central_bank_document_with_decision_model(
         ["Policy is no longer considering rate hike paths."], bank="FED", doc_type="STATEMENT", primary_client=pri_cb
     )
-    assert meta_pri["source"] == "gemini_decision_1" and sc_pri == -0.72
+    assert meta_pri["source"] == "gemini_decision_2" and sc_pri == -0.72
     assert any("policy_negation_detected" in p for p in ph_pri)
 
     # Primary indeterminate/error falls over to secondary opencode/jev-1.13-free without probabilities map
