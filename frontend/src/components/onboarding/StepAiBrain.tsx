@@ -138,7 +138,7 @@ export const StepAiBrain: React.FC<StepAiBrainProps> = ({
             aria-label="Model Override"
             type="text"
             className="ws-input"
-            placeholder="gemini-2.5-flash"
+            placeholder="gemini-3.5-flash-lite"
             value={model}
             onChange={(e) => setModel(e.target.value)}
           />

@@ -294,7 +294,7 @@ async def score_central_bank_paragraphs_with_decision_model(
         tags.append(f"security:pdf_prompt_injection({p_inj:.2f})")
 
     ens_cfg = resolve_ensemble_config(settings if isinstance(settings, dict) else None)
-    default_name = "gemini-decision-1" if used_primary else ens_cfg.secondary_model
+    default_name = "gemini-decision-2" if used_primary else ens_cfg.secondary_model
     source_tag = _format_cb_source_tag(used_cli, default_name=default_name)
     meta: Dict[str, Any] = {
         "source": source_tag,
